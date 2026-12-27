@@ -97,6 +97,8 @@ const BALLAST_EDGE: f64 = 2.7;
 /// Metres from the axis of a track to the end of the gravel beside it, where only weeds grow.
 const GRAVEL_EDGE: f64 = 4.8;
 const WALL_CLEARANCE: f64 = 0.3;
+/// Metres of the edge of a road or of a car park that the grass covers.
+const PAVING_OVERGROWTH: f64 = 0.1;
 const GROWING_THREADS: usize = 2;
 /// Only to notice that a thread is gone.
 const LONGEST_GROWTH: Duration = Duration::from_secs(2);
@@ -287,6 +289,13 @@ pub fn grow_patch(patch: PatchCoordinates, ground: &Arc<TileGrass>) -> GrassPatc
         if track_distance < BALLAST_EDGE + reach * 0.8
             || !obstacles.is_clear(position, 0.0, WALL_CLEARANCE + reach * 0.6)
         {
+            continue;
+        }
+        let is_paved = ground
+            .paving
+            .as_ref()
+            .is_some_and(|paving| paving.edge_distance(in_tile) > PAVING_OVERGROWTH - reach * 0.6);
+        if is_paved {
             continue;
         }
         let cover = ground.cover_at(in_tile);

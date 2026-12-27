@@ -8,8 +8,8 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use crate::features::{
-    Building, ImportedFeatures, PlantedArea, RailwayPoint, RailwayPointKind, Side, SkippedFeature,
-    Track, TrackStructure, line_code, piece_identifier, ring,
+    Building, ImportedFeatures, PavedArea, PlantedArea, RailwayPoint, RailwayPointKind, Side,
+    SkippedFeature, Track, TrackStructure, line_code, piece_identifier, ring,
 };
 use crate::kilometre_point::parse_kilometre_point;
 use crate::projection::{Area, Converter};
@@ -43,6 +43,9 @@ const SIGNAL_TAGS: [&str; 10] = [
 
 /// Tags that say what grows somewhere, the most precise first.
 const LAND_COVER_TAGS: [&str; 3] = ["wetland", "natural", "landuse"];
+
+/// Tags that say what a paved area is made of, or else what it is.
+const PAVING_TAGS: [&str; 5] = ["surface", "area:highway", "highway", "amenity", "place"];
 
 type Tags = HashMap<String, String>;
 
@@ -136,6 +139,9 @@ fn import_element(
     features: &mut ImportedFeatures,
 ) -> anyhow::Result<()> {
     let tags = &element.tags;
+    if !source.paving.is_empty() {
+        return import_paved_areas(element, identifier, source, converter, area, features);
+    }
     let land_cover = LAND_COVER_TAGS.iter().find_map(|name| tags.get(*name));
     match element.kind {
         ElementKind::Node => {
@@ -195,11 +201,7 @@ fn import_element(
                 let word =
                     land_cover.context("only the relations of buildings and plants are read")?;
                 for (index, outline) in outlines.into_iter().enumerate() {
-                    let (own_holes, other_holes) = holes.into_iter().partition(|hole| {
-                        let mut corners = hole.iter();
-                        corners.any(|corner| is_inside(&outline, *corner))
-                    });
-                    holes = other_holes;
+                    let own_holes = take_holes(&mut holes, &outline);
                     if area.touches(&outline) {
                         features.vegetation.push(PlantedArea {
                             identifier: piece_identifier(identifier, index),
@@ -222,6 +224,53 @@ fn import_element(
         }
     }
     Ok(())
+}
+
+fn import_paved_areas(
+    element: &Element,
+    identifier: &str,
+    source: &Source,
+    converter: &Converter,
+    area: &Area,
+    features: &mut ImportedFeatures,
+) -> anyhow::Result<()> {
+    let word = PAVING_TAGS
+        .iter()
+        .find_map(|name| element.tags.get(*name))
+        .context("nothing says what covers the ground")?;
+    let surface = source.paving(word)?.surface;
+    let (outlines, mut holes) = match element.kind {
+        ElementKind::Node => bail!("expected an outline"),
+        ElementKind::Way => (
+            vec![ring(shape(converter, &element.geometry)?)?],
+            Vec::new(),
+        ),
+        ElementKind::Relation => (
+            member_rings(element, "outer", converter)?,
+            member_rings(element, "inner", converter)?,
+        ),
+    };
+    for (index, outline) in outlines.into_iter().enumerate() {
+        let own_holes = take_holes(&mut holes, &outline);
+        if area.touches(&outline) {
+            features.paved_areas.push(PavedArea {
+                identifier: piece_identifier(identifier, index),
+                outline,
+                holes: own_holes,
+                surface,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Those that are in this outline. The others stay in the list.
+fn take_holes(holes: &mut Vec<Vec<DVec2>>, outline: &[DVec2]) -> Vec<Vec<DVec2>> {
+    let (own_holes, other_holes) = std::mem::take(holes)
+        .into_iter()
+        .partition(|hole| hole.iter().any(|corner| is_inside(outline, *corner)));
+    *holes = other_holes;
+    own_holes
 }
 
 /// Closed outlines. OpenStreetMap cuts the long ones into several ways, in any order and direction.
@@ -401,7 +450,7 @@ pub(crate) mod tests {
     use railer_sim::format::route::Projection;
 
     use super::*;
-    use crate::source::SourceFile;
+    use crate::source::{SourceFile, Surface};
 
     const ANSWER: &str = include_str!("../tests/fixtures/overpass.json");
     const AREA: Area = Area {
@@ -559,6 +608,28 @@ pub(crate) mod tests {
             features.vegetation[0].identifier,
             features.vegetation[1].identifier
         );
+    }
+
+    #[test]
+    fn a_paved_area_takes_the_surface_that_is_known() {
+        let square = r#""geometry": [{"lat": 43.40, "lon": 3.70}, {"lat": 43.40, "lon": 3.71},
+            {"lat": 43.41, "lon": 3.71}, {"lat": 43.40, "lon": 3.70}]"#;
+        let answer = format!(
+            r#"{{"elements": [
+                {{"type": "way", "id": 1, {square}, "tags": {{"highway": "pedestrian", "surface": "concrete"}}}},
+                {{"type": "way", "id": 2, {square}, "tags": {{"amenity": "parking"}}}},
+                {{"type": "way", "id": 3, {square}, "tags": {{"amenity": "parking", "surface": "grass"}}}}
+            ]}}"#
+        );
+        let source = source("osm_paved_areas");
+        let features = parse(answer.as_bytes(), &source, &converter(), &AREA).unwrap();
+        let surfaces: Vec<Surface> = features
+            .paved_areas
+            .iter()
+            .map(|area| area.surface)
+            .collect();
+        assert_eq!(surfaces, [Surface::Concrete, Surface::OldAsphalt]);
+        assert_eq!(features.skipped[0].identifier, "way/3");
     }
 
     #[test]

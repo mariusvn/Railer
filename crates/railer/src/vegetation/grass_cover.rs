@@ -10,7 +10,7 @@ use super::noise::smooth_noise;
 use super::obstacles::{Obstacles, bounds, distance_to_line, edges};
 use super::placement::{PlantedArea, water_depth};
 use crate::terrain::{
-    AerialImage, DisplayedTile, TILE_SIZE, TileCoordinates, levels, surface_height,
+    AerialImage, DisplayedTile, TILE_SIZE, TileCoordinates, TilePaving, levels, surface_height,
 };
 
 /// Along one side of a tile: about 2 m each, which is enough to see a road.
@@ -74,6 +74,7 @@ pub struct TileGrass {
     /// For each cell of the cover.
     is_wet: Vec<bool>,
     pub photo: Option<Arc<GroundPhoto>>,
+    pub(super) paving: Option<Arc<TilePaving>>,
     pub(super) obstacles: Obstacles,
     areas: Arc<[PlantedArea]>,
     map: OnceLock<CoverMap>,
@@ -172,6 +173,7 @@ impl TileGrass {
             heights: tile.heights[finest.first_sample..][..sample_count].to_vec(),
             is_wet,
             photo,
+            paving: tile.paving.clone(),
             obstacles,
             areas,
             map: OnceLock::new(),
@@ -288,9 +290,8 @@ impl TileGrass {
             let wet: Vec<f32> = self.is_wet.iter().copied().map(f32::from).collect();
             blurred(&wet, WATER_REACH)
         });
-        let towns = self.town_shares();
-
         let corner = self.coordinates.corner();
+        let towns = town_shares(corner, &self.obstacles, TOWN_STEPS);
         let cells = (0..CELL_COUNT)
             .map(|cell| {
                 if self.is_wet.get(cell) == Some(&true) {
@@ -396,44 +397,41 @@ impl TileGrass {
         }
         distances
     }
+}
 
-    /// From 0 in the country to 1 between houses. At the corners of a grid of `TOWN_STEPS` squares,
-    /// so that two tiles have the same values along their edge.
-    fn town_shares(&self) -> Vec<f32> {
-        let corner = self.coordinates.corner();
-        let buildings: Vec<(DVec2, f64)> = self
-            .obstacles
-            .outlines()
-            .iter()
-            .map(|outline| {
-                let (low, high) = bounds(outline);
-                let area = edges(outline)
-                    .map(|(start, end)| (start - low).perp_dot(end - low))
-                    .sum::<f64>()
-                    .abs()
-                    / 2.0;
-                ((low + high) / 2.0 - corner, area.min(LARGEST_BUILDING))
-            })
-            .collect();
-        let step = TILE_SIZE / TOWN_STEPS as f64;
-        (0..(TOWN_STEPS + 1).pow(2))
-            .map(|index| {
-                let place = DVec2::new(
-                    (index % (TOWN_STEPS + 1)) as f64,
-                    (index / (TOWN_STEPS + 1)) as f64,
-                ) * step;
-                let built: f64 = buildings
-                    .iter()
-                    .map(|(middle, area)| {
-                        let share = middle.distance_squared(place) / TOWN_REACH.powi(2);
-                        area * (1.0 - share).max(0.0)
-                    })
-                    .sum();
-                let whole_area = std::f64::consts::PI * TOWN_REACH.powi(2) / 2.0;
-                smooth_step(0.05, 0.16, (built / whole_area) as f32)
-            })
-            .collect()
-    }
+/// From 0 in the country to 1 between houses. At the corners of a grid of `steps` squares along one
+/// side of the tile, so that two tiles have the same values along their edge. `obstacles` are those
+/// around the tile, up to `TOWN_REACH`.
+pub(super) fn town_shares(corner: DVec2, obstacles: &Obstacles, steps: usize) -> Vec<f32> {
+    let buildings: Vec<(DVec2, f64)> = obstacles
+        .outlines()
+        .iter()
+        .map(|outline| {
+            let (low, high) = bounds(outline);
+            let area = edges(outline)
+                .map(|(start, end)| (start - low).perp_dot(end - low))
+                .sum::<f64>()
+                .abs()
+                / 2.0;
+            ((low + high) / 2.0 - corner, area.min(LARGEST_BUILDING))
+        })
+        .collect();
+    let step = TILE_SIZE / steps as f64;
+    (0..(steps + 1).pow(2))
+        .map(|index| {
+            let place =
+                DVec2::new((index % (steps + 1)) as f64, (index / (steps + 1)) as f64) * step;
+            let built: f64 = buildings
+                .iter()
+                .map(|(middle, area)| {
+                    let share = middle.distance_squared(place) / TOWN_REACH.powi(2);
+                    area * (1.0 - share).max(0.0)
+                })
+                .sum();
+            let whole_area = std::f64::consts::PI * TOWN_REACH.powi(2) / 2.0;
+            smooth_step(0.05, 0.16, (built / whole_area) as f32)
+        })
+        .collect()
 }
 
 /// From the corner of the tile.

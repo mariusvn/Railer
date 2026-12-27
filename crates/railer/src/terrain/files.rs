@@ -8,6 +8,8 @@
 //!   byte, 0 when it is dry.
 //!
 //! `tile_<east>_<south>.png`: aerial image of the tile, square, with a side that is a power of 2.
+//!
+//! `paving.bin`, beside the folder: see `paving.rs`.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -17,12 +19,14 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, ensure};
 
 use super::natural::{NaturalTile, Water};
+use super::paving::Paving;
 use super::textures::AerialImage;
 use super::{BLOCK_QUADS, FINEST_INTERVALS, TileCoordinates};
 
 const SIGNATURE: [u8; 4] = *b"RLTR";
 const VERSION: u32 = 1;
 const HEADER_SIZE: usize = 20;
+const PAVING_FILE: &str = "paving.bin";
 /// Steps between two heights in one metre. All tiles round to the same ones, so that the samples
 /// shared by two neighbours stay equal.
 pub const HEIGHT_STEPS: f64 = 64.0;
@@ -135,6 +139,29 @@ impl TerrainFolder {
         let path = self.tile_path(coordinates, "terrain");
         encode_natural(tile)
             .and_then(|bytes| replace_file(&path, &bytes))
+            .with_context(|| format!("cannot write {}", path.display()))
+    }
+
+    /// Empty when nothing was imported yet.
+    pub fn read_paving(&self) -> anyhow::Result<Paving> {
+        let path = self.path.with_file_name(PAVING_FILE);
+        if !path.exists() {
+            return Ok(Paving::default());
+        }
+        fs::read(&path)
+            .map_err(anyhow::Error::from)
+            .and_then(|bytes| Paving::decode(&bytes))
+            .with_context(|| {
+                format!(
+                    "invalid file {}: import the roads and the paved areas again",
+                    path.display()
+                )
+            })
+    }
+
+    pub fn write_paving(&self, paving: &Paving) -> anyhow::Result<()> {
+        let path = self.path.with_file_name(PAVING_FILE);
+        replace_file(&path, &paving.encode())
             .with_context(|| format!("cannot write {}", path.display()))
     }
 

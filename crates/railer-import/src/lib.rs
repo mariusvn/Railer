@@ -15,13 +15,14 @@ mod source;
 
 pub use download::{Downloader, is_downloaded};
 pub use features::{
-    Building, CurveSection, GradientSection, ImportedFeatures, LineSection, LineShape, PlantedArea,
-    RailwayPoint, RailwayPointKind, RunningDirection, Side, SkippedFeature, Track, TrackStructure,
-    WaterArea, import_features,
+    Building, CurveSection, GradientSection, ImportedFeatures, LineSection, LineShape, PavedArea,
+    PlantedArea, RailwayPoint, RailwayPointKind, Road, RunningDirection, Side, SkippedFeature,
+    Track, TrackStructure, WaterArea, import_features,
 };
 pub use kilometre_point::{KilometreReference, parse_kilometre_point};
 pub use projection::{Area, Converter};
 pub use raster::{ElevationGrid, ImageTile, import_elevation, import_image, raster_addresses};
 pub use source::{
-    ElevationContent, FeatureContent, Field, Meaning, Planting, Source, SourceFile, SourceKind,
+    ElevationContent, FeatureContent, Field, Meaning, Paving, Planting, Source, SourceFile,
+    SourceKind, Surface,
 };

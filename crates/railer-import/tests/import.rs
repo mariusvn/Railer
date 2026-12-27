@@ -277,6 +277,9 @@ fn france_answers_then_works_offline() {
         assert!(!features("ign_water").water.is_empty());
         assert!(!features("ign_vegetation").vegetation.is_empty());
         features("osm_wetlands");
+        assert!(!features("ign_roads").roads.is_empty());
+        features("ign_car_parks");
+        features("osm_paved_areas");
         assert!(!features("sncf_line_speeds").tracks.is_empty());
         features("sncf_level_crossings");
 

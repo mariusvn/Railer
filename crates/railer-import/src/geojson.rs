@@ -8,9 +8,9 @@ use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
 use crate::features::{
-    Building, CurveSection, GradientSection, ImportedFeatures, LineSection, LineShape, PlantedArea,
-    RailwayPoint, RailwayPointKind, RunningDirection, Side, SkippedFeature, Track, WaterArea,
-    line_code, piece_identifier, ring,
+    Building, CurveSection, GradientSection, ImportedFeatures, LineSection, LineShape, PavedArea,
+    PlantedArea, RailwayPoint, RailwayPointKind, Road, RunningDirection, Side, SkippedFeature,
+    Track, WaterArea, line_code, piece_identifier, ring,
 };
 use crate::kilometre_point::parse_kilometre_point;
 use crate::projection::{Area, Converter};
@@ -149,6 +149,8 @@ impl Record<'_> {
             FeatureContent::Buildings => self.import_buildings(geometry, features)?,
             FeatureContent::Water => self.import_water(geometry, features)?,
             FeatureContent::Vegetation => self.import_vegetation(geometry, features)?,
+            FeatureContent::Roads => self.import_roads(geometry, features)?,
+            FeatureContent::PavedAreas => self.import_paved_areas(geometry, features)?,
             FeatureContent::Gradients => {
                 if let Some(section) = self.section(geometry)? {
                     let per_mille = self.per_mille()?;
@@ -311,6 +313,58 @@ impl Record<'_> {
             });
         }
         Ok(())
+    }
+
+    fn import_roads(
+        &self,
+        geometry: Option<Geometry>,
+        features: &mut ImportedFeatures,
+    ) -> anyhow::Result<()> {
+        let paving = self.source.paving(&self.category()?)?;
+        let small_number = |field: Field| {
+            let number = self.number(field)?;
+            (1.0..=20.0).contains(&number).then_some(number as u8)
+        };
+        for (index, shape) in self.lines(geometry)?.into_iter().enumerate() {
+            ensure!(shape.len() >= 2, "expected 2 points or more");
+            if self.area.touches(&shape) {
+                features.roads.push(Road {
+                    identifier: piece_identifier(&self.identifier, index),
+                    shape,
+                    surface: paving.surface,
+                    width: self
+                        .number(Field::Width)
+                        .filter(|width| *width > 0.0)
+                        .or(paving.usual_width)
+                        .context("Width: expected a number above 0")?,
+                    lane_count: small_number(Field::LaneCount),
+                    importance: small_number(Field::Importance),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn import_paved_areas(
+        &self,
+        geometry: Option<Geometry>,
+        features: &mut ImportedFeatures,
+    ) -> anyhow::Result<()> {
+        let paving = self.source.paving(&self.category()?)?;
+        for polygon in self.polygons(geometry)? {
+            features.paved_areas.push(PavedArea {
+                identifier: piece_identifier(&self.identifier, polygon.index),
+                outline: polygon.outline,
+                holes: polygon.holes,
+                surface: paving.surface,
+            });
+        }
+        Ok(())
+    }
+
+    fn category(&self) -> anyhow::Result<String> {
+        self.text(Field::Category)
+            .context("Category: expected a word")
     }
 
     /// Those that touch the area.

@@ -41,6 +41,7 @@ impl LoadedTile {
                 block_extents: displayed.block_extents[finest.first_block..].to_vec(),
                 water_depths: kept_depths,
                 openings: displayed.openings.clone(),
+                paving: None,
             },
             textures: TileTextures {
                 side: textures.side.min(DISTANT_INTERVALS),
@@ -54,6 +55,7 @@ impl LoadedTile {
                     side: image.side.min(DISTANT_IMAGE_SIDE),
                     texels: smaller_levels(&image.texels, image.side, DISTANT_IMAGE_SIDE),
                 }),
+                town_shares: Vec::new(),
             },
             earthworks: Vec::new(),
         }

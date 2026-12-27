@@ -22,7 +22,7 @@ pub use grass_cover::{GroundPhoto, TileGrass};
 pub use grass_shapes::GrassBlade;
 pub use grass_shapes::{MOST_BLADES, grass_blades};
 pub use models::{ImpostorImages, PlantLibrary, PlantVertex, TextureLevels};
-pub use obstacles::Obstacles;
+pub use obstacles::{Obstacles, bounds, distance_to_line, edges};
 pub use placement::{
     HEIGHT_STEPS, PLANT_CELL_SIZE, PLANT_CELLS_PER_SIDE, PlantCell, PlantInstance, Planter,
     TilePlants,

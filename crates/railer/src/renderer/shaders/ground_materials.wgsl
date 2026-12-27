@@ -12,8 +12,11 @@ const SALT_MARSH: u32 = 7u;
 const FIELD_SOIL: u32 = 8u;
 const GRAVEL_PATH: u32 = 9u;
 const ASPHALT: u32 = 10u;
-const WATER_RIPPLES: u32 = 11u;
-const MATERIAL_COUNT: u32 = 12u;
+const OLD_ASPHALT: u32 = 11u;
+const CONCRETE_SLABS: u32 = 12u;
+const PAVING_STONES: u32 = 13u;
+const WATER_RIPPLES: u32 = 14u;
+const MATERIAL_COUNT: u32 = 15u;
 
 // Linear colour, and height from 0 to 1 in the alpha.
 @group(2) @binding(0) var material_colors: texture_2d_array<f32>;

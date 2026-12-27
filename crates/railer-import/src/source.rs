@@ -65,6 +65,12 @@ pub struct Source {
     /// with another word are left out, and listed among the skipped features.
     #[serde(default)]
     pub vegetation: BTreeMap<String, Planting>,
+    /// What covers the ground for each word of the field `Category`, for roads and paved areas. For
+    /// Overpass, which then only gives paved areas, the word is the value of the tag `surface`, or
+    /// without it of the first one present among `area:highway`, `highway`, `amenity` and `place`.
+    /// The other words are treated as for `vegetation`.
+    #[serde(default)]
+    pub paving: BTreeMap<String, Paving>,
     /// Announced before the download, for files that do not depend on the area.
     #[serde(default)]
     pub approximate_megabytes: Option<f64>,
@@ -85,6 +91,25 @@ pub struct Planting {
     /// Where areas overlap, only the one with the highest priority is planted, then the smallest.
     #[serde(default)]
     pub priority: u8,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Paving {
+    pub surface: Surface,
+    /// Of the roads whose width is not known, in metres. Not used for areas.
+    #[serde(default)]
+    pub usual_width: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+pub enum Surface {
+    Asphalt,
+    /// Worn and patched, or macadam.
+    OldAsphalt,
+    Concrete,
+    PavingStones,
+    Gravel,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
@@ -137,6 +162,10 @@ pub enum FeatureContent {
     Water,
     /// Outlines of woods, hedges, vineyards...
     Vegetation,
+    /// Centre lines, only of those on the ground: the address leaves out bridges and tunnels.
+    Roads,
+    /// Outlines of car parks, squares...
+    PavedAreas,
     Gradients,
     Curves,
     /// The shape of whole lines, on which kilometre points are placed.
@@ -179,6 +208,11 @@ pub enum Field {
     Side,
     /// Whether there is always water. When it means `Intermittent`, the feature is left out.
     Permanence,
+    /// In metres.
+    Width,
+    LaneCount,
+    /// From 1 for the main roads of the country to 6 for paths.
+    Importance,
     /// 0 on the ground, above it on a bridge, below it in a pipe. Water is only read on the ground.
     Layer,
 }
@@ -312,6 +346,7 @@ impl Source {
         );
         self.location(&self.address)?;
         self.validate_vegetation()?;
+        self.validate_paving()?;
         self.validate_fields()
     }
 
@@ -345,6 +380,43 @@ impl Source {
             );
         }
         Ok(())
+    }
+
+    fn validate_paving(&self) -> anyhow::Result<()> {
+        let content = match self.kind {
+            SourceKind::Wfs { content, .. } | SourceKind::GeoJson { content } => Some(content),
+            _ => None,
+        };
+        let is_required = matches!(
+            content,
+            Some(FeatureContent::Roads | FeatureContent::PavedAreas)
+        );
+        ensure!(
+            !(is_required && self.paving.is_empty()),
+            "paving: required for this content"
+        );
+        ensure!(
+            is_required || self.kind == SourceKind::Overpass || self.paving.is_empty(),
+            "paving: not used by this kind of source"
+        );
+        for (word, paving) in &self.paving {
+            ensure!(
+                paving
+                    .usual_width
+                    .map_or(content != Some(FeatureContent::Roads), |width| {
+                        width.is_finite() && width > 0.0
+                    }),
+                "paving.{word}: usual_width: expected a number above 0"
+            );
+        }
+        Ok(())
+    }
+
+    pub(crate) fn paving(&self, word: &str) -> anyhow::Result<Paving> {
+        self.paving
+            .get(word)
+            .copied()
+            .with_context(|| format!("no surface is chosen for {word:?}"))
     }
 
     pub(crate) fn planting(&self, word: &str) -> anyhow::Result<Planting> {
@@ -456,7 +528,8 @@ impl FeatureContent {
             ),
             Self::Buildings => (&[], &[Identifier, Name, Height, Use]),
             Self::Water => (&[], &[Identifier, Permanence, Layer]),
-            Self::Vegetation => (&[Category], &[Identifier]),
+            Self::Vegetation | Self::PavedAreas => (&[Category], &[Identifier]),
+            Self::Roads => (&[Category], &[Identifier, Width, LaneCount, Importance]),
             Self::Gradients => (
                 &[Line, KilometrePoint, EndKilometrePoint, Gradient],
                 &[
@@ -547,6 +620,7 @@ mod tests {
             fields: BTreeMap::new(),
             meanings: BTreeMap::new(),
             vegetation: BTreeMap::new(),
+            paving: BTreeMap::new(),
             approximate_megabytes: None,
             elevation: ElevationContent::Ground,
             reaches_horizon: false,
