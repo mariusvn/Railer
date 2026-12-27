@@ -17,7 +17,11 @@ use crate::cab::Cab;
 use crate::cameras::{CameraTargets, Cameras, View, windscreen_area};
 use crate::driving::LeverMemory;
 use crate::editor::Editor;
+<<<<<<< current
 use crate::editor::view::EditorAction;
+=======
+use crate::fast_run::{FastRun, FastRunRequest};
+>>>>>>> streaming
 use crate::input::InputState;
 use crate::loading::Loading;
 use crate::renderer::{CpuStep, MeteringArea, Renderer, direction_to_sun};
@@ -25,6 +29,7 @@ use crate::scene::{Camera, ModelInstance, Scene};
 use crate::settings::UserSettings;
 use crate::simulation::{PlacedVehicle, Simulation, TrainRequest};
 use crate::sound_state::{Listener, SoundState};
+use crate::streaming::{Streaming, Viewer, Way};
 use crate::terrain::Terrain;
 use crate::trip_request::{DEFAULT_START_TIME, TripRequest, format_clock_time, parse_clock_time};
 use crate::vegetation::GrassField;
@@ -34,6 +39,7 @@ use crate::vegetation::{Air, MovingVehicle};
 const MAXIMUM_FRAME_TIME: Duration = Duration::from_millis(100);
 /// Height of the sun, as the vertical part of its direction, below which the desk needs lighting.
 const DUSK_SUN_HEIGHT: f32 = 0.0;
+const FAST_RUN_SPEEDS: std::ops::RangeInclusive<f64> = 1.0..=1000.0;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -84,6 +90,8 @@ pub struct LoadedRoute {
     /// Missing during a test drive: the editor has it.
     pub grass_field: Option<GrassField>,
     pub objects: Vec<ModelInstance>,
+    /// Missing during a test drive: the editor then shows the surroundings.
+    pub streaming: Option<Streaming>,
 }
 
 /// Those opened with F1 to F3.
@@ -113,6 +121,10 @@ pub struct GameState {
     pub current_trip: Option<CurrentTrip>,
     pub editor: Option<Editor>,
     pub cameras: Cameras,
+    /// Kept when it is over, for its results.
+    pub fast_run: Option<FastRun>,
+    /// Around which everything was loaded.
+    streamed_cut_count: u32,
     /// Of the leading vehicle, or why there is none to show.
     pub cab: Result<Cab, String>,
     pub scene: Scene,
@@ -150,6 +162,8 @@ impl GameState {
             current_trip: None,
             editor: None,
             cameras: Cameras::default(),
+            fast_run: None,
+            streamed_cut_count: 0,
             cab: Err("no train is placed yet".to_owned()),
             scene: Scene {
                 camera: Camera {
@@ -208,8 +222,11 @@ impl GameState {
         }
         renderer.cpu_timings.record(CpuStep::Simulation);
         self.update_editor(renderer);
+        self.advance_fast_run(frame_time, renderer);
         let placed_vehicles = self.update_view(elapsed);
         renderer.cpu_timings.record(CpuStep::ViewUpdate);
+        self.update_streaming(renderer);
+        renderer.cpu_timings.record(CpuStep::Streaming);
         self.update_sound(&placed_vehicles);
         self.input.end_frame();
     }
@@ -233,6 +250,12 @@ impl GameState {
             && self.cameras.update(camera, &self.input, &targets, elapsed)
         {
             self.scene.camera_cut_count = self.scene.camera_cut_count.wrapping_add(1);
+        }
+        if let (Some(run), Some(trip)) = (&self.fast_run, &self.simulation.trip)
+            && !run.is_over
+        {
+            let track = &self.simulation.world.track;
+            run.place_camera(&mut self.scene.camera, &trip.path, track);
         }
         if let Some(trip) = &self.current_trip {
             let local_time = trip.start_time + self.simulation.elapsed_seconds();
@@ -260,6 +283,7 @@ impl GameState {
         placed_vehicles
     }
 
+<<<<<<< current
     /// Before each image, once the camera and the trains are in place.
     pub fn update_vegetation(&self, renderer: &mut Renderer) {
         let editor = self.editor.as_ref();
@@ -299,6 +323,89 @@ impl GameState {
             ..Air::default()
         };
         renderer.update_vegetation(air, self.scene.camera.position, field, terrain);
+=======
+    /// Loads what the train or the camera will need. Also run before a screenshot, which must not show
+    /// a place that is still loading.
+    pub fn update_streaming(&mut self, renderer: &mut Renderer) {
+        // The loading screen does it for the place where the trip starts.
+        if self.screen == Screen::Loading {
+            return;
+        }
+        let Some(route) = &mut self.loaded_route else {
+            return;
+        };
+        let Some(streaming) = &mut route.streaming else {
+            return;
+        };
+        // A loading screen may have been left before its end.
+        streaming.set_hurried(false);
+        let viewer = Viewer {
+            camera: self.scene.camera.position,
+            way: way_ahead(&self.simulation, self.fast_run.as_ref()),
+        };
+        let mut has_ground_changed = false;
+        if self.streamed_cut_count != self.scene.camera_cut_count {
+            self.streamed_cut_count = self.scene.camera_cut_count;
+            has_ground_changed = streaming.load_around(&viewer, &mut route.terrain, renderer);
+        }
+        has_ground_changed |= streaming.update(&viewer, &mut route.terrain, renderer);
+        if has_ground_changed {
+            route.objects = streaming.place_objects(&route.terrain);
+        }
+    }
+
+    /// Drives the camera along the path of the trip, whatever the train does.
+    pub fn start_fast_run(
+        &mut self,
+        request: &FastRunRequest,
+        renderer: &Renderer,
+    ) -> anyhow::Result<()> {
+        ensure!(
+            FAST_RUN_SPEEDS.contains(&request.speed_kilometres_per_hour),
+            "speed_kilometres_per_hour: expected a number from {} to {}, got {}",
+            FAST_RUN_SPEEDS.start(),
+            FAST_RUN_SPEEDS.end(),
+            request.speed_kilometres_per_hour
+        );
+        ensure!(
+            request.target_frames_per_second.is_finite() && request.target_frames_per_second > 0.0,
+            "target_frames_per_second: expected a number above 0, got {}",
+            request.target_frames_per_second
+        );
+        let trip = self
+            .simulation
+            .trip
+            .as_ref()
+            .filter(|_| self.screen == Screen::Driving)
+            .context("there is no path to follow: start a trip first")?;
+        self.fast_run = Some(FastRun::new(
+            request,
+            trip.path.length(),
+            renderer.graphics_memory(),
+        ));
+        self.cameras.select(View::Free);
+        self.cameras.cut();
+        Ok(())
+    }
+
+    fn advance_fast_run(&mut self, frame_time: Duration, renderer: &Renderer) {
+        let (Some(run), Some(trip)) = (&mut self.fast_run, &self.simulation.trip) else {
+            return;
+        };
+        if run.is_over {
+            return;
+        }
+        let streaming = self
+            .loaded_route
+            .as_ref()
+            .and_then(|route| route.streaming.as_ref());
+        let late_tile_count = streaming.map_or(0, Streaming::late_tile_count);
+        let detail_bytes = streaming.map_or(0, Streaming::detail_bytes);
+        let length = trip.path.length();
+        if run.advance(frame_time, length, late_tile_count, detail_bytes) {
+            run.graphics_memory[1] = renderer.graphics_memory();
+        }
+>>>>>>> streaming
     }
 
     fn show_cab(&mut self, placed_vehicles: &[PlacedVehicle], elapsed: Duration) {
@@ -516,6 +623,7 @@ impl GameState {
         self.simulation.place_train(request, renderer)?;
         self.load_cab(renderer);
         self.current_trip = None;
+        self.fast_run = None;
         self.levers = LeverMemory::default();
         self.sound = SoundState::default();
         self.cameras.cut();
@@ -526,8 +634,28 @@ impl GameState {
     fn leave_trip(&mut self) {
         self.simulation.remove_player_train();
         self.current_trip = None;
+        self.fast_run = None;
         self.levers = LeverMemory::default();
         self.input.release_scripts();
         self.sound = SoundState::default();
     }
+}
+
+fn way_ahead<'a>(simulation: &'a Simulation, fast_run: Option<&FastRun>) -> Option<Way<'a>> {
+    let track = &simulation.world.track;
+    if let Some(run) = fast_run.filter(|run| !run.is_over) {
+        return Some(Way {
+            path: &simulation.trip.as_ref()?.path,
+            track,
+            distance: run.distance,
+            speed: run.speed,
+        });
+    }
+    let train = simulation.player_train()?;
+    Some(Way {
+        path: &train.path,
+        track,
+        distance: train.front_distance(),
+        speed: train.speed(),
+    })
 }

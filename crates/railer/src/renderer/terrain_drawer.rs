@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec2, DVec3, Vec2, Vec3};
-use wgpu::util::{BufferInitDescriptor, DeviceExt, TextureDataOrder};
+use wgpu::util::{BufferInitDescriptor, DeviceExt};
 
 use super::ballast_drawer::{BallastDrawer, BallastPipelines, BedChunk};
 use super::fullscreen_pass::create_bind_group;
@@ -19,9 +19,10 @@ use super::passes::{
 };
 use super::scene_drawer::FrameContent;
 use super::static_mesh::Frustum;
+use super::upload_budget::{UploadBudget, create_texture};
 use crate::terrain::{
     BLOCK_QUADS, COARSEST_LEVEL, DisplayedTile, LevelLayout, LoadedTile, SAMPLE_SPACING, TILE_SIZE,
-    TileCoordinates, levels, surface_height, texture_level_count,
+    TileCoordinates, levels, surface_height,
 };
 
 /// Metres. Must match shaders/terrain.wgsl, which also says when a level turns into the next one: it
@@ -107,10 +108,25 @@ struct TileShape {
     coarsest_heights: Vec<f32>,
 }
 
-struct UploadedTile {
+/// A version of a tile that is on the graphics card.
+pub struct UploadedTile {
     shape: TileShape,
     bind_group: wgpu::BindGroup,
     image_bytes: u64,
+    /// Without the image.
+    other_bytes: u64,
+}
+
+/// Sends tiles to the graphics card, from any thread.
+#[derive(Clone)]
+pub struct TileUploader {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    /// For the tiles without water nor track, or without image: far from both, or fully transparent.
+    no_surroundings: wgpu::TextureView,
+    no_image: wgpu::TextureView,
 }
 
 /// A square of `BLOCK_QUADS` quads on each side, at one level of detail.
@@ -132,18 +148,14 @@ struct DrawnBlock {
 }
 
 pub struct TerrainDrawer {
-    tile_layout: wgpu::BindGroupLayout,
+    pub uploader: TileUploader,
     index_buffer: wgpu::Buffer,
     instance_buffer: wgpu::Buffer,
-    sampler: wgpu::Sampler,
     pub materials: GroundMaterials,
     ballast: BallastDrawer,
     /// Stands still in screenshots, so that their images can be averaged.
     water_time: f32,
     first_frame: Instant,
-    /// For the tiles without water nor track, or without image: far from both, or fully transparent.
-    no_surroundings: wgpu::TextureView,
-    no_image: wgpu::TextureView,
     tiles: Vec<UploadedTile>,
     blocks: Vec<DrawnBlock>,
 }
@@ -193,8 +205,25 @@ impl TerrainDrawer {
             ],
         });
         let materials = GroundMaterials::new(device, queue);
+        let create_texel = |format, texel: &[u8]| {
+            create_texture(device, queue, None, "no terrain", format, 1, texel)
+        };
         Self {
-            tile_layout,
+            uploader: TileUploader {
+                device: device.clone(),
+                queue: queue.clone(),
+                layout: tile_layout,
+                sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                    label: Some("terrain"),
+                    mag_filter: wgpu::FilterMode::Linear,
+                    min_filter: wgpu::FilterMode::Linear,
+                    mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                    anisotropy_clamp: ANISOTROPY,
+                    ..Default::default()
+                }),
+                no_surroundings: create_texel(wgpu::TextureFormat::Rg8Unorm, &[0; 2]),
+                no_image: create_texel(wgpu::TextureFormat::Rgba8UnormSrgb, &[0; 4]),
+            },
             ballast: BallastDrawer::new(device),
             materials,
             water_time: 0.0,
@@ -207,28 +236,6 @@ impl TerrainDrawer {
             instance_buffer: create_instance_buffer(
                 device,
                 INITIAL_BLOCK_CAPACITY * size_of::<BlockInstance>() as wgpu::BufferAddress,
-            ),
-            sampler: device.create_sampler(&wgpu::SamplerDescriptor {
-                label: Some("terrain"),
-                mag_filter: wgpu::FilterMode::Linear,
-                min_filter: wgpu::FilterMode::Linear,
-                mipmap_filter: wgpu::MipmapFilterMode::Linear,
-                anisotropy_clamp: ANISOTROPY,
-                ..Default::default()
-            }),
-            no_surroundings: create_texture(
-                device,
-                queue,
-                wgpu::TextureFormat::Rg8Unorm,
-                1,
-                &[0; 2],
-            ),
-            no_image: create_texture(
-                device,
-                queue,
-                wgpu::TextureFormat::Rgba8UnormSrgb,
-                1,
-                &[0; 4],
             ),
             tiles: Vec::new(),
             blocks: Vec::new(),
@@ -258,7 +265,7 @@ impl TerrainDrawer {
                 label: Some(label),
                 bind_group_layouts: &[
                     Some(first_layout),
-                    Some(&self.tile_layout),
+                    Some(&self.uploader.layout),
                     Some(&self.materials.layout),
                 ],
                 immediate_size: 0,
@@ -336,93 +343,33 @@ impl TerrainDrawer {
         self.ballast.set_chunks(device, chunks);
     }
 
-    /// Replaces the previous version of the tile. Up to 35 MB for the most detailed ones, image
-    /// included: at most one per frame while driving.
-    pub fn upload_tile(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, tile: &LoadedTile) {
-        let LoadedTile {
-            displayed,
-            textures,
-            ..
-        } = tile;
-        let previous = self
+    /// Returns the previous version of the tile, if any.
+    pub fn replace_tile(&mut self, tile: UploadedTile) -> Option<UploadedTile> {
+        let known = self
             .tiles
-            .iter()
-            .position(|known| known.shape.coordinates == displayed.coordinates);
+            .iter_mut()
+            .find(|known| known.shape.coordinates == tile.shape.coordinates);
+        match known {
+            Some(known) => Some(std::mem::replace(known, tile)),
+            None => {
+                self.tiles.push(tile);
+                None
+            }
+        }
+    }
+
+    /// Replaces the previous version of the tile. Up to 35 MB for the most detailed ones, image
+    /// included, all at once: while driving, tiles go through `TileUploader` instead.
+    pub fn upload_tile(&mut self, tile: &LoadedTile) {
         let used_image_bytes: u64 = self
             .tiles
             .iter()
-            .enumerate()
-            .filter(|(index, _)| Some(*index) != previous)
-            .map(|(_, tile)| tile.image_bytes)
+            .filter(|known| known.shape.coordinates != tile.displayed.coordinates)
+            .map(|known| known.image_bytes)
             .sum();
-
-        let mut image_view = self.no_image.clone();
-        let mut image_bytes = 0;
-        if let Some(image) = &textures.image {
-            let mut texels = image.texels.as_slice();
-            let mut side = image.side;
-            while side > 1 && used_image_bytes + size_of_val(texels) as u64 > IMAGE_MEMORY_BUDGET {
-                texels = &texels[side * side..];
-                side /= 2;
-            }
-            image_bytes = size_of_val(texels) as u64;
-            image_view = create_texture(
-                device,
-                queue,
-                wgpu::TextureFormat::Rgba8UnormSrgb,
-                side,
-                bytemuck::cast_slice(texels),
-            );
-        }
-        let surroundings_view = if textures.surroundings.is_empty() {
-            self.no_surroundings.clone()
-        } else {
-            create_texture(
-                device,
-                queue,
-                wgpu::TextureFormat::Rg8Unorm,
-                textures.side,
-                bytemuck::cast_slice(&textures.surroundings),
-            )
-        };
-        let slope_view = create_texture(
-            device,
-            queue,
-            wgpu::TextureFormat::Rg16Float,
-            textures.side,
-            bytemuck::cast_slice(&textures.slopes),
-        );
-        let height_buffer = device.create_buffer_init(&BufferInitDescriptor {
-            label: Some("terrain heights"),
-            contents: bytemuck::cast_slice(&displayed.heights),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        let uniform_buffer = device.create_buffer_init(&BufferInitDescriptor {
-            label: Some("terrain tile"),
-            contents: bytemuck::bytes_of(&TileUniforms::new(displayed)),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let uploaded = UploadedTile {
-            bind_group: create_bind_group(
-                device,
-                "terrain tile",
-                &self.tile_layout,
-                &[
-                    height_buffer.as_entire_binding(),
-                    uniform_buffer.as_entire_binding(),
-                    wgpu::BindingResource::TextureView(&slope_view),
-                    wgpu::BindingResource::TextureView(&surroundings_view),
-                    wgpu::BindingResource::TextureView(&image_view),
-                    wgpu::BindingResource::Sampler(&self.sampler),
-                ],
-            ),
-            shape: TileShape::new(displayed),
-            image_bytes,
-        };
-        match previous {
-            Some(index) => self.tiles[index] = uploaded,
-            None => self.tiles.push(uploaded),
-        }
+        let available_bytes = IMAGE_MEMORY_BUDGET.saturating_sub(used_image_bytes);
+        let uploaded = self.uploader.upload(tile, available_bytes, None);
+        self.replace_tile(uploaded);
     }
 
     /// Chooses the blocks that the passes of the frame will draw.
@@ -518,6 +465,99 @@ impl TerrainDrawer {
                 render_pass.draw_indexed(0..INDEX_COUNT, 0, instances);
             }
         }
+    }
+}
+
+impl TileUploader {
+    /// The image loses its largest levels until it fits. With a budget, waits for the frames to have
+    /// room for each part of the tile.
+    pub fn upload(
+        &self,
+        tile: &LoadedTile,
+        largest_image_bytes: u64,
+        budget: Option<&UploadBudget>,
+    ) -> UploadedTile {
+        let Self { device, queue, .. } = self;
+        let LoadedTile {
+            displayed,
+            textures,
+            ..
+        } = tile;
+        let upload = |format, side, texels: &[u8]| {
+            create_texture(device, queue, budget, "terrain", format, side, texels)
+        };
+
+        let mut image_view = self.no_image.clone();
+        let mut image_bytes = 0;
+        if let Some(image) = &textures.image {
+            let mut texels = image.texels.as_slice();
+            let mut side = image.side;
+            while side > 1 && size_of_val(texels) as u64 > largest_image_bytes {
+                texels = &texels[side * side..];
+                side /= 2;
+            }
+            image_bytes = size_of_val(texels) as u64;
+            image_view = upload(
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+                side,
+                bytemuck::cast_slice(texels),
+            );
+        }
+        let surroundings_view = if textures.surroundings.is_empty() {
+            self.no_surroundings.clone()
+        } else {
+            upload(
+                wgpu::TextureFormat::Rg8Unorm,
+                textures.side,
+                bytemuck::cast_slice(&textures.surroundings),
+            )
+        };
+        let slope_view = upload(
+            wgpu::TextureFormat::Rg16Float,
+            textures.side,
+            bytemuck::cast_slice(&textures.slopes),
+        );
+        let heights: &[u8] = bytemuck::cast_slice(&displayed.heights);
+        if let Some(budget) = budget {
+            budget.take(heights.len() as u64);
+        }
+        let height_buffer = device.create_buffer_init(&BufferInitDescriptor {
+            label: Some("terrain heights"),
+            contents: heights,
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let uniform_buffer = device.create_buffer_init(&BufferInitDescriptor {
+            label: Some("terrain tile"),
+            contents: bytemuck::bytes_of(&TileUniforms::new(displayed)),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        UploadedTile {
+            bind_group: create_bind_group(
+                device,
+                "terrain tile",
+                &self.layout,
+                &[
+                    height_buffer.as_entire_binding(),
+                    uniform_buffer.as_entire_binding(),
+                    wgpu::BindingResource::TextureView(&slope_view),
+                    wgpu::BindingResource::TextureView(&surroundings_view),
+                    wgpu::BindingResource::TextureView(&image_view),
+                    wgpu::BindingResource::Sampler(&self.sampler),
+                ],
+            ),
+            shape: TileShape::new(displayed),
+            image_bytes,
+            other_bytes: (heights.len()
+                + size_of_val(textures.slopes.as_slice())
+                + size_of_val(textures.surroundings.as_slice())) as u64,
+        }
+    }
+}
+
+impl UploadedTile {
+    /// On the graphics card.
+    pub fn byte_count(&self) -> u64 {
+        self.image_bytes + self.other_bytes
     }
 }
 
@@ -706,36 +746,6 @@ fn create_instance_buffer(device: &wgpu::Device, size: wgpu::BufferAddress) -> w
         usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })
-}
-
-/// `texels` holds all the levels, down to one texel.
-fn create_texture(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    format: wgpu::TextureFormat,
-    side: usize,
-    texels: &[u8],
-) -> wgpu::TextureView {
-    let texture = device.create_texture_with_data(
-        queue,
-        &wgpu::TextureDescriptor {
-            label: Some("terrain"),
-            size: wgpu::Extent3d {
-                width: side as u32,
-                height: side as u32,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: texture_level_count(side),
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        },
-        TextureDataOrder::MipMajor,
-        texels,
-    );
-    texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
 #[cfg(test)]

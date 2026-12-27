@@ -24,12 +24,17 @@ mod range_allocator;
 mod scene_drawer;
 mod shaders;
 mod shadows;
+mod sky_visibility;
 mod static_mesh;
 mod temporal;
 mod terrain_drawer;
 mod texture_pool;
 mod timings;
+<<<<<<< current
 mod vegetation_drawer;
+=======
+mod upload_budget;
+>>>>>>> streaming
 mod watched_file;
 
 use std::path::Path;
@@ -41,9 +46,14 @@ use glam::{DVec3, Vec2, Vec3};
 use winit::window::Window;
 
 use crate::scene::{ModelId, Scene};
+<<<<<<< current
 use crate::terrain::{LoadedTile, Terrain};
 use crate::track_mesh::TrackMeshes;
 use crate::vegetation::{Air, GrassField, PlantLibrary, TilePlants};
+=======
+use crate::streaming::SkyGrid;
+use crate::terrain::{LoadedTile, TileCoordinates};
+>>>>>>> streaming
 use ambient_occlusion::AmbientOcclusionPass;
 use atmosphere::AtmosphereParameters;
 pub use atmosphere::{UniversalTime, direction_to_sun};
@@ -70,10 +80,13 @@ pub use profile::{ActiveProfile, PROFILE_VALUES, list_profiles};
 use scene_drawer::{FrameContent, SceneDrawer};
 use shaders::ShaderSources;
 use shadows::ShadowView;
-pub use static_mesh::{StaticMesh, StaticMeshGroup, StaticMeshPart};
+pub use sky_visibility::SKY_RANGE;
+pub use static_mesh::{MeshBatch, PreparedMesh, StaticMesh, StaticMeshGroup, StaticMeshPart};
 use temporal::{TemporalAntiAliasing, TemporalHistory, TemporalPass};
+pub use terrain_drawer::{TileUploader, UploadedTile};
 use texture_pool::{TextureKey, TexturePool};
 use timings::PassTimings;
+pub use upload_budget::UploadBudget;
 
 const RELOAD_CHECK_INTERVAL: Duration = Duration::from_millis(500);
 /// Metres in one frame. Beyond, the camera did not move but jumped somewhere else.
@@ -371,6 +384,7 @@ impl Renderer {
 
     pub fn clear_terrain(&mut self) {
         self.light_passes.terrain.clear();
+<<<<<<< current
         self.light_passes.vegetation.clear();
     }
 
@@ -397,12 +411,41 @@ impl Renderer {
         let vegetation = &mut self.light_passes.vegetation;
         vegetation.air = air;
         vegetation.grow_grass(&self.queue, camera, field, terrain);
+=======
+        self.light_passes.sky_visibility.clear();
+>>>>>>> streaming
+    }
+
+    /// For the threads that prepare tiles.
+    pub fn tile_uploader(&self) -> TileUploader {
+        self.light_passes.terrain.uploader.clone()
+    }
+
+    /// Shows a tile that is already on the graphics card. Returns its previous version, if any.
+    pub fn replace_terrain_tile(&mut self, tile: UploadedTile) -> Option<UploadedTile> {
+        self.light_passes.terrain.replace_tile(tile)
+    }
+
+    /// How much of the sky is seen from this tile. Only useful closer than `SKY_RANGE`.
+    pub fn show_sky_grid(&mut self, tile: TileCoordinates, grid: &SkyGrid) {
+        self.light_passes
+            .sky_visibility
+            .show_tile(&self.queue, tile, grid);
+    }
+
+    /// Frees the memory of what was sent, without waiting for the next frame.
+    pub fn flush_uploads(&self) {
+        self.queue.submit([]);
+    }
+
+    /// Bytes in use on the graphics card. Slow.
+    pub fn graphics_memory(&self) -> Option<u64> {
+        let report = self.device.generate_allocator_report()?;
+        Some(report.total_allocated_bytes)
     }
 
     pub fn upload_terrain_tile(&mut self, tile: &LoadedTile) {
-        self.light_passes
-            .terrain
-            .upload_tile(&self.device, &self.queue, tile);
+        self.light_passes.terrain.upload_tile(tile);
         // Frees the upload memory between tiles.
         self.queue.submit([]);
     }
@@ -443,8 +486,28 @@ impl Renderer {
     }
 
     pub fn add_static_mesh(&mut self, group: StaticMeshGroup, mesh: StaticMesh) {
+        if let Some(mesh) = PreparedMesh::new(mesh) {
+            self.scene_drawer
+                .add_static_mesh(&self.device, &self.queue, group, mesh, None);
+        }
+    }
+
+    pub fn add_batch_mesh(&mut self, group: StaticMeshGroup, batch: MeshBatch, mesh: PreparedMesh) {
         self.scene_drawer
+<<<<<<< current
             .add_static_mesh(&self.device, &self.queue, group, mesh, WHITE_TEXTURE);
+=======
+            .add_static_mesh(&self.device, &self.queue, group, mesh, Some(batch));
+    }
+
+    /// Also decides for the meshes that are added to it later. Batches are shown until they are hidden.
+    pub fn show_mesh_batch(&mut self, group: StaticMeshGroup, batch: MeshBatch, is_shown: bool) {
+        self.scene_drawer.show_mesh_batch(group, batch, is_shown);
+    }
+
+    pub fn remove_mesh_batch(&mut self, group: StaticMeshGroup, batch: MeshBatch) {
+        self.scene_drawer.remove_mesh_batch(group, batch);
+>>>>>>> streaming
     }
 
     pub fn window_size(&self) -> (u32, u32) {
@@ -819,6 +882,9 @@ impl Renderer {
             has_terrain: !self.light_passes.terrain.is_empty(),
             is_remembered: is_window,
         };
+        self.light_passes
+            .sky_visibility
+            .prepare_frame(&self.queue, scene.camera.position);
         let is_scene_replaced =
             self.scene_drawer
                 .prepare_frame(&self.device, &self.queue, &self.layouts, &content);

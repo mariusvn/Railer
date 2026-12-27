@@ -6,6 +6,7 @@ use glam::{DVec3, Mat3, Quat, Vec3, Vec4};
 
 use super::geometry_store::{GeometryStore, StoredGeometry};
 use super::model::Vertex;
+use crate::terrain::TileCoordinates;
 
 /// Meshes that are replaced together.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -16,6 +17,13 @@ pub enum StaticMeshGroup {
 }
 
 pub const STATIC_MESH_GROUP_COUNT: usize = 2;
+
+/// Meshes of a group that are shown, hidden and removed together.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct MeshBatch {
+    pub tile: TileCoordinates,
+    pub is_detailed: bool,
+}
 
 /// Single-sided, triangles counter-clockwise seen from outside.
 pub struct StaticMesh {
@@ -36,7 +44,18 @@ pub struct StaticMeshPart {
     pub casts_shadow: bool,
 }
 
+/// A mesh and what the renderer has to know about it, which any thread can find.
+pub struct PreparedMesh {
+    mesh: StaticMesh,
+    /// Relative to the origin.
+    sphere_center: Vec3,
+    sphere_radius: f32,
+    /// One per part.
+    are_parts_thin: Vec<bool>,
+}
+
 pub struct UploadedStaticMesh {
+    pub batch: Option<MeshBatch>,
     pub origin: DVec3,
     pub geometry: StoredGeometry,
     /// Among the material textures.
@@ -53,8 +72,9 @@ pub struct UploadedPart {
     pub is_thin: bool,
 }
 
-impl UploadedStaticMesh {
+impl PreparedMesh {
     /// Returns nothing for a mesh without triangles.
+<<<<<<< current
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -62,6 +82,9 @@ impl UploadedStaticMesh {
         mesh: StaticMesh,
         texture: u32,
     ) -> Option<Self> {
+=======
+    pub fn new(mesh: StaticMesh) -> Option<Self> {
+>>>>>>> streaming
         if mesh.vertices.is_empty() || mesh.indices.is_empty() {
             return None;
         }
@@ -76,27 +99,61 @@ impl UploadedStaticMesh {
         let sphere_radius = positions()
             .map(|position| position.distance(sphere_center))
             .fold(0.0, f32::max);
+        let are_parts_thin = mesh
+            .parts
+            .iter()
+            .map(|part| {
+                let range = &part.index_range;
+                mesh.indices[range.start as usize..range.end as usize]
+                    .iter()
+                    .any(|&index| mesh.vertices[index as usize].half_width > 0.0)
+            })
+            .collect();
         Some(Self {
+            mesh,
+            sphere_center,
+            sphere_radius,
+            are_parts_thin,
+        })
+    }
+
+    pub fn byte_count(&self) -> u64 {
+        (size_of_val(self.mesh.vertices.as_slice()) + size_of_val(self.mesh.indices.as_slice()))
+            as u64
+    }
+}
+
+impl UploadedStaticMesh {
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        geometry_store: &mut GeometryStore,
+        prepared: PreparedMesh,
+        batch: Option<MeshBatch>,
+    ) -> Self {
+        let PreparedMesh {
+            mesh,
+            sphere_center,
+            sphere_radius,
+            are_parts_thin,
+        } = prepared;
+        Self {
+            batch,
             origin: mesh.origin,
             geometry: geometry_store.add(device, queue, &mesh.vertices, &mesh.indices),
             texture,
             parts: mesh
                 .parts
                 .into_iter()
-                .map(|description| {
-                    let range = &description.index_range;
-                    let is_thin = mesh.indices[range.start as usize..range.end as usize]
-                        .iter()
-                        .any(|&index| mesh.vertices[index as usize].half_width > 0.0);
-                    UploadedPart {
-                        description,
-                        is_thin,
-                    }
+                .zip(are_parts_thin)
+                .map(|(description, is_thin)| UploadedPart {
+                    description,
+                    is_thin,
                 })
                 .collect(),
             sphere_center,
             sphere_radius,
-        })
+        }
     }
 }
 

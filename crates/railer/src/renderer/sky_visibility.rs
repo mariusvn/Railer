@@ -1,0 +1,123 @@
+//! Keeps the sky visibility of the tiles around the camera on the graphics card, for
+//! shaders/sky_visibility.wgsl.
+
+use bytemuck::{Pod, Zeroable};
+use glam::{DVec2, DVec3, IVec2, Vec2};
+
+use crate::streaming::{SKY_CELLS_PER_SIDE, SkyGrid};
+use crate::terrain::TileCoordinates;
+
+/// Must match the shader. The place of a tile only depends on its coordinates: two tiles closer than
+/// `SKY_RANGE` to the camera never have the same.
+const TILES_PER_SIDE: i32 = 4;
+const TILE_COUNT: usize = (TILES_PER_SIDE * TILES_PER_SIDE) as usize;
+/// Metres from the camera to the nearest point of the tiles that the shader needs.
+pub const SKY_RANGE: f64 = 1500.0;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct SkyTile {
+    coordinates: IVec2,
+    base: f32,
+    is_filled: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct SkyWindow {
+    camera_tile: IVec2,
+    camera_in_tile: Vec2,
+    tiles: [SkyTile; TILE_COUNT],
+}
+
+pub struct SkyVisibility {
+    window: SkyWindow,
+    pub uniform_buffer: wgpu::Buffer,
+    texture: wgpu::Texture,
+    pub cells: wgpu::TextureView,
+}
+
+impl SkyVisibility {
+    pub fn new(device: &wgpu::Device) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sky visibility"),
+            size: wgpu::Extent3d {
+                width: SKY_CELLS_PER_SIDE as u32,
+                height: SKY_CELLS_PER_SIDE as u32,
+                depth_or_array_layers: TILE_COUNT as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        Self {
+            window: SkyWindow::zeroed(),
+            uniform_buffer: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("sky visibility"),
+                size: size_of::<SkyWindow>() as wgpu::BufferAddress,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            cells: texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            }),
+            texture,
+        }
+    }
+
+    /// For a change of route.
+    pub fn clear(&mut self) {
+        self.window = SkyWindow::zeroed();
+    }
+
+    /// Does nothing for a tile that is already there.
+    pub fn show_tile(&mut self, queue: &wgpu::Queue, tile: TileCoordinates, grid: &SkyGrid) {
+        let layer = tile.south.rem_euclid(TILES_PER_SIDE) * TILES_PER_SIDE
+            + tile.east.rem_euclid(TILES_PER_SIDE);
+        let shown = &mut self.window.tiles[layer as usize];
+        let coordinates = IVec2::new(tile.east, tile.south);
+        if shown.is_filled != 0 && shown.coordinates == coordinates {
+            return;
+        }
+        *shown = SkyTile {
+            coordinates,
+            base: grid.base as f32,
+            is_filled: 1,
+        };
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: 0,
+                    y: 0,
+                    z: layer as u32,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&grid.cells),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some((SKY_CELLS_PER_SIDE * size_of::<[u16; 4]>()) as u32),
+                rows_per_image: None,
+            },
+            wgpu::Extent3d {
+                width: SKY_CELLS_PER_SIDE as u32,
+                height: SKY_CELLS_PER_SIDE as u32,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
+    pub fn prepare_frame(&mut self, queue: &wgpu::Queue, camera: DVec3) {
+        let position = DVec2::new(camera.x, camera.z);
+        let tile = TileCoordinates::containing(position);
+        self.window.camera_tile = IVec2::new(tile.east, tile.south);
+        self.window.camera_in_tile = (position - tile.corner()).as_vec2();
+        queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&self.window));
+    }
+}

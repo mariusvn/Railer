@@ -19,6 +19,10 @@ fn sky_reflection(direction: vec3<f32>, roughness: f32) -> vec3<f32> {
     return UNIFORM_RADIANCE;
 }
 
+fn sky_visibility(camera_relative_position: vec3<f32>, normal: vec3<f32>) -> f32 {
+    return 1.0;
+}
+
 fn sun_color() -> vec3<f32> {
     return vec3<f32>(0.0);
 }

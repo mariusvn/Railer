@@ -5,7 +5,11 @@ use std::fs;
 use std::thread;
 use std::time::Duration;
 
+<<<<<<< current
 use glam::{DVec2, DVec3};
+=======
+use glam::DVec3;
+>>>>>>> streaming
 use railer_sim::format::imported_buildings::{self, BUILDINGS_FILE};
 use railer_sim::format::read_file;
 use railer_sim::format::route::RouteFile;
@@ -15,15 +19,15 @@ use railer_sim::track::Track;
 use railer_sim::trip::Trip;
 use railer_sim::world::World;
 
-use crate::building_mesh::build_building_meshes;
 use crate::catalogue::load_consist;
 use crate::editor::{RouteFolders, finish_interrupted_save};
 use crate::game::{CurrentTrip, GameState, LoadedRoute};
 use crate::platform_mesh::build_platform_meshes;
 use crate::renderer::{Renderer, StaticMeshGroup};
-use crate::scenery_objects::place_objects;
+use crate::scenery_objects::load_objects;
 use crate::simulation::{LoadedVehicle, ensure_content_name, load_track, load_vehicles};
-use crate::terrain::{EarthworkSlopes, GroundTrack, Terrain, TerrainLoader, terrain_directory};
+use crate::streaming::{Streaming, Viewer};
+use crate::terrain::Terrain;
 use crate::track_mesh::build_track_meshes;
 use crate::trip_request::{TripRequest, parse_clock_time};
 use crate::vegetation::{GrassField, Obstacles, Planter};
@@ -46,6 +50,8 @@ pub struct Loading {
     /// Why the trip cannot start. Loading then stops until the player leaves.
     pub error: Option<LoadingError>,
     content: Option<TripContent>,
+    /// To know how far the loading is.
+    most_missing_tiles: usize,
 }
 
 pub struct LoadingStep {
@@ -113,6 +119,7 @@ impl Loading {
             train_step: LoadingStep::new("Train", "models"),
             error: None,
             content: None,
+            most_missing_tiles: 1,
             request,
         };
         match loading.read_files() {
@@ -204,14 +211,23 @@ impl Loading {
             return false;
         };
         if self.track_step.state != LoadingStepState::Loaded {
-            if let Err(error) = load_surroundings(&self.request.route, content, state, renderer) {
-                self.track_step.state = LoadingStepState::Failed;
-                self.error = Some(LoadingError::new(ROUTE_ERROR, &error));
-                return false;
+            let step = &mut self.track_step;
+            match load_surroundings(&self.request, content, state, renderer) {
+                Ok(0) => {
+                    step.loaded_count = step.total_count;
+                    step.state = LoadingStepState::Loaded;
+                    self.train_step.state = LoadingStepState::Loading;
+                }
+                Ok(missing_count) => {
+                    self.most_missing_tiles = self.most_missing_tiles.max(missing_count);
+                    let ready_count = self.most_missing_tiles - missing_count;
+                    step.loaded_count = step.total_count * ready_count / self.most_missing_tiles;
+                }
+                Err(error) => {
+                    step.state = LoadingStepState::Failed;
+                    self.error = Some(LoadingError::new(ROUTE_ERROR, &error));
+                }
             }
-            self.track_step.loaded_count = self.track_step.total_count;
-            self.track_step.state = LoadingStepState::Loaded;
-            self.train_step.state = LoadingStepState::Loading;
             return false;
         }
         if let Some(model) = content.models.get(self.train_step.loaded_count) {
@@ -261,22 +277,17 @@ impl LoadingError {
     }
 }
 
-/// The track and the ground under it.
-fn load_surroundings(
+/// Everything that does not follow the train: the track, its platforms and the models along it.
+fn load_route(
     folder: &str,
     content: &TripContent,
     state: &mut GameState,
     renderer: &mut Renderer,
 ) -> anyhow::Result<()> {
-    if state
-        .loaded_route
-        .as_ref()
-        .is_some_and(|loaded_route| loaded_route.folder == folder)
-    {
-        return Ok(());
-    }
+    state.loaded_route = None;
     renderer.clear_all_static_meshes();
     renderer.clear_terrain();
+<<<<<<< current
     let ground_track = GroundTrack::new(
         &content.track_file,
         &content.track,
@@ -313,9 +324,78 @@ fn load_surroundings(
             grass_field.insert(plants);
             terrain.insert(tile.displayed);
         }
+=======
+    for mesh in build_track_meshes(&content.track_file, &content.track) {
+        renderer.add_static_mesh(StaticMeshGroup::Track, mesh);
     }
+    for mesh in build_platform_meshes(&content.track) {
+        renderer.add_static_mesh(StaticMeshGroup::Track, mesh);
+    }
+    let scenery = content.scenery.as_ref();
+    let objects = scenery
+        .map(|scenery| load_objects(scenery, renderer))
+        .unwrap_or_default();
+    state.loaded_route = Some(LoadedRoute {
+        folder: folder.to_owned(),
+        track_points: track_points(&content.track),
+        terrain: Terrain::default(),
+        objects: Vec::new(),
+        streaming: Some(Streaming::new(
+            folder,
+            &content.track_file,
+            &content.track,
+            scenery,
+            objects,
+            renderer,
+        )?),
+    });
+    Ok(())
+}
+
+/// The ground and the buildings around the place where the trip starts. The others load while the
+/// train runs. Returns the number of tiles still missing.
+fn load_surroundings(
+    request: &TripRequest,
+    content: &TripContent,
+    state: &mut GameState,
+    renderer: &mut Renderer,
+) -> anyhow::Result<usize> {
+    let is_loaded = |route: &LoadedRoute| route.folder == request.route;
+    if !state.loaded_route.as_ref().is_some_and(is_loaded) {
+        load_route(&request.route, content, state, renderer)?;
+    }
+    let Some(route) = &mut state.loaded_route else {
+        return Ok(0);
+    };
+    let Some(streaming) = &mut route.streaming else {
+        return Ok(0);
+    };
+    let origin = content.track.platform(request.origin).and_then(|platform| {
+        let middle = f64::midpoint(platform.start_distance, platform.end_distance);
+        let segment = content.track.segment(platform.segment)?;
+        Some(segment.pose_at(middle).position)
+    });
+    let viewer = Viewer {
+        camera: origin.unwrap_or_default(),
+        way: None,
+    };
+    streaming.set_hurried(true);
+    let has_ground_changed = streaming.update(&viewer, &mut route.terrain, renderer);
+    let missing_count = streaming.missing_count(viewer.camera);
+    if missing_count > 0 {
+        if !has_ground_changed {
+            thread::sleep(Duration::from_millis(1));
+        }
+        return Ok(missing_count);
+>>>>>>> streaming
+    }
+    streaming.set_hurried(false);
+    route.objects = streaming.place_objects(&route.terrain);
     if cfg!(debug_assertions) {
-        for fault in terrain.platform_faults(&ground_track, &content.track) {
+        let faults = route
+            .terrain
+            .platform_faults(streaming.ground_track(), &content.track);
+        for fault in faults {
             log::error!(
                 "segment {} at {:.0} m, level {}: the ground is {:.3} m above the ballast foot",
                 fault.segment.0,
@@ -325,6 +405,7 @@ fn load_surroundings(
             );
         }
     }
+<<<<<<< current
     renderer.add_track(build_track_meshes(&content.track_file, &content.track));
     for mesh in build_platform_meshes(&content.track) {
         renderer.add_static_mesh(StaticMeshGroup::Track, mesh);
@@ -342,6 +423,9 @@ fn load_surroundings(
         grass_field: Some(grass_field),
     });
     Ok(())
+=======
+    Ok(0)
+>>>>>>> streaming
 }
 
 /// Along every track, a few metres apart.

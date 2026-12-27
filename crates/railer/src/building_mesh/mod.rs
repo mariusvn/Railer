@@ -31,6 +31,8 @@ use roof::Roof;
 
 /// Metres, side of the squares whose buildings are gathered in one mesh.
 const CELL_SIZE: f64 = 200.0;
+/// The same for buildings without details, which take little.
+const DISTANT_CELL_SIZE: f64 = 500.0;
 /// Metres from the nearest track.
 const DETAILED_DISTANCE: f64 = 150.0;
 const SIMPLE_DISTANCE: f64 = 500.0;
@@ -82,6 +84,8 @@ enum BuildingKind {
 }
 
 struct Building {
+    /// Or only there for the walls it shares.
+    is_drawn: bool,
     seed: u64,
     kind: BuildingKind,
     is_shop: bool,
@@ -127,17 +131,46 @@ pub fn build_building_meshes(
     track: &Track,
     ground_height: impl Fn(f64, f64) -> Option<f64>,
 ) -> Vec<StaticMesh> {
-    let track_points: Vec<DVec3> = track
+    let track_points = track_points(track);
+    build_some_buildings(
+        buildings,
+        buildings.len(),
+        &track_points,
+        true,
+        ground_height,
+    )
+}
+
+/// Along every track, to know which buildings are close to it.
+pub fn track_points(track: &Track) -> Vec<DVec3> {
+    track
         .segments()
         .flat_map(|(_, segment)| {
             let step_count = (segment.length() / TRACK_POINT_SPACING).ceil() as usize;
             (0..=step_count)
                 .map(move |step| segment.pose_at(step as f64 * TRACK_POINT_SPACING).position)
         })
-        .collect();
+        .collect()
+}
+
+/// Only draws the first `drawn_count` buildings. The next ones are their neighbours, for the walls
+/// they share. Without details, all of them are drawn as if they were far from the track.
+pub fn build_some_buildings(
+    buildings: &[Arc<GeneratedBuilding>],
+    drawn_count: usize,
+    track_points: &[DVec3],
+    are_detailed: bool,
+    ground_height: impl Fn(f64, f64) -> Option<f64>,
+) -> Vec<StaticMesh> {
     let mut planned: Vec<Building> = buildings
         .iter()
-        .filter_map(|source| plan_building(source, &track_points, &ground_height))
+        .enumerate()
+        .filter_map(|(index, source)| {
+            Some(Building {
+                is_drawn: index < drawn_count,
+                ..plan_building(source, track_points, are_detailed, &ground_height)?
+            })
+        })
         .collect();
     let mut walls = list_walls(&mut planned);
     find_shared_walls(&mut walls);
@@ -147,13 +180,23 @@ pub fn build_building_meshes(
             .any(|wall| !wall.shared_parts.is_empty());
     }
 
+    let cell_size = if are_detailed {
+        CELL_SIZE
+    } else {
+        DISTANT_CELL_SIZE
+    };
     let mut builders: BTreeMap<(i64, i64), MeshBuilder> = BTreeMap::new();
-    for (building, colors) in planned.iter().zip(choose_colors(&planned, &walls)) {
+    let colors = choose_colors(&planned, &walls);
+    for (building, colors) in planned
+        .iter()
+        .zip(colors)
+        .filter(|(building, _)| building.is_drawn)
+    {
         let (west, east) = extent(&building.footprint.outline, DVec2::X);
         let (south, north) = extent(&building.footprint.outline, DVec2::Y);
         let middle = DVec2::new(f64::midpoint(west, east), f64::midpoint(south, north));
-        let cell = (middle / CELL_SIZE).floor();
-        let cell_middle = (cell + 0.5) * CELL_SIZE;
+        let cell = (middle / cell_size).floor();
+        let cell_middle = (cell + 0.5) * cell_size;
         let builder = builders
             .entry((cell.x as i64, cell.y as i64))
             .or_insert_with(|| {
@@ -179,6 +222,7 @@ fn chance(seed: u64, question: u64) -> f64 {
 fn plan_building(
     source: &GeneratedBuilding,
     track_points: &[DVec3],
+    is_detailed: bool,
     ground_height: &impl Fn(f64, f64) -> Option<f64>,
 ) -> Option<Building> {
     let points =
@@ -198,7 +242,9 @@ fn plan_building(
         .min_by(|first, second| first.0.total_cmp(&second.0))
         .unwrap_or((f64::INFINITY, 0.0));
     let nearest_distance = track_distance - surrounding_box.length;
-    let detail = if nearest_distance < DETAILED_DISTANCE {
+    let detail = if !is_detailed {
+        Detail::Distant
+    } else if nearest_distance < DETAILED_DISTANCE {
         Detail::Detailed
     } else if nearest_distance < SIMPLE_DISTANCE {
         Detail::Simple
@@ -232,6 +278,7 @@ fn plan_building(
         split_into_wings(&footprint.outline)
     };
     Some(Building {
+        is_drawn: true,
         seed,
         kind,
         is_shop: source.usage.as_deref() == Some("Commercial et services"),

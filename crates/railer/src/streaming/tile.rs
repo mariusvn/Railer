@@ -1,0 +1,287 @@
+//! Prepares the versions of a tile, on any thread: the ground, the buildings on it, and the sky that
+//! is seen from there.
+
+use std::collections::BTreeMap;
+use std::hash::{DefaultHasher, Hasher};
+use std::sync::Arc;
+use std::time::Instant;
+
+use glam::{DVec2, DVec3, Mat4, Vec2, Vec3, Vec3Swizzles};
+use railer_sim::format::scenery::GeneratedBuilding;
+use railer_sim::format::track::{StructureKind, TrackFile};
+use railer_sim::track::Track;
+
+use super::cache::RouteCache;
+use super::plan::horizontal;
+use super::sky_visibility::{SKY_CELLS_PER_SIDE, SkyGrid, Triangle, TunnelPoint, compute_cells};
+use crate::building_mesh;
+use crate::renderer::{PreparedMesh, StaticMesh, TileUploader, UploadBudget, UploadedTile};
+use crate::scenery_objects::{LoadedObject, object_instance};
+use crate::terrain::{
+    DisplayedTile, GroundTrack, LoadedTile, TILE_SIZE, TerrainSource, TileCoordinates, finest_level,
+};
+
+/// To be increased when the sky visibility is computed or stored in another way.
+const SKY_VERSION: u64 = 1;
+/// Metres around a tile, or around what hides the sky, where other things can hide it too.
+const SKY_REACH: f64 = 60.0;
+/// Metres around a tile where a building can share a wall with one of the tile.
+const NEIGHBOUR_REACH: f64 = 60.0;
+const TUNNEL_POINT_SPACING: f64 = 2.0;
+
+/// What the tiles of a route are made from.
+pub struct TileSource {
+    pub terrain: TerrainSource,
+    pub ground_track: GroundTrack,
+    pub track_points: Vec<DVec3>,
+    pub buildings: BTreeMap<TileCoordinates, Vec<Arc<GeneratedBuilding>>>,
+    pub objects: Vec<LoadedObject>,
+    /// At the top of the rails, with the metres to the nearest portal.
+    pub tunnels: Vec<(DVec3, f64)>,
+    pub cache: RouteCache,
+    pub uploader: TileUploader,
+    pub budget: Arc<UploadBudget>,
+}
+
+#[derive(Clone, Copy)]
+pub struct TileRequest {
+    pub tile: TileCoordinates,
+    /// The version that stays in memory for the whole route.
+    pub needs_distant: bool,
+    pub needs_details: bool,
+}
+
+pub struct TileVersion {
+    pub is_detailed: bool,
+    /// Already on the graphics card.
+    pub ground: UploadedTile,
+    pub displayed: DisplayedTile,
+    pub buildings: Vec<PreparedMesh>,
+    /// Nothing where the sky is open everywhere, and for a distant version.
+    pub sky: Option<SkyGrid>,
+}
+
+/// By tile. A building belongs to the tile of its first corner.
+pub fn share_buildings(
+    buildings: &[Arc<GeneratedBuilding>],
+) -> BTreeMap<TileCoordinates, Vec<Arc<GeneratedBuilding>>> {
+    let mut shared: BTreeMap<TileCoordinates, Vec<Arc<GeneratedBuilding>>> = BTreeMap::new();
+    for building in buildings {
+        shared
+            .entry(TileCoordinates::containing(building_place(building)))
+            .or_default()
+            .push(Arc::clone(building));
+    }
+    shared
+}
+
+/// As x and z in the world.
+fn building_place(building: &GeneratedBuilding) -> DVec2 {
+    let [east, north] = building.footprint[0];
+    DVec2::new(east, -north)
+}
+
+pub fn list_tunnel_points(
+    file: &TrackFile,
+    track: &Track,
+    ground_track: &GroundTrack,
+) -> Vec<(DVec3, f64)> {
+    let mut points = Vec::new();
+    for structure in &file.structures {
+        let Some(segment) = track.segment(structure.segment) else {
+            continue;
+        };
+        if structure.kind != StructureKind::Tunnel {
+            continue;
+        }
+        let length = structure.end_distance - structure.start_distance;
+        for step in 0..=(length / TUNNEL_POINT_SPACING) as usize {
+            let distance = structure.start_distance + step as f64 * TUNNEL_POINT_SPACING;
+            let position = segment.pose_at(distance).position;
+            let distance_to_portal = ground_track
+                .openings()
+                .iter()
+                .map(|opening| opening.position.distance(horizontal(position)))
+                .fold(f64::INFINITY, f64::min);
+            points.push((position, distance_to_portal));
+        }
+    }
+    points
+}
+
+/// Of the nearest place of the tile. `position` is x and z in the world.
+fn height_at(tile: &DisplayedTile, position: DVec2) -> f64 {
+    let corner = tile.coordinates.corner();
+    let place = position.clamp(corner, corner + TILE_SIZE);
+    tile.height_at(finest_level(tile.intervals), place)
+        .unwrap_or(tile.base)
+}
+
+impl TileSource {
+    /// The distant version comes first.
+    pub fn prepare(&self, request: TileRequest) -> anyhow::Result<Vec<TileVersion>> {
+        let loaded = self.terrain.load(request.tile, &self.ground_track)?;
+        let mut versions = Vec::new();
+        if request.needs_distant {
+            for place in &loaded.earthworks {
+                log::warn!(
+                    "segment {} from {:.0} to {:.0} m: the platform is {:+.1} m from the natural ground",
+                    place.segment.0,
+                    place.start_distance,
+                    place.end_distance,
+                    place.height
+                );
+            }
+            versions.push(self.build_version(loaded.distant(), false));
+        }
+        if request.needs_details {
+            versions.push(self.build_version(loaded, true));
+        }
+        Ok(versions)
+    }
+
+    fn build_version(&self, tile: LoadedTile, is_detailed: bool) -> TileVersion {
+        let buildings = self.build_buildings(&tile.displayed, is_detailed);
+        let sky = if is_detailed {
+            self.find_sky(&tile.displayed, &buildings)
+        } else {
+            None
+        };
+        TileVersion {
+            is_detailed,
+            ground: self.uploader.upload(&tile, u64::MAX, Some(&self.budget)),
+            displayed: tile.displayed,
+            buildings: buildings
+                .into_iter()
+                .filter_map(PreparedMesh::new)
+                .collect(),
+            sky,
+        }
+    }
+
+    fn build_buildings(&self, ground: &DisplayedTile, are_detailed: bool) -> Vec<StaticMesh> {
+        let tile = ground.coordinates;
+        let Some(own_buildings) = self.buildings.get(&tile) else {
+            return Vec::new();
+        };
+        let mut buildings = own_buildings.clone();
+        for south in tile.south - 1..=tile.south + 1 {
+            for east in tile.east - 1..=tile.east + 1 {
+                let neighbour = TileCoordinates { east, south };
+                if neighbour == tile {
+                    continue;
+                }
+                let near_buildings = self.buildings.get(&neighbour).into_iter().flatten();
+                buildings.extend(
+                    near_buildings
+                        .filter(|building| {
+                            tile.distance_to(building_place(building)) < NEIGHBOUR_REACH
+                        })
+                        .cloned(),
+                );
+            }
+        }
+        building_mesh::build_some_buildings(
+            &buildings,
+            own_buildings.len(),
+            &self.track_points,
+            are_detailed,
+            |east, north| Some(height_at(ground, DVec2::new(east, -north))),
+        )
+    }
+
+    /// Of a detailed tile, from the cache when nothing changed.
+    fn find_sky(&self, ground: &DisplayedTile, buildings: &[StaticMesh]) -> Option<SkyGrid> {
+        let tile = ground.coordinates;
+        let corner = DVec3::new(tile.corner().x, ground.base, tile.corner().y);
+        let mut triangles = self.object_triangles(ground, corner);
+        let tunnels: Vec<TunnelPoint> = self
+            .tunnels
+            .iter()
+            .filter(|(position, _)| tile.distance_to(horizontal(*position)) < SKY_REACH)
+            .map(|(position, distance_to_portal)| TunnelPoint {
+                rail: (*position - corner).as_vec3(),
+                distance_to_portal: *distance_to_portal as f32,
+            })
+            .collect();
+        if triangles.is_empty() && tunnels.is_empty() {
+            return None;
+        }
+        let cover_count = triangles.len();
+        let corners = || triangles.iter().flatten().map(|corner| corner.xz());
+        let low = corners().fold(Vec2::INFINITY, Vec2::min) - SKY_REACH as f32;
+        let high = corners().fold(Vec2::NEG_INFINITY, Vec2::max) + SKY_REACH as f32;
+        triangles.extend(
+            buildings
+                .iter()
+                .flat_map(|mesh| mesh_triangles(mesh, corner))
+                .filter(|[first, ..]| first.xz().cmpge(low).all() && first.xz().cmple(high).all()),
+        );
+
+        let mut hasher = DefaultHasher::new();
+        hasher.write_u64(SKY_VERSION);
+        hasher.write(bytemuck::cast_slice(&triangles));
+        hasher.write(bytemuck::cast_slice(&ground.heights));
+        for TunnelPoint {
+            rail,
+            distance_to_portal,
+        } in &tunnels
+        {
+            hasher.write(bytemuck::bytes_of(&rail.extend(*distance_to_portal)));
+        }
+        let name = format!("sky_{}_{}.bin", tile.east, tile.south);
+        let bytes = self.cache.read_or_compute(&name, hasher.finish(), || {
+            let start = Instant::now();
+            let cells = compute_cells(triangles, cover_count, &tunnels, |position| {
+                let place = tile.corner() + position.as_dvec2();
+                (height_at(ground, place) - ground.base) as f32
+            });
+            log::info!(
+                "sky visibility of tile {} {} computed in {:.0} ms",
+                tile.east,
+                tile.south,
+                start.elapsed().as_secs_f64() * 1000.0
+            );
+            bytemuck::cast_slice(&cells.unwrap_or_default()).to_vec()
+        });
+        let cells: Vec<[u16; 4]> = bytemuck::pod_collect_to_vec(&bytes);
+        (cells.len() == SKY_CELLS_PER_SIDE * SKY_CELLS_PER_SIDE).then_some(SkyGrid {
+            base: ground.base,
+            cells,
+        })
+    }
+
+    /// Of the models that can hide the sky above this tile, from `corner`.
+    fn object_triangles(&self, ground: &DisplayedTile, corner: DVec3) -> Vec<Triangle> {
+        let mut triangles = Vec::new();
+        for LoadedObject { object, shape } in &self.objects {
+            let instance = object_instance(object, shape.model, |position| {
+                height_at(ground, DVec2::new(position.x, -position.y))
+            });
+            let distance = ground
+                .coordinates
+                .distance_to(horizontal(instance.position));
+            if distance > shape.radius + SKY_REACH {
+                continue;
+            }
+            let transform = Mat4::from_rotation_translation(
+                instance.orientation,
+                (instance.position - corner).as_vec3(),
+            );
+            triangles.extend(
+                shape
+                    .triangles
+                    .iter()
+                    .map(|triangle| triangle.map(|corner| transform.transform_point3(corner))),
+            );
+        }
+        triangles
+    }
+}
+
+fn mesh_triangles(mesh: &StaticMesh, corner: DVec3) -> impl Iterator<Item = Triangle> {
+    let origin = (mesh.origin - corner).as_vec3();
+    mesh.indices.as_chunks::<3>().0.iter().map(move |indices| {
+        indices.map(|index| origin + Vec3::from(mesh.vertices[index as usize].position))
+    })
+}

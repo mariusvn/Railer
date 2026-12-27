@@ -10,6 +10,8 @@ pub enum CpuStep {
     /// With the inputs.
     Simulation,
     ViewUpdate,
+    /// Shows the tiles that are ready.
+    Streaming,
     Sound,
     Interface,
     /// Lists what to draw, and sends what changed.
@@ -25,7 +27,7 @@ pub struct CpuStepDescription {
     pub title: &'static str,
 }
 
-const CPU_STEP_COUNT: usize = 8;
+const CPU_STEP_COUNT: usize = 9;
 
 /// In the order of `CpuStep`.
 static CPU_STEPS: [CpuStepDescription; CPU_STEP_COUNT] = [
@@ -36,6 +38,10 @@ static CPU_STEPS: [CpuStepDescription; CPU_STEP_COUNT] = [
     CpuStepDescription {
         name: "view_update",
         title: "View update",
+    },
+    CpuStepDescription {
+        name: "streaming",
+        title: "Tile loading",
     },
     CpuStepDescription {
         name: "sound",

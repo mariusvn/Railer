@@ -71,6 +71,15 @@ impl TerrainLoader {
         Ok(())
     }
 
+<<<<<<< current
+=======
+    /// Loads these tiles again.
+    pub fn request(&mut self, tiles: Vec<TileCoordinates>, viewer: DVec2) {
+        self.missing.extend(tiles);
+        self.start(viewer);
+    }
+
+>>>>>>> streaming
     fn start(&mut self, viewer: DVec2) {
         let mut tiles: Vec<TileCoordinates> = self.missing.iter().copied().collect();
         tiles.sort_by(|first, second| {

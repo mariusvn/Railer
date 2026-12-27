@@ -773,6 +773,7 @@ impl GameState {
             terrain: Terrain::default(),
             grass_field: None,
             objects: Vec::new(),
+            streaming: None,
         });
         if let Some(editor) = &mut self.editor {
             editor.camera_before_test = Some(camera);

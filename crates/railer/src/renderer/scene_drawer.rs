@@ -9,7 +9,7 @@
 //! `Shadows::projection_layout`. `Frustum`, in static_mesh.rs, tells what is in the volume of a
 //! shadow map.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
@@ -25,7 +25,7 @@ use super::material_textures::{MaterialTextures, ScreenTexture, WHITE_TEXTURE};
 use super::model::{DrawnNode, Material, ModelData, ModelSummary};
 use super::pipelines::{BindGroupLayouts, GeometryPipelines, Pipelines, TransparentPipelines};
 use super::static_mesh::{
-    Frustum, STATIC_MESH_GROUP_COUNT, StaticMesh, StaticMeshGroup, UploadedStaticMesh,
+    Frustum, MeshBatch, PreparedMesh, STATIC_MESH_GROUP_COUNT, StaticMeshGroup, UploadedStaticMesh,
 };
 use crate::scene::{InstanceLight, ModelId, ModelInstance, Scene};
 
@@ -112,6 +112,7 @@ struct KnownInstance {
 #[derive(Default)]
 struct StaticMeshes {
     meshes: Vec<UploadedStaticMesh>,
+    hidden_batches: BTreeSet<MeshBatch>,
     are_draws_outdated: bool,
 }
 
@@ -163,6 +164,7 @@ impl SceneDrawer {
             ),
             ground_uniform_buffer,
             is_ground_drawn: false,
+<<<<<<< current
             material_test_sphere: UploadedStaticMesh::new(
                 device,
                 queue,
@@ -170,6 +172,11 @@ impl SceneDrawer {
                 build_sphere(),
                 WHITE_TEXTURE,
             ),
+=======
+            material_test_sphere: PreparedMesh::new(build_sphere()).map(|sphere| {
+                UploadedStaticMesh::new(device, queue, &mut geometry_store, sphere, None)
+            }),
+>>>>>>> streaming
             is_material_test: false,
             geometry_store,
             library: ModelLibrary {
@@ -288,31 +295,67 @@ impl SceneDrawer {
         for mesh in static_meshes.meshes.drain(..) {
             self.geometry_store.remove(mesh.geometry);
         }
+        static_meshes.hidden_batches.clear();
         static_meshes.are_draws_outdated = true;
     }
 
+<<<<<<< current
     /// Its place is given to `add_static_mesh`.
     pub fn add_texture(&mut self, view: wgpu::TextureView) -> u32 {
         self.library.textures.add_view(view)
     }
 
+=======
+    /// Appears at once, unless its batch is hidden.
+>>>>>>> streaming
     pub fn add_static_mesh(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         group: StaticMeshGroup,
+<<<<<<< current
         mesh: StaticMesh,
         texture: u32,
+=======
+        mesh: PreparedMesh,
+        batch: Option<MeshBatch>,
+>>>>>>> streaming
     ) {
         let static_meshes = &mut self.static_meshes[group as usize];
-        static_meshes.meshes.extend(UploadedStaticMesh::new(
+        static_meshes.are_draws_outdated |= static_meshes.shows(batch);
+        static_meshes.meshes.push(UploadedStaticMesh::new(
             device,
             queue,
             &mut self.geometry_store,
             mesh,
+<<<<<<< current
             texture,
+=======
+            batch,
+>>>>>>> streaming
         ));
-        static_meshes.are_draws_outdated = true;
+    }
+
+    /// Also for a batch that has no mesh yet.
+    pub fn show_mesh_batch(&mut self, group: StaticMeshGroup, batch: MeshBatch, is_shown: bool) {
+        let static_meshes = &mut self.static_meshes[group as usize];
+        static_meshes.are_draws_outdated |= if is_shown {
+            static_meshes.hidden_batches.remove(&batch)
+        } else {
+            static_meshes.hidden_batches.insert(batch)
+        };
+    }
+
+    pub fn remove_mesh_batch(&mut self, group: StaticMeshGroup, batch: MeshBatch) {
+        let static_meshes = &mut self.static_meshes[group as usize];
+        static_meshes.are_draws_outdated |= static_meshes.shows(Some(batch));
+        static_meshes.hidden_batches.remove(&batch);
+        for mesh in static_meshes
+            .meshes
+            .extract_if(.., |mesh| mesh.batch == Some(batch))
+        {
+            self.geometry_store.remove(mesh.geometry);
+        }
     }
 
     /// Lists what the passes of the frame will draw. Returns true when no instance continues
@@ -497,7 +540,12 @@ impl SceneDrawer {
     fn collect_static_meshes(&mut self, index: usize) {
         let group = &mut self.groups[FIRST_STATIC_MESHES + index];
         group.clear();
-        for mesh in &self.static_meshes[index].meshes {
+        let static_meshes = &self.static_meshes[index];
+        let shown_meshes = static_meshes
+            .meshes
+            .iter()
+            .filter(|mesh| static_meshes.shows(mesh.batch));
+        for mesh in shown_meshes {
             let origin = GridPosition::new(mesh.origin);
             let transform = Mat4::from_translation(origin.offset);
             for part in &mesh.parts {
@@ -708,6 +756,12 @@ impl SceneDrawer {
                 }
             }
         }
+    }
+}
+
+impl StaticMeshes {
+    fn shows(&self, batch: Option<MeshBatch>) -> bool {
+        batch.is_none_or(|batch| !self.hidden_batches.contains(&batch))
     }
 }
 

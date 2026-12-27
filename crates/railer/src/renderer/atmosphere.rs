@@ -12,6 +12,7 @@ use std::num::NonZeroU64;
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3, Vec4};
 
+use super::sky_visibility::SkyVisibility;
 use super::timings::PassTimer;
 
 // These must match shaders/atmosphere_model.wgsl.
@@ -108,7 +109,8 @@ pub struct Atmosphere {
 }
 
 impl Atmosphere {
-    pub fn new(device: &wgpu::Device) -> Self {
+    /// The sky visibility is given to the same shaders.
+    pub fn new(device: &wgpu::Device, sky_visibility: &SkyVisibility) -> Self {
         let create_buffer = |label, size, usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -170,6 +172,15 @@ impl Atmosphere {
                     5,
                     wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 ),
+                layout_entry(6, uniform_type(sky_visibility.uniform_buffer.size())),
+                layout_entry(
+                    7,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                ),
             ],
         });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -182,6 +193,8 @@ impl Atmosphere {
                 bind(3, wgpu::BindingResource::TextureView(&sky_view)),
                 bind(4, wgpu::BindingResource::TextureView(&reflection)),
                 bind(5, wgpu::BindingResource::Sampler(&sampler)),
+                bind(6, sky_visibility.uniform_buffer.as_entire_binding()),
+                bind(7, wgpu::BindingResource::TextureView(&sky_visibility.cells)),
             ],
         });
         Self {

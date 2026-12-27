@@ -1,5 +1,6 @@
 //! The terrain shown in the editor: computed again where the track changes, and after an import.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -10,17 +11,26 @@ use railer_sim::track::Track;
 
 use super::are_same;
 use crate::renderer::Renderer;
+<<<<<<< current
 use crate::terrain::{
     DisplayedTile, EarthworkSlopes, GroundTrack, Terrain, TerrainLoader, TileCoordinates,
 };
 use crate::vegetation::{GrassField, Obstacles, Planter};
+=======
+use crate::terrain::{EarthworkSlopes, GroundTrack, Terrain, TerrainLoader, TileCoordinates};
+>>>>>>> streaming
 
 /// Uploads are spread over several frames.
 const TILES_PER_FRAME: usize = 4;
+/// Metres from the viewer up to which tiles get all their details, and beyond which they lose them.
+const DETAIL_DISTANCE: f64 = 3000.0;
+const FORGOTTEN_DETAIL_DISTANCE: f64 = 4000.0;
 
 #[derive(Default)]
 pub struct EditorGround {
     pub terrain: Terrain,
+    /// Whether each tile has all its details.
+    tiles: BTreeMap<TileCoordinates, bool>,
     loader: Option<TerrainLoader>,
     /// What the terrain follows now.
     followed: Option<(Arc<TrackFile>, f64)>,
@@ -64,6 +74,7 @@ impl EditorGround {
         let started = if self.loader.is_none() || is_import_over {
             renderer.clear_terrain();
             self.terrain = Terrain::default();
+            self.tiles.clear();
             TerrainLoader::new(directory.to_owned(), followed.ground_track(), viewer)
                 .map(|loader| self.loader = Some(loader))
         } else if let Some(loader) = &mut self.loader
@@ -83,10 +94,40 @@ impl EditorGround {
             old => Garden::new(followed, old, &self.terrain, viewer),
         };
         if let Some(loader) = &mut self.loader {
-            for tile in loader.take_ready(TILES_PER_FRAME) {
+            for mut tile in loader.take_ready(TILES_PER_FRAME) {
+                let coordinates = tile.displayed.coordinates;
+                let is_detailed = coordinates.distance_to(viewer) < DETAIL_DISTANCE;
+                if !is_detailed {
+                    tile = tile.distant();
+                }
                 renderer.upload_terrain_tile(&tile);
                 garden.plant(&tile.displayed, renderer);
                 self.terrain.insert(tile.displayed);
+                self.tiles.insert(coordinates, is_detailed);
+            }
+            if !loader.is_loading() {
+                let outdated: Vec<TileCoordinates> = self
+                    .tiles
+                    .iter()
+                    .filter(|(tile, is_detailed)| {
+                        let distance = tile.distance_to(viewer);
+                        if **is_detailed {
+                            distance > FORGOTTEN_DETAIL_DISTANCE
+                        } else {
+                            distance < DETAIL_DISTANCE
+                        }
+                    })
+                    .map(|(tile, _)| *tile)
+                    .collect();
+                if !outdated.is_empty() {
+                    // Not asked for again if it fails.
+                    for tile in &outdated {
+                        self.tiles
+                            .entry(*tile)
+                            .and_modify(|detail| *detail = !*detail);
+                    }
+                    loader.request(outdated, viewer);
+                }
             }
         }
         for _ in 0..TILES_PER_FRAME {
