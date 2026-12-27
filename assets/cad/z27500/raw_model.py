@@ -105,6 +105,9 @@ class Painting:
         self.rows = {}
         if not is_wanted:
             return
+        for sources in (names for _, names, _ in painted_parts.TURNED.values()):
+            for source in sources:
+                self.rows[source] = [painted_parts.wheel_coordinates(corners) for corners in painted_parts.SHAPES.get(source, ())]
         for source, (check, rows) in painted_parts.read_coordinates().items():
             shapes = painted_parts.SHAPES.get(source)
             if shapes and check == painted_parts.fingerprint(shapes):

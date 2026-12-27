@@ -142,6 +142,12 @@ def add_trailer(model, name, position, has_pantograph):
 
 
 @lru_cache(maxsize=None)
+def wheelset(level, is_motor):
+    mesh = bogies.wheelset(level, is_motor)
+    return mesh if level else tagged(mesh, "motor_wheelset" if is_motor else "trailer_wheelset")
+
+
+@lru_cache(maxsize=None)
 def full_bogie(is_motor):
     return tagged(bogies.motor_bogie(), "motor_bogie") if is_motor else tagged(bogies.jacobs_bogie(), "jacobs_bogie")
 
@@ -164,7 +170,7 @@ def add_bogie(model, number, position):
     model.moving_part(f"bogie_{number}", position, lambda level: bogie_frame(level, is_motor, number == 5))
     for index, y in enumerate((-half, half)):
         path = f"bogie_{number}/wheelset_{2 * number - 1 + index}"
-        model.moving_part(path, moved(position, (0, y, WHEEL_RADIUS)), lambda level: bogies.wheelset(level, is_motor))
+        model.moving_part(path, moved(position, (0, y, WHEEL_RADIUS)), lambda level: wheelset(level, is_motor))
 
 
 def z27500():

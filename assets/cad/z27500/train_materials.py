@@ -58,6 +58,7 @@ APPEARANCES |= {
     "bogie_painted": ("#665847", 0.0, 0.82),
     "coupler_painted": ("#4A4A48", 0.4, 0.55),
     "roof_painted": ("#6E6E6A", 0.4, 0.6),
+    "wheelset_painted": ("#6A6058", 0.6, 0.5),
     "interior_seat_painted": ("#8A88A0", 0.0, 0.7),
     # Gangway
     "bellows_fabric": ("#17171A", 0.0, 0.88),

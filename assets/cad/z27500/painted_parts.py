@@ -26,7 +26,9 @@ PAINTED = {
 }  # fmt: skip
 # Triangles of each source as it was tagged, filled by `tagged`.
 SHAPES = {}
-MATERIAL_OF_SOURCE = {source: name for name, (_, sources, _) in PAINTED.items() for source in sources}
+# Same, with coordinates that follow from the shape: around the axle, and along the profile.
+TURNED = {"wheelset_painted": (1024, ("motor_wheelset", "trailer_wheelset"), ("wheel_steel", "wheel_tread", "disc_steel", "dirty_steel"))}
+MATERIAL_OF_SOURCE = {source: name for name, (_, sources, _) in (PAINTED | TURNED).items() for source in sources}
 
 
 def triangles_of(polygon):
@@ -37,7 +39,7 @@ def triangles_of(polygon):
 
 def tagged(mesh, source):
     """To be called once for each source, with its full detail."""
-    replaced = PAINTED[MATERIAL_OF_SOURCE[source]][2]
+    replaced = (PAINTED | TURNED)[MATERIAL_OF_SOURCE[source]][2]
     result, index = FacetMesh(), 0
     for material in sorted(mesh.polygons):
         if material not in replaced:
@@ -64,6 +66,35 @@ def painted_triangles(mesh):
 def fingerprint(corners):
     """Changes with the shape of a source: its painting must then be done again."""
     return f"{zlib.crc32(json.dumps([[round(value, 1) for value in point] for triangle in corners for point in triangle]).encode()):08x}"
+
+
+# Rows of the image of a wheelset: first and last share of its height.
+WHEEL_ROWS = {"tread": (0.01, 0.29), "rim": (0.31, 0.39), "outer_web": (0.41, 0.59), "inner_web": (0.61, 0.74), "disc": (0.76, 0.88), "axle": (0.90, 0.99)}
+
+
+def wheel_coordinates(corners):
+    """(u, v) of a triangle of a wheelset. Its axle is the X axis, and both wheels share the image."""
+    middle = [sum(axis) / 3 for axis in zip(*corners)]
+    across, radius = abs(middle[0]), math.hypot(*middle[1:])
+    faces = 700 <= across <= 701 or 791 <= across <= 793
+    if across > 839.5 or across < 660:
+        row, share = "axle", lambda x, r: (x % 660) / 660
+    elif radius > 411:
+        row, share = "tread", lambda x, r: (x - 681) / 134
+    elif radius > 352:
+        row, share = "rim", lambda x, r: (r - 335) / 100
+    elif 171 < radius < 331 and faces:
+        row, share = "disc", lambda x, r: (r - 172) / 158
+    else:
+        row, share = "outer_web" if across > 750 else "inner_web", lambda x, r: (r - 88) / 264
+    low, high = WHEEL_ROWS[row]
+    centre = math.atan2(middle[2], middle[1])
+    result = []
+    for x, y, z in corners:
+        turn = math.atan2(z, y) if math.hypot(y, z) > 1 else centre
+        turn = centre + (turn - centre + math.pi) % (2 * math.pi) - math.pi
+        result.append((turn / (2 * math.pi) + 0.5, low + (high - low) * min(max(share(abs(x), math.hypot(y, z)), 0), 1)))
+    return result
 
 
 def read_coordinates():
