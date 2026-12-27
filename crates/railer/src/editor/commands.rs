@@ -10,7 +10,8 @@ use railer_import::laying::edit::{
     set_arc_radius, set_gradient, set_transition_length,
 };
 use railer_import::laying::{
-    DEFAULT_RAIL_HEIGHT_ABOVE_GROUND, LayingOptions, LayingSources, lay_tracks, select_line_tracks,
+    DEFAULT_RAIL_HEIGHT_ABOVE_GROUND, LayingOptions, LayingSources, add_signals, lay_tracks,
+    select_line_tracks,
 };
 use railer_import::{Area, ImportedFeatures, Track as SourceTrack};
 use railer_sim::format::imported_scenery::rounded;
@@ -192,6 +193,8 @@ pub enum EditCommand {
     ImportBuildings {},
     /// The same for areas of vegetation, around the track.
     ImportVegetation {},
+    /// Adds the signals and signs of the sources that are not on the tracks yet.
+    ImportSignals {},
     AddBuilding {
         footprint: Vec<[f64; 2]>,
         height: f64,
@@ -233,7 +236,8 @@ pub enum EditCommand {
         masts: Option<MastKind>,
     },
 
-    /// Segments, switches (the diverging track is disconnected), platforms, structures and scenery.
+    /// Segments (with what stands on them), switches (the diverging track is disconnected),
+    /// platforms, structures and scenery.
     Delete {
         elements: Vec<ElementId>,
     },
@@ -256,7 +260,10 @@ pub struct Note {
 impl EditCommand {
     /// For the undo button.
     pub fn needs_sources(&self) -> bool {
-        matches!(self, Self::LayFromSources { .. } | Self::ImportBuildings {})
+        matches!(
+            self,
+            Self::LayFromSources { .. } | Self::ImportBuildings {} | Self::ImportSignals {}
+        )
     }
 
     pub fn name(&self) -> String {
@@ -288,6 +295,7 @@ impl EditCommand {
             Self::MoveObjectToFootprint { .. } => "Object moved to its footprint",
             Self::ImportBuildings {} => "Buildings imported",
             Self::ImportVegetation {} => "Vegetation imported",
+            Self::ImportSignals {} => "Signals imported",
             Self::AddBuilding { .. } => "Building added",
             Self::ChangeBuilding { .. } => "Building changed",
             Self::AddVegetation { .. } => "Vegetation added",
@@ -314,6 +322,7 @@ impl EditCommand {
                 lay_from_sources(content, layers, line.as_deref(), outcome)?;
             }
             Self::DrawTrack { points } => draw_track(content, layers, points, outcome)?,
+            Self::ImportSignals {} => import_signals(content, layers, outcome)?,
             Self::AddParallelTrack { segment, spacing } => edit_track(content, |track| {
                 let (track, added) = add_parallel_track(track, *segment, *spacing)?;
                 outcome.created.push(ElementId::Segment(added));
@@ -905,6 +914,8 @@ fn delete_segment(content: &mut RouteContent, id: SegmentId) -> anyhow::Result<(
     track.speed_limits.retain(|limit| limit.segment != id);
     track.platforms.retain(|platform| platform.segment != id);
     track.structures.retain(|structure| structure.segment != id);
+    track.signals.retain(|signal| signal.segment != id);
+    track.signs.retain(|sign| sign.segment != id);
     if content
         .scenery
         .catenary
@@ -1228,6 +1239,30 @@ fn lay_from_sources(
             }));
         Ok(laying.track)
     })?;
+    add_credits(content, layers);
+    Ok(())
+}
+
+fn import_signals(
+    content: &mut RouteContent,
+    layers: &Layers,
+    outcome: &mut EditOutcome,
+) -> anyhow::Result<()> {
+    let import = add_signals(&content.track, &layers.all_features())?;
+    outcome.notes.push(Note {
+        position: None,
+        text: format!(
+            "{} new signals, {} new signs, {} already there",
+            import.signal_count, import.sign_count, import.known_count
+        ),
+    });
+    outcome
+        .notes
+        .extend(import.left_out.into_iter().map(|warning| Note {
+            position: Some(warning.position.to_array()),
+            text: warning.message,
+        }));
+    content.track = Arc::new(import.track);
     add_credits(content, layers);
     Ok(())
 }
