@@ -291,7 +291,7 @@ impl TileGrass {
             blurred(&wet, WATER_REACH)
         });
         let corner = self.coordinates.corner();
-        let towns = town_shares(corner, &self.obstacles, TOWN_STEPS);
+        let towns = town_shares(corner, &self.obstacles, TOWN_STEPS, LARGEST_BUILDING);
         let cells = (0..CELL_COUNT)
             .map(|cell| {
                 if self.is_wet.get(cell) == Some(&true) {
@@ -401,8 +401,14 @@ impl TileGrass {
 
 /// From 0 in the country to 1 between houses. At the corners of a grid of `steps` squares along one
 /// side of the tile, so that two tiles have the same values along their edge. `obstacles` are those
-/// around the tile, up to `TOWN_REACH`.
-pub(super) fn town_shares(corner: DVec2, obstacles: &Obstacles, steps: usize) -> Vec<f32> {
+/// around the tile, up to `TOWN_REACH`. Beyond `largest_building`, in square metres, a building does
+/// not count more.
+pub(super) fn town_shares(
+    corner: DVec2,
+    obstacles: &Obstacles,
+    steps: usize,
+    largest_building: f64,
+) -> Vec<f32> {
     let buildings: Vec<(DVec2, f64)> = obstacles
         .outlines()
         .iter()
@@ -413,7 +419,7 @@ pub(super) fn town_shares(corner: DVec2, obstacles: &Obstacles, steps: usize) ->
                 .sum::<f64>()
                 .abs()
                 / 2.0;
-            ((low + high) / 2.0 - corner, area.min(LARGEST_BUILDING))
+            ((low + high) / 2.0 - corner, area.min(largest_building))
         })
         .collect();
     let step = TILE_SIZE / steps as f64;

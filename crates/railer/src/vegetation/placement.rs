@@ -40,6 +40,8 @@ const LOW_PLANT_REACH: f64 = 1200.0;
 /// Metres. The edges of an outline are sorted in bands from north to south, to only look at a few.
 const BAND_HEIGHT: f64 = 16.0;
 const MOST_BANDS: f64 = 1024.0;
+/// Square metres. The ground around a station or a warehouse is paved as in a town.
+const LARGEST_PAVED_BUILDING: f64 = 2000.0;
 /// Between the plants of a species named directly.
 const USUAL_GRASS_SHARE: f64 = 0.7;
 
@@ -241,7 +243,7 @@ impl Planter {
     pub fn town_shares(&self, tile: TileCoordinates) -> Vec<f32> {
         let corner = tile.corner();
         let obstacles = self.obstacles.near(corner, corner + TILE_SIZE, TOWN_REACH);
-        town_shares(corner, &obstacles, TOWN_SIDE - 1)
+        town_shares(corner, &obstacles, TOWN_SIDE - 1, LARGEST_PAVED_BUILDING)
     }
 }
 
