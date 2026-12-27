@@ -8,6 +8,7 @@ use glam::{DVec3, Vec3};
 use railer_sim::format::route::RouteFile;
 use railer_sim::format::track::TrackFile;
 use railer_sim::track::Track;
+use railer_sim::train::Train;
 use serde::{Deserialize, Serialize};
 
 use winit::keyboard::KeyCode;
@@ -21,6 +22,7 @@ use crate::editor::view::{EditorAction, TOP_FIELD_OF_VIEW};
 use crate::fast_run::{FastRun, FastRunRequest};
 use crate::input::InputState;
 use crate::loading::Loading;
+use crate::rain::{RainMemory, WetCab};
 use crate::renderer::{CpuStep, MeteringArea, Renderer, direction_to_sun};
 use crate::scene::{Camera, ModelInstance, Scene};
 use crate::settings::UserSettings;
@@ -28,9 +30,7 @@ use crate::simulation::{PlacedVehicle, Simulation, TrainRequest};
 use crate::sound_state::{Listener, SoundState};
 use crate::streaming::{Streaming, Viewer, Way};
 use crate::terrain::Terrain;
-use crate::trip_request::{
-    DEFAULT_START_TIME, TripRequest, Weather, format_clock_time, parse_clock_time,
-};
+use crate::trip_request::{DEFAULT_START_TIME, TripRequest, format_clock_time, parse_clock_time};
 use crate::vegetation::{Air, MovingVehicle};
 use crate::weather::WeatherConditions;
 
@@ -125,6 +125,7 @@ pub struct GameState {
     /// Of the leading vehicle, or why there is none to show.
     pub cab: Result<Cab, String>,
     pub scene: Scene,
+    rain: RainMemory,
     pub sound: SoundState,
     pub frame_time: Duration,
     pub quit_requested: bool,
@@ -172,10 +173,13 @@ impl GameState {
                 camera_cut_count: 0,
                 direction_to_sun: Vec3::new(0.5, 0.7, 0.4).normalize(),
                 weather: WeatherConditions::default(),
+                camera_velocity: DVec3::ZERO,
+                wet_cab: None,
                 instances: Vec::new(),
                 has_haze: true,
                 metering_area: MeteringArea::default(),
             },
+            rain: RainMemory::default(),
             sound: SoundState::default(),
             frame_time: Duration::ZERO,
             quit_requested: false,
@@ -226,9 +230,7 @@ impl GameState {
         renderer.choose_profile(
             self.screen != Screen::Editor && self.cameras.view() == View::Cab,
             self.scene.direction_to_sun.y < DUSK_SUN_HEIGHT,
-            self.current_trip
-                .as_ref()
-                .is_some_and(|trip| trip.request.weather == Weather::Rain),
+            self.scene.weather.rain > 0.0,
         );
         renderer.cpu_timings.record(CpuStep::ViewUpdate);
         self.update_streaming(renderer);
@@ -263,6 +265,7 @@ impl GameState {
             let track = &self.simulation.world.track;
             run.place_camera(&mut self.scene.camera, &trip.path, track);
         }
+        self.update_rain(&placed_vehicles);
         if let Some(trip) = &self.current_trip {
             let local_time = trip.start_time + self.simulation.elapsed_seconds();
             self.scene.direction_to_sun = direction_to_sun(
@@ -287,6 +290,23 @@ impl GameState {
             self.show_cab(&placed_vehicles, elapsed);
         }
         placed_vehicles
+    }
+
+    fn update_rain(&mut self, placed_vehicles: &[PlacedVehicle]) {
+        let train_speed = self.simulation.player_train().map_or(0.0, Train::speed);
+        self.rain.follow(
+            &mut self.scene.weather,
+            self.simulation.displayed_seconds(),
+            train_speed,
+        );
+        self.scene.wet_cab = None;
+        self.scene.camera_velocity = match (&self.fast_run, placed_vehicles.first()) {
+            (Some(run), _) if !run.is_over => self.scene.camera.forward().as_dvec3() * run.speed,
+            (_, Some(leading)) if matches!(self.cameras.view(), View::Cab | View::External) => {
+                leading.placement.bodies[0].forward() * train_speed
+            }
+            _ => DVec3::ZERO,
+        };
     }
 
     /// Before each image, once the camera and the trains are in place.
@@ -435,6 +455,12 @@ impl GameState {
         let body = leading.placement.bodies[0];
         let is_night = self.scene.direction_to_sun.y < DUSK_SUN_HEIGHT;
         cab.follow(train, body, elapsed);
+        self.scene.wet_cab = self.simulation.cab_glass().map(|glass| WetCab {
+            body,
+            glass,
+            running_water: self.rain.running_water,
+            seconds_since_wiped: train.vehicles[0].moving_parts.seconds_since_wiped(),
+        });
         cab.add_instances(&self.simulation, train, is_night, &mut self.scene.instances);
         // With the cab lit at night, the eyes get used to it instead.
         if !(is_night && train.controls.cab_light_on) {

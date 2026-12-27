@@ -199,4 +199,17 @@
             tail_light_material: "tail_light",
         ),
     ],
+    // For the rain, see assets/cad/z27500/REFERENCES.md. The windscreen is the plane nearest to the
+    // glass, which bulges up to 4 cm in front of it.
+    cab_windows: (
+        windscreen: (corner: (-0.72, 2.36, 12.223), across: (1.44, 0, 0), up: (0, 1.11, -0.994)),
+        side_windows: (
+            (corner: (1.459, 2.42, 10.28), across: (0, 0, -0.56), up: (-0.146, 0.77, 0)),
+            (corner: (-1.459, 2.42, 9.72), across: (0, 0, 0.56), up: (0.146, 0.77, 0)),
+        ),
+        wiper: (
+            pivot: (0, 2.311, 12.196),
+            blade: ((-0.4, 2.438, 12.141), (-0.376, 3.091, 11.636)),
+        ),
+    ),
 )

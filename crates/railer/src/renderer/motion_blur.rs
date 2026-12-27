@@ -28,10 +28,14 @@ struct MotionBlurUniforms {
     padding: [f32; 2],
 }
 
+pub fn shutter_seconds(intensity: f64) -> f64 {
+    intensity * LONGEST_SHUTTER_SECONDS
+}
+
 /// How long the shutter stays open, compared with the time since the previous image. This time is
 /// fixed, so the blur is as long at 60 as at 144 images per second. Nothing without blur.
 pub fn shutter_share(intensity: f64, elapsed: Duration) -> Option<f32> {
-    let share = intensity * LONGEST_SHUTTER_SECONDS / elapsed.as_secs_f64();
+    let share = shutter_seconds(intensity) / elapsed.as_secs_f64();
     (intensity > 0.0).then_some(share.min(LARGEST_SHUTTER_SHARE) as f32)
 }
 

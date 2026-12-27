@@ -34,6 +34,8 @@ struct MeshFragment {
     @location(5) @interpolate(flat) base_color: vec4<f32>,
     @location(6) @interpolate(flat) material: vec4<f32>,
     @location(7) @interpolate(flat) texture_index: u32,
+    // 0 for the static meshes, which are never turned: platforms, buildings and track. Otherwise 1.
+    @location(8) @interpolate(flat) is_model: u32,
 }
 
 // To positions relative to the camera. Each column of the result holds one row of the transform.
@@ -98,6 +100,8 @@ fn vertex_mesh(vertex: MeshVertex) -> MeshFragment {
     fragment.base_color = vertex.base_color;
     fragment.material = vertex.material;
     fragment.texture_index = vertex.texture_index;
+    fragment.is_model = u32(any(vertex.transform_x.xyz != vec3<f32>(1.0, 0.0, 0.0))
+        || any(vertex.transform_z.xyz != vec3<f32>(0.0, 0.0, 1.0)));
     return fragment;
 }
 

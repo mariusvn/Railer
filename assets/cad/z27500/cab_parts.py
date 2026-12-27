@@ -91,7 +91,7 @@ PARTS = [
     Part("switch_pantograph", (-424.4, 253.1, 6), "Pantograph", "Rotation", UPWARDS, 0, 31, note="knob, from O to N; positions measured on the plate"),
     Part("switch_line_breaker", on("outer_left", -38, -76, 12), "LineBreaker", "Rotation", PANELS["outer_left"].u, 26, -26, place=ESTIMATED, note="third switch of the lever box, down is off; which switch is a guess"),
     Part("switch_headlights", on("rest_front", 96, 15, 1), "Headlights", "Rotation", PANELS["rest_front"].v, -7, 7, note="rocker, O to the left, I to the right"),
-    Part("switch_wipers", on("outer_left", -153, -96, 2), "Wipers", "Rotation", PANELS["outer_left"].w, 42, 0, note="knob, from 0 to I"),
+    Part("switch_wipers", on("outer_left", -153, -96, 2), "Wipers", "Rotation", PANELS["outer_left"].w, 42, -42, note="knob: 0, I and II"),
     Part("switch_cab_light", on("rest_front", -104, 15, 1), "CabLight", "Rotation", PANELS["rest_front"].v, -7, 7, note="rocker, as the headlights"),
     needle("needle_speed", "Speed", "speed", "centre", -36, 46, 9),
     needle("needle_set_speed", "SetSpeed", "set_speed", "right", -111, -15, 8),

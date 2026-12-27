@@ -25,6 +25,7 @@ mod passes;
 mod pipelines;
 mod profile;
 mod profile_transition;
+mod rain;
 mod range_allocator;
 mod scene_drawer;
 mod shaders;
@@ -74,12 +75,13 @@ use material_textures::{
 #[cfg(test)]
 pub use model::NodeSummary;
 pub use model::{ModelData, ModelSummary, Vertex, read_model_file};
-use motion_blur::{MotionBlurPass, shutter_share};
+use motion_blur::{MotionBlurPass, shutter_seconds, shutter_share};
 use passes::{COLOR_FORMAT, FrameImage, FrameImages, PASS_COUNT};
 pub use passes::{GPU_BUDGET_MILLISECONDS, PASSES, Pass, PassDescription, WhenOff};
 use pipelines::{BindGroupLayouts, LightPasses, Pipelines};
 pub use profile::{ActiveProfile, PROFILE_VALUES, list_profiles};
 use profile::{DEFAULT_PROFILE, RenderingProfile};
+use rain::RainPass;
 use scene_drawer::{FrameContent, SceneDrawer};
 use shaders::ShaderSources;
 use shadows::ShadowView;
@@ -915,6 +917,10 @@ impl Renderer {
         if !self.is_pass_on(Pass::Fog) || self.is_material_test_shown {
             weather.fog_density = 0.0;
         }
+        if self.is_material_test_shown {
+            weather.rain = 0.0;
+            weather.wetness = 0.0;
+        }
         let mut uniforms = FrameUniforms::new(
             scene,
             &request.profile,
@@ -936,6 +942,13 @@ impl Renderer {
         );
         self.queue
             .write_buffer(&self.frame_uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
+        self.light_passes.rain.prepare_frame(
+            &self.queue,
+            scene,
+            &weather,
+            self.light_passes.vegetation.air.seconds,
+            shutter_seconds(request.profile.motion_blur_intensity()),
+        );
         let content = FrameContent {
             scene,
             resolution,
@@ -984,6 +997,11 @@ impl Renderer {
             let is_needed = match description.pass {
                 Pass::Fog => weather.fog_density > 0.0,
                 Pass::Clouds => weather.cloud_coverage > 0.0,
+                Pass::WetSurfaces => weather.wetness > 0.0,
+                Pass::Rain => is_shown && weather.rain > 0.0,
+                Pass::Windscreen => {
+                    is_shown && scene.wet_cab.is_some() && weather.rain.max(weather.wetness) > 0.0
+                }
                 Pass::TemporalAntiAliasing => is_temporal,
                 Pass::Exposure => matches!(kind, FrameKind::Window | FrameKind::Metering),
                 Pass::MotionBlur => request.shutter_share.is_some() && !is_scene_replaced,
@@ -1258,6 +1276,22 @@ impl Renderer {
                             },
                         );
                     }
+                }
+                Pass::WetSurfaces | Pass::Rain | Pass::Windscreen => {
+                    self.light_passes.rain.encode(
+                        &self.device,
+                        &mut encoder,
+                        RainPass {
+                            description,
+                            layouts: &self.layouts.rain,
+                            pipelines: &self.pipelines.rain,
+                            frame_bind_group: &self.frame_bind_group,
+                            atmosphere_bind_group: self.light_passes.atmosphere.bind_group(),
+                            images: &images,
+                            outputs: &outputs,
+                            timestamp_writes: whole_pass,
+                        },
+                    );
                 }
                 Pass::Bloom => self.light_passes.bloom.encode(
                     &self.device,

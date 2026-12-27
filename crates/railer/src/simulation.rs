@@ -17,6 +17,7 @@ use railer_sim::trip::{StopAssessment, Trip};
 use railer_sim::world::{Event, STEP_SECONDS, World};
 use serde::{Deserialize, Serialize};
 
+use crate::rain::CabGlass;
 use crate::renderer::{ModelSummary, Renderer};
 use crate::scene::{InstanceLight, ModelId, ModelInstance};
 use crate::vehicle_animation::{EndLight, VehicleMotion, VehicleRig};
@@ -54,6 +55,7 @@ struct VehicleLabel {
     name: String,
     /// Shared by the vehicles of the same folder. Missing when the model is.
     rig: Option<Arc<VehicleRig>>,
+    cab_glass: Option<CabGlass>,
 }
 
 /// A vehicle as shown in this frame, between the last two steps.
@@ -240,9 +242,15 @@ impl Simulation {
                     folder: folder.clone(),
                     name: file.name.clone(),
                     rig: rig.clone(),
+                    cab_glass: CabGlass::of(file),
                 }
             })
             .collect()
+    }
+
+    /// Of the leading vehicle of the player's train.
+    pub fn cab_glass(&self) -> Option<CabGlass> {
+        self.vehicle_labels.get(&PLAYER_TRAIN)?.first()?.cab_glass
     }
 
     /// Once the cab of the leading vehicle is there to be seen. Until then, its whole leading body is

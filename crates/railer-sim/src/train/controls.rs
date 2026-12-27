@@ -12,8 +12,17 @@ pub struct DriverControls {
     /// For as long as it sounds.
     pub horn: Option<HornTone>,
     pub headlights_on: bool,
-    pub wipers_on: bool,
+    pub wipers: WiperSpeed,
     pub cab_light_on: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WiperSpeed {
+    #[default]
+    Off,
+    Slow,
+    Fast,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

@@ -15,6 +15,7 @@ mod input;
 mod interface;
 mod loading;
 mod platform_mesh;
+mod rain;
 mod renderer;
 mod scene;
 mod scenery_objects;

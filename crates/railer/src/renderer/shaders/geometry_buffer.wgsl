@@ -16,6 +16,8 @@ struct GeometryOutput {
 const FLAG_EMISSIVE: u32 = 1u;
 // The added luminance is that of a white surface under the lamps.
 const FLAG_LIT_BY_LAMPS: u32 = 2u;
+// Water runs through it, or off it. Only read when it rains.
+const FLAG_NO_PUDDLE: u32 = 128u;
 const LUMINANCE_STOPS: f32 = 20.0;
 
 fn encode_normal(normal: vec3<f32>) -> vec2<f32> {

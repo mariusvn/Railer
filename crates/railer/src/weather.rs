@@ -4,6 +4,7 @@ use anyhow::ensure;
 use glam::DVec2;
 use serde::{Deserialize, Serialize};
 
+use crate::rain::settled_wetness;
 use crate::trip_request::Weather;
 use crate::vegetation::Air;
 
@@ -20,6 +21,12 @@ pub struct WeatherConditions {
     pub fog_density: f32,
     /// Where the wind goes near the ground, to the east and to the south, in metres per second.
     pub wind: DVec2,
+    /// From 0 to 1, a downpour.
+    #[serde(default)]
+    pub rain: f32,
+    /// How wet the ground is now, from 0 to 1. Slowly follows the rain.
+    #[serde(default)]
+    pub wetness: f32,
 }
 
 impl WeatherConditions {
@@ -34,6 +41,12 @@ impl WeatherConditions {
             "fog_density: expected a number from 0 to {LARGEST_FOG_DENSITY}, got {}",
             self.fog_density
         );
+        for (name, share) in [("rain", self.rain), ("wetness", self.wetness)] {
+            ensure!(
+                (0.0..=1.0).contains(&share),
+                "{name}: expected a number from 0 to 1, got {share}"
+            );
+        }
         ensure!(
             self.wind.length() <= STRONGEST_WIND,
             "wind: expected at most {STRONGEST_WIND} m/s, got {}",
@@ -51,16 +64,18 @@ impl Default for WeatherConditions {
 
 impl Weather {
     pub fn conditions(self) -> WeatherConditions {
-        let (cloud_coverage, fog_density) = match self {
-            Self::Clear => (0.1, 0.0),
-            Self::Cloudy => (0.75, 0.0),
-            Self::Rain => (1.0, 0.5),
-            Self::Fog => (0.3, 12.0),
+        let (cloud_coverage, fog_density, rain) = match self {
+            Self::Clear => (0.1, 0.0, 0.0),
+            Self::Cloudy => (0.75, 0.0, 0.0),
+            Self::Rain => (1.0, 0.5, 0.6),
+            Self::Fog => (0.3, 12.0, 0.0),
         };
         WeatherConditions {
             cloud_coverage,
             fog_density,
             wind: Air::default().wind,
+            rain,
+            wetness: settled_wetness(rain),
         }
     }
 }

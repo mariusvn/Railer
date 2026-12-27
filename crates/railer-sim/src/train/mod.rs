@@ -5,9 +5,9 @@ mod doors;
 mod moving_parts;
 mod shape;
 
-pub use controls::{BrakeHandle, DriverControls, HornTone, Reverser};
+pub use controls::{BrakeHandle, DriverControls, HornTone, Reverser, WiperSpeed};
 pub use doors::{DoorSettings, DoorState, Doors};
-pub use moving_parts::{MovingParts, PartPositions};
+pub use moving_parts::{MovingParts, PartPositions, WIPER_PLACE_COUNT};
 pub use shape::{BodyShape, BogieShape, VehiclePlacement, VehicleShape};
 
 use anyhow::ensure;

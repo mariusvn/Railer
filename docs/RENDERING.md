@@ -94,7 +94,10 @@ Destruction, general 3D physics, animated crowds, hundreds of moving lights, mou
 - Hillaire's physical atmosphere, the one used in Unreal Engine: sky, low sun and distant haze consistent with one another.
 - Volumetric fog on a view-aligned grid, lit by the sun and the headlights. The grid only holds the droplets of the fog: the haze stays in the aerial perspective, so it is never counted twice.
 - Clouds: a simple layer first, reduced-resolution volumetric clouds later. Their map also gives their shadow on the ground, and their coverage dims the sun, the sky light and the haze.
-- Rain: wet ground and car bodies, puddles, drops on the windscreen and wipers. **The cab is what the player looks at most.**
+- Rain: wet ground and car bodies, puddles, drops on the windscreen and wipers. **The cab is what the player looks at most.** Three passes, which do not run in dry weather:
+  - Wet surfaces: right after the geometry, changes the colour, the normal and the roughness of what the rain reaches, so that every light and reflection sees the water. Dry under the roofs of the sky visibility grid, and in the cab.
+  - Rain: one streak per drop, in a box that follows the camera. Unlike layers over the image, streaks converge ahead of a fast train, and each one knows whether a roof or the cab is above it.
+  - Windscreen: drops computed in the plane of each window of `cab_windows` in `vehicle.ron`. The simulation remembers when the wiper last went over each slice of its sweep.
 
 ### Materials
 - Standard PBR, plus clear coat for car bodies, glass, and seat fabric.
@@ -112,12 +115,13 @@ Destruction, general 3D physics, animated crowds, hundreds of moving lights, mou
 | 3 | Automatic exposure | Brightness histogram, slow adaptation like the eye. In the cab, metering favours the outside view | No |
 | 4 | Depth of field | Photo mode and external views only | Yes |
 | 5 | Motion blur | Per object and per camera, scaled by shutter speed. The dashboard stays sharp | Intensity |
-| 6 | Bloom | Soft halo around lamps and reflections, without a harsh threshold | Intensity |
-| 7 | Local exposure | Keeps both the dark cab and the bright landscape readable | No |
-| 8 | Colour grading | Colour mood, deliberately light. Before tone mapping, whose result only has 8 bits, so that it can be switched off and timed on its own | No |
-| 9 | Tone mapping | Brings real light down to screen colours | No |
-| 10 | Sharpening, grain, dithering | Dithering avoids banding in the sky | Sharpening, grain |
-| 11 | Interface | Always sharp, never affected by the rest | No |
+| 6 | Rain, then drops on the windows | Only when it rains. After the passes above, which would smear what does not move like the landscape | No |
+| 7 | Bloom | Soft halo around lamps and reflections, without a harsh threshold | Intensity |
+| 8 | Local exposure | Keeps both the dark cab and the bright landscape readable | No |
+| 9 | Colour grading | Colour mood, deliberately light. Before tone mapping, whose result only has 8 bits, so that it can be switched off and timed on its own | No |
+| 10 | Tone mapping | Brings real light down to screen colours | No |
+| 11 | Sharpening, grain, dithering | Dithering avoids banding in the sky | Sharpening, grain |
+| 12 | Interface | Always sharp, never affected by the rest | No |
 
 ### Choices
 - **Anti-aliasing**: our own TAA first, with rejection of old colours (neighbourhood clipping). Same interface for an upscaler.
@@ -154,6 +158,8 @@ Reminder of the rule: **4 ms of GPU time at 1080p on the RTX 4090**, to aim for 
 | Temporal anti-aliasing | 0.15 |
 | Rest of post-processing | 0.25 |
 | **Total** | **4.00** |
+
+When it rains, wet surfaces, falling drops and windows may take 0.5 ms more.
 
 Reference point: Intel's GTAO implementation reports 0.56 ms at 1080p on an RTX 2060.
 

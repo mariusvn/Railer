@@ -74,7 +74,7 @@ Axes of the engine: metres, Y up, +Z to the front, +X to the left. Every node ha
 
 Above the horizontal, the arms are at 3.0 and 3.1 degrees when lowered, and at 30.6 and 27.7 degrees for 5.5 m. `raised_angles()` in `pantograph.py` gives any other height.
 
-**Wipers** `wiper_m1`, `wiper_m2`. Origin on the pivot, below the middle of the windscreen. Rotate around the normal of the glass there, (0, 0.47, 0.88) for `wiper_m1`, estimated.
+**Wipers** `wiper_m1`, `wiper_m2`. Origin on the pivot, below the middle of the windscreen. Rotate around the normal of the glass there, (0, 0.47, 0.88) for `wiper_m1`, estimated: over 65 degrees, the blade then stays within 4 cm of the glass.
 
 ## Space for the cab model
 
@@ -170,7 +170,7 @@ Axes of the engine. The movement starts from the pose of the model. Written by `
 | `switch_pantograph` | Pantograph | Rotation(axis: (0, 1, 0), start_degrees: 0, end_degrees: 31) |  | measured | knob, from O to N; positions measured on the plate |
 | `switch_line_breaker` | LineBreaker | Rotation(axis: (-0.4583, 0, 0.8888), start_degrees: 26, end_degrees: -26) |  | estimated | third switch of the lever box, down is off; which switch is a guess |
 | `switch_headlights` | Headlights | Rotation(axis: (0, 1, 0), start_degrees: -7, end_degrees: 7) |  | measured | rocker, O to the left, I to the right |
-| `switch_wipers` | Wipers | Rotation(axis: (-0.8091, 0.4139, -0.4172), start_degrees: 42, end_degrees: 0) |  | measured | knob, from 0 to I |
+| `switch_wipers` | Wipers | Rotation(axis: (-0.8091, 0.4139, -0.4172), start_degrees: 42, end_degrees: -42) |  | measured | knob: 0, I and II |
 | `switch_cab_light` | CabLight | Rotation(axis: (0, 1, 0), start_degrees: -7, end_degrees: 7) |  | measured | rocker, as the headlights |
 | `needle_speed` | Speed | Rotation(axis: (0, 0.4299, -0.9029), start_degrees: 0, end_degrees: -288) | 0 to 180 | measured | 0 at 216 degrees clockwise from the top, then 288 degrees clockwise |
 | `needle_set_speed` | SetSpeed | Rotation(axis: (0.4008, 0.436, -0.8058), start_degrees: 0, end_degrees: -240) | 0 to 180 | measured | 0 at 240 degrees clockwise from the top, then 240 degrees clockwise |

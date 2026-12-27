@@ -255,7 +255,7 @@ fn fragment_bed(fragment: BedFragment) -> GeometryOutput {
     output.normal = encode_normal(
         normalize(normal - leftward * surface.slope.x - forward * surface.slope.y),
     );
-    output.material = vec4<f32>(surface.roughness, 0.0, 0.0, 0.0);
+    output.material = vec4<f32>(surface.roughness, 0.0, 0.0, f32(FLAG_NO_PUDDLE) / 255.0);
     output.motion = motion_from(fragment.position.xy, fragment.previous_position);
     return output;
 }
@@ -321,7 +321,7 @@ fn fragment_sleeper(fragment: SleeperFragment) -> GeometryOutput {
     var output: GeometryOutput;
     output.base_color = vec4<f32>(stained(color, fragment.track_position), 0.0);
     output.normal = encode_normal(normalize(fragment.normal));
-    output.material = vec4<f32>(roughness, 0.0, 0.0, 0.0);
+    output.material = vec4<f32>(roughness, 0.0, 0.0, f32(FLAG_NO_PUDDLE) / 255.0);
     output.motion = motion_from(fragment.position.xy, fragment.previous_position);
     return output;
 }
@@ -384,7 +384,7 @@ fn fragment_stone(fragment: StoneFragment) -> GeometryOutput {
     var output: GeometryOutput;
     output.base_color = vec4<f32>(fragment.color, 0.0);
     output.normal = encode_normal(normal);
-    output.material = vec4<f32>(0.9, 0.0, 0.0, 0.0);
+    output.material = vec4<f32>(0.9, 0.0, 0.0, f32(FLAG_NO_PUDDLE) / 255.0);
     output.motion = motion_from(fragment.position.xy, fragment.previous_position);
     return output;
 }

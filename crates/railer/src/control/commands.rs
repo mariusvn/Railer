@@ -118,7 +118,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/trip",
         query_parameters: &[],
-        description: "Loads a trip and starts it, whatever the screen. Fields: route (folder of content/routes), train (file of content/consists), origin and destination (platform ids of the route), and if needed between (platforms on the way, in order, which choose the branches; stop is true unless given), start_time (HH:MM), season (spring, summer, autumn, winter), weather (clear, cloudy, rain, fog), weather_conditions (replaces those of weather: cloud_coverage, fog_density and wind, all needed, see /weather).",
+        description: "Loads a trip and starts it, whatever the screen. Fields: route (folder of content/routes), train (file of content/consists), origin and destination (platform ids of the route), and if needed between (platforms on the way, in order, which choose the branches; stop is true unless given), start_time (HH:MM), season (spring, summer, autumn, winter), weather (clear, cloudy, rain, fog), weather_conditions (replaces those of weather: cloud_coverage, fog_density and wind, all needed, then rain and wetness, 0 unless given, see /weather).",
         example_arguments: r#"-d '{"route":"test_route","train":"z27500_4_cars","origin":1,"destination":4,"between":[{"platform":3,"stop":true}],"start_time":"08:30"}'"#,
         handler: start_trip,
     },
@@ -126,7 +126,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/controls",
         query_parameters: &[],
-        description: "Sets controls of the train, which stay there. Fields: power (-1 full electric brake, to 1 full traction), air_brake (release, hold, apply, emergency), direction (forward, neutral, reverse), horn (off, low, high), and true or false for pantograph_raised, line_breaker_closed, headlights_on, wipers_on, cab_light_on, left_doors_open, right_doors_open.",
+        description: "Sets controls of the train, which stay there. Fields: power (-1 full electric brake, to 1 full traction), air_brake (release, hold, apply, emergency), direction (forward, neutral, reverse), horn (off, low, high), wipers (off, slow, fast), and true or false for pantograph_raised, line_breaker_closed, headlights_on, cab_light_on, left_doors_open, right_doors_open.",
         example_arguments: r#"-d '{"air_brake":"release","power":0.6}'"#,
         handler: change_controls,
     },
@@ -198,8 +198,8 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/weather",
         query_parameters: &[],
-        description: "Changes the weather at once, until the next trip. Fields, at least one: cloud_coverage (0 to 1), fog_density (0 to 100, how much the fog dims the light per kilometre: one can see 4 km away with 1 and 400 m away with 10), wind (metres per second to the east and to the south).",
-        example_arguments: r#"-d '{"cloud_coverage":0.5,"fog_density":4,"wind":[3.5,3.5]}'"#,
+        description: "Changes the weather at once, until the next trip. Fields, at least one: cloud_coverage (0 to 1), fog_density (0 to 100, how much the fog dims the light per kilometre: one can see 4 km away with 1 and 400 m away with 10), wind (metres per second to the east and to the south), rain (0 to 1), wetness (0 to 1, how wet the ground is now: it then follows the rain, in minutes of simulated time).",
+        example_arguments: r#"-d '{"cloud_coverage":1,"fog_density":0.5,"wind":[3.5,3.5],"rain":0.6,"wetness":1}'"#,
         handler: change_weather,
     },
     Command {
@@ -367,7 +367,7 @@ fn describe_controls(state: &GameState) -> Value {
         "line_breaker_closed": controls.line_breaker_closed,
         "horn": controls.horn,
         "headlights_on": controls.headlights_on,
-        "wipers_on": controls.wipers_on,
+        "wipers": controls.wipers,
         "cab_light_on": controls.cab_light_on,
         "left_doors": train.door_state(Side::Left),
         "right_doors": train.door_state(Side::Right),
@@ -888,7 +888,10 @@ fn parse_boolean(name: &str, value: &Value) -> Result<bool, ControlError> {
 }
 
 fn change_weather(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
-    let fields = parse_fields(&input.body, &["cloud_coverage", "fog_density", "wind"])?;
+    let fields = parse_fields(
+        &input.body,
+        &["cloud_coverage", "fog_density", "wind", "rain", "wetness"],
+    )?;
     let scene = &mut game.state.scene;
     let mut changed = json!(scene.weather);
     for (name, value) in fields {

@@ -3,6 +3,7 @@
 use glam::{DVec3, Quat, Vec2, Vec3};
 use serde::Serialize;
 
+use crate::rain::WetCab;
 use crate::renderer::MeteringArea;
 use crate::weather::WeatherConditions;
 
@@ -110,6 +111,10 @@ pub struct Scene {
     /// Unit vector pointing from the ground to the sun.
     pub direction_to_sun: Vec3,
     pub weather: WeatherConditions,
+    /// With the train it follows, in metres per second. The rain slants with it.
+    pub camera_velocity: DVec3,
+    /// Only in the cab view, for the drops on the windows.
+    pub wet_cab: Option<WetCab>,
     pub instances: Vec<ModelInstance>,
     /// Off in the plan of the editor, seen from far above the air.
     pub has_haze: bool,
