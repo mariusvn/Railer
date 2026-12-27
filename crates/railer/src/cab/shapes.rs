@@ -1,5 +1,7 @@
 //! The geometry of the cab kept for the pointer, and the placing of images on its screens.
 
+use std::ops::Range;
+
 use glam::{Vec3, vec3};
 
 use crate::renderer::ModelData;
@@ -7,6 +9,8 @@ use crate::renderer::ModelData;
 /// Pixels across the largest side of a screen image.
 const SCREEN_IMAGE_SIZE: f32 = 768.0;
 const SMALLEST_IMAGE_SIDE: f32 = 64.0;
+/// Of the grid that gathers the triangles of a shape, along its largest side.
+const GRID_CELL_COUNT: f32 = 24.0;
 
 /// In the axes of a node. Its points are `origin + direction * reach`.
 pub struct Ray {
@@ -18,12 +22,21 @@ pub struct Ray {
 pub struct NodeShape {
     minimum: Vec3,
     maximum: Vec3,
+    /// Those of a cell of the grid follow each other.
     triangles: Vec<[Vec3; 3]>,
+    chunks: Vec<Chunk>,
+}
+
+/// The triangles of a cell. A ray that misses their box misses all of them.
+struct Chunk {
+    minimum: Vec3,
+    maximum: Vec3,
+    triangles: Range<usize>,
 }
 
 impl NodeShape {
     pub fn new(model: &ModelData, drawn_node: usize) -> Self {
-        let triangles: Vec<[Vec3; 3]> = model.drawn_nodes[drawn_node].detail_levels[0]
+        let triangles = model.drawn_nodes[drawn_node].detail_levels[0]
             .primitives
             .iter()
             .filter(|primitive| !model.materials[primitive.material].material.is_glass)
@@ -38,11 +51,36 @@ impl NodeShape {
                 })
             })
             .collect();
-        let corners = || triangles.iter().flatten().copied();
+        Self::of_triangles(triangles)
+    }
+
+    fn of_triangles(mut triangles: Vec<[Vec3; 3]>) -> Self {
+        let (minimum, maximum) = bounds(&triangles);
+        let cell_size = ((maximum - minimum).max_element() / GRID_CELL_COUNT).max(1e-3);
+        let cell_of = |triangle: &[Vec3; 3]| {
+            let middle = (triangle[0] + triangle[1] + triangle[2]) / 3.0;
+            ((middle - minimum) / cell_size).as_ivec3().to_array()
+        };
+        triangles.sort_by_cached_key(cell_of);
+        let mut end = 0;
+        let chunks = triangles
+            .chunk_by(|first, second| cell_of(first) == cell_of(second))
+            .map(|chunk| {
+                let start = end;
+                end += chunk.len();
+                let (minimum, maximum) = bounds(chunk);
+                Chunk {
+                    minimum,
+                    maximum,
+                    triangles: start..end,
+                }
+            })
+            .collect();
         Self {
-            minimum: corners().fold(Vec3::INFINITY, Vec3::min),
-            maximum: corners().fold(Vec3::NEG_INFINITY, Vec3::max),
+            minimum,
+            maximum,
             triangles,
+            chunks,
         }
     }
 
@@ -63,11 +101,13 @@ impl NodeShape {
 
     /// How far along the ray the nearest triangle is.
     pub fn reach(&self, ray: &Ray) -> Option<f32> {
-        if !self.is_box_touched(ray) {
+        if !is_box_touched(ray, self.minimum, self.maximum) {
             return None;
         }
-        self.triangles
+        self.chunks
             .iter()
+            .filter(|chunk| is_box_touched(ray, chunk.minimum, chunk.maximum))
+            .flat_map(|chunk| &self.triangles[chunk.triangles.clone()])
             .filter_map(|triangle| triangle_reach(ray, triangle))
             .min_by(f32::total_cmp)
     }
@@ -85,14 +125,23 @@ impl NodeShape {
         let is_touched = nearest_reach > 0.0 && nearest_point.length_squared() < radius * radius;
         is_touched.then(|| (nearest_reach - radius / squared_length.sqrt()).max(0.0))
     }
+}
 
-    fn is_box_touched(&self, ray: &Ray) -> bool {
-        let to_minimum = (self.minimum - ray.origin) / ray.direction;
-        let to_maximum = (self.maximum - ray.origin) / ray.direction;
-        let entry = to_minimum.min(to_maximum).max_element();
-        let exit = to_minimum.max(to_maximum).min_element();
-        exit >= entry.max(0.0)
-    }
+/// The box around them. Upside down when there is none.
+fn bounds(triangles: &[[Vec3; 3]]) -> (Vec3, Vec3) {
+    let corners = || triangles.iter().flatten().copied();
+    (
+        corners().fold(Vec3::INFINITY, Vec3::min),
+        corners().fold(Vec3::NEG_INFINITY, Vec3::max),
+    )
+}
+
+fn is_box_touched(ray: &Ray, minimum: Vec3, maximum: Vec3) -> bool {
+    let to_minimum = (minimum - ray.origin) / ray.direction;
+    let to_maximum = (maximum - ray.origin) / ray.direction;
+    let entry = to_minimum.min(to_maximum).max_element();
+    let exit = to_minimum.max(to_maximum).min_element();
+    exit >= entry.max(0.0)
 }
 
 /// Both sides count. Method: Möller and Trumbore, 1997.
@@ -162,11 +211,10 @@ mod tests {
             vec3(1.0, 0.0, 2.0),
             vec3(0.0, 1.0, 2.0),
         ];
-        let shape = NodeShape {
-            minimum: corners[0],
-            maximum: vec3(1.0, 1.0, 2.0),
-            triangles: vec![corners],
-        };
+        // Hides nothing: it is in another cell of the grid.
+        let farther = corners.map(|corner| corner + Vec3::Z);
+        let shape = NodeShape::of_triangles(vec![farther, corners]);
+        assert_eq!(shape.chunks.len(), 2);
         let reach = |x: f32, y: f32, direction_z: f32| {
             shape.reach(&Ray {
                 origin: vec3(x, y, 0.0),

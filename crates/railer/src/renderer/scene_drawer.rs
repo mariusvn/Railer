@@ -15,7 +15,9 @@ use std::sync::Arc;
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Mat4, Quat, Vec2, Vec3};
 
-use super::culling::{CAMERA_VIEW, CullView, Culling, CullingPipelines, ViewBatch};
+use super::culling::{
+    CAMERA_VIEW, CullView, Culling, CullingPipelines, IN_CAMERA, IN_EVERY_VIEW, ViewBatch,
+};
 use super::detail_focus::DetailMetric;
 use super::draw_group::{BucketKey, DrawGroup, DrawKind, DrawRecord};
 use super::frame_uniforms::GridPosition;
@@ -23,7 +25,7 @@ use super::fullscreen_pass::create_bind_group;
 use super::geometry_store::{GeometryStore, StoredGeometry};
 use super::material_test::{build_sphere, place_spheres};
 use super::material_textures::{MaterialTextures, ScreenTexture, WHITE_TEXTURE};
-use super::model::{DrawnNode, Material, ModelData, ModelSummary};
+use super::model::{DetailLevel, DrawnNode, Material, ModelData, ModelSummary};
 use super::model_surfaces::SurfaceTable;
 use super::pipelines::{BindGroupLayouts, GeometryPipelines, Pipelines, TransparentPipelines};
 use super::static_mesh::{
@@ -44,6 +46,13 @@ const DETAIL_LEVEL_SIZES: [f32; 2] = [140.0, 35.0];
 /// A part must grow this much beyond the limit before it gets its details back, so that it does not
 /// change at every frame.
 const DETAIL_LEVEL_MARGIN: f32 = 1.2;
+/// What is inside a car is only seen through its windows: it loses its details as if it were this much
+/// smaller.
+const INTERIOR_SIZE_SHARE: f32 = 0.35;
+/// The next cascades draw the first reduced level instead of the full detail: their texels are too large
+/// to show it.
+const DETAILED_CASCADES: u32 = 2;
+const DETAILED_INTERIOR_CASCADES: u32 = 1;
 /// Metres from the camera. The parts of the cab are nearer to the eyes than to the front of the train,
 /// from which the detail focus counts.
 const CAB_LENGTH: f32 = 5.0;
@@ -487,7 +496,11 @@ impl SceneDrawer {
                     distance = distance.min(real_distance);
                 }
                 let distance = distance.max(sphere_radius);
-                let size_in_pixels = 2.0 * sphere_radius * pixels_per_metre_at_one_metre / distance;
+                let mut size_in_pixels =
+                    2.0 * sphere_radius * pixels_per_metre_at_one_metre / distance;
+                if node.is_interior {
+                    size_in_pixels *= INTERIOR_SIZE_SHARE;
+                }
                 let previous_level = known.detail_levels.get(index).copied();
                 let level =
                     choose_detail_level(previous_level, size_in_pixels, node.detail_levels.len());
@@ -597,7 +610,11 @@ impl SceneDrawer {
                         first_index: mesh.geometry.indices.start + range.start,
                         index_count: range.end - range.start,
                         base_vertex: mesh.geometry.vertices.start as i32,
-                        casts_shadow: u32::from(description.casts_shadow),
+                        views: if description.casts_shadow {
+                            IN_EVERY_VIEW
+                        } else {
+                            IN_CAMERA
+                        },
                         surface: description
                             .surface
                             .map_or([0; 3], |surface| surface.record(true)),
@@ -629,6 +646,7 @@ impl SceneDrawer {
                     first_index: sphere.geometry.indices.start,
                     index_count: sphere.geometry.indices.len() as u32,
                     base_vertex: sphere.geometry.vertices.start as i32,
+                    views: IN_CAMERA,
                     ..DrawRecord::new(camera.cell, transform, transform, &material, 0.0)
                 },
             );
@@ -824,11 +842,27 @@ impl ModelLibrary {
         for (node, detail_level) in nodes.iter().zip(detail_levels) {
             let transform = instance_transform * node_transform(instance, node);
             let (sphere_center, sphere_radius) = node_sphere(node, transform);
-            let level = &node.detail_levels[*detail_level];
             let previous_transform = previous_instance_transform * node_transform(instance, node);
-            for primitive in &level.primitives {
+            let drawn_primitives =
+                drawn_levels(node, *detail_level)
+                    .into_iter()
+                    .flat_map(|(level, views)| {
+                        level
+                            .primitives
+                            .iter()
+                            .map(move |primitive| (primitive, views))
+                    });
+            for (primitive, views) in drawn_primitives {
                 let (material, texture) =
                     self.shining_material(model, primitive.material, instance);
+                let views = if material.is_glass {
+                    views & IN_CAMERA
+                } else {
+                    views
+                };
+                if views == 0 {
+                    continue;
+                }
                 let key = BucketKey {
                     kind: match (material.is_glass, material.double_sided) {
                         (false, false) => DrawKind::SingleSided,
@@ -849,7 +883,7 @@ impl ModelLibrary {
                         first_index: model.geometry.indices.start + range.start,
                         index_count: range.end - range.start,
                         base_vertex: model.geometry.vertices.start as i32 + primitive.base_vertex,
-                        casts_shadow: u32::from(!material.is_glass),
+                        views,
                         ..DrawRecord::new(
                             cell,
                             transform,
@@ -931,6 +965,25 @@ fn node_sphere(node: &DrawnNode, transform: Mat4) -> (Vec3, f32) {
         transform.transform_point3(node.sphere_center),
         node.sphere_radius * scale.max_element(),
     )
+}
+
+/// The chosen level and the one of the distant shadows, with the views that show each one.
+fn drawn_levels(node: &DrawnNode, level: usize) -> [(&DetailLevel, u32); 2] {
+    let shown = &node.detail_levels[level];
+    let Some(reduced) = node.detail_levels.get(1).filter(|_| level == 0) else {
+        return [(shown, IN_EVERY_VIEW), (shown, 0)];
+    };
+    let detailed_cascades = if node.is_interior {
+        DETAILED_INTERIOR_CASCADES
+    } else {
+        DETAILED_CASCADES
+    };
+    // The camera, then the first cascades.
+    let detailed_views = (1 << (1 + detailed_cascades)) - 1;
+    [
+        (shown, detailed_views),
+        (reduced, IN_EVERY_VIEW & !detailed_views),
+    ]
 }
 
 fn choose_detail_level(

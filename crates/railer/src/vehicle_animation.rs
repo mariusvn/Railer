@@ -12,7 +12,7 @@ use railer_sim::format::vehicle::{
 use railer_sim::track::TrackPose;
 use railer_sim::train::{PartPositions, VehiclePlacement};
 
-use crate::renderer::{ModelSummary, NodeSummary};
+use crate::renderer::{INTERIOR_NODES, ModelSummary, NodeSummary};
 use crate::scene::ModelId;
 
 // shortcut: the height of the wire that track_mesh.rs draws everywhere, until routes describe their
@@ -25,12 +25,16 @@ const TAIL_LIGHT_LUMINANCE: f32 = 8_000.0;
 const LAMP_HEIGHT: f64 = 1.7;
 /// Start of the names of the materials inside a vehicle.
 const INTERIOR_MATERIALS: &str = "interior_";
+/// Of the ceiling lights of the passengers.
+const SALOON_LIGHT_MATERIAL: &str = "saloon_light";
 
 /// The nodes of a vehicle model, ready to be placed at every frame.
 pub struct VehicleRig {
     pub model: ModelId,
     /// Numbers of the materials that the lamps of the passengers light.
     pub interior_materials: Arc<[usize]>,
+    /// Number of the material of their ceiling lights.
+    pub saloon_light: Option<usize>,
     /// Parents come before their children.
     nodes: Vec<RigNode>,
 }
@@ -42,6 +46,8 @@ struct RigNode {
     base: NodeBase,
     animation: Option<(AnimationDriver, NodeMovement)>,
     lamps: Option<Lamps>,
+    /// Middle and half length of a saloon, in the axes of the node.
+    saloon: Option<(DVec3, f64)>,
 }
 
 /// What a node stands on. The numbers are those of `VehiclePlacement`.
@@ -92,6 +98,15 @@ pub struct PlacedNode {
     pub pose: TrackPose,
     pub lamps: Vec<(usize, f32)>,
     pub end: Option<LitEnd>,
+    /// Where the passengers are, for the node that holds the inside of a car.
+    pub saloon: Option<Saloon>,
+}
+
+pub struct Saloon {
+    /// In its middle, with the axes of the car.
+    pub pose: TrackPose,
+    /// Metres.
+    pub half_length: f64,
 }
 
 /// The end of a vehicle that carries lamps.
@@ -162,6 +177,10 @@ impl VehicleRig {
                 .filter(|(_, name)| name.starts_with(INTERIOR_MATERIALS))
                 .map(|(index, _)| index)
                 .collect(),
+            saloon_light: model
+                .materials
+                .iter()
+                .position(|name| name == SALOON_LIGHT_MATERIAL),
             nodes: builder.nodes,
         };
         let named_nodes = file
@@ -180,17 +199,24 @@ impl VehicleRig {
         rig
     }
 
-    /// For the cab view, one answer per node: hides those of the list, without their children.
+    /// For the cab view, one answer per node: hides those of the list and all they carry, but the
+    /// wipers, which the driver sees through the windscreen.
     pub fn named(&self, names: &[String]) -> Vec<bool> {
         for name in names {
             if !self.nodes.iter().any(|node| node.name == *name) {
                 log::warn!("hidden_exterior_nodes: the vehicle has no node {name}");
             }
         }
-        self.nodes
-            .iter()
-            .map(|node| names.contains(&node.name))
-            .collect()
+        let mut is_hidden: Vec<bool> = Vec::with_capacity(self.nodes.len());
+        for node in &self.nodes {
+            let is_wiper = matches!(node.animation, Some((AnimationDriver::Wipers, _)));
+            let is_carrier_hidden = match node.base {
+                NodeBase::Node { parent, .. } => is_hidden[parent],
+                _ => false,
+            };
+            is_hidden.push(names.contains(&node.name) || (is_carrier_hidden && !is_wiper));
+        }
+        is_hidden
     }
 
     /// For the cab view of a train without a cab model: hides the leading body and all it carries.
@@ -252,6 +278,10 @@ impl VehicleRig {
                         light: end_light(lamps.end),
                         pose: child_pose(*pose, lamps.position, lamps.rotation()),
                     }),
+                    saloon: node.saloon.map(|(middle, half_length)| Saloon {
+                        pose: child_pose(*pose, middle, DQuat::IDENTITY),
+                        half_length,
+                    }),
                 })
             })
     }
@@ -288,6 +318,10 @@ impl RigBuilder<'_> {
                      }| (*driven_by, movement.clone()),
                 ),
             lamps: self.find_lamps(node),
+            saloon: node
+                .sphere
+                .filter(|_| node.name.starts_with(INTERIOR_NODES))
+                .map(|(center, radius)| (center.as_dvec3(), f64::from(radius))),
         });
         let first_child = self.nodes.len();
         for (child_index, child) in model.nodes.iter().enumerate() {
@@ -425,6 +459,7 @@ mod tests {
             rotation: Quat::IDENTITY,
             scale: Vec3::ONE,
             drawn_node: Some(drawn),
+            sphere: None,
         }
     }
 
@@ -448,7 +483,7 @@ mod tests {
             minimum: [0.0; 3],
             maximum: [0.0; 3],
             size_metres: [0.0; 3],
-            triangle_count: 5,
+            triangle_count: 7,
             nodes: vec![
                 node("bogie_1", None, Vec3::ZERO, 0),
                 node("wheelset_1", Some(0), Vec3::ZERO, 1),
@@ -471,6 +506,7 @@ mod tests {
                     Vec3::new(0.0, 0.1055, -1.9471),
                     5,
                 ),
+                node("wiper_m1", Some(2), Vec3::ZERO, 6),
             ],
             materials: Vec::new(),
         };
@@ -497,6 +533,12 @@ mod tests {
             placed.sort_by_key(|node| node.drawn_node);
             placed
         };
+        // Without the leading car, the driver still sees the wiper, but nothing else that it carries.
+        assert_eq!(
+            rig.named(&["car_m1".to_owned()]),
+            [true, true, true, true, false, false, false]
+        );
+
         // The renderer takes the previous transform from the previous frame, by part number.
         let (before, after) = (place(100.0), place(100.001));
         assert!(

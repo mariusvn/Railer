@@ -17,7 +17,7 @@ use railer_sim::trip::{StopAssessment, Trip};
 use railer_sim::world::{Event, STEP_SECONDS, World, adhesion_at};
 use serde::{Deserialize, Serialize};
 
-use crate::night::{Darkness, add_headlights, add_tail_lights};
+use crate::night::{Darkness, SaloonLight, add_headlights, add_tail_lights, add_window_lights};
 use crate::rain::{CabGlass, RailSurface};
 use crate::renderer::{ModelSummary, Renderer};
 use crate::scene::{InstanceLight, Lamp, ModelId, ModelInstance};
@@ -30,8 +30,6 @@ const PLAYER_TRAIN: TrainId = TrainId(1);
 /// In place of the number of a vehicle, in the identifiers of the instances of the cab.
 const CAB_VEHICLE_INDEX: usize = 0xFFFF;
 const GRAVITY: f64 = 9.81;
-/// Lux, in the cars at night.
-const INTERIOR_ILLUMINANCE: f32 = 200.0;
 /// To lower the brake pipe down to the full service braking.
 const SERVICE_APPLICATION_SECONDS: f64 = 6.0;
 
@@ -418,11 +416,13 @@ impl Simulation {
         placed_vehicles
     }
 
+    /// `sky_openness` goes from 0, deep in a tunnel, to 1, under the open sky.
     pub fn add_instances(
         &self,
         placed_vehicles: &[PlacedVehicle],
         is_cab_view: bool,
         darkness: Darkness,
+        sky_openness: impl Fn(DVec3) -> f64,
         instances: &mut Vec<ModelInstance>,
         lamps: &mut Vec<Lamp>,
     ) {
@@ -458,39 +458,52 @@ impl Simulation {
                     EndLight::Off
                 }
             };
-            let interior = (darkness.lamps > 0.0).then(|| {
-                (
-                    Arc::clone(&rig.interior_materials),
-                    INTERIOR_ILLUMINANCE * darkness.lamps,
-                )
-            });
-            let visible_nodes = rig
-                .place(&motion, end_light, &mut poses)
-                .inspect(|node| {
-                    // Also when the cab view hides the node.
-                    let Some(end) = &node.end else {
-                        return;
-                    };
+            let is_powered = train.controls.pantograph_raised && train.controls.line_breaker_closed;
+            for mut node in rig.place(&motion, end_light, &mut poses) {
+                // Also when the cab view hides the node.
+                if let Some(end) = &node.end {
                     match end.light {
                         EndLight::Off => {}
                         EndLight::Headlights => add_headlights(&end.pose, darkness, lamps),
                         EndLight::TailLights => add_tail_lights(&end.pose, darkness, lamps),
                     }
-                })
-                .filter(|node| hidden_nodes.get(node.index) != Some(&true));
-            instances.extend(visible_nodes.map(|node| ModelInstance {
-                instance_id: self.instance_id(placed.train, vehicle_index, node.index),
-                model: rig.model,
-                node: Some(node.drawn_node),
-                position: node.pose.position,
-                orientation: node.pose.orientation.as_quat(),
-                scale: Vec3::ONE,
-                light: InstanceLight {
-                    lamps: node.lamps,
-                    interior: interior.clone(),
-                    ..Default::default()
-                },
-            }));
+                }
+                if hidden_nodes.get(node.index) == Some(&true) {
+                    continue;
+                }
+                let saloon_light = SaloonLight::new(
+                    is_powered,
+                    darkness,
+                    sky_openness(node.pose.position) as f32,
+                );
+                if let Some(saloon) = &node.saloon {
+                    if is_powered {
+                        add_window_lights(saloon, darkness, lamps);
+                    }
+                    let light = rig.saloon_light;
+                    node.lamps
+                        .extend(light.map(|material| (material, saloon_light.luminance)));
+                }
+                let interior = (saloon_light.illuminance > 0.0).then(|| {
+                    (
+                        Arc::clone(&rig.interior_materials),
+                        saloon_light.illuminance,
+                    )
+                });
+                instances.push(ModelInstance {
+                    instance_id: self.instance_id(placed.train, vehicle_index, node.index),
+                    model: rig.model,
+                    node: Some(node.drawn_node),
+                    position: node.pose.position,
+                    orientation: node.pose.orientation.as_quat(),
+                    scale: Vec3::ONE,
+                    light: InstanceLight {
+                        lamps: node.lamps,
+                        interior,
+                        ..Default::default()
+                    },
+                });
+            }
         }
     }
 
