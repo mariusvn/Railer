@@ -119,7 +119,7 @@ impl RunningGame {
             self.interface
                 .run_for_window(&self.window, &self.state, &mut self.renderer);
         for command in commands {
-            if let Err(error) = self.state.execute(command) {
+            if let Err(error) = self.state.execute(command, &mut self.renderer) {
                 log::warn!("{error:#}");
             }
         }

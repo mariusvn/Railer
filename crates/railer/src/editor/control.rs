@@ -176,7 +176,7 @@ pub static EDITOR_COMMANDS: &[Command] = &[
     },
 ];
 
-fn edited(game: &mut RunningGame) -> Result<&mut Editor, ControlError> {
+pub fn edited(game: &mut RunningGame) -> Result<&mut Editor, ControlError> {
     let editor = game.state.editor.as_mut();
     let editor = editor.ok_or_else(|| {
         ControlError::new(400, "no route is being edited: open one with /editor/open")

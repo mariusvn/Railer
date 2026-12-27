@@ -10,11 +10,14 @@ use railer_sim::format::track::TrackFile;
 use railer_sim::track::Track;
 use serde::{Deserialize, Serialize};
 
+use winit::keyboard::KeyCode;
+
 use crate::actions::{Action, FREE_CAMERA_KEY};
 use crate::cab::Cab;
 use crate::cameras::{CameraTargets, Cameras, View, windscreen_area};
 use crate::driving::LeverMemory;
 use crate::editor::Editor;
+use crate::editor::view::EditorAction;
 use crate::input::InputState;
 use crate::loading::Loading;
 use crate::renderer::{CpuStep, MeteringArea, Renderer, direction_to_sun};
@@ -59,6 +62,7 @@ pub enum PlayerCommand {
     ChangeSettings(UserSettings),
     StartTrip(TripRequest),
     RestartTrip,
+    Editor(EditorAction),
 }
 
 pub struct CurrentTrip {
@@ -178,6 +182,12 @@ impl GameState {
                 log::info!("{error:#}");
             }
         }
+        if self.screen == Screen::Driving
+            && self.input.is_key_just_pressed(KeyCode::F9)
+            && self.editor.as_ref().is_some_and(Editor::is_testing)
+        {
+            self.act_in_editor(EditorAction::StopTest, renderer);
+        }
         if self.screen == Screen::Driving && self.input.is_key_just_pressed(FREE_CAMERA_KEY) {
             self.cameras.select(View::Free);
         }
@@ -215,7 +225,9 @@ impl GameState {
             terrain: self.loaded_route.as_ref().map(|route| &route.terrain),
         };
         let camera = &mut self.scene.camera;
-        if self.cameras.update(camera, &self.input, &targets, elapsed) {
+        if self.screen != Screen::Editor
+            && self.cameras.update(camera, &self.input, &targets, elapsed)
+        {
             self.scene.camera_cut_count = self.scene.camera_cut_count.wrapping_add(1);
         }
         if let Some(trip) = &self.current_trip {
@@ -309,8 +321,16 @@ impl GameState {
         format_clock_time(start_time + self.simulation.elapsed_seconds())
     }
 
-    pub fn execute(&mut self, command: PlayerCommand) -> anyhow::Result<()> {
+    pub fn execute(
+        &mut self,
+        command: PlayerCommand,
+        renderer: &mut Renderer,
+    ) -> anyhow::Result<()> {
         match command {
+            PlayerCommand::Editor(action) => {
+                self.act_in_editor(action, renderer);
+                Ok(())
+            }
             PlayerCommand::Press(action) => self.press(action),
             PlayerCommand::ShowScreen(screen) => self.show_screen(screen),
             PlayerCommand::ShowOptionsPage(page) => {

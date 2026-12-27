@@ -18,7 +18,7 @@ pub const SCENERY_LAYER: &str = "scenery";
 const SEARCH_STEP: f64 = 10.0;
 const REFINEMENT_COUNT: usize = 24;
 /// Metres from the middle of the track to the edge of a platform, then to its far side.
-const PLATFORM_EDGES: (f64, f64) = (1.6, 5.0);
+pub const PLATFORM_EDGES: (f64, f64) = (1.6, 5.0);
 
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]

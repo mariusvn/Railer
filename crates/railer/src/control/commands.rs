@@ -18,6 +18,7 @@ use crate::cameras::{View, car_count};
 use crate::driving::ControlChange;
 use crate::editor::control::EDITOR_COMMANDS;
 use crate::game::{GameState, OptionsPage, Screen};
+use crate::interface::editor::control::EDITOR_VIEW_COMMANDS;
 use crate::renderer::{
     ActiveProfile, GPU_BUDGET_MILLISECONDS, ModelSummary, PASSES, PROFILE_VALUES, Renderer,
     Screenshot, WhenOff, list_profiles,
@@ -225,7 +226,10 @@ pub static COMMANDS: &[Command] = &[
 ];
 
 pub fn all_commands() -> impl Iterator<Item = &'static Command> {
-    COMMANDS.iter().chain(EDITOR_COMMANDS)
+    COMMANDS
+        .iter()
+        .chain(EDITOR_COMMANDS)
+        .chain(EDITOR_VIEW_COMMANDS)
 }
 
 fn list_commands(input: &CommandInput, _game: &mut RunningGame) -> CommandResult {
@@ -731,6 +735,13 @@ fn take_screenshot(input: &CommandInput, game: &mut RunningGame) -> CommandResul
     game_interface.cab_screens.draw(state, renderer);
     let interface = is_interface_included(input)?
         .then(|| game_interface.run_for_screenshot(width, height, state, renderer));
+    // The camera of the editor depends on the size of the image and on the panels.
+    if interface.is_some()
+        && state.screen == Screen::Editor
+        && let Some(camera) = game_interface.editor_camera()
+    {
+        state.scene.camera = camera;
+    }
     renderer
         .take_screenshot(&state.scene, width, height, interface)
         .map(CommandOutput::Image)

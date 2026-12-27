@@ -1,22 +1,24 @@
 //! The core of the route editor, without any interface: the document, imports, problems, picking and
 //! test drives. The interface and the control API go through [`Editor`].
 
-mod commands;
+pub mod commands;
 pub mod control;
 mod document;
-mod elements;
+pub mod elements;
 mod ground;
-mod import;
-mod layers;
-mod problems;
+pub mod import;
+pub mod layers;
+pub mod overlay;
+pub mod problems;
 mod storage;
-mod survey;
-mod test_drive;
+pub mod survey;
+pub mod test_drive;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
 mod tests;
-mod workspace;
+pub mod view;
+pub mod workspace;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -93,6 +95,7 @@ pub struct ApplyRequest {
 }
 
 pub struct Editor {
+    pub view: view::EditorView,
     /// Of `content/routes`.
     pub folder: String,
     folders: RouteFolders,
@@ -217,6 +220,7 @@ impl Editor {
             last_drawing: Instant::now(),
             models: BTreeMap::new(),
             camera_before_test: None,
+            view: view::EditorView::default(),
         };
         editor.read_layers_again();
         Ok(editor)
@@ -780,6 +784,8 @@ impl GameState {
 
     /// The route of a trip is read again after the editor: it may have changed.
     fn leave_train(&mut self) {
+        // The top view of the editor uses a narrow one.
+        self.scene.camera.vertical_field_of_view = view::USUAL_FIELD_OF_VIEW;
         self.simulation.remove_player_train();
         self.current_trip = None;
         self.loaded_route = None;

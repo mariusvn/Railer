@@ -4,6 +4,7 @@ mod cab_label;
 mod cab_screens;
 mod debug_panel;
 mod driving_display;
+pub mod editor;
 mod launcher;
 mod loading_screen;
 mod options;
@@ -22,8 +23,10 @@ use winit::keyboard::PhysicalKey;
 use winit::window::Window;
 
 use crate::actions::Action;
+use crate::editor::view::EditorAction;
 use crate::game::{GameState, PlayerCommand, Screen};
 use crate::renderer::{InterfaceFrame, Renderer};
+use crate::scene::Camera;
 use cab_label::show_cab_label;
 use cab_screens::CabScreens;
 use debug_panel::DebugPanel;
@@ -49,6 +52,8 @@ pub struct Interface {
     /// Only while the options are open.
     options: Option<Options>,
     debug_panel: DebugPanel,
+    /// Only while a route is edited.
+    editor: Option<editor::EditorInterface>,
     pub cab_screens: CabScreens,
 }
 
@@ -70,6 +75,7 @@ impl Interface {
             launcher: Launcher::new(),
             options: None,
             debug_panel: DebugPanel::default(),
+            editor: None,
             cab_screens: CabScreens::new(),
         }
     }
@@ -95,6 +101,11 @@ impl Interface {
             && let Some(options) = &mut self.options
             && options.take_key(*key)
         {
+            return true;
+        }
+        // There, everything belongs to the interface, the view included.
+        if screen == Screen::Editor {
+            let _ = self.window_state.on_window_event(window, event);
             return true;
         }
         // While driving, keys never move from button to button nor press one: they drive.
@@ -157,6 +168,9 @@ impl Interface {
         if state.screen != Screen::Options {
             self.options = None;
         }
+        if state.editor.is_none() {
+            self.editor = None;
+        }
         let mut commands = Vec::new();
         let context = self.context.clone();
         context.set_theme(match state.screen {
@@ -165,7 +179,13 @@ impl Interface {
         });
         let output = context.run_ui(input, |ui| match state.screen {
             Screen::Launcher => self.launcher.show(ui, &mut commands),
-            Screen::Editor => {}
+            Screen::Editor => {
+                if let Some(edited) = &state.editor {
+                    self.editor
+                        .get_or_insert_with(editor::EditorInterface::new)
+                        .show(ui, edited, &mut commands);
+                }
+            }
             Screen::Loading => {
                 if let Some(loading) = &state.loading {
                     show_loading_screen(ui, loading, &mut commands);
@@ -183,6 +203,10 @@ impl Interface {
             }
         });
         (output, commands)
+    }
+
+    pub fn editor_camera(&self) -> Option<Camera> {
+        self.editor.as_ref()?.camera()
     }
 
     fn show_driving_screen(
@@ -217,8 +241,15 @@ impl Interface {
             });
         }
 
-        let mut top_right = pos2(screen.right() - VIEW_MARGIN, screen.top() + VIEW_MARGIN);
-        let largest_height = display_top - screen.top() - 2.0 * VIEW_MARGIN;
+        let mut view_top = screen.top();
+        if let Some(edited) = state.editor.as_ref().filter(|editor| editor.is_testing()) {
+            if editor::show_test_bar(context, edited) {
+                commands.push(PlayerCommand::Editor(EditorAction::StopTest));
+            }
+            view_top += editor::BAR_HEIGHT;
+        }
+        let mut top_right = pos2(screen.right() - VIEW_MARGIN, view_top + VIEW_MARGIN);
+        let largest_height = display_top - view_top - 2.0 * VIEW_MARGIN;
         if state.panels.train_forces {
             if !show_train_forces(context, top_right, largest_height, &state.simulation) {
                 commands.push(PlayerCommand::Press(Action::TrainForces));
