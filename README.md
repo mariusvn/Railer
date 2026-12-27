@@ -20,9 +20,8 @@ There are no signals and no other trains yet. The [plan](docs/PLAN.md) says what
 | | |
 |---|---|
 | ![The cab](docs/images/cab.jpg) | ![Sète station](docs/images/sete.jpg) |
-| ![At dusk](docs/images/night.jpg) | ![Rain on the windscreen](docs/images/rain.jpg) |
-
-![The route editor](docs/images/editor.jpg)
+| ![At dusk](docs/images/night.jpg) | ![The saloon, seen from the track](docs/images/saloon.jpg) |
+| ![Rain on the windscreen](docs/images/rain.jpg) | ![The route editor](docs/images/editor.jpg) |
 
 ## Requirements
 
