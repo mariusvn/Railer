@@ -35,11 +35,23 @@ pub struct SoundState {
     pub horn: Option<HornTone>,
     pub is_pantograph_raised: bool,
     pub is_line_breaker_closed: bool,
+    /// Of the speed control.
+    pub speed_warning: Option<SpeedWarning>,
+    #[serde(skip)]
+    is_signal_repeated: bool,
     pub rain: RainSound,
     /// What happened since the last frame, in no particular order. Heard once.
     pub events: Vec<SoundEvent>,
     #[serde(skip)]
     simulated_seconds: f64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub enum SpeedWarning {
+    /// Too fast.
+    Alarm,
+    /// Emergency braking.
+    Braking,
 }
 
 /// What the weather does around the train, from 0 to 1.
@@ -130,6 +142,10 @@ pub enum SoundEvent {
     },
     /// At either end of their sweep.
     WipersTurned,
+    /// The driver has to acknowledge a signal.
+    SignalRepeated,
+    /// The speed control read something new.
+    SpeedControlBeeped,
 }
 
 impl SoundState {

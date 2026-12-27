@@ -194,6 +194,18 @@
             volume_decibels: -16,
             level: [(signal: Powered, points: [(0, -60), (1, 0)])],
         ),
+        (
+            file: "z27500/speed_control_alarm.wav",
+            place: CabEquipment,
+            volume_decibels: 4,
+            level: [(signal: SpeedAlarm, points: [(0, -60), (1, 0)])],
+        ),
+        (
+            file: "z27500/speed_control_emergency.wav",
+            place: CabEquipment,
+            volume_decibels: 4,
+            level: [(signal: SpeedControlBraking, points: [(0, -60), (1, 0)])],
+        ),
         // The driver's brake valve empties the brake pipe under the desk.
         (
             file: "generic/air_exhaust.wav",
@@ -223,6 +235,8 @@
         (event: PantographLower, file: "z27500/pantograph_lower.wav", volume_decibels: 4),
         (event: LineBreaker, file: "z27500/line_breaker.wav", volume_decibels: 4),
         (event: EmergencyVent, file: "generic/emergency_vent.wav", volume_decibels: 6),
+        (event: SignalRepetition, file: "z27500/signal_repetition.wav", volume_decibels: -10),
+        (event: SpeedControlBeep, file: "z27500/speed_control_beep.wav", volume_decibels: -14),
         (event: CompressorStop, file: "z27500/compressor_stop.wav", volume_decibels: -2),
     ],
 )

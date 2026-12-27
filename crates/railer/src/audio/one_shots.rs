@@ -48,6 +48,10 @@ pub fn find_one_shots<'a>(
             .filter(move |vehicle| Some(vehicle.train) == own_train)
             .map(move |vehicle| at_vehicle(event, vehicle))
     };
+    let in_cab = |event| {
+        let leading = state.vehicles.first();
+        leading.map(|vehicle| at_vehicle(event, vehicle))
+    };
     let mut one_shots = Vec::new();
     if has_compressor_stopped {
         one_shots.extend(on_own_train(OneShotEvent::CompressorStop));
@@ -64,10 +68,12 @@ pub fn find_one_shots<'a>(
             SoundEvent::LineBreakerChanged { .. } => {
                 one_shots.extend(on_own_train(OneShotEvent::LineBreaker));
             }
-            SoundEvent::WipersTurned => {
-                let leading = state.vehicles.first();
-                one_shots
-                    .extend(leading.map(|vehicle| at_vehicle(OneShotEvent::WiperTurn, vehicle)));
+            SoundEvent::WipersTurned => one_shots.extend(in_cab(OneShotEvent::WiperTurn)),
+            SoundEvent::SignalRepeated => {
+                one_shots.extend(in_cab(OneShotEvent::SignalRepetition));
+            }
+            SoundEvent::SpeedControlBeeped => {
+                one_shots.extend(in_cab(OneShotEvent::SpeedControlBeep));
             }
             // Heard for as long as `SoundState::horn` lasts.
             SoundEvent::HornChanged(_) => {}

@@ -1,6 +1,6 @@
 """Synthesises the temporary sounds of the game into content-packs/sounds/.
 
-    uv run --with numpy assets/sounds/generate.py [folder]
+    uv run --with numpy assets/sounds/generate.py [folder] [output directory]
 
 Without a folder, such as `rain`, it writes all of them. Always gives the same files. A recording can replace any of them: keep its name, and do not run this
 script again on that folder. Loops are periodic by construction, so they have no seam.
@@ -16,7 +16,7 @@ import numpy as np
 
 SAMPLE_RATE = 48_000
 SOURCE_DIRECTORY = Path(__file__).resolve().parent
-OUTPUT_DIRECTORY = SOURCE_DIRECTORY.parents[1] / "content-packs" / "sounds"
+OUTPUT_DIRECTORY = Path(sys.argv[2]) if len(sys.argv) > 2 else SOURCE_DIRECTORY.parents[1] / "content-packs" / "sounds"
 LOOP_LEVEL_DECIBELS = -20.0
 PEAK_LEVEL_DECIBELS = -3.0
 
@@ -372,6 +372,37 @@ def cab_rumble(random):
 def cab_wind(random):
     signal = noise(random, 8.0, [(210, 0.8, -2), (620, 0.8, 0), (1700, 0.8, -6), (4200, 0.8, -15)])
     return signal * slow_variation(random, 8.0, 0.15, 2.0)
+
+
+# On-board safety. The repetition is that of SAM S 703, a French recommendation: 900 Hz for less than half
+# a second. No public document gives the tones of the speed control (KVB): they are estimated.
+
+
+def buzzer(random, seconds, frequency):
+    """A small loudspeaker behind the desk, driven by a square wave."""
+    partials = [(frequency, 0), (3 * frequency, -13), (5 * frequency, -21), (7 * frequency, -30), (2 * frequency, -27)]
+    return lines(random, seconds, partials)
+
+
+@one_shot("z27500/signal_repetition")
+def signal_repetition(random):
+    return buzzer(random, 0.45, 900.0) * envelope(0.45, [(0, 0), (0.004, 1), (0.42, 0.9), (0.44, 0), (0.45, 0)])
+
+
+@one_shot("z27500/speed_control_beep")
+def speed_control_beep(random):
+    return buzzer(random, 0.16, 1600.0) * envelope(0.16, [(0, 0), (0.004, 1), (0.13, 0.9), (0.15, 0), (0.16, 0)])
+
+
+@loop("z27500/speed_control_alarm")
+def speed_control_alarm(random):
+    beep = buzzer(random, 0.4, 1600.0)
+    return beep * envelope(0.4, [(0, 0), (0.005, 1), (0.215, 1), (0.22, 0), (0.4, 0)])
+
+
+@loop("z27500/speed_control_emergency")
+def speed_control_emergency(random):
+    return buzzer(random, 1.0, 1600.0)
 
 
 # Rain. The levels of a drop spread over a wide range, as their sizes do.

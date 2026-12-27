@@ -72,8 +72,11 @@ pub enum OneShotEvent {
     LineBreaker,
     EmergencyVent,
     CompressorStop,
-    /// Heard in the cab only.
+    /// Heard in the cab only, like the next ones.
     WiperTurn,
+    /// The driver has to acknowledge a signal.
+    SignalRepetition,
+    SpeedControlBeep,
 }
 
 /// What a curve depends on. Those without a unit are 0 or 1.
@@ -104,6 +107,9 @@ pub enum Signal {
     WindscreenWater,
     /// Sweeps per second. Zero only when the wipers are parked.
     WiperSpeed,
+    /// Of the speed control: too fast, then braking by itself.
+    SpeedAlarm,
+    SpeedControlBraking,
 }
 
 /// Straight lines between points given as (signal, value). Constant beyond the first and the last.

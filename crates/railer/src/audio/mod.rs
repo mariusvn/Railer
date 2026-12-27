@@ -264,6 +264,7 @@ impl<B: Backend> Engine<B> {
             is_powered,
             is_compressor_running: self.compressor.is_running,
             rain: state.rain,
+            speed_warning: state.speed_warning,
         });
 
         self.update_emitters(&library, state, own_train, &ear);
@@ -475,11 +476,20 @@ impl<B: Backend> Engine<B> {
         ear: &Ear,
     ) {
         let vehicle = one_shot.vehicle;
-        if one_shot.event == OneShotEvent::WiperTurn {
-            self.play_wiper_turn(library, vehicle, own_train);
-            return;
+        let vehicle_set = library.set_of_vehicle(&vehicle.sounds);
+        match one_shot.event {
+            OneShotEvent::WiperTurn => {
+                let pitch = 0.94 + 0.12 * next_variation(&mut self.variation_count);
+                self.play_in_cab(library, library.rain_set(), one_shot, pitch, own_train);
+                return;
+            }
+            OneShotEvent::SignalRepetition | OneShotEvent::SpeedControlBeep => {
+                self.play_in_cab(library, vehicle_set, one_shot, 1.0, own_train);
+                return;
+            }
+            _ => {}
         }
-        let Some(set_index) = library.set_of_vehicle(&vehicle.sounds) else {
+        let Some(set_index) = vehicle_set else {
             return;
         };
         let is_crossing = matches!(one_shot.event, OneShotEvent::Joint | OneShotEvent::Switch);
@@ -523,22 +533,24 @@ impl<B: Backend> Engine<B> {
         }
     }
 
-    fn play_wiper_turn(
+    fn play_in_cab(
         &mut self,
         library: &Library,
-        vehicle: &VehicleSound,
+        set_index: Option<usize>,
+        one_shot: &OneShot,
+        pitch: f64,
         own_train: Option<OwnTrain>,
     ) {
-        let Some(rain_set) = library.rain_set() else {
+        let Some(set_index) = set_index else {
             return;
         };
-        for (settings, sound) in library.sets[rain_set].one_shots(OneShotEvent::WiperTurn) {
-            let amplitude = settings.amplitude(|signal| signal_value(signal, vehicle, own_train));
+        for (settings, sound) in library.sets[set_index].one_shots(one_shot.event) {
+            let amplitude =
+                settings.amplitude(|signal| signal_value(signal, one_shot.vehicle, own_train));
             let volume = decibels(amplitude * self.cab_presence);
             if f64::from(volume) <= SILENCE_DECIBELS {
                 continue;
             }
-            let pitch = 0.94 + 0.12 * next_variation(&mut self.variation_count);
             // Fails when too many sounds are already playing.
             let _ = self
                 .cab_equipment

@@ -7,7 +7,7 @@ use super::EQUIPMENT_HEIGHT;
 use super::acoustics::Ear;
 use super::library::Library;
 use super::sounds_file::{LoopPlace, Signal};
-use crate::sound_state::{RainSound, SoundState, VehicleSound};
+use crate::sound_state::{RainSound, SoundState, SpeedWarning, VehicleSound};
 
 #[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct EmitterKey {
@@ -47,6 +47,7 @@ pub struct OwnTrain {
     pub is_powered: bool,
     pub is_compressor_running: bool,
     pub rain: RainSound,
+    pub speed_warning: Option<SpeedWarning>,
 }
 
 impl SourcePlace {
@@ -125,6 +126,7 @@ pub fn signal_value(signal: Signal, vehicle: &VehicleSound, own_train: Option<Ow
         .unwrap_or_default();
     let own_train = own_train.filter(|own_train| own_train.train == vehicle.train);
     let horn = own_train.and_then(|own_train| own_train.horn);
+    let speed_warning = own_train.and_then(|own_train| own_train.speed_warning);
     let as_number = |is_true: bool| f64::from(is_true);
     match signal {
         Signal::Speed => vehicle.speed.abs() * 3.6,
@@ -148,5 +150,7 @@ pub fn signal_value(signal: Signal, vehicle: &VehicleSound, own_train: Option<Ow
         Signal::TrackWetness => rain.track_wetness,
         Signal::WindscreenWater => rain.windscreen_water,
         Signal::WiperSpeed => rain.wiper_speed,
+        Signal::SpeedAlarm => as_number(speed_warning == Some(SpeedWarning::Alarm)),
+        Signal::SpeedControlBraking => as_number(speed_warning == Some(SpeedWarning::Braking)),
     }
 }
