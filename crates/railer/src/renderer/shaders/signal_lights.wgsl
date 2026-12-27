@@ -26,7 +26,7 @@ const BRIGHTEST_LENS: f32 = 1.6;
 const BRIGHTEST_HALO: f32 = 0.5;
 // Degrees around the lens.
 const HALO_WIDTH: f32 = 2.0;
-const HALO_MIDDLE: f32 = 0.12;
+const HALO_MIDDLE: f32 = 0.2;
 // A halo fainter than this is not drawn, as by day.
 const LEAST_HALO: f32 = 0.003;
 // Radii in pixels between which a point becomes a disc, seen at an angle and hidden bit by bit.
@@ -177,8 +177,10 @@ fn fragment_signal_light(fragment: SignalFragment) -> @location(0) vec4<f32> {
     let distance = length(light.position);
     let angle = degrees(max(from_middle - light.radius, 0.0) / distance);
     let window = saturate(1.0 - angle * angle / (HALO_WIDTH * HALO_WIDTH));
-    let glare = fragment.halo / ((angle + HALO_MIDDLE) * (angle + HALO_MIDDLE));
-    let halo = limited(glare, BRIGHTEST_HALO) * window * window * fragment.visibility;
+    // Limited in its middle only: limited everywhere, it would be a flat disc.
+    let brightest = limited(fragment.halo / (HALO_MIDDLE * HALO_MIDDLE), BRIGHTEST_HALO);
+    let fading = HALO_MIDDLE / (angle + HALO_MIDDLE);
+    let halo = brightest * fading * fading * window * window * fragment.visibility;
 
     return vec4<f32>(
         light.color * (lens * opacity + halo),
