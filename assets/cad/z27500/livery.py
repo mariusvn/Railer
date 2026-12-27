@@ -1,6 +1,8 @@
 """Draws the neutral default livery and the template for other liveries.
 
-python assets/cad/z27500/livery.py [output folder]
+python assets/cad/z27500/livery.py [output folder [folder for the finish]]
+
+The finish is what livery.painted is made of: where the dust dulls the paint.
 
 Needs Pillow and NumPy. Joints, signs and small texts are part of the model: they stay sharp and go
 with any livery. The projection is described in livery_projection.py. Colours are invented: no
@@ -155,9 +157,11 @@ def fade(values, start, end):
 
 
 def weathered(image):
-    """Light use: dust thrown up from the track, brake dust near the bogies, rain marks, soot."""
+    """Light use: dust thrown up from the track, brake dust near the bogies, rain marks, soot.
+    Returns the image, and how much of the paint is covered."""
     random = np.random.default_rng(27500)
     pixels = np.asarray(image, dtype=np.float32).copy()
+    covered = np.zeros(pixels.shape[:2], dtype=np.float32)
     rows = STRIP_PITCH - 12
     table = [(height_on_strip(z) * PIXELS_PER_MILLIMETRE, z) for z in range(3935, 239, -5)]
     heights = np.interp(np.arange(rows) - STRIP_MARGIN, *zip(*table))[:, None]
@@ -180,12 +184,28 @@ def weathered(image):
         for colour, share in grime.items():
             share = np.broadcast_to(np.clip(share, 0, 0.8), shape)[..., None]
             band += (np.array(colour, dtype=np.float32) - band) * share
+            under = covered[row * STRIP_PITCH : row * STRIP_PITCH + rows]
+            under += (1 - under) * share[..., 0]
         band *= (0.985 + 0.03 * fine + 0.03 * (clouds - 0.5))[..., None]
     top = 4 * STRIP_PITCH - 12
     caps = pixels[top:]
     clouds = layered_noise(caps.shape[:2], (45, 60), random)
     caps += (np.array(SOOT, dtype=np.float32) - caps) * (0.1 + 0.16 * clouds)[..., None]
-    return Image.fromarray(np.clip(pixels, 0, 255).astype(np.uint8))
+    covered[top:] = 0.2 + 0.4 * clouds
+    return Image.fromarray(np.clip(pixels, 0, 255).astype(np.uint8)), covered
+
+
+def save_finish(folder, livery, covered):
+    """Images for assets/materials/pack_painted.py: clean paint shines, dust dulls it. livery.png
+    still gives the colour. No relief: the slight waves of real sheets are too weak for its 8 bits."""
+    size = (2048, 1024)
+    dull = Image.fromarray((np.clip(covered, 0, 1) * 255).astype(np.uint8)).resize(size, Image.LANCZOS)
+    roughness = 0.3 + 0.6 * np.asarray(dull, dtype=np.float32) / 255
+    folder.mkdir(parents=True, exist_ok=True)
+    livery.resize(size, Image.LANCZOS).save(folder / "livery_color.png")
+    Image.new("RGB", size, (128, 128, 255)).save(folder / "livery_normal.png")
+    finish = np.stack([np.ones_like(roughness), roughness, np.zeros_like(roughness)], axis=-1)
+    Image.fromarray(np.clip(finish * 255, 0, 255).astype(np.uint8)).save(folder / "livery_orm.png")
 
 
 def write_number(image, strip, number="27501"):
@@ -265,5 +285,8 @@ def template():
 if __name__ == "__main__":
     folder = Path(sys.argv[1]) if len(sys.argv) > 1 else OUTPUT
     folder.mkdir(parents=True, exist_ok=True)
-    default_livery().save(folder / "livery.png", optimize=True)
+    livery, covered = default_livery()
+    livery.save(folder / "livery.png", optimize=True)
+    if len(sys.argv) > 2:
+        save_finish(Path(sys.argv[2]), livery, covered)
     template().resize(IMAGE_SIZE, Image.LANCZOS).save(folder / "livery_template.png", optimize=True)

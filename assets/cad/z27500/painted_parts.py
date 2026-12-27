@@ -1,4 +1,4 @@
-"""Parts of the train with textures painted for them, see texturecraft/README.md.
+"""Parts of the train with textures painted for them, see assets/cad/README.md.
 
 `tagged` gives every painted triangle of a source mesh a key of its own, such as
 `bogie_frame|motor_bogie|172`. The key follows the triangle when the mesh is moved, turned, mirrored
