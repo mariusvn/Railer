@@ -72,10 +72,23 @@ MATERIALS = {
     "lamp_scarlet": ("#5E120C", 0.0, 0.3),
     "lamp_white": ("#4A4A46", 0.0, 0.3),
     "lamp_unused": ("#3A3331", 0.0, 0.3),
+    # Those of the KVB panel: clear glass and dark lenses, as on the photo when they are off.
+    "kvb_cap": ("#C4C6C0", 0.0, 0.28),
+    "lamp_kvb_clear": ("#5F6563", 0.0, 0.2),
+    "lamp_kvb_signal": ("#767570", 0.0, 0.18),
+    "lamp_kvb_amber": ("#2E2A1B", 0.0, 0.2),
+    "lamp_kvb_red": ("#2C1518", 0.0, 0.2),
+    "lamp_kvb_white_cap": ("#DEDED6", 0.0, 0.4),
+    "lamp_kvb_red_cap": ("#DC4A2E", 0.0, 0.4),
 }  # fmt: skip
 
 OPACITIES = {"dial_glass": 0.02, "clear_cover": 0.16}
-EMISSIVE = ("lamp_red", "lamp_amber", "lamp_scarlet", "lamp_white")
+# Materials that give light: the colour of the light, or None for that of the material.
+EMISSIVE = {
+    "lamp_red": None, "lamp_amber": None, "lamp_scarlet": None, "lamp_white": None,
+    "lamp_kvb_clear": "#F7F8F2", "lamp_kvb_signal": "#FFB62E", "lamp_kvb_amber": "#FFB62E", "lamp_kvb_red": "#FF3A24",
+    "lamp_kvb_white_cap": "#FFFFF4", "lamp_kvb_red_cap": "#FF4A20",
+}  # fmt: skip
 
 # Finishes with a painted texture of their own, and its side in pixels. See cab_paint.py.
 PAINTED = {
@@ -93,7 +106,8 @@ BEVELS = {
     "screw_steel": 0.25, "brass": 0.3, "label_plate": 0.25, "switch_plastic": 0.7, "clear_cover": 0.8,
     # Flat drawings, thin sheets, shadows and glass.
     "joint_shadow": 0, "needle_white": 0, "needle_yellow": 0, "bar_green": 0, "bar_red": 0, "screen_off": 0, "dial_glass": 0, "slot_brush": 0, "chrome": 0.4,
-    "lamp_red": 0, "lamp_amber": 0, "lamp_scarlet": 0, "lamp_white": 0, "lamp_unused": 0, "cab_paper": 0, "sticker_red": 0, "perforated_steel": 0,
+    "lamp_red": 0, "lamp_amber": 0, "lamp_scarlet": 0, "lamp_white": 0, "lamp_unused": 0, "lamp_kvb_clear": 0, "lamp_kvb_signal": 0, "lamp_kvb_amber": 0, "lamp_kvb_red": 0, "lamp_kvb_white_cap": 0,
+    "lamp_kvb_red_cap": 0, "kvb_cap": 0.2, "cab_paper": 0, "sticker_red": 0, "perforated_steel": 0,
 }  # fmt: skip
 
 # name: (layer of the engine, metres of one repetition, relief, colour). See content/surfaces.ron. The colour of the
@@ -156,7 +170,7 @@ SURFACES = {
 }
 # Without a surface: the prints, the screens, the lamps, thin drawn marks and shadows.
 PLAIN = {
-    "cab_dials", "screen_off", "lamp_red", "lamp_amber", "lamp_scarlet", "lamp_white", "lamp_unused",
+    "cab_dials", "screen_off", "lamp_red", "lamp_amber", "lamp_scarlet", "lamp_white", "lamp_unused", "kvb_cap", "lamp_kvb_clear", "lamp_kvb_signal", "lamp_kvb_amber", "lamp_kvb_red", "lamp_kvb_white_cap", "lamp_kvb_red_cap",
     "needle_white", "needle_yellow", "bar_green", "bar_red", "joint_shadow", "sticker_red",
 }  # fmt: skip
 assert set(MATERIALS) == set(SURFACES) | PLAIN
