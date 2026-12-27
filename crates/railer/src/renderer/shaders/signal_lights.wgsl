@@ -16,13 +16,13 @@ struct SignalLight {
 
 // Pixels of an image of 1080 lines. A lens never gets smaller.
 const LEAST_RADIUS: f32 = 0.85;
-// In cd/m2, on the axis of the beam: about 1900 candelas for a lens of 20 cm.
-const LENS_LUMINANCE: f32 = 60000.0;
+// In cd/m2, on the axis of the beam: about 4700 candelas for a lens of 20 cm.
+const LENS_LUMINANCE: f32 = 150000.0;
 // Share of it that is seen from the side, and radians from the axis where a third is left.
 const SIDE_SHARE: f32 = 0.04;
 const BEAM_WIDTH: f32 = 0.14;
 // Of the exposed image. Brighter, tone mapping would turn the colours white.
-const BRIGHTEST_LENS: f32 = 1.6;
+const BRIGHTEST_LENS: f32 = 6.0;
 const BRIGHTEST_HALO: f32 = 0.5;
 // Degrees around the lens.
 const HALO_WIDTH: f32 = 2.0;
@@ -170,7 +170,7 @@ fn fragment_signal_light(fragment: SignalFragment) -> @location(0) vec4<f32> {
         fragment.disc_share,
     );
     let edge = from_axis / fragment.radius;
-    let shade = 1.0 - 0.4 * fragment.disc_share * edge * edge;
+    let shade = 1.0 - 0.6 * fragment.disc_share * edge * edge;
     let lens = limited(fragment.lens * shade, BRIGHTEST_LENS);
     let opacity = coverage * seen * fragment.transmittance;
 
