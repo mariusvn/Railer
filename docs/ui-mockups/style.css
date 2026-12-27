@@ -68,3 +68,10 @@ input[type="checkbox"], input[type="range"] { accent-color: var(--accent); }
 .data th { text-align: left; font-weight: 400; color: var(--muted); }
 .data th, .data td { padding: 3px 8px; }
 .data .number { text-align: right; }
+
+/* Lamps that flash: one second, half of it lit. */
+.flashing { animation: flashing 1s steps(1) infinite; }
+@keyframes flashing { 50% { opacity: .15; } }
+
+/* Only in the mockups: chooses the state shown. */
+.mock-state { position: absolute; left: 10px; top: 8px; background: var(--window); padding-left: 6px; }
