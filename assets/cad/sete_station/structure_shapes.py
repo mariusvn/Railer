@@ -33,7 +33,7 @@ APPEARANCES = {
     "roof_sheet": ("#5A5859", 0.2, 0.7),
     # The same roof with its ribs modelled, so that it does not get them a second time from a texture.
     "corrugated_roof": ("#5A5859", 0.2, 0.7),
-    "rooflight": ("#EADFBE", 0.0, 0.6),
+    "rooflight": ("#E8D9AC", 0.0, 0.6),
     "zinc": ("#85888A", 0.5, 0.6),
     "joinery": ("#77775A", 0.0, 0.6),
     "window_dark": ("#3D443F", 0.0, 0.4),

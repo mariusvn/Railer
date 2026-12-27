@@ -87,7 +87,7 @@ def triangulated(loops):
 
 
 def mesh_of(structure, name):
-    vertices, polygons, slots, creases = [], [], [], []
+    vertices, polygons, slots, sharp_angles = [], [], [], []
     mesh = bpy.data.meshes.new(name)
     for slot, (material, solids) in enumerate(structure.solids.items()):
         mesh.materials.append(game_material(material))
@@ -107,32 +107,30 @@ def mesh_of(structure, name):
                     if len(corners) > 2:
                         polygons.append(corners[::-1])
                         slots.append(slot)
-                        creases.append(math.cos(math.radians(solid.crease)) - 1e-4)
+                        sharp_angles.append(math.radians(solid.crease))
     mesh.from_pydata(vertices, [], polygons)
     mesh.polygons.foreach_set("material_index", slots)
     mesh.shade_smooth()
-    mesh.normals_split_custom_set(smooth_normals(mesh, creases))
+    mark_sharp_edges(mesh, sharp_angles)
     return mesh
 
 
-def smooth_normals(mesh, creases):
-    """Normal of each corner: the faces around it that turn less than the crease, weighted by their area."""
+def mark_sharp_edges(mesh, sharp_angles):
     normals = [polygon.normal.copy() for polygon in mesh.polygons]
-    weighted = [polygon.normal * polygon.area for polygon in mesh.polygons]
-    around = [[] for _ in mesh.vertices]
+    neighbours = {}
     for polygon in mesh.polygons:
-        for vertex in polygon.vertices:
-            around[vertex].append(polygon.index)
-    result = []
-    for polygon in mesh.polygons:
-        own, crease = normals[polygon.index], creases[polygon.index]
-        for vertex in polygon.vertices:
-            total = Vector()
-            for other in around[vertex]:
-                if other == polygon.index or own.dot(normals[other]) >= crease:
-                    total += weighted[other]
-            result.append(total.normalized())
-    return result
+        for edge in polygon.edge_keys:
+            neighbours.setdefault(edge, []).append(polygon.index)
+    for edge in mesh.edges:
+        faces = neighbours[edge.key]
+        edge.use_edge_sharp = len(faces) == 2 and normals[faces[0]].angle(normals[faces[1]], 0) > sharp_angles[faces[0]]
+
+
+def weigh_normals(node):
+    bpy.context.view_layer.objects.active = node
+    modifier = node.modifiers.new("normals", "WEIGHTED_NORMAL")
+    modifier.mode, modifier.weight, modifier.keep_sharp = "FACE_AREA", 50, True
+    bpy.ops.object.modifier_apply(modifier=modifier.name)
 
 
 def place(levels, parent=None, parent_origin=(0, 0, 0)):
@@ -146,6 +144,7 @@ def place(levels, parent=None, parent_origin=(0, 0, 0)):
             vertex.co -= Vector((x, -b, h))
         detail = bpy.data.objects.new(name, mesh)
         bpy.context.collection.objects.link(detail)
+        weigh_normals(detail)
         details.append(detail)
     node = details[0]
     for detail in details[1:]:

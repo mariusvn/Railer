@@ -14,6 +14,8 @@ from structure_shapes import APPEARANCES, ARRISES, Structure, arc, box, dome, lo
 APPEARANCES.update({
     "render_off_white": ("#D8D0BE", 0.0, 0.92),
     "clay_tile_pieces": ("#A67C5C", 0.0, 0.9),
+    "clay_tile_pieces_pale": ("#B8926F", 0.0, 0.9),
+    "clay_tile_pieces_dark": ("#8A6048", 0.0, 0.9),
     "clay_tiles": ("#A67C5C", 0.0, 0.9),
     "sign_face": ("#1D2A44", 0.0, 0.5),
     "poster_frame": ("#3A2A2C", 0.0, 0.6),
@@ -134,7 +136,9 @@ def roof(structure, level):
                 # Hand-made tiles never line up exactly.
                 slip = 0.012 * ((7 * column + 5 * row) % 5 - 2) if fine else 0
                 ends = ((far + slip, foot(far) + lift, radius), (near - 0.03, foot(near) + 0.005, radius * 0.86))
-                structure.add(pieces, tile(x, side, ends, fine))
+                # The tiles were not fired alike.
+                shade = ("", "_pale", "", "_dark", "")[(7 * column + 3 * row + column // 3) % 5] if fine else ""
+                structure.add(pieces + shade, tile(x, side, ends, fine))
             if fine and column:
                 gap = x - pitch / 2
                 ends = ((ROOF_HALF_DEPTH + 0.09, foot(ROOF_HALF_DEPTH + 0.09) + 0.075, radius * 0.9), (0, foot(0) + 0.075, radius * 0.9))
