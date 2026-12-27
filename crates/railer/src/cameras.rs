@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use anyhow::ensure;
 use glam::{DQuat, DVec3, EulerRot, Vec2};
 use railer_sim::track::{Path, Track, TrackPose};
 use railer_sim::train::Train;
@@ -158,6 +159,32 @@ impl Cameras {
     /// The image comes from elsewhere, such as photo mode, but no camera moved.
     pub fn restart_image(&mut self) {
         self.is_cut_pending = true;
+    }
+
+    /// In degrees: to the left, then up. Zero is the axis of the car.
+    pub fn head_degrees(&self) -> [f32; 2] {
+        [self.cab.yaw, self.cab.pitch].map(f32::to_degrees)
+    }
+
+    /// The same angles. Those left out do not change.
+    pub fn turn_head(&mut self, yaw: Option<f32>, pitch: Option<f32>) -> anyhow::Result<()> {
+        let (largest_yaw, largest_pitch) = (
+            LARGEST_CAB_YAW.to_degrees().round(),
+            LARGEST_CAB_PITCH.to_degrees().round(),
+        );
+        for (name, angle, largest) in [
+            ("yaw_degrees", yaw, largest_yaw),
+            ("pitch_degrees", pitch, largest_pitch),
+        ] {
+            ensure!(
+                angle.is_none_or(|angle| angle.abs() <= largest),
+                "{name}: expected a number from -{largest} to {largest}"
+            );
+        }
+        self.cab.yaw = yaw.map_or(self.cab.yaw, f32::to_radians);
+        self.cab.pitch = pitch.map_or(self.cab.pitch, f32::to_radians);
+        self.is_cut_pending = true;
+        Ok(())
     }
 
     pub fn watched_distance(&self) -> Option<f64> {

@@ -11,7 +11,6 @@ struct CullView {
     // Of the view, in the buffers that hold the results.
     index: u32,
     camera_offset: vec3<f32>,
-    is_shadow_map: u32,
     least_radius: f32,
     least_radius_per_metre: f32,
 }
@@ -30,7 +29,8 @@ struct DrawRecord {
     index_count: u32,
     base_vertex: i32,
     bucket: u32,
-    casts_shadow: u32,
+    // One bit for each view that can show it.
+    views: u32,
 }
 
 struct Bucket {
@@ -63,8 +63,8 @@ fn first_word_of_view(view_index: u32) -> u32 {
 
 fn is_visible(record_index: u32, view: u32) -> bool {
     let index_count = records[record_index].index_count;
-    let casts_shadow = records[record_index].casts_shadow;
-    if index_count == 0u || (views[view].is_shadow_map != 0u && casts_shadow == 0u) {
+    let shown_views = records[record_index].views;
+    if index_count == 0u || ((shown_views >> views[view].index) & 1u) == 0u {
         return false;
     }
     let radius = records[record_index].sphere_radius;

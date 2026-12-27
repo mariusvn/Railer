@@ -109,6 +109,7 @@ Destruction, general 3D physics, animated crowds, hundreds of moving lights, mou
 
 ### Materials
 - Standard PBR, plus clear coat for car bodies, glass, and seat fabric.
+- Levels of detail of the models: a level is chosen from the size of the part on the screen. A level missing from the file looks like the one before. The nodes whose name starts with `saloon_` hold the inside of a car: they lose their details three times nearer, because they are only seen through the windows. The first two shadow cascades show the full detail near the camera, only the first one for a saloon, and the next ones the first reduced level.
 - Dirt, wear and water as layers shared by all objects, set per vehicle and by weather.
 - BC7 compressed textures, loaded by mip level according to distance.
 
