@@ -1,0 +1,157 @@
+"""Moving, clickable and lit parts of the cab: where they are and how they move.
+
+python assets/cad/z27500/cab_parts.py
+
+Writes `cab.ron` beside the model and prints the table of REFERENCES.md. The engine reads the file
+with crates/railer/src/cab/cab_file.rs. Its axes are x to the left, y upwards, z to the front.
+"""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+try:
+    from .cab_dials import COLUMNS, DIALS, ROWS
+    from .cab_frame import EYE, PANELS, world
+except ImportError:  # run by a plain Python, outside the package
+    from cab_dials import COLUMNS, DIALS, ROWS
+    from cab_frame import EYE, PANELS, world
+
+OUTPUT = Path(__file__).resolve().parents[3] / "content-packs/vehicles/z27500/cab.ron"
+# The cab model has everything that shows from the seat, except the wiper.
+HIDDEN_EXTERIOR_NODES = ("car_m1",)
+MEASURED, ESTIMATED = "measured", "estimated"
+
+
+@dataclass(frozen=True)
+class Part:
+    node: str
+    # In the desk frame, millimetres.
+    origin: tuple
+    # None for a part that the engine does not know yet.
+    represents: str | None
+    movement: str = "None"
+    axis: tuple = ()
+    start: float = 0
+    end: float = 0
+    value_range: tuple = ()
+    place: str = MEASURED
+    note: str = ""
+
+
+def engine(vector):
+    x, y, z = vector
+    return x, z, -y
+
+
+def number(value):
+    text = f"{value:.4f}".rstrip("0").rstrip(".")
+    return "0" if text == "-0" else text
+
+
+def on(panel, u, v, w=0):
+    return PANELS[panel].place(u, v, w)
+
+
+def button(node, represents, panel, u, v, travel=0.004, w=0, note="pressed in", place=MEASURED):
+    inwards = tuple(-value for value in PANELS[panel].w)
+    return Part(node, on(panel, u, v, w), represents, "Translation", inwards, 0, travel, place=place, note=note)
+
+
+def needle(node, represents, dial, panel, u, v, w):
+    scale = DIALS[dial]
+    # Counter-clockwise is positive around an axis that points to the driver.
+    return Part(
+        node, on(panel, u, v, w), represents, "Rotation", PANELS[panel].w, 0, -scale.sweep, (0, scale.end_value),
+        note=f"0 at {scale.zero_angle:g} degrees clockwise from the top, then {scale.sweep:g} degrees clockwise",
+    )  # fmt: skip
+
+
+def bar(node, represents, u, values):
+    return Part(
+        node, on("right", u, 56, -8), represents, "Translation", PANELS["right"].v, 0, 0.08, values,
+        note="ribbon that rises from behind the panel, 80 mm",
+    )  # fmt: skip
+
+
+def indicator(node, represents, column, row, place=ESTIMATED):
+    return Part(node, on("centre", 128 + COLUMNS[column], 45 + ROWS[row], 7.6), represents, place=place, note="on the indicator box; which square is a guess")
+
+
+LEFTWARDS = (1, 0, 0)
+UPWARDS = (0, 0, 1)
+PARTS = [
+    Part("lever_power", (-206, 244, 20), "PowerLever", "Rotation", LEFTWARDS, -28, 28, note="continuous, zero notch in the middle; traction forwards as on the sticker; angles estimated"),
+    Part("lever_brake", (419, 225, -90), "BrakeLever", "Rotation", (0.925, 0.373, 0), 20, -20, note="release, running, apply, emergency from the front to the rear, 13.3 degrees apart; angles estimated"),
+    Part("lever_reverser", (-197, 90, 8), "Reverser", "Rotation", LEFTWARDS, -18, 18, note="reverse, neutral, forward; angles estimated"),
+    Part("button_emergency_brake", (527, 312, 0), "EmergencyBrake", "Translation", (0, 0, -1), 0, 0.01, note="mushroom, pushed down"),
+    Part("button_horn", (-310, 140, 14), "Horn", "Rotation", LEFTWARDS, -14, 14, note="joystick: low towards the driver, high forwards; directions estimated"),
+    button("button_doors_left", "LeftDoors", "outer_left", -103, -4),
+    button("button_doors_right", "RightDoors", "outer_right", 98, 213),
+    button("button_acknowledge", "Acknowledge", "desk", 313, -261, 0.005),
+    Part("switch_pantograph", (-424.4, 253.1, 6), "Pantograph", "Rotation", UPWARDS, 0, 31, note="knob, from O to N; positions measured on the plate"),
+    Part("switch_line_breaker", on("outer_left", -38, -76, 12), "LineBreaker", "Rotation", PANELS["outer_left"].u, 26, -26, place=ESTIMATED, note="third switch of the lever box, down is off; which switch is a guess"),
+    Part("switch_headlights", on("rest_front", 96, 15, 1), "Headlights", "Rotation", PANELS["rest_front"].v, -7, 7, note="rocker, O to the left, I to the right"),
+    Part("switch_wipers", on("outer_left", -153, -96, 2), "Wipers", "Rotation", PANELS["outer_left"].w, 42, 0, note="knob, from 0 to I"),
+    Part("switch_cab_light", on("rest_front", -104, 15, 1), "CabLight", "Rotation", PANELS["rest_front"].v, -7, 7, note="rocker, as the headlights"),
+    needle("needle_speed", "Speed", "speed", "centre", -36, 46, 9),
+    needle("needle_set_speed", "SetSpeed", "set_speed", "right", -111, -15, 8),
+    needle("needle_main_reservoir", "MainReservoirPressure", "main_reservoir", "left", 48, 200, 9),
+    needle("needle_brake_pipe", "BrakePipePressure", "brake_pipe", "left", 122, 56, 10),
+    needle("needle_equalising_reservoir", "EqualisingReservoirPressure", "brake_pipe", "left", 122, 56, 8),
+    needle("needle_brake_cylinder", "BrakeCylinderPressure", "brake_cylinder", "left", 118, -83, 9),
+    bar("bar_line_voltage", "LineVoltage", -125, (0, 2000)),
+    bar("bar_effort", "Effort", -103, (-120, 120)),
+    Part("lamp_doors", on("outer_left", -33, 184, 6), "DoorsLamp", note="red lamp LS(FP)"),
+    indicator("lamp_line_breaker", "LineBreakerLamp", 0, 0),
+    indicator("lamp_emergency_brake", "EmergencyBrakeLamp", 1, 1),
+    indicator("lamp_wheel_slide", "WheelSlideLamp", 2, 1),
+    Part("screen_information", on("outer_right", 53, 26, 9.4), "InformationScreen", note="228 x 174 mm"),
+    Part("screen_kvb", on("centre", -31, -58, 6.6), "KvbScreen", note="79 x 17 mm, over both windows of the KVB panel"),
+    Part("lamp_signal", on("centre", 51, -55, 14), None, note="round lamp LS(SF), closed signal passed"),
+    indicator("lamp_line_breaker_order", None, 1, 0),
+    indicator("lamp_traction_off", None, 2, 0),
+    indicator("lamp_brake_released", None, 3, 5),
+    indicator("lamp_brake_applied", None, 4, 5),
+]
+
+
+def movement(part):
+    if part.movement == "None":
+        return "None"
+    axis = ", ".join(number(value) for value in engine(part.axis))
+    unit = "degrees" if part.movement == "Rotation" else "metres"
+    return f"{part.movement}(axis: ({axis}), start_{unit}: {number(part.start)}, end_{unit}: {number(part.end)})"
+
+
+def eye_point():
+    return tuple(value / 1000 for value in engine(world(EYE)))
+
+
+def cab_file():
+    names = ", ".join(f'"{name}"' for name in HIDDEN_EXTERIOR_NODES)
+    lines = [
+        "// Written by assets/cad/z27500/cab_parts.py. Notes and confidence: assets/cad/z27500/REFERENCES.md.",
+        "(",
+        "    version: 1,",
+        f"    eye_point: ({', '.join(number(value) for value in eye_point())}),",
+        f"    hidden_exterior_nodes: [{names}],",
+        "    parts: [",
+    ]
+    for part in PARTS:
+        if part.represents:
+            values = f", value_range: ({part.value_range[0]:g}, {part.value_range[1]:g})" if part.value_range else ""
+            lines.append(f'        (node: "{part.node}", movement: {movement(part)}, represents: {part.represents}{values}),')
+    return "\n".join([*lines, "    ],", ")", ""])
+
+
+def table():
+    lines = ["| Node | Stands for | Movement | Values | Place | Notes |", "|---|---|---|---|---|---|"]
+    for part in PARTS:
+        values = "{:g} to {:g}".format(*part.value_range) if part.value_range else ""
+        lines.append(f"| `{part.node}` | {part.represents or 'nothing yet'} | {movement(part)} | {values} | {part.place} | {part.note} |")
+    return "\n".join(lines)
+
+
+if __name__ == "__main__":
+    OUTPUT.write_text(cab_file(), encoding="utf-8", newline="\n")
+    print(table())

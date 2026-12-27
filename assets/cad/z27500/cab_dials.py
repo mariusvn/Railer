@@ -1,0 +1,572 @@
+"""Dial faces, labels and printed plates of the cab: one image, `cab_dials.png`.
+
+python assets/cad/z27500/cab_dials.py
+
+Drawing it needs Pillow. The list of printed plates is also used by the model, which builds a surface for
+each one, and by assets/blender/optimize.py --unwrap, which finds its place on the image. Everything is
+our own drawing: equipment codes as on the real desk, no brand, no logo.
+"""
+
+import math
+from dataclasses import dataclass
+from pathlib import Path
+
+try:
+    from .cab_frame import PANELS, dot, subtract, world
+except ImportError:  # loaded by Blender or a plain Python, outside the package
+    from cab_frame import PANELS, dot, subtract, world
+
+OUTPUT = Path(__file__).resolve().parents[3] / "content-packs/vehicles/z27500/cab_dials.png"
+IMAGE_SIZE = (4096, 2048)
+OVERSAMPLING = 3
+GAP = 4
+PLATE = (214, 214, 208)
+INK = (26, 26, 26)
+BLACK = (22, 23, 24)
+WHITE = (226, 228, 226)
+GREY = (120, 124, 124)
+
+
+@dataclass(frozen=True)
+class Dial:
+    """Angles in degrees, clockwise from the top."""
+
+    zero_angle: float
+    sweep: float
+    end_value: float
+
+    def angle(self, value):
+        return self.zero_angle + self.sweep * value / self.end_value
+
+
+DIALS = {
+    "speed": Dial(216, 288, 180),
+    "set_speed": Dial(240, 240, 180),
+    "main_reservoir": Dial(225, 270, 10),
+    "brake_pipe": Dial(140, 260, 6),
+    "brake_cylinder": Dial(214, 270, 6),
+}
+
+
+@dataclass(frozen=True)
+class Print:
+    """Flat printed surface on a panel. Lengths in millimetres, `angle` counter-clockwise."""
+
+    name: str
+    panel: str
+    u: float
+    v: float
+    width: float
+    height: float
+    lift: float
+    draw: callable
+    text: str = ""
+    angle: float = 0
+    scale: float = 4
+    outline: str = "rectangle"
+
+    def corners(self, points):
+        turn = math.radians(self.angle)
+        return [(self.u + x * math.cos(turn) - y * math.sin(turn), self.v + x * math.sin(turn) + y * math.cos(turn), self.lift) for x, y in points]
+
+    def outline_points(self):
+        x, y = self.width / 2, self.height / 2
+        if self.outline == "round":
+            return [(x * math.cos(math.tau * k / 32), y * math.sin(math.tau * k / 32)) for k in range(32)]
+        if self.outline == "arch":
+            arc = [(x * math.cos(math.pi * k / 12), y - x + x * math.sin(math.pi * k / 12)) for k in range(13)]
+            return [(-x, -y), (x, -y), *arc]
+        if self.outline == "elbow":
+            return [(-x, y - 30), (-x, -y + 14), (-x + 14, -y), (x, -y), (x, -y + 14), (-x + 48, -y + 14), (-x + 40, -y + 22), (-x + 40, y), (-x, y)]
+        return [(-x, -y), (x, -y), (x, y), (-x, y)]
+
+
+class Canvas:
+    """Draws in millimetres from the middle of a print, y upwards."""
+
+    def __init__(self, image, left, top, item):
+        from PIL import ImageDraw
+
+        self.draw = ImageDraw.Draw(image)
+        self.scale = item.scale * OVERSAMPLING
+        self.centre = left * OVERSAMPLING + item.width / 2 * self.scale, top * OVERSAMPLING + item.height / 2 * self.scale
+        self.item = item
+
+    def at(self, x, y):
+        return self.centre[0] + x * self.scale, self.centre[1] - y * self.scale
+
+    def box(self, x, y, width, height, fill=None, outline=None, line=0.5):
+        (x0, y0), (x1, y1) = self.at(x - width / 2, y + height / 2), self.at(x + width / 2, y - height / 2)
+        self.draw.rectangle([x0, y0, x1, y1], fill=fill, outline=outline, width=round(line * self.scale))
+
+    def disc(self, x, y, radius, fill=None, outline=None, line=0.5):
+        (x0, y0), (x1, y1) = self.at(x - radius, y + radius), self.at(x + radius, y - radius)
+        self.draw.ellipse([x0, y0, x1, y1], fill=fill, outline=outline, width=round(line * self.scale))
+
+    def line(self, points, fill, width):
+        self.draw.line([self.at(*point) for point in points], fill=fill, width=max(1, round(width * self.scale)), joint="curve")
+
+    def shape(self, points, fill):
+        self.draw.polygon([self.at(*point) for point in points], fill=fill)
+
+    def text(self, x, y, text, size, fill=INK):
+        """`size` is the height of a capital letter."""
+        from PIL import ImageFont
+
+        self.draw.text(self.at(x, y), text, fill=fill, font=ImageFont.load_default(size=size * self.scale * 1.4), anchor="mm", align="center")
+
+    def polar(self, radius, angle):
+        turn = math.radians(angle)
+        return radius * math.sin(turn), radius * math.cos(turn)
+
+    def scale_ring(self, dial, radius, small, middle, large, numbers, number_size, number_radius, fill=WHITE):
+        """`small`, `middle` and `large` are steps between marks; `numbers` the step between figures."""
+        count = round(dial.end_value / small)
+        for index in range(count + 1):
+            value = index * small
+            is_large, is_middle = (abs(value / step - round(value / step)) < 1e-6 for step in (large, middle))
+            length, width = (7, 1.1) if is_large else (5, 0.7) if is_middle else (3, 0.45)
+            share = radius / 50
+            angle = dial.angle(value)
+            self.line([self.polar(radius, angle), self.polar(radius - length * share, angle)], fill, width * share)
+            if abs(value / numbers - round(value / numbers)) < 1e-6:
+                self.text(*self.polar(number_radius, angle), f"{value:g}", number_size, fill)
+
+
+def draw_label(canvas):
+    item = canvas.item
+    canvas.box(0, 0, item.width, item.height, PLATE)
+    for side in (-1, 1):
+        canvas.disc(side * (item.width / 2 - 3.2), 0, 1.2, (70, 70, 70))
+    lines = item.text.split("\n")
+    for index, line in enumerate(lines):
+        size = 4.4 if index == 0 else 2.7
+        room = (item.width - 9) / max(len(line), 1) / 0.92
+        y = 0 if len(lines) == 1 else (len(lines) - 1) * 2.8 - index * 5.6 + (0.6 if index == 0 else 0)
+        canvas.text(0, y, line, min(size, room))
+
+
+def draw_plate(canvas):
+    canvas.box(0, 0, canvas.item.width, canvas.item.height, PLATE)
+    lines = canvas.item.text.split("\n")
+    for index, line in enumerate(lines):
+        canvas.text(0, (len(lines) - 1) * 4 - index * 8, line, 3.4)
+
+
+def draw_gauge(canvas, dial, numbers=1):
+    radius = canvas.item.width / 2
+    canvas.disc(0, 0, radius, (28, 29, 30))
+    small = dial.end_value / 60 if dial.end_value == 6 else 0.2
+    canvas.scale_ring(dial, radius * 0.86, small, 0.5 if dial.end_value == 6 else 1, 1, numbers, radius * 0.13, radius * 0.62)
+    for index, line in enumerate(("AIR", "bar")):
+        canvas.text(0, radius * (0.24 - index * 0.2), line, radius * 0.085, GREY)
+
+
+def draw_main_reservoir(canvas):
+    draw_gauge(canvas, DIALS["main_reservoir"])
+    radius = canvas.item.width / 2
+    angle = DIALS["main_reservoir"].angle(7)
+    canvas.line([canvas.polar(radius * 0.88, angle), canvas.polar(radius * 0.5, angle)], (196, 52, 36), 1.4)
+
+
+def draw_brake_pipe(canvas):
+    draw_gauge(canvas, DIALS["brake_pipe"])
+
+
+def draw_brake_cylinder(canvas):
+    draw_gauge(canvas, DIALS["brake_cylinder"])
+
+
+def draw_speed(canvas):
+    canvas.box(0, 0, canvas.item.width, canvas.item.height, (36, 38, 38))
+    canvas.scale_ring(DIALS["speed"], 48, 5, 10, 20, 20, 5.4, 57)
+    canvas.text(4, -20, "km/h", 5, WHITE)
+    canvas.box(6, -33, 20, 14, (58, 50, 42))
+    for shift in range(-2, 3):
+        x = 6 + shift * 5
+        canvas.shape([(max(x - 5, -4), -40), (max(x - 2, -4), -40), (min(x + 5, 16), -26), (min(x + 2, 16), -26)], (150, 104, 52))
+
+
+def draw_set_speed(canvas):
+    canvas.box(0, 0, canvas.item.width, canvas.item.height, (42, 43, 43))
+    canvas.disc(0, 3, 40.5, (84, 88, 88))
+    canvas.centre = canvas.at(0, 3)
+    canvas.scale_ring(DIALS["set_speed"], 39.5, 5, 10, 20, 20, 4.2, 28.5)
+    canvas.text(0, -27, "km/h", 4.6, WHITE)
+
+
+COLUMNS = (-38, -19, 0, 19, 38)
+ROWS = (47, 27, 7, -11, -30, -50)
+DIM, PINK = (74, 77, 76), (150, 112, 110)
+
+
+def draw_indicators(canvas):
+    """Every lamp is off here. Those the engine lights are parts of their own, laid over the print."""
+    canvas.box(0, 0, canvas.item.width, canvas.item.height, BLACK)
+    canvas.box(0, -1, 98, 122, outline=(60, 62, 62), line=0.5)
+    r1, r2, r3, r4, r5, r6 = ROWS
+    c1, c2, c3, c4, c5 = COLUMNS
+    for x, text in ((c2, "FR"), (c3, "TT")):
+        canvas.line([(x - 5, r1), (x - 1, r1), (x + 4, r1 + 5)], DIM, 0.8)
+        canvas.text(x + 1, r1 - 5, text, 3, DIM)
+    canvas.disc(c1, r2, 5.5, outline=DIM, line=0.8)
+    canvas.box(c4, r2, 11, 7, outline=DIM, line=0.8)
+    canvas.shape([(c1 - 5, r3 - 5), (c1 + 5, r3 - 5), (c1, r3 + 6)], DIM)
+    canvas.disc(c2, r3, 2.4, DIM)
+    canvas.box(c3, r3 + 1, 12, 8, outline=DIM, line=0.9)
+    canvas.line([(c3 - 4, r3 - 5), (c3 + 4, r3 - 5)], DIM, 0.9)
+    for x in (c4 - 2, c4 + 2):
+        canvas.line([(x, r3 - 5), (x, r3 + 5)], DIM, 0.9)
+    canvas.box(c5, r3, 11, 8, outline=DIM, line=0.8)
+    canvas.box(c1, r4, 12, 12, outline=PINK, line=0.8)
+    canvas.line([(c1 - 3, r4 - 4), (c1 + 1, r4), (c1 - 1, r4), (c1 + 3, r4 + 4)], PINK, 0.8)
+    canvas.box(c2, r4, 12, 12, (140, 140, 134))
+    canvas.disc(c2, r4, 3.5, BLACK)
+    canvas.disc(c3, r4, 2.4, DIM)
+    canvas.box(c4, r4, 11, 7, outline=DIM, line=0.8)
+    canvas.box(c5, r4, 7, 10, outline=DIM, line=0.8)
+    for x, text in zip(COLUMNS, ("SOS\nPMR", "SOS\nMOD", "ACQ\nKVB", "SOS\nDAAT", "SOS\nIS")):
+        canvas.box(x, r5, 15, 14, PINK)
+        for index, line in enumerate(text.split("\n")):
+            canvas.text(x, r5 + 3 - index * 6, line, 3, (60, 38, 38))
+    canvas.text(c2 - 9, r6 + 3, "FIEF", 3.2, DIM)
+    for x, text in ((c4, "D"), (c5, "S")):
+        canvas.disc(x - 2, r6, 4.5, outline=DIM, line=0.8)
+        canvas.text(x + 6, r6, text, 3, DIM)
+
+
+KVB_BUTTONS = ((-63.5, "VAL"), (-41.5, ""), (-18.5, ""), (4.5, "TEST"), (60.5, "SF"))
+
+
+def draw_kvb(canvas):
+    canvas.box(0, 0, canvas.item.width, canvas.item.height, (17, 18, 19))
+    for x, text in KVB_BUTTONS:
+        canvas.box(x, -20, 15, 15, (196, 196, 188))
+        if text:
+            canvas.text(x, -20, text, 3.4)
+    canvas.box(-41.5, -20, 12, 12, (150, 70, 140))
+    canvas.box(-21.5, -23, 6, 6, (206, 74, 34))
+    canvas.box(-15.5, -17, 6, 6, (206, 74, 34))
+    canvas.line([(26, 32), (26, 8)], WHITE, 1)
+    canvas.line([(26, -10), (26, -32)], WHITE, 1)
+    canvas.text(18, 14, "V", 4.6, WHITE)
+    canvas.text(33, 14, "CO", 3.2, WHITE)
+    canvas.text(26, -2, "PANNE", 4.6, WHITE)
+    canvas.text(17, -31, "SOL", 3.4, WHITE)
+    canvas.text(37, -31, "ENGIN", 3.4, WHITE)
+    for x in (18, 34):
+        canvas.disc(x, -20, 3, (52, 28, 26))
+
+
+def draw_checker(canvas):
+    canvas.box(0, 0, 27, 27, (228, 226, 220))
+    canvas.box(6.2, 6.2, 12, 12, (190, 44, 40))
+    canvas.box(-6.2, -6.2, 12, 12, (190, 44, 40))
+
+
+def draw_rotary(canvas):
+    canvas.box(0, 0, canvas.item.width, canvas.item.height, PLATE)
+    name, *marks = canvas.item.text.split("|")
+    knob = -canvas.item.height / 2 + 37
+    for mark, angle in zip(marks, (-42, 0, 42) if len(marks) == 3 else (-42, 0)):
+        x, y = canvas.polar(23, angle)
+        canvas.text(x, y + knob, mark, 3.6)
+    canvas.text(0, -canvas.item.height / 2 + 6, name, 3.8)
+
+
+def draw_voltage_scale(canvas):
+    canvas.box(0, 0, 17, 82, (196, 198, 194))
+    canvas.box(5.5, 40 * (1400 / 1000 - 1), 5, 80 * 800 / 2000, (40, 140, 96))
+    for index in range(11):
+        y = -40 + index * 8
+        canvas.line([(3 if index % 5 else 0, y), (8, y)], INK, 0.7)
+    for value in (0, 1, 2):
+        canvas.text(5.2, -40 + value * 40 + (4 if value == 0 else -4), str(value), 4)
+    canvas.text(5.2, 12, "kV", 3)
+    canvas.box(-4, 0, 8, 82, (30, 31, 32))
+
+
+def draw_effort_scale(canvas):
+    canvas.box(0, 0, 17, 82, (196, 198, 194))
+    canvas.shape([(8, 0), (8, 40), (1, 40)], (240, 240, 236))
+    canvas.shape([(8, 0), (8, -40), (1, -40)], (150, 152, 150))
+    for index in range(9):
+        y = -40 + index * 10
+        canvas.line([(3 if index % 4 else 0, y), (8, y)], INK, 0.7)
+    canvas.text(5, 0, "0", 4.4, (196, 40, 30))
+    canvas.text(5, 34, "T", 4)
+    canvas.text(5, -34, "F", 4)
+    canvas.box(-4, 0, 8, 82, (30, 31, 32))
+
+
+def draw_radio(canvas):
+    canvas.box(0, 0, canvas.item.width, canvas.item.height, (24, 25, 27))
+    canvas.box(8, -20, 108, 138, (9, 11, 13), (92, 98, 100), 0.5)
+    for index in range(9):
+        y = 42 - index * 15
+        canvas.box(-59, y, 13, 11.5, outline=WHITE, line=0.7)
+        canvas.text(-59, y, f"S{index + 1}", 4.4, WHITE)
+    canvas.disc(-60, -96, 9, outline=WHITE, line=1)
+    canvas.line([(-60, -100), (-60, -92)], WHITE, 1.8)
+    for index in range(5):
+        x = -28 + index * 17
+        canvas.box(x, -102, 14, 12, outline=WHITE, line=0.7)
+        canvas.text(x, -102, f"S{index + 10}", 3.8, WHITE)
+    for x, y in ((-40, 66), (-20, 66), (0, 66), (0, 88)):
+        canvas.box(x, y, 14, 17, outline=(204, 116, 40), line=0.9)
+        canvas.line([(x - 4, y), (x + 4, y)], (204, 116, 40), 0.8)
+    for x, y, text in ((20, 66, "OK"), (38, 66, "-"), (56, 66, "+")):
+        canvas.box(x, y, 14, 17, outline=WHITE, line=0.8)
+        canvas.text(x, y, text, 4.4, WHITE)
+
+
+def draw_switch_names(canvas):
+    canvas.box(0, 0, canvas.item.width, canvas.item.height, BLACK)
+    names = (("LS ESSAI", "BL VENT", "BL DJ", "BL CHAUF", "BL CLIM", "BL PORTES", "BATTERIE"), ("FEUX R", "FEUX B", "PHARE", "", "CABINE", "SALLE", "VEILLE"))
+    for row, line in enumerate(names):
+        for index, name in enumerate(line):
+            x, y = -78 + index * 26, 5 - row * 10
+            canvas.box(x, y, 26, 10, outline=(150, 152, 150), line=0.4)
+            canvas.text(x, y, name, 2.6, WHITE)
+
+
+def draw_door_handle_plate(canvas):
+    canvas.box(0, 0, 37, 102, PLATE)
+    for y in (-44, 44):
+        canvas.disc(0, y, 2.4, (90, 90, 88))
+    canvas.text(4, 27, "FERMETURE", 2.9)
+    canvas.text(5, 16, "RONFLEUR", 2.9)
+    canvas.text(0, -26, "Z(CO)FP", 3.6)
+    canvas.text(0, -33, "COMM. PORTES", 2.5)
+
+
+def draw_brake_plate(canvas):
+    canvas.box(0, 0, canvas.item.width, canvas.item.height, PLATE)
+    for index, line in enumerate(("DESSERRAGE", "MARCHE", "SERRAGE", "URGENCE")):
+        canvas.text(-canvas.item.width / 2 + 20, 54 - index * 16, line, 2.9)
+    canvas.text(24, -canvas.item.height / 2 + 7, "MP.F", 3.6)
+
+
+def draw_pantograph_plate(canvas):
+    canvas.box(0, 0, canvas.item.width, canvas.item.height, (24, 25, 27))
+    canvas.box(-14, 63, 88, 34, (222, 178, 28))
+    canvas.line([(-26, 53), (-6, 53), (-16, 72), (-26, 53)], INK, 1.6)
+    canvas.text(-16, 58, "!", 7)
+    canvas.text(-42, 66, "1,5kV", 5)
+    canvas.text(13, 66, "PANTO", 5)
+    knob = (0, -8)
+    for name, angle in (("O", 83), ("N", 114), ("L", 140)):
+        turn = math.radians(angle)
+        x, y = knob[0] - 41 * math.sin(turn), knob[1] + 41 * math.cos(turn)
+        canvas.text(x, y, name, 5.4, WHITE)
+
+
+def draw_keyboard(canvas):
+    canvas.box(0, 0, canvas.item.width, canvas.item.height, (176, 180, 182))
+    rows = ("1234567890", "AZERTYUIOP", "QSDFGHJKLM", "WXCVBN,;:!")
+    for row, keys in enumerate(rows):
+        for index, key in enumerate(keys):
+            x, y = -92 + index * 19 + row * 5, 45 - row * 19
+            canvas.box(x, y, 16, 16, (206, 208, 208), (84, 88, 90), 0.5)
+            canvas.text(x, y, key, 5)
+    canvas.box(-4, -34, 100, 16, (206, 208, 208), (84, 88, 90), 0.5)
+
+
+def draw_wedge(canvas, words):
+    """Sticker of the power handle and of the reverser: forwards at the top."""
+    canvas.box(0, 0, 24, 82, (222, 224, 220))
+    canvas.shape([(-10, 38), (4, 38), (-10, 5)], (40, 42, 44))
+    canvas.shape([(-10, -38), (4, -38), (-10, -5)], (40, 42, 44))
+    canvas.line([(-10, 2.4), (10, 2.4)], INK, 0.8)
+    canvas.line([(-10, -2.4), (10, -2.4)], INK, 0.8)
+    for sign, word in zip((1, -1), words):
+        for index, letter in enumerate(word):
+            canvas.text(8, sign * 22 + (len(word) / 2 - index - 0.5) * 5, letter, 2.8)
+
+
+def draw_power_sticker(canvas):
+    draw_wedge(canvas, ("TRACT", "FREIN"))
+
+
+def draw_reverser_sticker(canvas):
+    draw_wedge(canvas, ("AV", "AR"))
+
+
+def draw_set_speed_sticker(canvas):
+    canvas.box(0, 0, 22, 82, (58, 62, 66))
+    canvas.shape([(-8, 38), (8, 38), (-8, 6)], WHITE)
+    for y, text in ((-2, "VP"), (-14, "VM"), (-34, "0")):
+        canvas.box(-3, y, 12, 4, WHITE)
+        canvas.text(8, y, text, 3, WHITE)
+
+
+def draw_icon(canvas):
+    canvas.box(0, 0, 30, 18, (24, 25, 27))
+    if canvas.item.text == "headlights":
+        canvas.shape([(2, 5), (6, 5), (10, 0), (6, -5), (2, -5)], WHITE)
+        canvas.shape([(3.2, 3.6), (5.6, 3.6), (8.4, 0), (5.6, -3.6), (3.2, -3.6)], (24, 25, 27))
+        for y in (-4, -1.3, 1.3, 4):
+            canvas.line([(-9, y), (-1, y)], WHITE, 0.8)
+    else:
+        canvas.line([(-5, 0), (-5, 3), (0, 6), (5, 3), (5, 0), (-5, 0)], WHITE, 1)
+        for x in (-5, -1.7, 1.7, 5):
+            canvas.line([(x, -2), (x * 1.6, -6)], WHITE, 0.8)
+
+
+def draw_notice(canvas):
+    canvas.box(0, 0, 267, 73, (17, 18, 19))
+    canvas.text(0, 15, "NOMBRE MAXIMAL DE", 13.5, WHITE)
+    canvas.text(0, -15, "PERSONNES ADMISES : 4", 13.5, WHITE)
+
+
+def draw_speed_limit(canvas):
+    canvas.box(0, 0, 140, 64, (62, 60, 58))
+    canvas.text(0, 15, "Vitesse limite", 10, (206, 52, 40))
+    canvas.text(0, -13, "160 km/h", 14, (206, 52, 40))
+
+
+def draw_breakers(canvas):
+    """Circuit breakers behind the window of the cabinet."""
+    item = canvas.item
+    canvas.box(0, 0, item.width, item.height, (178, 174, 160))
+    for row in range(4):
+        y = item.height / 2 - 70 - row * 120
+        for index in range(15):
+            x = -item.width / 2 + 34 + index * (item.width - 68) / 14
+            if (row, index) in ((0, 0), (0, 1), (0, 2), (0, 12), (0, 13), (0, 14), (1, 14)):
+                continue
+            canvas.box(x, y + 26, 16, 46, (212, 210, 200), (120, 118, 110), 0.6)
+            canvas.line([(x, y + 12), (x, y + 40)], GREY, 1.2)
+            canvas.disc(x, y - 14, 8, (62, 58, 54))
+            canvas.disc(x, y - 14, 4.5, (128, 58, 40) if (row + index) % 5 == 0 else (96, 92, 84))
+
+
+def draw_isolating_switches(canvas):
+    item = canvas.item
+    canvas.box(0, 0, item.width, item.height, (206, 202, 190))
+    for row, count in ((0, 7), (1, 7)):
+        for index in range(count):
+            x, y = -192 + index * 64, 40 - row * 88
+            if (row, index) == (1, 1):
+                continue
+            canvas.box(x, y, 46, 46, (226, 224, 214), (150, 146, 136), 0.6)
+            canvas.box(x, y + 33, 46, 10, PLATE, (120, 118, 110), 0.5)
+            canvas.text(x, y + 33, f"Z-IS {index + 1 + row * 7}", 4)
+
+
+def label(name, panel, u, v, text, width=43, height=14, angle=0, lift=1.5):
+    return Print(name, panel, u, v, width, height, lift, draw_label, text, angle, 5)
+
+
+# Measured on photos; the texts too small to read are plausible codes.
+PRINTS = [
+    Print("main_reservoir", "left", 48, 200, 84, 84, 6, draw_main_reservoir, scale=6, outline="round"),
+    Print("brake_pipe", "left", 122, 56, 106, 106, 6, draw_brake_pipe, scale=6, outline="round"),
+    Print("brake_cylinder", "left", 118, -83, 76, 76, 6, draw_brake_cylinder, scale=6, outline="round"),
+    Print("speed", "centre", -36, 46, 130, 130, 5, draw_speed, scale=6),
+    Print("set_speed", "right", -111, -18, 88, 88, 5, draw_set_speed, scale=6),
+    Print("voltage_scale", "right", -121, 96, 17, 82, -14, draw_voltage_scale, scale=7),
+    Print("effort_scale", "right", -99, 96, 17, 82, -14, draw_effort_scale, scale=7),
+    Print("indicators", "centre", 128, 45, 118, 132, 7, draw_indicators, scale=5),
+    Print("kvb", "centre", -3.5, -76, 186, 72, 6, draw_kvb, scale=5),
+    Print("checker", "centre", -155, 39, 27, 27, 11, draw_checker),
+    Print("coupling", "centre", 139, -76, 54, 74, 1.5, draw_rotary, "Z-LI-COU|I|II", scale=5, outline="arch"),
+    Print("brake_test", "left", 32, -93, 56, 74, 1.5, draw_rotary, "Z-TEST-F|S|0|D", scale=5, outline="arch"),
+    Print("radio", "right", 33, 102, 160, 236, 8, draw_radio, scale=3.5),
+    label("label_main_reservoir", "left", 46, 138, "MA-CP"),
+    label("label_brake_pipe", "left", 119, -20, "MA-CG-RE"),
+    label("label_brake_cylinder", "left", 118, -138, "MA-CF"),
+    label("label_neutral", "left", -161, -129, "BP(N)F\nROBINET"),
+    label("label_test_hold", "left", -39, -130, "BP(FIEF)"),
+    label("label_checker", "centre", -151, 2, "BP(FC)DAAT", 40, 13),
+    label("label_bars", "right", -111, 168, "AG-CA / I-EFF", 44, 13),
+    label("label_close", "right", -137, -138, "BP(L)D"),
+    label("label_open", "right", -61, -138, "BP(A)D"),
+    label("label_alarm", "right", -10, -99, "BP(AL)\nALARME", 48, 18),
+    label("label_lighting", "right", 71, -137, "RH-LP\nECLAIRAGE", 48, 17),
+    label("label_doors_lamp", "outer_left", -31, 148, "LS(FP)\nPORTES", 45, 17),
+    label("label_washer", "outer_left", -153, -43, "BP(LV)\nLAVE VITRE", 48, 16),
+    Print("wiper", "outer_left", -153, -97, 54, 72, 1.5, draw_rotary, "Z-EV-LV|0|I|II", scale=5, outline="arch"),
+    Print("switch_names", "outer_left", -7, -108, 184, 22, 9.6, draw_switch_names, scale=5),
+    Print("door_plate_left", "outer_left", 1, 82, 37, 102, 1.5, draw_door_handle_plate),
+    Print("door_plate_right", "outer_right", 230, 272, 37, 102, 1.5, draw_door_handle_plate),
+    label("label_emergency", "desk", -483, -358, "BP(URG)\nURGENCE", 48, 17, 23),
+    label("label_forced_release", "desk", -308, -292, "BP(GD)FP", 44, 14, -6),
+    label("label_sanding", "desk", -391, -426, "BP-SA\nSABLAGE", 44, 16, 22),
+    Print("brake_plate", "desk", -424, -258, 96, 140, 1.2, draw_brake_plate, angle=22, scale=4, outline="elbow"),
+    label("label_whistle", "desk", 310, -200, "VV-AVER\nBP(AC-SF)", 46, 20, -3),
+    Print("pantograph_plate", "desk", 428, -246, 131, 170, 6, draw_pantograph_plate, angle=-27, scale=4),
+    label("label_pantograph", "desk", 380, -346, "Z-PT\nCOMM. PANTO", 46, 18, -27),
+    Print("keyboard", "keyboard", 0, 0, 236, 128, 7, draw_keyboard, scale=3.2),
+    Print("power_sticker", "rest", 146, -57, 24, 82, 0.6, draw_power_sticker, scale=5),
+    Print("reverser_sticker", "rest", 150, 98, 24, 82, 0.6, draw_reverser_sticker, scale=5),
+    Print("set_speed_sticker", "rest", -145, 23, 22, 82, 0.6, draw_set_speed_sticker, scale=5),
+    Print("icon_cab_light", "rest_front", -104, 45, 30, 18, 0.8, draw_icon, "light", scale=6),
+    Print("icon_headlights", "rest_front", 96, 45, 30, 18, 0.8, draw_icon, "headlights", scale=6),
+    Print("notice", "overhead_right", 442, 170, 267, 73, 2, draw_notice, angle=6, scale=2.4),
+    Print("speed_limit", "overhead_right", 130, 124, 140, 64, 0.8, draw_speed_limit, angle=6, scale=2.6),
+    Print("test_lamp", "overhead_left", -166, 92, 54, 74, 1.5, draw_rotary, "Z-ES|0|I", angle=-4, scale=4, outline="arch"),
+    label("label_overhead_red", "overhead_left", -163, 140, "BP(ES)", angle=-4),
+    label("label_key", "overhead_right", 217, 195, "Z(CO)RAD", 44, 13, 6),
+    label("label_isolating", "overhead_right", 233, 26, "BP(URG)IS", 44, 13, 6),
+    label("label_overhead_lamp", "overhead_right", 303, 36, "BP(CO)", 44, 13, 6),
+    Print("climate_1", "overhead_right", 416, 82, 54, 74, 1.5, draw_rotary, "Z-CLIM-1|0|I|II", angle=6, scale=4, outline="arch"),
+    Print("climate_2", "overhead_right", 473, 88, 54, 74, 1.5, draw_rotary, "Z-CLIM-2|-|0|+", angle=6, scale=4, outline="arch"),
+    Print("isolating_switches", "cabinet", 0, 0, 480, 190, 1.5, draw_isolating_switches, scale=1.5),
+    Print("breakers", "breakers", 0, 0, 390, 500, 2, draw_breakers, scale=1.2),
+]
+for panel, u, side in (("outer_left", -103, "GA"), ("outer_left", 42, "DR"), ("outer_right", -5, "GA"), ("outer_right", 98, "DR")):
+    PRINTS.append(label(f"label_doors_{panel}_{side}", panel, u, -31 if panel == "outer_left" else 177, f"BP(AUT-OP-{side})\nAUTO. OUV. PORTES", 45, 14))
+for panel, u, v in (("outer_left", -30, -31), ("outer_right", 46, 177)):
+    PRINTS.append(label(f"label_doors_{panel}", panel, u, v, "BP(A-AUT-OP)\nANNUL. OUV. PORTES", 45, 14))
+
+
+def packed():
+    """Left and top corner of every print on the image, in pixels: rows of falling height."""
+    places, x, y, row = {}, GAP, GAP, 0
+    for item in sorted(PRINTS, key=lambda item: (-item.height * item.scale, item.name)):
+        width, height = (math.ceil(length * item.scale) for length in (item.width, item.height))
+        if x + width + GAP > IMAGE_SIZE[0]:
+            x, y, row = GAP, y + row + GAP, 0
+        places[item.name] = (x, y)
+        x, row = x + width + GAP, max(row, height)
+    if y + row + GAP > IMAGE_SIZE[1]:
+        raise ValueError(f"the prints need {y + row + GAP} rows of pixels")
+    return places
+
+
+PLACES = packed()
+
+
+def texture_coordinates(node, position, centre, normal):
+    """For assets/blender/optimize.py. Positions in the frame of the motor car, in millimetres."""
+    offset = world((0, 0, 0))
+    best = None
+    for item in PRINTS:
+        panel = PANELS[item.panel]
+        if dot(normal, panel.w) < 0.9:
+            continue
+        u, v, w = panel.local(subtract(centre, offset))
+        turn = math.radians(-item.angle)
+        to_print = lambda a, b: ((a - item.u) * math.cos(turn) - (b - item.v) * math.sin(turn), (a - item.u) * math.sin(turn) + (b - item.v) * math.cos(turn))
+        x, y = to_print(u, v)
+        if abs(w - item.lift) < 0.4 and abs(x) <= item.width / 2 and abs(y) <= item.height / 2:
+            best = item, to_print(*panel.local(subtract(position, offset))[:2])
+    if best is None:
+        raise ValueError(f"no print at {tuple(round(value) for value in centre)}")
+    item, (x, y) = best
+    left, top = PLACES[item.name]
+    # Half a pixel inside, so that the neighbours never show.
+    column = min(max((x + item.width / 2) * item.scale, 0.5), item.width * item.scale - 0.5)
+    line = min(max((item.height / 2 - y) * item.scale, 0.5), item.height * item.scale - 0.5)
+    return (left + column) / IMAGE_SIZE[0], (top + line) / IMAGE_SIZE[1]
+
+
+if __name__ == "__main__":
+    from PIL import Image
+
+    image = Image.new("RGB", [size * OVERSAMPLING for size in IMAGE_SIZE], (60, 60, 60))
+    for item in PRINTS:
+        item.draw(Canvas(image, *PLACES[item.name], item))
+    image.resize(IMAGE_SIZE, Image.LANCZOS).save(OUTPUT, optimize=True)
+    print(f"{OUTPUT.name}: {len(PRINTS)} prints")

@@ -1,6 +1,6 @@
 # SNCF Z 27500 (electric AGC), 4-car set: references
 
-Exterior of the train. General dimensions come from the [data sheet](../../../docs/vehicles/z27500.md). Everything else is measured on photos. No photo or drawing is stored in the project.
+Exterior of the train, then its [cab](#cab). General dimensions come from the [data sheet](../../../docs/vehicles/z27500.md). Everything else is measured on photos. No photo or drawing is stored in the project.
 
 ## Drawings
 
@@ -36,7 +36,7 @@ No good photo was found of the underframe, of the roof straight from above, of t
 |---|---|---|
 | Length, car lengths, width, height | 72.800, 21.000 / 15.400, 2.950, 4.020 m | confirmed, data sheet |
 | Pivot distances | 16.400 and 15.400 m | confirmed, data sheet. The photo measurement agrees within 0.4 m |
-| Motor bogie wheelbase | 2.700 m | data sheet value, **doubtful**: two photos give 2.35 m and the project drawing 2.3 m, as does one Wikipedia page. One constant to change, `MOTOR_BOGIE_WHEELBASE`, together with `vehicle.ron` |
+| Motor bogie wheelbase | 2.300 m | measured: two photos give 2.35 m, the project drawing 2.3 m, and the page of the sister series B 82500 says 2.300 m. The Wikipedia pages of the Z 27500 say 2.700 m. One constant, `MOTOR_BOGIE_WHEELBASE`, together with `vehicle.ron` |
 | Jacobs bogie wheelbase, wheel diameter | 2.800 m, 0.840 m | confirmed, data sheet |
 | Low floor, underframe | 0.590, 0.240 m | confirmed, data sheet |
 | High floor | 1.260 m | estimated, data sheet |
@@ -82,7 +82,7 @@ Above the horizontal, the arms are at 3.0 and 3.1 degrees when lowered, and at 3
 
 | Item | Position in metres |
 |---|---|
-| Floor | y = 1.260. A dark sheet of this model is at 1.245 |
+| Floor | y = 1.260. A dark sheet of this model is at 1.245. The cab model has its own floor at 1.470 |
 | Rear partition | front face at z = 9.110, already in this model, plain |
 | Coupler recess, to avoid | below y = 1.180 for 11.100 < z < 11.800, then a slope up to y = 1.440 at z = 12.370 |
 | Windscreen glass, lower corners | (±0.690, 2.407, 12.094), middle (0, 2.428, 12.129) |
@@ -110,3 +110,86 @@ Highest lining: y = 3.850 behind z = 9.600, following the table in front of it.
 `livery.png` (4096 x 2048) is a neutral scheme of our own: no operator, region or manufacturer uses it. `livery_template.png` shows the outlines. To change the livery, replace `livery.png`; the model only refers to the file by name.
 
 The projection is written in `livery_projection.py`: each side is unrolled along its curve at 108 pixels per metre, in four strips, seen from outside. At the nose a strip goes on around the corner to the middle of the front panel. The two roof caps are below the strips.
+
+## Cab
+
+`cab.glb`, with `cab.ron` and `cab_dials.png` beside it. Same origin and axes as `car_m1`. **Eye point of the seated driver: (0, 2.860, 10.170)**, estimated: 0.48 m above the desk and 0.27 m behind its edge.
+
+### Photos
+
+No photo of a Z 27500 cab with a free licence was found. The photos show its sisters, whose desk is the same down to a few millimetres (see below). Links only, nothing is stored.
+
+| Link | What it shows | Licence |
+|---|---|---|
+| [Cab B 81500](https://commons.wikimedia.org/wiki/File:Cab_B81500.JPG) | **Main reference**: whole desk, windscreen, both overhead panels | public domain |
+| [Desk of a B 82500](https://commons.wikimedia.org/wiki/File:Pupitre_Bibi_82500.jpg) | **Main reference**, 3648 x 2736: labels, dials, GSM-R radio, dash | CC BY-SA 3.0 |
+| [Centre](http://autorails.free.fr/Agc/DSCI0037.JPG), [left](http://autorails.free.fr/Agc/DSCI0034.JPG), [right](http://autorails.free.fr/Agc/DSCI0032.JPG) | B 81500: document rest, handles, lever box, pantograph selector | none stated |
+| [Speedometer and KVB](http://autorails.free.fr/Agc/DSCI0031.JPG), [right side](http://autorails.free.fr/Agc/DSCI0014.JPG), [cabinet](http://autorails.free.fr/Agc/DSCI0035.JPG) | B 81500: indicator box, information screen, overhead panel, cabinet under the side window | none stated |
+| [Manual of Les Compagnons du Rail](https://dl.lescompagnonsdurail.fr/Manuels/Documentation_ZGC.pdf), page 12 | Names of the controls of a Z 27500. Read for facts only | all rights reserved |
+| [Quimper - Brest cab ride](https://www.youtube.com/watch?v=mWNe2lehex4) | B 82500, still pictures: dash and windscreen pillars from the driver's side | all rights reserved |
+| [Z 27884, Cerbère](https://commons.wikimedia.org/wiki/File:Z27884-ter-lio-occitanie-voie-b-cerbere1.jpg) | Dash and sun blind of a Z 27500, through the windscreen | CC BY-SA 4.0 |
+
+### Method
+
+The positions of the cameras and of 70 points were solved together from six photos of three trains. The scale comes from two standard instruments, 144 and 96 mm wide. The remaining error is about 1 pixel out of 800, or 2 to 5 mm on the desk. The windscreen opening then comes out 1.42 m wide for 1.38 m of glass on the exterior, and its slope within 3 degrees: this independent check fixes the place of the desk in the car. `cab_frame.py` holds the measured places, from the foot of the centre panel: 1.980 m behind the coupler face, 2.380 m above the rail.
+
+| Item | Status |
+|---|---|
+| Panels, instruments, buttons, handles, labels, document rest, dash, desk edge | measured, ±5 mm between themselves |
+| Overhead panels, lower part | measured, ±15 mm. Upper part estimated |
+| Place of the whole desk in the car | ±50 mm along the car, ±40 mm in height |
+| Lining around the windscreen | edge straight and measured on the photos. The exterior glass bulges in front of it, so the black joint is up to about 3 cm too wide at mid-height, seen from the seat |
+| Floor, y = 1.470 | estimated: 0.98 m below the side window as on the photo of the cabinet, one step above the 1.260 m floor |
+| Cabinet under the right window | proportions from one photo, ±50 mm |
+| Texts of the smallest labels, layout of the indicator box | partly read, partly plausible |
+| Seat, ceiling, bulkhead, door, left cupboard, ladder and extinguisher, roller of the blind, footrest | **estimated, no photo**. The striped arm covers, the red folding object and the guide wires are on the photos |
+| Angles of the handles and switches | estimated, order of the positions read on the stickers |
+
+Differences between the sisters: the radio is the GSM-R one of the B 82500, as on the picture of the Z 27500 in the manual. The B 82500 has one more red button on the left panel, not modelled.
+
+### Fit with the exterior
+
+- Hide `car_m1` in cab view, as `cab.ron` says. The cab closes every opening by itself, and the wiper is a node of its own that stays visible. The cab has no glass, so that the exterior one is not doubled in outside views.
+- In outside views show both. The cab stays 48 mm or more inside the skin, except the black joints of the windows, which stop just behind the glass, and it touches neither the bulkhead (z = 9.110) nor the coupler recess.
+- For M2, turn the same model by half a turn around Y at the place of `car_m2`: the shell is the same one turned round.
+
+### Parts
+
+Axes of the engine. The movement starts from the pose of the model. Written by `cab_parts.py`, the same as in `cab.ron`. "Place: measured" is about the position; what is estimated in a movement is in the notes.
+
+| Node | Stands for | Movement | Values | Place | Notes |
+|---|---|---|---|---|---|
+| `lever_power` | PowerLever | Rotation(axis: (1, 0, 0), start_degrees: -28, end_degrees: 28) |  | measured | continuous, zero notch in the middle; traction forwards as on the sticker; angles estimated |
+| `lever_brake` | BrakeLever | Rotation(axis: (0.925, 0, -0.373), start_degrees: 20, end_degrees: -20) |  | measured | release, running, apply, emergency from the front to the rear, 13.3 degrees apart; angles estimated |
+| `lever_reverser` | Reverser | Rotation(axis: (1, 0, 0), start_degrees: -18, end_degrees: 18) |  | measured | reverse, neutral, forward; angles estimated |
+| `button_emergency_brake` | EmergencyBrake | Translation(axis: (0, -1, 0), start_metres: 0, end_metres: 0.01) |  | measured | mushroom, pushed down |
+| `button_horn` | Horn | Rotation(axis: (1, 0, 0), start_degrees: -14, end_degrees: 14) |  | measured | joystick: low towards the driver, high forwards; directions estimated |
+| `button_doors_left` | LeftDoors | Translation(axis: (0.8091, -0.4139, 0.4172), start_metres: 0, end_metres: 0.004) |  | measured | pressed in |
+| `button_doors_right` | RightDoors | Translation(axis: (-0.8091, -0.4139, 0.4172), start_metres: 0, end_metres: 0.004) |  | measured | pressed in |
+| `button_acknowledge` | Acknowledge | Translation(axis: (0, -1, 0), start_metres: 0, end_metres: 0.005) |  | measured | pressed in |
+| `switch_pantograph` | Pantograph | Rotation(axis: (0, 1, 0), start_degrees: 0, end_degrees: 31) |  | measured | knob, from O to N; positions measured on the plate |
+| `switch_line_breaker` | LineBreaker | Rotation(axis: (-0.4583, 0, 0.8888), start_degrees: 26, end_degrees: -26) |  | estimated | third switch of the lever box, down is off; which switch is a guess |
+| `switch_headlights` | Headlights | Rotation(axis: (0, 1, 0), start_degrees: -7, end_degrees: 7) |  | measured | rocker, O to the left, I to the right |
+| `switch_wipers` | Wipers | Rotation(axis: (-0.8091, 0.4139, -0.4172), start_degrees: 42, end_degrees: 0) |  | measured | knob, from 0 to I |
+| `switch_cab_light` | CabLight | Rotation(axis: (0, 1, 0), start_degrees: -7, end_degrees: 7) |  | measured | rocker, as the headlights |
+| `needle_speed` | Speed | Rotation(axis: (0, 0.4299, -0.9029), start_degrees: 0, end_degrees: -288) | 0 to 180 | measured | 0 at 216 degrees clockwise from the top, then 288 degrees clockwise |
+| `needle_set_speed` | SetSpeed | Rotation(axis: (0.4008, 0.436, -0.8058), start_degrees: 0, end_degrees: -240) | 0 to 180 | measured | 0 at 240 degrees clockwise from the top, then 240 degrees clockwise |
+| `needle_main_reservoir` | MainReservoirPressure | Rotation(axis: (-0.4008, 0.436, -0.8058), start_degrees: 0, end_degrees: -270) | 0 to 10 | measured | 0 at 225 degrees clockwise from the top, then 270 degrees clockwise |
+| `needle_brake_pipe` | BrakePipePressure | Rotation(axis: (-0.4008, 0.436, -0.8058), start_degrees: 0, end_degrees: -260) | 0 to 6 | measured | 0 at 140 degrees clockwise from the top, then 260 degrees clockwise |
+| `needle_equalising_reservoir` | EqualisingReservoirPressure | Rotation(axis: (-0.4008, 0.436, -0.8058), start_degrees: 0, end_degrees: -260) | 0 to 6 | measured | 0 at 140 degrees clockwise from the top, then 260 degrees clockwise |
+| `needle_brake_cylinder` | BrakeCylinderPressure | Rotation(axis: (-0.4008, 0.436, -0.8058), start_degrees: 0, end_degrees: -270) | 0 to 6 | measured | 0 at 214 degrees clockwise from the top, then 270 degrees clockwise |
+| `bar_line_voltage` | LineVoltage | Translation(axis: (-0.1942, 0.9, 0.3903), start_metres: 0, end_metres: 0.08) | 0 to 2000 | measured | ribbon that rises from behind the panel, 80 mm |
+| `bar_effort` | Effort | Translation(axis: (-0.1942, 0.9, 0.3903), start_metres: 0, end_metres: 0.08) | -120 to 120 | measured | ribbon that rises from behind the panel, 80 mm |
+| `lamp_doors` | DoorsLamp | None |  | measured | red lamp LS(FP) |
+| `lamp_line_breaker` | LineBreakerLamp | None |  | estimated | on the indicator box; which square is a guess |
+| `lamp_emergency_brake` | EmergencyBrakeLamp | None |  | estimated | on the indicator box; which square is a guess |
+| `lamp_wheel_slide` | WheelSlideLamp | None |  | estimated | on the indicator box; which square is a guess |
+| `screen_information` | InformationScreen | None |  | measured | 228 x 174 mm |
+| `screen_kvb` | KvbScreen | None |  | measured | 79 x 17 mm, over both windows of the KVB panel |
+| `lamp_signal` | nothing yet | None |  | measured | round lamp LS(SF), closed signal passed |
+| `lamp_line_breaker_order` | nothing yet | None |  | estimated | on the indicator box; which square is a guess |
+| `lamp_traction_off` | nothing yet | None |  | estimated | on the indicator box; which square is a guess |
+| `lamp_brake_released` | nothing yet | None |  | estimated | on the indicator box; which square is a guess |
+| `lamp_brake_applied` | nothing yet | None |  | estimated | on the indicator box; which square is a guess |
+
+The two bar indicators are ribbons that slide out from behind the panel: a `Scale` would need a tilted node. The parts marked "nothing yet" are not in `cab.ron`. The other rows of the indicator box are printed. Four lamp materials are emissive (`lamp_red`, `lamp_amber`, `lamp_scarlet`, `lamp_white`): the engine sets their light, dark at rest.

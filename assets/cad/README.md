@@ -30,3 +30,18 @@ $wheelsets = 1..10 | ForEach-Object { "wheelset_$_" }
 ```
 
 `livery.py` needs Pillow. It overwrites `livery.png` and `livery_template.png` in `content-packs/vehicles/z27500/`: skip it to keep a livery made by hand.
+
+### Cab
+
+```powershell
+python assets/cad/z27500/cab_dials.py
+
+python assets/cad/z27500/cab_parts.py
+
+cad run assets/cad/z27500/cab.py
+
+$parts = python -c "import sys; sys.path.insert(0, 'assets/cad/z27500'); from cab_parts import PARTS; print(*(part.node for part in PARTS))"
+& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --factory-startup --python assets/blender/optimize.py -- --input build/cad/z27500_cab.glb --output content-packs/vehicles/z27500/cab.glb --max-triangles 80000 --texture cab_dials=cab_dials.png --unwrap assets/cad/z27500/cab_dials.py --emissive lamp_red lamp_amber lamp_scarlet lamp_white --detail-levels 1 --expect cab $parts.Split(" ")
+```
+
+`cab_dials.py` draws `cab_dials.png` and needs Pillow. `cab_parts.py` writes `cab.ron` and prints the table of `REFERENCES.md`. Run all four after a change: the places on the image depend on the list of prints.

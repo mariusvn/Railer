@@ -14,6 +14,11 @@ Options for painted models:
 --unwrap MODULE.py          Python file with `texture_coordinates(node, position, centre, normal)`.
                             It returns (u, v), v downwards, for a corner of a face of a textured
                             material. Positions are in the axes and millimetres of text-to-cad.
+
+Options for cabs:
+--emissive MATERIAL [...]   materials that give light, in their own hue at full strength. The engine
+                            sets how much.
+--detail-levels COUNT       number of reduced levels, 2 when not given.
 """
 
 import argparse
@@ -34,7 +39,9 @@ ORIGIN_MARKER = "origin"
 WELD_DISTANCE = 1e-5
 SMOOTH_ANGLE = math.radians(37)
 # (suffix, share of the full triangle count, smallest detail kept as a share of the node size)
-DETAIL_LEVELS = (("_LOD1", 0.25, 0.03), ("_LOD2", 0.05, 0.12))
+DETAIL_LEVELS = [("_LOD1", 0.25, 0.03), ("_LOD2", 0.05, 0.12)]
+# Parts this simple are not reduced.
+SIMPLE_TRIANGLES = 12
 
 
 def parse_arguments():
@@ -45,6 +52,8 @@ def parse_arguments():
     parser.add_argument("--max-triangles", type=int, help="fail above this count at full detail")
     parser.add_argument("--texture", action="append", default=[], metavar="MATERIAL=FILE")
     parser.add_argument("--unwrap", type=Path, metavar="MODULE.py")
+    parser.add_argument("--emissive", nargs="+", default=[], metavar="MATERIAL")
+    parser.add_argument("--detail-levels", type=int, default=len(DETAIL_LEVELS), choices=range(1, len(DETAIL_LEVELS) + 1))
     return parser.parse_args(sys.argv[sys.argv.index("--") + 1 :])
 
 
@@ -226,6 +235,8 @@ def add_detail_level(node, suffix, share, smallest_share):
     level.data.name = level.name
     bpy.context.collection.objects.link(level)
     level.parent = node
+    if triangle_count(node.data) <= SIMPLE_TRIANGLES:
+        return
     remove_small_pieces(level.data, smallest_share)
     remaining = triangle_count(level.data)
     if remaining > target:
@@ -270,6 +281,13 @@ def build_nodes(parts, textured_names=(), texture_coordinates=None):
             bpy.data.materials.remove(material)
     for name, material in materials.items():
         material.name = name
+
+
+def light_up(name):
+    shader = bpy.data.materials[name].node_tree.nodes["Principled BSDF"].inputs
+    colour = shader["Base Color"].default_value[:3]
+    shader["Emission Color"].default_value = (*(channel / max(colour) for channel in colour), 1)
+    shader["Emission Strength"].default_value = 1
 
 
 def read_gltf_header(path):
@@ -322,7 +340,10 @@ def main():
     arguments = parse_arguments()
     textures = dict(item.split("=", 1) for item in arguments.texture)
     texture_coordinates = load_unwrap(arguments.unwrap) if arguments.unwrap else None
+    del DETAIL_LEVELS[arguments.detail_levels :]
     build_nodes(import_parts(arguments.input), textures, texture_coordinates)
+    for name in arguments.emissive:
+        light_up(name)
     arguments.output.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.export_scene.gltf(
         filepath=str(arguments.output.resolve()),
