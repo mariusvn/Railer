@@ -4,6 +4,7 @@ pub mod consist;
 pub mod imported_scenery;
 pub mod route;
 pub mod scenery;
+pub mod signalling;
 pub mod track;
 pub mod vehicle;
 
