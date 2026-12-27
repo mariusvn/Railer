@@ -8,11 +8,9 @@ use std::thread;
 use anyhow::anyhow;
 
 use super::tile::{TileRequest, TileSource, TileVersion};
-use crate::background_thread::give_way;
+use crate::processor_cores::{give_way, loading_thread_count};
 use crate::terrain::{TileCoordinates, stay_on_one_core};
 
-/// Leaves room for the simulation, the sound and the images.
-const SPARE_THREADS: usize = 4;
 /// While driving. Each one prepares several tiles per second, and 400 km/h needs one every 3 seconds.
 const DRIVING_THREADS: usize = 3;
 
@@ -75,8 +73,7 @@ impl SharedQueue {
 
 impl Workers {
     pub fn start(source: &Arc<TileSource>) -> Self {
-        let thread_count = thread::available_parallelism()
-            .map_or(1, |count| count.get().saturating_sub(SPARE_THREADS).max(1));
+        let thread_count = loading_thread_count();
         let shared = Arc::new(SharedQueue {
             queue: Mutex::new(Queue {
                 requests: Vec::new(),

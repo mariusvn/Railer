@@ -11,7 +11,7 @@ use bytemuck::{Pod, Zeroable};
 use serde::Deserialize;
 
 use super::species::{SPECIES, Species};
-use crate::background_thread::give_way;
+use crate::processor_cores::give_way;
 
 /// Opacity from which a texel is drawn. Must match shaders/vegetation.wgsl.
 const OPACITY_LIMIT: f32 = 127.5;

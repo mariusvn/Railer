@@ -8,10 +8,7 @@ use std::thread;
 use glam::DVec2;
 
 use super::{GroundTrack, LoadedTile, TILE_SIZE, TerrainSource, TileCoordinates};
-use crate::background_thread::give_way;
-
-/// Leaves room for the simulation, the sound and the images.
-const SPARE_THREADS: usize = 4;
+use crate::processor_cores::{give_way, loading_thread_count};
 
 /// Threads stop by themselves once the queue is empty, which dropping the job makes happen.
 struct Job {
@@ -88,9 +85,7 @@ impl TerrainLoader {
         let expected_count = tiles.len();
         let queue = Arc::new(Mutex::new(VecDeque::from(tiles)));
         let (sender, receiver) = mpsc::channel();
-        let thread_count = thread::available_parallelism()
-            .map_or(1, |count| count.get().saturating_sub(SPARE_THREADS).max(1))
-            .min(expected_count);
+        let thread_count = loading_thread_count().min(expected_count);
         for _ in 0..thread_count {
             let (queue, source, track, sender) = (
                 Arc::clone(&queue),

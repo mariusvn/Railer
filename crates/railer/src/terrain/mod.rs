@@ -36,7 +36,7 @@ pub use source::{LoadedTile, TerrainSource};
 pub use textures::{AerialImage, TOWN_SIDE, texture_level_count};
 pub use water::WaterShapes;
 
-use crate::background_thread::give_way;
+use crate::processor_cores::{give_way, loading_thread_count};
 use crate::track_mesh::BALLAST_FOOT;
 use ground_track::lowest_foot_height;
 
@@ -219,7 +219,7 @@ fn for_each_row<T: Send>(
         return work(&mut rows.chunks_mut(row_length).enumerate());
     }
     let row_count = rows.len() / row_length;
-    let thread_count = thread::available_parallelism().map_or(1, usize::from);
+    let thread_count = loading_thread_count();
     let rows_per_thread = row_count.div_ceil(thread_count).max(1);
     let work = &work;
     thread::scope(|scope| {

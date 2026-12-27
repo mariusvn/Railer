@@ -1,7 +1,6 @@
 mod actions;
 mod app;
 mod audio;
-mod background_thread;
 mod building_mesh;
 mod cab;
 mod cameras;
@@ -20,6 +19,7 @@ mod photo;
 mod photo_file;
 mod platform_furniture;
 mod platform_mesh;
+mod processor_cores;
 mod rain;
 mod renderer;
 mod scene;
@@ -43,6 +43,7 @@ use winit::event_loop::EventLoop;
 fn main() -> anyhow::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,wgpu=warn"))
         .init();
+    processor_cores::use_performance_cores();
 
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let control_enabled =
