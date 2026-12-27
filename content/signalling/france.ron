@@ -1,0 +1,242 @@
+// French light signals. The sources are in docs/SIGNALS.md.
+//
+// Lamps: red_1 is that of the sémaphore and red_2 the second one of the carré, yellow_1 that of the
+// avertissement, slow_1 and slow_2 the horizontal pair of a ralentissement, reminder_1 and reminder_2
+// the vertical pair of a rappel. The eyelet tells a sémaphore from a carré with a dead lamp: it is lit
+// for everything but a carré. A signal without one of these lamps does without it.
+(
+    version: 1,
+    switch_seconds: 4,
+    // An avertissement stands 1,500 m before a signal on a level line at 160 km/h.
+    warning_deceleration: 0.66,
+    usual_side: Left,
+    aspects: [
+        (
+            name: "Carré",
+            lamps: [(name: "red_1"), (name: "red_2")],
+            stop: Absolute,
+            is_repeated: true,
+        ),
+        (name: "Carré violet", lamps: [(name: "violet")], stop: Absolute, is_repeated: true),
+        (
+            name: "Sémaphore",
+            lamps: [(name: "red_1"), (name: "eyelet")],
+            stop: ThenOnSight,
+            is_repeated: true,
+        ),
+        (
+            name: "Manœuvre",
+            lamps: [(name: "white")],
+            speed: 30,
+            next_may_be_closed: true,
+            is_repeated: true,
+        ),
+        (
+            name: "Avertissement",
+            lamps: [(name: "yellow_1"), (name: "eyelet")],
+            next_may_be_closed: true,
+            is_repeated: true,
+        ),
+        // The next signal shows an avertissement, too close to the one that is closed to stop from the
+        // speed of the line.
+        (
+            name: "Jaune clignotant",
+            lamps: [(name: "yellow_1", is_flashing: true), (name: "eyelet")],
+            is_repeated: true,
+        ),
+        (
+            name: "Ralentissement 30",
+            lamps: [(name: "slow_1"), (name: "slow_2"), (name: "eyelet")],
+            speed_at_next: 30,
+            is_repeated: true,
+        ),
+        (
+            name: "Ralentissement 60",
+            lamps: [
+                (name: "slow_1", is_flashing: true),
+                (name: "slow_2", is_flashing: true),
+                (name: "eyelet"),
+            ],
+            speed_at_next: 60,
+            is_repeated: true,
+        ),
+        (
+            name: "Ralentissement 60 et jaune clignotant",
+            lamps: [
+                (name: "slow_1", is_flashing: true),
+                (name: "slow_2", is_flashing: true),
+                (name: "yellow_1", is_flashing: true),
+                (name: "eyelet"),
+            ],
+            speed_at_next: 60,
+            is_repeated: true,
+        ),
+        // A rappel alone sounds in the cab like an open signal.
+        (
+            name: "Rappel 30",
+            lamps: [(name: "reminder_1"), (name: "reminder_2"), (name: "eyelet")],
+            speed: 30,
+        ),
+        (
+            name: "Rappel 30 et avertissement",
+            lamps: [
+                (name: "reminder_1"),
+                (name: "reminder_2"),
+                (name: "yellow_1"),
+                (name: "eyelet"),
+            ],
+            speed: 30,
+            next_may_be_closed: true,
+            is_repeated: true,
+        ),
+        (
+            name: "Rappel 30 et jaune clignotant",
+            lamps: [
+                (name: "reminder_1"),
+                (name: "reminder_2"),
+                (name: "yellow_1", is_flashing: true),
+                (name: "eyelet"),
+            ],
+            speed: 30,
+            is_repeated: true,
+        ),
+        (
+            name: "Rappel 60",
+            lamps: [
+                (name: "reminder_1", is_flashing: true),
+                (name: "reminder_2", is_flashing: true),
+                (name: "eyelet"),
+            ],
+            speed: 60,
+        ),
+        (
+            name: "Rappel 60 et avertissement",
+            lamps: [
+                (name: "reminder_1", is_flashing: true),
+                (name: "reminder_2", is_flashing: true),
+                (name: "yellow_1"),
+                (name: "eyelet"),
+            ],
+            speed: 60,
+            next_may_be_closed: true,
+            is_repeated: true,
+        ),
+        (
+            name: "Rappel 60 et jaune clignotant",
+            lamps: [
+                (name: "reminder_1", is_flashing: true),
+                (name: "reminder_2", is_flashing: true),
+                (name: "yellow_1", is_flashing: true),
+                (name: "eyelet"),
+            ],
+            speed: 60,
+            is_repeated: true,
+        ),
+        (name: "Voie libre", lamps: [(name: "green"), (name: "eyelet")]),
+    ],
+    rules: [
+        (aspect: "Carré violet", kinds: [Shunting], route: Closed),
+        (aspect: "Manœuvre", kinds: [Shunting]),
+        (aspect: "Carré", kinds: [ProtectedStop], route: Closed),
+        (aspect: "Sémaphore", route: Closed),
+        (aspect: "Sémaphore", block: Occupied),
+        // Diverging here, at the speed that the signal has lamps for. Switches for 90 km/h and more only
+        // have speed signs.
+        (
+            aspect: "Rappel 30 et avertissement",
+            shows_reduced_speed: 30,
+            diverging_speed: 70,
+            next: [
+                "Carré",
+                "Carré violet",
+                "Sémaphore",
+                "Manœuvre",
+                "Rappel 30",
+                "Rappel 30 et avertissement",
+                "Rappel 30 et jaune clignotant",
+                "Rappel 60",
+                "Rappel 60 et avertissement",
+                "Rappel 60 et jaune clignotant",
+            ],
+        ),
+        (
+            aspect: "Rappel 30 et jaune clignotant",
+            shows_reduced_speed: 30,
+            diverging_speed: 70,
+            next: ["Avertissement"],
+            next_is_short: true,
+        ),
+        (aspect: "Rappel 30", shows_reduced_speed: 30, diverging_speed: 70),
+        (
+            aspect: "Rappel 60 et avertissement",
+            shows_reduced_speed: 60,
+            diverging_speed: 70,
+            next: [
+                "Carré",
+                "Carré violet",
+                "Sémaphore",
+                "Manœuvre",
+                "Rappel 30",
+                "Rappel 30 et avertissement",
+                "Rappel 30 et jaune clignotant",
+                "Rappel 60",
+                "Rappel 60 et avertissement",
+                "Rappel 60 et jaune clignotant",
+            ],
+        ),
+        (
+            aspect: "Rappel 60 et jaune clignotant",
+            shows_reduced_speed: 60,
+            diverging_speed: 70,
+            next: ["Avertissement"],
+            next_is_short: true,
+        ),
+        (aspect: "Rappel 60", shows_reduced_speed: 60, diverging_speed: 70),
+        // Diverging at the next signal.
+        (
+            aspect: "Ralentissement 30",
+            shows_reduced_speed: 30,
+            next: [
+                "Rappel 30",
+                "Rappel 30 et avertissement",
+                "Rappel 30 et jaune clignotant",
+                "Rappel 60",
+                "Rappel 60 et avertissement",
+                "Rappel 60 et jaune clignotant",
+            ],
+        ),
+        (
+            aspect: "Ralentissement 60 et jaune clignotant",
+            shows_reduced_speed: 60,
+            next: ["Rappel 60 et avertissement"],
+            next_is_short: true,
+        ),
+        (
+            aspect: "Ralentissement 60",
+            shows_reduced_speed: 60,
+            next: ["Rappel 60", "Rappel 60 et avertissement", "Rappel 60 et jaune clignotant"],
+        ),
+        // A rappel that this signal has no lamps to announce is announced like a closed signal.
+        (
+            aspect: "Avertissement",
+            next: [
+                "Carré",
+                "Carré violet",
+                "Sémaphore",
+                "Manœuvre",
+                "Rappel 30",
+                "Rappel 30 et avertissement",
+                "Rappel 30 et jaune clignotant",
+                "Rappel 60",
+                "Rappel 60 et avertissement",
+                "Rappel 60 et jaune clignotant",
+            ],
+        ),
+        (
+            aspect: "Jaune clignotant",
+            next: ["Avertissement", "Ralentissement 30"],
+            next_is_short: true,
+        ),
+        (aspect: "Voie libre"),
+    ],
+)
