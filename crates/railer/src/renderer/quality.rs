@@ -96,12 +96,12 @@ pub struct VegetationDetail {
     pub focused_grass_density: f32,
 }
 
-/// About a tenth more triangles in view than without a focus. Detailed trees go to 135 m ahead and 28 m
-/// to the sides instead of 70 m all around, and light ones to 357 m and 81 m instead of 260 m.
+/// Detailed trees go to 135 m ahead and, at High, 44 m to the sides instead of 70 m all around, and
+/// light ones to 357 m and 142 m instead of 260 m.
 const USUAL_FOCUS: FocusShape = FocusShape {
     ahead: 2.6,
     ahead_reach: 400.0,
-    sides: 4.0,
+    sides: 3.0,
     rear: 3.0,
     spread: 30.0,
 };
@@ -174,7 +174,10 @@ pub static QUALITY_LEVELS: [QualityLevel; 4] = [
             grass_density: 1.0,
             focused_grass_density: 0.7,
         },
-        focus: USUAL_FOCUS,
+        focus: FocusShape {
+            sides: 2.0,
+            ..USUAL_FOCUS
+        },
         detail_memory_budget: 1536 << 20,
     },
     QualityLevel {
@@ -198,7 +201,7 @@ pub static QUALITY_LEVELS: [QualityLevel; 4] = [
             focused_grass_density: 0.75,
         },
         focus: FocusShape {
-            sides: 3.0,
+            sides: 1.7,
             ..USUAL_FOCUS
         },
         detail_memory_budget: 3072 << 20,

@@ -191,7 +191,7 @@ mod tests {
             // Behind and aside, less, but never poor from close by.
             for place in [Vec3::Z, Vec3::X, Vec3::NEG_X] {
                 assert!(metric.distance(place * 20.0) < 50.0);
-                assert!(metric.distance(place * 200.0) > 400.0);
+                assert!(metric.distance(place * 200.0) > 300.0);
             }
 
             let camera = DVec3::new(30.0, 2.0, 70.0);
