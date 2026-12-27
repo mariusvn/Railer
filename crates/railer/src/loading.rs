@@ -14,6 +14,7 @@ use crate::catalogue::load_consist;
 use crate::game::{CurrentTrip, GameState, LoadedRoute};
 use crate::renderer::Renderer;
 use crate::simulation::{LoadedVehicle, ensure_content_name, load_track, load_vehicles};
+use crate::terrain::{EarthworkSlopes, GroundTrack, Terrain, TerrainSource};
 use crate::track_mesh::build_track_meshes;
 use crate::trip_request::{TripRequest, parse_clock_time};
 
@@ -178,7 +179,11 @@ impl Loading {
             return false;
         };
         if self.track_step.state != LoadingStepState::Loaded {
-            load_track_meshes(&self.request.route, content, state, renderer);
+            if let Err(error) = load_surroundings(&self.request.route, content, state, renderer) {
+                self.track_step.state = LoadingStepState::Failed;
+                self.error = Some(LoadingError::new(ROUTE_ERROR, &error));
+                return false;
+            }
             self.track_step.loaded_count = self.track_step.total_count;
             self.track_step.state = LoadingStepState::Loaded;
             self.train_step.state = LoadingStepState::Loading;
@@ -231,20 +236,59 @@ impl LoadingError {
     }
 }
 
-fn load_track_meshes(
+/// The track and the ground under it.
+fn load_surroundings(
     folder: &str,
     content: &TripContent,
     state: &mut GameState,
     renderer: &mut Renderer,
-) {
+) -> anyhow::Result<()> {
     if state
         .loaded_route
         .as_ref()
         .is_some_and(|loaded_route| loaded_route.folder == folder)
     {
-        return;
+        return Ok(());
     }
     renderer.clear_static_meshes();
+    renderer.clear_terrain();
+    let ground_track = GroundTrack::new(
+        &content.track_file,
+        &content.track,
+        EarthworkSlopes::default(),
+    );
+    let source = TerrainSource::open(
+        Path::new("content-packs/routes")
+            .join(folder)
+            .join("terrain"),
+        &ground_track,
+    )?;
+    let mut terrain = Terrain::default();
+    for coordinates in source.tiles() {
+        let tile = source.load(coordinates, &ground_track)?;
+        for place in &tile.earthworks {
+            log::warn!(
+                "segment {} from {:.0} to {:.0} m: the platform is {:+.1} m from the natural ground",
+                place.segment.0,
+                place.start_distance,
+                place.end_distance,
+                place.height
+            );
+        }
+        renderer.upload_terrain_tile(&tile);
+        terrain.insert(tile.displayed);
+    }
+    if cfg!(debug_assertions) {
+        for fault in terrain.platform_faults(&ground_track, &content.track) {
+            log::error!(
+                "segment {} at {:.0} m, level {}: the ground is {:.3} m above the ballast foot",
+                fault.segment.0,
+                fault.distance,
+                fault.level,
+                fault.rise
+            );
+        }
+    }
     for mesh in build_track_meshes(&content.track_file, &content.track) {
         renderer.add_static_mesh(mesh);
     }
@@ -262,5 +306,7 @@ fn load_track_meshes(
     state.loaded_route = Some(LoadedRoute {
         folder: folder.to_owned(),
         track_points,
+        terrain,
     });
+    Ok(())
 }

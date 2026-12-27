@@ -175,6 +175,8 @@ pub struct FrameContent<'a> {
     pub is_ground_grid_shown: bool,
     /// Replaces the scene.
     pub is_material_test: bool,
+    /// Replaces the flat ground.
+    pub has_terrain: bool,
     /// The next frame will look for what moved since this one.
     pub is_remembered: bool,
 }
@@ -327,7 +329,7 @@ impl SceneDrawer {
             self.collect_static_meshes(content, &frustum, &mut draws, &mut draw_instances);
         }
         self.draws = draws;
-        self.is_ground_drawn = !content.is_material_test;
+        self.is_ground_drawn = !content.is_material_test && !content.has_terrain;
 
         let draw_instance_bytes: &[u8] = bytemuck::cast_slice(&draw_instances);
         let required_size = draw_instance_bytes.len() as wgpu::BufferAddress;

@@ -1,0 +1,177 @@
+//! What is drawn on the terrain, ready to be copied to the graphics card. Each texture holds all its
+//! levels one after the other, down to one texel.
+
+use super::displayed::DisplayedTile;
+use super::{SAMPLE_SPACING, finest_level, for_each_row};
+
+/// Metres. The water looks the same beyond.
+const DARKEST_DEPTH: f32 = 4.0;
+
+pub struct TileTextures {
+    /// Texels along one side of `slopes` and `water`.
+    pub side: usize,
+    /// Rise per metre towards the east and the south, as 16-bit floats.
+    pub slopes: Vec<[u16; 2]>,
+    /// 0 when it is dry, then from 0.5 at the shore to 1 where the water is the darkest. Empty
+    /// without water.
+    pub water: Vec<u8>,
+    pub image: Option<AerialImage>,
+}
+
+pub struct AerialImage {
+    /// Of its largest level, a power of 2.
+    pub side: usize,
+    /// Red, green, blue in sRGB, and alpha.
+    pub texels: Vec<[u8; 4]>,
+}
+
+impl AerialImage {
+    /// `side` is a power of 2, and `texels` holds one level.
+    pub fn new(side: usize, texels: Vec<[u8; 4]>) -> Self {
+        Self {
+            side,
+            texels: with_smaller_levels(texels, side, average_colors),
+        }
+    }
+}
+
+impl TileTextures {
+    pub fn new(tile: &DisplayedTile, image: Option<AerialImage>) -> Self {
+        let side = tile.intervals;
+        let row_length = side + 1;
+        let spacing = SAMPLE_SPACING * (1_usize << finest_level(side)) as f64;
+        let to_slope = 0.5 / spacing as f32;
+        let mut slopes = vec![[0.0_f32; 2]; side * side];
+        for_each_row(&mut slopes, side, |rows| {
+            for (row, slopes) in rows {
+                let north = &tile.heights[row * row_length..][..row_length];
+                let south = &tile.heights[(row + 1) * row_length..][..row_length];
+                for (column, slope) in slopes.iter_mut().enumerate() {
+                    let falling = south[column + 1] - north[column];
+                    let rising = north[column + 1] - south[column];
+                    *slope = [(falling + rising) * to_slope, (falling - rising) * to_slope];
+                }
+            }
+        });
+        let slopes = with_smaller_levels(slopes, side, |texels| {
+            [0, 1].map(|axis| texels.iter().map(|texel| texel[axis]).sum::<f32>() * 0.25)
+        });
+
+        let mut water = Vec::new();
+        if !tile.water_depths.is_empty() {
+            let corner = |row: usize, column: usize| {
+                let depth = tile.water_depths[row * row_length + column];
+                if depth > 0.0 {
+                    0.5 + 0.5 * (depth / DARKEST_DEPTH).min(1.0)
+                } else {
+                    0.0
+                }
+            };
+            for row in 0..side {
+                for column in 0..side {
+                    let sum = corner(row, column)
+                        + corner(row, column + 1)
+                        + corner(row + 1, column)
+                        + corner(row + 1, column + 1);
+                    water.push((sum * 0.25 * 255.0).round() as u8);
+                }
+            }
+            water = with_smaller_levels(water, side, |texels| {
+                (texels.iter().map(|&texel| u32::from(texel)).sum::<u32>() / 4) as u8
+            });
+        }
+        Self {
+            side,
+            slopes: slopes
+                .into_iter()
+                .map(|slope| slope.map(half_float))
+                .collect(),
+            water,
+            image,
+        }
+    }
+}
+
+/// Number of levels of a texture, down to one texel.
+pub fn texture_level_count(side: usize) -> u32 {
+    side.ilog2() + 1
+}
+
+fn with_smaller_levels<T: Copy>(
+    mut texels: Vec<T>,
+    mut side: usize,
+    average: impl Fn([T; 4]) -> T,
+) -> Vec<T> {
+    let mut first = 0;
+    texels.reserve(texels.len().div_ceil(2));
+    while side > 1 {
+        let next_first = texels.len();
+        for row in 0..side / 2 {
+            for column in 0..side / 2 {
+                let corner = first + 2 * row * side + 2 * column;
+                texels.push(average([
+                    texels[corner],
+                    texels[corner + 1],
+                    texels[corner + side],
+                    texels[corner + side + 1],
+                ]));
+            }
+        }
+        first = next_first;
+        side /= 2;
+    }
+    texels
+}
+
+/// Transparent texels have no colour to give. Squares are close enough to linear light.
+fn average_colors(texels: [[u8; 4]; 4]) -> [u8; 4] {
+    let alpha_sum: f32 = texels.iter().map(|texel| f32::from(texel[3])).sum();
+    if alpha_sum == 0.0 {
+        return [0; 4];
+    }
+    let channel = |channel: usize| {
+        let sum: f32 = texels
+            .iter()
+            .map(|texel| f32::from(texel[channel]).powi(2) * f32::from(texel[3]))
+            .sum();
+        (sum / alpha_sum).sqrt().round() as u8
+    };
+    [
+        channel(0),
+        channel(1),
+        channel(2),
+        (alpha_sum / 4.0).round() as u8,
+    ]
+}
+
+/// For values below 65504. Those too small for a normal 16-bit float become zero.
+fn half_float(value: f32) -> u16 {
+    const SMALLEST_NORMAL: u32 = 0x3880_0000;
+    const EXPONENT_DIFFERENCE: u32 = 0x3800_0000;
+    const HALF_OF_LAST_BIT: u32 = 0x1000;
+    let bits = value.to_bits();
+    let sign = (bits >> 16) as u16 & 0x8000;
+    let magnitude = bits & 0x7fff_ffff;
+    if magnitude < SMALLEST_NORMAL {
+        return sign;
+    }
+    sign | ((magnitude - EXPONENT_DIFFERENCE + HALF_OF_LAST_BIT) >> 13) as u16
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn half_floats_match_known_values() {
+        for (value, expected) in [
+            (0.0, 0x0000),
+            (1.0, 0x3c00),
+            (-2.0, 0xc000),
+            (0.333_251_95, 0x3555),
+            (65504.0, 0x7bff),
+        ] {
+            assert_eq!(half_float(value), expected, "{value}");
+        }
+    }
+}

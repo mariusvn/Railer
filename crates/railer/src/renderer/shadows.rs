@@ -12,6 +12,7 @@ use glam::{DVec3, Mat3, Mat4, Vec2, Vec3, Vec4};
 
 use super::scene_drawer::{DEPTH_ONLY_VERTEX_BUFFERS, SceneDrawer};
 use super::static_mesh::Frustum;
+use super::terrain_drawer::{TerrainDrawer, TerrainPipelines};
 use super::timings::PassTimer;
 use crate::scene::Camera;
 
@@ -316,13 +317,23 @@ impl Shadows {
         }
     }
 
+    pub fn projection_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.projection_layout
+    }
+
     /// Runs even when the shadows are off, to tell the shaders. The draws of the frame must be ready.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "called once, from the list of passes"
+    )]
     pub fn encode(
         &mut self,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         pipelines: &ShadowPipelines,
         scene_drawer: &SceneDrawer,
+        terrain: &TerrainDrawer,
+        terrain_pipelines: &TerrainPipelines,
         view: &ShadowView<'_>,
         timer: Option<PassTimer<'_>>,
     ) {
@@ -375,11 +386,12 @@ impl Shadows {
                 offset,
                 bytemuck::bytes_of(&projection),
             );
-            let casters = scene_drawer.depth_draws(&Frustum::orthographic(
+            let volume = Frustum::orthographic(
                 cascade.axes,
                 (cascade.center - camera_position).as_vec3(),
                 Vec3::splat(cascade.half_size),
-            ));
+            );
+            let casters = scene_drawer.depth_draws(&volume);
 
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadow cascade"),
@@ -398,6 +410,7 @@ impl Shadows {
             render_pass.set_pipeline(&pipelines.depth);
             render_pass.set_bind_group(0, &self.projection_bind_group, &[offset as u32]);
             scene_drawer.draw_depth_only(&mut render_pass, &casters);
+            terrain.draw_depth_only(&mut render_pass, terrain_pipelines, &volume);
         }
     }
 

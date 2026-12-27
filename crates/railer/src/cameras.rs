@@ -12,6 +12,7 @@ use crate::free_camera::FreeCamera;
 use crate::input::InputState;
 use crate::scene::Camera;
 use crate::simulation::{PlacedVehicle, Simulation};
+use crate::terrain::Terrain;
 
 // shortcut: one eye point for every train, just behind the windscreen and in the middle, until
 // cab.glb gives the seat of the driver. The leading body is hidden meanwhile.
@@ -28,6 +29,9 @@ const ORBIT_DISTANCES: std::ops::RangeInclusive<f32> = 6.0..=400.0;
 const DISTANCE_FACTOR_PER_WHEEL_STEP: f32 = 1.15;
 /// The lowest one keeps the camera above the ballast.
 const ORBIT_PITCHES: std::ops::RangeInclusive<f32> = -0.02..=1.5;
+
+/// Metres.
+const CLEARANCE_ABOVE_GROUND: f64 = 1.0;
 
 const TRACKSIDE_HEIGHT: f64 = 2.3;
 /// Beside the track, tried in this order on both sides. The masts stand at 3.1 m.
@@ -88,6 +92,23 @@ pub struct CameraTargets<'a> {
     pub placed_vehicles: &'a [PlacedVehicle],
     /// Points of every track of the route, a few metres apart.
     pub track_points: &'a [DVec3],
+    pub terrain: Option<&'a Terrain>,
+}
+
+impl CameraTargets<'_> {
+    /// Unless the train itself is under the ground, in a tunnel.
+    fn keep_above_ground(&self, position: &mut DVec3, train_position: DVec3) {
+        let ground_height = |place: DVec3| {
+            self.terrain
+                .and_then(|terrain| terrain.ground_height(place.x, -place.z))
+        };
+        if ground_height(train_position).is_some_and(|height| height > train_position.y) {
+            return;
+        }
+        if let Some(height) = ground_height(*position) {
+            position.y = position.y.max(height + CLEARANCE_ABOVE_GROUND);
+        }
+    }
 }
 
 impl Default for ExternalCamera {
@@ -209,6 +230,7 @@ impl Cameras {
         let direction =
             DQuat::from_euler(EulerRot::YXZ, heading, -f64::from(orbit.pitch), 0.0) * DVec3::Z;
         camera.position = centre + direction * f64::from(orbit.distance);
+        targets.keep_above_ground(&mut camera.position, centre);
         camera.look_at(centre);
     }
 

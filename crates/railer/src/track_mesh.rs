@@ -40,7 +40,7 @@ const SLEEPER_BOTTOM: f64 = -0.40;
 
 /// Half of the ballast bed, from its top edge down to the ground.
 const BALLAST_TOP: DVec2 = DVec2::new(1.75, -0.215);
-const BALLAST_FOOT: DVec2 = DVec2::new(2.55, -0.75);
+pub const BALLAST_FOOT: DVec2 = DVec2::new(2.55, -0.75);
 
 const CONTACT_WIRE_HEIGHT: f64 = 5.5;
 const CONTACT_WIRE_RADIUS: f64 = 0.0062;

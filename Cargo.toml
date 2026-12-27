@@ -11,6 +11,10 @@ publish = false
 [workspace.lints.clippy]
 all = "warn"
 
-# Dependencies stay optimised in development builds: image encoding and maths are too slow otherwise.
+# Terrain and track fitting work on millions of points: too slow without any optimisation.
+[profile.dev]
+opt-level = 1
+
+# Dependencies stay fully optimised, for image encoding and maths.
 [profile.dev.package."*"]
 opt-level = 3

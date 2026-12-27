@@ -15,6 +15,7 @@ mod scene;
 mod settings;
 mod simulation;
 mod sound_state;
+mod terrain;
 mod track_mesh;
 mod trip_request;
 

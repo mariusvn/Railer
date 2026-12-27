@@ -1,0 +1,160 @@
+//! Loads the terrain of a route, one tile at a time.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use railer_sim::format::track::SegmentId;
+
+use super::displayed::DisplayedTile;
+use super::files::TerrainFolder;
+use super::ground_track::{GroundTrack, Piece};
+use super::natural::NaturalTile;
+use super::textures::TileTextures;
+use super::{BLOCK_QUADS, FINEST_INTERVALS, TILE_SIZE, TileCoordinates};
+use crate::track_mesh::BALLAST_FOOT;
+
+/// Tiles around the track of a route without terrain, enough for their edge to be lost in the haze.
+const FLAT_GROUND_MARGIN: i32 = 15;
+/// Metres between the platform and the natural ground beyond which something is probably wrong: a
+/// forgotten bridge, or a wrong altitude.
+const LARGEST_EARTHWORK: f64 = 8.0;
+/// Metres from a tile within which a tunnel opening can still cut one of its levels of detail.
+const OPENING_REACH: f64 = 130.0;
+
+pub struct TerrainSource {
+    folder: TerrainFolder,
+    /// With the number of intervals of the natural terrain.
+    tiles: BTreeMap<TileCoordinates, usize>,
+    /// The route has no terrain yet: the ground is flat, just below the ballast at height 0.
+    is_flat: bool,
+}
+
+/// Ready for the graphics card.
+pub struct LoadedTile {
+    pub displayed: DisplayedTile,
+    pub textures: TileTextures,
+    pub earthworks: Vec<LargeEarthwork>,
+}
+
+/// A stretch of track that is suspiciously far from the natural ground.
+#[derive(Clone, Copy, Debug)]
+pub struct LargeEarthwork {
+    pub segment: SegmentId,
+    pub start_distance: f64,
+    pub end_distance: f64,
+    /// Metres from the natural ground to the platform, where it is the largest. Positive on an
+    /// embankment.
+    pub height: f64,
+}
+
+impl TerrainSource {
+    /// `directory` is `content-packs/routes/<route>/terrain`. It does not have to exist.
+    pub fn open(directory: PathBuf, track: &GroundTrack) -> anyhow::Result<Self> {
+        let folder = TerrainFolder { path: directory };
+        let mut tiles = folder.list()?;
+        let is_flat = tiles.is_empty();
+        if is_flat && let Some((low, high)) = track.bounds() {
+            let first = TileCoordinates::containing(low);
+            let last = TileCoordinates::containing(high);
+            for south in first.south - FLAT_GROUND_MARGIN..=last.south + FLAT_GROUND_MARGIN {
+                for east in first.east - FLAT_GROUND_MARGIN..=last.east + FLAT_GROUND_MARGIN {
+                    tiles.insert(TileCoordinates { east, south }, BLOCK_QUADS);
+                }
+            }
+        }
+        Ok(Self {
+            folder,
+            tiles,
+            is_flat,
+        })
+    }
+
+    pub fn tiles(&self) -> impl Iterator<Item = TileCoordinates> {
+        self.tiles.keys().copied()
+    }
+
+    /// Reads the tile, applies the track to it and prepares its textures. Works on any thread.
+    pub fn load(
+        &self,
+        coordinates: TileCoordinates,
+        track: &GroundTrack,
+    ) -> anyhow::Result<LoadedTile> {
+        let natural = if self.is_flat {
+            NaturalTile::flat(BALLAST_FOOT.y as f32)
+        } else {
+            self.folder.read_natural(coordinates)?
+        };
+        let near_runs = track.runs_near(coordinates);
+        let neighbour_intervals = coordinates.direct_neighbours().map(|neighbour| {
+            let intervals = *self.tiles.get(&neighbour)?;
+            Some(if track.is_near(neighbour) {
+                FINEST_INTERVALS
+            } else {
+                intervals
+            })
+        });
+        let mut displayed = DisplayedTile::new(
+            coordinates,
+            &natural,
+            &near_runs,
+            track.slopes,
+            neighbour_intervals,
+        );
+        displayed.openings = track
+            .openings()
+            .iter()
+            .filter(|opening| {
+                let center = coordinates.corner() + TILE_SIZE / 2.0;
+                let distance = (opening.position - center).abs().max_element();
+                distance < TILE_SIZE / 2.0 + OPENING_REACH
+            })
+            .copied()
+            .collect();
+        let earthworks = if self.is_flat {
+            Vec::new()
+        } else {
+            large_earthworks(coordinates, &natural, &near_runs)
+        };
+        let textures = TileTextures::new(&displayed, self.folder.read_image(coordinates)?);
+        Ok(LoadedTile {
+            displayed,
+            textures,
+            earthworks,
+        })
+    }
+}
+
+fn large_earthworks(
+    coordinates: TileCoordinates,
+    natural: &NaturalTile,
+    near_runs: &[Vec<Piece>],
+) -> Vec<LargeEarthwork> {
+    let mut earthworks: Vec<LargeEarthwork> = Vec::new();
+    for piece in near_runs.iter().flatten() {
+        let (position, platform_height) = piece.start();
+        if TileCoordinates::containing(position) != coordinates {
+            continue;
+        }
+        let height = platform_height - natural.surface_at(position - coordinates.corner());
+        if height.abs() < LARGEST_EARTHWORK {
+            continue;
+        }
+        match earthworks.last_mut() {
+            Some(last)
+                if last.segment == piece.segment && last.end_distance == piece.start_distance =>
+            {
+                last.end_distance = piece.end_distance;
+                if height.abs() > last.height.abs() {
+                    last.height = height;
+                }
+            }
+            _ => earthworks.push(LargeEarthwork {
+                segment: piece.segment,
+                start_distance: piece.start_distance,
+                end_distance: piece.end_distance,
+                height,
+            }),
+        }
+    }
+    earthworks
+}

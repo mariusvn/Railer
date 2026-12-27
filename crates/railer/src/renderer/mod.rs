@@ -18,6 +18,7 @@ mod shaders;
 mod shadows;
 mod static_mesh;
 mod temporal;
+mod terrain_drawer;
 mod texture_pool;
 mod timings;
 mod watched_file;
@@ -31,6 +32,7 @@ use glam::{Vec2, Vec3};
 use winit::window::Window;
 
 use crate::scene::Scene;
+use crate::terrain::LoadedTile;
 use ambient_occlusion::AmbientOcclusionPass;
 use atmosphere::AtmosphereParameters;
 pub use atmosphere::{UniversalTime, direction_to_sun};
@@ -184,7 +186,7 @@ impl Renderer {
 
         let shader_sources = ShaderSources::embedded();
         let layouts = BindGroupLayouts::new(&device);
-        let light_passes = LightPasses::new(&device);
+        let light_passes = LightPasses::new(&device, &queue);
         let pipelines = Pipelines::compile(
             &device,
             &layouts,
@@ -274,6 +276,18 @@ impl Renderer {
     /// Sorted by identifier.
     pub fn models(&self) -> impl Iterator<Item = &ModelSummary> {
         self.scene_drawer.models()
+    }
+
+    pub fn clear_terrain(&mut self) {
+        self.light_passes.terrain.clear();
+    }
+
+    pub fn upload_terrain_tile(&mut self, tile: &LoadedTile) {
+        self.light_passes
+            .terrain
+            .upload_tile(&self.device, &self.queue, tile);
+        // Frees the upload memory between tiles.
+        self.queue.submit([]);
     }
 
     pub fn clear_static_meshes(&mut self) {
@@ -642,17 +656,20 @@ impl Renderer {
         );
         self.queue
             .write_buffer(&self.frame_uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
-        let is_scene_replaced = self.scene_drawer.prepare_frame(
-            &self.device,
-            &self.queue,
-            &FrameContent {
-                scene,
-                resolution,
-                is_ground_grid_shown: self.is_ground_grid_shown,
-                is_material_test: self.is_material_test_shown,
-                is_remembered: is_window,
-            },
-        );
+        let content = FrameContent {
+            scene,
+            resolution,
+            is_ground_grid_shown: self.is_ground_grid_shown,
+            is_material_test: self.is_material_test_shown,
+            has_terrain: !self.light_passes.terrain.is_empty(),
+            is_remembered: is_window,
+        };
+        let is_scene_replaced =
+            self.scene_drawer
+                .prepare_frame(&self.device, &self.queue, &content);
+        self.light_passes
+            .terrain
+            .prepare_frame(&self.device, &self.queue, &content);
         if (!is_temporal || (is_window && is_scene_replaced))
             && let Some(old_history) = history.take()
         {
@@ -714,6 +731,8 @@ impl Renderer {
                     &mut encoder,
                     &self.pipelines.shadows,
                     &self.scene_drawer,
+                    &self.light_passes.terrain,
+                    &self.pipelines.terrain,
                     &ShadowView {
                         camera: &scene.camera,
                         direction_to_sun: scene.direction_to_sun,
@@ -745,6 +764,9 @@ impl Renderer {
                     render_pass.set_bind_group(0, &self.frame_bind_group, &[]);
                     self.scene_drawer
                         .draw_geometry(&mut render_pass, &self.pipelines.geometry);
+                    self.light_passes
+                        .terrain
+                        .draw_geometry(&mut render_pass, &self.pipelines.terrain);
                 }
                 Pass::AmbientOcclusion if is_on && !self.is_material_test_shown => {
                     AmbientOcclusionPass {

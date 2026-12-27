@@ -20,6 +20,7 @@ use crate::scene::{Camera, Scene};
 use crate::settings::UserSettings;
 use crate::simulation::{PlacedVehicle, Simulation, TrainRequest};
 use crate::sound_state::{Listener, SoundState};
+use crate::terrain::Terrain;
 use crate::trip_request::{DEFAULT_START_TIME, TripRequest, format_clock_time, parse_clock_time};
 
 /// A long pause (window dragged, computer asleep) must not throw the camera or a lever far away.
@@ -68,6 +69,7 @@ pub struct LoadedRoute {
     pub folder: String,
     /// Along every track, a few metres apart.
     pub track_points: Vec<DVec3>,
+    pub terrain: Terrain,
 }
 
 /// Those opened with F1 to F3.
@@ -190,6 +192,7 @@ impl GameState {
                 .loaded_route
                 .as_ref()
                 .map_or(&[], |route| route.track_points.as_slice()),
+            terrain: self.loaded_route.as_ref().map(|route| &route.terrain),
         };
         let camera = &mut self.scene.camera;
         if self.cameras.update(camera, &self.input, &targets, elapsed) {

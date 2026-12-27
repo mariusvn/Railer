@@ -11,6 +11,7 @@ use super::passes::{
 use super::scene_drawer::MESH_VERTEX_BUFFERS;
 use super::shaders::ShaderSources;
 use super::shadows::{ShadowPipelines, Shadows};
+use super::terrain_drawer::{TerrainDrawer, TerrainPipelines};
 
 /// Visibility of the sky, and distance along the camera axis.
 pub const HORIZON_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
@@ -113,15 +114,17 @@ pub struct LightPasses {
     pub shadows: Shadows,
     pub exposure: Exposure,
     pub bloom: Bloom,
+    pub terrain: TerrainDrawer,
 }
 
 impl LightPasses {
-    pub fn new(device: &wgpu::Device) -> Self {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         Self {
             atmosphere: Atmosphere::new(device),
             shadows: Shadows::new(device),
             exposure: Exposure::new(device),
             bloom: Bloom::new(device),
+            terrain: TerrainDrawer::new(device, queue),
         }
     }
 }
@@ -157,6 +160,7 @@ pub struct Pipelines {
     pub bloom: BloomPipelines,
     pub agx_tone_mapping: wgpu::RenderPipeline,
     pub clamp_tone_mapping: wgpu::RenderPipeline,
+    pub terrain: TerrainPipelines,
 }
 
 impl Pipelines {
@@ -193,6 +197,7 @@ impl Pipelines {
             shadows,
             exposure,
             bloom,
+            terrain,
         } = light_passes;
         let create_module = |file_names: &[&'static str]| sources.create_module(device, file_names);
         let create_layout = |label, bind_group_layouts: &[&wgpu::BindGroupLayout]| {
@@ -380,6 +385,17 @@ impl Pipelines {
                 "fragment_agx",
                 &image_layout,
                 &[display_format],
+            ),
+            terrain: terrain.create_pipelines(
+                device,
+                &layouts.frame,
+                shadows.projection_layout(),
+                &create_module(&[
+                    "common.wgsl",
+                    "geometry_buffer.wgsl",
+                    "ground.wgsl",
+                    "terrain.wgsl",
+                ]),
             ),
             clamp_tone_mapping: create_fullscreen(
                 &tone_mapping_files,
