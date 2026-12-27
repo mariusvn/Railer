@@ -53,6 +53,8 @@ const FIRST_BEAM_SIGN: DVec3 = DVec3::new(-0.5, 0.35, 0.65);
 const BEAM_SIGN_SPACING: f64 = 0.9;
 const BEAM_SIGNS_PER_ROW: usize = 3;
 
+/// Of the eyes of a driver, to the left of the track and above it.
+const EYE_PLACE: DVec2 = DVec2::new(0.5, 2.7);
 /// Metres before a signal where the driver should see it best.
 const AIM_DISTANCE: f64 = 200.0;
 /// The same for one on the ground.
@@ -447,6 +449,20 @@ fn head_model(signal: &Signal) -> &'static str {
         .map_or("head_c", |(name, _)| name.as_str())
 }
 
+/// The eyes of a driver who has this many metres left before a signal.
+pub fn driver_eye(track: &Track, signal: &Signal, metres_before: f64) -> Option<DVec3> {
+    let Signal {
+        segment,
+        distance,
+        direction,
+        mount,
+        ..
+    } = *signal;
+    let trackside = Trackside::new(track, segment, distance, direction, mount)?;
+    let pose = trackside.train_pose(metres_before);
+    Some(pose.position + trackside.left() * EYE_PLACE.x + DVec3::Y * EYE_PLACE.y)
+}
+
 pub fn place_signals(track: &Track) -> Placement {
     let mut layout = Layout {
         surroundings: Surroundings::new(track),
@@ -577,8 +593,7 @@ impl Layout {
             ),
             None => {
                 let foot = trackside.ground_foot(0.0);
-                let support =
-                    self.add_support(trackside, "dwarf_base", foot, GROUND_AIM_DISTANCE);
+                let support = self.add_support(trackside, "dwarf_base", foot, GROUND_AIM_DISTANCE);
                 let head = if signal.kind == SignalKind::Shunting {
                     GROUND_HEAD
                 } else {

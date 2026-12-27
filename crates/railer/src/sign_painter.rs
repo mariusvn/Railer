@@ -6,9 +6,17 @@ use egui::epaint::text::{FontDefinitions, Fonts, TextOptions};
 use egui::{Color32, FontId, vec2};
 use gltf::image::{Data as ImageData, Format as ImageFormat};
 
-/// In sRGB. The same as the `sign_face` material of the sign frame.
-const BACKGROUND: [u8; 3] = [0x1d, 0x2a, 0x44];
-const TEXT: [u8; 3] = [0xf2, 0xf3, 0xf1];
+/// In sRGB.
+pub struct SignColors {
+    pub background: [u8; 3],
+    pub text: [u8; 3],
+}
+
+/// The same as the `sign_face` material of the sign frame.
+pub const STATION_COLORS: SignColors = SignColors {
+    background: [0x1d, 0x2a, 0x44],
+    text: [0xf2, 0xf3, 0xf1],
+};
 /// Of the font, as a share of the height of the sign. Capitals take about 0.7 of it.
 const FONT_SIZE: f32 = 0.66;
 /// Share of the width that the text can take.
@@ -29,7 +37,12 @@ impl SignPainter {
     }
 
     /// One line in the middle of an image of this width and height, in pixels.
-    pub fn paint(&mut self, text: &str, [width, height]: [usize; 2]) -> ImageData {
+    pub fn paint(
+        &mut self,
+        text: &str,
+        [width, height]: [usize; 2],
+        colors: &SignColors,
+    ) -> ImageData {
         let image_size = vec2(width as f32, height as f32);
         let mut font_size = image_size.y * FONT_SIZE;
         let mut lay_out = |font_size: f32| {
@@ -83,7 +96,10 @@ impl SignPainter {
         let pixels = coverage.into_iter().flat_map(|opacity| {
             let share = f32::from(opacity) / 255.0;
             let mix = |index: usize| {
-                let (from, to) = (f32::from(BACKGROUND[index]), f32::from(TEXT[index]));
+                let (from, to) = (
+                    f32::from(colors.background[index]),
+                    f32::from(colors.text[index]),
+                );
                 (from + (to - from) * share).round() as u8
             };
             [mix(0), mix(1), mix(2), 255]
@@ -106,7 +122,7 @@ mod tests {
         let mut painter = SignPainter::new();
         let size = [1152, 272];
         let mut bright_rows = |text: &str| -> Vec<usize> {
-            let image = painter.paint(text, size);
+            let image = painter.paint(text, size, &STATION_COLORS);
             assert_eq!(image.pixels.len(), size[0] * size[1] * 4);
             let rows = image.pixels.chunks(size[0] * 4);
             rows.map(|row| row.iter().step_by(4).filter(|red| **red > 200).count())

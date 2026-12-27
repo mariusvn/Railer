@@ -30,6 +30,7 @@ use crate::rain::{RailSurface, RainMemory, WetCab};
 use crate::renderer::{CpuStep, DepthOfField, MeteringArea, Renderer, direction_to_sun};
 use crate::scene::{Camera, DetailFocus, ModelInstance, Scene};
 use crate::settings::UserSettings;
+use crate::signal_scenery::{SignalScenery, SignalledTrack};
 use crate::simulation::{PlacedVehicle, Simulation, TrainRequest};
 use crate::sound_state::{Listener, RainAround, SoundState};
 use crate::streaming::{Streaming, Viewer, Way};
@@ -140,6 +141,7 @@ pub struct GameState {
     /// Only on its screen. Another screen gives the trip its view back, see `update_view`.
     pub photo: Option<PhotoMode>,
     pub photo_writer: PhotoWriter,
+    pub signal_scenery: SignalScenery,
     /// Kept when it is over, for its results.
     pub fast_run: Option<FastRun>,
     /// Around which everything was loaded.
@@ -186,6 +188,7 @@ impl GameState {
             cameras: Cameras::default(),
             photo: None,
             photo_writer: PhotoWriter::new(),
+            signal_scenery: SignalScenery::default(),
             fast_run: None,
             streamed_cut_count: 0,
             cab: Err("no train is placed yet".to_owned()),
@@ -271,6 +274,7 @@ impl GameState {
         }
         renderer.cpu_timings.record(CpuStep::Simulation);
         self.update_editor(renderer);
+        self.place_signals(renderer);
         self.advance_fast_run(frame_time, renderer);
         let placed_vehicles = self.update_view(elapsed);
         renderer.choose_profile(
@@ -337,11 +341,16 @@ impl GameState {
         let is_cab_view = self.is_cab_shown();
         let darkness = Darkness::under(self.scene.direction_to_sun);
         self.scene.night_share = darkness.lamps;
+        let camera_position = self.scene.camera.position;
         let Scene {
-            instances, lamps, ..
+            instances,
+            lamps,
+            signal_lights,
+            ..
         } = &mut self.scene;
         instances.clear();
         lamps.clear();
+        signal_lights.clear();
         let streaming = self
             .loaded_route
             .as_ref()
@@ -362,6 +371,20 @@ impl GameState {
             let objects = editor.object_instances();
             instances.extend(objects.map(|object| lit_object(&object, darkness, lamps)));
         }
+        if self.loaded_route.is_some() || self.editor.is_some() {
+            self.signal_scenery.update_lamps(
+                &self.simulation.world.signalling,
+                self.simulation.displayed_seconds(),
+                elapsed,
+            );
+            self.signal_scenery.add_to_scene(
+                camera_position,
+                darkness,
+                instances,
+                signal_lights,
+                lamps,
+            );
+        }
         self.scene.metering_area = MeteringArea::default();
         if is_cab_view {
             self.show_cab(&placed_vehicles, elapsed);
@@ -373,6 +396,18 @@ impl GameState {
             }
         }
         placed_vehicles
+    }
+
+    /// Again after each change of the track.
+    fn place_signals(&mut self, renderer: &mut Renderer) {
+        let signalled = if let Some(editor) = &self.editor {
+            SignalledTrack::Edited(&editor.content().track)
+        } else if self.loaded_route.is_some() && self.simulation.trip.is_some() {
+            SignalledTrack::Trip(self.simulation.trip_count, &self.simulation.world.track)
+        } else {
+            return;
+        };
+        self.signal_scenery.follow(&signalled, renderer);
     }
 
     /// Photo mode starts with the picture of the view it was opened from.
@@ -848,6 +883,7 @@ impl GameState {
         };
         if loading.advance(self, renderer) {
             self.load_cab(renderer);
+            self.place_signals(renderer);
             self.screen = Screen::Driving;
             self.cameras.cut();
             return false;

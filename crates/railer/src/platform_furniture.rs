@@ -14,7 +14,8 @@ use crate::platform_mesh::{
 use crate::renderer::{ModelData, Renderer};
 use crate::scene::{InstanceLight, ModelId, ModelInstance};
 use crate::scenery_objects::{ObjectShapes, object_instance};
-use crate::sign_painter::SignPainter;
+use crate::sign_painter::{STATION_COLORS, SignPainter};
+use crate::signal_placement::place_signals;
 
 /// Apart from the instances of trains and of placed objects.
 const FURNITURE_INSTANCES: u64 = 0xFFFE << 48;
@@ -43,6 +44,9 @@ const HALF_WAY: f64 = 0.3;
 const ROOF_HEIGHTS: [f64; 2] = [2.2, 12.0];
 /// Metres behind the platform where a shelter still serves it.
 const ROOF_REACH: f64 = 2.0;
+/// Of what is kept free around the foot of a signal. Lower than a roof.
+const SIGNAL_HALF_WIDTH: f64 = 0.6;
+const SIGNAL_HEIGHT: f64 = 2.1;
 /// Metres of platform searched at once for a roof.
 const ROOF_STEP: f64 = 5.0;
 /// Metres around a platform where an object can stand on it.
@@ -150,9 +154,11 @@ impl PlatformFurniture {
         renderer: &mut Renderer,
     ) {
         let chords = list_chords(track);
+        let signal_feet = place_signals(track).feet;
         self.instances.clear();
         for platform in track.platforms() {
-            let obstacles = list_obstacles(track, &chords, platform, scenery, shapes);
+            let mut obstacles = list_obstacles(track, &chords, platform, scenery, shapes);
+            obstacles.extend(signal_feet.iter().flat_map(|foot| signal_box(*foot)));
             let mut instances = Vec::new();
             for placed in furnish(track, &chords, platform, &obstacles) {
                 let Some(shape) = shapes.load(placed.piece.model(), renderer) else {
@@ -197,7 +203,12 @@ impl PlatformFurniture {
         let pixels = [size.x, size.y].map(|metres| (metres * SIGN_RESOLUTION).round() as usize);
         let painter = self.painter.get_or_insert_with(SignPainter::new);
         let identifier = format!("platform sign {}: {text}", key.1);
-        let model = ModelData::plate(&identifier, painter.paint(text, pixels), low, high);
+        let model = ModelData::plate(
+            &identifier,
+            painter.paint(text, pixels, &STATION_COLORS),
+            low,
+            high,
+        );
         let plate = renderer
             .add_model(model)
             .inspect_err(|error| log::warn!("{identifier}: {error:#}"))
@@ -409,6 +420,17 @@ fn enters_box(triangle: Triangle, low: DVec3, high: DVec3) -> bool {
         }
     }
     !polygon.is_empty()
+}
+
+/// Two crossed walls around the mast of a signal.
+fn signal_box(foot: DVec3) -> [Triangle; 4] {
+    let wall = |across: DVec3| {
+        let [low, high] = [-1.0, 1.0].map(|side| foot + across * side * SIGNAL_HALF_WIDTH);
+        let up = DVec3::Y * SIGNAL_HEIGHT;
+        [[low, high, high + up], [low, high + up, low + up]]
+    };
+    let [[first, second], [third, fourth]] = [wall(DVec3::X), wall(DVec3::Z)];
+    [first, second, third, fourth]
 }
 
 /// The placed models and the walls of the generated buildings around a platform.
