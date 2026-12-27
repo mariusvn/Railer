@@ -220,6 +220,8 @@ Any other format is first converted to GeoTIFF or GeoJSON. A source file sometim
 - **From far away too.** Simplified terrain can rise above the rails: each level of detail is lowered where needed to stay under the platform.
 - **Warning** when the rail is too far from the LiDAR ground: it is often a forgotten bridge or a wrong altitude.
 
+**Terrain layers, later.** Sculpting by hand is not part of the first editor. When it comes, it will be non-destructive: a layer stores height offsets on top of the imported terrain, and can be hidden, reordered or deleted without losing anything. The aim is a fully non-destructive workflow in the spirit of MicroVerse, with stacked layers and shapes that are recomputed when anything below them moves. The track platform always comes last, since the rails are the source of truth.
+
 Undo and safe saving from day one: write to a temporary file, then replace. A re-import never overwrites what has been edited.
 
 ## Rolling stock
@@ -300,7 +302,7 @@ It grows in parallel with the next stages: Sète - Montpellier, then Montpellier
 
 ### Later, on request
 
-Switches thrown by the player, external mods and ECS (after 1.0), multiplayer, VR, replay, turntables, rack railways, ETCS, ray tracing, DLSS.
+Non-destructive terrain layers in the editor (see "The terrain follows the rails"), switches thrown by the player, external mods and ECS (after 1.0), multiplayer, VR, replay, turntables, rack railways, ETCS, ray tracing, DLSS.
 
 ## Risks
 

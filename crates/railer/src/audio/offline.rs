@@ -76,6 +76,7 @@ fn write_wav(path: &Path, samples: &[f32], channel_count: u16) {
     for sample in samples {
         bytes.extend_from_slice(&((sample * 32_767.0).round() as i16).to_le_bytes());
     }
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, bytes).unwrap();
 }
 
