@@ -83,6 +83,8 @@ pub struct PavedSource {
 #[derive(Debug, Default, PartialEq)]
 pub struct Paving {
     sources: BTreeMap<String, PavedSource>,
+    /// Around the stations placed on the route, under every other area. Not in the file.
+    pub(super) structures: Vec<PavedArea>,
 }
 
 /// A straight piece of road, as the graphics card reads it. Must match terrain.wgsl.
@@ -235,7 +237,12 @@ impl Paving {
             .flat_map(|source| &source.areas)
             .filter(|area| is_near(&area.rings[0], EDGE_REACH))
             .collect();
-        if roads.is_empty() && areas.is_empty() {
+        let structures: Vec<&PavedArea> = self
+            .structures
+            .iter()
+            .filter(|area| is_near(&area.rings[0], EDGE_REACH))
+            .collect();
+        if roads.is_empty() && areas.is_empty() && structures.is_empty() {
             return None;
         }
         // The smallest are drawn last, over those that contain them.
@@ -252,7 +259,7 @@ impl Paving {
         let mut covers = vec![0_u16; SIDE * SIDE];
         draw_roads(&pieces, &mut road_edges, &mut covers);
         let mut area_edges = vec![-EDGE_REACH; SIDE * SIDE];
-        for area in areas {
+        for area in structures.into_iter().chain(areas) {
             draw_area(area, corner, &mut area_edges, &mut covers);
         }
 
@@ -601,6 +608,30 @@ mod tests {
         );
         let source = &paving.sources["roads"];
         assert_eq!((source.roads.len(), source.areas.len()), (2, 2));
+    }
+
+    #[test]
+    fn the_ground_of_a_structure_stays_under_the_other_areas() {
+        let mut paving = paving();
+        let corner = TILE.corner();
+        // Smaller than the concrete, which would put it on top.
+        let outline = [
+            (410.0, 440.0),
+            (430.0, 440.0),
+            (430.0, 450.0),
+            (410.0, 450.0),
+        ];
+        paving.structures.push(PavedArea {
+            surface: GroundSurface::Asphalt,
+            rings: vec![outline.map(|(x, y)| corner + DVec2::new(x, y)).to_vec()],
+        });
+        let tile = paving.of_tile(TILE).unwrap();
+        let surface_at = |x: f64, y: f64| {
+            let texel = |metres: f64| (metres / SAMPLE_SPACING) as usize;
+            tile.covers[texel(y) * SIDE + texel(x)] >> ROAD_NUMBER_BITS
+        };
+        assert_eq!(surface_at(415.0, 445.0), GroundSurface::Asphalt as u16);
+        assert_eq!(surface_at(425.0, 445.0), GroundSurface::Concrete as u16);
     }
 
     #[test]

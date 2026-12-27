@@ -215,7 +215,7 @@ Any other format is first converted to GeoTIFF or GeoJSON. A source file sometim
 - **The profile comes from the SNCF gradients, set to the right altitude with the LiDAR.** Raw LiDAR alone gives absurd spikes, up to 670 ‰ in our test. Without official gradients, in another country, the LiDAR is smoothed over 200 m.
 - Downloads go into a cache outside git. Within 1 km of the track, LiDAR and detailed photos. Coarser as far as the horizon, 15 km by default.
 - Water is burned into the natural terrain: one level per connected body, taken from the ground along its shore, and a bed below. Under bridges the water continues.
-- Roads and paved areas are part of the ground, like the elevations: the import writes them in `paving.bin`, and the author does not edit them. Importing one of their sources again only replaces what it gave in the area.
+- Roads and paved areas are part of the ground, like the elevations: the import writes them in `paving.bin`, and the author does not edit them. The ground around the placed stations is paved too, without any import. Importing one of their sources again only replaces what it gave in the area.
 - `scenery.ron` always wins over `buildings.bin` and `vegetation.bin`. Without one of these files, a route opens without what it holds, and says so.
 - The source file says what to plant for each word of a vegetation source: plants, density and priority. Where imported areas overlap, only one is planted: the one the author changed, then the highest priority, then the smallest. An area drawn by hand always wins.
 - Imported areas keep only their trees more than 1.2 km from the tracks: low plants are not seen from there.

@@ -45,7 +45,14 @@ const SIGNAL_TAGS: [&str; 10] = [
 const LAND_COVER_TAGS: [&str; 3] = ["wetland", "natural", "landuse"];
 
 /// Tags that say what a paved area is made of, or else what it is.
-const PAVING_TAGS: [&str; 5] = ["surface", "area:highway", "highway", "amenity", "place"];
+const PAVING_TAGS: [&str; 6] = [
+    "surface",
+    "area:highway",
+    "highway",
+    "railway",
+    "amenity",
+    "place",
+];
 
 type Tags = HashMap<String, String>;
 
