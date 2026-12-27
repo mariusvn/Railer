@@ -8,7 +8,6 @@ import math
 from ..shared.facets import FacetMesh
 from .body_shape import SKIRT_END, corner_depth, front_edge, front_panel, half_width, nose_angle, nose_corner, nose_end, nose_half_width
 from .car_body import GLASS_DEPTH, WALL_THICKNESS
-from .coupler import coupler
 from .detail_shapes import coarse, tube
 from .nose_details import WIPER_PARK, cap_details, half_nose_details, lamp, panel_details, recess_details, wiper_parts
 from .train_dimensions import *
@@ -304,7 +303,7 @@ def nose(level):
         half_nose_details(half)
         half.add(cab_shell()).add(camera_pod())
     mesh = FacetMesh().add(half).add(half.mirrored())
-    mesh.add(top_lamp(min(level, 1))).add(roof_shroud()).add(coupler(level, RECESS_END - COUPLER_CONE).moved(y=COUPLER_CONE)).add(recess())
+    mesh.add(top_lamp(min(level, 1))).add(roof_shroud()).add(recess())
     scoop = deflector(level)
     mesh.add(scoop).add(scoop.mirrored())
     if level == 0:

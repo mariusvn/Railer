@@ -9,7 +9,7 @@ import struct
 from array import array
 
 from ..shared.steel_shapes import APPEARANCES, OPACITIES
-from . import train_materials  # noqa: F401, adds its finishes
+from . import painted_parts, train_materials  # noqa: F401, the second one adds its finishes
 
 LEVELS = (0, 1, 2)
 
@@ -17,6 +17,8 @@ LEVELS = (0, 1, 2)
 class RawModel:
     def __init__(self):
         self.parts = []
+        # Properties of the nodes, by path.
+        self.notes = {}
 
     def add(self, path, offset, mesh):
         self.parts.append((path, offset, mesh))
@@ -40,8 +42,9 @@ class RawModel:
         ]
         return [(min(axis), max(axis)) for axis in zip(*points)]
 
-    def write(self, path):
-        names = sorted({name for _, _, mesh in self.parts if mesh for name in mesh.polygons} | {"bogie_frame"})
+    def write(self, path, is_painted=True):
+        painting = Painting(is_painted)
+        names = sorted({painting.material(key) for _, _, mesh in self.parts if mesh for key in mesh.polygons} | {"bogie_frame"})
         gltf = {
             "asset": {"version": "2.0"},
             "scene": 0,
@@ -55,10 +58,12 @@ class RawModel:
         binary, known = bytearray(), {}
         for index, (name, offset, mesh) in enumerate(self.parts):
             position = [offset[0] / 1000, offset[2] / 1000, -offset[1] / 1000]
-            gltf["nodes"].append({"name": name, "mesh": index, "translation": position})
+            gltf["nodes"].append({"name": name, "mesh": index, "translation": position, "extras": self.notes.get(name, {})})
             if id(mesh) not in known:
                 polygons = mesh.polygons if mesh else {"bogie_frame": origin_marker()}
-                known[id(mesh)] = [primitive(gltf, binary, names.index(key), faces) for key, faces in polygons.items() if faces]
+                known[id(mesh)] = [
+                    primitive(gltf, binary, names.index(name), *surface) for name, surface in painting.surfaces(polygons).items()
+                ]
             gltf["meshes"].append({"primitives": known[id(mesh)]})
         gltf["buffers"] = [{"byteLength": len(binary)}]
         header = json.dumps(gltf, separators=(",", ":")).encode()
@@ -93,20 +98,61 @@ def origin_marker():
     return [(corners[0], corners[3], corners[5]), (corners[7], corners[2], corners[1])]
 
 
-def primitive(gltf, binary, material, polygons):
+class Painting:
+    """Material and texture coordinates of the triangles, see painted_parts.py."""
+
+    def __init__(self, is_wanted=True):
+        self.rows = {}
+        if not is_wanted:
+            return
+        for source, (check, rows) in painted_parts.read_coordinates().items():
+            shapes = painted_parts.SHAPES.get(source)
+            if shapes and check == painted_parts.fingerprint(shapes):
+                self.rows[source] = rows
+            elif shapes:
+                print(f"{source} has changed since it was painted: it keeps its plain materials")
+
+    def material(self, key):
+        plain, _, rest = key.partition("|")
+        source = rest.partition("|")[0]
+        return painted_parts.MATERIAL_OF_SOURCE[source] if source in self.rows else plain
+
+    def surfaces(self, polygons):
+        """For each material, its triangles and their texture coordinates, or None."""
+        result = {}
+        for key, faces in polygons.items():
+            name = self.material(key)
+            corners, coordinates = result.setdefault(name, ([], []))
+            if name != key.partition("|")[0]:
+                _, source, index = key.split("|")
+                reference, row = painted_parts.SHAPES[source][int(index)], self.rows[source][int(index)]
+                for face in faces:
+                    corners.append(face)
+                    coordinates.append(painted_parts.same_order(reference, face, row))
+            else:
+                corners.extend(triangle for face in faces for triangle in triangles(face))
+        return {name: (corners, coordinates or None) for name, (corners, coordinates) in result.items() if corners}
+
+
+def primitive(gltf, binary, material, corners, coordinates):
     values = array("f")
-    for polygon in polygons:
-        for corners in triangles(polygon):
-            for x, y, z in corners:
-                values.extend((x / 1000, z / 1000, -y / 1000))
-    count = len(values) // 3
+    for triangle in corners:
+        for x, y, z in triangle:
+            values.extend((x / 1000, z / 1000, -y / 1000))
+    attributes = {"POSITION": accessor(gltf, binary, values, 3)}
+    if coordinates:
+        attributes["TEXCOORD_0"] = accessor(gltf, binary, array("f", (value for row in coordinates for corner in row for value in corner)), 2)
+    return {"attributes": attributes, "material": material}
+
+
+def accessor(gltf, binary, values, width):
     gltf["bufferViews"].append({"buffer": 0, "byteOffset": len(binary), "byteLength": len(values) * 4})
     binary.extend(values.tobytes())
-    limits = [[function(values[axis::3]) for axis in range(3)] for function in (min, max)]
+    limits = [[function(values[axis::width]) for axis in range(width)] for function in (min, max)]
     gltf["accessors"].append(
-        {"bufferView": len(gltf["bufferViews"]) - 1, "componentType": 5126, "count": count, "type": "VEC3", "min": limits[0], "max": limits[1]}
+        {"bufferView": len(gltf["bufferViews"]) - 1, "componentType": 5126, "count": len(values) // width, "type": f"VEC{width}", "min": limits[0], "max": limits[1]}
     )
-    return {"attributes": {"POSITION": len(gltf["accessors"]) - 1}, "material": material}
+    return len(gltf["accessors"]) - 1
 
 
 def triangles(polygon):

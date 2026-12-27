@@ -1,7 +1,7 @@
 """Motor car and trailer at each level of detail, and their moving parts."""
 
 from ..shared.facets import FacetMesh
-from . import exterior, nose, pantograph, roof, side_layout, underframe_equipment
+from . import exterior, nose, side_layout, underframe_equipment
 from .car_body import across, door_leaf, end_wall, fairing, flat, gangway, place, side, underframe
 from .saloon_fittings import TUNNEL
 from .train_dimensions import *
@@ -26,7 +26,7 @@ def motor_side(level, name):
 def motor_car(level):
     """`y` is the distance from the coupler face."""
     mesh = motor_side(level, "left").add(motor_side(level, "right").mirrored())
-    mesh.add(nose.nose(level)).add(roof.motor_car_roof(level))
+    mesh.add(nose.nose(level))
     underframe(mesh, MOTOR_CUTOUT_END, MOTOR_CAR_LENGTH - JACOBS_CUTOUT)
     if level == 0:
         underframe_equipment.under_car(mesh, MOTOR_CUTOUT_END, MOTOR_CAR_LENGTH - JACOBS_CUTOUT)
@@ -57,13 +57,10 @@ def trailer_side(level, name="left"):
     return mesh
 
 
-def trailer(level, with_pantograph):
+def trailer(level):
     """`y` is measured from the middle of the car."""
     end, cutout = side_layout.TRAILER_END, TRAILER_LENGTH / 2 - JACOBS_CUTOUT
     mesh = FacetMesh().add(trailer_side(level)).add(trailer_side(level, "right").mirrored())
-    mesh.add(roof.trailer_roof(level, with_pantograph))
-    if with_pantograph and level < 2:
-        mesh.add(pantograph.base())
     underframe(mesh, -cutout, cutout)
     if level == 0:
         underframe_equipment.under_car(mesh, -cutout, cutout)

@@ -179,15 +179,6 @@ def coupler(level, end):
     if level == 2:
         mesh.box(STEEL, (-290, 290), (20, 260), (830, 1420))
         return mesh
-    if level == 1:
-        mesh.box(STEEL, (-300, 300), (40, 230), (1215, 1425))
-        mesh.box(STEEL, (-290, 290), (20, 130), (845, 1200))
-        mesh.turned(DARK, "y", (0, 0, AXIS), [(130, 0), (130, 120), (end, 120), (end, 0)], 10)
-        mesh.turned("bare_steel", "y", (CONE, 0, AXIS), [(20, 0), (20, 128), (-50, 95), (-90, 0)], 10)
-        mesh.turned("roof_dark", "y", (CUP, 0, AXIS), [(19, 0), (19, 128), (12, 128), (12, 0)], 10)
-        for x0, x1 in ((-350, -120), (260, -90), (400, 440)):
-            mesh.bar("rubber", [(x0, 180, 820), (x0, 260, 560), ((x0 + x1) / 2, 500, 480), (x1, 900, 700)], 60, 5)
-        return mesh
     faceplate(mesh)
     electric_head(mesh)
     draft_gear(mesh, end)

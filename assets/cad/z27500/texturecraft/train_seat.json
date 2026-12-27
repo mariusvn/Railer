@@ -1,0 +1,177 @@
+{
+ "open": "train_seat.tcraft",
+ "steps": [
+  {
+   "id": "textureSet.settings",
+   "params": {
+    "normalMixing": "replace"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "interior_seat_painted_color.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "interior_seat_painted_roughness.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "interior_seat_painted_metallic.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "interior_seat_painted_clouds.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "interior_seat_painted_relief.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Plain finishes"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "baseColor",
+    "image": "interior_seat_painted_color.png"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "roughness",
+    "image": "interior_seat_painted_roughness.png"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "metallic",
+    "image": "interior_seat_painted_metallic.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Seams and folds"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "height",
+    "image": "interior_seat_painted_relief.png",
+    "solo": true
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Flattened pile",
+    "color": "#a9a7b5",
+    "roughness": 0.78,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.14
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.fill",
+   "params": {
+    "target": "mask",
+    "procedural": "grunge",
+    "scale": 5,
+    "contrast": 0.45,
+    "balance": 0.5,
+    "seed": 2,
+    "projection": "triplanar"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Use on the edges",
+    "color": "#b0aba3",
+    "roughness": 0.62,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.3
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "edgeWear",
+    "wearLevel": 0.4,
+    "wearContrast": 0.25,
+    "grungeAmount": 0.6,
+    "grungeScale": 3,
+    "triplanar": true
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dirt in the folds",
+    "color": "#26221e",
+    "roughness": 0.95,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.55
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "dirt",
+    "wearLevel": 0.45,
+    "wearContrast": 0.3,
+    "grungeAmount": 0.4,
+    "grungeScale": 3,
+    "triplanar": true
+   }
+  }
+ ],
+ "save": "train_seat.tcraft"
+}

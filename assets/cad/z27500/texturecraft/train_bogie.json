@@ -1,0 +1,336 @@
+{
+ "open": "train_bogie.tcraft",
+ "steps": [
+  {
+   "id": "textureSet.settings",
+   "params": {
+    "normalMixing": "replace"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "bogie_painted_color.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "bogie_painted_roughness.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "bogie_painted_metallic.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "bogie_painted_grease.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "bogie_painted_streaks.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "bogie_painted_clouds.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "bogie_painted_ledges.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Plain finishes"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "baseColor",
+    "image": "bogie_painted_color.png"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "roughness",
+    "image": "bogie_painted_roughness.png"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "metallic",
+    "image": "bogie_painted_metallic.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Paint washed by the rain",
+    "color": "#4d483f",
+    "roughness": 0.62,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.55
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "bogie_painted_streaks.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Paint through the dust",
+    "color": "#514d46",
+    "roughness": 0.55,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.6
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "edgeWear",
+    "wearLevel": 0.36,
+    "wearContrast": 0.3,
+    "grungeAmount": 0.8,
+    "grungeScale": 8,
+    "triplanar": true
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Blotches of dust",
+    "color": "#8a7353",
+    "roughness": 0.96,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.5
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.fill",
+   "params": {
+    "target": "mask",
+    "procedural": "grunge",
+    "scale": 12,
+    "contrast": 0.55,
+    "balance": 0.45,
+    "seed": 3,
+    "projection": "triplanar"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Speckles of rust",
+    "color": "#4f2f1b",
+    "roughness": 0.9,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.7
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.fill",
+   "params": {
+    "target": "mask",
+    "procedural": "chips",
+    "scale": 30,
+    "contrast": 0.75,
+    "balance": 0.24,
+    "seed": 8,
+    "projection": "triplanar"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dark dirt in the corners",
+    "color": "#30271d",
+    "roughness": 0.92,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.8
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "dirt",
+    "wearLevel": 0.45,
+    "wearContrast": 0.3,
+    "grungeAmount": 0.6,
+    "grungeScale": 8,
+    "triplanar": true
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dust on the ledges",
+    "color": "#85704f",
+    "roughness": 0.97,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.75
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "bogie_painted_ledges.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Bare metal on the edges",
+    "color": "#77726a",
+    "roughness": 0.36,
+    "metallic": 0.9
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 1
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "edgeWear",
+    "wearLevel": 0.09,
+    "wearContrast": 0.7,
+    "grungeAmount": 0.9,
+    "grungeScale": 16,
+    "triplanar": true
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Scratches",
+    "color": "#6d675d",
+    "roughness": 0.45,
+    "metallic": 0.4
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.3
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.fill",
+   "params": {
+    "target": "mask",
+    "procedural": "scratches",
+    "scale": 12,
+    "contrast": 0.6,
+    "balance": 0.35,
+    "seed": 4,
+    "projection": "triplanar"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Grease",
+    "color": "#1d1711",
+    "roughness": 0.34,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 1
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "bogie_painted_grease.png"
+   }
+  }
+ ],
+ "save": "train_bogie.tcraft"
+}

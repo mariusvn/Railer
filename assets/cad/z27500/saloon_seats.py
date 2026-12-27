@@ -8,6 +8,7 @@ import math
 from functools import cache
 
 from ..shared.facets import FacetMesh
+from .painted_parts import tagged
 from .saloon_shapes import lining, loft, rounded, tube, upright
 
 # Names of (cushions, headrest).
@@ -109,6 +110,7 @@ def full_seat(half, covers, with_loop, loop_side):
     mesh = FacetMesh()
     upholstery(mesh, half, covers)
     shell(mesh, half + 12)
+    mesh = tagged(mesh, "first_class_seat" if covers == FIRST_CLASS else "second_class_seat")
     if with_loop:
         grab_loop(mesh, loop_side * (half - 95))
     return mesh
