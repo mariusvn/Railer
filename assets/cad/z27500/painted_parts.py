@@ -23,6 +23,7 @@ PAINTED = {
     "coupler_painted": (2048, ("coupler",), ("coupler_steel", "dirty_steel", "wheel_steel")),
     "roof_painted": (2048, ("motor_car_roof", "pantograph_car_roof", "trailer_roof"), ("roof_metal", "roof_steel", "roof_deck")),
     "interior_seat_painted": (1024, ("second_class_seat", "first_class_seat"), ("interior_seat", "interior_seat_first", "interior_seat_first_headrest")),
+    "interior_shell_painted": (1024, ("second_class_shell", "first_class_shell"), ("interior_seat_shell", "interior_seat_panel")),
 }  # fmt: skip
 # Triangles of each source as it was tagged, filled by `tagged`.
 SHAPES = {}
@@ -49,17 +50,18 @@ def tagged(mesh, source):
             for corners in triangles_of(polygon):
                 result.polygons[f"{material}|{source}|{index}"] = [tuple(corners)]
                 index += 1
-    SHAPES[source] = [corners for _, _, corners in painted_triangles(result)]
+    SHAPES[source] = [corners for _, _, corners in painted_triangles(result, source)]
     return result
 
 
-def painted_triangles(mesh):
-    """(plain material, source, corners) of the tagged triangles, in the order of their numbers."""
+def painted_triangles(mesh, wanted):
+    """(plain material, source, corners) of the triangles tagged for a source, in the order of their numbers."""
     found = {}
     for key, polygons in mesh.polygons.items():
         if "|" in key:
             material, source, index = key.split("|")
-            found[int(index)] = (material, source, polygons[0])
+            if source == wanted:
+                found[int(index)] = (material, source, polygons[0])
     return [found[index] for index in sorted(found)]
 
 

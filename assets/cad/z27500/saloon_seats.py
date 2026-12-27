@@ -9,7 +9,7 @@ from functools import cache
 
 from ..shared.facets import FacetMesh
 from .painted_parts import tagged
-from .saloon_shapes import lining, loft, rounded, tube, upright
+from .saloon_shapes import bent, lining, loft, rounded, tube, upright
 
 # Names of (cushions, headrest).
 SECOND_CLASS = ("interior_seat", "interior_seat_headrest")
@@ -85,9 +85,9 @@ def armrest(mesh, x, raised, covers):
 
 def grab_loop(mesh, x):
     """Handle over the corner of an aisle seat."""
-    turns = [math.radians(degrees) for degrees in (180, 150, 120, 90, 60, 30, 0)]
+    turns = [math.radians(180 - 15 * step) for step in range(13)]
     points = [(x - 74, -174, 1165), *((x + 70 * math.cos(turn), -170, 1215 + 92 * math.sin(turn)) for turn in turns), (x + 74, -174, 1165)]
-    tube(mesh, SHELL, points, 25)
+    tube(mesh, SHELL, points, 25, 10)
 
 
 def upholstery(mesh, half, covers):
@@ -107,10 +107,11 @@ def upholstery(mesh, half, covers):
 
 @cache
 def full_seat(half, covers, with_loop, loop_side):
-    mesh = FacetMesh()
-    upholstery(mesh, half, covers)
-    shell(mesh, half + 12)
-    mesh = tagged(mesh, "first_class_seat" if covers == FIRST_CLASS else "second_class_seat")
+    passenger_class = "first_class" if covers == FIRST_CLASS else "second_class"
+    cushions, moulding = FacetMesh(), FacetMesh()
+    upholstery(cushions, half, covers)
+    shell(moulding, half + 12)
+    mesh = tagged(cushions, f"{passenger_class}_seat").add(tagged(moulding, f"{passenger_class}_shell"))
     if with_loop:
         grab_loop(mesh, loop_side * (half - 95))
     return mesh
@@ -280,5 +281,5 @@ def luggage_tower(mesh, level, x, s, floor):
     rings = [ring(floor, 34), ring(floor + 60, 30), ring(floor + 90, 4), ring(floor + 1000, 0, 45), ring(floor + 1025, -16, 45)]
     loft(mesh, SHELL, rings, closed=True)
     mesh.patch(SHELL, rings[-1])
-    tube(mesh, "interior_stainless", rounded([(x - 100, s - 40, floor + 1000), (x - 100, s - 40, floor + 1160), (x + 100, s - 40, floor + 1160), (x + 100, s - 40, floor + 1000)], 90, 4), 34)
+    tube(mesh, "interior_stainless", bent([(x - 100, s - 40, floor + 1000), (x - 100, s - 40, floor + 1160), (x + 100, s - 40, floor + 1160), (x + 100, s - 40, floor + 1000)], 90), 34)
     upright(mesh, "interior_sign_black", s - 187, [(x - 60, floor + 860), (x + 60, floor + 860), (x + 60, floor + 920), (x - 60, floor + 920)])

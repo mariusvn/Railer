@@ -1,0 +1,30 @@
+{
+ "open": "train_shell.tcraft",
+ "steps": [
+  {"id": "textureSet.settings", "params": {"normalMixing": "replace"}},
+  {"id": "resource.import", "params": {"path": "interior_shell_painted_color.png"}},
+  {"id": "resource.import", "params": {"path": "interior_shell_painted_roughness.png"}},
+  {"id": "resource.import", "params": {"path": "interior_shell_painted_metallic.png"}},
+  {"id": "resource.import", "params": {"path": "interior_shell_painted_scuffs.png"}},
+  {"id": "layer.add.fill", "params": {"name": "Plain finishes"}},
+  {"id": "layer.fill.set", "params": {"channel": "baseColor", "image": "interior_shell_painted_color.png"}},
+  {"id": "layer.fill.set", "params": {"channel": "roughness", "image": "interior_shell_painted_roughness.png"}},
+  {"id": "layer.fill.set", "params": {"channel": "metallic", "image": "interior_shell_painted_metallic.png"}},
+  {"id": "layer.add.fill", "params": {"name": "Yellowed plastic", "color": "#c4b89e", "roughness": 0.5, "metallic": 0.0}},
+  {"id": "layer.blend", "params": {"channel": "all", "opacity": 0.12}},
+  {"id": "mask.add.black", "params": {}},
+  {"id": "effect.add.fill", "params": {"target": "mask", "procedural": "grunge", "scale": 2, "contrast": 0.3, "balance": 0.5, "seed": 4, "projection": "triplanar"}},
+  {"id": "layer.add.fill", "params": {"name": "Marks of shoes and bags", "color": "#57524b", "roughness": 0.68, "metallic": 0.0}},
+  {"id": "layer.blend", "params": {"channel": "all", "opacity": 0.22}},
+  {"id": "mask.add.bitmap", "params": {"image": "interior_shell_painted_scuffs.png"}},
+  {"id": "layer.add.fill", "params": {"name": "Worn edges", "color": "#a39c8e", "roughness": 0.58, "metallic": 0.0}},
+  {"id": "layer.blend", "params": {"channel": "all", "opacity": 0.45}},
+  {"id": "mask.add.black", "params": {}},
+  {"id": "effect.add.generator", "params": {"generator": "edgeWear", "wearLevel": 0.35, "wearContrast": 0.3, "grungeAmount": 0.6, "grungeScale": 3, "triplanar": true}},
+  {"id": "layer.add.fill", "params": {"name": "Dirt in the corners", "color": "#4a443b", "roughness": 0.8, "metallic": 0.0}},
+  {"id": "layer.blend", "params": {"channel": "all", "opacity": 0.25}},
+  {"id": "mask.add.black", "params": {}},
+  {"id": "effect.add.generator", "params": {"generator": "dirt", "wearLevel": 0.4, "wearContrast": 0.3, "grungeAmount": 0.4, "grungeScale": 3, "triplanar": true}}
+ ],
+ "save": "train_shell.tcraft"
+}

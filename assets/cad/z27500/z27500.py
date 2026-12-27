@@ -195,14 +195,15 @@ def painting_model():
     meshes = {
         "motor_bogie": full_bogie(True), "jacobs_bogie": full_bogie(False), "coupler": nose_coupler(0), "motor_car_roof": motor_roof(0),
         "pantograph_car_roof": trailer_roof(0, True), "trailer_roof": trailer_roof(0, False), "second_class_seat": seats[0], "first_class_seat": seats[1],
+        "second_class_shell": seats[0], "first_class_shell": seats[1],
     }  # fmt: skip
     for index, (source, mesh) in enumerate(meshes.items()):
-        place = (index * (1200 if source.endswith("seat") else 4000), 0, 0)
+        place = (index * (1200 if source.endswith(("seat", "shell")) else 4000), 0, 0)
         painted, around = FacetMesh(), FacetMesh()
-        for material, _, corners in painted_triangles(mesh):
+        for material, _, corners in painted_triangles(mesh, source):
             painted.polygon(material, corners)
         for key, polygons in mesh.polygons.items():
-            if "|" not in key:
+            if source not in key.split("|"):
                 around.polygons[key] = polygons
         if source.endswith("bogie"):
             is_motor = source == "motor_bogie"

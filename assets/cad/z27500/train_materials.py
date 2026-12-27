@@ -60,6 +60,7 @@ APPEARANCES |= {
     "roof_painted": ("#6E6E6A", 0.4, 0.6),
     "wheelset_painted": ("#6A6058", 0.6, 0.5),
     "interior_seat_painted": ("#8A88A0", 0.0, 0.7),
+    "interior_shell_painted": ("#D2CDC0", 0.0, 0.42),
     # Gangway
     "bellows_fabric": ("#17171A", 0.0, 0.88),
     "bellows_frame": ("#A5A8A8", 0.9, 0.35),

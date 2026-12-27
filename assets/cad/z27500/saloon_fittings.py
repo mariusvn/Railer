@@ -15,6 +15,7 @@ PODIUM = 850
 DOOR_HEADER = 2690
 PASSAGE_HALF = 400
 PASSAGE_TOP = 2700
+LAMP_SIDES = 18
 SLOT = 340  # Half of the ceiling between the two air rails.
 
 # Half profiles of the ceilings, from the wall to the rails: (x, z).
@@ -48,13 +49,19 @@ def window_trim(mesh, window, blind_share=0.0):
     for edge in ((first - 14, first, low, high), (last, last + 14, low, high), (first - 14, last + 14, high, high + 14)):
         band(mesh, "interior_rubber", *edge, 18)
     # Roller blind and its bar.
-    band(mesh, ALUMINIUM, first + 4, last - 4, high - 42, high + 6, 30, -4)
+    band(mesh, "interior_window_frame", first + 4, last - 4, high - 42, high + 6, 30, -4)
+    # Sides of the opening, in front of the outer gasket.
+    for s, inwards in ((first, 1), (last, -1)):
+        for bottom, above in zip(section_levels(low, high), section_levels(low, high)[1:]):
+            side = [lining(s + 3 * inwards, bottom, -66), lining(s + 3 * inwards, above, -66), lining(s + 3 * inwards, above, 14), lining(s + 3 * inwards, bottom, 14)]
+            mesh.polygon("interior_window_frame", side[::-1] if inwards > 0 else side)
+    mesh.polygon("interior_window_frame", [lining(first, low + 3, 40), lining(last, low + 3, 40), lining(last, low + 3, -66), lining(first, low + 3, -66)][::-1])
     if blind_share:
         bottom = high - (high - low) * blind_share
         for bottom_edge, top_edge in zip(section_levels(bottom, high - 20), section_levels(bottom, high - 20)[1:]):
             points = [lining(first + 8, bottom_edge, -6), lining(first + 8, top_edge, -6), lining(last - 8, top_edge, -6), lining(last - 8, bottom_edge, -6)]
             both_sides(mesh, "interior_blind", points)
-        band(mesh, ALUMINIUM, first + 8, last - 8, bottom - 26, bottom, 6, -12)
+        band(mesh, "interior_window_frame", first + 8, last - 8, bottom - 26, bottom, 6, -12)
 
 
 def hooks(mesh, s, z):
@@ -102,22 +109,38 @@ def lower_wall(mesh, first, last, floor, sill):
         band(mesh, "interior_joint", first, last, z, z + 5, 7)
 
 
+def lamp_ring(x, s, z, degrees, height):
+    """Ring of the pod of a reading lamp at a latitude, 0 at its waist."""
+    turn = math.radians(degrees)
+    return [
+        (x + 124 * math.cos(turn) * math.cos(a), s + 130 * math.cos(turn) * math.sin(a), z + height * math.sin(turn))
+        for a in (2 * math.pi * k / LAMP_SIDES for k in range(LAMP_SIDES))
+    ]
+
+
 def spot(mesh, x, s, z):
-    """Reading lamp: a grey pod with its light downwards."""
+    """Reading lamp: a deep bowl and a flatter lid of silver plastic, with a dark slit between them."""
+    bowl = [lamp_ring(x, s, z, degrees, 104) for degrees in (0, -20, -40, -58, -75)]
+    lid = [lamp_ring(x, s, z + 6, degrees, 40) for degrees in (0, 26, 56)]
+    loft(mesh, "interior_spot", bowl, closed=True)
+    loft(mesh, "interior_spot", lid, closed=True)
+    mesh.polygon("interior_spot", lid[-1])
+    waist = [(x + (px - x) * 0.965, s + (py - s) * 0.965) for px, py, _ in bowl[0]]
+    loft(mesh, "interior_dark_slot", [[(*point, z - 4) for point in waist], [(*point, z + 10) for point in waist]], closed=True)
+    mesh.polygon("saloon_light", bowl[-1][::-1])
+
+
+def cove_spot(mesh, s, z):
+    """Lamp like half an egg on the edge of the ceiling, with its light downwards."""
+    x = lining(0, z)[0] - 24
     rings = []
-    for degrees in (-58, -34, -12, 12, 36, 62):
-        turn = math.radians(degrees)
-        rings.append(
-            [
-                (x + 88 * math.cos(turn) * math.cos(a), s + 96 * math.cos(turn) * math.sin(a), z + 54 * math.sin(turn))
-                for a in (2 * math.pi * k / 10 for k in range(10))
-            ]
-        )
+    # The pod leans with the ceiling, which hides its back.
+    for height, half, lean in ((0, 62, 0), (45, 60, 26), (95, 49, 58), (135, 32, 86), (160, 12, 104)):
+        turns = (2 * math.pi * k / 14 for k in range(14))
+        rings.append([(min(x - lean + half * math.cos(a), lining(0, z + height)[0]), s + half * math.sin(a), z + height) for a in turns])
     loft(mesh, "interior_spot", rings, closed=True)
-    mesh.patch("interior_spot", rings[-1])
-    mesh.polygon("interior_dark_slot", rings[0][::-1])
-    low = z - 54 * math.sin(math.radians(58)) - 2
-    mesh.polygon("saloon_light", [(px - 6, py, low) for px, py in disc((x, s), 30, 10)][::-1])
+    mesh.polygon("interior_spot", rings[0][::-1])
+    mesh.polygon("saloon_light", [(px, py, z - 2) for px, py in disc((x - 6, s), 34, 12)][::-1])
 
 
 def rack(mesh, level, first, last, shelf, is_high=False):
@@ -135,19 +158,20 @@ def rack(mesh, level, first, last, shelf, is_high=False):
     shelf_line = [(wall_x - 20, shelf + 6), (front + 24, shelf + 14)]
     along(mesh, "saloon_glass", shelf_line, first, last)
     along(mesh, "saloon_glass", [(x, z + 6) for x, z in shelf_line[::-1]], first, last)
-    tube(mesh, "interior_rack", [(front, first, shelf + 14), (front, last, shelf + 14)], 52)
+    tube(mesh, "interior_rack", [(front, first, shelf + 14), (front, last, shelf + 14)], 56, 20)
     along(mesh, "interior_rack", [(front + 70, shelf + 4), (front, shelf - 4)], first, last)
-    # Rail of the lamps.
-    along(mesh, "interior_maroon", [(wall_x - 4, shelf - 22), (wall_x - 60, shelf - 40), (wall_x - 180, shelf - 34), (wall_x - 200, shelf - 18)], first, last)
+    # Half round rail that carries the lamps.
+    turns = [math.radians(degrees) for degrees in range(0, 181, 20)]
+    along(mesh, "interior_maroon", [(wall_x - 92 + 62 * math.cos(turn), shelf - 46 - 34 * math.sin(turn)) for turn in turns], first, last)
     count = max(2, round((last - first) / 1050) + 1)
     for index in range(count):
         s = first + 16 + index * (last - first - 32) / (count - 1)
         bracket = [(front - 18, shelf + 34), (front - 26, shelf + 10), (front, shelf - 18), (wall_x - 60, shelf - 46), (wall_x, shelf - 90 if not is_high else shelf - 46), (lining(0, shelf + 90)[0], shelf + 90), (wall_x - 40, shelf + 34)]
         mesh.prism("interior_rack", "y", bracket, (s - 7, s + 7))
-    lamps = round((last - first) / 560)
+    lamps = round((last - first) / 690)
     for index in range(lamps):
         s = first + (index + 0.5) * (last - first) / lamps
-        spot(mesh, wall_x - 135, s, shelf - 62)
+        spot(mesh, wall_x - 178, s, shelf - 62)
 
 
 def bicycle_hooks(mesh, first, last):
@@ -160,6 +184,7 @@ def bicycle_hooks(mesh, first, last):
         plate = [(x, 2680), (x - 60, 2640), (x - 190, 2655), (x - 235, 2700), (x - 220, 2628), (x - 130, 2560), (x - 60, 2480), (x, 2440)]
         mesh.prism("interior_spot", "y", plate, (s - 14, s + 14))
         mesh.box("interior_spot", (x - 14, x + 4), (s - 55, s + 55), (2430, 2690), without=("left",))
+        cove_spot(mesh, s, 2735)
 
 
 def ceiling(mesh, level, first, last, profile):
@@ -211,7 +236,7 @@ def ceiling_end(mesh, s, profile, faces_front):
 def curved_screen(mesh, s, floor, inner=PASSAGE_HALF, top=LOW_RACK - 60):
     """Glass screen held by a tube that rises from the floor and curves to the rack."""
     wall_x = lining(0, top)[0]
-    line = rounded([(inner, floor), (inner, top), (wall_x - 250, top + 6), (wall_x - 40, top + 12)], 520, 5)
+    line = bent([(inner, floor), (inner, top), (wall_x - 40, top + 12)], 480)
     tube(mesh, STAINLESS, [(x, s, z) for x, z in line], 38)
     mesh.turned(STAINLESS, "z", (inner, s, 0), [(floor, 42), (floor + 14, 40), (floor + 20, 20), (floor + 20, 0), (floor, 0)], 12)
     glass = [(x + 24, z - 30) for x, z in line if z > floor + 360]
@@ -236,13 +261,13 @@ def luggage_rack(mesh, level, first, last, floor):
         mesh.box("interior_stainless", (inner, wall_x), (first, last), (floor + 640, floor + 670))
         return
     for z in (floor + 640,):
-        border = rounded([(wall_x, first + 20, z), (inner, first + 20, z), (inner, last - 20, z), (wall_x, last - 20, z)], 110, 3)
+        border = bent([(wall_x, first + 20, z), (inner, first + 20, z), (inner, last - 20, z), (wall_x, last - 20, z)], 110)
         tube(mesh, STAINLESS, border, 34)
         for index in range(6):
             x = inner + 90 + index * (wall_x - inner - 130) / 5
-            tube(mesh, STAINLESS, [(x, first + 20, z + 6), (x, last - 20, z + 6)], 18, 8)
-        guard = rounded([(wall_x - 30, first + 60, z), (wall_x - 30, first + 60, z + 190), (wall_x - 30, last - 60, z + 190), (wall_x - 30, last - 60, z)], 80, 3)
-        tube(mesh, STAINLESS, guard, 20, 8)
+            tube(mesh, STAINLESS, [(x, first + 20, z + 6), (x, last - 20, z + 6)], 18, 12)
+        guard = bent([(wall_x - 30, first + 60, z), (wall_x - 30, first + 60, z + 190), (wall_x - 30, last - 60, z + 190), (wall_x - 30, last - 60, z)], 80)
+        tube(mesh, STAINLESS, guard, 20, 12)
     for s in (first, last):
         outline = [(lining(0, floor)[0], floor + 30), (wall_x, floor + 760), (inner + 330, floor + 760), (inner + 120, floor + 690), (inner + 60, floor + 560), (inner + 60, floor + 30)]
         both_sides(mesh, "saloon_glass", [(x, s, z) for x, z in outline])
@@ -289,7 +314,7 @@ def door_surround(mesh, level, door, floor):
         # Vertical grab handle.
         low, high = floor + 800, floor + 1650
         points = [lining(edge, low, 70), lining(edge, low + 40, 130), lining(edge, high - 40, 130), lining(edge, high, 70)]
-        tube(mesh, STAINLESS, rounded(points, 50, 2), 34)
+        tube(mesh, STAINLESS, bent(points, 60), 34)
         # Emergency handle, instructions and door button.
         middle = (s0 + s1) / 2 + (-30 if edge < first else 30)
         band(mesh, "interior_sign", middle - 45, middle + 45, floor + 1740, floor + 1980, 76, 70)
@@ -513,7 +538,7 @@ def stairs(mesh, level, number):
             half.polygon("interior_rubber", [(650, GLASS_PLANE - 1, 1730), (545, GLASS_PLANE - 1, 2720), (533, GLASS_PLANE - 1, 2720), (636, GLASS_PLANE - 1, 1730)])
             x = STAIR_HALF + 22
             rail = [(x, GLASS_PLANE - 40, 1700), (x, GLASS_PLANE - 40, 1790), (x - 34, 40, 1690), (x - 34, -110, 1290), (x - 34, -110, 1020), (x - 34, 0, 1000)]
-            tube(half, STAINLESS, rounded(rail, 90, 3), 36)
+            tube(half, STAINLESS, bent(rail, 130), 36)
             half.box("interior_heater", (560, 1000), (-60, 0), (LOW_FLOOR + 30, LOW_FLOOR + 210), without=("rear",))
             for index in range(5):
                 z = LOW_FLOOR + 90 + index * 22
@@ -626,7 +651,7 @@ def toilet_module(mesh, level, first, last):
         dx, ds = (nx - x) / length * 7, (ns - s) / length * 7
         mesh.polygon("interior_joint", [(x, s, floor + 90), (x, s, 2520), (x + dx, s + ds, 2520), (x + dx, s + ds, floor + 90)])
     mesh.box("interior_heater", (inner - 45, inner - 4), (first + 520, first + 560), (floor + 850, floor + 890))
-    tube(mesh, "interior_heater", rounded([(inner, first + 540, floor + 850), (inner - 60, first + 540, floor + 850), (inner - 60, first + 540, floor + 1090), (inner, first + 540, floor + 1090)], 45, 3), 30)
+    tube(mesh, "interior_heater", bent([(inner, first + 540, floor + 850), (inner - 60, first + 540, floor + 850), (inner - 60, first + 540, floor + 1090), (inner, first + 540, floor + 1090)], 45, 12), 30, 12)
     mesh.turned("interior_sign_green", "x", (inner, first + 640, floor + 1130), [(0, 0), (0, 24), (-10, 22), (-10, 0)], 12)
 
 

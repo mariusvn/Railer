@@ -253,6 +253,7 @@ No drawing of the interior was found. The shell, the windows and the floors are 
 | Aisle over the bogie, podium beside it | 0.720 and 0.850 m, ramp of 1 m | estimated: the real aisle stays lower. The podium puts the bench under the high sill of the short windows |
 | Toilets | 1.80 m long | from the side without windows |
 | Places, first class in M1 and second class in M2, toilets in both motor cars | | **assumed**: the layouts differ between regions |
+| Reading lamps | bowl 0.25 m wide under a flatter lid, silver plastic, on a dark red rail. Half eggs above the bicycle hooks | shapes from the photos of Z 27653, Z 27632 and Carpentras 2, sizes ±30 mm |
 | Colours | blue violet and ochre fabrics, white shells, dark red panels | from the photos, by eye |
 
 The printed pattern of the seats and the speckle of the tables come from the surfaces of the engine, by the names of the materials. Differences with the photos: the display always reads "BIENVENUE A BORD", and the notices are our own, without any logo.

@@ -17,7 +17,7 @@ import numpy as np
 from PIL import Image
 
 HERE = Path(__file__).resolve().parent
-PIXELS = {"bogie_painted": 4096, "coupler_painted": 2048, "roof_painted": 2048, "interior_seat_painted": 1024}
+PIXELS = {"bogie_painted": 4096, "coupler_painted": 2048, "roof_painted": 2048, "interior_seat_painted": 1024, "interior_shell_painted": 1024}
 # Greasy places, in metres from the middle of the part: (source, x or None for any, y, z, radius).
 GREASE = [
     *(("motor_bogie", x, y, 0.42, 0.24) for x in (-1.05, 1.05) for y in (-1.15, 1.15)),
@@ -139,6 +139,11 @@ def draw(folder, name):
     save_grey(folder / f"{name}_clouds.png", (clouds - 0.5) * 2 + 0.5, known)
     # Drops of mud and insects.
     save_grey(folder / f"{name}_speckles.png", (np.maximum(noise(place, 0.007, 31), noise(place, 0.013, 32) - 0.06) - 0.8 + 0.12 * (clouds - 0.5)) * 9, known)
+    if name == "interior_shell_painted":
+        # Shoes and bags: marks near the floor and on the outer sides, faint elsewhere.
+        low_part = np.clip((0.62 - place[..., 2]) / 0.3, 0, 1)
+        marks = np.clip((fractal(place * np.array([1, 0.35, 1], dtype=np.float32), 0.05, 41) - 0.52) * 5, 0, 1)
+        save_grey(folder / f"{name}_scuffs.png", marks * (0.15 + 0.85 * low_part), known)
     if name == "interior_seat_painted":
         save_grey(folder / f"{name}_relief.png", seat_relief(place), known)
     # Faces turned upwards, where the dust stays.

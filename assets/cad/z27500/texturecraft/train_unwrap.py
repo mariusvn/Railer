@@ -7,7 +7,7 @@ Reads build/cad/z27500_painting.glb. Writes the coordinates of every triangle in
 train_coordinates.bin, which z27500.py reads, and for each painted material `<name>.glb`, the
 unwrapped parts, `<name>_around.glb`, the same parts with everything around them, and `<name>.json`,
 the triangles for train_maps.py. The textures
-of a part must be done again after a new unwrap.
+of a part must be done again after a new unwrap. With names, the other parts keep their coordinates.
 """
 
 import json
@@ -23,6 +23,7 @@ import bpy
 from mathutils import Vector
 
 FOLDER = Path(__file__).resolve().parent
+FILE = FOLDER / "train_coordinates.bin"
 SOURCE = FOLDER.parents[3] / "build/cad/z27500_painting.glb"
 # Same as PAINTED in painted_parts.py: (pixels, sources).
 SETS = {
@@ -30,6 +31,7 @@ SETS = {
     "coupler_painted": (2048, ("coupler",)),
     "roof_painted": (2048, ("motor_car_roof", "pantograph_car_roof", "trailer_roof")),
     "interior_seat_painted": (1024, ("second_class_seat", "first_class_seat")),
+    "interior_shell_painted": (1024, ("second_class_shell", "first_class_shell")),
 }
 ISLAND_ANGLE = math.radians(66)
 MARGIN_PIXELS = 4
@@ -45,6 +47,8 @@ def texel_share(name, centre, normal):
         return 0.4 if normal.z < -0.5 else 1
     if name.endswith("seat"):
         return 0.5 if normal.z < -0.5 else 1
+    if name.endswith("shell"):
+        return 1
     return 0.5 if centre.y > 0.75 else 1
 
 
@@ -136,12 +140,20 @@ def coordinates_of(item, corners):
 
 def write_coordinates(sources):
     header, values = {}, array("H")
+    if FILE.is_file():
+        data = zlib.decompress(FILE.read_bytes())
+        size = struct.unpack_from("<I", data)[0]
+        known = array("H", data[4 + size :])
+        for source, (check, first, count) in json.loads(data[4 : 4 + size]).items():
+            if source not in sources:
+                header[source] = (check, len(values), count)
+                values.extend(known[first : first + 6 * count])
     for source, (check, rows) in sources.items():
         header[source] = (check, len(values), len(rows))
         values.extend(round(min(max(value, 0), 1) * 65535) for row in rows for corner in row for value in corner)
     text = json.dumps(header).encode()
     data = struct.pack("<I", len(text)) + text + values.tobytes()
-    (FOLDER / "train_coordinates.bin").write_bytes(zlib.compress(data, 9))
+    FILE.write_bytes(zlib.compress(data, 9))
 
 
 def describe(path, items, listed):
@@ -168,12 +180,15 @@ def export(path, items):
 
 
 def main():
-    folder = Path(sys.argv[sys.argv.index("--") + 1])
+    folder, *wanted = sys.argv[sys.argv.index("--") + 1 :]
+    folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=str(SOURCE))
     found = {}
     for name, (pixels, sources) in SETS.items():
+        if wanted and name not in wanted:
+            continue
         items = [bpy.data.objects[source] for source in sources]
         listed = {item.name: welded(item, item.location) for item in items}
         unwrap(name, pixels, items)

@@ -2,12 +2,13 @@
 
 import math
 
-from ..shared.facets import cross, dot, subtract
+from ..shared.facets import cross, dot, subtract, unit
 from .body_shape import SECTION, half_width
 from .car_body import WALL_THICKNESS
 
-# Round bars need steps under 37 degrees to be shaded smooth.
-SIDES = 10
+# Of the round bars, and the turn of a bent one from one ring to the next, in degrees.
+SIDES = 16
+BEND_STEP = 7
 
 
 def lining(s, z, depth=0):
@@ -36,6 +37,28 @@ def rounded(points, radius, steps=3, closed=False):
             t = step / steps
             result.append(tuple((1 - t) ** 2 * a + 2 * t * (1 - t) * c + t * t * b for a, c, b in zip(start, corner, end)))
     return result
+
+
+def bent(points, radius, step=BEND_STEP):
+    """Axis of a tube: straight parts joined by arcs of a circle."""
+    result, last = [tuple(points[0])], len(points) - 1
+    for index in range(1, last):
+        before, corner, after = points[index - 1 : index + 2]
+        incoming, outgoing = unit(subtract(corner, before)), unit(subtract(after, corner))
+        turn = math.acos(min(max(dot(incoming, outgoing), -1), 1))
+        # A corner may use the whole edge towards an end of the tube, and half of an edge between two corners.
+        shares = (0.98 if index == 1 else 0.49, 0.98 if index == last - 1 else 0.49)
+        reach = min(radius * math.tan(turn / 2), math.dist(before, corner) * shares[0], math.dist(corner, after) * shares[1])
+        towards_centre = unit(subtract(outgoing, incoming))
+        depth = reach / math.sin(turn / 2)
+        centre = tuple(c + depth * d for c, d in zip(corner, towards_centre))
+        start = subtract(tuple(c - reach * d for c, d in zip(corner, incoming)), centre)
+        end = subtract(tuple(c + reach * d for c, d in zip(corner, outgoing)), centre)
+        count = math.ceil(math.degrees(turn) / step)
+        for k in range(count + 1):
+            a, b = (math.sin(part * turn) / math.sin(turn) for part in (1 - k / count, k / count))
+            result.append(tuple(c + a * p + b * q for c, p, q in zip(centre, start, end)))
+    return [*result, tuple(points[-1])]
 
 
 def loft(mesh, materials, rings, closed=False, hollow=False):

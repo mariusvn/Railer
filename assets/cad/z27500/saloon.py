@@ -41,8 +41,10 @@ def rows(mesh, level, floor, bays, seats=SECOND_CLASS_SEATS, half=220, covers=SE
 def inside_the_shell(mesh):
     """The doors slide just outside the lining, and nothing may show through the skin."""
     for material, polygons in mesh.polygons.items():
+        # The sides of the windows go nearly to the glass.
+        reach = 70 if material == "interior_window_frame" else 13
         for x, s, z in (point for polygon in polygons for point in polygon):
-            assert abs(x) <= half_width(z) - WALL_THICKNESS + 13, f"{material} goes through the wall at {x:.0f}, {s:.0f}, {z:.0f}"
+            assert abs(x) <= half_width(z) - WALL_THICKNESS + reach, f"{material} goes through the wall at {x:.0f}, {s:.0f}, {z:.0f}"
     return mesh
 
 
