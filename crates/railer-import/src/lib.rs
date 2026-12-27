@@ -7,6 +7,7 @@ mod download;
 mod features;
 mod geojson;
 mod kilometre_point;
+pub mod laying;
 mod overpass;
 mod projection;
 mod raster;
