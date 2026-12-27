@@ -59,6 +59,7 @@ Git LFS works on a public repository, but the free tier stops at 10 GiB of stora
 - In git: code, text-to-cad and Blender scripts, `.ron` files.
 - Outside git, in `content-packs/`: terrain, models, textures, sounds.
 - Publishing: archives in **GitHub Releases**, free, under 2 GiB per file, with no stated download limit. A file in git gives the expected version and SHA-256 hash.
+- Commands to pack, check, install and assemble the game: [PACKAGING.md](PACKAGING.md).
 - An archive is published or copied elsewhere at every stage. Until that is done, only one copy exists, on the PC.
 
 ## Rendering: wgpu
@@ -152,6 +153,7 @@ content/                              in git
   routes/<route>/scenery.ron          placed objects, buildings and vegetation areas the author changed
   vehicles/<vehicle>/vehicle.ron      mass, resistance, traction, brakes, sounds
   consists/<consist>.ron              ordered list of vehicles
+  packs.json                          expected archives: version, size, SHA-256
   sources/<country>.ron               data sources
 content-packs/                        outside git
   routes/<route>/terrain/             elevation tiles

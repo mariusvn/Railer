@@ -64,6 +64,11 @@ pub fn find_one_shots<'a>(
             SoundEvent::LineBreakerChanged { .. } => {
                 one_shots.extend(on_own_train(OneShotEvent::LineBreaker));
             }
+            SoundEvent::WipersTurned => {
+                let leading = state.vehicles.first();
+                one_shots
+                    .extend(leading.map(|vehicle| at_vehicle(OneShotEvent::WiperTurn, vehicle)));
+            }
             // Heard for as long as `SoundState::horn` lasts.
             SoundEvent::HornChanged(_) => {}
             SoundEvent::AxleCrossed(crossing) => {

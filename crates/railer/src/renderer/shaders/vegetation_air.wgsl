@@ -1,6 +1,8 @@
 // The air that moves every plant: one field for the whole scene, with slow gusts, and the wake of the
 // trains. Must match vegetation_drawer.rs. Nothing here may use `frame`, as the shadow maps do not
 // have it.
+//
+// To be used after detail_focus.wgsl.
 
 const MOST_VEHICLES: u32 = 8u;
 // Metres after which the gusts repeat. The offsets of the uniforms are taken modulo this length.
@@ -27,16 +29,19 @@ struct VegetationUniforms {
     // Seconds, and since the previous image. The time repeats after a whole number of oscillations.
     time: f32,
     elapsed: f32,
-    // Turns distances into those that have the same size on screen with a field of view of 60 degrees.
-    zoom: f32,
+    // Turns distances into those that the ranges of the species are made for, with a field of view of 60
+    // degrees and the high quality level: for the choice of a model, then for the last plants seen.
+    model_zoom: f32,
     vehicle_count: u32,
     // Of the camera, since the previous image.
     camera_movement: vec3<f32>,
-    padding: f32,
+    visibility_zoom: f32,
     vehicles: array<VehicleWake, MOST_VEHICLES>,
     // Metres to which each level is dense, to which it is seen, from which it is seen, and segments of
     // its blades.
     grass_levels: array<vec4<f32>, GRASS_LEVEL_COUNT>,
+    // Gives the distances from which models and grass are chosen.
+    detail_metric: DetailMetric,
 }
 
 @group(1) @binding(0) var<uniform> vegetation: VegetationUniforms;

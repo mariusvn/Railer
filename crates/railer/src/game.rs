@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, ensure};
-use glam::{DVec3, Vec3};
+use glam::{DVec2, DVec3, Vec3};
 use railer_sim::format::route::RouteFile;
 use railer_sim::format::track::TrackFile;
 use railer_sim::track::Track;
@@ -24,12 +24,12 @@ use crate::input::InputState;
 use crate::loading::Loading;
 use crate::night::{Darkness, lit_object};
 use crate::platform_furniture::PlatformFurniture;
-use crate::rain::{RainMemory, WetCab};
+use crate::rain::{RailSurface, RainMemory, WetCab};
 use crate::renderer::{CpuStep, MeteringArea, Renderer, direction_to_sun};
-use crate::scene::{Camera, ModelInstance, Scene};
+use crate::scene::{Camera, DetailFocus, ModelInstance, Scene};
 use crate::settings::UserSettings;
 use crate::simulation::{PlacedVehicle, Simulation, TrainRequest};
-use crate::sound_state::{Listener, SoundState};
+use crate::sound_state::{Listener, RainAround, SoundState};
 use crate::streaming::{Streaming, Viewer, Way};
 use crate::terrain::Terrain;
 use crate::trip_request::{DEFAULT_START_TIME, TripRequest, format_clock_time, parse_clock_time};
@@ -41,6 +41,13 @@ const MAXIMUM_FRAME_TIME: Duration = Duration::from_millis(100);
 /// Height of the sun, as the vertical part of its direction, below which the desk needs lighting.
 const DUSK_SUN_HEIGHT: f32 = 0.0;
 const FAST_RUN_SPEEDS: std::ops::RangeInclusive<f64> = 1.0..=1000.0;
+/// Metres above the track, about where the eyes of the driver are.
+const FOCUS_HEIGHT: f64 = 2.5;
+/// Metres of track ahead that give the bend of the detail focus, and the least that tells one.
+const FOCUS_BEND_LENGTH: f64 = 300.0;
+const SHORTEST_BEND_LENGTH: f64 = 50.0;
+/// To come or go when the view does not jump.
+const FOCUS_FADE_SECONDS: f32 = 1.0;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -181,6 +188,7 @@ impl GameState {
                 instances: Vec::new(),
                 lamps: Vec::new(),
                 night_share: 0.0,
+                detail_focus: DetailFocus::default(),
                 has_haze: true,
                 metering_area: MeteringArea::default(),
             },
@@ -189,6 +197,14 @@ impl GameState {
             frame_time: Duration::ZERO,
             quit_requested: false,
         })
+    }
+
+    pub fn set_weather(&mut self, weather: WeatherConditions) {
+        if weather.wetness != self.scene.weather.wetness {
+            self.simulation.rails = RailSurface::new(&weather);
+        }
+        self.simulation.rails.change_rain(weather.rain);
+        self.scene.weather = weather;
     }
 
     pub fn is_paused(&self) -> bool {
@@ -259,9 +275,9 @@ impl GameState {
             terrain: self.loaded_route.as_ref().map(|route| &route.terrain),
         };
         let camera = &mut self.scene.camera;
-        if self.screen != Screen::Editor
-            && self.cameras.update(camera, &self.input, &targets, elapsed)
-        {
+        let is_cut = self.screen != Screen::Editor
+            && self.cameras.update(camera, &self.input, &targets, elapsed);
+        if is_cut {
             self.scene.camera_cut_count = self.scene.camera_cut_count.wrapping_add(1);
         }
         if let (Some(run), Some(trip)) = (&self.fast_run, &self.simulation.trip)
@@ -270,6 +286,7 @@ impl GameState {
             let track = &self.simulation.world.track;
             run.place_camera(&mut self.scene.camera, &trip.path, track);
         }
+        self.follow_detail_focus(&placed_vehicles, is_cut, elapsed);
         self.update_rain(&placed_vehicles);
         if let Some(trip) = &self.current_trip {
             let local_time = trip.start_time + self.simulation.elapsed_seconds();
@@ -302,6 +319,38 @@ impl GameState {
             self.show_cab(&placed_vehicles, elapsed);
         }
         placed_vehicles
+    }
+
+    /// Only for the views from the front of the train.
+    fn follow_detail_focus(
+        &mut self,
+        placed_vehicles: &[PlacedVehicle],
+        is_cut: bool,
+        elapsed: Duration,
+    ) {
+        let is_running = self.fast_run.as_ref().is_some_and(|run| !run.is_over);
+        let is_front_view =
+            self.screen != Screen::Editor && (is_running || self.cameras.view() == View::Cab);
+        let wanted = way_ahead(&self.simulation, self.fast_run.as_ref())
+            .filter(|_| is_front_view)
+            .map(|way| {
+                // Between two steps of the simulation, like the camera.
+                let leading = placed_vehicles.first().filter(|_| !is_running);
+                let distance = leading.map_or(way.distance, |leading| leading.front_distance);
+                focus_ahead(&way, distance)
+            });
+        let focus = &mut self.scene.detail_focus;
+        let previous_strength = focus.strength;
+        let wanted_strength = if wanted.is_some() { 1.0 } else { 0.0 };
+        if let Some(wanted) = wanted {
+            *focus = wanted;
+        }
+        focus.strength = if is_cut || self.screen == Screen::Editor {
+            wanted_strength
+        } else {
+            let step = elapsed.as_secs_f32() / FOCUS_FADE_SECONDS;
+            previous_strength + (wanted_strength - previous_strength).clamp(-step, step)
+        };
     }
 
     fn update_rain(&mut self, placed_vehicles: &[PlacedVehicle]) {
@@ -370,7 +419,12 @@ impl GameState {
             vehicles,
             ..still_air
         };
-        renderer.update_vegetation(air, self.scene.camera.position, field, terrain);
+        let Scene {
+            camera,
+            detail_focus,
+            ..
+        } = &self.scene;
+        renderer.update_vegetation(air, camera.position, detail_focus, field, terrain);
     }
 
     /// Loads what the train or the camera will need. Also run before a screenshot, which must not show
@@ -513,12 +567,28 @@ impl GameState {
             is_in_cab: self.cameras.view() == View::Cab,
             camera_cut_count: self.scene.camera_cut_count,
         };
+        let sky_openness = |position| {
+            self.loaded_route
+                .as_ref()
+                .and_then(|route| route.streaming.as_ref())
+                .map_or(1.0, |streaming| streaming.sky_openness(position))
+        };
+        let weather = &self.scene.weather;
+        let rain = RainAround {
+            rain: weather.rain.into(),
+            track_wetness: weather.wetness.into(),
+            sky_above_listener: sky_openness(listener.position),
+            sky_above_train: placed_vehicles.first().map_or(1.0, |leading| {
+                sky_openness(leading.placement.wheelsets[0].position)
+            }),
+        };
         let axle_crossings = self.simulation.take_axle_crossings();
         self.sound.update(
             &self.simulation,
             placed_vehicles,
             axle_crossings,
             listener,
+            &rain,
             is_paused,
         );
     }
@@ -649,7 +719,7 @@ impl GameState {
     pub fn begin_trip(&mut self, request: TripRequest) {
         self.leave_trip();
         self.cameras.select(View::Cab);
-        self.scene.weather = request.weather_conditions();
+        self.set_weather(request.weather_conditions());
         self.loading = Some(Loading::new(request));
         self.screen = Screen::Loading;
     }
@@ -698,6 +768,29 @@ impl GameState {
         self.levers = LeverMemory::default();
         self.input.release_scripts();
         self.sound = SoundState::default();
+    }
+}
+
+/// At full strength, from a place of the path. The bend is that of the curve that goes from there through
+/// the path a little farther.
+fn focus_ahead(way: &Way<'_>, distance: f64) -> DetailFocus {
+    let pose = way.path.pose_at(way.track, distance);
+    let farther = (distance + FOCUS_BEND_LENGTH).min(way.path.length());
+    let to_farther = way.path.pose_at(way.track, farther).position - pose.position;
+    let forward = pose.forward();
+    let axis = DVec2::new(forward.x, forward.z).normalize_or(DVec2::NEG_Y);
+    let place = DVec2::new(to_farther.x, to_farther.z);
+    let (along, across) = (place.dot(axis), place.dot(axis.perp()));
+    let bend = if along > SHORTEST_BEND_LENGTH {
+        2.0 * across / (along * along)
+    } else {
+        0.0
+    };
+    DetailFocus {
+        origin: pose.position + DVec3::Y * FOCUS_HEIGHT,
+        axis: axis.as_vec2(),
+        bend: bend as f32,
+        strength: 1.0,
     }
 }
 

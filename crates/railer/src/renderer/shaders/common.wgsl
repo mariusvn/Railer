@@ -32,7 +32,7 @@ struct FrameUniforms {
     exposure: f32,
     // Radians.
     vertical_field_of_view: f32,
-    // Pixels.
+    // Pixels of the image drawn, which can be smaller than the one shown.
     resolution: vec2<f32>,
     // Above y = 0.
     camera_height_metres: f32,
@@ -47,6 +47,9 @@ struct FrameUniforms {
     camera_forward: vec4<f32>,
     // The position of the camera in the world, see `GridPosition` in frame_uniforms.rs.
     camera_cell: vec3<i32>,
+    // Pixels drawn for each pixel shown, along one side of the image. Below 1, temporal anti-aliasing
+    // enlarges the image.
+    resolution_share: f32,
     camera_offset: vec3<f32>,
     weather: WeatherUniforms,
 }
@@ -79,6 +82,17 @@ fn view_ray(pixel_uv: vec2<f32>) -> vec3<f32> {
 
 fn camera_relative_position(pixel_uv: vec2<f32>, depth: f32) -> vec3<f32> {
     return view_ray(pixel_uv) * linear_depth(depth);
+}
+
+// Where a place of the image shown, from (0, 0) to (1, 1), is in the image drawn, in pixels. Temporal
+// anti-aliasing removes the jitter from the first one, and can make it larger.
+fn drawn_position(shown_uv: vec2<f32>) -> vec2<f32> {
+    return shown_uv * frame.resolution + frame.jitter;
+}
+
+// Textures are read as finely as the image shown needs. To be added to their level of detail.
+fn texture_level_bias() -> f32 {
+    return log2(frame.resolution_share);
 }
 
 // Even noise from 0 to 1, different at each frame so that temporal anti-aliasing averages it.

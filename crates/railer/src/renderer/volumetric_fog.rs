@@ -9,8 +9,6 @@ use bytemuck::{Pod, Zeroable};
 use super::fullscreen_pass::create_bind_group;
 use super::timings::PassTimer;
 
-/// Must match shaders/fog_grid.wgsl.
-pub const FOG_GRID_SIZE: [u32; 3] = [160, 90, 64];
 const FOG_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const SCATTERING_WORKGROUP_SIZE: u32 = 4;
 const ACCUMULATION_WORKGROUP_SIZE: u32 = 8;
@@ -44,6 +42,8 @@ pub struct VolumetricFog {
     accumulation_layout: wgpu::BindGroupLayout,
     /// The one being written, and that of the previous image.
     scattering_grids: [wgpu::TextureView; 2],
+    /// Columns, rows and slices.
+    grid_size: [u32; 3],
     history: Option<FogHistory>,
 }
 
@@ -62,7 +62,7 @@ pub struct FogPass<'a> {
 }
 
 impl VolumetricFog {
-    pub fn new(device: &wgpu::Device) -> Self {
+    pub fn new(device: &wgpu::Device, grid_size: [u32; 3]) -> Self {
         let create_layout = |label, types: &[wgpu::BindingType]| {
             let entries: Vec<_> = (0..)
                 .zip(types)
@@ -93,7 +93,7 @@ impl VolumetricFog {
             format: FOG_FORMAT,
             view_dimension: wgpu::TextureViewDimension::D3,
         };
-        let [width, height, depth_or_array_layers] = FOG_GRID_SIZE;
+        let [width, height, depth_or_array_layers] = grid_size;
         let create_grid = || {
             device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -126,6 +126,7 @@ impl VolumetricFog {
             ),
             accumulation_layout: create_layout("fog accumulation", &[read_grid, written_grid]),
             scattering_grids: [create_grid(), create_grid()],
+            grid_size,
             history: None,
         }
     }
@@ -216,7 +217,7 @@ impl VolumetricFog {
             ],
         );
 
-        let [width, height, depth] = FOG_GRID_SIZE;
+        let [width, height, depth] = self.grid_size;
         // Two passes: the bind group of the atmosphere reads the grid that the second one writes.
         let mut compute_pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("fog scattering"),

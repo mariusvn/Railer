@@ -41,11 +41,14 @@ macro_rules! shader_files {
 
 pub struct ShaderSources {
     files: Vec<ShaderFile>,
+    /// At the end of every module: those of the quality level.
+    pub constants: String,
 }
 
 impl ShaderSources {
-    pub fn embedded() -> Self {
+    pub fn embedded(constants: String) -> Self {
         Self {
+            constants,
             files: shader_files![
                 "ambient_occlusion.wgsl",
                 "ambient_occlusion_filter.wgsl",
@@ -59,6 +62,7 @@ impl ShaderSources {
                 "common.wgsl",
                 "contact_shadows.wgsl",
                 "culling.wgsl",
+                "detail_focus.wgsl",
                 "exposure.wgsl",
                 "falling_rain.wgsl",
                 "fog_accumulation.wgsl",
@@ -122,7 +126,7 @@ impl ShaderSources {
         device: &wgpu::Device,
         file_names: &[&'static str],
     ) -> wgpu::ShaderModule {
-        let source: String = file_names
+        let mut source: String = file_names
             .iter()
             .map(|name| {
                 self.files
@@ -132,6 +136,7 @@ impl ShaderSources {
                     .expect("every shader file is in the embedded list")
             })
             .collect();
+        source.push_str(&self.constants);
         device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: file_names.last().copied(),
             source: wgpu::ShaderSource::Wgsl(source.into()),

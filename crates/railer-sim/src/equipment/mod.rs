@@ -8,6 +8,7 @@ pub mod compressor;
 pub mod electric_traction;
 pub mod pantograph;
 pub mod track_brake;
+mod wheel_grip;
 
 use anyhow::Context;
 use serde::Deserialize;
@@ -54,6 +55,8 @@ pub struct VehicleStatus {
     pub electric_brake_effort_share: f64,
     pub motor_cylinder_bar: f64,
     pub trailer_cylinder_bar: f64,
+    /// Between the wheels and the rails, in metres per second, on the axles where it is the fastest.
+    pub wheel_slip: f64,
     /// Braking asked for through the brake pipe, from 0 to 1.
     pub brake_demand: f64,
     /// Part of the braking of the motor bogies done electrically, from 0 to 1. Air does the rest.

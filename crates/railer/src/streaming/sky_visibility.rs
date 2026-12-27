@@ -64,6 +64,23 @@ pub struct TunnelPoint {
     pub distance_to_portal: f32,
 }
 
+impl SkyGrid {
+    /// Share of the sky seen near the floor. `place` is in the tile, and everything above is open for
+    /// a `height` in the world above what hides the sky.
+    pub fn openness(&self, place: Vec2, height: f64) -> f64 {
+        let cell = place / CELL_SIZE;
+        let index = cell.y as usize * SKY_CELLS_PER_SIDE + cell.x as usize;
+        let Some([visibility, _, underside, _]) = self.cells.get(index) else {
+            return 1.0;
+        };
+        if height - self.base > f64::from(*underside) / f64::from(STEPS_PER_METRE) {
+            1.0
+        } else {
+            f64::from(visibility & 255) / 255.0
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Cover {
     underside: f32,

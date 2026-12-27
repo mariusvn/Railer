@@ -5,6 +5,7 @@ use glam::{DVec3, Vec2};
 use railer_sim::format::vehicle::{AnimationDriver, NodeMovement, VehicleFile, WindowPane};
 use railer_sim::track::TrackPose;
 use railer_sim::train::WIPER_PLACE_COUNT;
+use railer_sim::world::{DRY_RAIL_ADHESION, STEP_SECONDS};
 
 use crate::weather::WeatherConditions;
 
@@ -13,6 +14,15 @@ const WETTING_SECONDS: f64 = 60.0;
 const DRYING_SECONDS: f64 = 900.0;
 /// Below it, nothing is wet any more.
 const LEAST_WETNESS: f64 = 0.005;
+
+// Sources: docs/vehicles/z27500.md, section 4. Both at rest.
+const RINSED_RAIL_ADHESION: f64 = 0.15;
+/// The first water makes a paste with the rust and the dirt of the rails.
+const GREASY_RAIL_ADHESION: f64 = 0.10;
+/// A little water is enough to cover the rails.
+const COVERING_WETNESS: f64 = 0.2;
+/// For a downpour to wash about two thirds of the dirt away.
+const RINSING_SECONDS: f64 = 300.0;
 
 /// Of the drops that run down when the train stands still, in metres per second.
 const FALLING_SPEED: f64 = 0.06;
@@ -30,6 +40,16 @@ const RAIN_FALL_SPEED: f64 = 7.5;
 pub struct RainMemory {
     seconds: f64,
     pub running_water: RunningWater,
+}
+
+/// The top of the rails. Advances with the simulation, and not with the images like the rest: the same
+/// weather always gives the same grip.
+#[derive(Clone, Copy, Debug)]
+pub struct RailSurface {
+    rain: f32,
+    wetness: f32,
+    /// From 0, rinsed, to 1.
+    dirt: f64,
 }
 
 /// Speeds in metres per second, then how far the drops went since the start.
@@ -100,6 +120,36 @@ impl RainMemory {
         water.drift_speed = FASTEST_DRIFT * drift;
         water.fall_speed = FALLING_SPEED;
         water.side_distance += water.drift_speed.hypot(water.fall_speed) * elapsed;
+    }
+}
+
+impl RailSurface {
+    /// The wetter the ground already is, the longer the rain has rinsed the rails.
+    pub fn new(weather: &WeatherConditions) -> Self {
+        Self {
+            rain: weather.rain,
+            wetness: weather.wetness,
+            dirt: 1.0 - f64::from(weather.wetness),
+        }
+    }
+
+    pub fn change_rain(&mut self, rain: f32) {
+        self.rain = rain;
+    }
+
+    /// Runs once per simulation step.
+    // shortcut: dry rails do not get dirty again, until a trip lasts for days.
+    pub fn step(&mut self) {
+        self.wetness = wetness_after(self.rain, self.wetness, STEP_SECONDS);
+        self.dirt *= 1.0 - f64::from(self.rain) * STEP_SECONDS / RINSING_SECONDS;
+    }
+
+    /// At rest, for `World::rail_adhesion`.
+    pub fn adhesion(&self) -> f64 {
+        let covered_share = (f64::from(self.wetness) / COVERING_WETNESS).min(1.0);
+        let wet_adhesion =
+            RINSED_RAIL_ADHESION + (GREASY_RAIL_ADHESION - RINSED_RAIL_ADHESION) * self.dirt;
+        DRY_RAIL_ADHESION + (wet_adhesion - DRY_RAIL_ADHESION) * covered_share
     }
 }
 
@@ -199,6 +249,28 @@ mod tests {
         // Nothing moves once it has rained for long: the image stays the same.
         assert!((run(0.6, settled_wetness(0.6), 1.0, 600.0) - settled_wetness(0.6)).abs() < 0.001);
         assert_eq!(settled_wetness(0.0), 0.0);
+    }
+
+    #[test]
+    fn rails_are_worst_in_the_first_minutes_of_rain() {
+        let mut rails = RailSurface::new(&WeatherConditions {
+            rain: 0.0,
+            wetness: 0.0,
+            ..Default::default()
+        });
+        let mut adhesion_after = |rain, minutes: f64| {
+            rails.change_rain(rain);
+            for _ in 0..(minutes * 60.0 / STEP_SECONDS) as usize {
+                rails.step();
+            }
+            rails.adhesion()
+        };
+        assert_eq!(adhesion_after(0.0, 10.0), DRY_RAIL_ADHESION);
+        let first_minutes = adhesion_after(0.6, 2.0);
+        assert!((0.10..0.12).contains(&first_minutes), "{first_minutes}");
+        let later = adhesion_after(0.6, 40.0);
+        assert!((0.145..=0.15).contains(&later), "{later}");
+        assert_eq!(adhesion_after(0.0, 120.0), DRY_RAIL_ADHESION);
     }
 
     /// The place given to the shader must be the one where the animation puts the blade.

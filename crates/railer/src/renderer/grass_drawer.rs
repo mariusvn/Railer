@@ -7,10 +7,12 @@ use std::sync::Arc;
 use glam::{DVec2, DVec3, Vec3, Vec4};
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 
+use super::detail_focus::DetailMetric;
 use super::fullscreen_pass::create_bind_group;
 use super::passes::{
     BASE_COLOR_FORMAT, DEPTH_FORMAT, MATERIAL_FORMAT, MOTION_FORMAT, NORMAL_FORMAT,
 };
+use super::quality::VegetationDetail;
 use super::static_mesh::Frustum;
 use crate::terrain::Terrain;
 use crate::vegetation::{
@@ -22,13 +24,15 @@ pub const LEVEL_COUNT: usize = GRASS_LEVELS.len();
 /// Metres before a patch is seen, for each level: more than 0.2 s at 400 km/h.
 const PATCH_MARGINS: [f64; LEVEL_COUNT] = [23.0, 25.0, 30.0, 40.0];
 /// Metres more before a patch is forgotten.
-const FORGETTING_MARGIN: f64 = 10.0;
-/// With their margins, about 120 of each level.
-const MOST_PATCHES: usize = 576;
+const FORGETTING_MARGIN: f32 = 10.0;
+/// With their margins, about 120 of each level, and 150 at the ultra quality level.
+const MOST_PATCHES: usize = 704;
 /// Sent to the graphics card, 20 KB each. 400 km/h needs 4 at 60 images per second.
 const NEW_PATCHES_PER_FRAME: usize = 10;
 /// Metres above the ground of a patch, for its tallest stems.
 const TALLEST_GRASS: f32 = 1.0;
+/// Metres, more than between the ground and any camera that shows grass.
+const ANY_HEIGHT: f64 = 1000.0;
 
 const INSTANCE_BUFFER: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
     array_stride: size_of::<GrassInstance>() as wgpu::BufferAddress,
@@ -48,9 +52,18 @@ struct ShownPatch {
 
 struct GrassDraw {
     level: usize,
-    /// Metres from the camera.
+    /// Given by the detail focus.
     distance: f32,
     instances: Range<u32>,
+}
+
+/// From where the grass is seen.
+pub struct GrassView<'a> {
+    pub camera: DVec3,
+    pub metric: &'a DetailMetric,
+    /// Whether the metric is that of a detail focus.
+    pub has_focus: bool,
+    pub detail: &'a VegetationDetail,
 }
 
 pub struct GrassDrawer {
@@ -67,6 +80,7 @@ pub struct GrassDrawer {
     /// Shown, or being made.
     known_patches: HashSet<PatchCoordinates>,
     ordered_count: usize,
+    had_focus: bool,
     draws: Vec<GrassDraw>,
 }
 
@@ -139,6 +153,7 @@ impl GrassDrawer {
             patches: Vec::new(),
             known_patches: HashSet::new(),
             ordered_count: 0,
+            had_focus: false,
             draws: Vec::new(),
         }
     }
@@ -203,11 +218,16 @@ impl GrassDrawer {
     pub fn update(
         &mut self,
         queue: &wgpu::Queue,
-        camera: DVec3,
+        view: &GrassView<'_>,
         field: &GrassField,
         terrain: &Terrain,
     ) {
-        let viewer = DVec2::new(camera.x, camera.z);
+        let GrassView {
+            camera,
+            metric,
+            has_focus,
+            detail,
+        } = *view;
         let altitude = terrain
             .ground_height(camera.x, -camera.z)
             .map_or(0.0, |height| (camera.y - height).abs());
@@ -218,9 +238,9 @@ impl GrassDrawer {
         for patch in &mut self.patches {
             let forgotten = patch.take_if(|known| {
                 let level = known.coordinates.level;
-                let farthest = farthest_order(level) + FORGETTING_MARGIN;
-                known.coordinates.distance_to(viewer) > farthest
-                    || altitude > f64::from(GRASS_LEVELS[level].range)
+                let farthest = farthest_order(level, detail) + FORGETTING_MARGIN;
+                patch_distance(known.coordinates, camera, metric) > farthest
+                    || altitude > seen_range(level, detail)
                     || !is_current(known.coordinates, &known.ground)
             });
             if let Some(forgotten) = forgotten {
@@ -228,16 +248,19 @@ impl GrassDrawer {
             }
         }
 
-        // After a jump, everything is needed at once.
-        let is_arriving = self.known_patches.is_empty();
-        for (level, description) in GRASS_LEVELS.iter().enumerate() {
-            if altitude > f64::from(description.range) {
+        // After a jump, or into or out of a view from the front of the train, everything is needed at
+        // once.
+        let is_arriving = self.known_patches.is_empty() || has_focus != self.had_focus;
+        self.had_focus = has_focus;
+        for level in 0..LEVEL_COUNT {
+            if altitude > seen_range(level, detail) {
                 continue;
             }
-            let farthest = farthest_order(level);
-            let mut missing: Vec<(f64, PatchCoordinates)> = patches_around(level, viewer, farthest)
-                .filter(|(_, patch)| !self.known_patches.contains(patch))
-                .collect();
+            let farthest = farthest_order(level, detail);
+            let mut missing: Vec<(f32, PatchCoordinates)> =
+                patches_around(level, camera, metric, farthest)
+                    .filter(|(_, patch)| !self.known_patches.contains(patch))
+                    .collect();
             missing.sort_by(|(first, _), (second, _)| first.total_cmp(second));
             for (_, patch) in missing {
                 if let Some(ground) = field.tile(patch.tile()) {
@@ -315,16 +338,16 @@ impl GrassDrawer {
         self.draws.clear();
     }
 
-    /// `speed` is that of the camera, in metres per second.
+    /// `values` are those of `level_values`.
     pub fn prepare_frame(
         &mut self,
         queue: &wgpu::Queue,
         camera: DVec3,
-        speed: f32,
+        metric: &DetailMetric,
+        values: &[[f32; 4]; LEVEL_COUNT],
         frustum: &Frustum,
     ) {
         self.draws.clear();
-        let viewer = DVec2::new(camera.x, camera.z);
         let mut origins = vec![Vec4::ZERO; self.patches.len()];
         for (place, patch) in self.patches.iter().enumerate() {
             let Some(patch) = patch else { continue };
@@ -338,12 +361,11 @@ impl GrassDrawer {
             // One metre more for the tufts that stand at the edge.
             let radius = half_extents.length() + 1.0;
             let middle = origin + half_extents;
-            let is_under_finer = middle.length() + radius < GRASS_LEVELS[level].nearest * 0.6;
-            if is_under_finer || !frustum.touches_sphere(middle, radius) {
+            if !frustum.touches_sphere(middle, radius) {
                 continue;
             }
-            let distance = patch.coordinates.distance_to(viewer) as f32;
-            let share = level_share(distance, level_values(speed)[level]);
+            let distance = patch_distance(patch.coordinates, camera, metric);
+            let share = level_share(distance, values[level]);
             let count = patch
                 .ranks
                 .partition_point(|rank| f32::from(*rank) / 255.0 < share * 1.25);
@@ -382,14 +404,22 @@ impl GrassDrawer {
 }
 
 /// For the shader: metres to which a level is dense, to which it is seen, from which it is seen, and
-/// segments of its blades. Speed only makes it less dense.
-pub fn level_values(speed: f32) -> [[f32; 4]; LEVEL_COUNT] {
+/// segments of its blades. The distances are those of the detail focus. Speed, in metres per second,
+/// only makes it less dense.
+pub fn level_values(
+    speed: f32,
+    focus_strength: f32,
+    detail: &VegetationDetail,
+) -> [[f32; 4]; LEVEL_COUNT] {
+    let focused_share = 1.0 + (detail.focused_grass_density - 1.0) * focus_strength;
+    // A level must not end before the finer ones are dense.
+    let dense_share = detail.grass_range * detail.grass_density * focused_share;
     std::array::from_fn(|index| {
         let level = &GRASS_LEVELS[index];
         [
-            level.dense_range / (1.0 + speed / level.speed_of_half),
-            level.range,
-            level.nearest,
+            level.dense_range * dense_share / (1.0 + speed / level.speed_of_half),
+            level.range * detail.grass_range,
+            level.nearest * dense_share,
             f32::from(level.segments),
         ]
     })
@@ -401,24 +431,42 @@ fn level_share(distance: f32, [dense_range, range, ..]: [f32; 4]) -> f32 {
     thinned * ((range - distance) / (range * 0.35)).clamp(0.0, 1.0)
 }
 
-/// Metres from the camera to which the patches of a level are made.
-fn farthest_order(level: usize) -> f64 {
-    f64::from(GRASS_LEVELS[level].range) + PATCH_MARGINS[level]
+/// Metres from the camera to which a level is seen.
+fn seen_range(level: usize, detail: &VegetationDetail) -> f64 {
+    f64::from(GRASS_LEVELS[level].range * detail.grass_range)
+}
+
+/// Distance, given by the detail focus, to which the patches of a level are made.
+fn farthest_order(level: usize, detail: &VegetationDetail) -> f32 {
+    (seen_range(level, detail) + PATCH_MARGINS[level]) as f32
+}
+
+/// To its nearest place, given by the detail focus. Its height does not count.
+fn patch_distance(patch: PatchCoordinates, camera: DVec3, metric: &DetailMetric) -> f32 {
+    let half_side = PatchCoordinates::size(patch.level) / 2.0;
+    let middle = patch.corner() + half_side - DVec2::new(camera.x, camera.z);
+    metric.least_distance(
+        DVec3::new(middle.x, 0.0, middle.y).as_vec3(),
+        DVec3::new(half_side, ANY_HEIGHT, half_side).as_vec3(),
+    )
 }
 
 /// With their distance.
 fn patches_around(
     level: usize,
-    viewer: DVec2,
-    farthest: f64,
-) -> impl Iterator<Item = (f64, PatchCoordinates)> {
-    let first = PatchCoordinates::containing(level, viewer - farthest);
-    let last = PatchCoordinates::containing(level, viewer + farthest);
+    camera: DVec3,
+    metric: &DetailMetric,
+    farthest: f32,
+) -> impl Iterator<Item = (f32, PatchCoordinates)> {
+    let viewer = DVec2::new(camera.x, camera.z);
+    let reach = f64::from(metric.farthest_reach(farthest));
+    let first = PatchCoordinates::containing(level, viewer - reach);
+    let last = PatchCoordinates::containing(level, viewer + reach);
     (first.south..=last.south)
         .flat_map(move |south| {
             (first.east..=last.east).map(move |east| PatchCoordinates { level, east, south })
         })
-        .map(move |patch| (patch.distance_to(viewer), patch))
+        .map(move |patch| (patch_distance(patch, camera, metric), patch))
         .filter(move |(distance, _)| *distance <= farthest)
 }
 
@@ -454,39 +502,59 @@ fn mesh_indices() -> (Vec<u16>, [Range<u32>; LEVEL_COUNT]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::renderer::QUALITY_LEVELS;
+    use crate::scene::DetailFocus;
 
     #[test]
     fn grass_reaches_as_far_at_any_speed_and_fades_out() {
-        for speed in [0.0, 44.0, 111.0] {
-            for (level, values) in GRASS_LEVELS.iter().zip(level_values(speed)) {
-                let shares: Vec<f32> = (0..=400)
-                    .map(|distance| level_share(distance as f32, values))
-                    .collect();
-                assert!(shares.is_sorted_by(|near, far| near >= far));
-                assert!(level_share(level.range * 0.9, values) > 0.0);
-                assert_eq!(level_share(level.range, values), 0.0);
+        for quality in &QUALITY_LEVELS {
+            for (speed, focus_strength) in [(0.0, 0.0), (44.0, 0.0), (44.0, 1.0), (111.0, 1.0)] {
+                let levels = level_values(speed, focus_strength, &quality.vegetation);
+                for values in levels {
+                    let shares: Vec<f32> = (0..=400)
+                        .map(|distance| level_share(distance as f32, values))
+                        .collect();
+                    let [_, range, ..] = values;
+                    assert!(shares.is_sorted_by(|near, far| near >= far));
+                    assert!(level_share(range * 0.9, values) > 0.0);
+                    assert_eq!(level_share(range, values), 0.0);
+                }
+                // A level never ends where the next one is not dense yet.
+                for pair in levels.windows(2) {
+                    assert!(pair[0][1] > pair[1][2]);
+                }
             }
-        }
-        // A level never ends where the next one is not dense yet.
-        for pair in GRASS_LEVELS.windows(2) {
-            assert!(pair[0].range > pair[1].nearest);
         }
     }
 
     #[test]
     fn every_patch_in_view_has_room() {
         for viewer in [
-            DVec2::ZERO,
-            DVec2::new(7.8, -31.3),
-            DVec2::new(-499.0, 733.0),
+            DVec3::ZERO,
+            DVec3::new(7.8, 2.0, -31.3),
+            DVec3::new(-499.0, 2.0, 733.0),
         ] {
-            let needed: usize = (0..LEVEL_COUNT)
-                .map(|level| {
-                    let farthest = farthest_order(level) + FORGETTING_MARGIN;
-                    patches_around(level, viewer, farthest).count()
-                })
-                .sum();
-            assert!(needed <= MOST_PATCHES, "{needed} patches");
+            for quality in &QUALITY_LEVELS {
+                let needed = [0.0, 1.0].map(|strength| {
+                    let focus = DetailFocus {
+                        origin: viewer,
+                        strength,
+                        ..DetailFocus::default()
+                    };
+                    let metric = DetailMetric::new(&focus, &quality.focus, viewer);
+                    (0..LEVEL_COUNT)
+                        .map(|level| {
+                            let farthest =
+                                farthest_order(level, &quality.vegetation) + FORGETTING_MARGIN;
+                            patches_around(level, viewer, &metric, farthest).count()
+                        })
+                        .sum::<usize>()
+                });
+                assert!(
+                    needed.iter().all(|count| *count <= MOST_PATCHES),
+                    "{needed:?}"
+                );
+            }
         }
     }
 }

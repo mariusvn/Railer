@@ -11,6 +11,8 @@ use crate::interface::one_decimal;
 
 /// Share of the travel of the power lever around its middle where it falls into its zero notch.
 const ZERO_NOTCH: f64 = 0.02;
+/// Metres per second, from which the lamp lights. Estimated.
+const LIT_WHEEL_SLIP: f64 = 0.3;
 
 /// The names of `represents` in `cab.ron`.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -184,7 +186,8 @@ impl PartFunction {
             Self::DoorsLamp => !train.are_doors_closed(),
             // It asks for the breaker to be closed.
             Self::LineBreakerLamp => !controls.line_breaker_closed,
-            // Wheels never slide yet, and the other parts are neither on nor off.
+            Self::WheelSlideLamp => train.vehicles[0].status.wheel_slip > LIT_WHEEL_SLIP,
+            // The other parts are neither on nor off.
             _ => false,
         }
     }

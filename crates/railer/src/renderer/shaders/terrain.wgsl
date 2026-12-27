@@ -306,9 +306,11 @@ fn water_surface(place: SurfacePlace, time: f32) -> MaterialSample {
 fn fragment_terrain(fragment: TerrainFragment) -> GeometryOutput {
     let horizontal_position = fragment.tile_position.xz;
     let texture_position = horizontal_position / TILE_SIZE;
-    let slope = textureSample(slope_texture, terrain_sampler, texture_position).xy;
-    let surroundings = textureSample(surroundings_texture, terrain_sampler, texture_position).rg;
-    let seen_image = textureSample(aerial_texture, terrain_sampler, texture_position);
+    let bias = texture_level_bias();
+    let slope = textureSampleBias(slope_texture, terrain_sampler, texture_position, bias).xy;
+    let surroundings =
+        textureSampleBias(surroundings_texture, terrain_sampler, texture_position, bias).rg;
+    let seen_image = textureSampleBias(aerial_texture, terrain_sampler, texture_position, bias);
     let place = SurfacePlace(
         horizontal_position,
         dpdx(horizontal_position),

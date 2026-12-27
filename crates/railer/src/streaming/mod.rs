@@ -43,8 +43,6 @@ use plan::{horizontal, needed_tiles, tiles_to_forget};
 use tile::{TileRequest, TileSource, TileVersion, list_tunnel_points, share_buildings};
 use workers::Workers;
 
-/// Of all the detailed tiles, on the graphics card.
-const DETAIL_MEMORY_BUDGET: u64 = 1536 << 20;
 /// Metres to go. Closer, a needed tile is loaded even over the budget.
 const URGENT_DISTANCE: f64 = 1000.0;
 const PLAN_INTERVAL: Duration = Duration::from_millis(100);
@@ -228,6 +226,18 @@ impl Streaming {
         place_objects(&self.source.objects, terrain)
     }
 
+    /// From 0, deep in a tunnel, to 1, where nothing hides the sky or the details are not loaded.
+    pub fn sky_openness(&self, position: DVec3) -> f64 {
+        let place = horizontal(position);
+        let tile = TileCoordinates::containing(place);
+        self.tiles
+            .get(&tile)
+            .and_then(|state| state.details.as_ref()?.sky.as_ref())
+            .map_or(1.0, |sky| {
+                sky.openness((place - tile.corner()).as_vec2(), position.y)
+            })
+    }
+
     /// Where the grass grows on the detailed tiles.
     pub fn grass_field(&self) -> &GrassField {
         &self.grass_field
@@ -381,6 +391,7 @@ impl Streaming {
 
     fn plan(&mut self, viewer: &Viewer<'_>, terrain: &mut Terrain, renderer: &mut Renderer) {
         let needed = needed_tiles(viewer);
+        let memory_budget = renderer.quality().level().detail_memory_budget;
         let camera = horizontal(viewer.camera);
 
         let detailed: Vec<(TileCoordinates, u64)> = self
@@ -388,11 +399,11 @@ impl Streaming {
             .iter()
             .filter_map(|(tile, state)| Some((*tile, state.details.as_ref()?.byte_count)))
             .collect();
-        for tile in tiles_to_forget(&detailed, &needed, camera, DETAIL_MEMORY_BUDGET) {
+        for tile in tiles_to_forget(&detailed, &needed, camera, memory_budget) {
             self.forget_details(tile, terrain, renderer);
         }
 
-        let has_room = self.detail_bytes() < DETAIL_MEMORY_BUDGET;
+        let has_room = self.detail_bytes() < memory_budget;
         let mut requests = Vec::new();
         for (tile, state) in &mut self.tiles {
             let distance = tile.distance_to(camera);

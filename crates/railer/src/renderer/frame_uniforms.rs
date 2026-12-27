@@ -9,7 +9,7 @@ use super::weather_uniforms::WeatherUniforms;
 use crate::scene::{Camera, Scene};
 
 const NEAR_PLANE_DISTANCE: f32 = 0.05;
-/// Images after which the jitter repeats.
+/// Images after which the jitter repeats, when as many pixels are drawn as shown.
 pub const JITTER_COUNT: u32 = 16;
 
 #[repr(C)]
@@ -35,7 +35,8 @@ pub struct FrameUniforms {
     pub camera_up: Vec4,
     pub camera_forward: Vec4,
     pub camera_cell: IVec3,
-    pub cell_padding: u32,
+    /// Pixels drawn for each pixel shown, along one side. Set after `new`.
+    pub resolution_share: f32,
     pub camera_offset: Vec3,
     pub offset_padding: f32,
     /// Set after `new`.
@@ -126,7 +127,7 @@ impl FrameUniforms {
             camera_up: (orientation * Vec3::Y).extend(0.0),
             camera_forward: camera.forward().extend(0.0),
             camera_cell: grid_position.cell,
-            cell_padding: 0,
+            resolution_share: 1.0,
             camera_offset: grid_position.offset,
             offset_padding: 0.0,
             weather: WeatherUniforms::NONE,
@@ -134,9 +135,14 @@ impl FrameUniforms {
     }
 }
 
-/// Pixels, from -0.5 to 0.5. Halton sequence in bases 2 and 3.
-pub fn jitter(frame_index: u32) -> Vec2 {
-    let index = frame_index % JITTER_COUNT + 1;
+/// Longer when the image is enlarged, so that every pixel shown gets as many samples.
+pub fn jitter_count(resolution_share: f32) -> u32 {
+    (JITTER_COUNT as f32 / (resolution_share * resolution_share)).round() as u32
+}
+
+/// Pixels of the image drawn, from -0.5 to 0.5. Halton sequence in bases 2 and 3.
+pub fn jitter(frame_index: u32, jitter_count: u32) -> Vec2 {
+    let index = frame_index % jitter_count + 1;
     Vec2::new(radical_inverse(index, 2), radical_inverse(index, 3)) - 0.5
 }
 
@@ -154,6 +160,7 @@ fn radical_inverse(mut index: u32, base: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::renderer::UPSCALING_MODES;
 
     #[test]
     fn a_fixed_point_is_found_again_in_the_previous_image() {
@@ -180,6 +187,27 @@ mod tests {
         assert!(expected.distance(reprojected) < 1e-5);
     }
 
+    /// Same as `sample_offset` in shaders/temporal.wgsl.
+    #[test]
+    fn every_pixel_shown_gets_samples_inside_it() {
+        for mode in &UPSCALING_MODES {
+            let share = mode.resolution_share as f32;
+            let jitter_count = jitter_count(share);
+            for pixel in 0..20 * 20 {
+                let shown = Vec2::new((pixel % 20) as f32, (pixel / 20) as f32) + 0.5;
+                let sample_count = (0..jitter_count)
+                    .filter(|frame_index| {
+                        let place = shown * share + jitter(*frame_index, jitter_count);
+                        let offset = (place.floor() + 0.5 - place) / share;
+                        offset.abs().max_element() <= 0.5
+                    })
+                    .count();
+                assert!(sample_count >= 10, "{}: {sample_count}", mode.title);
+                assert!(share < 1.0 || sample_count == JITTER_COUNT as usize);
+            }
+        }
+    }
+
     #[test]
     fn uniforms_have_the_layout_of_the_shader() {
         assert_eq!(std::mem::offset_of!(FrameUniforms, direction_to_sun), 256);
@@ -187,6 +215,7 @@ mod tests {
         assert_eq!(std::mem::offset_of!(FrameUniforms, jitter), 304);
         assert_eq!(std::mem::offset_of!(FrameUniforms, camera_right), 320);
         assert_eq!(std::mem::offset_of!(FrameUniforms, camera_cell), 368);
+        assert_eq!(std::mem::offset_of!(FrameUniforms, resolution_share), 380);
         assert_eq!(std::mem::offset_of!(FrameUniforms, camera_offset), 384);
         assert_eq!(std::mem::offset_of!(FrameUniforms, weather), 400);
         assert_eq!(size_of::<FrameUniforms>(), 432);

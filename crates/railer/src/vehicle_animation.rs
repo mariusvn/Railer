@@ -19,7 +19,7 @@ use crate::scene::ModelId;
 // overhead line.
 const CONTACT_WIRE_HEIGHT: f64 = 5.5;
 /// In cd/m2. The lamps are much brighter, but only towards the track.
-const HEADLIGHT_LUMINANCE: f32 = 100_000.0;
+const HEADLIGHT_LUMINANCE: f32 = 25_000.0;
 const TAIL_LIGHT_LUMINANCE: f32 = 8_000.0;
 // shortcut: the usual height of the lower lamps above the rails, until a vehicle needs another one.
 const LAMP_HEIGHT: f64 = 1.7;

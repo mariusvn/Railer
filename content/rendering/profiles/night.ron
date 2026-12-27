@@ -11,7 +11,7 @@
     // How much dust and droplets dim the light.
     aerosol_optical_depth: 0.12,
     // Share of the light spread by the lens.
-    bloom_intensity: 0.04,
+    bloom_intensity: 0.025,
     // At full intensity, the shutter stays open for 1/60 s.
     motion_blur_intensity: 0.8,
     // How strongly dark and bright parts are brought closer to each other. 0 changes nothing.
