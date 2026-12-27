@@ -10,7 +10,7 @@ import build123d as bd
 from cad import export, model
 
 from ..shared.steel_shapes import assembly, origin_marker
-from . import bogies, cars, nose, pantograph, side_layout
+from . import bogies, cars, nose, pantograph, saloon, side_layout
 from .body_shape import front_panel
 from .train_dimensions import *
 
@@ -60,6 +60,16 @@ def shifted(door, offset):
     return (door[0] - offset, door[1] - offset, *door[2:])
 
 
+def saloon_group(name, build, offset=0, turned=False):
+    """Inside of a car, a node of its own so that the engine chooses its level of detail alone."""
+
+    def moved(level):
+        mesh = build(level).moved(y=offset)
+        return mesh.half_turned() if turned else mesh
+
+    return assembly(f"saloon_{name}", levels(moved))
+
+
 def motor_car(name, turned):
     def build(level):
         mesh = cars.motor_car(level)
@@ -76,7 +86,8 @@ def motor_car(name, turned):
 
     wiper = placed(assembly("wiper", levels(blade)), f"wiper_{name}", x, y, z)
     doors = door_groups(name, shifted(side_layout.MOTOR_DOOR, MOTOR_CAR_MIDDLE), turned)
-    return assembly(f"car_{name}", [*levels(build), wiper, *doors])
+    inside = saloon_group(name, lambda level: saloon.motor_saloon(level, first_class=name == "m1"), -MOTOR_CAR_MIDDLE, turned)
+    return assembly(f"car_{name}", [*levels(build), wiper, *doors, inside])
 
 
 def pantograph_arms():
@@ -90,6 +101,7 @@ def pantograph_arms():
 
 def trailer(name, with_pantograph):
     parts = levels(lambda level: cars.trailer(level, with_pantograph)) + door_groups(name, side_layout.TRAILER_DOOR, False)
+    parts.append(saloon_group(name, saloon.trailer_saloon))
     return assembly(f"car_{name}", parts + ([pantograph_arms()] if with_pantograph else []))
 
 
