@@ -53,7 +53,15 @@ fn fragment_clouds(@builtin(position) position: vec4<f32>) -> @location(0) vec4<
         diffuse_transmission(depth),
     ) / PI;
 
-    let opacity = (1.0 - exp(-depth / max(layer_sine, 0.2))) * smoothstep(0.0, 0.01, above_horizon);
-    let color = aerial_perspective(sun_light + sky_light, direction * metres);
+    let overcast_share = frame.weather.hidden_sky_share * frame.weather.hidden_sky_share;
+    let horizon_fade = mix(smoothstep(0.0, 0.01, above_horizon), 1.0, overcast_share);
+    let opacity = (1.0 - exp(-depth / max(layer_sine, 0.2))) * horizon_fade;
+    // The shapes stay visible under a grey sky, but faint.
+    let relief = 0.85 + 0.3 * diffuse_transmission(depth);
+    let color = mix(
+        aerial_perspective(sun_light + sky_light, direction * metres),
+        fog_over_sky(overcast_sky(direction) * relief, direction),
+        overcast_share,
+    );
     return vec4<f32>(color * opacity, opacity);
 }

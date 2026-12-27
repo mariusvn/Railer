@@ -8,9 +8,19 @@
 const SKY_FOG_DISTANCE: f32 = 100000.0;
 const EVEN_PHASE: f32 = 0.07957747;
 
-// Illuminance on the ground from the sunlight scattered by the clouds and the fog.
+// Illuminance on the ground from the sunlight scattered by the clouds and the fog. Thick clouds
+// mix the light of the whole sky: even with a low sun, it comes out grey.
 fn diffused_sun_illuminance() -> vec3<f32> {
-    return sun_color() * frame.weather.diffused_sun_share;
+    let sun = sun_color();
+    let grey = dot(sun, vec3<f32>(0.2126, 0.7152, 0.0722)) * vec3<f32>(0.96, 1.0, 1.06);
+    return mix(sun, grey, frame.weather.hidden_sky_share) * frame.weather.diffused_sun_share;
+}
+
+// Luminance of a sky without any gap, three times brighter overhead than at the horizon, as
+// standardised by the CIE.
+fn overcast_sky(direction: vec3<f32>) -> vec3<f32> {
+    let zenith = sky_irradiance(vec3<f32>(0.0, 1.0, 0.0)) * 9.0 / (7.0 * PI);
+    return zenith * (1.0 + 2.0 * max(direction.y, 0.0)) / 3.0;
 }
 
 fn sky_irradiance(normal: vec3<f32>) -> vec3<f32> {
