@@ -80,7 +80,7 @@
     {"id": "S8", "stage": "6", "stream": "Rendering", "kind": "agent", "name": "Terrain materials", "tokens": 35, "machine_minutes": 0, "after": ["E5", "GR2"]},
     {"id": "B1", "stage": "6", "stream": "3D assets", "kind": "agent", "name": "Sète station and landmarks", "tokens": 95, "machine_minutes": 15, "after": ["G2", "D2"]},
     {"id": "B2", "stage": "6", "stream": "3D assets", "kind": "agent", "name": "Frontignan station", "tokens": 55, "machine_minutes": 9, "after": ["G2", "D2"]},
-    {"id": "B3", "stage": "6", "stream": "3D assets", "kind": "agent", "name": "Vic-Mireval station", "tokens": 40, "machine_minutes": 9, "after": ["G2", "D2"]},
+    {"id": "B3", "stage": "6", "stream": "3D assets", "kind": "agent", "name": "Vic-Mireval shelters (building demolished)", "tokens": 20, "machine_minutes": 4, "after": ["G2", "D2"]},
     {"id": "G6", "stage": "6", "stream": "Gate", "kind": "gate", "name": "GATE 6: Vic-Mireval - Sète at 400 km/h, batch R3", "tokens": 360, "machine_minutes": 80, "after": ["G5", "S2", "S4", "S5", "S6", "S7", "S8", "B1", "B2", "B3"]},
     {"id": "Q1", "stage": "7", "stream": "Rendering", "kind": "agent", "name": "Motion blur", "tokens": 25, "machine_minutes": 0, "after": ["GR2", "G5"]},
     {"id": "Q2", "stage": "7", "stream": "Rendering", "kind": "agent", "name": "Local exposure and colour profiles", "tokens": 30, "machine_minutes": 0, "after": ["GR2", "G5"]},

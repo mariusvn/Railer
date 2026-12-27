@@ -10,7 +10,7 @@ How the work of [PLAN.md](PLAN.md) is split, what blocks what, and what can run 
 | Measure | Value |
 |---|---|
 | Tasks | 74, plus 8 gates |
-| Everything one after the other | 16h34 |
+| Everything one after the other | 16h27 |
 | With 3 agents in parallel | 9h08 |
 | Lower limit, with unlimited agents | 8h37 |
 <!-- end:summary -->
@@ -61,9 +61,9 @@ What this means in practice:
 <!-- generated:agents -->
 | Agents | Duration | Saved |
 |---|---|---|
-| 1 | 11h00 | 34% |
+| 1 | 10h52 | 34% |
 | 2 | 9h14 | 44% |
-| 3 | 9h08 | 45% |
+| 3 | 9h08 | 44% |
 | 4 | 9h07 | 45% |
 | 6 | 9h06 | 45% |
 | 8 | 9h06 | 45% |
@@ -205,7 +205,7 @@ None of them blocks the work: the last column says what happens in the meantime.
 | **B1** | Sète station and landmarks | 3D assets | G2, D2 | 1h44 | 0h26 | 3h08 |
 | **B2** | Frontignan station | 3D assets | G2, D2 | 2h04 | 0h16 | 2h59 |
 | **S1** | Route cache and path-based loading | Rendering | E5 | 2h05 | 0h08 | 2h59 |
-| **B3** | Vic-Mireval station | 3D assets | G2, D2 | 2h11 | 0h14 | 2h54 |
+| **B3** | Vic-Mireval shelters (building demolished) | 3D assets | G2, D2 | 2h11 | 0h06 | 3h01 |
 | **S2** | Precomputed visibility and sky visibility | Rendering | S1, E6 | 2h13 | 0h07 | 2h59 |
 | **S7** | Generated ordinary buildings | Data and editor | I3, GR2 | 3h10 | 0h05 | 2h03 |
 | **S3** | GPU-driven drawing | Rendering | GR2 | 3h10 | 0h07 | 1h53 |

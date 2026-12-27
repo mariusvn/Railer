@@ -217,9 +217,9 @@
 <text x="16" y="1446" fill="#666666">S1</text><text x="52" y="1446" fill="#191919">Route cache and path-based loading</text>
 <path d="M503.5 1442H709.1" stroke="#b4b4b4" stroke-width="2"/>
 <rect x="495.5" y="1436" width="8.0" height="12" rx="3" fill="#b4b4b4"><title>Route cache and path-based loading: 2h05 to 2h13</title></rect>
-<text x="16" y="1466" fill="#666666">B3</text><text x="52" y="1466" fill="#191919">Vic-Mireval station</text>
-<path d="M516.5 1462H716.7" stroke="#b4b4b4" stroke-width="2"/>
-<rect x="501.6" y="1456" width="14.8" height="12" rx="3" fill="#b4b4b4"><title>Vic-Mireval station: 2h11 to 2h25</title></rect>
+<text x="16" y="1466" fill="#666666">B3</text><text x="52" y="1466" fill="#191919">Vic-Mireval shelters (building demolished)</text>
+<path d="M508.0 1462H716.7" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="501.6" y="1456" width="6.3" height="12" rx="3" fill="#b4b4b4"><title>Vic-Mireval shelters (building demolished): 2h11 to 2h17</title></rect>
 <text x="16" y="1486" fill="#666666">S2</text><text x="52" y="1486" fill="#191919">Precomputed visibility and sky visibility</text>
 <path d="M511.1 1482H716.7" stroke="#b4b4b4" stroke-width="2"/>
 <rect x="504.5" y="1476" width="6.6" height="12" rx="3" fill="#b4b4b4"><title>Precomputed visibility and sky visibility: 2h13 to 2h20</title></rect>
