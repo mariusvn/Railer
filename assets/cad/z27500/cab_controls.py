@@ -4,7 +4,7 @@ import math
 
 from ..shared.facets import FacetMesh
 from .cab_dials import DIALS
-from .cab_shapes import along_panel, body, cap, collar, disc, knob, pointer, sphere, turned_to
+from .cab_shapes import along_panel, body, cap, collar, curve, disc, knob, pointer, sphere, turned_to
 
 
 def power():
@@ -37,7 +37,8 @@ def reverser():
     mesh = FacetMesh()
     mesh.turned("satin_plastic", "x", (0, 0, 0), [(22, 0), (22, 14), (-12, 14), (-14, 12.4), (-14, 0)], 32)
     stations = [(4, 9, 6), (16, 8, 6), (34, 8.4, 6), (48, 12, 6.4), (60, 15.4, 6.6), (72, 15, 6.2), (79, 11, 5), (82, 5, 3)]
-    body(mesh, "gloss_plastic", [((-4, 0, z), (a, 0, 0), (0, b, 0)) for z, a, b in stations], 24, 0.62)
+    smoothed = curve(stations, 3)
+    body(mesh, "gloss_plastic", [((-4, 0, z), (a, 0, 0), (0, b, 0)) for z, a, b in smoothed], 40, 0.7)
     return mesh
 
 

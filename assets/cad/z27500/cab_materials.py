@@ -36,6 +36,7 @@ MATERIALS = {
     "cable_sheath": ("#141516", 0.0, 0.6),
     # Metal.
     "brushed_steel": ("#B9B7B1", 1.0, 0.3),
+    "pedal_steel": ("#A19F98", 1.0, 0.4),
     "screw_steel": ("#C9C6BC", 1.0, 0.26),
     "chrome": ("#D9D8D4", 1.0, 0.13),
     "satin_aluminium": ("#B5B6B5", 1.0, 0.35),
@@ -90,11 +91,11 @@ BEVELS = {
 # name: (layer of the engine, metres of one repetition, relief, colour). See content/surfaces.ron.
 SURFACES = {
     # Large surfaces.
-    "desk_skin": ("textured_paint", 0.15, 1.3, 0.8),
-    "dash_skin": ("textured_paint", 0.17, 1.4, 0.8),
-    "panel_laminate": ("textured_paint", 0.13, 1.1, 0.8),
+    "desk_skin": ("textured_paint", 0.15, 1.5, 0.5),
+    "dash_skin": ("textured_paint", 0.17, 1.5, 0.5),
+    "panel_laminate": ("textured_paint", 0.15, 1.3, 0.35),
     "cab_lining_paint": ("smooth_plastic", 0.4, 1.8, 1.0),
-    "cab_ceiling_paint": ("grained_plastic", 0.25, 1.2, 0.8),
+    "cab_ceiling_paint": ("textured_paint", 0.5, 1.0, 0.4),
     "cupboard_paint": ("painted_metal", 0.5, 1.5, 0.45),
     "cab_door_paint": ("painted_metal", 0.5, 1.4, 0.45),
     "window_frame_paint": ("painted_metal", 0.4, 1.6, 0.8),
@@ -117,6 +118,7 @@ SURFACES = {
     "cable_sheath": ("rubber", 0.2, 1.2, 1.0),
     # Metal.
     "brushed_steel": ("brushed_metal", 0.15, 1.6, 1.0),
+    "pedal_steel": ("worn_steel", 0.2, 1.2, 1.0),
     "satin_aluminium": ("anodised_aluminium", 0.15, 1.0, 1.0),
     "chrome": ("smooth_plastic", 0.25, 0.5, 0.4),
     "screw_steel": ("brushed_metal", 0.08, 1.2, 1.0),

@@ -49,7 +49,7 @@ def door():
     # Hinges, kick plate, outlet of the air.
     for z in (FLOOR + 220, FLOOR + 960, DOOR_TOP - 220):
         mesh.turned("brushed_steel", "y", (362, 0, 40), [(z - 55, 0), (z - 55, 9), (z - 18.4, 9), (z - 18.4, 7), (z - 17.6, 7), (z - 17.6, 9), (z + 55, 9), (z + 55, 0)], 16)
-    plate(mesh, "brushed_steel", 660, 190, 4, 42, 43.6, 0, FLOOR + 116)
+    plate(mesh, "pedal_steel", 660, 190, 4, 42, 43.6, 0, FLOOR + 116)
     for u in (-310, -105, 105, 310):
         for k in (-80, 80):
             screw(mesh, u, FLOOR + 116 + k, 43.6, 3.6)

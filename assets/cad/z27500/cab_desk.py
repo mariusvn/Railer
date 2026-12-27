@@ -654,7 +654,7 @@ def leg_space(level):
         plate(pads, "rubber_seal", 96, 9, 2, 0, 4, -192, -130 + index * 42, 2)
         plate(pads, "rubber_seal", 96, 9, 2, 0, 4, 192, -130 + index * 42, 2)
     # Pedal of the vigilance system, on its axis.
-    plate(pads, "brushed_steel", 262, 196, 10, 22, 27, 0, 20)
+    plate(pads, "pedal_steel", 262, 196, 10, 22, 27, 0, 20)
     for index in range(8):
         plate(pads, "rubber_seal", 236, 10, 3, 27, 31, 0, -58 + index * 22.4, 2)
     pads.turned("black_steel", "x", (0, -84, 16), [(-150, 0), (-150, 9), (150, 9), (150, 0)], 14)
