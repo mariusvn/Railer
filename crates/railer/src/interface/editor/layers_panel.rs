@@ -19,7 +19,13 @@ use crate::interface::widgets::{
 };
 
 /// In the order of `ROUTE_LAYERS`.
-const ROUTE_LAYER_TITLES: [&str; 4] = ["Track", "Terrain", "Scenery", "Kilometre points"];
+const ROUTE_LAYER_TITLES: [&str; 5] = [
+    "Track",
+    "Terrain",
+    "Scenery",
+    "Signals and signs",
+    "Kilometre points",
+];
 /// Drawn by the renderer, which only knows how to show them entirely.
 const TERRAIN_LAYER: usize = 1;
 const ROW_HEIGHT: f32 = 24.0;

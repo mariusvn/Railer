@@ -3,7 +3,7 @@
 use glam::{DVec2, DVec3};
 use railer_sim::format::scenery::{ObjectHeight, SceneryFile, SceneryId};
 use railer_sim::format::track::{
-    NodeId, NodeKind, Platform, PlatformId, SegmentId, Side, StartPose, TrackFile,
+    NodeId, NodeKind, Platform, PlatformId, SegmentId, Side, SignId, SignalId, StartPose, TrackFile,
 };
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +14,8 @@ use super::workspace::Workspace;
 
 pub const TRACK_LAYER: &str = "track";
 pub const SCENERY_LAYER: &str = "scenery";
+/// Of the signals too.
+pub const SIGNS_LAYER: &str = "signs";
 
 const SEARCH_STEP: f64 = 10.0;
 const REFINEMENT_COUNT: usize = 24;
@@ -41,6 +43,8 @@ pub enum ElementId {
     },
     Node(NodeId),
     Platform(PlatformId),
+    Signal(SignalId),
+    Sign(SignId),
     /// A bridge or a tunnel, counted from 0 in the file.
     Structure(usize),
     /// An object, a building, a vegetation area or a stretch of catenary.
@@ -56,6 +60,7 @@ fn priority(element: &ElementId, scenery: &SceneryFile) -> u8 {
     match element {
         ElementId::Handle { .. } => 0,
         ElementId::Node(_) => 1,
+        ElementId::Signal(_) | ElementId::Sign(_) => 2,
         ElementId::Scenery(id) if scenery.objects.iter().any(|object| object.id == *id) => 2,
         ElementId::Segment(_)
         | ElementId::LayoutElement { .. }
@@ -85,6 +90,8 @@ impl ElementId {
             }
             Self::Node(id) => track.nodes.iter().any(|node| node.id == *id),
             Self::Platform(id) => track.platforms.iter().any(|platform| platform.id == *id),
+            Self::Signal(id) => track.signals.iter().any(|signal| signal.id == *id),
+            Self::Sign(id) => track.signs.iter().any(|sign| sign.id == *id),
             Self::Structure(index) => *index < track.structures.len(),
             Self::Scenery(id) => scenery.ids().any(|known| known == *id),
             // Features are only looked for when they are used: there can be thousands.
@@ -177,6 +184,13 @@ impl Picker<'_> {
         if self.workspace.display(SCENERY_LAYER).is_visible {
             self.pick_scenery(&aim, &mut hits);
         }
+        if self.workspace.display(SIGNS_LAYER).is_visible {
+            hits.extend(self.signs().map(|(element, position)| Hit {
+                element,
+                position,
+                offset: aim.offset(position),
+            }));
+        }
         self.pick_features(&aim, &mut hits);
         hits.retain(|hit| hit.offset <= 1.0);
         let scenery = &self.content.scenery;
@@ -225,6 +239,27 @@ impl Picker<'_> {
                 Some(aim)
             }
         }
+    }
+
+    /// Signals and signs, where they stand along the track.
+    fn signs(&self) -> impl Iterator<Item = (ElementId, DVec3)> {
+        let track = &self.content.track;
+        let signals = track.signals.iter().map(|signal| {
+            (
+                ElementId::Signal(signal.id),
+                signal.segment,
+                signal.distance,
+            )
+        });
+        let signs = track
+            .signs
+            .iter()
+            .map(|sign| (ElementId::Sign(sign.id), sign.segment, sign.distance));
+        signals
+            .chain(signs)
+            .filter_map(|(element, segment, distance)| {
+                Some((element, self.survey.pose(segment, distance)?.position))
+            })
     }
 
     fn pick_track(&self, aim: &Aim, hits: &mut Vec<Hit>) {
@@ -502,6 +537,14 @@ impl Picker<'_> {
                 .extend(buildings.filter_map(|building| is_in(&building.footprint, building.id)));
             let vegetation = scenery.vegetation.iter();
             elements.extend(vegetation.filter_map(|area| is_in(&area.outline, area.id)));
+        }
+        if self.workspace.display(SIGNS_LAYER).is_visible {
+            let signs = self.signs();
+            elements.extend(
+                signs
+                    .filter(|(_, position)| is_point_inside(plan(*position)))
+                    .map(|(element, _)| element),
+            );
         }
         elements
     }

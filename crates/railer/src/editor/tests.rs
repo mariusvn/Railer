@@ -2,9 +2,13 @@ use glam::DVec2;
 use railer_import::{Area, Building, ImportedFeatures, PlantedArea, Source, SourceFile};
 use railer_sim::format::read_file;
 use railer_sim::format::scenery::{GeneratedBuilding, ObjectHeight, SceneryId, VegetationArea};
-use railer_sim::format::track::{SegmentId, StructureKind, TravelDirection};
+use railer_sim::format::signalling::SignallingFile;
+use railer_sim::format::track::{
+    NodeId, SegmentId, SignKind, SignalId, SignalKind, SignalMount, StructureKind, TravelDirection,
+};
 
 use super::layers::{Layer, LayerData};
+use super::signals::{Block, BlockEnd};
 use super::test_support::{TemporaryFolders, sample_content};
 use super::*;
 
@@ -333,6 +337,120 @@ fn cutting_and_joining_moves_nothing_attached() {
             "{kind}"
         );
     }
+}
+
+#[test]
+fn signals_and_signs_are_placed_changed_and_undone() {
+    let folders = TemporaryFolders::new("signals");
+    let mut editor = saved_editor(&folders);
+    let before = text(&editor);
+    let problems = |editor: &mut Editor| -> Vec<String> {
+        let found = editor.find_problems().iter();
+        found
+            .filter(|problem| {
+                ["protects", "announced", "same place"]
+                    .iter()
+                    .any(|words| problem.text.contains(words))
+            })
+            .map(|problem| problem.text.clone())
+            .collect()
+    };
+    let block = |editor: &Editor, id: SignalId| {
+        let rules =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/signalling/france.ron");
+        let rules: SignallingFile = read_file(&rules).unwrap();
+        Block::new(&editor.content().track, id, rules).unwrap()
+    };
+    // Trains that come back from the end of the route meet a switch without any signal before it.
+    assert_eq!(
+        problems(&mut editor),
+        [
+            "No signal protects switch 3 towards the start of segment 4",
+            "60 km/h announced on segment 1, but starts nowhere after it",
+        ]
+    );
+    assert_eq!(block(&editor, SignalId(1)).end, BlockEnd::TrackEnd);
+
+    // Segment 5 is laid backwards: its start is the end of the route.
+    let place = |distance: f64, direction: TravelDirection| EditCommand::AddSignal {
+        name: " C2 ".to_owned(),
+        kind: SignalKind::ProtectedStop,
+        segment: SegmentId(5),
+        distance,
+        direction,
+        mount: SignalMount::Left,
+        shows_reduced_speed: Some(30),
+    };
+    let outcome = editor
+        .apply(&request(vec![
+            place(400.0, TravelDirection::Forward),
+            place(400.0, TravelDirection::Backward),
+            EditCommand::AddSign {
+                kind: SignKind::ZoneStarts,
+                segment: SegmentId(1),
+                distance: 20.0,
+                direction: TravelDirection::Backward,
+                mount: SignalMount::Left,
+            },
+        ]))
+        .unwrap();
+    let [
+        ElementId::Signal(facing),
+        ElementId::Signal(leaving),
+        ElementId::Sign(sign),
+    ] = outcome.created[..]
+    else {
+        panic!("expected 2 signals and a sign, got {:?}", outcome.created);
+    };
+    assert!(problems(&mut editor).is_empty());
+    assert_eq!(editor.content().track.signals[1].name, "C2");
+    let found = block(&editor, SignalId(1));
+    assert_eq!(found.end, BlockEnd::Signal(leaving));
+    assert_eq!(found.switches, [NodeId(2), NodeId(3)]);
+    assert_eq!(found.stretches[3], (SegmentId(5), 500.0, 400.0));
+    assert!((found.length - 1279.7015).abs() < 0.001, "{}", found.length);
+    assert_eq!(block(&editor, facing).end, BlockEnd::TrackEnd);
+
+    let placed = text(&editor);
+    editor
+        .apply(&request(vec![
+            EditCommand::ChangeSignal {
+                signal: facing,
+                name: None,
+                kind: Some(SignalKind::Block),
+                distance: Some(100.0),
+                direction: None,
+                mount: Some(SignalMount::Above),
+                shows_reduced_speed: Some(0),
+            },
+            EditCommand::ChangeSign {
+                sign,
+                kind: Some(SignKind::Plate("G".to_owned())),
+                distance: None,
+                direction: None,
+                mount: None,
+            },
+        ]))
+        .unwrap();
+    let changed = &editor.content().track.signals[1];
+    assert_eq!(changed.mount, SignalMount::Above);
+    assert_eq!(changed.shows_reduced_speed, None);
+    // The signal protects no switch any more, and the plate starts no speed.
+    assert_eq!(problems(&mut editor).len(), 2);
+    editor.undo().unwrap();
+    assert_eq!(text(&editor), placed);
+
+    let elements = vec![
+        ElementId::Signal(facing),
+        ElementId::Signal(leaving),
+        ElementId::Sign(sign),
+    ];
+    editor.select(elements.clone()).unwrap();
+    editor
+        .apply(&request(vec![EditCommand::Delete { elements }]))
+        .unwrap();
+    assert!(editor.selection.is_empty());
+    assert_eq!(text(&editor), before);
 }
 
 /// As if they had been downloaded. The numbers are the identifiers and the places.

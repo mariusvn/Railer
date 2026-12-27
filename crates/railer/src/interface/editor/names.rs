@@ -2,17 +2,29 @@
 
 use railer_sim::format::scenery::SceneryId;
 use railer_sim::format::track::{
-    LayoutElement, NodeKind, Platform, ProfileElement, Segment, SegmentId, StructureKind,
+    LayoutElement, NodeKind, Platform, ProfileElement, Segment, SegmentId, Sign, SignId, SignKind,
+    Signal, SignalId, StructureKind,
 };
 
-use super::tool_row::{PLANT_MIXES, model_title};
+use super::tool_row::{PLANT_MIXES, model_title, sign_kind_title};
 use crate::editor::Editor;
 use crate::editor::elements::ElementId;
 use crate::editor::overlay::thousands;
+use crate::editor::signals::signal_name;
 
 pub fn find_segment(editor: &Editor, id: SegmentId) -> Option<&Segment> {
     let track = &editor.content().track;
     track.segments.iter().find(|segment| segment.id == id)
+}
+
+pub fn find_signal(editor: &Editor, id: SignalId) -> Option<&Signal> {
+    let track = &editor.content().track;
+    track.signals.iter().find(|signal| signal.id == id)
+}
+
+pub fn find_sign(editor: &Editor, id: SignId) -> Option<&Sign> {
+    let track = &editor.content().track;
+    track.signs.iter().find(|sign| sign.id == id)
 }
 
 /// Such as `Frontignan, V2`.
@@ -66,6 +78,18 @@ pub fn title(editor: &Editor, element: &ElementId) -> String {
             .map_or_else(String::new, |platform| {
                 format!("Platform, {}", platform_name(platform))
             }),
+        ElementId::Signal(id) => match find_signal(editor, *id) {
+            Some(signal) if !signal.name.is_empty() => format!("Signal {}", signal.name),
+            _ => format!("Signal {}", id.0),
+        },
+        ElementId::Sign(id) => {
+            find_sign(editor, *id).map_or_else(String::new, |sign| match sign.kind {
+                SignKind::SpeedAnnounced(speed) | SignKind::SpeedStarts(speed) => {
+                    format!("Sign, {speed} km/h")
+                }
+                _ => format!("Sign, {}", sign_kind_title(&sign.kind)),
+            })
+        }
         ElementId::Structure(index) => {
             track
                 .structures
@@ -120,6 +144,9 @@ pub fn label(editor: &Editor, element: &ElementId) -> String {
             .iter()
             .find(|platform| platform.id == *id)
             .map_or_else(String::new, platform_name),
+        ElementId::Signal(id) => find_signal(editor, *id).map_or_else(String::new, signal_name),
+        ElementId::Sign(id) => find_sign(editor, *id)
+            .map_or_else(String::new, |sign| sign_kind_title(&sign.kind).to_owned()),
         ElementId::Structure(index) => editor
             .content()
             .track

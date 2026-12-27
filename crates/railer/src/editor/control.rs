@@ -4,7 +4,7 @@ use glam::DVec2;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::elements::{ElementId, Pointer, SCENERY_LAYER, TRACK_LAYER};
+use super::elements::{ElementId, Pointer, SCENERY_LAYER, SIGNS_LAYER, TRACK_LAYER};
 use super::import::{ImportJob, ImportPlan};
 use super::layers::found_text;
 use super::problems::{Problem, Severity};
@@ -19,7 +19,13 @@ use crate::control::commands::{
 };
 
 /// Layers of the route itself, above those of the sources.
-pub const ROUTE_LAYERS: [&str; 4] = [TRACK_LAYER, "terrain", SCENERY_LAYER, "kilometre_points"];
+pub const ROUTE_LAYERS: [&str; 5] = [
+    TRACK_LAYER,
+    "terrain",
+    SCENERY_LAYER,
+    SIGNS_LAYER,
+    "kilometre_points",
+];
 
 pub static EDITOR_COMMANDS: &[Command] = &[
     Command {
@@ -50,7 +56,7 @@ pub static EDITOR_COMMANDS: &[Command] = &[
         method: "POST",
         path: "/editor/apply",
         query_parameters: &[],
-        description: "Changes the route. Fields: commands (applied together: all or none, in one undo step), and if needed name (of that step) and gesture (the same number during a whole drag: each request then replaces the previous one). Distances are in metres from the start of the segment, positions are [east, north]. Commands: rename_route (name), lay_from_sources (line), draw_track (points), add_parallel_track (segment, spacing), insert_switch (segment, distance, is_forward, side: Left or Right, turnout_radius, length), swap_switch_branches (node), cut_segment (segment, distance), join_segments (first, second), move_track_point (segment, distance, position), set_arc_radius (segment, element, radius), set_transition_length (segment, element, length), set_gradient (segment, start_distance, end_distance, per_mille), set_cant (segment, points: distance and millimetres), set_speed_limit (segment, start_distance, end_distance, kilometres_per_hour or null), set_structure (segment, start_distance, end_distance, kind: Bridge, Tunnel or null), add_platform (segment, start_distance, end_distance, side, station, track, height), change_platform (platform, and the fields to change: is_furnished false removes the lamp posts, benches and signs), set_earthworks (earthworks: slope_degrees, shoulder, ballast), add_object (model, position, height: {\"AboveGround\":{\"metres\":0}} or Absolute, heading_degrees), change_object (object, and the fields to change), move_object_to_footprint (object), import_buildings, import_vegetation, import_signals (adds those that are not there yet), add_building (footprint, height), change_building (building, footprint, height), add_vegetation (outline, plants, plants_per_hectare), change_vegetation (area, and the fields to change), add_catenary (segment, start_distance, end_distance, masts: concrete or steel_portal), change_catenary (catenary, start_distance, end_distance, masts), delete (elements, as in the selection).",
+        description: "Changes the route. Fields: commands (applied together: all or none, in one undo step), and if needed name (of that step) and gesture (the same number during a whole drag: each request then replaces the previous one). Distances are in metres from the start of the segment, positions are [east, north]. Commands: rename_route (name), lay_from_sources (line), draw_track (points), add_parallel_track (segment, spacing), insert_switch (segment, distance, is_forward, side: Left or Right, turnout_radius, length), swap_switch_branches (node), cut_segment (segment, distance), join_segments (first, second), move_track_point (segment, distance, position), set_arc_radius (segment, element, radius), set_transition_length (segment, element, length), set_gradient (segment, start_distance, end_distance, per_mille), set_cant (segment, points: distance and millimetres), set_speed_limit (segment, start_distance, end_distance, kilometres_per_hour or null), set_structure (segment, start_distance, end_distance, kind: Bridge, Tunnel or null), add_platform (segment, start_distance, end_distance, side, station, track, height), change_platform (platform, and the fields to change: is_furnished false removes the lamp posts, benches and signs), add_signal (kind: Block, ProtectedStop or Shunting, segment, distance, direction: Forward or Backward along the segment, mount: Left, Right or Above as its driver sees it, and if needed name and shows_reduced_speed), change_signal (signal, and the fields to change: shows_reduced_speed 0 removes its lamps), add_sign (kind: {\"SpeedAnnounced\":90}, {\"SpeedStarts\":90}, ZoneStarts, ZoneEnds, StopBoard or {\"Plate\":\"G\"}, segment, distance, direction, mount), change_sign (sign, and the fields to change), set_earthworks (earthworks: slope_degrees, shoulder, ballast), add_object (model, position, height: {\"AboveGround\":{\"metres\":0}} or Absolute, heading_degrees), change_object (object, and the fields to change), move_object_to_footprint (object), import_buildings, import_vegetation, import_signals (adds those that are not there yet), add_building (footprint, height), change_building (building, footprint, height), add_vegetation (outline, plants, plants_per_hectare), change_vegetation (area, and the fields to change), add_catenary (segment, start_distance, end_distance, masts: concrete or steel_portal), change_catenary (catenary, start_distance, end_distance, masts), delete (elements, as in the selection).",
         example_arguments: r#"-d '{"commands":[{"command":"cut_segment","segment":1,"distance":120}]}'"#,
         handler: apply,
     },
@@ -98,7 +104,7 @@ pub static EDITOR_COMMANDS: &[Command] = &[
         method: "POST",
         path: "/editor/select",
         query_parameters: &[],
-        description: "Changes the selection. One field: elements (a list of {\"segment\":1}, {\"layout_element\":{\"segment\":1,\"index\":0}}, profile_element and handle in the same way, {\"node\":1}, {\"platform\":1}, {\"structure\":0}, {\"scenery\":1}, {\"source_feature\":{\"source\":\"osm_railway\",\"feature\":\"way/1\"}}), or inside (corners [[east, north], ...] of a shape: what is entirely in it).",
+        description: "Changes the selection. One field: elements (a list of {\"segment\":1}, {\"layout_element\":{\"segment\":1,\"index\":0}}, profile_element and handle in the same way, {\"node\":1}, {\"platform\":1}, {\"signal\":1}, {\"sign\":1}, {\"structure\":0}, {\"scenery\":1}, {\"source_feature\":{\"source\":\"osm_railway\",\"feature\":\"way/1\"}}), or inside (corners [[east, north], ...] of a shape: what is entirely in it).",
         example_arguments: r#"-d '{"elements":[{"segment":1}]}'"#,
         handler: select,
     },
@@ -114,7 +120,7 @@ pub static EDITOR_COMMANDS: &[Command] = &[
         method: "POST",
         path: "/editor/layer",
         query_parameters: &[],
-        description: "Shows, hides or fades a layer: track, terrain, scenery, kilometre_points, or the id of an imported source. Hidden layers cannot be picked. Fields, all needed: layer, is_visible, opacity_percent.",
+        description: "Shows, hides or fades a layer: track, terrain, scenery, signs (with the signals), kilometre_points, or the id of an imported source. Hidden layers cannot be picked. Fields, all needed: layer, is_visible, opacity_percent.",
         example_arguments: r#"-d '{"layer":"osm_railway","is_visible":true,"opacity_percent":80}'"#,
         handler: display_layer,
     },
@@ -219,6 +225,8 @@ fn describe_editor(editor: &Editor) -> Value {
         "segments": content.track.segments.len(),
         "track_length": content.track.segments.iter().map(|segment| segment.length()).sum::<f64>(),
         "platforms": content.track.platforms.len(),
+        "signals": content.track.signals.len(),
+        "signs": content.track.signs.len(),
         "objects": content.scenery.objects.len(),
         "buildings": content.scenery.buildings.len(),
         "vegetation": content.scenery.vegetation.len(),

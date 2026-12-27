@@ -15,6 +15,7 @@ use super::commands::EditCommand;
 use super::document::RouteContent;
 use super::elements::ElementId;
 use super::layers::Layers;
+use super::signals::{Network, destination_name, leaving_by, signal_name};
 use super::survey::{Survey, area_of, clip, distance_to_outline, nearest_on_line, plan, world};
 
 /// What `railer_sim::track::Track` accepts between two connected segments.
@@ -67,7 +68,7 @@ const LARGEST_SHARED_AREA: f64 = 0.5;
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Severity {
-    /// A train cannot pass.
+    /// A train cannot pass, or not safely.
     Error,
     Warning,
 }
@@ -189,6 +190,7 @@ pub fn find_problems(
         finder.check_obstacles(segment.id, length);
     }
     finder.check_gradients();
+    finder.check_signals();
     finder.check_models(model_boxes);
     let mut problems = finder.problems;
     problems.sort_by(|first, second| {
@@ -341,6 +343,47 @@ impl Finder<'_> {
             leaving.position.distance(entering.position),
             leaving.orientation.angle_between(entering.orientation),
         ))
+    }
+
+    fn check_signals(&mut self) {
+        let survey = self.survey;
+        let network = Network::new(&self.content.track);
+        for (node, end) in network.unprotected_switches() {
+            let (segment, direction) = leaving_by(end);
+            let distance = match end {
+                SegmentEnd::Start(_) => 0.0,
+                SegmentEnd::End(_) => survey.length(segment).unwrap_or(0.0),
+            };
+            let destination = destination_name(survey, self.layers, segment, distance, direction);
+            let text = format!("No signal protects switch {} towards {destination}", node.0);
+            // Once when trains come by both branches.
+            let is_known = self.problems.iter().any(|problem| problem.text == text);
+            if let Some(pose) = survey.end_pose(end).filter(|_| !is_known) {
+                let element = ElementId::Node(node);
+                self.add(Severity::Error, pose.position, element, text, None);
+            }
+        }
+        for (sign, speed) in network.useless_announcements() {
+            if let Some(pose) = survey.pose(sign.segment, sign.distance) {
+                let text = format!(
+                    "{speed} km/h announced on segment {}, but starts nowhere after it",
+                    sign.segment.0
+                );
+                let element = ElementId::Sign(sign.id);
+                self.add(Severity::Warning, pose.position, element, text, None);
+            }
+        }
+        for (first, second) in network.signals_at_same_place() {
+            if let Some(pose) = survey.pose(second.segment, second.distance) {
+                let text = format!(
+                    "{} and {} are at the same place",
+                    signal_name(first),
+                    signal_name(second)
+                );
+                let element = ElementId::Signal(second.id);
+                self.add(Severity::Warning, pose.position, element, text, None);
+            }
+        }
     }
 
     fn check_ground(&mut self, segment: SegmentId, length: f64) {

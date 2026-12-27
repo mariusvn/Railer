@@ -10,12 +10,14 @@ mod layers_panel;
 mod line_mesh;
 mod map;
 mod map_painting;
+mod marks;
 mod names;
 mod problems_panel;
 mod profile;
 mod profile_view;
 mod properties;
 mod scenery_properties;
+mod signal_properties;
 mod status;
 mod test_drive;
 mod tool_row;
@@ -175,6 +177,8 @@ impl EditorRun<'_> {
             && selection.iter().all(|element| match element {
                 ElementId::Segment(_)
                 | ElementId::Platform(_)
+                | ElementId::Signal(_)
+                | ElementId::Sign(_)
                 | ElementId::Structure(_)
                 | ElementId::Scenery(_) => true,
                 ElementId::Node(id) => nodes

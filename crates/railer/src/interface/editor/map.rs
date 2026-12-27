@@ -4,15 +4,18 @@ use egui::{CursorIcon, PointerButton, Pos2, Response, Ui, Vec2};
 use glam::{DVec2, DVec3};
 use railer_import::laying::edit::TURNOUTS;
 use railer_sim::format::scenery::{ObjectHeight, SceneryId};
-use railer_sim::format::track::{Platform, SegmentId, Side};
+use railer_sim::format::track::{Platform, SegmentId, Side, SignalMount, TravelDirection};
 
 use super::EditorRun;
 use super::line_mesh::visible_share;
+use super::marks::MarkPlace;
 use super::profile::ProfileLine;
 use super::scenery_properties::owned_plants;
-use super::tool_row::{MASTS, PLANT_MIXES, SIDES, ToolOptions};
+use super::tool_row::{
+    MASTS, MOUNTS, PLANT_MIXES, REDUCED_SPEEDS, SIDES, SIGNAL_KINDS, ToolOptions, sign_kind,
+};
 use crate::editor::commands::EditCommand;
-use crate::editor::elements::{ElementId, Hit};
+use crate::editor::elements::{ElementId, Hit, SIGNS_LAYER};
 use crate::editor::overlay::{ElementShape, Outline, Overlay, TrackPlace};
 use crate::editor::survey::plan;
 use crate::editor::view::{Mode, Tool, ViewFrame};
@@ -24,6 +27,8 @@ const PICK_RADIUS: f64 = 8.0;
 const GRAB_RADIUS: f32 = 12.0;
 /// Between the pointer and a track that a tool works on.
 pub const TRACK_RADIUS: f32 = 16.0;
+/// The same for signals and signs, whose heads are beside the track.
+const MARK_RADIUS: f32 = 32.0;
 /// Of a cursor shared with the profile.
 const POINTED_RADIUS: f64 = 60.0;
 /// The ends of an element stay out of its handle, in metres.
@@ -68,6 +73,13 @@ pub struct TrackHandle {
     pub position: DVec3,
 }
 
+/// Where a signal or a sign is about to be placed.
+pub struct MarkTarget {
+    pub place: TrackPlace,
+    pub direction: TravelDirection,
+    pub mount: SignalMount,
+}
+
 pub struct MapState {
     pub options: ToolOptions,
     /// What was clicked since the start of a track or of an outline. East and north.
@@ -104,6 +116,13 @@ impl MapState {
                 ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
             } else if handle_at(run, frame, pointer).is_some() {
                 ui.ctx().set_cursor_icon(CursorIcon::Move);
+            }
+            // The options say what a click places.
+            if matches!(run.view.tool, Tool::Signal | Tool::Sign)
+                && let Some(target) = self.mark_target(run, frame, pointer)
+                && let Some(index) = MOUNTS.iter().position(|(mount, _)| *mount == target.mount)
+            {
+                self.options.mount = index;
             }
         }
 
@@ -313,7 +332,12 @@ impl MapState {
         let track_place = || run.overlay.track_at(frame, pointer, TRACK_RADIUS);
         match run.view.tool {
             Tool::Select | Tool::GradientPoint | Tool::Bridge | Tool::Tunnel => {
-                let hits = run.editor.pick(frame.pointer(pointer, PICK_RADIUS));
+                let mut hits = marks_at(run, frame, pointer);
+                let others = run.editor.pick(frame.pointer(pointer, PICK_RADIUS));
+                // Signals and signs are taken where they are drawn.
+                hits.extend(others.into_iter().filter(|hit| {
+                    !matches!(hit.element, ElementId::Signal(_) | ElementId::Sign(_))
+                }));
                 let chosen = choose(run, hits, is_added);
                 run.select_with(chosen, is_added);
             }
@@ -345,6 +369,35 @@ impl MapState {
                     });
                 }
             }
+            Tool::Signal => {
+                if let Some(target) = self.mark_target(run, frame, pointer) {
+                    run.apply(EditCommand::AddSignal {
+                        name: String::new(),
+                        kind: SIGNAL_KINDS[self.options.signal_kind].0,
+                        segment: target.place.segment,
+                        distance: target.place.distance,
+                        direction: target.direction,
+                        mount: target.mount,
+                        shows_reduced_speed: REDUCED_SPEEDS[self.options.reduced_speed].0,
+                    });
+                }
+            }
+            Tool::Sign => {
+                if let Some(target) = self.mark_target(run, frame, pointer) {
+                    let ToolOptions {
+                        sign_kind: index,
+                        sign_speed,
+                        ..
+                    } = self.options;
+                    run.apply(EditCommand::AddSign {
+                        kind: sign_kind(index, sign_speed, String::new()),
+                        segment: target.place.segment,
+                        distance: target.place.distance,
+                        direction: target.direction,
+                        mount: target.mount,
+                    });
+                }
+            }
             Tool::Object => {
                 let model = self.options.models.get(self.options.model).cloned();
                 if let Some((model, ground)) = model.zip(frame.ground(pointer)) {
@@ -358,6 +411,34 @@ impl MapState {
             }
             Tool::Platform | Tool::Catenary => {}
         }
+    }
+
+    /// On the nearest track, and on the side of the pointer unless it hangs above.
+    pub fn mark_target(
+        &self,
+        run: &EditorRun<'_>,
+        frame: &ViewFrame,
+        pointer: Pos2,
+    ) -> Option<MarkTarget> {
+        let place = run.overlay.track_at(frame, pointer, MARK_RADIUS)?;
+        let line = run.overlay.line(place.segment)?;
+        let is_forward = line.is_increasing_at(place.distance) == self.options.is_mark_increasing;
+        let direction = if is_forward {
+            TravelDirection::Forward
+        } else {
+            TravelDirection::Backward
+        };
+        let mount = match (MOUNTS[self.options.mount].0, place.side) {
+            (SignalMount::Above, _) => SignalMount::Above,
+            (_, Side::Left) if is_forward => SignalMount::Left,
+            (_, Side::Right) if !is_forward => SignalMount::Left,
+            _ => SignalMount::Right,
+        };
+        Some(MarkTarget {
+            place,
+            direction,
+            mount,
+        })
     }
 
     fn switch_at(&self, place: &TrackPlace) -> EditCommand {
@@ -422,11 +503,14 @@ impl MapState {
         }
     }
 
-    /// R turns the next object, the selected one, or the next switch.
+    /// R turns the next object, the selected one, or the next switch, signal or sign.
     pub fn turn(&mut self, run: &mut EditorRun<'_>) {
         let turned = |heading: f64| (heading + TURN_STEP_DEGREES).rem_euclid(360.0);
         match run.view.tool {
             Tool::Switch => self.options.is_switch_forward = !self.options.is_switch_forward,
+            Tool::Signal | Tool::Sign => {
+                self.options.is_mark_increasing = !self.options.is_mark_increasing;
+            }
             Tool::Object | Tool::Select => {
                 let objects = &run.editor.content().scenery.objects;
                 let selected = match run.editor.selection() {
@@ -546,6 +630,26 @@ fn selected_object_at(
     };
     let place = frame.project(position)?;
     (place.distance(pointer) <= 2.0 * GRAB_RADIUS).then_some((*id, position))
+}
+
+/// Signals and signs as they are drawn, the nearest first.
+fn marks_at(run: &EditorRun<'_>, frame: &ViewFrame, pointer: Pos2) -> Vec<Hit> {
+    if !run.editor.display(SIGNS_LAYER).is_visible {
+        return Vec::new();
+    }
+    let marks = run.overlay.marks.iter();
+    let mut hits: Vec<Hit> = marks
+        .filter_map(|mark| {
+            let distance = MarkPlace::new(frame, mark)?.distance_under(pointer)?;
+            Some(Hit {
+                element: mark.element.clone(),
+                position: mark.place.position,
+                offset: f64::from(distance),
+            })
+        })
+        .collect();
+    hits.sort_by(|first, second| first.offset.total_cmp(&second.offset));
+    hits
 }
 
 /// The best element under the pointer. Clicking the same place again goes to the next one.

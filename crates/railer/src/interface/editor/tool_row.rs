@@ -6,7 +6,7 @@ use std::path::Path;
 use egui::{Align2, Color32, CornerRadius, Key, Rect, Ui, pos2, vec2};
 use railer_import::laying::edit::TURNOUTS;
 use railer_sim::format::scenery::MastKind;
-use railer_sim::format::track::Side;
+use railer_sim::format::track::{Side, SignKind, SignalKind, SignalMount};
 
 use super::colours::{LOWERED, RAISED};
 use super::fields::{
@@ -57,6 +57,8 @@ pub fn describe_tool(tool: Tool) -> ToolDescription {
             "C",
             "Click a track. Signals and limits stay in place.",
         ),
+        Tool::Signal => ("Signal", Key::S, "S", "Click a track. R turns it."),
+        Tool::Sign => ("Sign", Key::N, "N", "Click a track. R turns it."),
         Tool::GradientPoint => (
             "Gradient point",
             Key::G,
@@ -109,6 +111,56 @@ pub const MASTS: [(MastKind, &str); 2] = [
 ];
 pub const SIDES: [(Side, &str); 2] = [(Side::Left, "Left"), (Side::Right, "Right")];
 
+pub const SIGNAL_KINDS: [(SignalKind, &str); 3] = [
+    (SignalKind::Block, "Block (sémaphore)"),
+    (SignalKind::ProtectedStop, "Protected stop (carré)"),
+    (SignalKind::Shunting, "Shunting (carré violet)"),
+];
+pub const SIGN_KIND_TITLES: [&str; 6] = [
+    "Speed announced",
+    "Speed starts",
+    "Zone starts (Z)",
+    "Zone ends (R)",
+    "Stop board",
+    "Other plate",
+];
+pub const MOUNTS: [(SignalMount, &str); 3] = [
+    (SignalMount::Left, "Left"),
+    (SignalMount::Right, "Right"),
+    (SignalMount::Above, "Above"),
+];
+pub const REDUCED_SPEEDS: [(Option<u32>, &str); 3] =
+    [(None, "None"), (Some(30), "30"), (Some(60), "60")];
+pub const USUAL_SIGN_SPEED: u32 = 90;
+
+/// The one of `SIGN_KIND_TITLES` with this index.
+pub fn sign_kind(index: usize, speed: u32, text: String) -> SignKind {
+    match index {
+        0 => SignKind::SpeedAnnounced(speed),
+        1 => SignKind::SpeedStarts(speed),
+        2 => SignKind::ZoneStarts,
+        3 => SignKind::ZoneEnds,
+        4 => SignKind::StopBoard,
+        _ => SignKind::Plate(text),
+    }
+}
+
+pub fn sign_kind_title(kind: &SignKind) -> &'static str {
+    SIGN_KIND_TITLES[match kind {
+        SignKind::SpeedAnnounced(_) => 0,
+        SignKind::SpeedStarts(_) => 1,
+        SignKind::ZoneStarts => 2,
+        SignKind::ZoneEnds => 3,
+        SignKind::StopBoard => 4,
+        SignKind::Plate(_) => 5,
+    }]
+}
+
+/// Kilometres per hour, from what was typed.
+pub fn sign_speed(typed: f64) -> u32 {
+    typed.round().max(1.0) as u32
+}
+
 /// Kept from one use of a tool to the next.
 pub struct ToolOptions {
     /// Drawn tracks go along those of the source.
@@ -119,6 +171,17 @@ pub struct ToolOptions {
     pub turnout: usize,
     /// Trains choose at the switch while going to the end of the segment.
     pub is_switch_forward: bool,
+    /// In `SIGNAL_KINDS`.
+    pub signal_kind: usize,
+    /// In `REDUCED_SPEEDS`.
+    pub reduced_speed: usize,
+    /// In `SIGN_KIND_TITLES`.
+    pub sign_kind: usize,
+    pub sign_speed: u32,
+    /// In `MOUNTS`. Signals and signs beside the track stand on the side of the pointer.
+    pub mount: usize,
+    /// Signals and signs are for the trains that go towards the increasing kilometre points.
+    pub is_mark_increasing: bool,
     /// Objects of the content packs.
     pub models: Vec<String>,
     pub model: usize,
@@ -136,6 +199,12 @@ impl ToolOptions {
             spacing: 3.6,
             turnout: 2,
             is_switch_forward: true,
+            signal_kind: 0,
+            reduced_speed: 0,
+            sign_kind: 0,
+            sign_speed: USUAL_SIGN_SPEED,
+            mount: 0,
+            is_mark_increasing: true,
             models: installed_models(),
             model: 0,
             object_heading: 0.0,
@@ -210,6 +279,7 @@ impl Row<'_> {
         &mut self,
         name: &str,
         value: &str,
+        unit: &str,
         is_enabled: bool,
         edit: &mut Option<FieldEdit>,
     ) -> Option<f64> {
@@ -222,7 +292,7 @@ impl Row<'_> {
             is_enabled,
         };
         let typed = show_text_field(self.ui, rect, name, value, look, edit);
-        self.show_label("m");
+        self.show_label(unit);
         self.end_group();
         typed.and_then(|text| parse_number(&text))
     }
@@ -343,11 +413,11 @@ fn show_options(
             let mut selected = usize::from(!options.follows_source);
             choose(row, "Follow", &["OpenStreetMap", "Nothing"], &mut selected);
             options.follows_source = selected == 0;
-            row.show_number("Smallest radius", SMALLEST_RADIUS, false, edit);
+            row.show_number("Smallest radius", SMALLEST_RADIUS, "m", false, edit);
         }
         Tool::Parallel => {
             let value = format!("{:.2}", options.spacing);
-            if let Some(spacing) = row.show_number("Spacing", &value, true, edit) {
+            if let Some(spacing) = row.show_number("Spacing", &value, "m", true, edit) {
                 options.spacing = spacing.abs();
             }
         }
@@ -355,6 +425,27 @@ fn show_options(
             let titles = turnout_titles();
             let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
             choose(row, "Turnout", &titles, &mut options.turnout);
+        }
+        Tool::Signal => {
+            let titles = SIGNAL_KINDS.map(|(_, title)| title);
+            choose(row, "Kind", &titles, &mut options.signal_kind);
+            let titles = MOUNTS.map(|(_, title)| title);
+            choose(row, "Stands", &titles, &mut options.mount);
+            let titles = REDUCED_SPEEDS.map(|(_, title)| title);
+            choose(row, "Reduced speed", &titles, &mut options.reduced_speed);
+        }
+        Tool::Sign => {
+            choose(row, "Kind", &SIGN_KIND_TITLES, &mut options.sign_kind);
+            let has_speed = matches!(
+                sign_kind(options.sign_kind, options.sign_speed, String::new()),
+                SignKind::SpeedAnnounced(_) | SignKind::SpeedStarts(_)
+            );
+            let value = options.sign_speed.to_string();
+            if let Some(speed) = row.show_number("Speed", &value, "km/h", has_speed, edit) {
+                options.sign_speed = sign_speed(speed);
+            }
+            let titles = MOUNTS.map(|(_, title)| title);
+            choose(row, "Stands", &titles, &mut options.mount);
         }
         Tool::Object => {
             let titles: Vec<String> = options
@@ -367,7 +458,7 @@ fn show_options(
         }
         Tool::Building => {
             let value = format!("{:.1}", options.building_height);
-            if let Some(height) = row.show_number("Height", &value, true, edit) {
+            if let Some(height) = row.show_number("Height", &value, "m", true, edit) {
                 options.building_height = height;
             }
         }

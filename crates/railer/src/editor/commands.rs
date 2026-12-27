@@ -22,7 +22,8 @@ use railer_sim::format::scenery::{
 };
 use railer_sim::format::track::{
     CantPoint, Node, NodeId, NodeKind, Platform, PlatformId, Segment, SegmentEnd, SegmentId, Side,
-    SpeedLimit, StructureKind, StructureSection, TrackFile,
+    Sign, SignId, SignKind, Signal, SignalId, SignalKind, SignalMount, SpeedLimit, StructureKind,
+    StructureSection, TrackFile, TravelDirection,
 };
 use railer_sim::track::Track;
 use serde::{Deserialize, Serialize};
@@ -163,6 +164,53 @@ pub enum EditCommand {
         #[serde(default)]
         is_furnished: Option<bool>,
     },
+    AddSignal {
+        /// As written on its plate. May be empty.
+        #[serde(default)]
+        name: String,
+        kind: SignalKind,
+        segment: SegmentId,
+        distance: f64,
+        direction: TravelDirection,
+        mount: SignalMount,
+        /// Kilometres per hour.
+        #[serde(default)]
+        shows_reduced_speed: Option<u32>,
+    },
+    ChangeSignal {
+        signal: SignalId,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        kind: Option<SignalKind>,
+        #[serde(default)]
+        distance: Option<f64>,
+        #[serde(default)]
+        direction: Option<TravelDirection>,
+        #[serde(default)]
+        mount: Option<SignalMount>,
+        /// 0 removes its lamps for reduced speeds.
+        #[serde(default)]
+        shows_reduced_speed: Option<u32>,
+    },
+    AddSign {
+        kind: SignKind,
+        segment: SegmentId,
+        distance: f64,
+        direction: TravelDirection,
+        mount: SignalMount,
+    },
+    ChangeSign {
+        sign: SignId,
+        #[serde(default)]
+        kind: Option<SignKind>,
+        #[serde(default)]
+        distance: Option<f64>,
+        #[serde(default)]
+        direction: Option<TravelDirection>,
+        #[serde(default)]
+        mount: Option<SignalMount>,
+    },
 
     SetEarthworks {
         earthworks: Earthworks,
@@ -237,7 +285,7 @@ pub enum EditCommand {
     },
 
     /// Segments (with what stands on them), switches (the diverging track is disconnected),
-    /// platforms, structures and scenery.
+    /// platforms, signals, signs, structures and scenery.
     Delete {
         elements: Vec<ElementId>,
     },
@@ -289,6 +337,10 @@ impl EditCommand {
             },
             Self::AddPlatform { .. } => "Platform added",
             Self::ChangePlatform { .. } => "Platform changed",
+            Self::AddSignal { .. } => "Signal placed",
+            Self::ChangeSignal { .. } => "Signal changed",
+            Self::AddSign { .. } => "Sign placed",
+            Self::ChangeSign { .. } => "Sign changed",
             Self::SetEarthworks { .. } => "Terrain under the track changed",
             Self::AddObject { .. } => "Object placed",
             Self::ChangeObject { .. } => "Object changed",
@@ -522,6 +574,92 @@ impl EditCommand {
                 replace(&mut platform.track, track_name);
                 replace(&mut platform.height, height);
                 replace(&mut platform.is_furnished, is_furnished);
+            }
+            Self::AddSignal {
+                name,
+                kind,
+                segment,
+                distance,
+                direction,
+                mount,
+                shows_reduced_speed,
+            } => {
+                let track = Arc::make_mut(&mut content.track);
+                let last_id = track.signals.iter().map(|signal| signal.id.0).max();
+                let id = SignalId(last_id.unwrap_or(0) + 1);
+                track.signals.push(Signal {
+                    id,
+                    name: name.trim().to_owned(),
+                    kind: *kind,
+                    segment: *segment,
+                    distance: *distance,
+                    direction: *direction,
+                    mount: *mount,
+                    shows_reduced_speed: *shows_reduced_speed,
+                });
+                outcome.created.push(ElementId::Signal(id));
+            }
+            Self::ChangeSignal {
+                signal: id,
+                name,
+                kind,
+                distance,
+                direction,
+                mount,
+                shows_reduced_speed,
+            } => {
+                let signal = Arc::make_mut(&mut content.track)
+                    .signals
+                    .iter_mut()
+                    .find(|signal| signal.id == *id)
+                    .with_context(|| format!("signal {} does not exist", id.0))?;
+                if let Some(name) = name {
+                    name.trim().clone_into(&mut signal.name);
+                }
+                replace(&mut signal.kind, kind);
+                replace(&mut signal.distance, distance);
+                replace(&mut signal.direction, direction);
+                replace(&mut signal.mount, mount);
+                if let Some(speed) = *shows_reduced_speed {
+                    signal.shows_reduced_speed = Some(speed).filter(|speed| *speed > 0);
+                }
+            }
+            Self::AddSign {
+                kind,
+                segment,
+                distance,
+                direction,
+                mount,
+            } => {
+                let track = Arc::make_mut(&mut content.track);
+                let last_id = track.signs.iter().map(|sign| sign.id.0).max();
+                let id = SignId(last_id.unwrap_or(0) + 1);
+                track.signs.push(Sign {
+                    id,
+                    kind: kind.clone(),
+                    segment: *segment,
+                    distance: *distance,
+                    direction: *direction,
+                    mount: *mount,
+                });
+                outcome.created.push(ElementId::Sign(id));
+            }
+            Self::ChangeSign {
+                sign: id,
+                kind,
+                distance,
+                direction,
+                mount,
+            } => {
+                let sign = Arc::make_mut(&mut content.track)
+                    .signs
+                    .iter_mut()
+                    .find(|sign| sign.id == *id)
+                    .with_context(|| format!("sign {} does not exist", id.0))?;
+                replace(&mut sign.kind, kind);
+                replace(&mut sign.distance, distance);
+                replace(&mut sign.direction, direction);
+                replace(&mut sign.mount, mount);
             }
             Self::Delete { elements } => delete(content, elements)?,
             _ => self.apply_to_scenery(content, layers, outcome)?,
@@ -887,6 +1025,22 @@ fn delete(content: &mut RouteContent, elements: &[ElementId]) -> anyhow::Result<
                     .position(|platform| platform.id == *id)
                     .with_context(|| format!("platform {} does not exist", id.0))?;
                 platforms.remove(index);
+            }
+            ElementId::Signal(id) => {
+                let signals = &mut Arc::make_mut(&mut content.track).signals;
+                let index = signals
+                    .iter()
+                    .position(|signal| signal.id == *id)
+                    .with_context(|| format!("signal {} does not exist", id.0))?;
+                signals.remove(index);
+            }
+            ElementId::Sign(id) => {
+                let signs = &mut Arc::make_mut(&mut content.track).signs;
+                let index = signs
+                    .iter()
+                    .position(|sign| sign.id == *id)
+                    .with_context(|| format!("sign {} does not exist", id.0))?;
+                signs.remove(index);
             }
             ElementId::Structure(_) => {}
             ElementId::Scenery(id) => delete_scenery(Arc::make_mut(&mut content.scenery), *id)?,
