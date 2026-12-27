@@ -90,9 +90,8 @@ def panel_sheets(level):
     mesh.add(on_panel("left", sheet))
     right = [(-u, v) for u, v in left][::-1]
     first, last, bottom, high = BAR_WINDOW
-    pieces = [clipped(right, 0, first, False), clipped(right, 0, last, True)]
-    between = clipped(clipped(right, 0, first, True), 0, last, False)
-    pieces += [clipped(between, 1, bottom, False), clipped(between, 1, high, True)]
+    middle = (first + last) / 2
+    pieces = around_hole(right, middle, [(middle, bottom), (first, bottom), (first, high), (middle, high)], [(middle, high), (last, high), (last, bottom), (middle, bottom)])
     sheet = FacetMesh()
     panel_plate(sheet, right, level, pieces=pieces)
     mesh.add(on_panel("right", sheet))
@@ -100,19 +99,23 @@ def panel_sheets(level):
     outline = [OUTER_FOOT, low, high, OUTER_HEAD]
     for name, side in (("outer_left", outline), ("outer_right", [(-u, v) for u, v in outline[::-1]])):
         sheet = FacetMesh()
-        panel_plate(sheet, side, level, pieces=None if level else around_hole(side, *AIR_VENTS[name], 47))
+        u, v = AIR_VENTS[name]
+        half = lambda start: [(u + 47 * math.cos(start - math.pi * k / 20), v + 47 * math.sin(start - math.pi * k / 20)) for k in range(21)]
+        panel_plate(sheet, side, level, pieces=None if level else around_hole(side, u, half(-math.pi / 2), half(math.pi / 2)))
         mesh.add(on_panel(name, sheet))
     return mesh
 
 
-def around_hole(outline, u, v, radius, steps=20):
-    """The outline in two pieces, left and right of a round hole."""
+def around_hole(outline, u, left_side, right_side):
+    """The outline in two pieces, cut upright at u through a hole.
+
+    The left side of the hole is given upwards, its right side downwards, both from the cut to the cut.
+    """
     pieces = []
-    for keep_right, start, turn in ((False, -math.pi / 2, -math.pi), (True, math.pi / 2, -math.pi)):
+    for keep_right, side in ((False, left_side), (True, right_side)):
         piece = clipped(outline, 0, u, keep_right)
-        arc = [(u + radius * math.cos(start + turn * k / steps), v + radius * math.sin(start + turn * k / steps)) for k in range(steps + 1)]
         cut = next(k for k in range(len(piece)) if abs(piece[k][0] - u) < 1e-6 and abs(piece[(k + 1) % len(piece)][0] - u) < 1e-6)
-        pieces.append(piece[: cut + 1] + arc + piece[cut + 1 :])
+        pieces.append(piece[: cut + 1] + side + piece[cut + 1 :])
     return pieces
 
 
@@ -315,11 +318,11 @@ def air_vent(mesh, u, v, level):
 
 def door_handle(mesh, u, v):
     """Conical handle of the door closing switch, to the left of its axis."""
-    collar(mesh, "brushed_steel", u, v, [(1.5, 13), (4, 13), (5, 12), (5, 9), (15, 9)], 32)
+    collar(mesh, "chrome", u, v, [(1.5, 13), (4, 13), (5, 12), (5, 9), (15, 9)], 32)
     # (distance along the handle, half width, half thickness, middle of the thickness)
     stations = [(14, 3, 3, 21), (12.6, 8, 5, 21), (8, 12.4, 7, 21.4), (0, 14.6, 8.4, 22), (-10, 13.8, 8.2, 22.4), (-26, 10.4, 7, 23), (-48, 7.4, 5.4, 24), (-68, 5.4, 4, 24.6), (-76, 4, 3, 24.8), (-79, 1.6, 1.4, 24.8)]
     body(mesh, "gloss_plastic", [((u + a, v, w), (0, half, 0), (0, 0, thick)) for a, half, thick, w in stations], 24)
-    disc(mesh, "brushed_steel", u, v, 30.6, 3, 14)
+    disc(mesh, "chrome", u, v, 30.6, 3, 14)
 
 
 def door_buttons(mesh, left, right, square, v, moving, level):
@@ -366,7 +369,7 @@ def switch_box(mesh, level):
     for u, v in ((-9, -140), (91, -140)):
         plate(mesh, "switch_plastic", 20, 40, 1.6, 8, 9.6, u, v)
     # Key switch: a barrel in a milled ring.
-    collar(mesh, "brushed_steel", 70, -82, [(8, 14), (9.6, 14), (10.4, 13), (10.4, 10.4)], 36)
+    collar(mesh, "chrome", 70, -82, [(8, 14), (9.6, 14), (10.4, 13), (10.4, 10.4)], 36)
     collar(mesh, "brass", 70, -82, [(10.4, 10.4), (11.6, 10), (12.2, 9)], 30)
     disc(mesh, "brass", 70, -82, 12.2, 9, 30)
     disc(mesh, "joint_shadow", 70, -79.6, 12.35, 2.6, 14)
@@ -445,7 +448,7 @@ def desk_fittings(level):
         for side in (-1, 1):
             for k in range(52):
                 y = -51 + k * 2
-                slot.polygon("rubber_seal", [(side * 7, y - side * 0.8, 10), (side * 7, y + side * 0.8, 10), (side * 0.3, y + side * 0.5, 7.6)])
+                slot.polygon("slot_brush", [(side * 7, y - side * 0.8, 10), (side * 7, y + side * 0.8, 10), (side * 0.3, y + side * 0.5, 7.6)])
         for y in (-61, 61):
             socket_screw(slot, 0, y, 4, 2.6)
     mesh.add(tilted(slot, -419, -225, 22))

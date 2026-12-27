@@ -313,20 +313,20 @@ def gauge(mesh, item, radius, level):
     """Round pressure gauge: flange, bezel, printed face behind a glass."""
     u, v, face = item.u, item.v, item.width / 2
     if level:
-        collar(mesh, "satin_plastic", u, v, [(0, radius), (6, radius - 1), (13, face + 3), (13, face), (item.lift, face)], 12)
+        collar(mesh, "instrument_black", u, v, [(0, radius), (6, radius - 1), (13, face + 3), (13, face), (item.lift, face)], 12)
         return
     profile = [
         (0, radius + 0.4), (3.8, radius + 0.3), (5, radius - 0.4), (5.6, radius - 1.6), (5.6, face + 4.4), (11.4, face + 4), (12.8, face + 3.4),
         (13.6, face + 2.2), (13.6, face + 1.2), (12.8, face + 0.5), (item.lift, face - 0.2),
     ]  # fmt: skip
-    collar(mesh, "satin_plastic", u, v, profile, 56)
+    collar(mesh, "instrument_black", u, v, profile, 56)
     for k in range(4):
         angle = math.radians(45 + 90 * k)
         screw(mesh, u + (radius - 3.2) * math.cos(angle), v + (radius - 3.2) * math.sin(angle), 5.6, 1.5)
     disc(mesh, "dial_glass", u, v, 11.9, face + 0.4, 40)
 
 
-def square_frame(mesh, u, v, width, height, face_width, face_height, depth, face_depth, material="satin_plastic", level=0, radius=3.5, glass=False):
+def square_frame(mesh, u, v, width, height, face_width, face_height, depth, face_depth, material="instrument_black", level=0, radius=3.5, glass=False):
     """Instrument housing with a sunken face."""
     lip = min(6, (width - 4 - face_width) / 2, (height - 4 - face_height) / 2)
     if level:

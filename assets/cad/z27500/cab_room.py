@@ -290,8 +290,8 @@ def overhead_panels(level):
         frame(key, "satin_plastic", [(50, 50, 0), (50, 50, 4), (48, 48, 6)], 4, 4)
         key.polygon("satin_plastic", at_height(rounded(48, 48, 3, 4), 6))
         collar(key, "satin_plastic", 0, 0, [(6, 17.6), (12, 17), (13.4, 15.8), (13.4, 12), (8, 11)], 36)
-        collar(key, "brushed_steel", 0, 0, [(8, 11), (11, 9.6), (11, 8.4)], 28)
-        disc(key, "brushed_steel", 0, 0, 11, 8.4, 28)
+        collar(key, "chrome", 0, 0, [(8, 11), (11, 9.6), (11, 8.4)], 28)
+        disc(key, "chrome", 0, 0, 11, 8.4, 28)
         key.box("joint_shadow", (-1.2, 1.2), (-5, 5), (11, 11.15), without=("bottom",))
         right.add(tilted(key, 214, 230, 6))
         left.add(tilted(knob(), -166, 91, -4).moved(z=1.5))
@@ -330,7 +330,7 @@ def panel_housing(level):
     screen(mesh, "panel_laminate", [start, low, head, inner])
     screen(mesh, "desk_skin", [low, (wall_x(low[2]) + 4, low[1], low[2]), (sill[0] + 4, *sill[1:]), head])
     # Strip behind the foot of the overhead panel, for an eye below its edge.
-    lip = [overhead.place(u, v + 26, -5) for u, v in (OVERHEAD_OUTER_EDGE[0], OVERHEAD_INNER_FOOT)]
+    lip = [overhead.place(u + 14, v + 26, -6) for u, v in (OVERHEAD_OUTER_EDGE[0], (0, OVERHEAD_INNER_FOOT[1]))]
     screen(mesh, "joint_shadow", [low, start, lip[1], lip[0]])
     # Behind the corner where the lining, the end of the dash and the overhead panel meet.
     screen(mesh, "cab_lining_paint", [(706, -430, 280), (706, -430, 640), (706, -92, 640), (706, -92, 400)][::-1])
@@ -420,7 +420,7 @@ def wall_fittings(hole):
     # Two locks at the head of the frame, as on the photo of the cabinet.
     for s in (first + 40, last - 40):
         z = low - 20
-        mesh.turned("brushed_steel", "x", (0, s, z), wall_boss(wall_x(z), 13, 10), 20)
+        mesh.turned("chrome", "x", (0, s, z), wall_boss(wall_x(z), 13, 10), 20)
     # Handle of the sash.
     middle, z = (first + last) / 2, low + 44
     x = wall_x(z, 58)
@@ -435,7 +435,7 @@ def wall_fittings(hole):
         mesh.prism("satin_plastic", "y", [(x + 30, z - 28), (x - 23, z - 28), (x - 32, z - 19), (x - 32, z + 13), (x - 19, z + 30), (x + 16, z + 32)], sorted((s, s + math.copysign(5, s - middle))))
     bottom = z - 62
     slab(mesh, "blind_cloth", [(x + 2, last - 10, z - 24), (x + 2, first + 10, z - 24), (x + 2 + 12, first + 10, bottom), (x + 2 + 12, last - 10, bottom)], 1.2)
-    mesh.bar("brushed_steel", [(x + 14, first + 8, bottom), (x + 14, last - 8, bottom)], 11, 12)
+    mesh.bar("satin_aluminium", [(x + 14, first + 8, bottom), (x + 14, last - 8, bottom)], 11, 12)
     mesh.box("satin_plastic", (x + 10, x + 14), (middle - 14, middle + 14), (bottom - 34, bottom - 4))
     # Rounded trims in the corners of the lining.
     corner = [(wall_x(z) - 1, BULKHEAD - 1, z) for z in (FLOOR, -500, -100, 0, 200, 420, 660, 740, 930, 1015, CEILING)]
@@ -551,7 +551,7 @@ def floor(level):
     ground = Panel((0, 0, FLOOR), (0, 0, 1), (0, -1, 0))
     fittings = FacetMesh()
     # Trap of checker plate in its frame, with two rings.
-    frame(fittings, "brushed_steel", [(640, 420, 0), (640, 420, 1.6), (636, 416, 2.6), (612, 392, 2.6), (610, 390, 0.4)], 10, 4, 0, -1290)
+    frame(fittings, "satin_aluminium", [(640, 420, 0), (640, 420, 1.6), (636, 416, 2.6), (612, 392, 2.6), (610, 390, 0.4)], 10, 4, 0, -1290)
     plate(fittings, "cab_floor_plate", 606, 386, 7, 0.4, 3, 0, -1290)
     for u in (-240, 240):
         frame(fittings, "brushed_steel", [(76, 40, 3), (76, 40, 4.4), (72, 36, 5), (58, 22, 5), (56, 20, 3.1)], 8, 4, u, -1290)
@@ -561,7 +561,7 @@ def floor(level):
         for v in (-1110, -1470):
             screw(fittings, u, v, 3, 5)
     # Metal strip along the footrest.
-    plate(fittings, "brushed_steel", 520, 34, 2, 0, 3, 0, -346)
+    plate(fittings, "satin_aluminium", 520, 34, 2, 0, 3, 0, -346)
     for u in (-220, -75, 75, 220):
         screw(fittings, u, -346, 3, 4)
     mesh.add(on(ground, fittings))
@@ -589,7 +589,7 @@ def sun_blind(level):
     if level:
         mesh.box("brushed_steel", (-650, 650), (at(low) - 8, at(low) + 6), (low - 16, low))
         return mesh
-    mesh.bar("brushed_steel", [(-652, at(low) - 1, low - 8), (652, at(low) - 1, low - 8)], 17, 16)
+    mesh.bar("satin_aluminium", [(-652, at(low) - 1, low - 8), (652, at(low) - 1, low - 8)], 17, 16)
     for side in (-1, 1):
         mesh.turned("satin_plastic", "x", (0, at(low) - 1, low - 8), drum(side * 650, side * 676, 11), 20)
         mesh.bar("brushed_steel", [(side * foot[0], *foot[1:]), (side * head[0], *head[1:])], 3, 8)

@@ -231,6 +231,8 @@ def bevel_hard_edges(node, width_of_material):
     select_only([node])
     modifier = node.modifiers.new("normals", "WEIGHTED_NORMAL")
     modifier.keep_sharp = True
+    # The largest face of a corner decides nearly alone.
+    modifier.weight = 100
     bpy.ops.object.modifier_apply(modifier=modifier.name)
 
 

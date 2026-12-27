@@ -40,9 +40,9 @@ def door():
     plate(mesh, "brushed_steel", 52, 210, 8, 42, 46, -306, FLOOR + 980)
     for k in (-92, 92):
         socket_screw(mesh, -306, FLOOR + 980 + k, 46, 4, "screw_steel")
-    collar(mesh, "brushed_steel", -306, FLOOR + 1010, [(46, 17), (52, 17), (54, 15), (54, 10), (78, 10)], 28)
+    collar(mesh, "chrome", -306, FLOOR + 1010, [(46, 17), (52, 17), (54, 15), (54, 10), (78, 10)], 28)
     lever = [(-306, FLOOR + 1010, 74), (-300, FLOOR + 1010, 84), (-288, FLOOR + 1010, 88), (-190, FLOOR + 1010, 88), (-182, FLOOR + 1010, 82)]
-    mesh.bar("brushed_steel", lever, 19, 16)
+    mesh.bar("chrome", lever, 19, 16)
     collar(mesh, "brass", -306, FLOOR + 930, [(46, 13), (50, 13), (51, 12)], 24)
     disc(mesh, "brass", -306, FLOOR + 930, 51, 12, 24)
     mesh.box("joint_shadow", (-307.2, -304.8), (FLOOR + 924, FLOOR + 936), (51, 51.2), without=("bottom",))

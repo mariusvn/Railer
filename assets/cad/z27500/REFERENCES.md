@@ -127,6 +127,7 @@ No photo of a Z 27500 cab with a free licence was found. The photos show its sis
 | [Speedometer and KVB](http://autorails.free.fr/Agc/DSCI0031.JPG), [right side](http://autorails.free.fr/Agc/DSCI0014.JPG), [cabinet](http://autorails.free.fr/Agc/DSCI0035.JPG) | B 81500: indicator box, information screen, overhead panel, cabinet under the side window | none stated |
 | [Manual of Les Compagnons du Rail](https://dl.lescompagnonsdurail.fr/Manuels/Documentation_ZGC.pdf), page 12 | Names of the controls of a Z 27500. Read for facts only | all rights reserved |
 | [Quimper - Brest cab ride](https://www.youtube.com/watch?v=mWNe2lehex4) | B 82500, still pictures: dash and windscreen pillars from the driver's side | all rights reserved |
+| [Seat brochure of a manufacturer](https://grammer.com/media/01_content/02_products/aftermarket/rail_bus/grammer_railway_brochure_driver_seats_20240731.pdf) | Photos, front and side drawings of railway driver's seats: bellows, rails, side covers, headrest. General type only, **not** the seat of this train | all rights reserved |
 | [Z 27884, Cerbère](https://commons.wikimedia.org/wiki/File:Z27884-ter-lio-occitanie-voie-b-cerbere1.jpg) | Dash and sun blind of a Z 27500, through the windscreen | CC BY-SA 4.0 |
 
 ### Method
@@ -140,16 +141,25 @@ The positions of the cameras and of 70 points were solved together from six phot
 | Place of the whole desk in the car | ±50 mm along the car, ±40 mm in height |
 | Lining around the windscreen | edge straight and measured on the photos. The exterior glass bulges in front of it, so the black joint is up to about 3 cm too wide at mid-height, seen from the seat |
 | Floor, y = 1.470 | estimated: 0.98 m below the side window as on the photo of the cabinet, one step above the 1.260 m floor |
-| Cabinet under the right window | proportions from one photo, ±50 mm |
-| Texts of the smallest labels, layout of the indicator box | partly read, partly plausible |
-| Seat, ceiling, bulkhead, door, left cupboard, ladder and extinguisher, roller of the blind, footrest | **estimated, no photo**. The striped arm covers, the red folding object and the guide wires are on the photos |
+| Cabinet under the right window | proportions from one photo, ±50 mm. Clear cover, sealed knobs, breakers, lock, step of checker plate and document pocket are on it |
+| Lower edge of the overhead panels | on the photos it touches the top of the outer panels: it was lowered by 38 mm at the outer end, and the space behind is closed |
+| Texts of the smallest labels, layout of the indicator box | partly read, partly plausible. "POSSIBILITE UM" on the yellow sticker is half hidden on every photo |
+| Seat | **no photo of it was found**: general type from the brochure above. The striped arm covers are on the photos |
+| Ceiling, reading lamp, loudspeaker, bulkhead, door, left cupboard, extinguisher, hooks, handrails, conduits, floor trap, roller of the blinds, footrest, pedal, inside of the leg space | **estimated, no photo**. The red folding object and the guide wires are on the photos |
+| Two sheets of paper (reminder, line sheet) | our own drawings. A sheet at the place of the reminder is on the photo of the B 81500; the line sheet on the document box is an addition. Its times are left blank |
 | Angles of the handles and switches | estimated, order of the positions read on the stickers |
 
 Differences between the sisters: the radio is the GSM-R one of the B 82500, as on the picture of the Z 27500 in the manual. The B 82500 has one more red button on the left panel, not modelled.
 
+### Finishes
+
+`cab_materials.py` holds the colour, metal and roughness of each finish, the width of its cut edges and its row in `content/surfaces.ron`. Colours were compared with the white label plates and the paper beside them on two flash photos, then judged by eye: about ±10 %. The desk, the document box and the dark panels have a structured paint, clear on the photo of the B 82500 (sparkle in raking light).
+
+`python assets/cad/z27500/cab_build.py [DIRECTORY]` runs every step. The moving parts have no reduced level: an automatic one removed the needles and garbled the lamps, and the engine used it from the seat, since those parts cover less than 140 pixels.
+
 ### Fit with the exterior
 
-- Hide `car_m1` in cab view, as `cab.ron` says. The cab closes every opening by itself, and the wiper is a node of its own that stays visible. The cab has no glass, so that the exterior one is not doubled in outside views.
+- Hide `car_m1` in cab view, as `cab.ron` says. The cab closes every opening by itself, and the wiper is a node of its own that stays visible. Its windows have no glass, so that the exterior one is not doubled in outside views. The dials, the bar indicators and the cabinet have theirs (`dial_glass`, `clear_cover`).
 - In outside views show both. The cab stays 48 mm or more inside the skin, except the black joints of the windows, which stop just behind the glass, and it touches neither the bulkhead (z = 9.110) nor the coupler recess.
 - For M2, turn the same model by half a turn around Y at the place of `car_m2`: the shell is the same one turned round.
 

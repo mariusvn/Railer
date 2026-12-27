@@ -535,7 +535,7 @@ def draw_memo(canvas):
     canvas.line([(-width / 2 + 10, height / 2 - 28), (width / 2 - 10, height / 2 - 28)], INK, 0.5)
     lines = (
         "PRISE DE SERVICE", "- ESSAI DE FREIN COMPLET", "- ESSAI VACMA ET RADIO", "- CONTROLE DES FEUX", "- NIVEAU DE SABLE", "",
-        "AVANT DÉPART", "- PORTES FERMEES, LAMPE ETEINTE", "- SIGNAL OUVERT, HEURE VERIFIEE", "- AUTORISATION DE DEPART RECUE", "",
+        "AVANT DEPART", "- PORTES FERMEES, LAMPE ETEINTE", "- SIGNAL OUVERT, HEURE VERIFIEE", "- AUTORISATION DE DEPART RECUE", "",
         "CHANGEMENT DE CABINE", "- INVERSEUR AU NEUTRE", "- MANIPULATEUR RETIRE", "- FREIN D'IMMOBILISATION SERRE",
     )  # fmt: skip
     for index, line in enumerate(lines):
