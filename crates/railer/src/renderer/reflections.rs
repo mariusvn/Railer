@@ -1,5 +1,6 @@
 //! Reflections of what is in the image, on smooth surfaces: water, polished rails, windows and
-//! anything wet. A ray is followed in the depth image, at half resolution. Where it finds nothing,
+//! anything wet. A ray is followed in the depth image, for each pixel or at half
+//! resolution, as the quality level says. Where it finds nothing,
 //! the reflection of the sky that the lighting already gave stays.
 
 use super::fullscreen_pass::{FullscreenPass, create_bind_group};
@@ -25,6 +26,8 @@ pub struct ReflectionPass<'a> {
     pub normal: &'a wgpu::TextureView,
     pub material: &'a wgpu::TextureView,
     pub ambient_occlusion: &'a wgpu::TextureView,
+    /// Of the quality level.
+    pub pixel_size: u32,
     pub timer: Option<PassTimer<'a>>,
 }
 
@@ -39,8 +42,8 @@ impl ReflectionPass<'_> {
         let reflections = texture_pool.acquire(
             device,
             TextureKey {
-                width: image_size.width.div_ceil(2),
-                height: image_size.height.div_ceil(2),
+                width: image_size.width.div_ceil(self.pixel_size),
+                height: image_size.height.div_ceil(self.pixel_size),
                 format: COLOR_FORMAT,
             },
         );

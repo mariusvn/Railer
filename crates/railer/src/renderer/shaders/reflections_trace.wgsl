@@ -11,6 +11,10 @@ const REFINEMENT_COUNT: u32 = 5u;
 // Metres.
 const LONGEST_RAY: f32 = 5000.0;
 const NEAREST_DISTANCE: f32 = 0.1;
+// Things are taken to be this thick, plus a share of their distance: thin levers in the cab, masts and
+// walls farther.
+const LEAST_THICKNESS: f32 = 0.02;
+const THICKNESS_SHARE: f32 = 0.055;
 // Share of the image, from its edges, over which the reflections fade.
 const EDGE_FADE: f32 = 0.08;
 // Already exposed. A lamp seen in a ripple would leave sparks.
@@ -73,7 +77,7 @@ fn fragment_reflection_trace(@builtin(position) position: vec4<f32>) -> @locatio
     let reflected = reflected_ray(direction, normal);
     let surface_distance = linear_depth(depth);
     // Away from the surface, which would otherwise reflect itself.
-    let origin = surface_position + normal * max(0.01, surface_distance * 0.002);
+    let origin = surface_position + normal * max(0.003, surface_distance * 0.002);
     let ray = project_ray(origin, reflected);
 
     let noise = interleaved_gradient_noise(vec2<f32>(pixel));
@@ -99,7 +103,7 @@ fn fragment_reflection_trace(@builtin(position) position: vec4<f32>) -> @locatio
             }
             // Otherwise the ray passes behind something, such as a mast, and goes on.
             let hit_distance = 1.0 / max(ray.start.z + ray.change.z * behind, 1e-6);
-            if distance_behind(ray, behind) < 0.2 + hit_distance * 0.04 {
+            if distance_behind(ray, behind) < LEAST_THICKNESS + hit_distance * THICKNESS_SHARE {
                 hit_progress = behind;
                 break;
             }

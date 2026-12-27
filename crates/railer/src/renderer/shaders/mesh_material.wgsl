@@ -3,6 +3,10 @@
 
 // Of a colour towards white.
 const HIGHLIGHT_STRENGTH: f32 = 0.12;
+// Between these two, the tiling relief appears. It is stored in steps of half a degree, which cut what a
+// polished thing reflects into stairs.
+const POLISHED_ROUGHNESS: f32 = 0.12;
+const GRAINED_ROUGHNESS: f32 = 0.32;
 
 struct MeshMaterial {
     // With the opacity.
@@ -31,7 +35,7 @@ fn mesh_material(fragment: MeshFragment) -> MeshMaterial {
     material.metallic = fragment.material.x;
     material.visibility = 1.0;
     var roughness = fragment.material.y;
-    var gradient = surface.gradient;
+    var gradient = vec3<f32>(0.0);
     let details_index = (fragment.texture_index >> TEXTURE_PLACE_BITS) & TEXTURE_PLACE_MASK;
     if details_index != 0u {
         // Another image can replace the painted colour, but not the occlusion that comes with it.
@@ -50,6 +54,7 @@ fn mesh_material(fragment: MeshFragment) -> MeshMaterial {
         gradient -= direction_of(gradient_of(axes, uv_change_x.x, uv_change_y.x)) * tilt.x / up;
         gradient += direction_of(gradient_of(axes, uv_change_x.y, uv_change_y.y)) * tilt.y / up;
     }
+    gradient += surface.gradient * smoothstep(POLISHED_ROUGHNESS, GRAINED_ROUGHNESS, roughness);
     var color = material.base_color.rgb * surface.color_factor;
     if (fragment.surface.x & SURFACE_IS_HIGHLIGHTED) != 0u {
         color = mix(color, vec3<f32>(1.0), HIGHLIGHT_STRENGTH);

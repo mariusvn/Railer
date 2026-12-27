@@ -71,6 +71,8 @@ pub struct QualityLevel {
     pub occlusion_steps: u32,
     /// Along each ray. None: only the sky is reflected.
     pub reflection_steps: Option<u32>,
+    /// Pixels along one side for each ray: 1 is sharp on polished things, 2 costs four times less.
+    pub reflection_pixel_size: u32,
     pub cloud_octaves: u32,
     /// Towards the sun.
     pub cloud_sun_steps: u32,
@@ -118,6 +120,7 @@ pub static QUALITY_LEVELS: [QualityLevel; 4] = [
         occlusion_slices: 1,
         occlusion_steps: 3,
         reflection_steps: None,
+        reflection_pixel_size: 2,
         cloud_octaves: 4,
         cloud_sun_steps: 1,
         vegetation: VegetationDetail {
@@ -141,6 +144,7 @@ pub static QUALITY_LEVELS: [QualityLevel; 4] = [
         occlusion_slices: 2,
         occlusion_steps: 3,
         reflection_steps: Some(32),
+        reflection_pixel_size: 2,
         cloud_octaves: 5,
         cloud_sun_steps: 2,
         vegetation: VegetationDetail {
@@ -164,6 +168,7 @@ pub static QUALITY_LEVELS: [QualityLevel; 4] = [
         occlusion_slices: 2,
         occlusion_steps: 4,
         reflection_steps: Some(48),
+        reflection_pixel_size: 1,
         cloud_octaves: 6,
         cloud_sun_steps: 3,
         vegetation: VegetationDetail {
@@ -190,6 +195,7 @@ pub static QUALITY_LEVELS: [QualityLevel; 4] = [
         occlusion_slices: 3,
         occlusion_steps: 6,
         reflection_steps: Some(96),
+        reflection_pixel_size: 1,
         cloud_octaves: 7,
         cloud_sun_steps: 5,
         vegetation: VegetationDetail {
@@ -232,6 +238,7 @@ const FOG_GRID_SIZE = vec3<u32>({columns}u, {rows}u, {slices}u);
 const OCCLUSION_SLICE_COUNT: u32 = {}u;
 const OCCLUSION_STEP_COUNT: u32 = {}u;
 const REFLECTION_STEP_COUNT: u32 = {}u;
+const REFLECTION_PIXEL_SIZE: i32 = {};
 const CLOUD_OCTAVE_COUNT: u32 = {}u;
 const CLOUD_SUN_STEP_COUNT: u32 = {}u;
 ",
@@ -241,6 +248,7 @@ const CLOUD_SUN_STEP_COUNT: u32 = {}u;
             self.occlusion_steps,
             // The pass does not run without them, but its shader divides by their number.
             self.reflection_steps.unwrap_or(1),
+            self.reflection_pixel_size,
             self.cloud_octaves,
             self.cloud_sun_steps,
         )

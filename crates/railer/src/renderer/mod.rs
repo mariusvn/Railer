@@ -1452,6 +1452,7 @@ impl Renderer {
                     normal: images.read(FrameImage::Normal),
                     material: images.read(FrameImage::Material),
                     ambient_occlusion: images.read(FrameImage::AmbientOcclusion),
+                    pixel_size: self.quality.level().reflection_pixel_size,
                     timer,
                 }
                 .encode(&self.device, &mut encoder, &mut self.texture_pool),

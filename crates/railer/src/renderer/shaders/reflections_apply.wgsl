@@ -18,22 +18,26 @@ fn fragment_reflections(@builtin(position) position: vec4<f32>) -> @location(0) 
 
     // Only from the same surface. The rougher it is, the wider the reflection.
     let surface_distance = linear_depth(depth);
-    let width = mix(1.0, 3.0, surface.roughness / LARGEST_ROUGHNESS);
-    let last_half_pixel = vec2<i32>(textureDimensions(reflection_image)) - 1;
+    let rough_share = surface.roughness / LARGEST_ROUGHNESS;
+    let width = mix(select(1.0, 0.4, REFLECTION_PIXEL_SIZE == 1), 3.0, rough_share * rough_share);
+    let last_ray_pixel = vec2<i32>(textureDimensions(reflection_image)) - 1;
     var found = vec4<f32>(0.0);
     var total_weight = 0.0;
     for (var row = -1; row <= 1; row++) {
         for (var column = -1; column <= 1; column++) {
-            let half_pixel =
-                clamp(pixel / 2 + vec2<i32>(column, row), vec2<i32>(0), last_half_pixel);
-            let traced = traced_pixel(half_pixel);
+            let ray_pixel = clamp(
+                pixel / REFLECTION_PIXEL_SIZE + vec2<i32>(column, row),
+                vec2<i32>(0),
+                last_ray_pixel,
+            );
+            let traced = traced_pixel(ray_pixel);
             let offset = vec2<f32>(traced - pixel) / width;
             let traced_distance = linear_depth(textureLoad(depth_image, traced, 0));
             let depth_change = abs(traced_distance - surface_distance) / (surface_distance * 0.05);
             let normal = decode_normal(textureLoad(normal_image, traced, 0).xy);
             let weight = exp(-0.5 * dot(offset, offset) - depth_change)
                 * pow(saturate(dot(normal, surface.normal)), 8.0);
-            found += textureLoad(reflection_image, half_pixel, 0) * weight;
+            found += textureLoad(reflection_image, ray_pixel, 0) * weight;
             total_weight += weight;
         }
     }

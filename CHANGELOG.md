@@ -13,3 +13,4 @@ First version, being tested.
 - Surfaces of 37 materials (plastic, leather, fabric, metals, stone, tiles...) on trains, stations and buildings.
 - Real roads, car parks and forecourts along the line, from IGN and OpenStreetMap.
 - Light of the cab through its windows, shade under trees and roofs, darker nights with lit dials.
+- Sharper reflections at High and Ultra, without false contacts around thin things.

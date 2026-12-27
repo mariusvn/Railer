@@ -11,8 +11,24 @@ const CAB_SURFACE: f32 = 34.0;
 const CAB_REAR_LIGHT: f32 = 0.5;
 // Of what is left of this light under the desk.
 const CAB_LIGHT_UNDER_DESK: f32 = 0.35;
-// The seat and the driver, which the desk and its glass reflect, are darker than the walls.
-const CAB_REFLECTED_LINING: f32 = 0.5;
+// What is seen in polished things, where the image itself does not show it: a simple room in the axes of
+// the body, in metres.
+const CAB_ROOM_HALF_WIDTH: f32 = 1.4;
+const CAB_ROOM_FLOOR: f32 = 1.47;
+const CAB_ROOM_CEILING: f32 = 3.8;
+const CAB_ROOM_REAR: f32 = 9.2;
+// The panels of the instruments, up to the dash.
+const CAB_ROOM_FRONT: f32 = 10.95;
+const CAB_PANEL_TOP: f32 = 2.75;
+const CAB_SEAT_TOP: f32 = 3.0;
+const CAB_SEAT_HALF_WIDTH: f32 = 0.32;
+const CAB_WALL_COLOR = vec3<f32>(0.6, 0.58, 0.54);
+// Lit by the windscreen as well as by the walls.
+const CAB_DESK_COLOR = vec3<f32>(0.3, 0.38, 0.45);
+const CAB_PANEL_COLOR = vec3<f32>(0.06, 0.06, 0.06);
+const CAB_FLOOR_COLOR = vec3<f32>(0.09, 0.09, 0.09);
+// Of all of it, for surfaces too rough to show a shape.
+const CAB_AVERAGE_COLOR = vec3<f32>(0.4, 0.4, 0.39);
 // Metres from the windscreen to the place whose surroundings are those of the cab.
 const CAB_OUTSIDE_DISTANCE: f32 = 2.0;
 
@@ -126,6 +142,48 @@ fn cab_irradiance(
     return from_windows * CAB_GLASS_TRANSMISSION + from_walls;
 }
 
+// Colour of the wall of the room that a ray meets.
+fn cab_room_color(place: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
+    let start = vec3<f32>(dot(cab.body_x, vec4<f32>(place, 1.0)), place_in_cab(place));
+    let ray = vec3<f32>(
+        dot(cab.body_x.xyz, direction),
+        dot(cab.body_y.xyz, direction),
+        dot(cab.body_z.xyz, direction),
+    );
+    let steps = max(abs(ray), vec3<f32>(0.0001));
+    let to_side = (CAB_ROOM_HALF_WIDTH - start.x * sign(ray.x)) / steps.x;
+    let to_end = select(
+        start.z - CAB_ROOM_REAR,
+        max(CAB_ROOM_FRONT - start.z, 0.05),
+        ray.z > 0.0,
+    ) / steps.z;
+    let to_wall = max(min(to_side, to_end), 0.0);
+
+    if ray.y < 0.0 {
+        let to_desk = (start.y - cab.desk_edge.x) / steps.y;
+        if to_desk > 0.0 && to_desk < to_wall && start.z + ray.z * to_desk > cab.desk_edge.y {
+            return CAB_DESK_COLOR;
+        }
+        if (start.y - CAB_ROOM_FLOOR) / steps.y < to_wall {
+            return CAB_FLOOR_COLOR;
+        }
+    } else if (CAB_ROOM_CEILING - start.y) / steps.y < to_wall {
+        return CAB_WALL_COLOR;
+    }
+    let hit = start + ray * to_wall;
+    let is_end = to_end < to_side;
+    if is_end && ray.z > 0.0 && hit.y < CAB_PANEL_TOP {
+        return CAB_PANEL_COLOR;
+    }
+    if !is_end || ray.z > 0.0 {
+        return CAB_WALL_COLOR;
+    }
+    // The seat and the driver, with soft edges since they have no exact shape here.
+    let seat = (1.0 - smoothstep(0.6, 1.6, abs(hit.x) / CAB_SEAT_HALF_WIDTH))
+        * (1.0 - smoothstep(CAB_SEAT_TOP - 0.4, CAB_SEAT_TOP + 0.1, hit.y));
+    return mix(CAB_WALL_COLOR, CAB_FLOOR_COLOR, 0.8 * seat);
+}
+
 // Luminance seen in a reflected direction: what is outside if it goes through a window, whose edges are
 // as soft as the surface is rough, or else the walls.
 fn cab_reflection(
@@ -139,8 +197,9 @@ fn cab_reflection(
     let seen = share_through_windows(place, direction, roughness * roughness);
     let landscape =
         sky_reflection(direction, roughness) * surroundings_towards(direction, outside);
+    let room = mix(cab_room_color(place, direction), CAB_AVERAGE_COLOR, saturate(roughness * 2.0));
     return mix(
-        bounce * (CAB_REFLECTED_LINING / PI),
+        bounce * room / PI,
         landscape * CAB_GLASS_TRANSMISSION,
         seen,
     );
