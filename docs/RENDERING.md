@@ -149,6 +149,7 @@ A material can also have textures of its own, for what is unique to an object: w
 | 1 | Safety net | Replaces invalid or infinite values. Without it, a single faulty pixel becomes a black square after bloom | No |
 | 2 | Temporal anti-aliasing or upscaler | Smooths and stabilises, and enlarges the image if needed | Quality |
 | 3 | Automatic exposure | Brightness histogram, slow adaptation like the eye. In the cab, metering favours the outside view | No |
+| 3b | Signal lights | The lit lenses of the signals and their halo. At the size shown and without jitter: a lens far away is a point of 1.7 pixels, which would flicker before anti-aliasing | No |
 | 4 | Depth of field | Photo mode and external views only | Yes |
 | 5 | Motion blur | Per object and per camera, scaled by shutter speed. The dashboard stays sharp | Intensity |
 | 6 | Rain, then drops on the windows | Only when it rains. After the passes above, which would smear what does not move like the landscape | No |

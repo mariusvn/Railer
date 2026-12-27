@@ -23,6 +23,7 @@ pub enum Pass {
     SafetyNet,
     TemporalAntiAliasing,
     Exposure,
+    SignalLights,
     DepthOfField,
     MotionBlur,
     Rain,
@@ -76,7 +77,7 @@ pub struct PassDescription {
     pub outputs: &'static [FrameImage],
 }
 
-pub const PASS_COUNT: usize = 24;
+pub const PASS_COUNT: usize = 25;
 
 pub static PASSES: [PassDescription; PASS_COUNT] = [
     PassDescription {
@@ -247,6 +248,16 @@ pub static PASSES: [PassDescription; PASS_COUNT] = [
         when_off: WhenOff::Skipped,
         inputs: &[FrameImage::Color],
         updates: &[],
+        outputs: &[],
+    },
+    // At the size shown and without jitter, or the smallest ones would flicker.
+    PassDescription {
+        pass: Pass::SignalLights,
+        name: "signal_lights",
+        title: "Signal lights",
+        when_off: WhenOff::Skipped,
+        inputs: &[FrameImage::Depth],
+        updates: &[FrameImage::Color],
         outputs: &[],
     },
     PassDescription {

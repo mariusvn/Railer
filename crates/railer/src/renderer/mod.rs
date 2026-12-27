@@ -39,6 +39,7 @@ mod reflections;
 mod scene_drawer;
 mod shaders;
 mod shadows;
+mod signal_lights;
 mod sky_visibility;
 mod static_mesh;
 mod temporal;
@@ -58,6 +59,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
 use glam::{DVec3, Vec2, Vec3};
+use railer_sim::format::track::NodeId;
 use winit::window::Window;
 
 use crate::scene::{DetailFocus, ModelId, Scene};
@@ -100,6 +102,7 @@ use reflections::ReflectionPass;
 use scene_drawer::{FrameContent, SceneDrawer};
 use shaders::ShaderSources;
 use shadows::ShadowView;
+use signal_lights::SignalLightPass;
 pub use sky_visibility::SKY_RANGE;
 pub use static_mesh::{MeshBatch, PreparedMesh, StaticMesh, StaticMeshGroup, StaticMeshPart};
 use temporal::{TemporalAntiAliasing, TemporalHistory, TemporalPass};
@@ -528,10 +531,11 @@ impl Renderer {
         self.queue.submit([]);
     }
 
-    /// The other groups stay. The ballast goes with the track.
+    /// The other groups stay. The ballast and the blades of the switches go with the track.
     pub fn clear_static_meshes(&mut self, group: StaticMeshGroup) {
         self.scene_drawer.clear_static_meshes(group);
         if group == StaticMeshGroup::Track {
+            self.scene_drawer.clear_blades();
             self.light_passes.terrain.set_ballast(&self.device, &[]);
         }
     }
@@ -553,9 +557,18 @@ impl Renderer {
                 );
             }
         }
+        for blade in track.blades {
+            self.scene_drawer
+                .add_blade(&self.device, &self.queue, blade, self.rail_texture);
+        }
         self.light_passes
             .terrain
             .set_ballast(&self.device, &track.ballast);
+    }
+
+    /// Before each image, from 0 for the main track of a switch to 1 for the diverging one.
+    pub fn move_switch_blades(&mut self, position_of: impl Fn(NodeId) -> f64) {
+        self.scene_drawer.move_blades(position_of);
     }
 
     pub fn clear_all_static_meshes(&mut self) {
@@ -1182,6 +1195,11 @@ impl Renderer {
             resolution,
             self.are_passes_on[Pass::Lamps as usize] && !self.is_material_test_shown,
         );
+        let are_signals_seen = self
+            .light_passes
+            .signal_lights
+            .prepare_frame(&self.queue, scene)
+            && !self.is_material_test_shown;
         self.light_passes
             .sky_visibility
             .prepare_frame(&self.queue, scene.camera.position);
@@ -1229,6 +1247,7 @@ impl Renderer {
             let is_needed = match description.pass {
                 Pass::Fog => weather.fog_density > 0.0,
                 Pass::Lamps => are_lamps_needed,
+                Pass::SignalLights => is_shown && are_signals_seen,
                 Pass::Clouds => weather.cloud_coverage > 0.0,
                 Pass::Reflections => {
                     !self.is_material_test_shown && self.quality.level().reflection_steps.is_some()
@@ -1536,6 +1555,20 @@ impl Renderer {
                     request.exposure,
                     &scene.metering_area,
                     timer,
+                ),
+                Pass::SignalLights => self.light_passes.signal_lights.encode(
+                    &self.device,
+                    &mut encoder,
+                    SignalLightPass {
+                        label: description.name,
+                        layout: &self.layouts.signal_lights,
+                        pipeline: &self.pipelines.signal_lights,
+                        frame_bind_group: &self.frame_bind_group,
+                        atmosphere_bind_group: self.light_passes.atmosphere.bind_group(),
+                        depth: images.read(FrameImage::Depth),
+                        color: images.read(FrameImage::Color),
+                        timestamp_writes: whole_pass,
+                    },
                 ),
                 Pass::DepthOfField => {
                     if let Some(lens) = scene.depth_of_field {

@@ -203,6 +203,7 @@ impl GameState {
                 wet_cab: None,
                 instances: Vec::new(),
                 lamps: Vec::new(),
+                signal_lights: Vec::new(),
                 night_share: 0.0,
                 detail_focus: DetailFocus::default(),
                 has_haze: true,

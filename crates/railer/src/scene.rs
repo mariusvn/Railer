@@ -137,6 +137,21 @@ pub struct Lamp {
     pub focus: f32,
 }
 
+/// The lit lens of a signal. Drawn apart from its model, so that it is never too small to be seen.
+#[derive(Clone, Copy, Debug)]
+pub struct SignalLight {
+    /// Middle of the lens, on its surface.
+    pub position: DVec3,
+    /// Unit vector, along the axis of its beam.
+    pub direction: Vec3,
+    /// Linear, with a brightest channel of 1.
+    pub color: Vec3,
+    /// Metres.
+    pub radius: f32,
+    /// From 0 to 1, while its filament warms up or cools down.
+    pub level: f32,
+}
+
 /// Where the train goes, seen from its front: the levels of detail are better there. It does not depend
 /// on where the camera looks.
 #[derive(Clone, Copy, Debug)]
@@ -175,6 +190,7 @@ pub struct Scene {
     pub wet_cab: Option<WetCab>,
     pub instances: Vec<ModelInstance>,
     pub lamps: Vec<Lamp>,
+    pub signal_lights: Vec<SignalLight>,
     /// How lit the windows are, from 0 by day to 1.
     pub night_share: f32,
     pub detail_focus: DetailFocus,

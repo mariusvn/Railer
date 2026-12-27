@@ -96,6 +96,7 @@ impl ShaderSources {
                 "safety_net.wgsl",
                 "shadows.wgsl",
                 "shadows_depth.wgsl",
+                "signal_lights.wgsl",
                 "single_texture.wgsl",
                 "sky_visibility.wgsl",
                 "surface_lighting.wgsl",

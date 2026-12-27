@@ -24,6 +24,7 @@ use super::rain::Rain;
 use super::reflections::ReflectionPipelines;
 use super::shaders::ShaderSources;
 use super::shadows::{ShadowPipelines, Shadows};
+use super::signal_lights::SignalLights;
 use super::sky_visibility::SkyVisibility;
 use super::terrain_drawer::{TerrainDrawer, TerrainPipelines};
 use super::vegetation_drawer::{VegetationDrawer, VegetationPipelines};
@@ -91,6 +92,7 @@ pub struct BindGroupLayouts {
     /// The first step of the reflections. The second one uses that of the lighting.
     pub reflection_rays: wgpu::BindGroupLayout,
     pub rain: RainLayouts,
+    pub signal_lights: wgpu::BindGroupLayout,
 }
 
 /// Group 2 of the passes of the rain. Each one starts with the uniforms of rain.rs.
@@ -222,6 +224,11 @@ impl BindGroupLayouts {
                     &[UNIFORMS, COLOR_IMAGE, DEPTH_IMAGE],
                 ),
             },
+            signal_lights: create_layout(
+                "signal lights",
+                wgpu::ShaderStages::VERTEX_FRAGMENT,
+                &[UNIFORMS, DEPTH_IMAGE],
+            ),
             lighting: create_layout(
                 "lighting",
                 fragment,
@@ -253,6 +260,7 @@ pub struct LightPasses {
     pub local_exposure: LocalExposure,
     pub color_grading: ColorGrading,
     pub rain: Rain,
+    pub signal_lights: SignalLights,
     pub terrain: TerrainDrawer,
     pub vegetation: VegetationDrawer,
 }
@@ -282,6 +290,7 @@ impl LightPasses {
             local_exposure: LocalExposure::new(device),
             color_grading: ColorGrading::new(device),
             rain: Rain::new(device),
+            signal_lights: SignalLights::new(device),
             terrain: TerrainDrawer::new(device, queue),
             vegetation: VegetationDrawer::new(device, level.vegetation),
         }
@@ -366,6 +375,7 @@ pub struct Pipelines {
     pub local_exposure: LocalExposurePipelines,
     pub color_grading: wgpu::RenderPipeline,
     pub rain: RainPipelines,
+    pub signal_lights: wgpu::RenderPipeline,
     pub agx_tone_mapping: wgpu::RenderPipeline,
     pub clamp_tone_mapping: wgpu::RenderPipeline,
     pub terrain: TerrainPipelines,
@@ -412,6 +422,7 @@ impl Pipelines {
             local_exposure,
             color_grading: _,
             rain: _,
+            signal_lights: _,
             terrain,
             vegetation,
             sky_visibility: _,
@@ -891,6 +902,38 @@ impl Pipelines {
                     &[COLOR_FORMAT],
                 ),
             },
+            signal_lights: create_render_pipeline(
+                device,
+                &PipelineOptions {
+                    module: &create_module(&[
+                        "common.wgsl",
+                        "atmosphere_model.wgsl",
+                        "atmosphere.wgsl",
+                        "weather_model.wgsl",
+                        "fog_grid.wgsl",
+                        "weather_light.wgsl",
+                        "signal_lights.wgsl",
+                    ]),
+                    layout: &create_layout(
+                        "signal lights",
+                        &[
+                            &layouts.frame,
+                            atmosphere.bind_group_layout(),
+                            &layouts.signal_lights,
+                        ],
+                    ),
+                    vertex_entry_point: "vertex_signal_light",
+                    fragment_entry_point: "fragment_signal_light",
+                    vertex_buffers: &[],
+                    cull_mode: None,
+                    writes_depth: None,
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: COLOR_FORMAT,
+                        blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                },
+            ),
             agx_tone_mapping: create_fullscreen(
                 &tone_mapping_files,
                 "fragment_agx",
