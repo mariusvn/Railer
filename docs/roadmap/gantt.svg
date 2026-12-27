@@ -1,0 +1,298 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 2068" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="12">
+<title>Railer roadmap to v0.1</title>
+<desc>Gantt chart of 82 tasks. Critical chain: F6, F7, G1, R1A, T6, R1B, R1C, R1D, G2, G3, GR2, G4, G5, G6, G7.</desc>
+<rect width="1000" height="2068" fill="#ffffff"/>
+<text x="16" y="26" font-size="17" font-weight="600" fill="#191919">Railer roadmap to v0.1</text>
+<text x="16" y="45" fill="#666666">Hours of Claude working time, 3 agents in parallel. Waiting for the user is not counted.</text>
+<rect x="16" y="56" width="18" height="10" rx="3" fill="#257de0"/>
+<text x="40" y="65" fill="#191919">Critical: less than 5 min of margin</text>
+<rect x="262" y="56" width="18" height="10" rx="3" fill="#b4b4b4"/>
+<text x="286" y="65" fill="#191919">Can wait</text>
+<path d="M372 61h18" stroke="#b4b4b4" stroke-width="2"/>
+<text x="396" y="65" fill="#191919">How long it can wait</text>
+<path d="M551 55l6 6l-6 6l-6-6z" fill="#f47230"/>
+<text x="566" y="65" fill="#191919">Needed from the user by then</text>
+<path d="M352.0 84V2056" stroke="#e4e4e4"/>
+<text x="352.0" y="80" text-anchor="middle" font-size="11" fill="#666666">0h</text>
+<path d="M420.7 84V2056" stroke="#e4e4e4"/>
+<text x="420.7" y="80" text-anchor="middle" font-size="11" fill="#666666">1h</text>
+<path d="M489.4 84V2056" stroke="#e4e4e4"/>
+<text x="489.4" y="80" text-anchor="middle" font-size="11" fill="#666666">2h</text>
+<path d="M558.1 84V2056" stroke="#e4e4e4"/>
+<text x="558.1" y="80" text-anchor="middle" font-size="11" fill="#666666">3h</text>
+<path d="M626.8 84V2056" stroke="#e4e4e4"/>
+<text x="626.8" y="80" text-anchor="middle" font-size="11" fill="#666666">4h</text>
+<path d="M695.5 84V2056" stroke="#e4e4e4"/>
+<text x="695.5" y="80" text-anchor="middle" font-size="11" fill="#666666">5h</text>
+<path d="M764.2 84V2056" stroke="#e4e4e4"/>
+<text x="764.2" y="80" text-anchor="middle" font-size="11" fill="#666666">6h</text>
+<path d="M832.9 84V2056" stroke="#e4e4e4"/>
+<text x="832.9" y="80" text-anchor="middle" font-size="11" fill="#666666">7h</text>
+<path d="M901.7 84V2056" stroke="#e4e4e4"/>
+<text x="901.7" y="80" text-anchor="middle" font-size="11" fill="#666666">8h</text>
+<path d="M970.4 84V2056" stroke="#e4e4e4"/>
+<text x="970.4" y="80" text-anchor="middle" font-size="11" fill="#666666">9h</text>
+<path d="M16 93.5H980" stroke="#e4e4e4"/>
+<text x="16" y="107" font-weight="600" fill="#191919">1. Foundation</text>
+<text x="16" y="126" fill="#666666">F1</text><text x="52" y="126" fill="#191919">Workspace, licences, crate skeletons</text>
+<path d="M355.0 122H372.5" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="352.0" y="116" width="3.0" height="12" rx="3" fill="#b4b4b4"><title>Workspace, licences, crate skeletons: 0h00 to 0h02</title></rect>
+<text x="16" y="146" fill="#666666">F6</text><text x="52" y="146" fill="#191919">Freight wagon in text-to-cad</text>
+<rect x="352.0" y="136" width="12.8" height="12" rx="3" fill="#257de0"><title>Freight wagon in text-to-cad: 0h00 to 0h12</title></rect>
+<text x="16" y="166" fill="#666666">F2</text><text x="52" y="166" fill="#191919">Window, wgpu setup, camera-relative drawing</text>
+<path d="M358.7 162H377.5" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="354.8" y="156" width="4.0" height="12" rx="3" fill="#b4b4b4"><title>Window, wgpu setup, camera-relative drawing: 0h02 to 0h07</title></rect>
+<text x="16" y="186" fill="#666666">F4</text><text x="52" y="186" fill="#191919">Local control API</text>
+<path d="M363.0 182H377.5" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="359.7" y="176" width="3.3" height="12" rx="3" fill="#b4b4b4"><title>Local control API: 0h07 to 0h11</title></rect>
+<text x="16" y="206" fill="#666666">F3</text><text x="52" y="206" fill="#191919">glTF loading and drawing</text>
+<path d="M366.1 202H377.5" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="363.1" y="196" width="3.0" height="12" rx="3" fill="#b4b4b4"><title>glTF loading and drawing: 0h10 to 0h12</title></rect>
+<text x="16" y="226" fill="#666666">F5</text><text x="52" y="226" fill="#191919">Free camera and input</text>
+<path d="M367.0 222H377.5" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="364.0" y="216" width="3.0" height="12" rx="3" fill="#b4b4b4"><title>Free camera and input: 0h11 to 0h12</title></rect>
+<text x="16" y="246" fill="#666666">F7</text><text x="52" y="246" fill="#191919">Scripted Blender pass and export</text>
+<rect x="365.8" y="236" width="8.3" height="12" rx="3" fill="#257de0"><title>Scripted Blender pass and export: 0h12 to 0h20</title></rect>
+<text x="16" y="266" fill="#666666">G1</text><text x="52" y="266" font-weight="600" fill="#191919">GATE 1: wagon on screen, checked through the API</text>
+<rect x="375.1" y="256" width="12.1" height="12" rx="3" fill="#257de0"><title>GATE 1: wagon on screen, checked through the API: 0h20 to 0h32</title></rect>
+<path d="M16 273.5H980" stroke="#e4e4e4"/>
+<text x="16" y="287" font-weight="600" fill="#191919">2. Track and rendering foundations</text>
+<text x="16" y="306" fill="#666666">D1</text><text x="52" y="306" fill="#191919">Z 27500 data sheet and expected values</text>
+<path d="M362.1 302H447.8" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="352.0" y="296" width="10.1" height="12" rx="3" fill="#b4b4b4"><title>Z 27500 data sheet and expected values: 0h00 to 0h10</title></rect>
+<text x="16" y="326" fill="#666666">T1</text><text x="52" y="326" fill="#191919">File formats, versions, validation</text>
+<path d="M370.2 322H385.1" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="365.7" y="316" width="4.5" height="12" rx="3" fill="#b4b4b4"><title>File formats, versions, validation: 0h12 to 0h17</title></rect>
+<text x="16" y="346" fill="#666666">D2</text><text x="52" y="346" fill="#191919">Survey of the three stations and landmarks</text>
+<path d="M372.0 342H686.4" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="366.1" y="336" width="5.9" height="12" rx="3" fill="#b4b4b4"><title>Survey of the three stations and landmarks: 0h12 to 0h18</title></rect>
+<text x="16" y="366" fill="#666666">T2</text><text x="52" y="366" fill="#191919">Track geometry: layout, profile, cant</text>
+<path d="M377.8 362H392.7" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="371.2" y="356" width="6.6" height="12" rx="3" fill="#b4b4b4"><title>Track geometry: layout, profile, cant: 0h17 to 0h23</title></rect>
+<text x="16" y="386" fill="#666666">T3</text><text x="52" y="386" fill="#191919">Track graph, switches, paths</text>
+<path d="M377.6 382H395.4" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="373.0" y="376" width="4.5" height="12" rx="3" fill="#b4b4b4"><title>Track graph, switches, paths: 0h18 to 0h23</title></rect>
+<text x="16" y="406" fill="#666666">T5</text><text x="52" y="406" fill="#191919">Module interface, World, crossing events</text>
+<path d="M382.4 402H400.3" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="378.6" y="396" width="3.8" height="12" rx="3" fill="#b4b4b4"><title>Module interface, World, crossing events: 0h23 to 0h27</title></rect>
+<text x="16" y="426" fill="#666666">T4</text><text x="52" y="426" fill="#191919">Articulated vehicles following a path</text>
+<path d="M382.7 422H400.3" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="378.8" y="416" width="3.8" height="12" rx="3" fill="#b4b4b4"><title>Articulated vehicles following a path: 0h23 to 0h28</title></rect>
+<text x="16" y="446" fill="#666666">T7</text><text x="52" y="446" fill="#191919">Hand-written test route</text>
+<path d="M385.0 442H400.3" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="382.0" y="436" width="3.0" height="12" rx="3" fill="#b4b4b4"><title>Hand-written test route: 0h26 to 0h27</title></rect>
+<text x="16" y="466" fill="#666666">R1A</text><text x="52" y="466" fill="#191919">HDR image, pass list, texture pool</text>
+<rect x="388.9" y="456" width="4.5" height="12" rx="3" fill="#257de0"><title>HDR image, pass list, texture pool: 0h32 to 0h37</title></rect>
+<text x="16" y="486" fill="#666666">T6</text><text x="52" y="486" fill="#191919">Generated rails, sleepers, ballast, catenary</text>
+<rect x="389.9" y="476" width="6.6" height="12" rx="3" fill="#257de0"><title>Generated rails, sleepers, ballast, catenary: 0h33 to 0h40</title></rect>
+<text x="16" y="506" fill="#666666">R1B</text><text x="52" y="506" fill="#191919">GPU timings and debug panel</text>
+<rect x="394.5" y="496" width="3.2" height="12" rx="3" fill="#257de0"><title>GPU timings and debug panel: 0h37 to 0h41</title></rect>
+<text x="16" y="526" fill="#666666">R1C</text><text x="52" y="526" fill="#191919">Shader and profile hot reload</text>
+<rect x="395.2" y="516" width="3.0" height="12" rx="3" fill="#257de0"><title>Shader and profile hot reload: 0h38 to 0h40</title></rect>
+<text x="16" y="546" fill="#666666">R1D</text><text x="52" y="546" fill="#191919">Safety net and tone mapping</text>
+<rect x="397.5" y="536" width="3.0" height="12" rx="3" fill="#257de0"><title>Safety net and tone mapping: 0h40 to 0h42</title></rect>
+<text x="16" y="566" fill="#666666">G2</text><text x="52" y="566" font-weight="600" fill="#191919">GATE 2: trainset on the test route, batch R1</text>
+<rect x="400.3" y="556" width="54.1" height="12" rx="3" fill="#257de0"><title>GATE 2: trainset on the test route, batch R1: 0h42 to 1h30</title></rect>
+<path d="M16 573.5H980" stroke="#e4e4e4"/>
+<text x="16" y="587" font-weight="600" fill="#191919">3. Physics</text>
+<text x="16" y="606" fill="#666666">P1</text><text x="52" y="606" fill="#191919">Vehicle equipment and vehicle files</text>
+<path d="M386.6 602H447.8" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="383.4" y="596" width="3.2" height="12" rx="3" fill="#b4b4b4"><title>Vehicle equipment and vehicle files: 0h27 to 0h31</title></rect>
+<text x="16" y="626" fill="#666666">P6</text><text x="52" y="626" fill="#191919">Exact time control in the API</text>
+<path d="M386.7 622H455.4" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="383.7" y="616" width="3.0" height="12" rx="3" fill="#b4b4b4"><title>Exact time control in the API: 0h28 to 0h29</title></rect>
+<text x="16" y="646" fill="#666666">P5</text><text x="52" y="646" fill="#191919">Air brake, propagation, electric brake blending</text>
+<path d="M394.2 642H455.4" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="387.6" y="636" width="6.6" height="12" rx="3" fill="#b4b4b4"><title>Air brake, propagation, electric brake blending: 0h31 to 0h38</title></rect>
+<text x="16" y="666" fill="#666666">P2</text><text x="52" y="666" fill="#191919">Electric traction and adhesion</text>
+<path d="M402.5 662H455.4" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="397.9" y="656" width="4.5" height="12" rx="3" fill="#b4b4b4"><title>Electric traction and adhesion: 0h40 to 0h45</title></rect>
+<text x="16" y="686" fill="#666666">P4</text><text x="52" y="686" fill="#191919">Couplers and long-train stability</text>
+<path d="M403.2 682H455.4" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="398.6" y="676" width="4.5" height="12" rx="3" fill="#b4b4b4"><title>Couplers and long-train stability: 0h41 to 0h46</title></rect>
+<text x="16" y="706" fill="#666666">P3</text><text x="52" y="706" fill="#191919">Running, gradient and curve resistance</text>
+<path d="M406.5 702H455.4" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="403.5" y="696" width="3.0" height="12" rx="3" fill="#b4b4b4"><title>Running, gradient and curve resistance: 0h45 to 0h47</title></rect>
+<text x="16" y="726" fill="#666666">G3</text><text x="52" y="726" font-weight="600" fill="#191919">GATE 3: measured physics matches the table</text>
+<rect x="455.4" y="716" width="48.4" height="12" rx="3" fill="#257de0"><title>GATE 3: measured physics matches the table: 1h30 to 2h13</title></rect>
+<path d="M16 733.5H980" stroke="#e4e4e4"/>
+<text x="16" y="747" font-weight="600" fill="#191919">4. Driving and base image</text>
+<text x="16" y="766" fill="#666666">Z1</text><text x="52" y="766" fill="#191919">Z 27500 exterior and bogies in text-to-cad</text>
+<path d="M431.7 762H549.1" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="400.3" y="756" width="31.4" height="12" rx="3" fill="#b4b4b4"><title>Z 27500 exterior and bogies in text-to-cad: 0h42 to 1h10</title></rect>
+<text x="16" y="786" fill="#666666">Z2</text><text x="52" y="786" fill="#191919">Z 27500 cab in text-to-cad</text>
+<path d="M433.5 782H549.1" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="404.2" y="776" width="29.3" height="12" rx="3" fill="#b4b4b4"><title>Z 27500 cab in text-to-cad: 0h46 to 1h12</title></rect>
+<text x="16" y="806" fill="#666666">V1</text><text x="52" y="806" fill="#191919">Clickable cab controls and displays</text>
+<path d="M412.9 802H569.8" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="406.2" y="796" width="6.6" height="12" rx="3" fill="#b4b4b4"><title>Clickable cab controls and displays: 0h47 to 0h54</title></rect>
+<text x="16" y="826" fill="#666666">V4</text><text x="52" y="826" fill="#191919">Audio engine and train sounds</text>
+<path d="M419.8 822H569.8" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="413.9" y="816" width="5.9" height="12" rx="3" fill="#b4b4b4"><title>Audio engine and train sounds: 0h54 to 1h00</title></rect>
+<text x="16" y="846" fill="#666666">V5</text><text x="52" y="846" fill="#191919">Path choice menu and driving display</text>
+<path d="M424.6 842H569.8" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="420.8" y="836" width="3.8" height="12" rx="3" fill="#b4b4b4"><title>Path choice menu and driving display: 1h00 to 1h04</title></rect>
+<text x="16" y="866" fill="#666666">V3</text><text x="52" y="866" fill="#191919">Keyboard and gamepad actions</text>
+<path d="M428.6 862H569.8" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="425.6" y="856" width="3.0" height="12" rx="3" fill="#b4b4b4"><title>Keyboard and gamepad actions: 1h04 to 1h07</title></rect>
+<text x="16" y="886" fill="#666666">Z3</text><text x="52" y="886" fill="#191919">Z 27500 Blender pass and neutral livery</text>
+<path d="M454.1 882H569.8" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="434.5" y="876" width="19.7" height="12" rx="3" fill="#b4b4b4"><title>Z 27500 Blender pass and neutral livery: 1h12 to 1h30</title></rect>
+<text x="16" y="906" fill="#666666">R2B</text><text x="52" y="906" fill="#191919">Atmosphere and sky light</text>
+<path d="M459.9 902H504.8" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="455.4" y="896" width="4.5" height="12" rx="3" fill="#b4b4b4"><title>Atmosphere and sky light: 1h30 to 1h35</title></rect>
+<text x="16" y="926" fill="#666666">R2C</text><text x="52" y="926" fill="#191919">Shadow cascades and contact shadows</text>
+<path d="M461.3 922H504.8" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="455.4" y="916" width="5.9" height="12" rx="3" fill="#b4b4b4"><title>Shadow cascades and contact shadows: 1h30 to 1h36</title></rect>
+<text x="16" y="946" fill="#666666">R2A</text><text x="52" y="946" fill="#191919">Deferred rendering and PBR lighting</text>
+<path d="M463.4 942H497.9" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="455.4" y="936" width="8.0" height="12" rx="3" fill="#b4b4b4"><title>Deferred rendering and PBR lighting: 1h30 to 1h38</title></rect>
+<text x="16" y="966" fill="#666666">R2E</text><text x="52" y="966" fill="#191919">Automatic exposure and bloom</text>
+<path d="M463.9 962H504.8" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="460.9" y="956" width="3.0" height="12" rx="3" fill="#b4b4b4"><title>Automatic exposure and bloom: 1h35 to 1h38</title></rect>
+<text x="16" y="986" fill="#666666">V2</text><text x="52" y="986" fill="#191919">Cab, external and trackside cameras</text>
+<path d="M465.3 982H569.8" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="462.3" y="976" width="3.0" height="12" rx="3" fill="#b4b4b4"><title>Cab, external and trackside cameras: 1h36 to 1h39</title></rect>
+<text x="16" y="1006" fill="#666666">R2G</text><text x="52" y="1006" fill="#191919">Stable rails and wires, filtered reflections</text>
+<path d="M467.5 1002H504.8" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="464.4" y="996" width="3.2" height="12" rx="3" fill="#b4b4b4"><title>Stable rails and wires, filtered reflections: 1h38 to 1h42</title></rect>
+<text x="16" y="1026" fill="#666666">R2F</text><text x="52" y="1026" fill="#191919">Motion vectors and temporal anti-aliasing</text>
+<path d="M470.3 1022H504.8" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="464.4" y="1016" width="5.9" height="12" rx="3" fill="#b4b4b4"><title>Motion vectors and temporal anti-aliasing: 1h38 to 1h44</title></rect>
+<text x="16" y="1046" fill="#666666">R2D</text><text x="52" y="1046" fill="#191919">Ambient occlusion</text>
+<path d="M468.8 1042H504.8" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="465.8" y="1036" width="3.0" height="12" rx="3" fill="#b4b4b4"><title>Ambient occlusion: 1h39 to 1h42</title></rect>
+<text x="16" y="1066" fill="#666666">GR2</text><text x="52" y="1066" font-weight="600" fill="#191919">GATE R2: base image and first timings</text>
+<rect x="504.8" y="1056" width="64.0" height="12" rx="3" fill="#257de0"><title>GATE R2: base image and first timings: 2h13 to 3h10</title></rect>
+<text x="16" y="1086" fill="#666666">G4</text><text x="52" y="1086" font-weight="600" fill="#191919">GATE 4: first drive, cab to station stop</text>
+<rect x="569.8" y="1076" width="64.0" height="12" rx="3" fill="#257de0"><title>GATE 4: first drive, cab to station stop: 3h10 to 4h07</title></rect>
+<path d="M16 1093.5H980" stroke="#e4e4e4"/>
+<text x="16" y="1107" font-weight="600" fill="#191919">5. Route editor</text>
+<text x="16" y="1126" fill="#666666">I1</text><text x="52" y="1126" fill="#191919">Data source files, projection, download cache</text>
+<path d="M381.0 1122H614.0" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="375.1" y="1116" width="5.9" height="12" rx="3" fill="#b4b4b4"><title>Data source files, projection, download cache: 0h20 to 0h26</title></rect>
+<text x="16" y="1146" fill="#666666">I3</text><text x="52" y="1146" fill="#191919">Track, building and signal import</text>
+<path d="M387.9 1142H619.5" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="383.4" y="1136" width="4.5" height="12" rx="3" fill="#b4b4b4"><title>Track, building and signal import: 0h27 to 0h32</title></rect>
+<text x="16" y="1166" fill="#666666">I2</text><text x="52" y="1166" fill="#191919">Elevation and image import</text>
+<path d="M388.9 1162H619.5" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="385.8" y="1156" width="3.2" height="12" rx="3" fill="#b4b4b4"><title>Elevation and image import: 0h29 to 0h33</title></rect>
+<text x="16" y="1186" fill="#666666">I4</text><text x="52" y="1186" fill="#191919">France sources: OSM, SNCF, IGN</text>
+<path d="M431.5 1182H623.7" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="428.4" y="1176" width="3.2" height="12" rx="3" fill="#b4b4b4"><title>France sources: OSM, SNCF, IGN: 1h07 to 1h10</title></rect>
+<text x="16" y="1206" fill="#666666">E1</text><text x="52" y="1206" fill="#191919">Editor mode: selection, undo, safe saving</text>
+<path d="M475.8 1202H623.7" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="468.5" y="1196" width="7.3" height="12" rx="3" fill="#b4b4b4"><title>Editor mode: selection, undo, safe saving: 1h42 to 1h49</title></rect>
+<text x="16" y="1226" fill="#666666">E5</text><text x="52" y="1226" fill="#191919">Tiled terrain with levels of detail</text>
+<path d="M475.8 1222H627.8" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="469.2" y="1216" width="6.6" height="12" rx="3" fill="#b4b4b4"><title>Tiled terrain with levels of detail: 1h42 to 1h49</title></rect>
+<text x="16" y="1246" fill="#666666">E6</text><text x="52" y="1246" fill="#191919">Terrain that follows the rails</text>
+<path d="M482.8 1242H634.8" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="476.8" y="1236" width="5.9" height="12" rx="3" fill="#b4b4b4"><title>Terrain that follows the rails: 1h49 to 1h55</title></rect>
+<text x="16" y="1266" fill="#666666">E3</text><text x="52" y="1266" fill="#191919">Track laying with fitted curves</text>
+<path d="M486.9 1262H634.8" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="476.8" y="1256" width="10.1" height="12" rx="3" fill="#b4b4b4"><title>Track laying with fitted curves: 1h49 to 1h59</title></rect>
+<text x="16" y="1286" fill="#666666">E4</text><text x="52" y="1286" fill="#191919">Profile editor, bridges, tunnels</text>
+<path d="M488.3 1282H634.8" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="483.8" y="1276" width="4.5" height="12" rx="3" fill="#b4b4b4"><title>Profile editor, bridges, tunnels: 1h55 to 2h00</title></rect>
+<text x="16" y="1306" fill="#666666">E7</text><text x="52" y="1306" fill="#191919">Scenery placement</text>
+<path d="M491.8 1302H634.8" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="487.9" y="1296" width="3.8" height="12" rx="3" fill="#b4b4b4"><title>Scenery placement: 1h59 to 2h03</title></rect>
+<text x="16" y="1326" fill="#666666">E2</text><text x="52" y="1326" fill="#191919">Overlays for every source</text>
+<path d="M492.4 1322H634.8" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="489.3" y="1316" width="3.2" height="12" rx="3" fill="#b4b4b4"><title>Overlays for every source: 2h00 to 2h04</title></rect>
+<text x="16" y="1346" fill="#666666">E8</text><text x="52" y="1346" fill="#191919">Test drive from the editor</text>
+<path d="M495.8 1342H634.8" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="492.8" y="1336" width="3.0" height="12" rx="3" fill="#b4b4b4"><title>Test drive from the editor: 2h03 to 2h05</title></rect>
+<text x="16" y="1366" fill="#666666">G5</text><text x="52" y="1366" font-weight="600" fill="#191919">GATE 5: Frontignan - Sète laid out and driven</text>
+<rect x="634.8" y="1356" width="81.0" height="12" rx="3" fill="#257de0"><title>GATE 5: Frontignan - Sète laid out and driven: 4h07 to 5h19</title></rect>
+<path d="M16 1373.5H980" stroke="#e4e4e4"/>
+<text x="16" y="1387" font-weight="600" fill="#191919">6. First section</text>
+<text x="16" y="1406" fill="#666666">B1</text><text x="52" y="1406" fill="#191919">Sète station and landmarks</text>
+<path d="M500.6 1402H716.7" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="471.3" y="1396" width="29.3" height="12" rx="3" fill="#b4b4b4"><title>Sète station and landmarks: 1h44 to 2h11</title></rect>
+<text x="16" y="1426" fill="#666666">B2</text><text x="52" y="1426" fill="#191919">Frontignan station</text>
+<path d="M510.4 1422H716.7" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="493.4" y="1416" width="16.9" height="12" rx="3" fill="#b4b4b4"><title>Frontignan station: 2h04 to 2h19</title></rect>
+<text x="16" y="1446" fill="#666666">S1</text><text x="52" y="1446" fill="#191919">Route cache and path-based loading</text>
+<path d="M503.5 1442H709.1" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="495.5" y="1436" width="8.0" height="12" rx="3" fill="#b4b4b4"><title>Route cache and path-based loading: 2h05 to 2h13</title></rect>
+<text x="16" y="1466" fill="#666666">B3</text><text x="52" y="1466" fill="#191919">Vic-Mireval station</text>
+<path d="M516.5 1462H716.7" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="501.6" y="1456" width="14.8" height="12" rx="3" fill="#b4b4b4"><title>Vic-Mireval station: 2h11 to 2h25</title></rect>
+<text x="16" y="1486" fill="#666666">S2</text><text x="52" y="1486" fill="#191919">Precomputed visibility and sky visibility</text>
+<path d="M511.1 1482H716.7" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="504.5" y="1476" width="6.6" height="12" rx="3" fill="#b4b4b4"><title>Precomputed visibility and sky visibility: 2h13 to 2h20</title></rect>
+<text x="16" y="1506" fill="#666666">S7</text><text x="52" y="1506" fill="#191919">Generated ordinary buildings</text>
+<path d="M574.3 1502H716.7" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="569.8" y="1496" width="4.5" height="12" rx="3" fill="#b4b4b4"><title>Generated ordinary buildings: 3h10 to 3h15</title></rect>
+<text x="16" y="1526" fill="#666666">S3</text><text x="52" y="1526" fill="#191919">GPU-driven drawing</text>
+<path d="M577.1 1522H707.7" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="569.8" y="1516" width="7.3" height="12" rx="3" fill="#b4b4b4"><title>GPU-driven drawing: 3h10 to 3h17</title></rect>
+<text x="16" y="1546" fill="#666666">S5</text><text x="52" y="1546" fill="#191919">Local plant species in Blender</text>
+<path d="M590.1 1542H716.7" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="569.8" y="1536" width="20.4" height="12" rx="3" fill="#b4b4b4"><title>Local plant species in Blender: 3h10 to 3h29</title></rect>
+<text x="16" y="1566" fill="#666666">S8</text><text x="52" y="1566" fill="#191919">Terrain materials</text>
+<path d="M579.1 1562H716.7" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="575.3" y="1556" width="3.8" height="12" rx="3" fill="#b4b4b4"><title>Terrain materials: 3h15 to 3h19</title></rect>
+<text x="16" y="1586" fill="#666666">S4</text><text x="52" y="1586" fill="#191919">Grass, trees, impostors, wind</text>
+<path d="M586.1 1582H716.7" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="578.1" y="1576" width="8.0" height="12" rx="3" fill="#b4b4b4"><title>Grass, trees, impostors, wind: 3h17 to 3h25</title></rect>
+<text x="16" y="1606" fill="#666666">S6</text><text x="52" y="1606" fill="#191919">Ballast at three distances</text>
+<path d="M583.3 1602H716.7" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="580.1" y="1596" width="3.2" height="12" rx="3" fill="#b4b4b4"><title>Ballast at three distances: 3h19 to 3h23</title></rect>
+<text x="16" y="1626" fill="#666666">G6</text><text x="52" y="1626" font-weight="600" fill="#191919">GATE 6: Vic-Mireval - Sète at 400 km/h, batch R3</text>
+<rect x="716.7" y="1616" width="140.4" height="12" rx="3" fill="#257de0"><title>GATE 6: Vic-Mireval - Sète at 400 km/h, batch R3: 5h19 to 7h22</title></rect>
+<path d="M16 1633.5H980" stroke="#e4e4e4"/>
+<text x="16" y="1647" font-weight="600" fill="#191919">7. Rendering polish and v0.1</text>
+<text x="16" y="1666" fill="#666666">K1</text><text x="52" y="1666" fill="#191919">Content archives, hashes, packaging</text>
+<path d="M637.8 1662H858.1" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="634.8" y="1656" width="3.0" height="12" rx="3" fill="#b4b4b4"><title>Content archives, hashes, packaging: 4h07 to 4h10</title></rect>
+<text x="16" y="1686" fill="#666666">Q1</text><text x="52" y="1686" fill="#191919">Motion blur</text>
+<path d="M719.7 1682H853.3" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="716.7" y="1676" width="3.0" height="12" rx="3" fill="#b4b4b4"><title>Motion blur: 5h19 to 5h22</title></rect>
+<text x="16" y="1706" fill="#666666">Q2</text><text x="52" y="1706" fill="#191919">Local exposure and colour profiles</text>
+<path d="M719.9 1702H853.3" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="716.7" y="1696" width="3.2" height="12" rx="3" fill="#b4b4b4"><title>Local exposure and colour profiles: 5h19 to 5h22</title></rect>
+<text x="16" y="1726" fill="#666666">Q8</text><text x="52" y="1726" fill="#191919">Upscaler</text>
+<path d="M723.3 1722H853.3" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="716.7" y="1716" width="6.6" height="12" rx="3" fill="#b4b4b4"><title>Upscaler: 5h19 to 5h25</title></rect>
+<text x="16" y="1746" fill="#666666">Q5</text><text x="52" y="1746" fill="#191919">Rain, wet surfaces, windscreen, wipers</text>
+<path d="M727.5 1742H858.1" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="720.2" y="1736" width="7.3" height="12" rx="3" fill="#b4b4b4"><title>Rain, wet surfaces, windscreen, wipers: 5h22 to 5h29</title></rect>
+<text x="16" y="1766" fill="#666666">Q4</text><text x="52" y="1766" fill="#191919">Clouds</text>
+<path d="M725.4 1762H858.1" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="720.9" y="1756" width="4.5" height="12" rx="3" fill="#b4b4b4"><title>Clouds: 5h22 to 5h27</title></rect>
+<text x="16" y="1786" fill="#666666">Q6</text><text x="52" y="1786" fill="#191919">Night lighting</text>
+<path d="M728.9 1782H858.1" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="724.3" y="1776" width="4.5" height="12" rx="3" fill="#b4b4b4"><title>Night lighting: 5h25 to 5h30</title></rect>
+<text x="16" y="1806" fill="#666666">Q7</text><text x="52" y="1806" fill="#191919">Reflections</text>
+<path d="M730.9 1802H858.1" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="726.4" y="1796" width="4.5" height="12" rx="3" fill="#b4b4b4"><title>Reflections: 5h27 to 5h32</title></rect>
+<text x="16" y="1826" fill="#666666">Q3</text><text x="52" y="1826" fill="#191919">Volumetric fog</text>
+<path d="M732.3 1822H858.1" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="728.5" y="1816" width="3.8" height="12" rx="3" fill="#b4b4b4"><title>Volumetric fog: 5h29 to 5h33</title></rect>
+<text x="16" y="1846" fill="#666666">Q9</text><text x="52" y="1846" fill="#191919">Quality levels and photo mode</text>
+<path d="M733.7 1842H858.1" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="729.9" y="1836" width="3.8" height="12" rx="3" fill="#b4b4b4"><title>Quality levels and photo mode: 5h30 to 5h34</title></rect>
+<text x="16" y="1866" fill="#666666">G7</text><text x="52" y="1866" font-weight="600" fill="#191919">GATE 7: v0.1, polish and performance targets</text>
+<rect x="858.1" y="1856" width="120.9" height="12" rx="3" fill="#257de0"><title>GATE 7: v0.1, polish and performance targets: 7h22 to 9h08</title></rect>
+<path d="M16 1873.5H980" stroke="#e4e4e4"/>
+<text x="16" y="1887" font-weight="600" fill="#191919">Needed from the user</text>
+<text x="16" y="1906" fill="#666666">U1</text><text x="52" y="1906" fill="#191919">Name or pseudonym for the copyright line</text>
+<path d="M375.1 1896l6 6l-6 6l-6-6z" fill="#f47230"><title>Name or pseudonym for the copyright line</title></path>
+<text x="16" y="1926" fill="#666666">U2</text><text x="52" y="1926" fill="#191919">TER series seen on the line, cab photos</text>
+<path d="M400.3 1916l6 6l-6 6l-6-6z" fill="#f47230"><title>TER series seen on the line, cab photos</title></path>
+<text x="16" y="1946" fill="#666666">U3</text><text x="52" y="1946" fill="#191919">Photos of the three stations</text>
+<path d="M471.3 1936l6 6l-6 6l-6-6z" fill="#f47230"><title>Photos of the three stations</title></path>
+<text x="16" y="1966" fill="#666666">U4</text><text x="52" y="1966" fill="#191919">Reference photos (place, time, weather, lens)</text>
+<path d="M504.8 1956l6 6l-6 6l-6-6z" fill="#f47230"><title>Reference photos (place, time, weather, lens)</title></path>
+<text x="16" y="1986" fill="#666666">U5</text><text x="52" y="1986" fill="#191919">Train sounds: recordings or permission</text>
+<path d="M569.8 1976l6 6l-6 6l-6-6z" fill="#f47230"><title>Train sounds: recordings or permission</title></path>
+<text x="16" y="2006" fill="#666666">U6</text><text x="52" y="2006" fill="#191919">First test drive and feedback</text>
+<path d="M634.8 1996l6 6l-6 6l-6-6z" fill="#f47230"><title>First test drive and feedback</title></path>
+<text x="16" y="2026" fill="#666666">U7</text><text x="52" y="2026" fill="#191919">Test on a mid-range graphics card</text>
+<path d="M858.1 2016l6 6l-6 6l-6-6z" fill="#f47230"><title>Test on a mid-range graphics card</title></path>
+<text x="16" y="2046" fill="#666666">U8</text><text x="52" y="2046" fill="#191919">Answers from SNCF, Region, Alstom, Compagnons</text>
+<path d="M858.1 2036l6 6l-6 6l-6-6z" fill="#f47230"><title>Answers from SNCF, Region, Alstom, Compagnons</title></path>
+</svg>

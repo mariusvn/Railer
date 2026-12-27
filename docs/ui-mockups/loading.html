@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Railer - Loading</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .window { width: min(620px, 100%); }
+  .content { padding: 14px 12px; display: flex; flex-direction: column; gap: 14px; min-height: 425px; }
+  .summary { display: grid; grid-template-columns: max-content 1fr; gap: 3px 16px; margin: 0; }
+  .summary dt { color: var(--muted); }
+  .summary dd { margin: 0; }
+  progress { width: 100%; height: 16px; appearance: none; border: 1px solid var(--border); background: var(--field); }
+  progress::-webkit-progress-bar { background: var(--field); }
+  progress::-webkit-progress-value { background: var(--accent); }
+  progress::-moz-progress-bar { background: var(--accent); }
+  .steps { background: var(--field); border: 1px solid var(--border); }
+  .steps { table-layout: fixed; }
+  .steps td { width: 40%; }
+  .steps td:nth-child(2) { width: 35%; }
+  .steps td:last-child { width: 25%; padding-left: 24px; }
+  .steps .waiting { color: var(--muted); }
+  .steps .failed { color: var(--danger); }
+  .error { border: 1px solid var(--danger); background: var(--field); padding: 8px 10px; overflow-wrap: anywhere; }
+  .error p:first-child { color: var(--danger); font-weight: 600; }
+  .sources { color: var(--muted); }
+</style>
+</head>
+<body class="desktop">
+<main class="window">
+  <h1 class="caption">Railer - Loading</h1>
+  <div class="content">
+    <dl class="summary">
+      <dt>Route</dt><dd id="route"></dd>
+      <dt>Train</dt><dd id="train"></dd>
+      <dt>Trip</dt><dd id="trip"></dd>
+      <dt>Conditions</dt><dd id="conditions"></dd>
+    </dl>
+    <progress id="progress" value="0" aria-label="Loading progress"></progress>
+    <table class="data steps"><tbody id="steps"></tbody></table>
+    <div class="error" id="error" role="alert" hidden>
+      <p>The train could not be loaded</p>
+      <p>File: content/consists/freight-40-wagons.ron</p>
+      <p>Field: vehicles[12].load</p>
+      <p>Expected a mass in tonnes, found "full".</p>
+    </div>
+    <p class="sources">Track data: OpenStreetMap contributors and SNCF, ODbL. Elevation and buildings: IGN.</p>
+  </div>
+  <div class="footer"><p class="message"></p><button id="cancel">Cancel</button></div>
+</main>
+<script>
+const element = id => document.getElementById(id);
+const parameters = new URLSearchParams(location.search);
+const trainName = parameters.get("train") ?? "Z 27500, 3 cars";
+element("route").textContent = parameters.get("route") ?? "Vic-Mireval - Sète";
+element("train").textContent = trainName;
+element("trip").textContent = `${parameters.get("from") ?? "Vic-Mireval"} to ${parameters.get("to") ?? "Sète"}`;
+element("conditions").textContent = parameters.get("conditions") ?? "08:30, summer, clear";
+
+const steps = [
+  { name: "Track", total: 412, unit: "segments" },
+  { name: "Train", total: 7, unit: "models" },
+  { name: "Terrain", total: 61, unit: "tiles" },
+  { name: "Scenery", total: 2384, unit: "objects" },
+  { name: "Shaders", total: 146, unit: "pipelines" },
+];
+// The freight train shows the error state.
+const failingStep = trainName.startsWith("Freight") ? 1 : -1;
+let progress = 0;
+
+function showProgress() {
+  const currentStep = Math.floor(progress);
+  const hasFailed = currentStep === failingStep;
+  element("progress").max = steps.length;
+  element("progress").value = progress;
+  element("steps").innerHTML = steps.map((step, index) => {
+    const isWaiting = index > currentStep || (hasFailed && index > failingStep);
+    const loaded = index < currentStep ? step.total : isWaiting || hasFailed ? 0 : Math.floor((progress - index) * step.total);
+    const state = index < currentStep ? "Loaded" : isWaiting ? "Waiting" : hasFailed ? "Failed" : "Loading";
+    return `<tr class="${state.toLowerCase()}"><td>${step.name}</td><td class="number">${loaded} / ${step.total} ${step.unit}</td><td>${state}</td></tr>`;
+  }).join("");
+  if (hasFailed) {
+    element("error").hidden = false;
+    element("cancel").textContent = "Back to selection";
+  }
+  return hasFailed;
+}
+
+showProgress();
+const timer = setInterval(() => {
+  progress = Math.min(progress + 0.06, steps.length);
+  if (showProgress()) clearInterval(timer);
+  else if (progress === steps.length) { clearInterval(timer); location.replace("driving.html" + location.search); }
+}, 50);
+element("cancel").onclick = () => { clearInterval(timer); location.href = "launcher.html"; };
+</script>
+</body>
+</html>

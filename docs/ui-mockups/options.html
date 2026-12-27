@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Railer - Options</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .window { width: min(720px, 100%); }
+  .panes { display: grid; grid-template-columns: 150px 1fr; height: 460px; }
+  .tabs { border-right: 1px solid var(--border); background: var(--field); display: flex; flex-direction: column; }
+  .tabs button { border: 0; border-radius: 0; text-align: left; background: none; padding: 5px 12px; }
+  .tabs button:hover { background: var(--hover); }
+  .tabs button[aria-selected="true"] { background: var(--accent); color: var(--on-accent); }
+  .page { padding: 14px 16px; overflow: auto; }
+  .page .settings { grid-template-columns: 170px minmax(0, 260px) 48px; }
+  .page .settings > select, .page .settings > .check { grid-column: 2 / 3; }
+  .page .settings > label { grid-column: 1; }
+  .check { display: flex; gap: 6px; align-items: center; min-height: 28px; }
+  input[type="range"] { width: 100%; }
+  output { text-align: right; }
+  #controls { padding: 0; }
+  #controls th { position: sticky; top: 0; background: var(--window); border-bottom: 1px solid var(--border); padding-top: 8px; }
+  #controls button { min-width: 130px; }
+</style>
+</head>
+<body class="desktop">
+<form class="window" id="options">
+  <h1 class="caption">Options</h1>
+  <div class="panes">
+    <div class="tabs" role="tablist" aria-orientation="vertical">
+      <button type="button" role="tab" aria-controls="graphics" aria-selected="true">Graphics</button>
+      <button type="button" role="tab" aria-controls="sound" aria-selected="false">Sound</button>
+      <button type="button" role="tab" aria-controls="controls" aria-selected="false">Controls</button>
+    </div>
+    <div class="page" id="graphics" role="tabpanel">
+      <div class="settings">
+        <label for="mode">Window mode</label><select id="mode"><option>Borderless full screen</option><option>Windowed</option></select>
+        <label for="limit">Frame rate limit</label><select id="limit"><option>Monitor refresh rate</option><option>60 fps</option><option>30 fps</option><option>None</option></select>
+        <label for="quality">Quality</label><select id="quality"><option>Low</option><option>Medium</option><option selected>High</option></select>
+        <label for="upscaling">Upscaling</label><select id="upscaling"><option>Off</option><option>Quality</option><option>Balanced</option><option>Performance</option></select>
+        <label for="blur">Motion blur</label><input type="range" id="blur" value="40"><output for="blur"></output>
+        <label for="bloom">Bloom</label><input type="range" id="bloom" value="50"><output for="bloom"></output>
+        <label for="sharpening">Sharpening</label><input type="range" id="sharpening" value="30"><output for="sharpening"></output>
+        <label for="grain">Film grain</label><input type="range" id="grain" value="0"><output for="grain"></output>
+        <label for="depth">Depth of field</label><span class="check"><input type="checkbox" id="depth"> Enable in external views</span>
+      </div>
+    </div>
+    <div class="page" id="sound" role="tabpanel" hidden>
+      <div class="settings">
+        <label for="device">Output device</label><select id="device"><option>System default</option></select>
+        <label for="master">Master volume</label><input type="range" id="master" value="80"><output for="master"></output>
+        <label for="own">Own train</label><input type="range" id="own" value="100"><output for="own"></output>
+        <label for="cab">Cab equipment</label><input type="range" id="cab" value="85"><output for="cab"></output>
+        <label for="surroundings">Surroundings</label><input type="range" id="surroundings" value="70"><output for="surroundings"></output>
+        <label for="mute">In background</label><span class="check"><input type="checkbox" id="mute" checked> Mute when the window is not active</span>
+      </div>
+    </div>
+    <div class="page" id="controls" role="tabpanel" hidden>
+      <table class="data">
+        <thead><tr><th>Action</th><th>Keyboard</th><th>Gamepad</th></tr></thead>
+        <tbody id="bindings"></tbody>
+      </table>
+    </div>
+  </div>
+  <div class="footer">
+    <button type="reset">Restore defaults</button>
+    <p class="message" id="message" role="status"></p>
+    <button type="button" id="cancel">Cancel</button>
+    <button class="primary">OK</button>
+  </div>
+</form>
+<script>
+const element = id => document.getElementById(id);
+const defaultBindings = [
+  ["Increase traction", "D", "Right trigger"], ["Increase electric brake", "A", "Left trigger"],
+  ["Apply air brake", "S", "Left stick down"], ["Release air brake", "W", "Left stick up"],
+  ["Emergency brake", "Backspace", "B"], ["Direction forward", "R", "Not assigned"], ["Direction reverse", "F", "Not assigned"],
+  ["Pantograph", "P", "Not assigned"], ["Doors, left side", "Q", "D-pad left"], ["Doors, right side", "E", "D-pad right"],
+  ["Horn", "Space", "A"], ["Headlights", "L", "Y"], ["Wipers", "V", "X"],
+  ["Cab view", "1", "D-pad up"], ["External view", "2", "D-pad down"], ["Trackside view", "3", "Not assigned"],
+  ["Driving display", "F1", "Not assigned"], ["Train forces", "F2", "Not assigned"], ["Rendering time", "F3", "Not assigned"],
+  ["Pause menu", "Escape", "Menu"],
+];
+const tabs = [...document.querySelectorAll("[role=tab]")];
+let listeningButton = null;
+
+function showTab(selectedTab) {
+  for (const tab of tabs) {
+    tab.setAttribute("aria-selected", tab === selectedTab);
+    tab.tabIndex = tab === selectedTab ? 0 : -1;
+    element(tab.getAttribute("aria-controls")).hidden = tab !== selectedTab;
+  }
+}
+function showBindings() {
+  element("bindings").innerHTML = defaultBindings.map(([action, key, gamepad]) =>
+    `<tr><td>${action}</td><td><button type="button" data-key="${key}" aria-label="${action}: ${key}">${key}</button></td><td>${gamepad}</td></tr>`).join("");
+}
+function showOutputs() {
+  for (const output of document.querySelectorAll("output")) output.value = `${element(output.htmlFor.value).value} %`;
+}
+function stopListening(key) {
+  if (key) {
+    const conflict = [...element("bindings").querySelectorAll("button")].find(button => button !== listeningButton && button.dataset.key === key);
+    if (conflict) {
+      element("message").textContent = `${key} is already used by "${conflict.closest("tr").cells[0].textContent}".`;
+      element("message").classList.add("problem");
+    } else {
+      listeningButton.dataset.key = key;
+      listeningButton.ariaLabel = `${listeningButton.closest("tr").cells[0].textContent}: ${key}`;
+    }
+  }
+  listeningButton.textContent = listeningButton.dataset.key;
+  listeningButton = null;
+}
+
+for (const tab of tabs) tab.onclick = () => showTab(tab);
+document.querySelector("[role=tablist]").onkeydown = event => {
+  const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+  if (!step) return;
+  event.preventDefault();
+  const nextTab = tabs[(tabs.indexOf(event.target) + step + tabs.length) % tabs.length];
+  showTab(nextTab);
+  nextTab.focus();
+};
+element("bindings").onclick = event => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  if (listeningButton) stopListening();
+  element("message").textContent = "";
+  element("message").classList.remove("problem");
+  listeningButton = button;
+  button.textContent = "Press a key";
+};
+addEventListener("keydown", event => {
+  if (!listeningButton) return;
+  event.preventDefault();
+  stopListening(event.key === " " ? "Space" : event.key.length === 1 ? event.key.toUpperCase() : event.key);
+}, true);
+// The click fired by releasing Space would start listening again.
+addEventListener("keyup", event => { if (event.key === " " && event.target.closest?.("#bindings")) event.preventDefault(); }, true);
+element("bindings").addEventListener("focusout", () => { if (listeningButton) stopListening(); });
+
+const close = () => history.length > 1 ? history.back() : location.href = "launcher.html";
+element("options").oninput = showOutputs;
+element("options").onreset = () => setTimeout(() => { showBindings(); showOutputs(); });
+element("options").onsubmit = event => { event.preventDefault(); close(); };
+element("cancel").onclick = close;
+showTab(tabs[0]);
+showBindings();
+showOutputs();
+</script>
+</body>
+</html>

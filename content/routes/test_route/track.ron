@@ -1,0 +1,74 @@
+// A passing loop, then a canted curve on a climb. Segment 5 is laid backwards on purpose.
+(
+    version: 1,
+    segments: [
+        (
+            id: 1,
+            start: (east: 0, north: 0, height: 0, heading_degrees: 0),
+            layout: [Straight(length: 300)],
+            profile: [Gradient(length: 300, per_mille: 0)],
+        ),
+        (
+            id: 2,
+            start: (east: 0, north: 300, height: 0, heading_degrees: 0),
+            layout: [Straight(length: 399.7015)],
+            profile: [Gradient(length: 399.7015, per_mille: 0)],
+        ),
+        (
+            id: 3,
+            start: (east: 0, north: 300, height: 0, heading_degrees: 0),
+            layout: [
+                Arc(length: 40, radius: 500),
+                Straight(length: 20),
+                Arc(length: 40, radius: -500),
+                Straight(length: 200),
+                Arc(length: 40, radius: -500),
+                Straight(length: 20),
+                Arc(length: 40, radius: 500),
+            ],
+            profile: [Gradient(length: 400, per_mille: 0)],
+        ),
+        (
+            id: 4,
+            start: (east: 0, north: 699.7015, height: 0, heading_degrees: 0),
+            layout: [
+                Clothoid(length: 80, end_radius: 600),
+                Arc(length: 300, radius: 600),
+                Clothoid(length: 80, start_radius: 600),
+                Straight(length: 140),
+            ],
+            profile: [
+                Gradient(length: 100, per_mille: 0),
+                Rounding(length: 100, start_per_mille: 0, end_per_mille: 10),
+                Gradient(length: 400, per_mille: 10),
+            ],
+            cant: [
+                (distance: 0, millimetres: 0),
+                (distance: 80, millimetres: 100),
+                (distance: 380, millimetres: 100),
+                (distance: 460, millimetres: 0),
+            ],
+        ),
+        (
+            id: 5,
+            start: (east: 518.894887, north: 1643.174998, height: 8.0000, heading_degrees: 216.28732702),
+            layout: [Straight(length: 500)],
+            profile: [
+                Gradient(length: 100, per_mille: 0),
+                Rounding(length: 100, start_per_mille: 0, end_per_mille: -10),
+                Gradient(length: 300, per_mille: -10),
+            ],
+        ),
+    ],
+    nodes: [
+        (id: 1, kind: TrackEnd(Start(1))),
+        (id: 2, kind: Switch(stem: End(1), through: Start(2), diverging: Start(3))),
+        (id: 3, kind: Switch(stem: Start(4), through: End(2), diverging: End(3))),
+        (id: 4, kind: Joint(End(4), End(5))),
+        (id: 5, kind: TrackEnd(Start(5))),
+    ],
+    speed_limits: [
+        (segment: 3, start_distance: 0, end_distance: 400, kilometres_per_hour: 40),
+        (segment: 4, start_distance: 0, end_distance: 460, kilometres_per_hour: 100),
+    ],
+)

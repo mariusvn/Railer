@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Railer - Driving</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body { display: flex; flex-direction: column; background: var(--window); overflow: hidden; }
+
+  .view { flex: 1; min-height: 0; position: relative; background: linear-gradient(#a9bcc6 0 46%, #7c8068 46%); }
+  .placeholder { position: absolute; left: 16px; top: 12px; color: #1c2321; }
+
+  .tools { position: absolute; top: 12px; right: 12px; max-width: calc(100% - 24px); max-height: calc(100% - 24px); overflow: auto; display: flex; flex-direction: row-reverse; align-items: flex-start; gap: 10px; }
+  .tool { background: var(--window); border: 1px solid var(--border); width: 400px; }
+  .tool header { display: flex; justify-content: space-between; align-items: center; background: var(--caption); padding-left: 10px; }
+  .tool header button { border: 0; background: none; padding: 2px 10px; }
+  .tool header button:hover { background: var(--hover); }
+  .tool .data { margin: 4px 0; }
+  .tool tfoot tr:first-child td { border-top: 1px solid var(--border); }
+  .tool .totals { border-top: 1px solid var(--border); margin-top: 8px; padding-top: 4px; }
+
+  .display { display: grid; grid-template-columns: 176px 250px 370px minmax(320px, 1fr); border-top: 1px solid var(--border); }
+  .display > * { padding: 8px 14px; border-right: 1px solid var(--border); min-width: 0; }
+  .display > :last-child { border-right: 0; }
+
+  .speed .value { font-size: 60px; line-height: 1; font-weight: 600; }
+  .speed .limit { font-size: 18px; margin-top: 6px; }
+  .next-limit { font-size: 18px; color: var(--warning); }
+
+  .levers { gap: 6px; display: flex; flex-direction: column; justify-content: space-between; }
+  .lever .name { white-space: nowrap; display: flex; justify-content: space-between; }
+  .scale { position: relative; height: 14px; background: var(--field); border: 1px solid var(--border); margin: 4px 0 2px; }
+  .scale .fill { position: absolute; top: 0; bottom: 0; background: var(--text); }
+  .scale .zero { position: absolute; top: -4px; bottom: -4px; left: 50%; width: 1px; background: var(--muted); }
+  .ends { display: flex; justify-content: space-between; color: var(--muted); }
+
+  .states { display: grid; grid-template-columns: 1fr 1fr; column-gap: 24px; align-content: space-between; margin: 0; }
+  .states div { display: flex; justify-content: space-between; }
+  .states dt { color: var(--muted); }
+  .states dd { margin: 0; }
+
+  .line-ahead { position: relative; display: grid; grid-template-rows: 22px 46px 22px 40px 20px; }
+  .line-ahead .lane { position: relative; }
+  .line-ahead .lane > * { position: absolute; }
+  .point { white-space: nowrap; border-left: 2px solid var(--text); padding-left: 5px; height: 100%; }
+  .limit-section { bottom: 0; border-top: 2px solid var(--text); background: var(--caption); padding-left: 6px; }
+  .limit-section.lower { border-color: var(--warning); color: var(--warning); }
+  #gradients { border: solid var(--border); border-width: 1px 0; }
+  .gradient { top: 0; bottom: 0; border-right: 1px solid var(--border); padding-left: 6px; }
+  #gradients svg { left: 0; bottom: 2px; width: 100%; height: 16px; }
+  #gradients polyline { fill: none; stroke: var(--text); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+  .stopping-bar { left: 0; top: 8px; height: 6px; background: var(--text); }
+  .stopping-label { padding-left: 8px; white-space: nowrap; }
+  .tick { color: var(--muted); border-left: 1px solid var(--border); padding-left: 4px; }
+
+  .status { display: flex; align-items: center; gap: 4px 20px; flex-wrap: wrap; padding: 4px 14px; background: var(--caption); border-top: 1px solid var(--border); }
+  .status .group { display: flex; gap: 4px; }
+  .status .group:first-of-type { margin-left: auto; }
+  .status button[aria-pressed="true"] { background: var(--hover); border-color: var(--text); }
+  .key { color: var(--muted); margin-left: 6px; }
+
+  dialog { background: var(--window); color: var(--text); border: 1px solid var(--border); padding: 0; width: 260px; }
+  dialog::backdrop { background: rgb(12 16 17 / .5); }
+  dialog .actions { display: flex; flex-direction: column; gap: 6px; padding: 12px; }
+
+  @media (max-width: 1240px) {
+    .display { grid-template-columns: 176px 250px minmax(0, 1fr); }
+    .line-ahead { grid-column: 1 / -1; border-top: 1px solid var(--border); }
+  }
+  @media (max-width: 760px) {
+    .display { grid-template-columns: 1fr; overflow: auto; max-height: 55vh; }
+  }
+</style>
+</head>
+<body class="dark">
+<main class="view">
+  <p class="placeholder">3D view: <span id="view-name">Cab</span></p>
+  <div class="tools">
+    <section class="tool" id="forces" hidden>
+      <header><h2>Train forces</h2><button aria-label="Close train forces">×</button></header>
+      <table class="data">
+        <thead><tr><th>Car</th><th class="number">Effort, kN</th><th class="number">Cylinder, bar</th><th class="number">Coupler, kN</th></tr></thead>
+        <tbody>
+          <tr><td>1, motor car</td><td class="number">10.3</td><td class="number">0.0</td><td class="number">4.6</td></tr>
+          <tr><td>2, trailer</td><td class="number">0.0</td><td class="number">0.0</td><td class="number">-4.4</td></tr>
+          <tr><td>3, motor car</td><td class="number">10.2</td><td class="number">0.0</td><td class="number"></td></tr>
+        </tbody>
+      </table>
+      <div class="totals">
+        <table class="data"><tbody>
+          <tr><td>Running resistance, kN</td><td class="number">-14.1</td></tr>
+          <tr><td>Gradient, kN</td><td class="number">3.8</td></tr>
+          <tr><td>Acceleration, m/s²</td><td class="number">0.07</td></tr>
+        </tbody></table>
+      </div>
+    </section>
+    <section class="tool" id="rendering" hidden>
+      <header><h2>Rendering time</h2><button aria-label="Close rendering time">×</button></header>
+      <table class="data">
+        <thead><tr><th>Pass</th><th class="number">GPU, ms</th><th class="number">Budget, ms</th></tr></thead>
+        <tbody id="passes"></tbody><tfoot id="pass-total"></tfoot>
+      </table>
+    </section>
+  </div>
+</main>
+
+<section class="display" id="display" aria-label="Driving display">
+  <div class="speed">
+    <div><span class="value">137</span> km/h</div>
+    <p class="limit">Limit 150</p>
+    <p class="next-limit">110 in 2.4 km</p>
+  </div>
+  <div class="levers">
+    <div class="lever">
+      <div class="name"><span>Power and brake</span><span>Traction 60 %</span></div>
+      <div class="scale"><div class="fill" style="left:50%;width:30%"></div><div class="zero"></div></div>
+      <div class="ends"><span>Electric brake</span><span>Traction</span></div>
+    </div>
+    <div class="lever">
+      <div class="name"><span>Air brake</span><span>Released</span></div>
+      <div class="scale"><div class="fill" style="left:0;width:3px"></div></div>
+      <div class="ends"><span></span><span>Emergency</span></div>
+    </div>
+  </div>
+  <dl class="states">
+    <div><dt>Direction</dt><dd>Forward</dd></div>
+    <div><dt>Brake pipe</dt><dd>5.0 bar</dd></div>
+    <div><dt>Pantograph</dt><dd>Raised</dd></div>
+    <div><dt>Brake cylinder</dt><dd>0.0 bar</dd></div>
+    <div><dt>Line voltage</dt><dd>1,480 V</dd></div>
+    <div><dt>Effort</dt><dd>20.5 kN</dd></div>
+    <div><dt>Line current</dt><dd>590 A</dd></div>
+    <div><dt>Doors</dt><dd>Closed</dd></div>
+  </dl>
+  <div class="line-ahead" id="line-ahead" aria-label="Line ahead, 6 km">
+    <div class="lane" id="points"></div>
+    <div class="lane" id="limits"></div>
+    <div class="lane" id="stopping"></div>
+    <div class="lane" id="gradients"></div>
+    <div class="lane" id="ticks"></div>
+  </div>
+</section>
+
+<footer class="status">
+  <span>08:32:47</span>
+  <span>Next stop: Frontignan, 4.4 km</span>
+  <div class="group" id="views" role="group" aria-label="View">
+    <button aria-pressed="true" data-key="1">Cab<span class="key">1</span></button>
+    <button aria-pressed="false" data-key="2">External<span class="key">2</span></button>
+    <button aria-pressed="false" data-key="3">Trackside<span class="key">3</span></button>
+  </div>
+  <div class="group" id="panels" role="group" aria-label="Panels">
+    <button aria-pressed="true" data-key="F1" aria-controls="display">Driving display<span class="key">F1</span></button>
+    <button aria-pressed="false" data-key="F2" aria-controls="forces">Train forces<span class="key">F2</span></button>
+    <button aria-pressed="false" data-key="F3" aria-controls="rendering">Rendering time<span class="key">F3</span></button>
+  </div>
+  <button id="menu">Menu<span class="key">Esc</span></button>
+</footer>
+
+<dialog id="pause" aria-labelledby="pause-heading">
+  <h2 class="caption" id="pause-heading">Paused</h2>
+  <div class="actions">
+    <button class="primary" id="resume">Resume</button>
+    <button id="options">Options</button>
+    <button id="restart">Restart trip</button>
+    <button id="end">End trip</button>
+  </div>
+</dialog>
+
+<script>
+const element = id => document.getElementById(id);
+const lineLength = 6;
+const percent = distance => `${distance / lineLength * 100}%`;
+const place = (start, end) => `left:${percent(start)};width:${percent(end - start)}`;
+
+const points = [[1.3, "Level crossing"], [4.4, "Frontignan, stop"]];
+const limits = [[0, 2.4, 150], [2.4, 5.1, 110], [5.1, 6, 140]];
+const gradients = [[0, 1.8, -3], [1.8, 3.1, 0], [3.1, 4.9, 2], [4.9, 6, 5]];
+const stoppingDistance = 1.03;
+const passes = [["Object culling", 0.17, 0.2], ["Surfaces", 0.94, 0.9], ["Vegetation", 0.52, 0.6], ["Shadows", 0.58, 0.6], ["Lighting", 0.31, 0.35],
+  ["Ambient occlusion", 0.22, 0.25], ["Atmosphere", 0.41, 0.5], ["Transparents and cab", 0.16, 0.2], ["Anti-aliasing", 0.14, 0.15], ["Post-processing", 0.23, 0.25]];
+
+element("points").innerHTML = points.map(([position, name]) => `<div class="point" style="left:${percent(position)}">${name}</div>`).join("");
+element("limits").innerHTML = limits.map(([start, end, limit], index) =>
+  `<div class="limit-section ${limit < limits[index - 1]?.[2] ? "lower" : ""}" style="${place(start, end)};height:${limit / 160 * 100}%">${limit}</div>`).join("");
+const profile = [[0, 0]];
+for (const [start, end, gradient] of gradients) profile.push([end, profile.at(-1)[1] + (end - start) * gradient]);
+const altitudes = profile.map(([, altitude]) => altitude);
+const lowest = Math.min(...altitudes);
+// Same vertical scale everywhere, so equal gradients always look equally steep.
+const altitudeRange = Math.max(12, Math.max(...altitudes) - lowest);
+element("gradients").innerHTML = gradients.map(([start, end, gradient]) => `<div class="gradient" style="${place(start, end)}">${gradient} ‰</div>`).join("") +
+  `<svg viewBox="0 0 ${lineLength} ${altitudeRange}" preserveAspectRatio="none" aria-hidden="true"><polyline points="${profile.map(([distance, altitude]) => `${distance},${altitudeRange - (altitude - lowest)}`).join(" ")}"/></svg>`;
+element("ticks").innerHTML = Array.from({ length: lineLength }, (_, distance) => `<div class="tick" style="left:${percent(distance)}">${distance} km</div>`).join("");
+element("stopping").innerHTML = `<div class="stopping-bar" style="width:${percent(stoppingDistance)}"></div>` +
+  `<span class="stopping-label" style="left:${percent(stoppingDistance)}">Stopping distance, ${stoppingDistance.toFixed(1)} km</span>`;
+
+const passRow = ([name, time, budget]) => `<tr><td>${name}</td><td class="number" ${time > budget ? 'style="color:var(--warning)"' : ""}>${time.toFixed(2)}</td><td class="number">${budget.toFixed(2)}</td></tr>`;
+const total = column => passes.reduce((sum, pass) => sum + pass[column], 0);
+element("passes").innerHTML = passes.map(passRow).join("");
+element("pass-total").innerHTML = passRow(["Total", total(1), total(2)]);
+
+element("views").onclick = event => {
+  const selectedView = event.target.closest("button");
+  if (!selectedView) return;
+  for (const button of element("views").children) button.setAttribute("aria-pressed", button === selectedView);
+  element("view-name").textContent = selectedView.firstChild.textContent;
+};
+element("panels").onclick = event => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  const panel = element(button.getAttribute("aria-controls"));
+  panel.hidden = !panel.hidden;
+  button.setAttribute("aria-pressed", !panel.hidden);
+};
+for (const button of document.querySelectorAll(".tool header button")) {
+  button.onclick = () => document.querySelector(`[aria-controls=${button.closest(".tool").id}]`).click();
+}
+
+element("menu").onclick = () => element("pause").showModal();
+element("resume").onclick = () => element("pause").close();
+element("options").onclick = () => location.href = "options.html";
+element("restart").onclick = () => location.href = "loading.html" + location.search;
+element("end").onclick = () => location.href = "launcher.html";
+addEventListener("keydown", event => {
+  if (element("pause").open || event.altKey || event.ctrlKey || event.metaKey) return;
+  const shortcut = event.key === "Escape" ? element("menu") : document.querySelector(`[data-key="${CSS.escape(event.key)}"]`);
+  if (!shortcut) return;
+  event.preventDefault();
+  shortcut.click();
+});
+</script>
+</body>
+</html>

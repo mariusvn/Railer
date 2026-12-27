@@ -1,0 +1,16 @@
+[workspace]
+resolver = "3"
+members = ["crates/railer", "crates/railer-sim", "crates/railer-import"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license-file = "LICENSE.md"
+publish = false
+
+[workspace.lints.clippy]
+all = "warn"
+
+# Dependencies stay optimised in development builds: image encoding and maths are too slow otherwise.
+[profile.dev.package."*"]
+opt-level = 3

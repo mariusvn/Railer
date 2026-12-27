@@ -1,0 +1,206 @@
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
+
+use anyhow::{Context, ensure};
+
+use super::{Track, TrackPose};
+use crate::format::track::{SegmentEnd, SegmentId};
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum Direction {
+    /// From the start of the segment to its end.
+    Forward,
+    Backward,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct DirectedSegment {
+    pub segment: SegmentId,
+    pub direction: Direction,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct TrackPosition {
+    pub segment: SegmentId,
+    /// From the start of the segment, whatever the direction of travel.
+    pub distance: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PathStep {
+    directed_segment: DirectedSegment,
+    /// Along the path.
+    start_distance: f64,
+}
+
+/// The segments a train takes, in order. Every axle follows the same list, so a switch cannot
+/// split a train. Distances along the path start at the entrance of its first segment.
+#[derive(Clone, Debug)]
+pub struct Path {
+    steps: Vec<PathStep>,
+    length: f64,
+}
+
+impl DirectedSegment {
+    fn exit(self) -> SegmentEnd {
+        match self.direction {
+            Direction::Forward => SegmentEnd::End(self.segment),
+            Direction::Backward => SegmentEnd::Start(self.segment),
+        }
+    }
+
+    fn entering_by(end: SegmentEnd) -> Self {
+        match end {
+            SegmentEnd::Start(segment) => Self {
+                segment,
+                direction: Direction::Forward,
+            },
+            SegmentEnd::End(segment) => Self {
+                segment,
+                direction: Direction::Backward,
+            },
+        }
+    }
+}
+
+impl Path {
+    /// Shortest way through the destinations, in order, without ever reversing. The whole train
+    /// must fit on the path, so the origin is where its rear stands.
+    pub fn find(
+        track: &Track,
+        origin: TrackPosition,
+        direction: Direction,
+        destinations: &[TrackPosition],
+    ) -> anyhow::Result<Self> {
+        for position in destinations.iter().chain([&origin]) {
+            let length = segment_length(track, position.segment)?;
+            ensure!(
+                (0.0..=length).contains(&position.distance),
+                "segment {}: distance {} is outside 0 to {length}",
+                position.segment.0,
+                position.distance
+            );
+        }
+
+        let mut current = DirectedSegment {
+            segment: origin.segment,
+            direction,
+        };
+        let mut current_distance = origin.distance;
+        let mut directed_segments = vec![current];
+        for destination in destinations {
+            let is_ahead = destination.segment == current.segment
+                && match current.direction {
+                    Direction::Forward => destination.distance >= current_distance,
+                    Direction::Backward => destination.distance <= current_distance,
+                };
+            if !is_ahead {
+                directed_segments.extend(shortest_way(track, current, destination.segment)?);
+                current = directed_segments[directed_segments.len() - 1];
+            }
+            current_distance = destination.distance;
+        }
+
+        let mut length = 0.0;
+        let mut steps = Vec::with_capacity(directed_segments.len());
+        for directed_segment in directed_segments {
+            steps.push(PathStep {
+                directed_segment,
+                start_distance: length,
+            });
+            length += segment_length(track, directed_segment.segment)?;
+        }
+        Ok(Self { steps, length })
+    }
+
+    pub fn length(&self) -> f64 {
+        self.length
+    }
+
+    pub fn segments(&self) -> impl Iterator<Item = DirectedSegment> {
+        self.steps.iter().map(|step| step.directed_segment)
+    }
+
+    /// Clamped to the path.
+    pub fn locate(&self, track: &Track, path_distance: f64) -> (TrackPosition, Direction) {
+        let index = self
+            .steps
+            .partition_point(|step| step.start_distance <= path_distance)
+            .saturating_sub(1);
+        let PathStep {
+            directed_segment: DirectedSegment { segment, direction },
+            start_distance,
+        } = self.steps[index];
+        let length = track.segments[&segment].length();
+        let travelled = (path_distance - start_distance).clamp(0.0, length);
+        let distance = match direction {
+            Direction::Forward => travelled,
+            Direction::Backward => length - travelled,
+        };
+        (TrackPosition { segment, distance }, direction)
+    }
+
+    /// Facing the direction of travel.
+    pub fn pose_at(&self, track: &Track, path_distance: f64) -> TrackPose {
+        let (position, direction) = self.locate(track, path_distance);
+        let pose = track.segments[&position.segment].pose_at(position.distance);
+        match direction {
+            Direction::Forward => pose,
+            Direction::Backward => pose.reversed(),
+        }
+    }
+}
+
+fn segment_length(track: &Track, id: SegmentId) -> anyhow::Result<f64> {
+    Ok(track
+        .segment(id)
+        .with_context(|| format!("segment {} does not exist", id.0))?
+        .length())
+}
+
+/// The segments after `origin`, up to and including the destination. Dijkstra's algorithm.
+fn shortest_way(
+    track: &Track,
+    origin: DirectedSegment,
+    destination: SegmentId,
+) -> anyhow::Result<Vec<DirectedSegment>> {
+    // Whole millimetres, because the heap needs a total order.
+    let mut queue = BinaryHeap::from([Reverse((0_u64, origin))]);
+    let mut previous_segments = HashMap::new();
+    let mut shortest_lengths = HashMap::from([(origin, 0_u64)]);
+    while let Some(Reverse((length, current))) = queue.pop() {
+        if length > shortest_lengths[&current] {
+            continue;
+        }
+        for &end in track.connected_ends(current.exit()) {
+            let next = DirectedSegment::entering_by(end);
+            if next.segment == destination {
+                // Segments leave the queue in order of length, so this is the shortest way to
+                // an edge of the destination.
+                let mut way = vec![next, current];
+                while way[way.len() - 1] != origin {
+                    way.push(previous_segments[&way[way.len() - 1]]);
+                }
+                way.pop();
+                way.reverse();
+                return Ok(way);
+            }
+            let next_length =
+                length + (segment_length(track, next.segment)? * 1000.0).round() as u64;
+            if shortest_lengths
+                .get(&next)
+                .is_none_or(|&known_length| next_length < known_length)
+            {
+                shortest_lengths.insert(next, next_length);
+                previous_segments.insert(next, current);
+                queue.push(Reverse((next_length, next)));
+            }
+        }
+    }
+    anyhow::bail!(
+        "no way from segment {} ({:?}) to segment {} without reversing",
+        origin.segment.0,
+        origin.direction,
+        destination.0
+    )
+}

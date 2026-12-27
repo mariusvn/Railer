@@ -1,0 +1,197 @@
+# Railer: rendering
+
+Goal: an image that stands comparison with a photo taken at the same place, on the Nîmes - Sète line, without flicker, smooth on a mid-range card, and **without hitches up to 320 km/h**.
+
+The choices below come from publications and existing engines. **Nothing has been measured on our side yet**: every choice must be confirmed on our scenes, with our timings.
+
+## What makes a train simulator hard
+
+| Problem | Figure | Consequence |
+|---|---|---|
+| Very thin rails | A rail head is 72 mm wide, less than one pixel beyond 67 m (1080p, 60° vertical field of view) | The vanishing point, at the centre of the screen, flickers first |
+| Even thinner catenary | A 12 mm wire drops below one pixel beyond 11 m | Almost always sub-pixel: anti-aliasing alone is not enough |
+| Sleepers and speed | Per frame, at 60 fps: 74 cm at 160 km/h, 1.48 m at 320 km/h, with one sleeper every 60 cm | Without motion blur, sleepers flash or seem to move backwards |
+| Dark cab, bright sun outside | Huge brightness gap within the same image | A single exposure is not enough |
+| Very long views, close to the ground | Several kilometres visible | Depth precision, levels of detail, haze |
+| Continuous loading | One 1 km tile every 22 s at 160 km/h, every 11 s at 320 km/h | Load ahead, without hitches |
+| Two TGVs passing each other | 640 km/h relative speed, or 3 m per frame | Per-object blur and exact motion vectors |
+
+## An architecture for trains
+
+A shooter must plan for everything: the player goes wherever they want. **A train follows a path known in advance, inside a narrow corridor.** The whole engine builds on that.
+
+### What we exploit
+
+| Fact | What we gain |
+|---|---|
+| The path is known | Tiles load according to the **time left before arrival**, not distance. We keep 60 s ahead, or 5.3 km at 320 km/h |
+| The camera stays near the track | An object never seen from closer than 300 m does not need its detailed model. The editor strips those levels from the published route: less disk, memory and loading |
+| Viewpoints are predictable | The editor precomputes, section by section, **what is visible** from the track corridor. This replaces most of the expensive culling in game |
+| Almost everything is static | Scenery is sent to the GPU once, distant shadows are reused. Only trains, vegetation and weather move |
+| Few moving objects | A few dozen vehicles: no need for a system built for thousands of actors |
+| The faster we go, the less close detail is visible | Ballast stones and trackside grass get lighter with speed, under the motion blur |
+
+**Outside the corridor**, with the free camera or in the editor, we fall back to distance-based loading and regular culling. It is slower, but never broken.
+
+### What we do not need
+Destruction, general 3D physics, animated crowds, hundreds of moving lights, mouse response within a few milliseconds. Nothing is written for these cases.
+
+### Holding 320 km/h
+- **Margin**: everything is tested at 400 km/h.
+- **Ready-to-use files.** Readable sources (`.ron`, `.glb`, GeoTIFF) are converted into a cache that the game copies almost as is to the GPU. No parsing or compression while driving. This cache can be regenerated and is never the source.
+- **Limited throughput**: loading on separate threads, GPU uploads capped per frame, memory reserved in advance.
+- **If the disk cannot keep up**, a simplified version already in memory is shown, never a hole or a pause. The simplified version of the whole route stays loaded permanently.
+- **Sudden change** (teleport, different path): a short loading screen, on purpose.
+- **Nothing is missed between two steps.** At 320 km/h, a train moves 89 cm per 10 ms step. Joints, signals, balises and sounds trigger when the train **crosses** their position between two steps, never by testing whether it is on top of them.
+
+## Renderer architecture
+
+**Deferred rendering with a compact G-buffer.** Surfaces are recorded first, then lighting is computed once per pixel. Dense vegetation costs less this way, and occlusion, contact shadows and rain reuse the same data. Glass and other transparent surfaces come afterwards, in forward rendering.
+
+**GPU-driven rendering.** The GPU itself chooses what it draws: culling in a compute shader, then `multi_draw_indexed_indirect_count` and bindless textures. Bevy, which also uses wgpu, went from 33.6 to 10.2 ms on a large scene with this approach.
+
+**A list of passes, not a render graph.** wgpu already handles synchronisation. An ordered list and a pool of shared textures are enough. Each pass declares its inputs, outputs, settings and quality level, and a module can add its own.
+
+**Light in real units**: lux for the sun, lumens for lamps. Settings stay correct from noon to night, without per-scene tweaks.
+
+### What we do not do from the start
+
+| Technique | Reason | When to reconsider |
+|---|---|---|
+| Virtual geometry (Nanite style), mesh shaders | Our models have levels of detail, and mesh shaders are experimental in wgpu | If geometry exceeds its budget |
+| Two-pass occlusion culling | Bevy warns that it can slow down some scenes, and precomputed visibility already does most of the work | If precomputed visibility is not enough in Montpellier |
+| Ray-traced lighting | Experimental in wgpu. Bevy says its own is not production ready, and its scenes cost 8 to 15 ms on an RTX 3080 | High-end option after v0.1 |
+
+## Techniques by topic
+
+### Track and catenary
+- **Minimum on-screen width**: a wire or a rail never goes below one pixel. It becomes more transparent instead, so its average brightness stays correct.
+- **Stable reflections**: roughness filtering based on visible curvature (Tokuyoshi and Kaplanyan), essential on polished steel.
+- Rail in two materials: polished top, rusty sides.
+- **Ballast at three distances**: real instanced stones near the camera, simulated relief next, plain texture far away.
+- Exact motion vectors, otherwise temporal accumulation confuses two neighbouring sleepers.
+
+### Terrain
+- Grid with continuous levels of detail (CDLOD): no visible seams or popping.
+- Materials blended by slope, altitude and ground type. Hex-tiling to break up repetition. In the distance, colour taken from aerial photos.
+- Levels of detail stay under the track platform, as described in the plan.
+
+### Vegetation
+- Garrigue, vineyards, pines and lagoon reeds: a few accurate species are better than many generic ones.
+- Near: real models, and grass generated by a compute shader. Far: impostors, images of the tree seen from several angles. The transition between them is gradual.
+- Leaves are cut out in the depth pass, so lighting is only paid for once.
+- Wind shared by the whole scene, stronger when the train passes.
+
+### Light and shadows
+- **Sun**: 4 stabilised shadow cascades. The most distant ones are not recomputed every frame.
+- **Contact shadows** in screen space for small details.
+- **Sky light** computed from the atmosphere, attenuated by GTAO ambient occlusion.
+- **Tunnels, station halls and the underside of bridges**: the editor precomputes how much of the sky is visible, on a coarse grid per tile. Without it, the inside of a tunnel would be lit as if it were outdoors.
+- **Reflections**: local probes for the cab and stations, plus screen-space reflections on wet ground.
+- **Night**: lamps grouped by screen area, headlights, signals, platforms, windows.
+
+### Sky and weather
+- Hillaire's physical atmosphere, the one used in Unreal Engine: sky, low sun and distant haze consistent with one another.
+- Volumetric fog on a view-aligned grid, lit by the sun and the headlights.
+- Clouds: a simple layer first, reduced-resolution volumetric clouds later.
+- Rain: wet ground and car bodies, puddles, drops on the windscreen and wipers. **The cab is what the player looks at most.**
+
+### Materials
+- Standard PBR, plus clear coat for car bodies, glass, and seat fabric.
+- Dirt, wear and water as layers shared by all objects, set per vehicle and by weather.
+- BC7 compressed textures, loaded by mip level according to distance.
+
+## Post-processing
+
+### Pass order
+
+| # | Pass | Role | Player setting |
+|---|---|---|---|
+| 1 | Safety net | Replaces invalid or infinite values. Without it, a single faulty pixel becomes a black square after bloom | No |
+| 2 | Temporal anti-aliasing or upscaler | Smooths and stabilises, and enlarges the image if needed | Quality |
+| 3 | Automatic exposure | Brightness histogram, slow adaptation like the eye. In the cab, metering favours the outside view | No |
+| 4 | Depth of field | Photo mode and external views only | Yes |
+| 5 | Motion blur | Per object and per camera, scaled by shutter speed. The dashboard stays sharp | Intensity |
+| 6 | Bloom | Soft halo around lamps and reflections, without a harsh threshold | Intensity |
+| 7 | Local exposure | Keeps both the dark cab and the bright landscape readable | No |
+| 8 | Tone mapping | Brings real light down to screen colours | No |
+| 9 | Colour grading | Colour mood, deliberately light | No |
+| 10 | Sharpening, grain, dithering | Dithering avoids banding in the sky | Sharpening, grain |
+| 11 | Interface | Always sharp, never affected by the rest | No |
+
+### Choices
+- **Anti-aliasing**: our own TAA first, with rejection of old colours (neighbourhood clipping). Same interface for an upscaler.
+- **Upscaler**: FSR 3.1 is the first candidate, with sources under the MIT licence according to AMD. SDK 2.0 no longer lists Vulkan, so aim for the 1.1 series. DLSS as an option through `dlss_wgpu`, licence to be checked.
+- **Tone mapping**: AgX by default, because it desaturates highlights cleanly. To be compared with Tony McMapface (Apache 2.0) on our reference photos. No ACES, which shifts hues.
+- **No gimmick effects by default**: no chromatic aberration, vignetting or lens dirt. They only exist in photo mode.
+
+### What makes the chain robust
+- Each pass can be **switched off on its own**: the image stays correct, just less beautiful.
+- The temporal history is **cleared** when the camera, window size or path changes, to avoid ghost images.
+- Settings live in **`.ron` profiles** (cab, outside, night, rain) that blend smoothly.
+- Each pass has its GPU timing and its debug view.
+
+### What makes it pleasant to use
+- Shaders and profiles are **hot reloaded**, without restarting the game. A broken shader shows the error and keeps the previous version.
+- In-game settings panel, and a **split screen** to compare before and after.
+- Everything also goes through the control API: switch off a pass, change profile, take a screenshot, read timings.
+- Photo mode: depth of field, shutter speed, time and weather.
+
+## Budget
+
+Reminder of the rule: **4 ms of GPU time at 1080p on the RTX 4090**, to aim for 60 fps on a mid-range card. Starting split, to be corrected as soon as we have measurements:
+
+| Item | ms |
+|---|---|
+| Object culling | 0.20 |
+| Surfaces: terrain, track, trains, buildings | 0.90 |
+| Vegetation | 0.60 |
+| Shadows | 0.60 |
+| Lighting | 0.35 |
+| Ambient occlusion and contact shadows | 0.25 |
+| Atmosphere, fog, clouds | 0.50 |
+| Transparents, cab, rain | 0.20 |
+| Temporal anti-aliasing | 0.15 |
+| Rest of post-processing | 0.25 |
+| **Total** | **4.00** |
+
+Reference point: Intel's GTAO implementation reports 0.56 ms at 1080p on an RTX 2060.
+
+Three quality levels (low, medium, high) act on every pass. The game suggests one at first launch, based on a short measurement.
+
+**Smoothness**: the goal also covers the worst frames, not just the average. Fewer than 1% of frames may exceed twice the target time. Shaders are prepared during loading, and GPU uploads have a per-frame budget.
+
+## Checking quality
+
+A high standard has to be measured, otherwise it drops without anyone noticing.
+
+1. **Reference photos** taken on the line, with place, time, weather and focal length noted. We put the game camera at the same place and compare side by side.
+2. **Reference views**: about ten fixed views, captured through the API in one go, at the end of each batch, and compared with the previous batch. Examples: vanishing point on a straight line, backlit catenary, cab at noon, station at night, lagoon at sunset, rain.
+3. **Flicker test**: a short sequence at 80, 160 and 320 km/h, then a measurement of unstable pixels on the rails and catenary.
+4. **Material test**: a white sphere under uniform lighting must disappear into the background. Otherwise, the material creates or loses light.
+5. **Benchmark run**: same trip, same time of day, time per pass recorded. A pass that exceeds its budget is flagged.
+6. **Fast run**: the whole route at 400 km/h. No late tile, no frame beyond twice the target time, stable memory.
+
+## Order of work
+
+| Batch | Plan stage | Content |
+|---|---|---|
+| **R1. Foundations** | Start of stage 2 | HDR image, pass list, GPU timings, hot reload, safety net, tone mapping, first reference views |
+| **R2. Base image** | Start of stage 4 | Deferred rendering, PBR, atmosphere, cascades, GTAO, exposure, TAA and motion vectors, stable rails and catenary, bloom |
+| **R3. Large landscape** | Stages 5 and 6 | Path-based loading, precomputed visibility, GPU-driven rendering, terrain, ballast, vegetation, sky visibility, textures loaded by mip level |
+| **R4. Polish** | Stage 7 | Motion blur, local exposure, fog, clouds, rain, night, reflections, upscaler, quality levels, photo mode |
+
+Each batch ends with the reference views and the budget. A batch that exceeds its budget is not finished.
+
+## Sources
+
+- GPU-driven rendering: [Aaltonen and Haar, 2015](https://advances.realtimerendering.com/s2015/aaltonenhaar_siggraph2015_combined_final_footer_220dpi.pdf), [Nanite, 2021](https://advances.realtimerendering.com/s2021/Karis_Nanite_SIGGRAPH_Advances_2021_final.pdf), [Bevy 0.16](https://bevy.org/news/bevy-0-16/), [Bevy 0.17](https://bevy.org/news/bevy-0-17/), [Solari](https://jms55.github.io/posts/2025-09-20-solari-bevy-0-17/)
+- Atmosphere and fog: [Hillaire, 2020](https://diglib.eg.org/handle/10.1111/cgf14050), [Wronski, 2014](https://www.advances.realtimerendering.com/s2014/wronski/bwronski_volumetric_fog_siggraph2014.pdf)
+- Terrain: [CDLOD](https://github.com/fstrugar/CDLOD), [Hex-tiling](https://jcgt.org/published/0011/03/05/)
+- Vegetation: [grass in Ghost of Tsushima](https://gdcvault.com/play/1027214)
+- Shadows and occlusion: [A Sampling of Shadow Techniques](https://therealmjp.github.io/posts/shadow-maps), [XeGTAO](https://github.com/GameTechDev/XeGTAO)
+- Stable reflections: [Tokuyoshi and Kaplanyan, 2021](https://www.jcgt.org/published/0010/02/02/)
+- Temporal anti-aliasing: [state of the art, 2020](https://research.nvidia.com/labs/rtr/publication/yang2020survey)
+- Post-processing: [Jimenez, 2014](https://www.iryoku.com/next-generation-post-processing-in-call-of-duty-advanced-warfare/), [histogram exposure](https://bruop.github.io/exposure), [FSR 3.1](https://gpuopen.com/manuals/fsr_sdk/techniques/super-resolution-upscaler/), [Tony McMapface](https://github.com/h3r2tic/tony-mc-mapface)
+
+Before reusing code from these projects, check its licence. MIT and Apache 2.0 are fine, the GPL is not.
