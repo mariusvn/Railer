@@ -171,7 +171,7 @@ pub struct Scene {
     pub weather: WeatherConditions,
     /// With the train it follows, in metres per second. The rain slants with it.
     pub camera_velocity: DVec3,
-    /// Only in the cab view, for the drops on the windows.
+    /// Only in the cab view, for the drops on the windows and the light that comes through them.
     pub wet_cab: Option<WetCab>,
     pub instances: Vec<ModelInstance>,
     pub lamps: Vec<Lamp>,

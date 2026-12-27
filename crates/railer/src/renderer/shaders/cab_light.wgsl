@@ -38,10 +38,10 @@ const CAB_LIGHT_HALF_WIDTH: f32 = 1.5;
 const CAB_LIGHT_FLOOR: f32 = 1.0;
 const CAB_LIGHT_CEILING: f32 = 4.1;
 
-const CAB_GLASS_TRANSMISSION: f32 = 0.75;
-// Average reflectance of the walls, the desk and the floor, a little warm, and their surface in square
-// metres.
-const CAB_LINING = vec3<f32>(0.55, 0.53, 0.49);
+const CAB_GLASS_TRANSMISSION: f32 = 0.8;
+// Average reflectance inside: light walls and ceiling, a dark desk and floor, all a little warm. Then
+// the surface of all of it, in square metres.
+const CAB_LINING = vec3<f32>(0.62, 0.6, 0.56);
 const CAB_SURFACE: f32 = 34.0;
 // The rear wall and the ceiling face the windscreen: more of the light comes back from there.
 const CAB_REAR_LIGHT: f32 = 0.5;

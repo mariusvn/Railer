@@ -69,7 +69,16 @@ fn surroundings_of_surface(
     return around;
 }
 
-// Luminance seen in a reflected direction, without the reflections traced in the image.
+// Illuminance from the walls of the driving cab, zero outside of it.
+fn walls_light(camera_relative_position: vec3<f32>, around: Surroundings) -> vec3<f32> {
+    if is_inside_cab(camera_relative_position) {
+        return cab_bounce(around);
+    }
+    return vec3<f32>(0.0);
+}
+
+// Luminance seen in a reflected direction, without the reflections traced in the image. `from_walls`
+// is that of `walls_light`.
 fn reflected_surroundings(
     camera_relative_position: vec3<f32>,
     direction: vec3<f32>,
@@ -77,6 +86,7 @@ fn reflected_surroundings(
     roughness: f32,
     ambient_occlusion: f32,
     around: Surroundings,
+    from_walls: vec3<f32>,
 ) -> vec3<f32> {
     if is_inside_cab(camera_relative_position) {
         return cab_reflection(
@@ -84,7 +94,7 @@ fn reflected_surroundings(
             direction,
             roughness,
             around,
-            cab_bounce(around),
+            from_walls,
         ) * reflection_visibility(normal_dot_camera, ambient_occlusion, roughness);
     }
     let visible = ambient_occlusion * surroundings_towards(direction, around);
@@ -92,7 +102,8 @@ fn reflected_surroundings(
         * reflection_visibility(normal_dot_camera, visible, roughness);
 }
 
-// `around` comes from `surroundings_of_surface`. `sun_visible` and `ambient_occlusion` go from 0 to 1. The second one is what the close surfaces leave.
+// `around` comes from `surroundings_of_surface`. `sun_visible` and `ambient_occlusion` go from 0 to 1:
+// the second one is what the close surfaces leave.
 fn reflect_light(
     camera_relative_position: vec3<f32>,
     normal: vec3<f32>,
@@ -132,6 +143,7 @@ fn reflect_light(
     let sun_bounces = 1.0 + specular_color * (1.0 / white_reflectance - 1.0);
     let sun_light = sun_color() * normal_dot_sun * sun_visible;
 
+    let from_walls = walls_light(camera_relative_position, around);
     let reflected = reflected_surroundings(
         camera_relative_position,
         reflect(-direction_to_camera, normal),
@@ -139,11 +151,12 @@ fn reflect_light(
         roughness,
         ambient_occlusion,
         around,
+        from_walls,
     );
     var ambient_light: vec3<f32>;
     if is_inside_cab(camera_relative_position) {
         ambient_light =
-            cab_irradiance(camera_relative_position, normal, around, cab_bounce(around));
+            cab_irradiance(camera_relative_position, normal, around, from_walls);
     } else {
         ambient_light = ambient_irradiance(normal, around.sky, around.ground);
     }

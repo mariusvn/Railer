@@ -20,6 +20,8 @@ except ImportError:  # run by a plain Python, outside the package
 OUTPUT = Path(__file__).resolve().parents[3] / "content-packs/vehicles/z27500/cab.ron"
 # The cab model has everything that shows from the seat, except the wiper.
 HIDDEN_EXTERIOR_NODES = ("car_m1",)
+# Middle of the edge of the desk, a little below its top: what is below gets little light from the windows.
+DESK_EDGE = (0, 376, -40)
 MEASURED, ESTIMATED = "measured", "estimated"
 
 
@@ -124,8 +126,8 @@ def movement(part):
     return f"{part.movement}(axis: ({axis}), start_{unit}: {number(part.start)}, end_{unit}: {number(part.end)})"
 
 
-def eye_point():
-    return tuple(value / 1000 for value in engine(world(EYE)))
+def place(point):
+    return ", ".join(number(value / 1000) for value in engine(world(point)))
 
 
 def cab_file():
@@ -134,7 +136,8 @@ def cab_file():
         "// Written by assets/cad/z27500/cab_parts.py. Notes and confidence: assets/cad/z27500/REFERENCES.md.",
         "(",
         "    version: 1,",
-        f"    eye_point: ({', '.join(number(value) for value in eye_point())}),",
+        f"    eye_point: ({place(EYE)}),",
+        f"    desk_edge: ({place(DESK_EDGE)}),",
         f"    hidden_exterior_nodes: [{names}],",
         "    parts: [",
     ]

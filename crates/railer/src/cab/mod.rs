@@ -44,6 +44,7 @@ pub struct Cab {
     model: ModelId,
     /// In the axes of the leading body.
     pub eye_point: DVec3,
+    pub desk_edge: Option<DVec3>,
     pub hidden_exterior_nodes: Vec<String>,
     /// Those of the model, in the same order: parents come before their children.
     nodes: Vec<CabNode>,
@@ -110,6 +111,7 @@ impl Cab {
         Ok(Self {
             folder: folder.to_owned(),
             eye_point: file.eye_point.as_dvec3(),
+            desk_edge: file.desk_edge.map(|edge| edge.as_dvec3()),
             hidden_exterior_nodes: file.hidden_exterior_nodes,
             nodes,
             parts,

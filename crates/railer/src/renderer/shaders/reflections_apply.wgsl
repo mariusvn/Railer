@@ -57,6 +57,7 @@ fn fragment_reflections(@builtin(position) position: vec4<f32>) -> @location(0) 
         roughness,
         surface.ambient_occlusion,
         around,
+        walls_light(surface.position, around),
     );
     let change = reflectance * (found.rgb - sky * found.a);
     return vec4<f32>(change * air_transmittance(surface.position), 0.0);

@@ -17,6 +17,10 @@ pub struct CabFile {
     _version: u32,
     /// Between the eyes of the seated driver.
     pub eye_point: Vec3,
+    /// Middle of the edge of the desk, on the side of the driver, a little below its top. The desk goes
+    /// from there to the front, and hides the windows from what is below it.
+    #[serde(default)]
+    pub desk_edge: Option<Vec3>,
     /// Nodes of the vehicle model left out in the cab view, with all they carry but the wipers.
     #[serde(default)]
     pub hidden_exterior_nodes: Vec<String>,
@@ -73,6 +77,10 @@ impl ContentFile for CabFile {
         ensure!(
             self.eye_point.is_finite(),
             "eye_point: expected finite numbers"
+        );
+        ensure!(
+            self.desk_edge.is_none_or(Vec3::is_finite),
+            "desk_edge: expected finite numbers"
         );
         for (index, part) in self.parts.iter().enumerate() {
             part.validate()
@@ -159,6 +167,7 @@ mod tests {
         let valid_cab = r#"(
             version: 1,
             eye_point: (0, 2.5, 11),
+            desk_edge: (0, 2.1, 11.3),
             hidden_exterior_nodes: ["car_m1"],
             parts: [
                 (

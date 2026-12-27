@@ -4,6 +4,7 @@ use anyhow::anyhow;
 
 use super::atmosphere::{Atmosphere, AtmospherePipelines};
 use super::bloom::{Bloom, BloomPipelines};
+use super::cab_light::CabLight;
 use super::clouds::create_cloud_pipeline;
 use super::color_grading::ColorGrading;
 use super::culling::CullingPipelines;
