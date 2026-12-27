@@ -7,7 +7,9 @@ use anyhow::ensure;
 use railer_sim::format::{self, ContentFile};
 use serde::Deserialize;
 
+use super::color_grading::ColorGrade;
 use super::exposure::ExposureSettings;
+use super::local_exposure::LocalExposureSettings;
 use super::watched_file::WatchedFile;
 
 const PROFILE_DIRECTORY: &str = "content/rendering/profiles";
@@ -27,6 +29,12 @@ pub struct RenderingProfile {
     maximum_ev100: f64,
     aerosol_optical_depth: f64,
     bloom_intensity: f64,
+    motion_blur_intensity: f64,
+    local_exposure_shadows: f64,
+    local_exposure_highlights: f64,
+    warmth: f64,
+    contrast: f64,
+    saturation: f64,
 }
 
 /// From cd/m2 to the values of the HDR image. The factor 1.2 is the usual calibration of cameras
@@ -57,6 +65,26 @@ impl RenderingProfile {
     /// Share of the light that goes to the halo.
     pub fn bloom_intensity(&self) -> f64 {
         self.bloom_intensity
+    }
+
+    /// Share of the longest shutter time. 0 removes the blur.
+    pub fn motion_blur_intensity(&self) -> f64 {
+        self.motion_blur_intensity
+    }
+
+    pub fn local_exposure(&self) -> LocalExposureSettings {
+        LocalExposureSettings {
+            shadows: self.local_exposure_shadows as f32,
+            highlights: self.local_exposure_highlights as f32,
+        }
+    }
+
+    pub fn color_grade(&self) -> ColorGrade {
+        ColorGrade {
+            warmth: self.warmth as f32,
+            contrast: self.contrast as f32,
+            saturation: self.saturation as f32,
+        }
     }
 
     /// Lux, facing the sun. Used when the atmosphere is off, like the next one.
@@ -96,7 +124,7 @@ pub struct ProfileValue {
     field: fn(&mut RenderingProfile) -> &mut f64,
 }
 
-pub static PROFILE_VALUES: [ProfileValue; 8] = [
+pub static PROFILE_VALUES: [ProfileValue; 14] = [
     ProfileValue {
         name: "exposure_ev100",
         title: "Fixed exposure",
@@ -144,6 +172,54 @@ pub static PROFILE_VALUES: [ProfileValue; 8] = [
         step: 0.005,
         decimals: 3,
         field: |profile| &mut profile.bloom_intensity,
+    },
+    ProfileValue {
+        name: "motion_blur_intensity",
+        title: "Motion blur",
+        range: 0.0..=1.0,
+        step: 0.05,
+        decimals: 2,
+        field: |profile| &mut profile.motion_blur_intensity,
+    },
+    ProfileValue {
+        name: "local_exposure_shadows",
+        title: "Local, shadows",
+        range: 0.0..=1.0,
+        step: 0.05,
+        decimals: 2,
+        field: |profile| &mut profile.local_exposure_shadows,
+    },
+    ProfileValue {
+        name: "local_exposure_highlights",
+        title: "Local, highlights",
+        range: 0.0..=1.0,
+        step: 0.05,
+        decimals: 2,
+        field: |profile| &mut profile.local_exposure_highlights,
+    },
+    ProfileValue {
+        name: "warmth",
+        title: "Warmth",
+        range: -1.0..=1.0,
+        step: 0.05,
+        decimals: 2,
+        field: |profile| &mut profile.warmth,
+    },
+    ProfileValue {
+        name: "contrast",
+        title: "Contrast",
+        range: 0.5..=1.5,
+        step: 0.01,
+        decimals: 2,
+        field: |profile| &mut profile.contrast,
+    },
+    ProfileValue {
+        name: "saturation",
+        title: "Saturation",
+        range: 0.0..=2.0,
+        step: 0.05,
+        decimals: 2,
+        field: |profile| &mut profile.saturation,
     },
     ProfileValue {
         name: "sun_illuminance_lux",

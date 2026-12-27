@@ -10,15 +10,20 @@ pub const GPU_BUDGET_MILLISECONDS: f64 = 4.0;
 pub enum Pass {
     Atmosphere,
     Shadows,
+    Fog,
     Geometry,
     AmbientOcclusion,
     ContactShadows,
     Lighting,
+    Clouds,
     Transparent,
     SafetyNet,
     TemporalAntiAliasing,
     Exposure,
+    MotionBlur,
     Bloom,
+    LocalExposure,
+    ColorGrading,
     ToneMapping,
     Interface,
 }
@@ -65,7 +70,7 @@ pub struct PassDescription {
     pub outputs: &'static [FrameImage],
 }
 
-pub const PASS_COUNT: usize = 13;
+pub const PASS_COUNT: usize = 18;
 
 pub static PASSES: [PassDescription; PASS_COUNT] = [
     PassDescription {
@@ -82,6 +87,15 @@ pub static PASSES: [PassDescription; PASS_COUNT] = [
         name: "shadows",
         title: "Shadows",
         when_off: WhenOff::Simplified,
+        inputs: &[],
+        updates: &[],
+        outputs: &[],
+    },
+    PassDescription {
+        pass: Pass::Fog,
+        name: "fog",
+        title: "Fog",
+        when_off: WhenOff::Skipped,
         inputs: &[],
         updates: &[],
         outputs: &[],
@@ -136,6 +150,15 @@ pub static PASSES: [PassDescription; PASS_COUNT] = [
         outputs: &[FrameImage::Color],
     },
     PassDescription {
+        pass: Pass::Clouds,
+        name: "clouds",
+        title: "Clouds",
+        when_off: WhenOff::Skipped,
+        inputs: &[],
+        updates: &[FrameImage::Color, FrameImage::Depth],
+        outputs: &[],
+    },
+    PassDescription {
         pass: Pass::Transparent,
         name: "transparent",
         title: "Glass and wires",
@@ -172,6 +195,15 @@ pub static PASSES: [PassDescription; PASS_COUNT] = [
         outputs: &[],
     },
     PassDescription {
+        pass: Pass::MotionBlur,
+        name: "motion_blur",
+        title: "Motion blur",
+        when_off: WhenOff::Skipped,
+        inputs: &[FrameImage::Color, FrameImage::Depth, FrameImage::Motion],
+        updates: &[],
+        outputs: &[FrameImage::Color],
+    },
+    PassDescription {
         pass: Pass::Bloom,
         name: "bloom",
         title: "Bloom",
@@ -179,6 +211,24 @@ pub static PASSES: [PassDescription; PASS_COUNT] = [
         inputs: &[],
         updates: &[FrameImage::Color],
         outputs: &[],
+    },
+    PassDescription {
+        pass: Pass::LocalExposure,
+        name: "local_exposure",
+        title: "Local exposure",
+        when_off: WhenOff::Skipped,
+        inputs: &[FrameImage::Color],
+        updates: &[],
+        outputs: &[FrameImage::Color],
+    },
+    PassDescription {
+        pass: Pass::ColorGrading,
+        name: "color_grading",
+        title: "Colour grading",
+        when_off: WhenOff::Skipped,
+        inputs: &[FrameImage::Color],
+        updates: &[],
+        outputs: &[FrameImage::Color],
     },
     PassDescription {
         pass: Pass::ToneMapping,

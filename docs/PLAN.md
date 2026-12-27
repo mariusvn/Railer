@@ -155,6 +155,7 @@ content/                              in git
   sources/<country>.ron               data sources
 content-packs/                        outside git
   routes/<route>/terrain/             elevation tiles
+  routes/<route>/cache/               slow results, computed again when a source changes
   routes/<route>/buildings.bin        imported buildings the author did not change
   routes/<route>/vegetation.bin       imported vegetation areas the author did not change
   vehicles/<vehicle>/                 model.glb, cab.glb, liveries, sounds

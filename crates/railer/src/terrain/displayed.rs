@@ -46,6 +46,7 @@ const HEIGHT_STEPS: f64 = 1024.0;
 /// Samples needed around the tile, at the finest level, to find what the coarser ones must avoid.
 const APRON: usize = (1 << COARSEST_LEVEL) - 1;
 
+#[derive(Clone)]
 pub struct DisplayedTile {
     pub coordinates: TileCoordinates,
     /// At the finest level of this tile.

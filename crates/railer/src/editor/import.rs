@@ -795,12 +795,12 @@ impl Worker {
             ..
         } = &self.plan;
         if !is_raster(source) {
-            return Ok(LayerData::Features(import_features(
+            return Ok(LayerData::Features(Box::new(import_features(
                 &self.downloader,
                 source,
                 projection,
                 &feature_area(source, area, request),
-            )?));
+            )?)));
         }
         let reads = raster_reads(source, tiles, request.corridor_metres);
         if is_image(source) {

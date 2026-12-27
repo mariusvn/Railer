@@ -1,0 +1,26 @@
+// Driving by day: the desk stays readable while the landscape is bright.
+(
+    version: 1,
+    // Automatic exposure. The correction brightens the image a little, since AgX darkens it.
+    exposure_compensation: 1.0,
+    minimum_ev100: -3.0,
+    maximum_ev100: 16.0,
+    // Used when the automatic exposure is off.
+    exposure_ev100: 14.5,
+    // How much dust and droplets dim the light.
+    aerosol_optical_depth: 0.12,
+    // Share of the light spread by the lens.
+    bloom_intensity: 0.04,
+    // At full intensity, the shutter stays open for 1/60 s.
+    motion_blur_intensity: 0.8,
+    // How strongly dark and bright parts are brought closer to each other. 0 changes nothing.
+    local_exposure_shadows: 0.5,
+    local_exposure_highlights: 0.35,
+    // Colour mood. Neutral: 0, 1 and 1.
+    warmth: 0.0,
+    contrast: 1.0,
+    saturation: 1.0,
+    // Used when the atmosphere is off.
+    sun_illuminance_lux: 100000.0,
+    sky_illuminance_lux: 20000.0,
+)

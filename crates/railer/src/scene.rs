@@ -4,6 +4,7 @@ use glam::{DVec3, Quat, Vec2, Vec3};
 use serde::Serialize;
 
 use crate::renderer::MeteringArea;
+use crate::weather::WeatherConditions;
 
 const MAXIMUM_PITCH: f32 = 89.9_f32.to_radians();
 
@@ -108,7 +109,10 @@ pub struct Scene {
     pub camera_cut_count: u32,
     /// Unit vector pointing from the ground to the sun.
     pub direction_to_sun: Vec3,
+    pub weather: WeatherConditions,
     pub instances: Vec<ModelInstance>,
+    /// Off in the plan of the editor, seen from far above the air.
+    pub has_haze: bool,
     /// Decides of the exposure.
     pub metering_area: MeteringArea,
 }

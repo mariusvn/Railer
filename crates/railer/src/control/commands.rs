@@ -17,6 +17,7 @@ use crate::cab::PartKind;
 use crate::cameras::{View, car_count};
 use crate::driving::ControlChange;
 use crate::editor::control::EDITOR_COMMANDS;
+use crate::fast_run::FastRunRequest;
 use crate::game::{GameState, OptionsPage, Screen};
 use crate::interface::editor::control::EDITOR_VIEW_COMMANDS;
 use crate::renderer::{
@@ -25,7 +26,9 @@ use crate::renderer::{
 };
 use crate::scene::Camera;
 use crate::simulation::{Simulation, TrainRequest};
+use crate::streaming::Streaming;
 use crate::trip_request::TripRequest;
+use crate::weather::WeatherConditions;
 
 const FIELD_OF_VIEW_DEGREES: RangeInclusive<f64> = 5.0..=120.0;
 const MAXIMUM_STEP_COUNT: u64 = 100_000;
@@ -83,7 +86,7 @@ pub static COMMANDS: &[Command] = &[
         method: "GET",
         path: "/state",
         query_parameters: &[],
-        description: "Screen, trip (stops, limits, next stop), controls, view, camera, status of each vehicle, frame time, window, graphics adapter, rendering (GPU time of each pass in the window, profile, options, reload errors), loaded models and placed instances.",
+        description: "Screen, trip (stops, limits, next stop), controls, view, camera, status of each vehicle, frame time, window, graphics adapter, streaming (tiles of the surroundings: loaded, waiting, late; megabytes sent and kept; longest time taken from a frame since the last call), graphics_memory_megabytes, rendering (GPU time of each pass in the window, profile, options, reload errors), loaded models and placed instances.",
         example_arguments: "",
         handler: describe_state,
     },
@@ -115,7 +118,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/trip",
         query_parameters: &[],
-        description: "Loads a trip and starts it, whatever the screen. Fields: route (folder of content/routes), train (file of content/consists), origin and destination (platform ids of the route), and if needed between (platforms on the way, in order, which choose the branches; stop is true unless given), start_time (HH:MM), season (spring, summer, autumn, winter), weather (clear, cloudy, rain, fog).",
+        description: "Loads a trip and starts it, whatever the screen. Fields: route (folder of content/routes), train (file of content/consists), origin and destination (platform ids of the route), and if needed between (platforms on the way, in order, which choose the branches; stop is true unless given), start_time (HH:MM), season (spring, summer, autumn, winter), weather (clear, cloudy, rain, fog), weather_conditions (replaces those of weather: cloud_coverage, fog_density and wind, all needed, see /weather).",
         example_arguments: r#"-d '{"route":"test_route","train":"z27500_4_cars","origin":1,"destination":4,"between":[{"platform":3,"stop":true}],"start_time":"08:30"}'"#,
         handler: start_trip,
     },
@@ -190,6 +193,30 @@ pub static COMMANDS: &[Command] = &[
         description: "Controls simulated time. Fields, at least one: paused (true or false), steps (advances at once by this many steps of 10 ms, at most 100000).",
         example_arguments: r#"-d '{"paused":true,"steps":600}'"#,
         handler: control_time,
+    },
+    Command {
+        method: "POST",
+        path: "/weather",
+        query_parameters: &[],
+        description: "Changes the weather at once, until the next trip. Fields, at least one: cloud_coverage (0 to 1), fog_density (0 to 100, how much the fog dims the light per kilometre: one can see 4 km away with 1 and 400 m away with 10), wind (metres per second to the east and to the south).",
+        example_arguments: r#"-d '{"cloud_coverage":0.5,"fog_density":4,"wind":[3.5,3.5]}'"#,
+        handler: change_weather,
+    },
+    Command {
+        method: "POST",
+        path: "/fast_run",
+        query_parameters: &[],
+        description: "For tests: drives the camera along the whole path of the trip, whatever the train does, and measures every frame. Replies at once. Fields: speed_kilometres_per_hour (1 to 1000), and if needed target_frames_per_second (60 unless given).",
+        example_arguments: r#"-d '{"speed_kilometres_per_hour":400}'"#,
+        handler: start_fast_run,
+    },
+    Command {
+        method: "GET",
+        path: "/fast_run/result",
+        query_parameters: &[],
+        description: "Of the last fast run, also before its end (is_over): median, 99th percentile and worst frame times, frames of more than twice the target with their places, late tiles, and memory.",
+        example_arguments: "",
+        handler: describe_fast_run,
     },
     Command {
         method: "POST",
@@ -268,8 +295,17 @@ fn describe_state(_input: &CommandInput, game: &mut RunningGame) -> CommandResul
         "cpu_times_ms": describe_cpu_times(renderer),
         "window": { "width": window_width, "height": window_height },
         "adapter": renderer.adapter_name(),
+        "streaming": state
+            .loaded_route
+            .as_ref()
+            .and_then(|route| route.streaming.as_ref())
+            .map(Streaming::figures),
+        "graphics_memory_megabytes": renderer
+            .graphics_memory()
+            .map(|bytes| bytes as f64 / f64::from(1 << 20)),
         "rendering": describe_rendering(state, renderer),
         "simulation": describe_simulation(&state.simulation),
+        "weather": state.scene.weather,
         "models": renderer.models().collect::<Vec<_>>(),
         "instances": describe_instances(state, renderer),
     })))
@@ -450,6 +486,7 @@ fn start_trip(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
         ));
     }
     let request: TripRequest = parse_body(input)?;
+    request.weather_conditions().check().map_err(refused)?;
     game.state.begin_trip(request);
     while game.state.advance_loading(&mut game.renderer) {}
     let error = game.state.loading.as_ref().and_then(|loading| {
@@ -666,6 +703,26 @@ fn simulation_reply(state: &mut GameState) -> CommandOutput {
     CommandOutput::Json(json!({ "simulation": describe_simulation(&state.simulation) }))
 }
 
+fn start_fast_run(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let request: FastRunRequest = parse_body(input)?;
+    game.state
+        .start_fast_run(&request, &game.renderer)
+        .map_err(refused)?;
+    Ok(driving_reply(&mut game.state))
+}
+
+fn describe_fast_run(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let state = &game.state;
+    let Some((run, trip)) = state.fast_run.as_ref().zip(state.simulation.trip.as_ref()) else {
+        return Err(ControlError::new(
+            400,
+            "there is no fast run on this trip: start one with /fast_run",
+        ));
+    };
+    let summary = run.summary(&trip.path, &state.simulation.world.track);
+    Ok(CommandOutput::Json(json!({ "fast_run": summary })))
+}
+
 fn describe_rendering(state: &GameState, renderer: &Renderer) -> Value {
     json!({
         "can_measure_passes": renderer.can_measure_passes(),
@@ -732,6 +789,8 @@ fn take_screenshot(input: &CommandInput, game: &mut RunningGame) -> CommandResul
     };
     let width = pixel_count(input, "width")?.unwrap_or(default_width);
     let height = pixel_count(input, "height")?.unwrap_or(default_height);
+    state.update_streaming(renderer);
+    state.update_view(Duration::ZERO);
     game_interface.cab_screens.draw(state, renderer);
     let interface = is_interface_included(input)?
         .then(|| game_interface.run_for_screenshot(width, height, state, renderer));
@@ -742,7 +801,7 @@ fn take_screenshot(input: &CommandInput, game: &mut RunningGame) -> CommandResul
     {
         state.scene.camera = camera;
     }
-    state.update_vegetation(renderer);
+    state.prepare_image(renderer);
     renderer
         .take_screenshot(&state.scene, width, height, interface)
         .map(CommandOutput::Image)
@@ -826,6 +885,20 @@ fn parse_boolean(name: &str, value: &Value) -> Result<bool, ControlError> {
     value.as_bool().ok_or_else(|| {
         ControlError::new(400, format!("{name}: expected true or false, got {value}"))
     })
+}
+
+fn change_weather(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let fields = parse_fields(&input.body, &["cloud_coverage", "fog_density", "wind"])?;
+    let scene = &mut game.state.scene;
+    let mut changed = json!(scene.weather);
+    for (name, value) in fields {
+        changed[name] = value;
+    }
+    let weather: WeatherConditions = serde_json::from_value(changed)
+        .map_err(|error| ControlError::new(400, format!("body: {error}")))?;
+    weather.check().map_err(refused)?;
+    scene.weather = weather;
+    Ok(CommandOutput::Json(json!({ "weather": weather })))
 }
 
 fn switch_passes(input: &CommandInput, game: &mut RunningGame) -> CommandResult {

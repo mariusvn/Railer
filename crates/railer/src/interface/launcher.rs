@@ -288,6 +288,7 @@ impl Launcher {
             start_time: self.start_time.clone(),
             season: self.season,
             weather: self.weather,
+            weather_conditions: None,
         })
     }
 

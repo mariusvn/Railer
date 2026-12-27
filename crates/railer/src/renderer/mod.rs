@@ -5,6 +5,8 @@ mod atmosphere;
 mod ballast_drawer;
 mod ballast_shapes;
 mod bloom;
+mod clouds;
+mod color_grading;
 mod cpu_timings;
 mod culling;
 mod draw_group;
@@ -14,23 +16,30 @@ mod fullscreen_pass;
 mod geometry_store;
 mod ground_materials;
 mod interface_painter;
+mod local_exposure;
 mod material_test;
 mod material_textures;
 mod model;
+mod motion_blur;
 mod passes;
 mod pipelines;
 mod profile;
+mod profile_transition;
 mod range_allocator;
 mod scene_drawer;
 mod shaders;
 mod shadows;
+mod sky_visibility;
 mod static_mesh;
 mod temporal;
 mod terrain_drawer;
 mod texture_pool;
 mod timings;
+mod upload_budget;
 mod vegetation_drawer;
+mod volumetric_fog;
 mod watched_file;
+mod weather_uniforms;
 
 use std::path::Path;
 use std::sync::{Arc, mpsc};
@@ -41,13 +50,16 @@ use glam::{DVec3, Vec2, Vec3};
 use winit::window::Window;
 
 use crate::scene::{ModelId, Scene};
-use crate::terrain::{LoadedTile, Terrain};
+use crate::streaming::SkyGrid;
+use crate::terrain::{LoadedTile, Terrain, TileCoordinates};
 use crate::track_mesh::TrackMeshes;
 use crate::vegetation::{Air, GrassField, PlantLibrary, TilePlants};
 use ambient_occlusion::AmbientOcclusionPass;
 use atmosphere::AtmosphereParameters;
 pub use atmosphere::{UniversalTime, direction_to_sun};
 pub use ballast_drawer::{BedChunk, BedVertex, Sleeper};
+use clouds::encode_clouds;
+use color_grading::ColorGrade;
 pub use cpu_timings::{CpuStep, CpuTimings};
 pub use exposure::MeteringArea;
 use frame_uniforms::{FrameUniforms, JITTER_COUNT, ViewPoint, jitter};
@@ -62,18 +74,25 @@ use material_textures::{
 #[cfg(test)]
 pub use model::NodeSummary;
 pub use model::{ModelData, ModelSummary, Vertex, read_model_file};
+use motion_blur::{MotionBlurPass, shutter_share};
 use passes::{COLOR_FORMAT, FrameImage, FrameImages, PASS_COUNT};
 pub use passes::{GPU_BUDGET_MILLISECONDS, PASSES, Pass, PassDescription, WhenOff};
 use pipelines::{BindGroupLayouts, LightPasses, Pipelines};
-use profile::DEFAULT_PROFILE;
 pub use profile::{ActiveProfile, PROFILE_VALUES, list_profiles};
+use profile::{DEFAULT_PROFILE, RenderingProfile};
 use scene_drawer::{FrameContent, SceneDrawer};
 use shaders::ShaderSources;
 use shadows::ShadowView;
-pub use static_mesh::{StaticMesh, StaticMeshGroup, StaticMeshPart};
+pub use sky_visibility::SKY_RANGE;
+pub use static_mesh::{MeshBatch, PreparedMesh, StaticMesh, StaticMeshGroup, StaticMeshPart};
 use temporal::{TemporalAntiAliasing, TemporalHistory, TemporalPass};
+pub use terrain_drawer::{TileUploader, UploadedTile};
 use texture_pool::{TextureKey, TexturePool};
 use timings::PassTimings;
+pub use upload_budget::UploadBudget;
+pub use vegetation_drawer::{PlantUploader, PlantedTile};
+use volumetric_fog::FogPass;
+use weather_uniforms::WeatherUniforms;
 
 const RELOAD_CHECK_INTERVAL: Duration = Duration::from_millis(500);
 /// Metres in one frame. Beyond, the camera did not move but jumped somewhere else.
@@ -117,6 +136,9 @@ struct FrameRequest<'a> {
     /// From cd/m2 to the values of the HDR image.
     exposure: f32,
     previous_view: ViewPoint,
+    profile: RenderingProfile,
+    /// Missing without motion blur.
+    shutter_share: Option<f32>,
     /// Missing for an image that is not shown, whose last passes are skipped.
     display: Option<wgpu::TextureView>,
     interface: Option<&'a InterfaceFrame>,
@@ -156,6 +178,10 @@ pub struct Renderer {
     window_ev100: f64,
     window_frame_index: u32,
     window_frame_start: Instant,
+    /// The last one that `choose_profile` asked for.
+    automatic_profile: &'static str,
+    /// On the way to `profile`, after an automatic change.
+    blended_profile: Option<RenderingProfile>,
     interface_painter: InterfacePainter,
     /// For the screens of the cab, which have their own fonts.
     screen_painter: InterfacePainter,
@@ -260,6 +286,8 @@ impl Renderer {
             window_ev100: profile.values.exposure_ev100(),
             window_frame_index: 0,
             window_frame_start: Instant::now(),
+            automatic_profile: DEFAULT_PROFILE,
+            blended_profile: None,
             profile,
             is_ground_grid_shown: false,
             is_material_test_shown: false,
@@ -299,6 +327,7 @@ impl Renderer {
         self.surface_configuration.width = width;
         self.surface_configuration.height = height;
         self.window_history = None;
+        self.window_view = None;
         self.texture_pool.clear();
         if width > 0 && height > 0 {
             self.configure_surface();
@@ -371,6 +400,7 @@ impl Renderer {
 
     pub fn clear_terrain(&mut self) {
         self.light_passes.terrain.clear();
+        self.light_passes.sky_visibility.clear();
         self.light_passes.vegetation.clear();
     }
 
@@ -380,10 +410,26 @@ impl Renderer {
             .load_plants(&self.device, &self.queue, library);
     }
 
-    pub fn upload_tile_plants(&mut self, plants: &TilePlants) {
-        self.light_passes
-            .vegetation
-            .upload_tile(&self.device, plants);
+    /// Replaces the plants of the tile, and lets its grass grow again.
+    pub fn upload_tile_plants(&mut self, plants: TilePlants) {
+        let plants = self.plant_uploader().upload(plants, None);
+        self.replace_tile_plants(plants);
+    }
+
+    /// For the threads that prepare tiles.
+    pub fn plant_uploader(&self) -> PlantUploader {
+        self.light_passes.vegetation.uploader.clone()
+    }
+
+    /// The same as `upload_tile_plants`, for plants already on the graphics card. Returns the previous
+    /// ones.
+    pub fn replace_tile_plants(&mut self, plants: PlantedTile) -> PlantedTile {
+        self.light_passes.vegetation.replace_tile(plants)
+    }
+
+    /// Before each image without vegetation. It also moves the clouds.
+    pub fn set_air(&mut self, air: Air) {
+        self.light_passes.vegetation.air = air;
     }
 
     /// Before each image.
@@ -399,10 +445,36 @@ impl Renderer {
         vegetation.grow_grass(&self.queue, camera, field, terrain);
     }
 
-    pub fn upload_terrain_tile(&mut self, tile: &LoadedTile) {
+    /// For the threads that prepare tiles.
+    pub fn tile_uploader(&self) -> TileUploader {
+        self.light_passes.terrain.uploader.clone()
+    }
+
+    /// Shows a tile that is already on the graphics card. Returns its previous version, if any.
+    pub fn replace_terrain_tile(&mut self, tile: UploadedTile) -> Option<UploadedTile> {
+        self.light_passes.terrain.replace_tile(tile)
+    }
+
+    /// How much of the sky is seen from this tile. Only useful closer than `SKY_RANGE`.
+    pub fn show_sky_grid(&mut self, tile: TileCoordinates, grid: &SkyGrid) {
         self.light_passes
-            .terrain
-            .upload_tile(&self.device, &self.queue, tile);
+            .sky_visibility
+            .show_tile(&self.queue, tile, grid);
+    }
+
+    /// Frees the memory of what was sent, without waiting for the next frame.
+    pub fn flush_uploads(&self) {
+        self.queue.submit([]);
+    }
+
+    /// Bytes in use on the graphics card. Slow.
+    pub fn graphics_memory(&self) -> Option<u64> {
+        let report = self.device.generate_allocator_report()?;
+        Some(report.total_allocated_bytes)
+    }
+
+    pub fn upload_terrain_tile(&mut self, tile: &LoadedTile) {
+        self.light_passes.terrain.upload_tile(tile);
         // Frees the upload memory between tiles.
         self.queue.submit([]);
     }
@@ -421,13 +493,14 @@ impl Renderer {
             (track.rails, self.rail_texture),
             (track.equipment, WHITE_TEXTURE),
         ] {
-            for mesh in meshes {
+            for mesh in meshes.into_iter().filter_map(PreparedMesh::new) {
                 self.scene_drawer.add_static_mesh(
                     &self.device,
                     &self.queue,
                     StaticMeshGroup::Track,
                     mesh,
                     texture,
+                    None,
                 );
             }
         }
@@ -443,8 +516,36 @@ impl Renderer {
     }
 
     pub fn add_static_mesh(&mut self, group: StaticMeshGroup, mesh: StaticMesh) {
-        self.scene_drawer
-            .add_static_mesh(&self.device, &self.queue, group, mesh, WHITE_TEXTURE);
+        if let Some(mesh) = PreparedMesh::new(mesh) {
+            self.scene_drawer.add_static_mesh(
+                &self.device,
+                &self.queue,
+                group,
+                mesh,
+                WHITE_TEXTURE,
+                None,
+            );
+        }
+    }
+
+    pub fn add_batch_mesh(&mut self, group: StaticMeshGroup, batch: MeshBatch, mesh: PreparedMesh) {
+        self.scene_drawer.add_static_mesh(
+            &self.device,
+            &self.queue,
+            group,
+            mesh,
+            WHITE_TEXTURE,
+            Some(batch),
+        );
+    }
+
+    /// Also decides for the meshes that are added to it later. Batches are shown until they are hidden.
+    pub fn show_mesh_batch(&mut self, group: StaticMeshGroup, batch: MeshBatch, is_shown: bool) {
+        self.scene_drawer.show_mesh_batch(group, batch, is_shown);
+    }
+
+    pub fn remove_mesh_batch(&mut self, group: StaticMeshGroup, batch: MeshBatch) {
+        self.scene_drawer.remove_mesh_batch(group, batch);
     }
 
     pub fn window_size(&self) -> (u32, u32) {
@@ -568,17 +669,21 @@ impl Renderer {
                 || self.window_camera_cut_count != scene.camera_cut_count)
         {
             self.window_view = None;
+            self.blended_profile = None;
             self.light_passes.exposure.restart();
+            self.light_passes.fog.forget_history();
             if let Some(history) = history.take() {
                 history.release(&mut self.texture_pool);
             }
         }
+        self.advance_profile(elapsed);
+        let profile = self.shown_profile();
         if !self.is_pass_on(Pass::Exposure) {
-            self.window_ev100 = self.profile.values.exposure_ev100();
+            self.window_ev100 = profile.exposure_ev100();
         } else if let Some(ev100) = self
             .light_passes
             .exposure
-            .adapt(elapsed, &self.profile.values.exposure_settings())
+            .adapt(elapsed, &profile.exposure_settings())
         {
             self.window_ev100 = ev100;
         }
@@ -591,6 +696,10 @@ impl Renderer {
             frame_index: self.window_frame_index,
             exposure: profile::exposure_from_ev100(self.window_ev100),
             previous_view: self.window_view.unwrap_or(view),
+            profile,
+            shutter_share: self
+                .window_view
+                .and_then(|_| shutter_share(profile.motion_blur_intensity(), elapsed)),
             display: Some(color_view),
             interface: Some(&interface),
         };
@@ -730,6 +839,7 @@ impl Renderer {
         interface: Option<&InterfaceFrame>,
     ) -> anyhow::Result<wgpu::CommandEncoder> {
         let previous_view = ViewPoint::new(&scene.camera, Vec2::new(width as f32, height as f32));
+        let profile = self.profile.values;
         let request = |kind, frame_index, ev100| FrameRequest {
             kind,
             scene,
@@ -738,6 +848,8 @@ impl Renderer {
             frame_index,
             exposure: profile::exposure_from_ev100(ev100),
             previous_view,
+            profile,
+            shutter_share: None,
             display: None,
             interface: None,
         };
@@ -796,9 +908,16 @@ impl Renderer {
         let is_temporal =
             self.is_pass_on(Pass::TemporalAntiAliasing) && kind != FrameKind::Metering;
         let resolution = Vec2::new(width as f32, height as f32);
-        let uniforms = FrameUniforms::new(
+        let mut weather = scene.weather;
+        if !self.is_pass_on(Pass::Clouds) || self.is_material_test_shown {
+            weather.cloud_coverage = 0.0;
+        }
+        if !self.is_pass_on(Pass::Fog) || self.is_material_test_shown {
+            weather.fog_density = 0.0;
+        }
+        let mut uniforms = FrameUniforms::new(
             scene,
-            &self.profile.values,
+            &request.profile,
             request.exposure,
             resolution,
             request.frame_index,
@@ -808,6 +927,12 @@ impl Renderer {
                 Vec2::ZERO
             },
             &request.previous_view,
+        );
+        uniforms.weather = WeatherUniforms::new(
+            &weather,
+            &self.light_passes.vegetation.air,
+            scene.camera.position,
+            scene.direction_to_sun,
         );
         self.queue
             .write_buffer(&self.frame_uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
@@ -819,6 +944,9 @@ impl Renderer {
             has_terrain: !self.light_passes.terrain.is_empty(),
             is_remembered: is_window,
         };
+        self.light_passes
+            .sky_visibility
+            .prepare_frame(&self.queue, scene.camera.position);
         let is_scene_replaced =
             self.scene_drawer
                 .prepare_frame(&self.device, &self.queue, &self.layouts, &content);
@@ -854,8 +982,15 @@ impl Renderer {
         for description in &PASSES {
             let is_on = self.are_passes_on[description.pass as usize];
             let is_needed = match description.pass {
+                Pass::Fog => weather.fog_density > 0.0,
+                Pass::Clouds => weather.cloud_coverage > 0.0,
                 Pass::TemporalAntiAliasing => is_temporal,
                 Pass::Exposure => matches!(kind, FrameKind::Window | FrameKind::Metering),
+                Pass::MotionBlur => request.shutter_share.is_some() && !is_scene_replaced,
+                Pass::LocalExposure => is_shown && !request.profile.local_exposure().is_neutral(),
+                Pass::ColorGrading => {
+                    is_shown && request.profile.color_grade() != ColorGrade::NEUTRAL
+                }
                 Pass::Bloom | Pass::ToneMapping => is_shown,
                 Pass::Interface => is_shown && interface.is_some(),
                 _ => true,
@@ -881,7 +1016,7 @@ impl Renderer {
                     &AtmosphereParameters {
                         direction_to_sun: scene.direction_to_sun,
                         camera_height_metres: scene.camera.position.y as f32,
-                        aerosol_optical_depth: self.profile.values.aerosol_optical_depth(),
+                        aerosol_optical_depth: request.profile.aerosol_optical_depth(),
                         ground_albedo: DISTANT_GROUND_COLOR,
                         is_enabled: is_on,
                     },
@@ -906,6 +1041,22 @@ impl Renderer {
                         is_enabled: is_on,
                     },
                     timer,
+                ),
+                Pass::Fog => self.light_passes.fog.encode(
+                    &self.device,
+                    &self.queue,
+                    &mut encoder,
+                    FogPass {
+                        pipelines: &self.pipelines.fog,
+                        frame_bind_group: &self.frame_bind_group,
+                        atmosphere_bind_group: self.light_passes.atmosphere.bind_group(),
+                        shadow_bind_group: self.light_passes.shadows.bind_group(),
+                        frame_index: request.frame_index,
+                        exposure: request.exposure,
+                        is_window,
+                        output: &self.light_passes.atmosphere.fog_volume,
+                        timer,
+                    },
                 ),
                 Pass::Geometry => {
                     self.scene_drawer.cull_camera(
@@ -1006,6 +1157,17 @@ impl Renderer {
                     }
                     .encode(&mut encoder);
                 }
+                Pass::Clouds => encode_clouds(
+                    &mut encoder,
+                    &self.pipelines.clouds,
+                    [
+                        &self.frame_bind_group,
+                        self.light_passes.atmosphere.bind_group(),
+                    ],
+                    images.read(description.updates[0]),
+                    images.read(description.updates[1]),
+                    whole_pass,
+                ),
                 Pass::Transparent => {
                     let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                         label: Some(description.name),
@@ -1076,12 +1238,54 @@ impl Renderer {
                     &scene.metering_area,
                     timer,
                 ),
+                Pass::MotionBlur => {
+                    if let Some(shutter_share) = request.shutter_share {
+                        self.light_passes.motion_blur.encode(
+                            &self.device,
+                            &self.queue,
+                            &mut encoder,
+                            &mut self.texture_pool,
+                            MotionBlurPass {
+                                layouts: &self.layouts,
+                                pipelines: &self.pipelines.motion_blur,
+                                frame_bind_group: &self.frame_bind_group,
+                                color: images.read(FrameImage::Color),
+                                depth: images.read(FrameImage::Depth),
+                                motion: images.read(FrameImage::Motion),
+                                shutter_share,
+                                output: &outputs[0],
+                                timer,
+                            },
+                        );
+                    }
+                }
                 Pass::Bloom => self.light_passes.bloom.encode(
                     &self.device,
                     &mut encoder,
                     &self.pipelines.bloom,
                     images.read(description.updates[0]),
-                    self.profile.values.bloom_intensity(),
+                    request.profile.bloom_intensity(),
+                    timer,
+                ),
+                Pass::LocalExposure => self.light_passes.local_exposure.encode(
+                    &self.device,
+                    &self.queue,
+                    &mut encoder,
+                    &self.pipelines.local_exposure,
+                    images.read(FrameImage::Color),
+                    request.profile.local_exposure(),
+                    &outputs[0],
+                    timer,
+                ),
+                Pass::ColorGrading => self.light_passes.color_grading.encode(
+                    &self.device,
+                    &self.queue,
+                    &mut encoder,
+                    &self.layouts.color_grading,
+                    &self.pipelines.color_grading,
+                    images.read(FrameImage::Color),
+                    request.profile.color_grade(),
+                    &outputs[0],
                     timer,
                 ),
                 Pass::SafetyNet | Pass::ToneMapping => {

@@ -93,12 +93,12 @@ pub const PLANT_MIXES: [PlantMix; 3] = [
     },
     PlantMix {
         title: "Plane trees",
-        plants: &["plane_tree"],
+        plants: &["plane"],
         plants_per_hectare: 60.0,
     },
     PlantMix {
         title: "Garrigue",
-        plants: &["kermes_oak", "rosemary", "aleppo_pine"],
+        plants: &["kermes_oak", "mastic", "aleppo_pine"],
         plants_per_hectare: 400.0,
     },
 ];

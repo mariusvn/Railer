@@ -14,7 +14,8 @@ fn fragment_lighting(@builtin(position) position: vec4<f32>) -> @location(0) vec
     let depth = textureLoad(depth_image, pixel, 0);
     if depth <= 0.0 {
         let direction = normalize(view_ray(pixel_uv));
-        return vec4<f32>(sky_radiance(direction) + sun_disc(direction), 1.0);
+        let sky = sky_radiance(direction) + sun_disc(direction);
+        return vec4<f32>(fog_over_sky(sky, direction), 1.0);
     }
 
     let surface_position = camera_relative_position(pixel_uv, depth);
@@ -39,7 +40,7 @@ fn fragment_lighting(@builtin(position) position: vec4<f32>) -> @location(0) vec
         material.y,
         material.x,
         sun_visible,
-        ambient_occlusion,
+        ambient_occlusion * sky_visibility(surface_position, normal),
     );
     var color = light.diffuse + light.specular;
     if surface.a > 0.0 {

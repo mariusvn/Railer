@@ -1,0 +1,26 @@
+(
+    version: 1,
+    import: (
+        source_file: "france",
+        first_point: (43.5015, 3.8015),
+        second_point: (43.4128, 3.692),
+        margin_metres: 600.0,
+        corridor_metres: 1000.0,
+        horizon_metres: 15000.0,
+        sources: [
+            "osm_railway",
+            "osm_coastline",
+            "sncf_gradients",
+            "sncf_curves_2018",
+            "sncf_level_crossings",
+            "sncf_line_shapes",
+            "sncf_line_speeds",
+            "ign_buildings",
+            "ign_water",
+            "ign_lidar_ground",
+            "ign_rge_alti",
+            "ign_orthophotos",
+        ],
+    ),
+    layers: {},
+)

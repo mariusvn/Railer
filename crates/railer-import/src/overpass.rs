@@ -396,7 +396,7 @@ fn convert(converter: &Converter, position: Position) -> anyhow::Result<DVec2> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use railer_sim::format::parse as parse_file;
     use railer_sim::format::route::Projection;
 
@@ -419,7 +419,7 @@ mod tests {
         Converter::new(4326, &route).unwrap()
     }
 
-    fn source(id: &str) -> Source {
+    pub fn source(id: &str) -> Source {
         let text = include_str!("../../../content/sources/france.ron");
         let file: SourceFile = parse_file(text).unwrap();
         let mut sources = file.sources.into_iter();

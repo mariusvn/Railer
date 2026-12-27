@@ -350,7 +350,7 @@ fn show_vegetation(editor: &mut Editor, numbers: &[u32]) {
             let square = |size: f64| {
                 [(-size, -size), (size, -size), (size, size), (-size, size)]
                     .map(|offset| {
-                        DVec2::new(1000.123_456 * f64::from(*number), 0.0) + DVec2::from(offset)
+                        DVec2::new(1_000.123_456 * f64::from(*number), 0.0) + DVec2::from(offset)
                     })
                     .to_vec()
             };
@@ -384,7 +384,7 @@ fn show_features(editor: &mut Editor, source: &str, features: ImportedFeatures) 
     });
     editor.layers.insert(Arc::new(Layer {
         source: source_of_france(source),
-        data: LayerData::Features(features),
+        data: LayerData::Features(Box::new(features)),
     }));
 }
 

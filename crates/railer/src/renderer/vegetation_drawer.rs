@@ -5,6 +5,7 @@
 //! level to the next.
 
 use std::ops::Range;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec2, DVec3, Vec2, Vec3, Vec4};
@@ -16,6 +17,7 @@ use super::passes::{
 };
 use super::scene_drawer::FrameContent;
 use super::static_mesh::Frustum;
+use super::upload_budget::UploadBudget;
 use crate::terrain::{Terrain, TileCoordinates};
 use crate::vegetation::{
     Air, GRASS_CLUMPS_PER_PATCH, GRASS_PATCH_SIZE, GrassClump, GrassField, HEIGHT_STEPS,
@@ -162,10 +164,32 @@ struct UploadedPlants {
 
 struct UploadedTile {
     coordinates: TileCoordinates,
+    /// Known by the instances.
+    place: TilePlace,
     base: f64,
     instances: Vec<PlantInstance>,
     cells: Vec<PlantCell>,
     buffer: wgpu::Buffer,
+}
+
+/// The plants of a tile, on the graphics card. A tile can have none.
+pub struct PlantedTile {
+    coordinates: TileCoordinates,
+    content: Option<UploadedTile>,
+}
+
+/// Sends plants to the graphics card, from any thread.
+#[derive(Clone)]
+pub struct PlantUploader {
+    device: wgpu::Device,
+    /// Whether each place is taken.
+    places: Arc<Mutex<Vec<bool>>>,
+}
+
+/// In the list of tiles of the drawer. Free again once dropped.
+struct TilePlace {
+    index: usize,
+    places: Arc<Mutex<Vec<bool>>>,
 }
 
 struct UploadedPatch {
@@ -191,6 +215,7 @@ struct PlantRange {
 
 pub struct VegetationDrawer {
     pub air: Air,
+    pub uploader: PlantUploader,
     plant_layout: wgpu::BindGroupLayout,
     grass_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
@@ -205,7 +230,7 @@ pub struct VegetationDrawer {
     grass_bind_group: wgpu::BindGroup,
     /// Missing until the models are loaded. The grass does not need them.
     plants: Option<UploadedPlants>,
-    /// The instances refer to them by their place.
+    /// Each one at its place.
     tiles: Vec<Option<UploadedTile>>,
     patches: Vec<Option<UploadedPatch>>,
     /// Two lists per variant, kept for their memory.
@@ -297,6 +322,10 @@ impl VegetationDrawer {
         );
         Self {
             air: Air::default(),
+            uploader: PlantUploader {
+                device: device.clone(),
+                places: Arc::default(),
+            },
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("plants"),
                 // The bark goes on from the top to the bottom of the texture.
@@ -614,43 +643,33 @@ impl VegetationDrawer {
         self.grass_draws.clear();
     }
 
-    /// Replaces the plants of the tile, and lets its grass grow again.
-    pub fn upload_tile(&mut self, device: &wgpu::Device, plants: &TilePlants) {
-        for tile in &mut self.tiles {
-            tile.take_if(|known| known.coordinates == plants.coordinates);
-        }
+    /// Replaces the plants of the tile, and lets its grass grow again. Returns the previous ones.
+    pub fn replace_tile(&mut self, planted: PlantedTile) -> PlantedTile {
+        let PlantedTile {
+            coordinates,
+            content,
+        } = planted;
+        let previous = self
+            .tiles
+            .iter_mut()
+            .find_map(|tile| tile.take_if(|known| known.coordinates == coordinates));
         for patch in &mut self.patches {
             patch.take_if(|known| {
                 let middle = known.coordinates.corner() + GRASS_PATCH_SIZE / 2.0;
-                TileCoordinates::containing(middle) == plants.coordinates
+                TileCoordinates::containing(middle) == coordinates
             });
         }
-        if plants.is_empty() {
-            return;
+        if let Some(tile) = content {
+            let place = tile.place.index;
+            if self.tiles.len() <= place {
+                self.tiles.resize_with(place + 1, || None);
+            }
+            self.tiles[place] = Some(tile);
         }
-        let Some(place) = free_place(&mut self.tiles, MOST_TILES) else {
-            log::error!("more than {MOST_TILES} tiles have plants: some stay bare");
-            return;
-        };
-        let instances: Vec<PlantInstance> = plants
-            .instances
-            .iter()
-            .map(|plant| PlantInstance {
-                tile: place as u32,
-                ..*plant
-            })
-            .collect();
-        self.tiles[place] = Some(UploadedTile {
-            coordinates: plants.coordinates,
-            base: plants.base,
-            buffer: device.create_buffer_init(&BufferInitDescriptor {
-                label: Some("plants of a tile"),
-                contents: bytemuck::cast_slice(&instances),
-                usage: wgpu::BufferUsages::VERTEX,
-            }),
-            instances,
-            cells: plants.cells.clone(),
-        });
+        PlantedTile {
+            coordinates,
+            content: previous,
+        }
     }
 
     /// Makes the grass around the camera, a few patches at a time. To be called once per frame, after
@@ -1024,6 +1043,87 @@ impl VegetationDrawer {
                 render_pass.draw_indexed(0..6, 0, draw.instances.clone());
             }
         }
+    }
+}
+
+impl PlantUploader {
+    /// With a budget, waits for the frames to have room for the plants.
+    pub fn upload(&self, plants: TilePlants, budget: Option<&UploadBudget>) -> PlantedTile {
+        let TilePlants {
+            coordinates,
+            base,
+            mut instances,
+            cells,
+            ..
+        } = plants;
+        let place = if instances.is_empty() {
+            None
+        } else {
+            self.reserve_place()
+        };
+        let content = place.map(|place| {
+            for plant in &mut instances {
+                plant.tile = place.index as u32;
+            }
+            let contents: &[u8] = bytemuck::cast_slice(&instances);
+            if let Some(budget) = budget {
+                budget.take(contents.len() as u64);
+            }
+            let buffer = self.device.create_buffer_init(&BufferInitDescriptor {
+                label: Some("plants of a tile"),
+                contents,
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+            UploadedTile {
+                coordinates,
+                place,
+                base,
+                buffer,
+                instances,
+                cells,
+            }
+        });
+        PlantedTile {
+            coordinates,
+            content,
+        }
+    }
+
+    fn reserve_place(&self) -> Option<TilePlace> {
+        let mut places = lock(&self.places);
+        let index = match places.iter().position(|is_taken| !is_taken) {
+            Some(index) => index,
+            None if places.len() < MOST_TILES => {
+                places.push(false);
+                places.len() - 1
+            }
+            None => {
+                log::error!("more than {MOST_TILES} tiles have plants: some stay bare");
+                return None;
+            }
+        };
+        places[index] = true;
+        Some(TilePlace {
+            index,
+            places: Arc::clone(&self.places),
+        })
+    }
+}
+
+fn lock(places: &Mutex<Vec<bool>>) -> MutexGuard<'_, Vec<bool>> {
+    places.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Drop for TilePlace {
+    fn drop(&mut self) {
+        lock(&self.places)[self.index] = false;
+    }
+}
+
+impl PlantedTile {
+    /// On the graphics card.
+    pub fn byte_count(&self) -> u64 {
+        self.content.as_ref().map_or(0, |tile| tile.buffer.size())
     }
 }
 

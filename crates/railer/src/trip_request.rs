@@ -7,6 +7,7 @@ use railer_sim::trip::PlatformCall;
 use serde::{Deserialize, Serialize};
 
 use crate::renderer::UniversalTime;
+use crate::weather::WeatherConditions;
 
 const SECONDS_PER_DAY: f64 = 86_400.0;
 /// Of every trip: the sun hardly changes from one year to the next.
@@ -30,6 +31,9 @@ pub struct TripRequest {
     pub season: Season,
     #[serde(default)]
     pub weather: Weather,
+    /// Replaces the usual conditions of `weather`.
+    #[serde(default)]
+    pub weather_conditions: Option<WeatherConditions>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -50,7 +54,7 @@ pub enum Season {
     Winter,
 }
 
-/// Kept for the day the rendering can show it.
+/// What it looks like is in `weather.rs`.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Weather {
@@ -86,6 +90,11 @@ impl TripRequest {
             .chain(between)
             .chain([stop(self.destination)])
             .collect()
+    }
+
+    pub fn weather_conditions(&self) -> WeatherConditions {
+        self.weather_conditions
+            .unwrap_or_else(|| self.weather.conditions())
     }
 
     /// Such as `08:30, summer, clear`.

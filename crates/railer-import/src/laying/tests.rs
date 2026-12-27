@@ -331,6 +331,7 @@ fn frontignan_is_laid_with_its_crossovers_and_its_canal() {
     };
     let mut features = crate::overpass::parse(
         include_bytes!("fixtures/frontignan.json"),
+        &crate::overpass::tests::source("osm_railway"),
         &Converter::new(4326, &route).unwrap(),
         &FRONTIGNAN,
     )

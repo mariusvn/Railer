@@ -4,6 +4,7 @@
 
 mod building;
 mod displayed;
+mod distant;
 mod files;
 mod ground_track;
 mod loader;
@@ -12,6 +13,7 @@ mod source;
 mod textures;
 mod water;
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::thread;
 
@@ -23,6 +25,7 @@ use railer_sim::track::Track;
 
 pub use building::{Elevation, build_natural_tiles};
 pub use displayed::{DisplayedTile, LevelLayout, finest_level, levels};
+pub use distant::DISTANT_RANGE;
 pub use files::TerrainFolder;
 pub use ground_track::{EarthworkSlopes, GroundTrack};
 pub use loader::TerrainLoader;
@@ -70,6 +73,12 @@ impl TileCoordinates {
     /// The north-west corner, as x and z in the world.
     pub fn corner(self) -> DVec2 {
         DVec2::new(f64::from(self.east), f64::from(self.south)) * TILE_SIZE
+    }
+
+    /// Metres from the nearest point of the tile, zero inside. `position` is x and z in the world.
+    pub fn distance_to(self, position: DVec2) -> f64 {
+        let corner = self.corner();
+        position.distance(position.clamp(corner, corner + TILE_SIZE))
     }
 
     /// To the north, south, west and east.
@@ -185,6 +194,16 @@ pub fn surface_height(heights: &[f32], intervals: usize, column: f64, row: f64) 
         + (south_east - third_corner) * eastwards.min(southwards)
 }
 
+thread_local! {
+    static STAYS_ON_ONE_CORE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// For a thread that works behind the game: what it calls no longer takes the other cores, which the
+/// frames need.
+pub fn stay_on_one_core() {
+    STAYS_ON_ONE_CORE.set(true);
+}
+
 /// Shares the rows of a grid between the processor cores. `work` receives several rows, each with its
 /// number.
 fn for_each_row<T: Send>(
@@ -192,7 +211,7 @@ fn for_each_row<T: Send>(
     row_length: usize,
     work: impl Fn(&mut dyn Iterator<Item = (usize, &mut [T])>) + Sync,
 ) {
-    if rows.len() < LEAST_PARALLEL_LENGTH {
+    if rows.len() < LEAST_PARALLEL_LENGTH || STAYS_ON_ONE_CORE.get() {
         return work(&mut rows.chunks_mut(row_length).enumerate());
     }
     let row_count = rows.len() / row_length;

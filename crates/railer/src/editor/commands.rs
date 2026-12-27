@@ -253,6 +253,10 @@ pub struct Note {
 
 impl EditCommand {
     /// For the undo button.
+    pub fn needs_sources(&self) -> bool {
+        matches!(self, Self::LayFromSources { .. } | Self::ImportBuildings {})
+    }
+
     pub fn name(&self) -> String {
         let name = match self {
             Self::RenameRoute { .. } => "Route renamed",
