@@ -600,14 +600,16 @@ impl GameState {
         self.scene.wet_cab = self.simulation.cab_glass().map(|glass| WetCab {
             body,
             glass,
+            desk_edge: cab.desk_edge,
             running_water: self.rain.running_water,
             seconds_since_wiped: train.vehicles[0].moving_parts.seconds_since_wiped(),
         });
         cab.add_instances(
             &self.simulation,
             train,
-            self.scene.night_share,
+            Darkness::under(self.scene.direction_to_sun),
             &mut self.scene.instances,
+            &mut self.scene.lamps,
         );
         // With the cab lit at night, the eyes get used to it instead.
         if !(is_night && train.controls.cab_light_on) {

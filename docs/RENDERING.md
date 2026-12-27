@@ -94,9 +94,12 @@ Destruction, general 3D physics, animated crowds, hundreds of moving lights, mou
 - **Sky light** computed from the atmosphere, attenuated by GTAO ambient occlusion, up to 2 m around each surface. In July at noon: about 86 000 lux of sun and 18 000 of sky on the ground, and 16 000 on a ceiling above an open sunlit ground.
 - **Light of the sky and light of the ground are kept apart** (`ambient_irradiance`): the first is dimmed by the share of the sky that is seen, the second by the light that the ground around receives. A shed roof is lit from below, by the ballast and the platforms. What hides the sky sends back 30 % of the light of the ground.
 - **Tunnels, station halls and the underside of bridges**: the editor precomputes how much of the sky is visible, on a coarse grid per tile. Without it, the inside of a tunnel would be lit as if it were outdoors. Two cells beyond the edge of a roof or under a gap of it also see less sky. Each cell also holds the light on the ground, averaged over 10 m around.
+- **Driving cab**: in the cab view, the sky does not light what is inside from everywhere. The windscreen and the side windows of `cab_windows` in `vehicle.ron` are area lights, each split at the horizon between the sky and the ground (`shaders/cab_light.wgsl`). The light that enters, sun included, then goes from wall to wall: one term, stronger from the rear and from above. What is below `desk_edge` of `cab.ron` hardly sees the windows. Reflections show the outside only where they go through a window. By day the desk is up to 1 stop darker than under the open sky with the sun in the windscreen, and about 2 without it, which the local exposure of the `cab` profile partly gives back. The sky in front of the windscreen decides for the whole cab, in a tunnel or a shed.
+- **Saloon**: a material whose name starts with `interior_`, and has a row in `content/surfaces.ron`, gets 25 % of the light of the outside. It does not know where the windows are.
 - **Trees** hide the sky too, in a second grid made from the plants of the tile: the thickness of the leaves spread over 10 m, their top and their bottom. At least 25 % of the light and 65 % of the rain get through. In a wood, the ground gets 10 to 15 times less light than in the sun.
 - **Reflections**: local probes for the cab and stations, plus screen-space reflections on wet ground.
-- **Night**: lamps grouped by screen area, headlights, signals, platforms, windows. The nearest 64 lamps light the scene, from a list for each of 32 by 16 tiles. They cast no shadows.
+- **Night**: lamps grouped by screen area, headlights, signals, platforms, windows. The nearest 64 lamps light the scene, from a list for each of 32 by 16 tiles. They cast no shadows, but they only reach the inside of the driving cab through its windows, and what is in a saloon gets 15 % of those outside.
+- **Night exposure**: the lowest exposure of the `night` profile, EV 1.5, is the one of nearly every night image. The lamps are chosen for it, weaker than real ones where one image has to show both the lamp and what it lights: 15 lux in a saloon, about 10 under a lamp post, 10 in the cab with its light on. At dusk they are stronger (`Darkness::dimmed`). Without its light, the cab only has a small lamp over each dial, its screens and its indicator lamps.
 
 ### Sky and weather
 - Hillaire's physical atmosphere, the one used in Unreal Engine: sky, low sun and distant haze consistent with one another.
@@ -125,6 +128,17 @@ Models keep plain glTF materials: a name, a colour, a metallic share, a roughnes
 - To get the grain or the ribs in another direction, turn the node, not its vertices.
 - Static meshes (buildings, platforms, masts) do not use the table: the surface is in their `Material`, and their texture coordinates are metres on the surface, to the right and upwards. By default, `track_mesh::vertex` computes them from the origin of the mesh, so a wall goes on from one piece to the next. Platforms count along the track, and the size of their textures must divide `SURFACE_PERIOD`.
 - The relief also applies to glass. Wires and rails have none.
+
+#### Painted textures
+
+A material can also have textures of its own, for what is unique to an object: wear on the edges, grime in the corners, smudges, labels. The code is in `renderer/painted_textures.rs` and `shaders/mesh_material.wgsl`.
+
+- The file is `<material>.painted`, beside the model, for the glTF material of that name. `assets/materials/pack_painted.py` makes it from PNG images. It holds the signature `RLMP`, the version, the width and the height, then two BC7 textures with all their levels: colour in sRGB with the ambient occlusion in the alpha, then normal x and y, roughness and metallic.
+- They replace the colour, the roughness and the metallic share of the glTF file. A file `<material>.png` still wins for the colour, and the painted file gives the rest, occlusion included.
+- The model must have texture coordinates for this material, in its hand-made levels of detail too. The normal map follows OpenGL: green towards the top of the image. No tangent is stored: the shader finds the directions of u and v from one pixel to the next, so mirrored coordinates are right.
+- The surface of `content/surfaces.ron` adds its fine relief on top. Keep its `color` low.
+- The painted occlusion only dims the light that comes from everywhere, not the sun nor the lamps. It takes four bits of the flags of the geometry buffer, with a noise that temporal anti-aliasing averages. The lighting keeps the darkest of this one and of the one computed from the image.
+- A broken file leaves the material as it was, with an error that names it. Graphics cards that cannot bind all the textures at once do not show painted textures.
 
 ## Post-processing
 

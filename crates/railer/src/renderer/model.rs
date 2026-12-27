@@ -13,6 +13,7 @@ use gltf::mesh::Mode;
 use serde::Serialize;
 
 use super::model_surfaces::Surface;
+use super::painted_textures::PaintedTextures;
 
 /// Dimensions are in metres, in model space.
 #[derive(Serialize)]
@@ -159,6 +160,8 @@ impl ModelData {
                 material,
                 surface_color: material.base_color,
                 base_color_image: Some(image),
+                painted: None,
+                has_replaced_color: false,
             }],
         }
     }
@@ -210,6 +213,24 @@ pub struct MaterialData {
     /// Linear colour and opacity of the surface, without the light it emits.
     pub surface_color: [f32; 4],
     pub base_color_image: Option<ImageData>,
+    /// Take the place of the colour, of the roughness and of the metallic share.
+    pub painted: Option<PaintedTextures>,
+    /// By an image beside the model, which also replaces the painted colour.
+    pub has_replaced_color: bool,
+}
+
+impl MaterialData {
+    /// The textures now give what the numbers of the model did.
+    pub fn become_painted(&mut self) {
+        let opacity = self.surface_color[3];
+        self.surface_color = [1.0, 1.0, 1.0, opacity];
+        // Otherwise the colour of its light.
+        if self.material.emitted_luminance <= 0.0 {
+            self.material.base_color = self.surface_color;
+        }
+        self.material.metallic = 1.0;
+        self.material.roughness = 1.0;
+    }
 }
 
 impl Material {
@@ -269,6 +290,8 @@ fn read_model(
         },
         surface_color: [1.0; 4],
         base_color_image: None,
+        painted: None,
+        has_replaced_color: false,
     });
 
     let mut reader = ModelReader {
@@ -335,7 +358,17 @@ fn read_material(
             "material {name} uses a second set of texture coordinates"
         );
     }
-    let base_color_image = match replacement_image(name, base_directory) {
+    let replacement_image = file_beside(name, "png", base_directory);
+    let has_replaced_color = replacement_image.is_some();
+    let painted =
+        file_beside(name, "painted", base_directory).and_then(|(directory, file_name)| {
+            PaintedTextures::read(&directory.join(file_name))
+                .inspect_err(|error| {
+                    log::error!("{identifier}: material {name} is not painted: {error:#}")
+                })
+                .ok()
+        });
+    let base_color_image = match replacement_image {
         Some((directory, file_name)) => {
             log::info!("{identifier}: material {name} uses {file_name}");
             let source = ImageSource::Uri {
@@ -384,20 +417,24 @@ fn read_material(
         },
         surface_color,
         base_color_image,
+        painted,
+        has_replaced_color,
     })
 }
 
 /// A file `<material>.png` beside the model replaces the base colour of this material: this is how a
-/// livery is changed without touching the model. Returns its folder and its name.
-fn replacement_image<'a>(
+/// livery is changed without touching the model. A file `<material>.painted` replaces everything else,
+/// see painted_textures.rs. Returns its folder and its name.
+fn file_beside<'a>(
     material_name: &str,
+    extension: &str,
     base_directory: Option<&'a Path>,
 ) -> Option<(&'a Path, String)> {
     let is_plain_name = material_name
         .bytes()
         .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-');
     let directory = base_directory.filter(|_| is_plain_name)?;
-    let file_name = format!("{material_name}.png");
+    let file_name = format!("{material_name}.{extension}");
     directory
         .join(&file_name)
         .is_file()
@@ -618,6 +655,9 @@ impl ModelReader<'_> {
                 || reader.read_tex_coords(0).is_some(),
             "the material has a texture, but the mesh has no texture coordinates"
         );
+        if self.materials[material].painted.is_some() && reader.read_tex_coords(0).is_none() {
+            log::warn!("a mesh with a painted material has no texture coordinates");
+        }
         ensure!(
             texture_coordinates.len() == positions.len(),
             "the mesh does not have one texture coordinate per vertex"

@@ -1,10 +1,11 @@
 // From sunset to sunrise, in every view.
 (
     version: 1,
-    // Automatic exposure. The night stays darker than the day, and the eye does not get used to a
-    // countryside without lamps: only its outlines are seen.
+    // Automatic exposure. The lowest one decides of nearly every night image: a platform under its
+    // lamps is well exposed, a cab without light stays nearly black, and only the outlines of a
+    // countryside without lamps are seen. The lamps of night.rs and of the cab are chosen for it.
     exposure_compensation: 0.5,
-    minimum_ev100: -1.0,
+    minimum_ev100: 1.5,
     maximum_ev100: 16.0,
     // Used when the automatic exposure is off.
     exposure_ev100: 4.0,

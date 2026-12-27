@@ -51,7 +51,7 @@ fn fragment_clouds(@builtin(position) position: vec4<f32>) -> @location(0) vec4<
         clear_sky_irradiance(vec3<f32>(0.0, -1.0, 0.0)),
         clear_sky_irradiance(vec3<f32>(0.0, 1.0, 0.0)),
         diffuse_transmission(depth),
-    ) / PI + night_radiance(0.0);
+    ) / PI + night_radiance(0.8);
 
     let overcast_share = frame.weather.hidden_sky_share * frame.weather.hidden_sky_share;
     let horizon_fade = mix(smoothstep(0.0, 0.01, above_horizon), 1.0, overcast_share);

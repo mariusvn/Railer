@@ -26,7 +26,8 @@ python assets/cad/z27500/livery.py
 $doors = foreach ($car in "m1", "r1", "r2", "m2") { foreach ($side in "left", "right") { foreach ($end in "front", "rear") { "door_${car}_${side}_$end" } } }
 $bogies = 1..5 | ForEach-Object { "bogie_$_" }
 $wheelsets = 1..10 | ForEach-Object { "wheelset_$_" }
-& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --factory-startup --python assets/blender/optimize.py -- --input build/cad/z27500.glb --output content-packs/vehicles/z27500/model.glb --max-triangles 100000 --texture livery=livery.png --unwrap assets/cad/z27500/livery_projection.py --expect car_m1 car_r1 car_r2 car_m2 $bogies $wheelsets $doors pantograph_lower_arm pantograph_upper_arm pantograph_head wiper_m1 wiper_m2
+$saloons = "m1", "r1", "r2", "m2" | ForEach-Object { "saloon_$_" }
+& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --factory-startup --python assets/blender/optimize.py -- --input build/cad/z27500.glb --output content-packs/vehicles/z27500/model.glb --max-triangles 350000 --texture livery=livery.png --unwrap assets/cad/z27500/livery_projection.py --emissive saloon_light --expect car_m1 car_r1 car_r2 car_m2 $bogies $wheelsets $doors $saloons pantograph_lower_arm pantograph_upper_arm pantograph_head wiper_m1 wiper_m2
 ```
 
 `livery.py` needs Pillow. It overwrites `livery.png` and `livery_template.png` in `content-packs/vehicles/z27500/`: skip it to keep a livery made by hand.

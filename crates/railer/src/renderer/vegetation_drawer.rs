@@ -112,7 +112,7 @@ struct VariantUniforms {
     leaves_middle: f32,
     leaves_half_height: f32,
     leaves_radius: f32,
-    padding: f32,
+    brightness: f32,
 }
 
 /// Where the leaves of a plant are, without its few longest branches. Metres, for a scale of 1.
@@ -500,7 +500,7 @@ impl VegetationDrawer {
                     leaves_middle: (crown.bottom + crown.top) * 0.5,
                     leaves_half_height: (crown.top - crown.bottom) * 0.5,
                     leaves_radius: crown.radius,
-                    padding: 0.0,
+                    brightness: species.brightness,
                 });
             }
         }

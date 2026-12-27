@@ -363,6 +363,7 @@ mod tests {
         };
         let eye = DVec3::new(0.0, 2.5, 11.0);
         let cab = Cab {
+            desk_edge: None,
             folder: String::new(),
             model: ModelId(0),
             eye_point: eye,

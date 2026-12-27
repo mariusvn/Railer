@@ -1,6 +1,6 @@
 # SNCF Z 27500 (electric AGC), 4-car set: references
 
-Exterior of the train, then its [cab](#cab). General dimensions come from the [data sheet](../../../docs/vehicles/z27500.md). Everything else is measured on photos. No photo or drawing is stored in the project.
+Exterior of the train, then its [cab](#cab) and its [saloon](#saloon). General dimensions come from the [data sheet](../../../docs/vehicles/z27500.md). Everything else is measured on photos. No photo or drawing is stored in the project.
 
 ## Drawings
 
@@ -48,9 +48,9 @@ No good photo was found of the underframe, of the roof straight from above, of t
 | Bogie frames, dampers, brake parts, underframe | see `bogies.py` | estimated from photos, general shapes only |
 | Pantograph arms | 1.600 and 1.950 m | estimated |
 | Pantograph position | hinge 0.900 m in front of bogie 3 | estimated from the photo near Cerbère |
-| Roof equipment, interior | see `roof.py`, `cars.py` | estimated, general shapes only |
+| Roof equipment | see `roof.py` | estimated, general shapes only |
 
-The real floor stays at 0.590 m between the wheels of the Jacobs bogies. Here it rises to 0.720 m above them.
+The real floor stays at 0.590 m between the wheels of the Jacobs bogies. Here it rises to 0.720 m above them, see [Saloon](#saloon).
 
 ## Moving parts
 
@@ -113,7 +113,7 @@ The projection is written in `livery_projection.py`: each side is unrolled along
 
 ## Cab
 
-`cab.glb`, with `cab.ron` and `cab_dials.png` beside it. Same origin and axes as `car_m1`. **Eye point of the seated driver: (0, 2.860, 10.170)**, estimated: 0.48 m above the desk and 0.27 m behind its edge.
+`cab.glb`, with `cab.ron` and `cab_dials.png` beside it. Same origin and axes as `car_m1`. **Eye point of the seated driver: (0, 2.860, 10.170)**, estimated: 0.48 m above the desk and 0.27 m behind its edge. `desk_edge` in `cab.ron` is the middle of this edge, 0.04 m below the top: the engine keeps the light of the windows from what is under the desk.
 
 ### Photos
 
@@ -203,3 +203,42 @@ Axes of the engine. The movement starts from the pose of the model. Written by `
 | `lamp_brake_applied` | nothing yet | None |  | estimated | on the indicator box; which square is a guess |
 
 The two bar indicators are ribbons that slide out from behind the panel: a `Scale` would need a tilted node. The parts marked "nothing yet" are not in `cab.ron`. The other rows of the indicator box are printed. Four lamp materials are emissive (`lamp_red`, `lamp_amber`, `lamp_scarlet`, `lamp_white`): the engine sets their light, dark at rest.
+
+## Saloon
+
+Nodes `saloon_m1`, `saloon_r1`, `saloon_r2` and `saloon_m2`, children of the cars with the same origin and axes. Each has its own hand-made levels of detail. Code: `saloon.py` (layout of each car), `saloon_fittings.py`, `saloon_seats.py`, `saloon_shapes.py`, `saloon_materials.py`.
+
+### Photos
+
+All were looked at. The four AGC series share the same interior. Links only, nothing is stored.
+
+| Link | What it shows | Licence |
+|---|---|---|
+| [Z 27653](https://commons.wikimedia.org/wiki/File:Z_27653_int%C3%A9rieur1.JPG) | **Main reference** of a motor car, from the low floor towards the stairs: toilets on the side without windows, folding seats, bicycle hooks, screens, racks | CC BY-SA 3.0 |
+| [Z 27632](https://commons.wikimedia.org/wiki/File:Z_27632_int%C3%A9rieur.JPG) | Low floor towards the gangway: ceiling rails, backs of the seats, doors of the gangway, step of the podium | CC BY-SA 3.0 |
+| [First class, Pays de la Loire](https://commons.wikimedia.org/wiki/File:Int%C3%A9rieur_ZGC_Pays_de_la_Loire_2010_(classe_1).JPG) | First class seats, etched glass partition, column for luggage in the aisle | CC BY-SA 3.0 |
+| [B 81500, Carpentras 1](https://commons.wikimedia.org/wiki/File:Ligne_Carpentras_Avignon_-_int%C3%A9rieur_1.JPG), [2](https://commons.wikimedia.org/wiki/File:Ligne_Carpentras_Avignon_-_int%C3%A9rieur_2.JPG) | Whole trailer, corner bench, luggage rack, screens with a bent tube | CC BY-SA 4.0 |
+| [B 81500, Carpentras 3](https://commons.wikimedia.org/wiki/File:Ligne_Carpentras_Avignon_-_int%C3%A9rieur_3.JPG) | **Main reference** of the stairs, their glazed bay, handrails and folding seats | CC BY-SA 4.0 |
+| [B 81500, Carpentras 5](https://commons.wikimedia.org/wiki/File:Ligne_Carpentras_Avignon_-_int%C3%A9rieur_5.JPG) | Bicycle hooks, heater, vestibule | CC BY-SA 4.0 |
+| [B 81500, 1](https://commons.wikimedia.org/wiki/File:Int%C3%A9rieur_de_SNCF_Class_B_81500_1.jpg), [2](https://commons.wikimedia.org/wiki/File:Int%C3%A9rieur_de_SNCF_Class_B_81500_2.jpg), [3](https://commons.wikimedia.org/wiki/File:Int%C3%A9rieur_de_SNCF_Class_B_81500_3.jpg) | **Main reference** of the seats from the side, armrests, tables with four leaves, hammer box, coat hooks, lamps | CC BY-SA 4.0 |
+| [B 81500, door](https://commons.wikimedia.org/wiki/File:202201_Train_Door_of_SNCF_Class_81500.jpg), [first class](https://commons.wikimedia.org/wiki/File:202201_Train_Inteior_of_SNCF_Class_B_81500.jpg) | Header and columns of an open door, seats with one place on one side and their feet | CC BY-SA 4.0 |
+| X 76500, [2](https://commons.wikimedia.org/wiki/File:Int%C3%A9rieur_d%27un_TER_X_76500_SNCF_2_(2019).jpg), [4](https://commons.wikimedia.org/wiki/File:Int%C3%A9rieur_d%27un_TER_X_76500_SNCF_4_(2019).jpg), [luggage](https://commons.wikimedia.org/wiki/File:Int%C3%A9rieur_d%27un_TER_X_76500_SNCF_-_Espace_rangement_(2019).jpg), [bin](https://commons.wikimedia.org/wiki/File:Int%C3%A9rieur_d%27un_TER_X_76500_SNCF_-_Poubelle_(2019).jpg) | Emergency handles and poles of a vestibule; **main reference** of the gangway partition; luggage rack; bin | CC BY-SA 4.0 |
+| [B 82500, vestibule](https://commons.wikimedia.org/wiki/File:Couloir_au_niveau_d%27une_porte_B_82500_Transilien.jpg) | Line map on the header, door from the inside, gloss ceiling | CC BY-SA 4.0 |
+| [autorails.free.fr, on board a B 81500](http://autorails.free.fr/Agc-int1.htm) (five pages) | Toilets, cab partition, wheelchair place, heater grille, corner bench, bay seen square from the side | none stated |
+
+### Dimensions
+
+No drawing of the interior was found. The shell, the windows and the floors are those of the exterior model, and the rest was scaled on the photos from them.
+
+| Item | Value | Status |
+|---|---|---|
+| Lining | 90 mm inside the outer skin, everywhere | same as the depth of the door and window openings |
+| Seat | 440 mm wide in second class, 480 mm in first, 1.18 m high | estimated from the photos, ±40 mm |
+| Bays | 1.71 and 1.75 m long, centred on the windows within 0.2 m | from the windows of the exterior |
+| Stairs | 4 risers of 168 mm, 0.80 m wide, lowest step curved | number of steps on the photo, sizes estimated |
+| Aisle over the bogie, podium beside it | 0.720 and 0.850 m, ramp of 1 m | estimated: the real aisle stays lower. The podium puts the bench under the high sill of the short windows |
+| Toilets | 1.80 m long | from the side without windows |
+| Places, first class in M1 and second class in M2, toilets in both motor cars | | **assumed**: the layouts differ between regions |
+| Colours | blue violet and ochre fabrics, white shells, dark red panels | from the photos, by eye |
+
+The printed pattern of the seats and the speckle of the tables come from the surfaces of the engine, by the names of the materials. Differences with the photos: the display always reads "BIENVENUE A BORD", and the notices are our own, without any logo.

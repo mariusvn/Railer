@@ -1,5 +1,5 @@
-// The lamps near each part of the image. To be used after common.wgsl, atmosphere_model.wgsl and
-// weather_light.wgsl. Must match lamps.rs.
+// The lamps near each part of the image. To be used after common.wgsl, atmosphere_model.wgsl,
+// weather_light.wgsl and cab_space.wgsl. Must match lamps.rs.
 
 const LARGEST_LAMP_COUNT: u32 = 64u;
 const LAMP_TILES = vec2<u32>(32u, 16u);
@@ -8,6 +8,11 @@ const LAMP_TILE_LIST_LENGTH: u32 = 256u;
 const LAMP_RADIUS: f32 = 0.3;
 // The reflection of a point would be too small and too bright on a smoother surface.
 const LAMP_LOWEST_ROUGHNESS: f32 = 0.15;
+
+// Of the lamps outside of a coach, through its windows.
+const LAMP_SHARE_IN_SALOON: f32 = 0.15;
+// In a cab, metres on each side of a beam for each metre.
+const LAMP_SPREAD: f32 = 0.04;
 
 struct Lamp {
     position: vec3<f32>,
@@ -62,6 +67,15 @@ fn light_received(index: u32, camera_relative_position: vec3<f32>) -> ReceivedLi
     return ReceivedLight(direction_to_lamp, illuminance * frame.exposure);
 }
 
+// Share of the light that the roof and the walls around a place let in. The lamps of the cab itself are
+// not stopped.
+fn lamp_share_in_cab(place: vec3<f32>, lamp: vec3<f32>, direction_to_lamp: vec3<f32>) -> f32 {
+    if is_inside_cab(lamp) {
+        return 1.0;
+    }
+    return share_through_windows(place, direction_to_lamp, LAMP_SPREAD) * CAB_GLASS_TRANSMISSION;
+}
+
 // `transmission` is that of leaves, zero for anything else.
 fn light_from_lamps(
     camera_relative_position: vec3<f32>,
@@ -70,6 +84,7 @@ fn light_from_lamps(
     metallic: f32,
     roughness: f32,
     transmission: f32,
+    is_in_saloon: bool,
     image_place: vec2<f32>,
 ) -> vec3<f32> {
     var words = lamps_around(image_place);
@@ -85,13 +100,23 @@ fn light_from_lamps(
     let camera_term =
         sqrt(normal_dot_camera * normal_dot_camera * (1.0 - alpha_squared) + alpha_squared);
 
+    let is_in_cab = is_inside_cab(camera_relative_position);
+    let saloon_share = select(1.0, LAMP_SHARE_IN_SALOON, is_in_saloon && !is_in_cab);
     var result = vec3<f32>(0.0);
     for (var word = 0u; word < 2u; word++) {
         var remaining = words[word];
         while remaining != 0u {
-            let received =
-                light_received(word * 32u + firstTrailingBit(remaining), camera_relative_position);
+            let index = word * 32u + firstTrailingBit(remaining);
+            var received = light_received(index, camera_relative_position);
             remaining &= remaining - 1u;
+            received.illuminance *= saloon_share;
+            if is_in_cab {
+                received.illuminance *= lamp_share_in_cab(
+                    camera_relative_position,
+                    lamp_list.lamps[index].position,
+                    received.direction_to_lamp,
+                );
+            }
             let normal_dot_lamp = dot(normal, received.direction_to_lamp);
             let through_leaves = transmission * saturate((0.35 - normal_dot_lamp) / 1.35);
             result += base_color / PI * received.illuminance * through_leaves;

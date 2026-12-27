@@ -24,9 +24,9 @@ use super::frame_uniforms::GridPosition;
 use super::fullscreen_pass::create_bind_group;
 use super::geometry_store::{GeometryStore, StoredGeometry};
 use super::material_test::{build_sphere, place_spheres};
-use super::material_textures::{MaterialTextures, ScreenTexture, WHITE_TEXTURE};
+use super::material_textures::{MaterialTextures, ScreenTexture, TexturePlaces, WHITE_TEXTURE};
 use super::model::{DetailLevel, DrawnNode, Material, ModelData, ModelSummary};
-use super::model_surfaces::SurfaceTable;
+use super::model_surfaces::{IS_HIGHLIGHTED, SurfaceTable};
 use super::pipelines::{BindGroupLayouts, GeometryPipelines, Pipelines, TransparentPipelines};
 use super::static_mesh::{
     Frustum, MeshBatch, PreparedMesh, STATIC_MESH_GROUP_COUNT, StaticMeshGroup, UploadedStaticMesh,
@@ -60,9 +60,6 @@ const CAB_LENGTH: f32 = 5.0;
 /// Metres in one frame. Beyond, an instance did not move but was placed somewhere else.
 const LARGEST_MOVEMENT: f64 = 30.0;
 
-/// How much a highlighted colour goes towards white.
-const HIGHLIGHT_STRENGTH: f32 = 0.12;
-
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct GroundUniforms {
@@ -89,8 +86,7 @@ struct Model {
     materials: Vec<Material>,
     /// One per material, like the textures.
     surface_colors: Vec<[f32; 4]>,
-    /// Places in the material textures.
-    textures: Vec<u32>,
+    textures: Vec<TexturePlaces>,
 }
 
 /// What the instances are made of.
@@ -216,26 +212,46 @@ impl SceneDrawer {
         queue: &wgpu::Queue,
         layouts: &BindGroupLayouts,
         pipelines: &Pipelines,
-        model_data: ModelData,
+        mut model_data: ModelData,
     ) -> anyhow::Result<ModelId> {
         let library = &mut self.library;
         let mut textures = Vec::with_capacity(model_data.materials.len());
-        for material in &model_data.materials {
-            let uploaded = match &material.base_color_image {
-                Some(image) => library
-                    .textures
-                    .upload(device, queue, layouts, pipelines, image),
-                None => Ok(WHITE_TEXTURE),
-            };
-            match uploaded {
-                Ok(texture) => textures.push(texture),
-                Err(error) => {
-                    for texture in textures {
-                        library.textures.remove(texture);
+        for (index, material) in model_data.materials.iter_mut().enumerate() {
+            let mut places = TexturePlaces::default();
+            if let Some(painted) = &material.painted {
+                match library.textures.upload_painted(device, queue, painted) {
+                    Ok(painted_places) => {
+                        places = painted_places;
+                        material.become_painted();
                     }
-                    return Err(error);
+                    Err(error) => {
+                        let summary = &model_data.summary;
+                        log::error!(
+                            "{}: material {} is not painted: {error:#}",
+                            summary.identifier,
+                            summary.materials.get(index).map_or("", String::as_str)
+                        );
+                    }
                 }
             }
+            let is_painted = places.details != WHITE_TEXTURE;
+            if let Some(image) = &material.base_color_image
+                && (!is_painted || material.has_replaced_color)
+            {
+                match library
+                    .textures
+                    .upload(device, queue, layouts, pipelines, image)
+                {
+                    Ok(place) => places.color = place,
+                    Err(error) => {
+                        for places in textures.into_iter().chain([places]) {
+                            library.textures.remove_all(places);
+                        }
+                        return Err(error);
+                    }
+                }
+            }
+            textures.push(places);
         }
         log::info!(
             "loaded {}: {} triangles, size {:?} m",
@@ -268,8 +284,8 @@ impl SceneDrawer {
         };
         let replaced = std::mem::replace(&mut library.models[index], model);
         self.geometry_store.remove(replaced.geometry);
-        for texture in replaced.textures {
-            library.textures.remove(texture);
+        for places in replaced.textures {
+            library.textures.remove_all(places);
         }
         // Their levels of detail were those of the previous version.
         self.known_instances
@@ -853,8 +869,7 @@ impl ModelLibrary {
                             .map(move |primitive| (primitive, views))
                     });
             for (primitive, views) in drawn_primitives {
-                let (material, texture) =
-                    self.shining_material(model, primitive.material, instance);
+                let (material, places) = self.shining_material(model, primitive.material, instance);
                 let views = if material.is_glass {
                     views & IN_CAMERA
                 } else {
@@ -871,48 +886,52 @@ impl ModelLibrary {
                         (true, true) => DrawKind::DoubleSidedGlass,
                     },
                     geometry_block: model.geometry.block,
-                    texture_bucket: self.textures.bucket(texture),
+                    texture_bucket: self.textures.bucket(places.color),
                 };
                 let range = &primitive.index_range;
+                let mut record = DrawRecord::new(
+                    cell,
+                    transform,
+                    previous_transform,
+                    &material,
+                    instance.light.illuminance_of(primitive.material),
+                );
+                if instance.light.is_highlighted {
+                    record.surface[0] |= IS_HIGHLIGHTED;
+                }
                 group.push(
                     key,
                     DrawRecord {
-                        texture,
+                        texture: self.textures.record(places),
                         sphere_center: sphere_center.to_array(),
                         sphere_radius,
                         first_index: model.geometry.indices.start + range.start,
                         index_count: range.end - range.start,
                         base_vertex: model.geometry.vertices.start as i32 + primitive.base_vertex,
                         views,
-                        ..DrawRecord::new(
-                            cell,
-                            transform,
-                            previous_transform,
-                            &material,
-                            instance.light.illuminance_of(primitive.material),
-                        )
+                        ..record
                     },
                 );
             }
         }
     }
 
-    /// A material of the model and its texture, with what the light of the instance changes.
+    /// A material of the model and its textures, with what the light of the instance changes.
     fn shining_material(
         &self,
         model: &Model,
         material_index: usize,
         instance: &ModelInstance,
-    ) -> (Material, u32) {
+    ) -> (Material, TexturePlaces) {
         let light = &instance.light;
         let mut material = model.materials[material_index];
-        let mut texture = model.textures[material_index];
+        let mut places = model.textures[material_index];
         if let Some((screen, luminance)) = light.screen
             && let Some(image) = self.screens.get(&screen)
         {
             material.base_color = [1.0; 4];
             material.emitted_luminance = luminance;
-            texture = image.place;
+            places.color = image.place;
         }
         let lamp = light
             .lamps
@@ -921,12 +940,7 @@ impl ModelLibrary {
         if let Some((_, luminance)) = lamp {
             material = material.as_lamp(model.surface_colors[material_index], *luminance);
         }
-        if light.is_highlighted {
-            for channel in &mut material.base_color[..3] {
-                *channel += (1.0 - *channel) * HIGHLIGHT_STRENGTH;
-            }
-        }
-        (material, texture)
+        (material, places)
     }
 }
 

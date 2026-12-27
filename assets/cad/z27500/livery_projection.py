@@ -1,5 +1,7 @@
 """Where each painted face is on the livery image. Used by assets/blender/optimize.py --unwrap.
 
+Only the proportions count: an image of any size with this layout works.
+
 The image shows the sides unrolled, at a constant scale, in four strips, from top to bottom:
 
 1. left side, cars M1 and R1        3. right side, cars M1 and R1
@@ -21,14 +23,14 @@ except ImportError:  # loaded by Blender or a plain Python, outside the package
     from body_shape import PANEL_HALF_WIDTH, corner_depth, corner_length, front_edge, half_width, nose_angle
     from train_dimensions import *
 
-IMAGE_SIZE = (4096, 2048)
-PIXELS_PER_MILLIMETRE = 0.108
-STRIP_PITCH = 440
-STRIP_MARGIN = 14
+IMAGE_SIZE = (6144, 3072)
+PIXELS_PER_MILLIMETRE = 0.162
+STRIP_PITCH = 660
+STRIP_MARGIN = 21
 STRIP_TOP = 4020
 # Seam of the cab on the strip of a motor car, from the edge of the image.
 SEAM_POSITION = 4650
-CAP_ORIGINS = ((60, 1790), (460, 1790))
+CAP_ORIGINS = ((90, 2685), (690, 2685))
 CAP_HEIGHT = 3510
 CAP_START = 1700
 

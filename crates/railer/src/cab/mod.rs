@@ -15,8 +15,9 @@ use railer_sim::format::read_file;
 use railer_sim::track::TrackPose;
 use railer_sim::train::Train;
 
+use crate::night::{Darkness, add_dial_lamps};
 use crate::renderer::{ModelData, Renderer, read_model_file};
-use crate::scene::{InstanceLight, ModelId, ModelInstance};
+use crate::scene::{InstanceLight, Lamp, ModelId, ModelInstance};
 use crate::simulation::Simulation;
 use crate::vehicle_animation::child_pose;
 use cab_file::{CabFile, Movement, PartSettings};
@@ -31,10 +32,12 @@ const CONTROL_INERTIA: f64 = 0.04;
 /// In cd/m2, by day. At night the driver dims them.
 const LAMP_LUMINANCE: f32 = 4000.0;
 const SCREEN_LUMINANCE: f32 = 2000.0;
-const NIGHT_DIMMING: f32 = 0.01;
-/// In lux.
+const NIGHT_DIMMING: f32 = 0.001;
+/// In lux, at dusk, then in the middle of the night.
 const CAB_LIGHT_ILLUMINANCE: f32 = 20.0;
-const DASHBOARD_ILLUMINANCE: f32 = 0.5;
+const CAB_LIGHT_NIGHT_ILLUMINANCE: f32 = 10.0;
+/// What the screens and the lamps give to everything around.
+const DASHBOARD_ILLUMINANCE: f32 = 0.15;
 /// A bar at zero keeps a little thickness: a flat shape has no normals.
 const SMALLEST_SCALE: f32 = 0.001;
 
@@ -44,6 +47,7 @@ pub struct Cab {
     model: ModelId,
     /// In the axes of the leading body.
     pub eye_point: DVec3,
+    pub desk_edge: Option<DVec3>,
     pub hidden_exterior_nodes: Vec<String>,
     /// Those of the model, in the same order: parents come before their children.
     nodes: Vec<CabNode>,
@@ -110,6 +114,7 @@ impl Cab {
         Ok(Self {
             folder: folder.to_owned(),
             eye_point: file.eye_point.as_dvec3(),
+            desk_edge: file.desk_edge.map(|edge| edge.as_dvec3()),
             hidden_exterior_nodes: file.hidden_exterior_nodes,
             nodes,
             parts,
@@ -181,15 +186,23 @@ impl Cab {
         &self,
         simulation: &Simulation,
         train: &Train,
-        night_share: f32,
+        darkness: Darkness,
         instances: &mut Vec<ModelInstance>,
+        lamps: &mut Vec<Lamp>,
     ) {
         let lamp_illuminance = if train.controls.cab_light_on {
-            CAB_LIGHT_ILLUMINANCE
+            darkness.dimmed(CAB_LIGHT_ILLUMINANCE, CAB_LIGHT_NIGHT_ILLUMINANCE)
         } else {
-            DASHBOARD_ILLUMINANCE * night_share
+            DASHBOARD_ILLUMINANCE * darkness.lamps
         };
-        let dimming = NIGHT_DIMMING.powf(night_share);
+        let dimming = NIGHT_DIMMING.powf((darkness.lamps + darkness.depth) / 2.0);
+        let dials = self
+            .parts
+            .iter()
+            .filter(|part| part.function.kind() == PartKind::Gauge)
+            .map(|part| self.placed_nodes[part.node].pose.position);
+        let eye = self.body.position + self.body.orientation * self.eye_point;
+        add_dial_lamps(dials, eye, darkness, lamps);
         let highlighted_part = self.pointed_part();
         for (index, (node, placed)) in self.nodes.iter().zip(&self.placed_nodes).enumerate() {
             let Some(drawn_node) = node.drawn_node else {

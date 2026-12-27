@@ -7,12 +7,12 @@ use crate::scene::{Lamp, ModelInstance};
 use crate::vehicle_animation::Saloon;
 
 /// In cd/m2, of the glass of a street lamp.
-const STREET_LAMP_LUMINANCE: f32 = 6000.0;
-/// In candelas. About 3000 lumens spread under the lamp.
-const STREET_LAMP_INTENSITY: f32 = 900.0;
+const STREET_LAMP_LUMINANCE: f32 = 2500.0;
+/// In candelas. About 10 lux under the lamp, as in a small station.
+const STREET_LAMP_INTENSITY: f32 = 260.0;
 const STREET_LAMP_RANGE: f32 = 25.0;
 /// In candelas, for each of the two lower headlights, on their axis.
-const HEADLIGHT_INTENSITY: f32 = 40_000.0;
+const HEADLIGHT_INTENSITY: f32 = 60_000.0;
 const HEADLIGHT_RANGE: f32 = 400.0;
 /// Metres from the middle of the train to each of them.
 const HEADLIGHT_OFFSET: f64 = 0.9;
@@ -27,15 +27,28 @@ const SALOON_LUMINANCE: f32 = 5000.0;
 const SALOON_DAY_LUMINANCE: f32 = 500.0;
 /// Lux, in the cars.
 const INTERIOR_ILLUMINANCE: f32 = 200.0;
+/// The same two in the middle of the night. Much less than the real ones: a single exposure has to show
+/// both the saloon and the platform.
+const SALOON_NIGHT_LUMINANCE: f32 = 60.0;
+const INTERIOR_NIGHT_ILLUMINANCE: f32 = 15.0;
 /// In candelas, of the light that leaves the windows, for each of the lamps that stand for them: two
 /// on each side of a car.
-const WINDOW_INTENSITY: f32 = 80.0;
+const WINDOW_INTENSITY: f32 = 30.0;
 const WINDOW_RANGE: f32 = 8.0;
 /// Metres from the middle of a saloon.
 const WINDOW_OFFSET: f64 = 1.35;
 const WINDOW_HEIGHT: f64 = 0.2;
 const TAIL_LIGHT_INTENSITY: f32 = 10.0;
 const TAIL_LIGHT_RANGE: f32 = 12.0;
+/// In candelas, of the small lamp of each dial of the cab: at dusk, then in the middle of the night. The
+/// second one gives about 3 lux.
+const DIAL_LAMP_INTENSITY: f32 = 4.0;
+const DIAL_LAMP_NIGHT_INTENSITY: f32 = 0.4;
+/// Metres, from the dial towards the driver.
+const DIAL_LAMP_DISTANCE: f64 = 0.12;
+const DIAL_LAMP_RANGE: f32 = 0.2;
+/// Lamps closer than this are the same one.
+const LEAST_DIAL_SPACING: f64 = 0.05;
 
 // Linear colours with a luminance of 1.
 const HALOGEN: Vec3 = Vec3::new(1.153, 0.980, 0.750);
@@ -52,6 +65,9 @@ pub struct Darkness {
     /// What the headlights light. They are often on by day, when nobody can see it.
     // shortcut: a tunnel is not lit by the headlights by day, until a route has one.
     pub headlights: f32,
+    /// How much the eyes are used to the night: later than the lamps, from a sun 3 degrees below the
+    /// horizon to 12 degrees. See `dimmed`.
+    pub depth: f32,
 }
 
 /// The lamps of the passengers of a car.
@@ -73,9 +89,10 @@ impl SaloonLight {
             };
         }
         let share = darkness.lamps.max(1.0 - sky_openness);
+        let luminance = darkness.dimmed(SALOON_LUMINANCE, SALOON_NIGHT_LUMINANCE);
         Self {
-            luminance: SALOON_DAY_LUMINANCE + (SALOON_LUMINANCE - SALOON_DAY_LUMINANCE) * share,
-            illuminance: INTERIOR_ILLUMINANCE * share,
+            luminance: SALOON_DAY_LUMINANCE + (luminance - SALOON_DAY_LUMINANCE) * share,
+            illuminance: darkness.dimmed(INTERIOR_ILLUMINANCE, INTERIOR_NIGHT_ILLUMINANCE) * share,
         }
     }
 }
@@ -99,7 +116,13 @@ impl Darkness {
         Self {
             lamps: share(0.0, -0.07),
             headlights: share(0.1, 0.03),
+            depth: share(-0.05, -0.2),
         }
+    }
+
+    /// From the value for the dusk to the one for the night, by equal ratios.
+    pub fn dimmed(self, at_dusk: f32, at_night: f32) -> f32 {
+        at_dusk * (at_night / at_dusk).powf(self.depth)
     }
 }
 
@@ -168,6 +191,40 @@ pub fn add_window_lights(saloon: &Saloon, darkness: Darkness, lamps: &mut Vec<La
                 focus: 0.7,
             }
         }));
+    }
+}
+
+/// Around the dials of the cab, given by the middle of their needles. `eye` is that of the driver.
+pub fn add_dial_lamps(
+    dials: impl Iterator<Item = DVec3>,
+    eye: DVec3,
+    darkness: Darkness,
+    lamps: &mut Vec<Lamp>,
+) {
+    if darkness.lamps <= 0.0 {
+        return;
+    }
+    let intensity =
+        darkness.dimmed(DIAL_LAMP_INTENSITY, DIAL_LAMP_NIGHT_INTENSITY) * darkness.lamps;
+    let first = lamps.len();
+    for dial in dials {
+        let toward_eye = (eye - dial).normalize();
+        let position = dial + toward_eye * DIAL_LAMP_DISTANCE;
+        // Two needles of the same dial.
+        if lamps[first..]
+            .iter()
+            .any(|lamp| lamp.position.distance(position) < LEAST_DIAL_SPACING)
+        {
+            continue;
+        }
+        lamps.push(Lamp {
+            position,
+            direction: -toward_eye.as_vec3(),
+            intensity: WARM_WHITE * intensity,
+            range: DIAL_LAMP_RANGE,
+            outer_cosine: 0.2,
+            focus: 0.5,
+        });
     }
 }
 

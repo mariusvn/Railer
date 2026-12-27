@@ -11,6 +11,17 @@
 // meadow whose normal they have, which would be white against the sun.
 const LEAF_SHINE: f32 = 0.3;
 
+// Of the lamps of the trains and of the rooms, with a luminance near 1.
+const LAMP_TINT = vec3<f32>(1.1, 0.99, 0.8);
+
+// Lamps on a ceiling, which light the floor more than what faces down.
+fn room_light(flags: u32, normal: vec3<f32>, ambient_occlusion: f32) -> vec3<f32> {
+    if (flags & FLAG_LIT_BY_LAMPS) == 0u {
+        return vec3<f32>(1.0);
+    }
+    return LAMP_TINT * (0.8 + 0.2 * normal.y) * ambient_occlusion;
+}
+
 @fragment
 fn fragment_lighting(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let pixel = vec2<i32>(position.xy);
@@ -35,7 +46,9 @@ fn fragment_lighting(@builtin(position) position: vec4<f32>) -> @location(0) vec
     let is_leaf = surface.a > 0.0;
     // Distant grass turns little by little into plain ground.
     let leaf_share = saturate(surface.a * 4.0);
-    var ambient_occlusion = textureLoad(ambient_occlusion_image, pixel, 0).r;
+    // The darkest of the two: they mostly see the same corners.
+    var ambient_occlusion =
+        min(textureLoad(ambient_occlusion_image, pixel, 0).r, painted_visibility(flags));
     var metallic = material.y;
     if is_leaf {
         // Their colour already holds the shade of the closest leaves, and `material.y` that of the crown.
@@ -50,7 +63,7 @@ fn fragment_lighting(@builtin(position) position: vec4<f32>) -> @location(0) vec
         material.x,
         sun_visible,
         ambient_occlusion,
-        surroundings(surface_position, normal),
+        surroundings_of_surface(surface_position, normal, (flags & FLAG_IN_SALOON) != 0u),
     );
     var color = light.diffuse + light.specular * mix(1.0, LEAF_SHINE, leaf_share);
     if is_leaf {
@@ -58,7 +71,8 @@ fn fragment_lighting(@builtin(position) position: vec4<f32>) -> @location(0) vec
             * light_through_leaves(surface_position, normal, base_color, surface.a, vec2<u32>(position.xy));
     }
     if flags != 0u {
-        color += base_color * decode_luminance(material.z) * frame.exposure;
+        color += base_color * decode_luminance(material.z) * frame.exposure
+            * room_light(flags, normal, ambient_occlusion);
     }
     return vec4<f32>(aerial_perspective(color, surface_position), 1.0);
 }
