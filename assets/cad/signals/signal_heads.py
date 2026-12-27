@@ -6,9 +6,12 @@ second column 600 mm to the right.
 """
 
 import math
+import sys
+from pathlib import Path
 
-from signal_shapes import bolt, box, disc, prism, rounded_rectangle
-from structure_shapes import Structure, arc, circle, loft, oriented, pipe, round_bar, swept
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from signal_shapes import bolt, box, disc, prism, rounded_rectangle  # noqa: E402
+from structure_shapes import Structure, arc, circle, loft, oriented, pipe  # noqa: E402
 
 FEET = 0.1
 LOWEST = FEET + 0.32
@@ -124,7 +127,7 @@ def lens(centre, front, radius, level):
         1: [(0.016, 1.05), (0.006, 0.9), (0, 0.4)],
         2: [(0.02, 1.05), (0, 0.9)],
     }[level]
-    sides = (32, 12, 6)[level]
+    sides = (24, 12, 6)[level]
     return loft([circle((x, front - back, h), radius * share, (0, 1, 0), sides) for back, share in profile], 25)
 
 
@@ -150,9 +153,13 @@ def rear(structure, lamps, covers, face, level):
         low, high = min(heights) - 0.14, max(heights) + 0.14
         for side in (-0.125, 0.125):
             structure.add("galvanised_steel", box((x + side - 0.012, x + side + 0.012), (face - 0.055, face - 0.015), (low, high)))
-        structure.add("signal_cable", pipe([(x + 0.16, face - 0.05, high), (x + 0.165, face - 0.07, (low + high) / 2), (x + 0.15, face - 0.06, low + 0.02), (x * 0.2 + 0.03, face - 0.12, FEET + 0.03), (0.02, 0.0, 0.0)], 0.011, 8))
+        way = [(x + 0.16, face - 0.05, high), (x + 0.165, face - 0.07, (low + high) / 2), (x + 0.15, face - 0.06, low + 0.03)]
+        if x:
+            way = [*way[:2], (x - 0.05, face - 0.1, low + 0.04), (0.2, face - 0.09, low + 0.02)]
+        structure.add("signal_cable", pipe([*way, (0.13, face - 0.13, FEET + 0.12), (0.03, face - 0.17, FEET + 0.03), (0.02, 0.0, 0.0)], 0.011, 8))
     for x, h in lamps:
-        structure.add("signal_lamp_case", loft([circle((x, face - back, h), radius, (0, 1, 0), 24) for back, radius in ((0.005, 0.094), (0.06, 0.092), (0.066, 0.098), (0.078, 0.098), (0.084, 0.088), (0.15, 0.08), (0.162, 0.066), (0.165, 0.02))], 40))
+        structure.add("signal_lamp_case", loft([circle((x, face - back, h), radius, (0, 1, 0), 24) for back, radius in ((0.03, 0.094), (0.06, 0.092), (0.066, 0.098), (0.078, 0.098), (0.084, 0.088), (0.15, 0.08), (0.162, 0.066), (0.165, 0.02))], 40))
+        structure.add("signal_visor", disc((x, h), 0.096, face - 0.032, face - 0.006, 32))
         structure.add("signal_cable", pipe([(x, face - 0.16, h), (x + 0.03, face - 0.19, h - 0.02), (x + 0.1, face - 0.15, h - 0.05), (x + 0.16, face - 0.065, h - 0.06)], 0.007, 6))
         structure.add("galvanised_steel", box((x - 0.13, x + 0.13), (face - 0.075, face - 0.062), (h - 0.012, h + 0.012)))
 
@@ -182,7 +189,7 @@ def eyelet(structure, level):
 def target(name, level):
     shape, lamps, covers, has_eyelet = HEADS[name]
     structure = Structure(name, level)
-    steps = (12, 5, 2)[level]
+    steps = (12, 6, 3)[level]
     outline = target_outline(shape, 0, False, steps)
     holes = [round_hole(centre, 0.09, 32) for centre in lamps.values()] if level == 0 else []
     structure.add("signal_black", standing(outline, FACE - 0.004, FACE, holes), plain=True)
@@ -206,7 +213,7 @@ def target(name, level):
     if level == 0:
         for x, h in [*lamps.values(), *covers]:
             places = [(-0.108, 0.075), (0.108, 0.075), (0.133, -0.075), (-0.133, -0.075)]
-            structure.add("galvanised_steel", *(bolt((x + across, FACE, h + up), radius=0.006, length=0.005) for across, up in places))
+            structure.add("galvanised_steel", *(bolt((x + across, FACE, h + up), radius=0.005, length=0.004) for across, up in places))
         for side in (-0.2, 0.2):
             structure.add("galvanised_steel", *(bolt((side + across, FACE - along, 0.01), (0, 0, 1), 0.011, 0.012) for across in (-0.028, 0.028) for along in (0.07, 0.25)))
         # Bolts through the edge of the folded sheet.
@@ -219,13 +226,14 @@ def target(name, level):
     return structure.assembly(*lamp_nodes(lamps, LENS_FRONT, LENS_RADIUS, level))
 
 
+DWARF_RADIUS = 0.075
 DWARF_LAMPS = {"white": (-0.13, DWARF_AXIS), "violet": (0.13, DWARF_AXIS)}
 
 
 def head_dwarf(level):
     """Oblong target near the ground, 0.76 x 0.37 m, with its case behind."""
     structure = Structure("head_dwarf", level)
-    steps = (10, 4, 2)[level]
+    steps = (12, 6, 3)[level]
     oblong = lambda inset: arc((0.195, DWARF_AXIS), 0.185 - inset, -90, 90, 2 * steps) + arc((-0.195, DWARF_AXIS), 0.185 - inset, 90, 270, 2 * steps)
     holes = [round_hole(centre, 0.085, 32) for centre in DWARF_LAMPS.values()] if level == 0 else []
     structure.add("signal_black", standing(oblong(0), DWARF_FACE - 0.004, DWARF_FACE, holes), plain=True)
@@ -233,18 +241,18 @@ def head_dwarf(level):
     if level < 2:
         structure.add("signal_black", skirt(oblong(0), DWARF_FACE - 0.004, lambda _: 0.05), plain=True)
         structure.add("signal_mast", box((-0.24, 0.24), (-0.13, DWARF_FACE - 0.03), (0.02, 0.33)))
-        hood = arc((0.195, DWARF_AXIS), 0.14, 20, 90, steps) + arc((-0.195, DWARF_AXIS), 0.14, 90, 160, steps)
-        thin = arc((-0.195, DWARF_AXIS), 0.136, 160, 90, steps) + arc((0.195, DWARF_AXIS), 0.136, 90, 20, steps)
-        structure.add("signal_visor", standing(hood + thin, DWARF_FACE, DWARF_FACE + 0.09), plain=True)
+        hood = arc((0.195, DWARF_AXIS), 0.142, 35, 90, steps) + arc((-0.195, DWARF_AXIS), 0.142, 90, 145, steps)
+        thin = arc((-0.195, DWARF_AXIS), 0.138, 145, 90, steps) + arc((0.195, DWARF_AXIS), 0.138, 90, 35, steps)
+        structure.add("signal_visor", standing(hood + thin, DWARF_FACE, DWARF_FACE + 0.07), plain=True)
     else:
         structure.add("signal_mast", box((-0.24, 0.24), (-0.13, DWARF_FACE - 0.004), (0, 0.33)))
     if level == 0:
-        structure.add("signal_lamp_case", *(disc(centre, 0.095, DWARF_FACE - 0.04, DWARF_FACE - 0.006, 28) for centre in DWARF_LAMPS.values()))
+        structure.add("signal_visor", *(disc(centre, 0.095, DWARF_FACE - 0.029, DWARF_FACE - 0.006, 28) for centre in DWARF_LAMPS.values()))
         structure.add("signal_mast", box((-0.25, 0.25), (-0.14, 0.09), (0.33, 0.342)), box((-0.1, 0.1), (-0.1, 0.06), (0, 0.02)))
         places = [(x + across, DWARF_AXIS + up) for x, _ in DWARF_LAMPS.values() for across in (-0.09, 0.09) for up in (-0.09, 0.09)]
         structure.add("galvanised_steel", *(bolt((x, DWARF_FACE, h), radius=0.006, length=0.004) for x, h in places))
         structure.add("galvanised_steel", *(bolt((side * 0.24, -0.02, h), (side, 0, 0), 0.01, 0.01) for side in (-1, 1) for h in (0.08, 0.27)))
-    return structure.assembly(*lamp_nodes(DWARF_LAMPS, DWARF_FACE + 0.012, 0.075, level))
+    return structure.assembly(*lamp_nodes(DWARF_LAMPS, DWARF_FACE + 0.012, DWARF_RADIUS, level))
 
 
 MODELS = {name: (lambda level, name=name: target(name, level)) for name in HEADS}

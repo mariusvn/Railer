@@ -47,18 +47,27 @@
    },
    "bounding_box": {
     "minimum": [
-     -0.3,
-     0,
-     -0.2
+     -0.306,
+     -0.002,
+     -0.144
     ],
     "maximum": [
      0.3,
      1.16,
-     0.45
+     0.42
     ]
    },
-   "nodes": [],
-   "triangles": []
+   "nodes": [
+    "head_a",
+    "lamp_green",
+    "lamp_red_1",
+    "lamp_yellow_1"
+   ],
+   "triangles": [
+    5148,
+    900,
+    272
+   ]
   },
   "head_violet": {
    "file": "structures/signals/head_violet.glb",
@@ -96,18 +105,26 @@
    },
    "bounding_box": {
     "minimum": [
-     -0.3,
-     0,
-     -0.2
+     -0.306,
+     -0.002,
+     -0.144
     ],
     "maximum": [
      0.3,
      1.16,
-     0.45
+     0.42
     ]
    },
-   "nodes": [],
-   "triangles": []
+   "nodes": [
+    "head_violet",
+    "lamp_violet",
+    "lamp_white"
+   ],
+   "triangles": [
+    3892,
+    760,
+    252
+   ]
   },
   "head_c": {
    "file": "structures/signals/head_c.glb",
@@ -162,8 +179,8 @@
     "eyelet": {
      "center": [
       -0.48,
-      0.18,
-      0.285
+      0.2,
+      0.212
      ],
      "radius": 0.035
     }
@@ -178,17 +195,29 @@
    "bounding_box": {
     "minimum": [
      -0.63,
-     0,
-     -0.2
+     -0.002,
+     -0.144
     ],
     "maximum": [
      0.3,
      1.6,
-     0.45
+     0.42
     ]
    },
-   "nodes": [],
-   "triangles": []
+   "nodes": [
+    "head_c",
+    "lamp_eyelet",
+    "lamp_green",
+    "lamp_red_1",
+    "lamp_red_2",
+    "lamp_white",
+    "lamp_yellow_1"
+   ],
+   "triangles": [
+    9232,
+    1328,
+    384
+   ]
   },
   "head_f": {
    "file": "structures/signals/head_f.glb",
@@ -237,7 +266,7 @@
     },
     "slow_1": {
      "center": [
-      0,
+      0.0,
       1.52,
       0.212
      ],
@@ -254,8 +283,8 @@
     "eyelet": {
      "center": [
       -0.48,
-      0.18,
-      0.285
+      0.2,
+      0.212
      ],
      "radius": 0.035
     }
@@ -270,17 +299,31 @@
    "bounding_box": {
     "minimum": [
      -0.63,
-     0,
-     -0.2
+     -0.002,
+     -0.144
     ],
     "maximum": [
      0.9,
      1.82,
-     0.45
+     0.42
     ]
    },
-   "nodes": [],
-   "triangles": []
+   "nodes": [
+    "head_f",
+    "lamp_eyelet",
+    "lamp_green",
+    "lamp_red_1",
+    "lamp_red_2",
+    "lamp_slow_1",
+    "lamp_slow_2",
+    "lamp_white",
+    "lamp_yellow_1"
+   ],
+   "triangles": [
+    12344,
+    1808,
+    528
+   ]
   },
   "head_h": {
    "file": "structures/signals/head_h.glb",
@@ -346,7 +389,7 @@
     },
     "slow_1": {
      "center": [
-      0,
+      0.0,
       1.52,
       0.212
      ],
@@ -379,8 +422,8 @@
     "eyelet": {
      "center": [
       -0.48,
-      0.18,
-      0.285
+      0.2,
+      0.212
      ],
      "radius": 0.035
     }
@@ -395,17 +438,33 @@
    "bounding_box": {
     "minimum": [
      -0.63,
-     0,
-     -0.2
+     -0.002,
+     -0.144
     ],
     "maximum": [
      0.9,
      2.12,
-     0.45
+     0.42
     ]
    },
-   "nodes": [],
-   "triangles": []
+   "nodes": [
+    "head_h",
+    "lamp_eyelet",
+    "lamp_green",
+    "lamp_red_1",
+    "lamp_red_2",
+    "lamp_reminder_1",
+    "lamp_reminder_2",
+    "lamp_slow_1",
+    "lamp_slow_2",
+    "lamp_white",
+    "lamp_yellow_1"
+   ],
+   "triangles": [
+    15308,
+    2260,
+    664
+   ]
   },
   "head_dwarf": {
    "file": "structures/signals/head_dwarf.glb",
@@ -417,21 +476,21 @@
     }
    ],
    "lamps": {
-    "violet": {
-     "center": [
-      -0.13,
-      0.2,
-      0.16
-     ],
-     "radius": 0.06
-    },
     "white": {
      "center": [
-      0.13,
-      0.2,
-      0.16
+      -0.13,
+      0.19,
+      0.132
      ],
-     "radius": 0.06
+     "radius": 0.075
+    },
+    "violet": {
+     "center": [
+      0.13,
+      0.19,
+      0.132
+     ],
+     "radius": 0.075
     }
    },
    "attachments": {
@@ -443,18 +502,26 @@
    },
    "bounding_box": {
     "minimum": [
-     -0.3,
-     0,
-     -0.2
+     -0.38,
+     0.0,
+     -0.14
     ],
     "maximum": [
-     0.3,
-     0.4,
-     0.3
+     0.38,
+     0.375,
+     0.19
     ]
    },
-   "nodes": [],
-   "triangles": []
+   "nodes": [
+    "head_dwarf",
+    "lamp_violet",
+    "lamp_white"
+   ],
+   "triangles": [
+    2860,
+    772,
+    216
+   ]
   },
   "mast": {
    "file": "structures/signals/mast.glb",
