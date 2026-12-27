@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Mat4, Quat, Vec2, Vec3};
+use railer_sim::format::track::NodeId;
 
 use super::culling::{
     CAMERA_VIEW, CullView, Culling, CullingPipelines, IN_CAMERA, IN_EVERY_VIEW, ViewBatch,
@@ -32,6 +33,7 @@ use super::static_mesh::{
     Frustum, MeshBatch, PreparedMesh, STATIC_MESH_GROUP_COUNT, StaticMeshGroup, UploadedStaticMesh,
 };
 use crate::scene::{InstanceLight, ModelId, ModelInstance, Scene};
+use crate::track_mesh::SwitchBlade;
 
 /// Metres.
 const GROUND_TILE_SIZE: f64 = 1000.0;
@@ -77,7 +79,9 @@ const MOVING_INSTANCES: usize = 0;
 /// Written when one of them starts or stops moving, or changes its level of detail.
 const RESTING_INSTANCES: usize = 1;
 const FIRST_STATIC_MESHES: usize = 2;
-const GROUP_COUNT: usize = FIRST_STATIC_MESHES + STATIC_MESH_GROUP_COUNT;
+/// Written while one of them moves.
+const SWITCH_BLADES: usize = FIRST_STATIC_MESHES + STATIC_MESH_GROUP_COUNT;
+const GROUP_COUNT: usize = SWITCH_BLADES + 1;
 
 struct Model {
     summary: Arc<ModelSummary>,
@@ -127,6 +131,16 @@ struct StaticMeshes {
     are_draws_outdated: bool,
 }
 
+struct Blade {
+    mesh: UploadedStaticMesh,
+    node: NodeId,
+    is_diverging: bool,
+    axis: Vec3,
+    largest_turn: f32,
+    /// Radians, in the previous image and in the next one.
+    turns: [f32; 2],
+}
+
 pub struct FrameContent<'a> {
     pub scene: &'a Scene,
     pub resolution: Vec2,
@@ -151,6 +165,8 @@ pub struct SceneDrawer {
     are_resting_draws_outdated: bool,
     frame_number: u32,
     static_meshes: [StaticMeshes; STATIC_MESH_GROUP_COUNT],
+    blades: Vec<Blade>,
+    are_blades_outdated: bool,
     material_test_sphere: Option<UploadedStaticMesh>,
     is_material_test: bool,
     groups: [DrawGroup; GROUP_COUNT],
@@ -199,6 +215,8 @@ impl SceneDrawer {
             are_resting_draws_outdated: false,
             frame_number: 0,
             static_meshes: Default::default(),
+            blades: Vec::new(),
+            are_blades_outdated: false,
             groups: std::array::from_fn(|_| DrawGroup::new(device, &layouts.draw_group)),
             culling: Culling::new(device, layouts),
             camera_view: CullView::zeroed(),
@@ -346,6 +364,51 @@ impl SceneDrawer {
         static_meshes.are_draws_outdated = true;
     }
 
+    pub fn clear_blades(&mut self) {
+        for blade in self.blades.drain(..) {
+            self.geometry_store.remove(blade.mesh.geometry);
+        }
+        self.are_blades_outdated = true;
+    }
+
+    pub fn add_blade(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        blade: SwitchBlade,
+        texture: u32,
+    ) {
+        let Some(mesh) = PreparedMesh::new(blade.mesh) else {
+            return;
+        };
+        let store = &mut self.geometry_store;
+        self.blades.push(Blade {
+            mesh: UploadedStaticMesh::new(device, queue, store, mesh, texture, None),
+            node: blade.node,
+            is_diverging: blade.is_diverging,
+            axis: blade.axis,
+            largest_turn: blade.largest_turn,
+            turns: [0.0; 2],
+        });
+        self.are_blades_outdated = true;
+    }
+
+    /// Before each image. A position goes from 0, set for the main track, to 1, for the diverging one.
+    pub fn move_blades(&mut self, position_of: impl Fn(NodeId) -> f64) {
+        for blade in &mut self.blades {
+            let position = position_of(blade.node) as f32;
+            let opening = if blade.is_diverging {
+                1.0 - position
+            } else {
+                position
+            };
+            let [before, now] = blade.turns;
+            blade.turns = [now, opening * blade.largest_turn];
+            // Once more after it has stopped: its last movement must not be seen again.
+            self.are_blades_outdated |= blade.turns != [before, now];
+        }
+    }
+
     /// Its place is given to `add_static_mesh`.
     pub fn add_texture(&mut self, view: wgpu::TextureView) -> u32 {
         self.library.textures.add_view(view)
@@ -445,6 +508,10 @@ impl SceneDrawer {
                         &layouts.draw_group,
                     );
                 }
+            }
+            if std::mem::take(&mut self.are_blades_outdated) {
+                self.collect_blades();
+                self.groups[SWITCH_BLADES].upload(device, queue, &layouts.draw_group);
             }
             are_instances_new
         };
@@ -592,52 +659,18 @@ impl SceneDrawer {
             .iter()
             .filter(|mesh| static_meshes.shows(mesh.batch));
         for mesh in shown_meshes {
-            let origin = GridPosition::new(mesh.origin);
-            let transform = Mat4::from_translation(origin.offset);
-            for part in &mesh.parts {
-                let description = &part.description;
-                let [red, green, blue] = description.base_color;
-                let material = Material {
-                    base_color: [red, green, blue, 1.0],
-                    metallic: description.metallic,
-                    roughness: description.roughness,
-                    // The shader only shows it at night.
-                    emitted_luminance: -description.night_luminance,
-                    double_sided: false,
-                    is_glass: false,
-                    surface: None,
-                };
-                let key = BucketKey {
-                    kind: if part.is_thin {
-                        DrawKind::Thin
-                    } else {
-                        DrawKind::SingleSided
-                    },
-                    geometry_block: mesh.geometry.block,
-                    texture_bucket: self.library.textures.bucket(mesh.texture),
-                };
-                let range = &description.index_range;
-                group.push(
-                    key,
-                    DrawRecord {
-                        texture: mesh.texture,
-                        sphere_center: (origin.offset + mesh.sphere_center).to_array(),
-                        sphere_radius: mesh.sphere_radius,
-                        first_index: mesh.geometry.indices.start + range.start,
-                        index_count: range.end - range.start,
-                        base_vertex: mesh.geometry.vertices.start as i32,
-                        views: if description.casts_shadow {
-                            IN_EVERY_VIEW
-                        } else {
-                            IN_CAMERA
-                        },
-                        surface: description
-                            .surface
-                            .map_or([0; 3], |surface| surface.record(true)),
-                        ..DrawRecord::new(origin.cell, transform, transform, &material, 0.0)
-                    },
-                );
-            }
+            self.library.collect_mesh(mesh, [Mat4::IDENTITY; 2], group);
+        }
+    }
+
+    fn collect_blades(&mut self) {
+        let group = &mut self.groups[SWITCH_BLADES];
+        group.clear();
+        for blade in &self.blades {
+            let turns = blade
+                .turns
+                .map(|turn| Mat4::from_axis_angle(blade.axis, turn));
+            self.library.collect_mesh(&blade.mesh, turns, group);
         }
     }
 
@@ -913,6 +946,58 @@ impl ModelLibrary {
                     },
                 );
             }
+        }
+    }
+
+    /// Adds the draws of a mesh that is not a model. `turns` are around its origin, in the previous image
+    /// then in this one.
+    fn collect_mesh(&self, mesh: &UploadedStaticMesh, turns: [Mat4; 2], group: &mut DrawGroup) {
+        let origin = GridPosition::new(mesh.origin);
+        let [previous_transform, transform] =
+            turns.map(|turn| Mat4::from_translation(origin.offset) * turn);
+        for part in &mesh.parts {
+            let description = &part.description;
+            let [red, green, blue] = description.base_color;
+            let material = Material {
+                base_color: [red, green, blue, 1.0],
+                metallic: description.metallic,
+                roughness: description.roughness,
+                // The shader only shows it at night.
+                emitted_luminance: -description.night_luminance,
+                double_sided: false,
+                is_glass: false,
+                surface: None,
+            };
+            let key = BucketKey {
+                kind: if part.is_thin {
+                    DrawKind::Thin
+                } else {
+                    DrawKind::SingleSided
+                },
+                geometry_block: mesh.geometry.block,
+                texture_bucket: self.textures.bucket(mesh.texture),
+            };
+            let range = &description.index_range;
+            group.push(
+                key,
+                DrawRecord {
+                    texture: mesh.texture,
+                    sphere_center: transform.transform_point3(mesh.sphere_center).to_array(),
+                    sphere_radius: mesh.sphere_radius,
+                    first_index: mesh.geometry.indices.start + range.start,
+                    index_count: range.end - range.start,
+                    base_vertex: mesh.geometry.vertices.start as i32,
+                    views: if description.casts_shadow {
+                        IN_EVERY_VIEW
+                    } else {
+                        IN_CAMERA
+                    },
+                    surface: description
+                        .surface
+                        .map_or([0; 3], |surface| surface.record(true)),
+                    ..DrawRecord::new(origin.cell, transform, previous_transform, &material, 0.0)
+                },
+            );
         }
     }
 

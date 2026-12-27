@@ -5,7 +5,7 @@ use std::f64::consts::TAU;
 use std::ops::Range;
 
 use glam::{DVec2, DVec3, Vec3};
-use railer_sim::format::track::{NodeKind, SegmentEnd, SegmentId, Side, TrackFile};
+use railer_sim::format::track::{NodeId, NodeKind, SegmentEnd, SegmentId, Side, TrackFile};
 use railer_sim::track::{SegmentGeometry, Track, TrackPose};
 
 use crate::renderer::{
@@ -79,6 +79,9 @@ const BLADE_START_OFFSET: f64 = 0.004;
 /// Distance between the branches where the blades no longer move, and how far the open one is at its tip.
 const BLADE_HEEL_OFFSET: f64 = 0.16;
 const BLADE_OPENING: f64 = 0.12;
+/// Metres from the switch to its point machine, and from the middle of the track to its box.
+const MACHINE_DISTANCE: f64 = 1.0;
+const MACHINE_NEAR_SIDE: f64 = 1.35;
 /// From the crossing, in metres between the two rails.
 const NOSE_START: f64 = -0.06;
 const WING_END: f64 = 0.25;
@@ -170,6 +173,20 @@ pub struct TrackMeshes {
     /// Catenary and point machines.
     pub equipment: Vec<StaticMesh>,
     pub ballast: Vec<BedChunk>,
+    pub blades: Vec<SwitchBlade>,
+}
+
+/// The rail of a switch that moves. It turns as a whole around its heel, the origin of its mesh, which
+/// is built where it leans against the other rail.
+pub struct SwitchBlade {
+    pub mesh: StaticMesh,
+    pub node: NodeId,
+    /// Leans against the other rail when the switch is set for the diverging track, not for the main one.
+    pub is_diverging: bool,
+    /// A unit vector, up from the rails.
+    pub axis: Vec3,
+    /// Radians around the axis, when it is open.
+    pub largest_turn: f32,
 }
 
 pub fn build_track_meshes(file: &TrackFile, track: &Track) -> TrackMeshes {
@@ -179,12 +196,14 @@ pub fn build_track_meshes(file: &TrackFile, track: &Track) -> TrackMeshes {
         rails: Vec::new(),
         equipment: Vec::new(),
         ballast: Vec::new(),
+        blades: Vec::new(),
     };
     for (id, segment) in track.segments() {
         let branches = switch_branches(file, track, id, segment);
         let mut plain_rails = 0.0..segment.length();
         for branch in &branches {
             meshes.rails.push(branch.build_rails());
+            meshes.blades.extend(branch.build_blade());
             if !branch.is_diverging {
                 meshes.equipment.push(branch.build_point_machine());
             }
@@ -253,6 +272,7 @@ pub fn ballast_height(offset: f64) -> f64 {
 
 /// A track that leaves a switch, beside another one.
 struct SwitchBranch<'a> {
+    node: NodeId,
     segment: &'a SegmentGeometry,
     other: &'a SegmentGeometry,
     /// Whether the switch is at the start of the segment, and of the other one.
@@ -307,6 +327,7 @@ fn switch_branches<'a>(
                 continue;
             };
             branches.push(SwitchBranch {
+                node: node.id,
                 segment,
                 other,
                 starts_segment: matches!(own_end, SegmentEnd::Start(_)),
@@ -394,9 +415,8 @@ impl SwitchBranch<'_> {
         Some(beyond)
     }
 
-    /// The two rails of the branch, from the switch to the plain track: the outer one is whole, and
-    /// the inner one starts with a blade and is cut by the frog. The switch is set for the main track.
-    // shortcut: the blades do not follow the path of the train, to be moved once signals set the routes.
+    /// The two rails of the branch, from the switch to the plain track, without its blade: the outer
+    /// one is whole, and the inner one starts at the heel of the blade and is cut by the frog.
     fn build_rails(&self) -> StaticMesh {
         let mut builder =
             MeshBuilder::new(self.segment.pose_at(self.segment_distance(0.0)).position);
@@ -408,19 +428,12 @@ impl SwitchBranch<'_> {
             (outer, RAIL_FOOT_HALF_WIDTH)
         });
 
-        let blade_start = place(BLADE_START_OFFSET).unwrap_or(end);
+        let heel = place(BLADE_HEEL_OFFSET).unwrap_or(end);
         let wing_end = place(CROSSING_OFFSET + WING_END).unwrap_or(end);
-        self.add_rail(&mut builder, blade_start..wing_end, true, |_, gap| {
-            // Cut on the side of the outer rail of the other branch, which it leans against.
-            let outward_width = (gap - RAIL_HEAD_HALF_WIDTH).min(RAIL_FOOT_HALF_WIDTH);
-            let opening = if self.is_diverging {
-                BLADE_OPENING * (1.0 - gap / BLADE_HEEL_OFFSET).max(0.0)
-            } else {
-                0.0
-            };
+        self.add_rail(&mut builder, heel..wing_end, true, |_, gap| {
             // Before the frog, it turns away to let the wheels of the other branch cross.
             let wing = (gap - CROSSING_OFFSET + FLANGEWAY_SPACING).max(0.0);
-            (inner + self.side * (wing - opening), outward_width)
+            (inner + self.side * wing, blade_width(gap))
         });
         if let Some(nose) = place(CROSSING_OFFSET + NOSE_START) {
             self.add_rail(&mut builder, nose..end, true, |_, gap| {
@@ -441,6 +454,46 @@ impl SwitchBranch<'_> {
             });
         }
         builder.finish()
+    }
+
+    /// The start of the inner rail, which moves. That of the main track carries the rods. Nothing when
+    /// the branches do not leave each other.
+    fn build_blade(&self) -> Option<SwitchBlade> {
+        let start = self.find_offset(BLADE_START_OFFSET)?;
+        let heel = self.find_offset(BLADE_HEEL_OFFSET)?;
+        let inner = self.side * RAIL_CENTRE_OFFSET;
+        let heel_pose = self.segment.pose_at(self.segment_distance(heel));
+        let mut builder =
+            MeshBuilder::new(heel_pose.position + heel_pose.orientation * DVec3::X * inner);
+        self.add_rail(&mut builder, start..heel, true, |_, gap| {
+            (inner, blade_width(gap))
+        });
+        if !self.is_diverging {
+            self.add_rods(&mut builder);
+        }
+        // It opens away from the other branch, and its tip is behind the heel along this one.
+        let to_tip = if self.starts_segment { -1.0 } else { 1.0 };
+        let opening = -self.side * BLADE_OPENING;
+        Some(SwitchBlade {
+            mesh: builder.finish(),
+            node: self.node,
+            is_diverging: self.is_diverging,
+            axis: (heel_pose.orientation * DVec3::Y).as_vec3(),
+            largest_turn: (to_tip * opening / (heel - start).max(1.0)) as f32,
+        })
+    }
+
+    /// Between the point machine and the tip of the farthest blade.
+    fn add_rods(&self, builder: &mut MeshBuilder) {
+        let pose = self
+            .segment
+            .pose_at(self.segment_distance(MACHINE_DISTANCE));
+        for along in [-0.08, 0.08] {
+            let place = |x: f64| pose.position + pose.orientation * DVec3::new(x, -0.12, along);
+            let first = place(-self.side * MACHINE_NEAR_SIDE);
+            let second = place(self.side * RAIL_CENTRE_OFFSET);
+            builder.add_rod(&GALVANISED_STEEL, first, second, 0.018);
+        }
     }
 
     /// `shape` receives the distance from the switch and the gap between the branches. It returns the
@@ -484,26 +537,28 @@ impl SwitchBranch<'_> {
         builder.add_rail_end(&points[points.len() - 1], true);
     }
 
-    /// A box beside the blades, with the rods that move them.
+    /// A box beside the blades. They carry the rods that come out of it.
     // Dimensions are estimated.
     fn build_point_machine(&self) -> StaticMesh {
-        let pose = self.segment.pose_at(self.segment_distance(1.0));
+        let pose = self
+            .segment
+            .pose_at(self.segment_distance(MACHINE_DISTANCE));
         let mut builder = MeshBuilder::new(pose.position);
         let outward = -self.side;
-        let (near, far) = (outward * 1.35, outward * 2.05);
+        let (near, far) = (outward * MACHINE_NEAR_SIDE, outward * 2.05);
         builder.add_box(
             &GALVANISED_STEEL,
             &pose,
             DVec3::new(near.min(far), -0.32, -0.25),
             DVec3::new(near.max(far), -0.05, 0.25),
         );
-        for along in [-0.08, 0.08] {
-            let place = |x: f64| pose.position + pose.orientation * DVec3::new(x, -0.12, along);
-            let (first, second) = (place(near), place(-outward * RAIL_CENTRE_OFFSET));
-            builder.add_rod(&GALVANISED_STEEL, first, second, 0.018);
-        }
         builder.finish()
     }
+}
+
+/// Of the inner rail, towards the outer rail of the other branch: it is cut where it leans against it.
+fn blade_width(gap: f64) -> f64 {
+    (gap - RAIL_HEAD_HALF_WIDTH).min(RAIL_FOOT_HALF_WIDTH)
 }
 
 /// A cross-section of a rail.
@@ -1320,6 +1375,8 @@ impl MeshBuilder {
 
 #[cfg(test)]
 mod tests {
+    use glam::Quat;
+
     use super::*;
     use crate::terrain::tests::test_route;
 
@@ -1344,6 +1401,19 @@ mod tests {
         let count = diverging.sleepers.len() + shared_count;
         assert!(count.abs_diff(through.sleepers.len()) <= 1, "{count}");
         assert!(diverging.shared_slices.is_empty());
+
+        // The tip of an open blade is away from the rail that it leans against when it is closed.
+        let segment = track.segment(SegmentId(2)).unwrap();
+        for branch in switch_branches(&file, &track, SegmentId(2), segment) {
+            let blade = branch.build_blade().unwrap();
+            let start = branch.find_offset(BLADE_START_OFFSET).unwrap();
+            let pose = segment.pose_at(branch.segment_distance(start));
+            let left = pose.orientation * DVec3::X;
+            let tip = pose.position + left * branch.side * RAIL_CENTRE_OFFSET - blade.mesh.origin;
+            let turn = Quat::from_axis_angle(blade.axis, blade.largest_turn);
+            let opening = (turn * tip.as_vec3()).as_dvec3() - tip;
+            assert!((opening.dot(left) * branch.side + BLADE_OPENING).abs() < 0.001);
+        }
         for sleeper in &through.sleepers[..shared_count] {
             assert!(sleeper.left_end - sleeper.right_end >= 2.4);
         }
