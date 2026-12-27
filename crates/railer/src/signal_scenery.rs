@@ -26,8 +26,8 @@ const SMALL_PARTS: [&str; 3] = ["plate_", "crocodile", "balises"];
 /// Beyond, a lit lens is not drawn.
 const LIGHT_RANGE: f64 = 5000.0;
 
-/// Pixels in a metre of plate.
-const TEXT_RESOLUTION: f32 = 500.0;
+/// Pixels in a metre of plate. Twice what one needs, because those of the gantries are larger.
+const TEXT_RESOLUTION: f32 = 1000.0;
 /// Metres in front of the plate.
 const TEXT_THICKNESS: f32 = 0.003;
 const WHITE: [u8; 3] = [0xf2, 0xf3, 0xf1];

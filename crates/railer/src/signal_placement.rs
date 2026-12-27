@@ -47,8 +47,12 @@ const GANTRY_HALF_WIDTH: f64 = 25.0;
 const POST_CLEARANCE: f64 = 2.6;
 const POST_STEP: f64 = 0.25;
 const FARTHEST_POST: f64 = 40.0;
-/// Of the first sign on a gantry: to the right of its track, above the bottom of the beam, and in front
-/// of its middle. The next ones go to the right, then above.
+/// Along X, Y and Z, of what is larger on a gantry than on a mast.
+const GANTRY_PLATE_SCALE: Vec3 = Vec3::new(2.0, 2.0, 1.0);
+const GANTRY_SPEED_SCALE: Vec3 = Vec3::new(1.5, 1.5, 1.0);
+const GANTRY_ZONE_SCALE: Vec3 = Vec3::new(1.2, 1.2, 1.0);
+/// Of the first of the other signs on a gantry: to the right of its track, above the bottom of the beam,
+/// and in front of its middle. The next ones go to the right, then above.
 const FIRST_BEAM_SIGN: DVec3 = DVec3::new(-0.5, 0.35, 0.65);
 const BEAM_SIGN_SPACING: f64 = 0.9;
 const BEAM_SIGNS_PER_ROW: usize = 3;
@@ -59,6 +63,11 @@ const EYE_PLACE: DVec2 = DVec2::new(0.5, 2.7);
 const AIM_DISTANCE: f64 = 200.0;
 /// The same for one on the ground.
 const GROUND_AIM_DISTANCE: f64 = 60.0;
+/// Metres between the places from which a signal must be seen, and to the farthest one.
+const SIGHT_STEP: f64 = 50.0;
+const LONGEST_SIGHT: f64 = 400.0;
+/// Where a curve brings the sight line farther than this from the track, the signal is only seen later.
+const LARGEST_SIGHT_BEND: f64 = 3.0;
 /// Between a sign and the support of a signal that can carry it.
 const SHARED_SUPPORT_REACH: f64 = 4.0;
 /// `sign_1` and `sign_2`.
@@ -164,6 +173,23 @@ pub struct Placement {
     pub lamps: Vec<PlacedLamp>,
     /// Of what stands on the ground or on a platform.
     pub feet: Vec<DVec3>,
+    pub sight_lines: Vec<SightLine>,
+}
+
+/// From a driver to the lamps of a signal. As x and z in the world.
+#[derive(Clone, Copy)]
+pub struct SightLine {
+    pub eye: DVec2,
+    pub lamps: DVec2,
+    /// Of the lamps, across.
+    pub half_width: f64,
+}
+
+impl SightLine {
+    /// By something this wide.
+    pub fn is_cut_by(&self, position: DVec3, radius: f64) -> bool {
+        distance_to_line(seen_from_above(position), self.eye, self.lamps) < self.half_width + radius
+    }
 }
 
 impl Place {
@@ -379,8 +405,17 @@ struct Gantry {
     offsets: Vec<f64>,
     /// Straight above `position`, at the bottom of the beam. Missing without room for the posts.
     beam: Option<Place>,
-    /// How many signs it shows to the trains of a segment that go in a direction.
-    sign_counts: Vec<(SegmentId, TravelDirection, usize)>,
+    faces: Vec<GantryFace>,
+}
+
+/// The signs of a gantry for the trains of a segment that go in a direction.
+struct GantryFace {
+    segment: SegmentId,
+    direction: TravelDirection,
+    /// Attachments of the hanger that hold a sign.
+    taken: Vec<&'static str>,
+    /// Of the other signs, above the track.
+    sign_count: usize,
 }
 
 impl Gantry {
@@ -403,6 +438,14 @@ impl Gantry {
             beam.attached(DVec3::X * offset).position,
             look,
         ))
+    }
+
+    /// Of the basket of a signal, whether there is one or not.
+    fn hanger_place(&self, trackside: &Trackside) -> Option<Place> {
+        let position = trackside.train_pose(0.0).position + trackside.left() * HANGER_OFFSET;
+        let fixing = signal_model("gantry_beam")?.attachments.get("hanger")?;
+        let beam = self.beam_place(trackside, position)?;
+        Some(beam.attached(fixing.with_x(0.0)))
     }
 }
 
@@ -482,7 +525,11 @@ pub fn place_signals(track: &Track) -> Placement {
             continue;
         };
         layout.add_track_equipment(&trackside, signal.kind);
-        if signal.mount == SignalMount::Above {
+        // Between tracks too close for a mast, a gantry is the only way to show all its lamps.
+        let needs_gantry = signal.mount == SignalMount::Above
+            || (signal.kind != SignalKind::Shunting
+                && layout.find_signal_foot(&trackside, signal).is_none());
+        if needs_gantry {
             let gantry = layout.join_gantry(&trackside);
             hung.push((signal, trackside, gantry));
         } else {
@@ -519,10 +566,20 @@ struct Layout {
 
 impl Layout {
     fn add_part(&mut self, model: &'static str, place: Place, text: Option<String>) {
+        self.add_scaled_part(model, place, Vec3::ONE, text);
+    }
+
+    fn add_scaled_part(
+        &mut self,
+        model: &'static str,
+        place: Place,
+        scale: Vec3,
+        text: Option<String>,
+    ) {
         self.placement.parts.push(Part {
             model,
             place,
-            scale: Vec3::ONE,
+            scale,
             text,
         });
     }
@@ -575,35 +632,30 @@ impl Layout {
         })
     }
 
-    fn add_signal_beside(&mut self, trackside: &Trackside, signal: &Signal) {
-        let head = head_model(signal);
+    fn find_signal_foot(&self, trackside: &Trackside, signal: &Signal) -> Option<DVec3> {
         let farthest = if signal.kind == SignalKind::Shunting {
             FARTHEST_SHUNTING_MAST
         } else {
             FARTHEST_MAST
         };
-        let widths = signal_model(head).map_or([0.3; 2], |model| {
+        let widths = signal_model(head_model(signal)).map_or([0.3; 2], |model| {
             [-model.bounding_box.minimum.x, model.bounding_box.maximum.x]
         });
-        let (support, head, aim_distance) = match self.find_foot(trackside, widths, farthest) {
-            Some(foot) => (
-                self.add_support(trackside, "mast", foot, AIM_DISTANCE),
-                head,
-                AIM_DISTANCE,
-            ),
-            None => {
-                let foot = trackside.ground_foot(0.0);
-                let support = self.add_support(trackside, "dwarf_base", foot, GROUND_AIM_DISTANCE);
-                let head = if signal.kind == SignalKind::Shunting {
-                    GROUND_HEAD
-                } else {
-                    head
-                };
-                (support, head, GROUND_AIM_DISTANCE)
-            }
+        self.find_foot(trackside, widths, farthest)
+    }
+
+    fn add_signal_beside(&mut self, trackside: &Trackside, signal: &Signal) {
+        let foot = self.find_signal_foot(trackside, signal);
+        // The support on the ground has an Nf plate: it is only for shunting signals.
+        let (models, aim_distance) = if foot.is_none() && signal.kind == SignalKind::Shunting {
+            (["dwarf_base", GROUND_HEAD], GROUND_AIM_DISTANCE)
+        } else {
+            (["mast", head_model(signal)], AIM_DISTANCE)
         };
-        let Support { model, place, .. } = self.supports[support];
-        self.add_head(trackside, signal, [model, head], place, aim_distance);
+        let foot = foot.unwrap_or_else(|| trackside.ground_foot(0.0));
+        let support = self.add_support(trackside, models[0], foot, aim_distance);
+        let place = self.supports[support].place;
+        self.add_head(trackside, signal, models, place, aim_distance);
     }
 
     /// The one above the neighbouring tracks, or a new one. Returns its number.
@@ -621,7 +673,7 @@ impl Layout {
                 right,
                 offsets: Vec::new(),
                 beam: None,
-                sign_counts: Vec::new(),
+                faces: Vec::new(),
             });
             self.gantries.len() - 1
         });
@@ -665,9 +717,8 @@ impl Layout {
         let front = gantry.front;
         let feet = [left, right].map(|offset| place_at(offset) + ground);
         let start = Place::facing(feet[0] + DVec3::Y * beam_offset.y, front);
-        // The bracket and the ladder of a post are on the side of the tracks.
-        for (foot, post_front) in feet.into_iter().zip([front, -front]) {
-            self.add_part("gantry_post", Place::facing(foot, post_front), None);
+        for foot in feet {
+            self.add_part("gantry_post", Place::facing(foot, front), None);
             self.placement.feet.push(foot);
         }
         // The pieces are shortened a little to fill the whole width.
@@ -678,27 +729,18 @@ impl Layout {
             let place = start.attached(DVec3::X * step * piece as f64);
             let walkway = walkway.map(|offset| ("gantry_walkway", place.attached(*offset)));
             for (model, place) in [("gantry_beam", place)].into_iter().chain(walkway) {
-                self.placement.parts.push(Part {
-                    model,
-                    place,
-                    scale: Vec3::new((step / piece_length) as f32, 1.0, 1.0),
-                    text: None,
-                });
+                let scale = Vec3::new((step / piece_length) as f32, 1.0, 1.0);
+                self.add_scaled_part(model, place, scale, None);
             }
         }
         self.gantries[index].beam = Some(start.attached(DVec3::X * -left));
     }
 
     fn add_hung_signal(&mut self, trackside: &Trackside, signal: &Signal, gantry: usize) {
-        let position = trackside.train_pose(0.0).position + trackside.left() * HANGER_OFFSET;
-        let Some(beam) = self.gantries[gantry].beam_place(trackside, position) else {
+        let Some(hanger) = self.gantries[gantry].hanger_place(trackside) else {
             self.add_signal_beside(trackside, signal);
             return;
         };
-        let fixing = signal_model("gantry_beam")
-            .and_then(|model| model.attachments.get("hanger"))
-            .map_or(DVec3::ZERO, |offset| offset.with_x(0.0));
-        let hanger = beam.attached(fixing);
         self.add_part("gantry_hanger", hanger, None);
         let models = ["gantry_hanger", head_model(signal)];
         self.add_head(trackside, signal, models, hanger, AIM_DISTANCE);
@@ -713,6 +755,11 @@ impl Layout {
         support: Place,
         aim_distance: f64,
     ) {
+        let plate_scale = if carrier == "gantry_hanger" {
+            GANTRY_PLATE_SCALE
+        } else {
+            Vec3::ONE
+        };
         let (Some(carrier), Some(model)) = (signal_model(carrier), signal_model(head)) else {
             return;
         };
@@ -730,29 +777,74 @@ impl Layout {
                 radius: lamp.radius,
             });
             self.placement.lamps.extend(lamps);
+            self.add_sight_lines(trackside, place, model);
         }
         if let Some(place) = attachment("identification") {
-            self.add_part(identification_plate(signal.kind), place, None);
+            let model = identification_plate(signal.kind);
+            self.add_scaled_part(model, place, plate_scale, None);
         }
         if let Some(place) = attachment("name")
             && !signal.name.is_empty()
         {
-            self.add_part("plate_name", place, Some(signal.name.clone()));
+            let name = Some(signal.name.clone());
+            self.add_scaled_part("plate_name", place, plate_scale, name);
+        }
+    }
+
+    /// From as far as the curves allow, seen from the middle of the track.
+    fn add_sight_lines(&mut self, trackside: &Trackside, head: Place, model: &SignalModel) {
+        let (first, last) =
+            model
+                .lamps
+                .values()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(first, last), lamp| {
+                    let radius = f64::from(lamp.radius);
+                    (
+                        first.min(lamp.center.x - radius),
+                        last.max(lamp.center.x + radius),
+                    )
+                });
+        if first > last {
+            return;
+        }
+        let lamps = head.attached(DVec3::X * f64::midpoint(first, last));
+        let place_before = |distance: f64| seen_from_above(trackside.train_pose(distance).position);
+        for step in 1..=(LONGEST_SIGHT / SIGHT_STEP) as usize {
+            let distance = step as f64 * SIGHT_STEP;
+            let eye = place_before(distance);
+            let is_past_a_curve = [0.25, 0.5, 0.75].into_iter().any(|share| {
+                distance_to_line(place_before(distance * share), eye, place_before(0.0))
+                    > LARGEST_SIGHT_BEND
+            });
+            if is_past_a_curve {
+                break;
+            }
+            self.placement.sight_lines.push(SightLine {
+                eye,
+                lamps: seen_from_above(lamps.position),
+                half_width: (last - first) / 2.0,
+            });
         }
     }
 
     fn add_sign(&mut self, trackside: &Trackside, kind: &SignKind) {
         let (model, text) = sign_model(kind);
-        let place = self
-            .find_beam_sign(trackside)
-            .or_else(|| self.find_post_sign(trackside, model));
-        if let Some(place) = place {
-            self.add_part(model, place, text);
+        let found = self.find_gantry_sign(trackside, kind).or_else(|| {
+            let place = self.find_post_sign(trackside, model)?;
+            Some((place, Vec3::ONE))
+        });
+        if let Some((place, scale)) = found {
+            self.add_scaled_part(model, place, scale, text);
         }
     }
 
-    /// The next free place on the gantry above the track, if any.
-    fn find_beam_sign(&mut self, trackside: &Trackside) -> Option<Place> {
+    /// On the gantry above the track, if any: the speed and its zone to the left of the signal, as at
+    /// Sète, and the others in the next free place above the track.
+    fn find_gantry_sign(
+        &mut self,
+        trackside: &Trackside,
+        kind: &SignKind,
+    ) -> Option<(Place, Vec3)> {
         if trackside.mount != SignalMount::Above {
             return None;
         }
@@ -760,23 +852,43 @@ impl Layout {
             .gantries
             .iter_mut()
             .find(|gantry| gantry.is_above(trackside))?;
-        let place = gantry.beam_place(trackside, trackside.train_pose(0.0).position)?;
+        let hanger = gantry.hanger_place(trackside)?;
+        let above_track = gantry.beam_place(trackside, trackside.train_pose(0.0).position)?;
+        let (segment, direction) = (trackside.segment_id, trackside.direction);
         let known = gantry
-            .sign_counts
+            .faces
             .iter()
-            .position(|(segment, direction, _)| {
-                (*segment, *direction) == (trackside.segment_id, trackside.direction)
+            .position(|face| (face.segment, face.direction) == (segment, direction));
+        let index = known.unwrap_or_else(|| {
+            gantry.faces.push(GantryFace {
+                segment,
+                direction,
+                taken: Vec::new(),
+                sign_count: 0,
             });
-        let known = known.unwrap_or_else(|| {
-            let new = (trackside.segment_id, trackside.direction, 0);
-            gantry.sign_counts.push(new);
-            gantry.sign_counts.len() - 1
+            gantry.faces.len() - 1
         });
-        let count = &mut gantry.sign_counts[known].2;
-        let [column, row] = [*count % BEAM_SIGNS_PER_ROW, *count / BEAM_SIGNS_PER_ROW];
-        *count += 1;
+        let face = &mut gantry.faces[index];
+
+        let beside_signal = match kind {
+            SignKind::SpeedAnnounced(_) | SignKind::SpeedStarts(_) => {
+                Some(("sign_1", GANTRY_SPEED_SCALE))
+            }
+            SignKind::ZoneStarts => Some(("sign_2", GANTRY_ZONE_SCALE)),
+            _ => None,
+        };
+        if let Some((name, scale)) = beside_signal
+            && !face.taken.contains(&name)
+            && let Some(offset) = signal_model("gantry_hanger")?.attachments.get(name)
+        {
+            face.taken.push(name);
+            return Some((hanger.attached(*offset), scale));
+        }
+        let column = face.sign_count % BEAM_SIGNS_PER_ROW;
+        let row = face.sign_count / BEAM_SIGNS_PER_ROW;
+        face.sign_count += 1;
         let shift = DVec3::new(column as f64, row as f64, 0.0) * BEAM_SIGN_SPACING;
-        Some(place.attached(FIRST_BEAM_SIGN + shift))
+        Some((above_track.attached(FIRST_BEAM_SIGN + shift), Vec3::ONE))
     }
 
     /// On the support of a signal or of another sign at the same place, or else on its own post.
@@ -825,6 +937,7 @@ impl Layout {
 mod tests {
     use super::*;
     use crate::terrain::tests::test_route;
+    use crate::track_mesh::catenary_posts;
 
     #[test]
     fn signals_stand_clear_of_the_tracks_and_look_at_their_drivers() {
@@ -868,6 +981,53 @@ mod tests {
             assert!(look.dot(forward) < -0.9, "{signal:?}");
             let height = lamp.place.position.y - pose.position.y;
             assert!((-1.0..9.0).contains(&height), "{signal:?} at {height} m");
+        }
+
+        // On the longest straight track, no mast of the catenary hides a lamp.
+        let segment = SegmentId(5);
+        let first = file.signals[0].clone();
+        file.signals = [
+            (TravelDirection::Forward, SignalMount::Left),
+            (TravelDirection::Forward, SignalMount::Right),
+            (TravelDirection::Forward, SignalMount::Above),
+            (TravelDirection::Backward, SignalMount::Left),
+            (TravelDirection::Backward, SignalMount::Right),
+        ]
+        .into_iter()
+        .zip(1..)
+        .map(|((direction, mount), id)| Signal {
+            id: SignalId(id),
+            segment,
+            distance: match direction {
+                TravelDirection::Forward => 450.0,
+                TravelDirection::Backward => 50.0,
+            },
+            direction,
+            mount,
+            ..first.clone()
+        })
+        .collect();
+        let track = Track::new(&file).unwrap();
+        let posts = catenary_posts(&track);
+        assert!(posts.len() > 20, "{}", posts.len());
+        for lamp in place_signals(&track).lamps {
+            let signal = &file.signals[lamp.signal.0 as usize - 1];
+            for metres_before in (50..=400).step_by(10) {
+                let distance = match signal.direction {
+                    TravelDirection::Forward => signal.distance - f64::from(metres_before),
+                    TravelDirection::Backward => signal.distance + f64::from(metres_before),
+                };
+                let sight = SightLine {
+                    eye: seen_from_above(
+                        track.segment(segment).unwrap().pose_at(distance).position,
+                    ),
+                    lamps: seen_from_above(lamp.place.position),
+                    half_width: f64::from(lamp.radius),
+                };
+                // Half of the diagonal of a mast.
+                let hiding_post = posts.iter().find(|post| sight.is_cut_by(**post, 0.17));
+                assert_eq!(hiding_post, None, "{signal:?} from {metres_before} m");
+            }
         }
     }
 }

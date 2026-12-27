@@ -11,6 +11,7 @@ use railer_sim::track::{SegmentGeometry, Track, TrackPose};
 use crate::renderer::{
     BedChunk, BedVertex, RAIL_PERIOD, Sleeper, StaticMesh, StaticMeshPart, Surface, Vertex,
 };
+use crate::signal_placement::{SightLine, place_signals};
 
 /// Each mesh covers this length of track, so that the renderer can skip those out of view.
 const CHUNK_LENGTH: f64 = 100.0;
@@ -120,6 +121,8 @@ const PORTAL_BEAM_HEIGHT: f64 = 7.2;
 const LONGEST_SUPPORT_MOVE: f64 = 12.0;
 /// Along the track, between a support and a signal or a sign.
 const SIGNAL_CLEARANCE: f64 = 3.5;
+/// Between the middle of a post and the line from a driver to a lamp.
+const SIGHT_CLEARANCE: f64 = 0.25;
 /// Metres between the points used to find what stands near a mast.
 const OBSTACLE_SPACING: f64 = 5.0;
 
@@ -838,6 +841,7 @@ fn bed_section(
 
 /// What a mast must not stand in.
 struct Obstacles {
+    sight_lines: Vec<SightLine>,
     /// On the tracks, beside or below each signal and sign.
     signals: Vec<DVec3>,
     /// Points of all tracks.
@@ -906,6 +910,7 @@ impl Obstacles {
             .filter_map(|(id, distance)| Some(track.segment(id)?.pose_at(distance).position))
             .collect();
         Self {
+            sight_lines: place_signals(track).sight_lines,
             signals,
             tracks,
             platforms,
@@ -943,11 +948,22 @@ impl Obstacles {
             .iter()
             .filter(|point| near(point.position))
             .collect();
-        let is_clear = |offset: f64| {
+        let sight_lines: Vec<&SightLine> = self
+            .sight_lines
+            .iter()
+            .filter(|sight| sight.is_cut_by(pose.position, WIDEST_PORTAL))
+            .collect();
+        let is_clear = |offset: f64, keeps_sight: bool| {
             let place = pose.position + pose.orientation * DVec3::X * offset;
-            tracks
-                .iter()
-                .all(|&track| (track - place).with_y(0.0).length() >= MAST_CLEARANCE)
+            let hides_signal = || {
+                sight_lines
+                    .iter()
+                    .any(|sight| sight.is_cut_by(place, SIGHT_CLEARANCE))
+            };
+            !(keeps_sight && hides_signal())
+                && tracks
+                    .iter()
+                    .all(|&track| (track - place).with_y(0.0).length() >= MAST_CLEARANCE)
                 && platforms.iter().all(|point| !point.covers(place))
         };
         if portals
@@ -956,17 +972,21 @@ impl Obstacles {
         {
             return Some(Support::SharedPortal);
         }
-        if let Some(offset) = MAST_OFFSETS.into_iter().find(|&offset| is_clear(offset)) {
-            return Some(Support::Mast { offset });
-        }
-        let find_post = |side: f64| {
-            distances(MAST_OFFSETS[0], WIDEST_PORTAL, 0.5)
-                .map(|offset| offset * side)
-                .find(|&offset| is_clear(offset))
-        };
-        Some(Support::Portal {
-            right: find_post(-1.0)?,
-            left: find_post(1.0)?,
+        // Better in front of a signal than no support at all.
+        [true, false].into_iter().find_map(|keeps_sight| {
+            let is_clear = |&offset: &f64| is_clear(offset, keeps_sight);
+            if let Some(offset) = MAST_OFFSETS.into_iter().find(is_clear) {
+                return Some(Support::Mast { offset });
+            }
+            let find_post = |side: f64| {
+                distances(MAST_OFFSETS[0], WIDEST_PORTAL, 0.5)
+                    .map(|offset| offset * side)
+                    .find(is_clear)
+            };
+            Some(Support::Portal {
+                right: find_post(-1.0)?,
+                left: find_post(1.0)?,
+            })
         })
     }
 }
@@ -1094,6 +1114,31 @@ fn build_catenary(
         meshes.push(builder.finish());
     }
     meshes
+}
+
+/// The feet of the masts and of the portals.
+#[cfg(test)]
+pub fn catenary_posts(track: &Track) -> Vec<DVec3> {
+    let obstacles = Obstacles::new(track);
+    let mut portals = Vec::new();
+    let mut posts = Vec::new();
+    for (id, segment) in track.segments() {
+        let places = support_distances(segment, &obstacles, &portals);
+        for &distance in &places[..places.len() - 1] {
+            let pose = segment.pose_at(distance);
+            let post = |offset: f64| pose.position + pose.orientation * DVec3::X * offset;
+            match obstacles.choose_support(id, &pose, &portals) {
+                Some(Support::Mast { offset }) => posts.push(post(offset)),
+                Some(Support::Portal { right, left }) => {
+                    let feet = [right, left].map(post);
+                    posts.extend(feet);
+                    portals.push(feet);
+                }
+                Some(Support::SharedPortal) | None => {}
+            }
+        }
+    }
+    posts
 }
 
 fn stagger(span_index: usize) -> f64 {
