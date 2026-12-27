@@ -63,13 +63,13 @@ impl Simulation {
             request.front_distance.is_finite() && request.speed_kilometres_per_hour.is_finite(),
             "front_distance and speed_kilometres_per_hour: expected finite numbers"
         );
-        let shapes = request
+        let vehicle_files = request
             .vehicles
             .iter()
-            .map(|name| Ok(load_vehicle(name)?.shape))
-            .collect::<anyhow::Result<Vec<VehicleShape>>>()?;
+            .map(|name| load_vehicle(name))
+            .collect::<anyhow::Result<Vec<VehicleFile>>>()?;
         let path = find_path(&self.world.track, &request.segments)?;
-        for shape in &shapes {
+        for shape in vehicle_files.iter().map(|file| &file.shape) {
             if !renderer
                 .models()
                 .any(|model| model.identifier == shape.model)
@@ -80,7 +80,11 @@ impl Simulation {
                 renderer.load_model(&shape.model, &model_path)?;
             }
         }
-        let mut train = Train::new(path, request.front_distance, shapes)?;
+        let mut train = Train::new(
+            path,
+            request.front_distance,
+            &vehicle_files.iter().collect::<Vec<_>>(),
+        )?;
         for vehicle in &mut train.vehicles {
             vehicle.speed = request.speed_kilometres_per_hour / 3.6;
         }

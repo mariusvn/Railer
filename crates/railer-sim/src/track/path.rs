@@ -3,7 +3,7 @@ use std::collections::{BinaryHeap, HashMap};
 
 use anyhow::{Context, ensure};
 
-use super::{Track, TrackPose};
+use super::{SegmentGeometry, Track, TrackPose};
 use crate::format::track::{NodeId, SegmentEnd, SegmentId};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -185,6 +185,31 @@ impl Path {
         match direction {
             Direction::Forward => pose,
             Direction::Backward => pose.reversed(),
+        }
+    }
+
+    /// Rise per metre, positive uphill along the path.
+    pub fn gradient_at(&self, track: &Track, path_distance: f64) -> f64 {
+        self.rate_at(track, path_distance, SegmentGeometry::gradient_at)
+    }
+
+    /// In 1/m, positive to the right along the path.
+    pub fn curvature_at(&self, track: &Track, path_distance: f64) -> f64 {
+        self.rate_at(track, path_distance, SegmentGeometry::curvature_at)
+    }
+
+    /// Gradients and curvatures change sign when a segment is run backwards.
+    fn rate_at(
+        &self,
+        track: &Track,
+        path_distance: f64,
+        segment_rate: fn(&SegmentGeometry, f64) -> f64,
+    ) -> f64 {
+        let (position, direction) = self.locate(track, path_distance);
+        let rate = segment_rate(&track.segments[&position.segment], position.distance);
+        match direction {
+            Direction::Forward => rate,
+            Direction::Backward => -rate,
         }
     }
 }

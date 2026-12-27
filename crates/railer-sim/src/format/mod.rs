@@ -49,13 +49,21 @@ pub fn parse<T: ContentFile>(text: &str) -> anyhow::Result<T> {
 
 fn from_ron<T: DeserializeOwned>(text: &str) -> anyhow::Result<T> {
     ron::Options::default()
-        .with_default_extension(Extensions::IMPLICIT_SOME)
+        .with_default_extension(Extensions::IMPLICIT_SOME | Extensions::UNWRAP_VARIANT_NEWTYPES)
         .from_str(text)
         .map_err(|error| anyhow::anyhow!("line {}: {}", error.span.start.line, error.code))
 }
 
 fn ensure_finite(name: &str, value: f64) -> anyhow::Result<()> {
     ensure!(value.is_finite(), "{name}: expected a finite number");
+    Ok(())
+}
+
+pub(crate) fn ensure_not_negative(name: &str, value: f64) -> anyhow::Result<()> {
+    ensure!(
+        value.is_finite() && value >= 0.0,
+        "{name}: expected 0 or a number above it, got {value}"
+    );
     Ok(())
 }
 

@@ -1,12 +1,61 @@
-//! Moves vehicles along their path at their current speed.
+//! Couplers, then speeds and positions. Speeds change first and positions follow the new speeds,
+//! which keeps the coupler springs stable.
 
+use crate::format::vehicle::CouplerSettings;
+use crate::train::{Train, Vehicle};
 use crate::world::{STEP_SECONDS, World};
+
+/// Share of the damping that would stop a coupler from bouncing at all. Estimated.
+const COUPLER_DAMPING_RATIO: f64 = 0.3;
 
 pub fn step(world: &mut World) {
     for train in world.trains.values_mut() {
-        for vehicle in &mut train.vehicles {
-            vehicle.previous_front_distance = vehicle.front_distance;
-            vehicle.front_distance += vehicle.speed * STEP_SECONDS;
+        let Train { path, vehicles, .. } = train;
+        for index in 1..vehicles.len() {
+            let (ahead, behind) = vehicles.split_at_mut(index);
+            let front_vehicle = &mut ahead[index - 1];
+            front_vehicle.rear_coupler_force = coupler_force(front_vehicle, &behind[0]);
         }
+
+        let mut pull_from_ahead = 0.0;
+        for vehicle in vehicles {
+            let moving_mass = vehicle.moving_mass();
+            let net_force = vehicle.driving_force + pull_from_ahead - vehicle.rear_coupler_force;
+            pull_from_ahead = vehicle.rear_coupler_force;
+            let speed_without_brakes = vehicle.speed + net_force / moving_mass * STEP_SECONDS;
+            // Brakes and resistances stop the vehicle and hold it, but never push it backwards.
+            let largest_loss = vehicle.braking_force / moving_mass * STEP_SECONDS;
+            vehicle.speed =
+                speed_without_brakes - speed_without_brakes.clamp(-largest_loss, largest_loss);
+
+            vehicle.previous_front_distance = vehicle.front_distance;
+            let next_front_distance = vehicle.front_distance + vehicle.speed * STEP_SECONDS;
+            vehicle.front_distance = next_front_distance.clamp(vehicle.shape.length, path.length());
+            if vehicle.front_distance != next_front_distance {
+                vehicle.speed = 0.0;
+            }
+        }
+    }
+}
+
+/// In newtons, positive when the coupler pulls the two vehicles together.
+fn coupler_force(front: &Vehicle, rear: &Vehicle) -> f64 {
+    let gap = front.front_distance - front.shape.length - rear.front_distance;
+    let slack = front.coupler.slack_metres + rear.coupler.slack_metres;
+    let force = |stretch: f64, stiffness: fn(&CouplerSettings) -> f64| {
+        let (front_stiffness, rear_stiffness) =
+            (stiffness(&front.coupler), stiffness(&rear.coupler));
+        let stiffness = front_stiffness * rear_stiffness / (front_stiffness + rear_stiffness);
+        let (front_mass, rear_mass) = (front.moving_mass(), rear.moving_mass());
+        let reduced_mass = front_mass * rear_mass / (front_mass + rear_mass);
+        let damping = 2.0 * COUPLER_DAMPING_RATIO * (stiffness * reduced_mass).sqrt();
+        stiffness * stretch + damping * (front.speed - rear.speed)
+    };
+    if gap < 0.0 {
+        force(gap, |coupler| coupler.buffer_stiffness).min(0.0)
+    } else if gap > slack {
+        force(gap - slack, |coupler| coupler.draw_stiffness).max(0.0)
+    } else {
+        0.0
     }
 }

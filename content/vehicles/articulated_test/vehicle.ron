@@ -1,8 +1,22 @@
 // Not a real vehicle: three wagon bodies on shared bogies, to test articulated trainsets.
+// Every value is made up.
 (
     version: 1,
     name: "Articulated test set",
     empty_mass_kilograms: 60000,
+    rotating_mass_factor: 1.05,
+    motor_axle_mass_share: 0,
+    running_resistance: (constant_per_tonne: 15, linear_per_tonne: 0.1, quadratic: 0.3),
+    coupler: (slack_metres: 0, buffer_stiffness: 2e7, draw_stiffness: 2e7),
+    equipment: [
+        AirBrake(
+            motor_axle_force_newtons: 0,
+            trailer_axle_force_newtons: 60000,
+            maximum_cylinder_bar: 3.8,
+            fill_seconds: 4,
+            release_seconds: 17,
+        ),
+    ],
     shape: (
         model: "vehicles/eaos_wagon",
         length: 46.12,

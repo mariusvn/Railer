@@ -8,6 +8,8 @@ use crate::track::Track;
 use crate::train::{Train, TrainId};
 
 pub const STEP_SECONDS: f64 = 0.01;
+/// Of dry rails, at rest.
+const DRY_RAIL_ADHESION: f64 = 0.33;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
@@ -22,6 +24,8 @@ pub enum Event {
 pub struct World {
     pub track: Track,
     pub trains: BTreeMap<TrainId, Train>,
+    /// Friction between wheels and rails at rest, as a share of the weight.
+    pub rail_adhesion: f64,
     /// Sent during the current step, in order.
     pub events: Vec<Event>,
 }
@@ -31,6 +35,7 @@ impl World {
         Self {
             track,
             trains: BTreeMap::new(),
+            rail_adhesion: DRY_RAIL_ADHESION,
             events: Vec::new(),
         }
     }

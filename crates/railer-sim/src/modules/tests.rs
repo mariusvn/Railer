@@ -22,14 +22,10 @@ fn an_articulated_train_at_400_km_h_misses_no_node_and_never_jumps() {
     let speed = 400.0 / 3.6;
     let vehicle_file: VehicleFile =
         read_file(&content.join("vehicles/articulated_test/vehicle.ron")).unwrap();
-    let shape = vehicle_file.shape;
+    let shape = &vehicle_file.shape;
 
     // One train by each branch, and a third one rolling backwards.
-    for (train_number, branch, front_distance, speed) in [
-        (1, 2, 60.0, speed),
-        (2, 3, 60.0, speed),
-        (3, 3, 1700.0, -speed),
-    ] {
+    for (train_number, branch, front_distance) in [(1, 2, 60.0), (2, 3, 60.0), (3, 3, 1700.0)] {
         let path = Path::find(
             &world.track,
             position(1, 0.0),
@@ -37,13 +33,15 @@ fn an_articulated_train_at_400_km_h_misses_no_node_and_never_jumps() {
             &[position(branch, 100.0), position(5, 0.0)],
         )
         .unwrap();
-        let mut train = Train::new(path, front_distance, vec![shape.clone()]).unwrap();
-        train.vehicles[0].speed = speed;
+        let train = Train::new(path, front_distance, &[&vehicle_file]).unwrap();
         world.trains.insert(TrainId(train_number), train);
     }
 
     let mut crossings = Vec::new();
     for _ in 0..1450 {
+        for (&TrainId(train_number), train) in &mut world.trains {
+            train.vehicles[0].speed = if train_number == 3 { -speed } else { speed };
+        }
         world.step();
         crossings.extend(world.events.iter().copied());
         for train in world.trains.values() {

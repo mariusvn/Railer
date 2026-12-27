@@ -42,6 +42,9 @@ fn assert_continuous(track: &Track, path: &Path) {
             movement.normalize().dot(pose.forward()) > 0.9999,
             "does not face its movement at {distance}"
         );
+        let forward = pose.forward();
+        let gradient = forward.y / forward.x.hypot(forward.z);
+        assert!((path.gradient_at(track, distance) - gradient).abs() < 1e-9);
         let turn = previous.orientation.angle_between(pose.orientation);
         assert!(
             turn < 1.5 * LARGEST_CURVATURE * STEP + JOINT_ANGLE_TOLERANCE,
