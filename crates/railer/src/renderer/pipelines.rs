@@ -17,6 +17,7 @@ use super::passes::{
     AMBIENT_OCCLUSION_FORMAT, BASE_COLOR_FORMAT, COLOR_FORMAT, DEPTH_FORMAT, MATERIAL_FORMAT,
     MOTION_FORMAT, NORMAL_FORMAT,
 };
+use super::quality::QualityLevel;
 use super::reflections::ReflectionPipelines;
 use super::shaders::ShaderSources;
 use super::shadows::{ShadowPipelines, Shadows};
@@ -203,23 +204,36 @@ pub struct LightPasses {
 }
 
 impl LightPasses {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, level: &QualityLevel) -> Self {
         let sky_visibility = SkyVisibility::new(device);
         let lamps = Lamps::new(device);
         Self {
-            atmosphere: Atmosphere::new(device, &sky_visibility, &lamps),
+            atmosphere: Atmosphere::new(device, &sky_visibility, &lamps, level.fog_grid_size),
             sky_visibility,
             lamps,
-            shadows: Shadows::new(device),
-            fog: VolumetricFog::new(device),
+            shadows: Shadows::new(device, level.shadow_map_size, level.shadow_cascade_count),
+            fog: VolumetricFog::new(device, level.fog_grid_size),
             exposure: Exposure::new(device),
             motion_blur: MotionBlur::new(device),
             bloom: Bloom::new(device),
             local_exposure: LocalExposure::new(device),
             color_grading: ColorGrading::new(device),
             terrain: TerrainDrawer::new(device, queue),
-            vegetation: VegetationDrawer::new(device),
+            vegetation: VegetationDrawer::new(device, level.vegetation),
         }
+    }
+
+    /// Creates again what depends on the level. The pipelines must then be compiled again.
+    pub fn change_level(&mut self, device: &wgpu::Device, level: &QualityLevel) {
+        self.atmosphere = Atmosphere::new(
+            device,
+            &self.sky_visibility,
+            &self.lamps,
+            level.fog_grid_size,
+        );
+        self.shadows = Shadows::new(device, level.shadow_map_size, level.shadow_cascade_count);
+        self.fog = VolumetricFog::new(device, level.fog_grid_size);
+        self.vegetation.detail = level.vegetation;
     }
 }
 

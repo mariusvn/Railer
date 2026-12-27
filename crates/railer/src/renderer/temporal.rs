@@ -1,4 +1,5 @@
-//! Temporal anti-aliasing, and the average of the images of a screenshot.
+//! Temporal anti-aliasing, which can also enlarge the image, and the average of the images of a
+//! screenshot.
 
 use bytemuck::{Pod, Zeroable};
 
@@ -7,7 +8,8 @@ use super::pipelines::{BindGroupLayouts, Pipelines};
 use super::texture_pool::TexturePool;
 use super::timings::PassTimer;
 
-/// Share of each new image shown in the window. About the last twenty images count.
+/// Share of each new image shown in the window. About the last twenty images count. Greater when the
+/// image is enlarged: each pixel shown then has a sample near it in fewer images.
 const WINDOW_WEIGHT: f32 = 0.1;
 
 /// Must match shaders/temporal.wgsl. The uniform buffer sizes are multiples of 16 bytes.
@@ -16,12 +18,14 @@ const WINDOW_WEIGHT: f32 = 0.1;
 struct TemporalUniforms {
     current_weight: f32,
     history_scale: f32,
-    padding: [f32; 2],
+    output_size: [f32; 2],
 }
 
 /// What the previous images leave to the next one. Its textures belong to the pool.
 pub struct TemporalHistory {
+    /// As large as the image shown.
     pub color: wgpu::TextureView,
+    /// As large as the image drawn.
     pub depth: wgpu::TextureView,
     /// Already applied to the colour.
     pub exposure: f32,
@@ -82,16 +86,18 @@ impl TemporalAntiAliasing {
         encoder: &mut wgpu::CommandEncoder,
         pass: TemporalPass<'_>,
     ) {
+        let output_size = pass.output.texture().size();
+        let resolution_share = pass.depth.texture().height() as f32 / output_size.height as f32;
         let (pipeline, weight) = match pass.accumulated_images {
             Some(image_count) => (&pass.pipelines.accumulation, 1.0 / (image_count + 1) as f32),
-            None => (&pass.pipelines.temporal, WINDOW_WEIGHT),
+            None => (&pass.pipelines.temporal, WINDOW_WEIGHT / resolution_share),
         };
         let uniforms = TemporalUniforms {
             current_weight: if pass.history.is_some() { weight } else { 1.0 },
             history_scale: pass
                 .history
                 .map_or(1.0, |history| pass.exposure / history.exposure),
-            padding: [0.0; 2],
+            output_size: [output_size.width as f32, output_size.height as f32],
         };
         queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
 

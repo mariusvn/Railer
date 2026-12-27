@@ -1,0 +1,236 @@
+//! The quality levels, each a line of one table, and the upscaling. Everything that a level changes is
+//! here.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Quality {
+    Low,
+    Medium,
+    #[default]
+    High,
+    Ultra,
+}
+
+/// How much smaller the image drawn is than the one shown.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Upscaling {
+    #[default]
+    Off,
+    Quality,
+    Balanced,
+    Performance,
+}
+
+pub struct UpscalingMode {
+    pub upscaling: Upscaling,
+    pub title: &'static str,
+    /// Pixels drawn for each pixel shown, along one side of the image.
+    pub resolution_share: f64,
+}
+
+/// In the order of `Upscaling`.
+pub static UPSCALING_MODES: [UpscalingMode; 4] = [
+    UpscalingMode {
+        upscaling: Upscaling::Off,
+        title: "Off",
+        resolution_share: 1.0,
+    },
+    UpscalingMode {
+        upscaling: Upscaling::Quality,
+        title: "Quality",
+        resolution_share: 1.0 / 1.5,
+    },
+    UpscalingMode {
+        upscaling: Upscaling::Balanced,
+        title: "Balanced",
+        resolution_share: 1.0 / 1.7,
+    },
+    UpscalingMode {
+        upscaling: Upscaling::Performance,
+        title: "Performance",
+        resolution_share: 0.5,
+    },
+];
+
+pub struct QualityLevel {
+    pub quality: Quality,
+    pub title: &'static str,
+    /// Comes with the level. The player can then change it alone.
+    pub upscaling: Upscaling,
+    /// Texels along one side.
+    pub shadow_map_size: u32,
+    /// From 3 to 4: without the last one, the shadows stop at 325 m.
+    pub shadow_cascade_count: usize,
+    pub fog_grid_size: [u32; 3],
+    pub occlusion_slices: u32,
+    pub occlusion_steps: u32,
+    /// Along each ray. None: only the sky is reflected.
+    pub reflection_steps: Option<u32>,
+    pub cloud_octaves: u32,
+    /// Towards the sun.
+    pub cloud_sun_steps: u32,
+    pub vegetation: VegetationDetail,
+    /// Of the detailed tiles, on the graphics card, in bytes.
+    pub detail_memory_budget: u64,
+}
+
+/// As shares of what the high level shows.
+#[derive(Clone, Copy)]
+pub struct VegetationDetail {
+    /// To which plants are models and not images.
+    pub plant_model_range: f32,
+    /// To which plants are seen. Not above 1: there is nothing farther on the simplified tiles.
+    pub plant_visible_range: f32,
+    /// Not above 1.
+    pub plant_density: f32,
+    pub grass_range: f32,
+    pub grass_density: f32,
+}
+
+/// In the order of `Quality`.
+pub static QUALITY_LEVELS: [QualityLevel; 4] = [
+    QualityLevel {
+        quality: Quality::Low,
+        title: "Low",
+        upscaling: Upscaling::Performance,
+        shadow_map_size: 1024,
+        shadow_cascade_count: 3,
+        fog_grid_size: [80, 45, 32],
+        occlusion_slices: 1,
+        occlusion_steps: 3,
+        reflection_steps: None,
+        cloud_octaves: 4,
+        cloud_sun_steps: 1,
+        vegetation: VegetationDetail {
+            plant_model_range: 0.5,
+            plant_visible_range: 0.5,
+            plant_density: 0.75,
+            grass_range: 0.4,
+            grass_density: 0.5,
+        },
+        detail_memory_budget: 512 << 20,
+    },
+    QualityLevel {
+        quality: Quality::Medium,
+        title: "Medium",
+        upscaling: Upscaling::Quality,
+        shadow_map_size: 1536,
+        shadow_cascade_count: 4,
+        fog_grid_size: [120, 68, 48],
+        occlusion_slices: 2,
+        occlusion_steps: 3,
+        reflection_steps: Some(32),
+        cloud_octaves: 5,
+        cloud_sun_steps: 2,
+        vegetation: VegetationDetail {
+            plant_model_range: 0.75,
+            plant_visible_range: 0.75,
+            plant_density: 1.0,
+            grass_range: 0.7,
+            grass_density: 0.75,
+        },
+        detail_memory_budget: 1024 << 20,
+    },
+    QualityLevel {
+        quality: Quality::High,
+        title: "High",
+        upscaling: Upscaling::Off,
+        shadow_map_size: 2048,
+        shadow_cascade_count: 4,
+        fog_grid_size: [160, 90, 64],
+        occlusion_slices: 2,
+        occlusion_steps: 4,
+        reflection_steps: Some(48),
+        cloud_octaves: 6,
+        cloud_sun_steps: 3,
+        vegetation: VegetationDetail {
+            plant_model_range: 1.0,
+            plant_visible_range: 1.0,
+            plant_density: 1.0,
+            grass_range: 1.0,
+            grass_density: 1.0,
+        },
+        detail_memory_budget: 1536 << 20,
+    },
+    QualityLevel {
+        quality: Quality::Ultra,
+        title: "Ultra",
+        upscaling: Upscaling::Off,
+        shadow_map_size: 4096,
+        shadow_cascade_count: 4,
+        fog_grid_size: [240, 135, 96],
+        occlusion_slices: 3,
+        occlusion_steps: 6,
+        reflection_steps: Some(96),
+        cloud_octaves: 7,
+        cloud_sun_steps: 5,
+        vegetation: VegetationDetail {
+            plant_model_range: 1.5,
+            plant_visible_range: 1.0,
+            plant_density: 1.0,
+            grass_range: 1.25,
+            grass_density: 1.5,
+        },
+        detail_memory_budget: 3072 << 20,
+    },
+];
+
+impl Quality {
+    pub fn level(self) -> &'static QualityLevel {
+        &QUALITY_LEVELS[self as usize]
+    }
+}
+
+impl Upscaling {
+    pub fn resolution_share(self) -> f64 {
+        UPSCALING_MODES[self as usize].resolution_share
+    }
+}
+
+impl QualityLevel {
+    /// Added to every shader module.
+    pub fn shader_constants(&self) -> String {
+        let [columns, rows, slices] = self.fog_grid_size;
+        format!(
+            "
+const SHADOW_MAP_SIZE: f32 = {}.0;
+const CASCADE_COUNT: u32 = {}u;
+const FOG_GRID_SIZE = vec3<u32>({columns}u, {rows}u, {slices}u);
+const OCCLUSION_SLICE_COUNT: u32 = {}u;
+const OCCLUSION_STEP_COUNT: u32 = {}u;
+const REFLECTION_STEP_COUNT: u32 = {}u;
+const CLOUD_OCTAVE_COUNT: u32 = {}u;
+const CLOUD_SUN_STEP_COUNT: u32 = {}u;
+",
+            self.shadow_map_size,
+            self.shadow_cascade_count,
+            self.occlusion_slices,
+            self.occlusion_steps,
+            // The pass does not run without them, but its shader divides by their number.
+            self.reflection_steps.unwrap_or(1),
+            self.cloud_octaves,
+            self.cloud_sun_steps,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tables_follow_the_order_of_the_levels_and_their_limits() {
+        for (index, level) in QUALITY_LEVELS.iter().enumerate() {
+            assert_eq!(level.quality as usize, index);
+            assert!((3..=4).contains(&level.shadow_cascade_count));
+            assert!(level.vegetation.plant_visible_range <= 1.0);
+            assert!(level.vegetation.plant_density <= 1.0);
+        }
+        for (index, mode) in UPSCALING_MODES.iter().enumerate() {
+            assert_eq!(mode.upscaling as usize, index);
+        }
+    }
+}

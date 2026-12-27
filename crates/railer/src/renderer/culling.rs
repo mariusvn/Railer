@@ -9,11 +9,11 @@ use super::draw_group::{DrawGroup, DrawRecord};
 use super::frame_uniforms::GridPosition;
 use super::fullscreen_pass::create_bind_group;
 use super::pipelines::BindGroupLayouts;
-use super::shadows::CASCADE_COUNT;
+use super::shadows::MOST_CASCADES;
 use super::static_mesh::Frustum;
 
 /// The camera, then the cascades.
-pub const VIEW_COUNT: usize = 1 + CASCADE_COUNT;
+pub const VIEW_COUNT: usize = 1 + MOST_CASCADES;
 pub const CAMERA_VIEW: usize = 0;
 /// Views culled at the same time. Must match shaders/culling.wgsl.
 const VIEWS_PER_BATCH: usize = 4;

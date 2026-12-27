@@ -11,6 +11,7 @@ use super::fullscreen_pass::create_bind_group;
 use super::passes::{
     BASE_COLOR_FORMAT, DEPTH_FORMAT, MATERIAL_FORMAT, MOTION_FORMAT, NORMAL_FORMAT,
 };
+use super::quality::VegetationDetail;
 use super::static_mesh::Frustum;
 use crate::terrain::Terrain;
 use crate::vegetation::{
@@ -23,8 +24,8 @@ pub const LEVEL_COUNT: usize = GRASS_LEVELS.len();
 const PATCH_MARGINS: [f64; LEVEL_COUNT] = [23.0, 25.0, 30.0, 40.0];
 /// Metres more before a patch is forgotten.
 const FORGETTING_MARGIN: f64 = 10.0;
-/// With their margins, about 120 of each level.
-const MOST_PATCHES: usize = 576;
+/// With their margins, about 120 of each level, and 150 at the ultra quality level.
+const MOST_PATCHES: usize = 704;
 /// Sent to the graphics card, 20 KB each. 400 km/h needs 4 at 60 images per second.
 const NEW_PATCHES_PER_FRAME: usize = 10;
 /// Metres above the ground of a patch, for its tallest stems.
@@ -206,6 +207,7 @@ impl GrassDrawer {
         camera: DVec3,
         field: &GrassField,
         terrain: &Terrain,
+        detail: &VegetationDetail,
     ) {
         let viewer = DVec2::new(camera.x, camera.z);
         let altitude = terrain
@@ -218,9 +220,9 @@ impl GrassDrawer {
         for patch in &mut self.patches {
             let forgotten = patch.take_if(|known| {
                 let level = known.coordinates.level;
-                let farthest = farthest_order(level) + FORGETTING_MARGIN;
+                let farthest = farthest_order(level, detail) + FORGETTING_MARGIN;
                 known.coordinates.distance_to(viewer) > farthest
-                    || altitude > f64::from(GRASS_LEVELS[level].range)
+                    || altitude > seen_range(level, detail)
                     || !is_current(known.coordinates, &known.ground)
             });
             if let Some(forgotten) = forgotten {
@@ -230,11 +232,11 @@ impl GrassDrawer {
 
         // After a jump, everything is needed at once.
         let is_arriving = self.known_patches.is_empty();
-        for (level, description) in GRASS_LEVELS.iter().enumerate() {
-            if altitude > f64::from(description.range) {
+        for level in 0..LEVEL_COUNT {
+            if altitude > seen_range(level, detail) {
                 continue;
             }
-            let farthest = farthest_order(level);
+            let farthest = farthest_order(level, detail);
             let mut missing: Vec<(f64, PatchCoordinates)> = patches_around(level, viewer, farthest)
                 .filter(|(_, patch)| !self.known_patches.contains(patch))
                 .collect();
@@ -315,12 +317,12 @@ impl GrassDrawer {
         self.draws.clear();
     }
 
-    /// `speed` is that of the camera, in metres per second.
+    /// `values` are those of `level_values`.
     pub fn prepare_frame(
         &mut self,
         queue: &wgpu::Queue,
         camera: DVec3,
-        speed: f32,
+        values: &[[f32; 4]; LEVEL_COUNT],
         frustum: &Frustum,
     ) {
         self.draws.clear();
@@ -338,12 +340,13 @@ impl GrassDrawer {
             // One metre more for the tufts that stand at the edge.
             let radius = half_extents.length() + 1.0;
             let middle = origin + half_extents;
-            let is_under_finer = middle.length() + radius < GRASS_LEVELS[level].nearest * 0.6;
+            let [_, _, level_start, _] = values[level];
+            let is_under_finer = middle.length() + radius < level_start * 0.6;
             if is_under_finer || !frustum.touches_sphere(middle, radius) {
                 continue;
             }
             let distance = patch.coordinates.distance_to(viewer) as f32;
-            let share = level_share(distance, level_values(speed)[level]);
+            let share = level_share(distance, values[level]);
             let count = patch
                 .ranks
                 .partition_point(|rank| f32::from(*rank) / 255.0 < share * 1.25);
@@ -382,14 +385,16 @@ impl GrassDrawer {
 }
 
 /// For the shader: metres to which a level is dense, to which it is seen, from which it is seen, and
-/// segments of its blades. Speed only makes it less dense.
-pub fn level_values(speed: f32) -> [[f32; 4]; LEVEL_COUNT] {
+/// segments of its blades. Speed, in metres per second, only makes it less dense.
+pub fn level_values(speed: f32, detail: &VegetationDetail) -> [[f32; 4]; LEVEL_COUNT] {
+    // A level must not end before the finer ones are dense.
+    let dense_share = detail.grass_range * detail.grass_density;
     std::array::from_fn(|index| {
         let level = &GRASS_LEVELS[index];
         [
-            level.dense_range / (1.0 + speed / level.speed_of_half),
-            level.range,
-            level.nearest,
+            level.dense_range * dense_share / (1.0 + speed / level.speed_of_half),
+            level.range * detail.grass_range,
+            level.nearest * dense_share,
             f32::from(level.segments),
         ]
     })
@@ -401,9 +406,14 @@ fn level_share(distance: f32, [dense_range, range, ..]: [f32; 4]) -> f32 {
     thinned * ((range - distance) / (range * 0.35)).clamp(0.0, 1.0)
 }
 
+/// Metres from the camera to which a level is seen.
+fn seen_range(level: usize, detail: &VegetationDetail) -> f64 {
+    f64::from(GRASS_LEVELS[level].range * detail.grass_range)
+}
+
 /// Metres from the camera to which the patches of a level are made.
-fn farthest_order(level: usize) -> f64 {
-    f64::from(GRASS_LEVELS[level].range) + PATCH_MARGINS[level]
+fn farthest_order(level: usize, detail: &VegetationDetail) -> f64 {
+    seen_range(level, detail) + PATCH_MARGINS[level]
 }
 
 /// With their distance.
@@ -454,22 +464,27 @@ fn mesh_indices() -> (Vec<u16>, [Range<u32>; LEVEL_COUNT]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::renderer::QUALITY_LEVELS;
 
     #[test]
     fn grass_reaches_as_far_at_any_speed_and_fades_out() {
-        for speed in [0.0, 44.0, 111.0] {
-            for (level, values) in GRASS_LEVELS.iter().zip(level_values(speed)) {
-                let shares: Vec<f32> = (0..=400)
-                    .map(|distance| level_share(distance as f32, values))
-                    .collect();
-                assert!(shares.is_sorted_by(|near, far| near >= far));
-                assert!(level_share(level.range * 0.9, values) > 0.0);
-                assert_eq!(level_share(level.range, values), 0.0);
+        for quality in &QUALITY_LEVELS {
+            for speed in [0.0, 44.0, 111.0] {
+                let levels = level_values(speed, &quality.vegetation);
+                for values in levels {
+                    let shares: Vec<f32> = (0..=400)
+                        .map(|distance| level_share(distance as f32, values))
+                        .collect();
+                    let [_, range, ..] = values;
+                    assert!(shares.is_sorted_by(|near, far| near >= far));
+                    assert!(level_share(range * 0.9, values) > 0.0);
+                    assert_eq!(level_share(range, values), 0.0);
+                }
+                // A level never ends where the next one is not dense yet.
+                for pair in levels.windows(2) {
+                    assert!(pair[0][1] > pair[1][2]);
+                }
             }
-        }
-        // A level never ends where the next one is not dense yet.
-        for pair in GRASS_LEVELS.windows(2) {
-            assert!(pair[0].range > pair[1].nearest);
         }
     }
 
@@ -480,13 +495,16 @@ mod tests {
             DVec2::new(7.8, -31.3),
             DVec2::new(-499.0, 733.0),
         ] {
-            let needed: usize = (0..LEVEL_COUNT)
-                .map(|level| {
-                    let farthest = farthest_order(level) + FORGETTING_MARGIN;
-                    patches_around(level, viewer, farthest).count()
-                })
-                .sum();
-            assert!(needed <= MOST_PATCHES, "{needed} patches");
+            for quality in &QUALITY_LEVELS {
+                let needed: usize = (0..LEVEL_COUNT)
+                    .map(|level| {
+                        let farthest =
+                            farthest_order(level, &quality.vegetation) + FORGETTING_MARGIN;
+                        patches_around(level, viewer, farthest).count()
+                    })
+                    .sum();
+                assert!(needed <= MOST_PATCHES, "{needed} patches");
+            }
         }
     }
 }

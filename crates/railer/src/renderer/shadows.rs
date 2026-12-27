@@ -20,16 +20,15 @@ use super::timings::PassTimer;
 use super::vegetation_drawer::{VegetationDrawer, VegetationPipelines};
 use crate::scene::Camera;
 
-// These must match shaders/shadows.wgsl.
-pub const CASCADE_COUNT: usize = 4;
-const SHADOW_MAP_SIZE: u32 = 2048;
+/// The low quality level leaves out the last one. Must match shaders/shadows.wgsl.
+pub const MOST_CASCADES: usize = 4;
 
 const SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// One channel: 1 is lit.
 pub const CONTACT_SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 
 /// Metres from the camera, along its axis, that each cascade covers.
-const CASCADE_DISTANCES: [f32; CASCADE_COUNT] = [15.0, 70.0, 325.0, 1500.0];
+const CASCADE_DISTANCES: [f32; MOST_CASCADES] = [15.0, 70.0, 325.0, 1500.0];
 /// Each cascade starts before the end of the previous one, for the blending between them.
 const CASCADE_OVERLAP: f32 = 0.8;
 /// Metres towards the sun, beyond the cascade, where objects keep their true depth. Farther ones are
@@ -84,7 +83,7 @@ struct CascadeUniforms {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct ShadowUniforms {
-    cascades: [CascadeUniforms; CASCADE_COUNT],
+    cascades: [CascadeUniforms; MOST_CASCADES],
     is_enabled: u32,
     padding: [u32; 3],
 }
@@ -111,7 +110,10 @@ pub struct ShadowView<'a> {
 pub struct Shadows {
     uniform_buffer: wgpu::Buffer,
     projection_buffer: wgpu::Buffer,
-    layer_views: [wgpu::TextureView; CASCADE_COUNT],
+    /// One for each cascade.
+    layer_views: Vec<wgpu::TextureView>,
+    /// Texels along one side.
+    map_size: u32,
     projection_layout: wgpu::BindGroupLayout,
     projection_bind_group: wgpu::BindGroup,
     contact_layout: wgpu::BindGroupLayout,
@@ -119,11 +121,11 @@ pub struct Shadows {
     bind_group: wgpu::BindGroup,
     direction_to_sun: Vec3,
     /// As they were last drawn.
-    cascades: [Option<Cascade>; CASCADE_COUNT],
+    cascades: Vec<Option<Cascade>>,
 }
 
 impl Shadows {
-    pub fn new(device: &wgpu::Device) -> Self {
+    pub fn new(device: &wgpu::Device, map_size: u32, cascade_count: usize) -> Self {
         let create_buffer = |label, size| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -135,14 +137,14 @@ impl Shadows {
         let uniform_buffer = create_buffer("shadows", UNIFORMS_SIZE);
         let projection_buffer = create_buffer(
             "cascade projections",
-            PROJECTION_STRIDE * CASCADE_COUNT as u64,
+            PROJECTION_STRIDE * cascade_count as u64,
         );
         let shadow_map = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("shadow map"),
             size: wgpu::Extent3d {
-                width: SHADOW_MAP_SIZE,
-                height: SHADOW_MAP_SIZE,
-                depth_or_array_layers: CASCADE_COUNT as u32,
+                width: map_size,
+                height: map_size,
+                depth_or_array_layers: cascade_count as u32,
             },
             mip_level_count: 1,
             sample_count: 1,
@@ -152,15 +154,17 @@ impl Shadows {
             view_formats: &[],
         });
         let shadow_map_view = shadow_map.create_view(&wgpu::TextureViewDescriptor::default());
-        let layer_views = std::array::from_fn(|layer| {
-            shadow_map.create_view(&wgpu::TextureViewDescriptor {
-                label: Some("shadow cascade"),
-                dimension: Some(wgpu::TextureViewDimension::D2),
-                base_array_layer: layer as u32,
-                array_layer_count: Some(1),
-                ..Default::default()
+        let layer_views = (0..cascade_count as u32)
+            .map(|layer| {
+                shadow_map.create_view(&wgpu::TextureViewDescriptor {
+                    label: Some("shadow cascade"),
+                    dimension: Some(wgpu::TextureViewDimension::D2),
+                    base_array_layer: layer,
+                    array_layer_count: Some(1),
+                    ..Default::default()
+                })
             })
-        });
+            .collect();
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("shadow comparison"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -243,13 +247,14 @@ impl Shadows {
             uniform_buffer,
             projection_buffer,
             layer_views,
+            map_size,
             projection_layout,
             projection_bind_group,
             contact_layout,
             bind_group_layout,
             bind_group,
             direction_to_sun: Vec3::Y,
-            cascades: [None; CASCADE_COUNT],
+            cascades: vec![None; cascade_count],
         }
     }
 
@@ -365,7 +370,7 @@ impl Shadows {
                 self.direction_to_sun = view.direction_to_sun;
             }
             for (index, drawn) in self.cascades.iter_mut().enumerate() {
-                let wanted = Cascade::new(index, view, self.direction_to_sun);
+                let wanted = Cascade::new(index, view, self.direction_to_sun, self.map_size);
                 if view.is_complete
                     || is_drawn_now(index, view.frame_index, drawn.as_ref(), &wanted)
                 {
@@ -417,7 +422,7 @@ impl Shadows {
                 (cascade.center - camera_position).as_vec3(),
                 Vec3::splat(cascade.half_size),
             );
-            let texel_size = cascade.half_size * 2.0 / SHADOW_MAP_SIZE as f32;
+            let texel_size = cascade.half_size * 2.0 / self.map_size as f32;
             views.push(CullView::cascade(index, &volume, &camera, texel_size));
             volumes.push((index, volume));
         }
@@ -525,14 +530,14 @@ fn is_drawn_now(index: usize, frame_index: u32, drawn: Option<&Cascade>, wanted:
     };
     let largest_delay = f64::from(wanted.half_size) * LARGEST_CASCADE_DELAY;
     index < CASCADES_IN_EVERY_IMAGE
-        || frame_index as usize % (CASCADE_COUNT - CASCADES_IN_EVERY_IMAGE)
+        || frame_index as usize % (MOST_CASCADES - CASCADES_IN_EVERY_IMAGE)
             == index - CASCADES_IN_EVERY_IMAGE
         || drawn.center.distance(wanted.center) > largest_delay
 }
 
 impl Cascade {
     /// Encloses a slice of the view in a sphere: its size does not change when the camera turns.
-    fn new(index: usize, view: &ShadowView<'_>, direction_to_sun: Vec3) -> Self {
+    fn new(index: usize, view: &ShadowView<'_>, direction_to_sun: Vec3, map_size: u32) -> Self {
         let half_height = (view.camera.vertical_field_of_view * 0.5).tan();
         let corner_slope_squared =
             half_height * half_height * (1.0 + view.aspect_ratio * view.aspect_ratio);
@@ -548,7 +553,7 @@ impl Cascade {
         let axes = Mat3::from_cols(right, direction_to_sun.cross(right), direction_to_sun);
         let center = view.camera.position + (view.camera.forward() * center_distance).as_dvec3();
         Self {
-            center: snap_to_texels(center, &axes, half_size),
+            center: snap_to_texels(center, &axes, half_size, map_size),
             axes,
             half_size,
         }
@@ -592,8 +597,8 @@ impl Cascade {
 }
 
 /// Moves a point by less than a texel, sideways, to a grid that starts at the origin of the world.
-fn snap_to_texels(point: DVec3, axes: &Mat3, half_size: f32) -> DVec3 {
-    let texel_size = f64::from(half_size) * 2.0 / f64::from(SHADOW_MAP_SIZE);
+fn snap_to_texels(point: DVec3, axes: &Mat3, half_size: f32, map_size: u32) -> DVec3 {
+    let texel_size = f64::from(half_size) * 2.0 / f64::from(map_size);
     [axes.x_axis, axes.y_axis]
         .into_iter()
         .map(Vec3::as_dvec3)
@@ -616,7 +621,8 @@ mod tests {
             vertical_field_of_view: 1.0,
         };
         let fixed_point = camera.position + DVec3::new(2.0, -3.0, -4.0);
-        for index in 0..CASCADE_COUNT {
+        const MAP_SIZE: u32 = 1024;
+        for index in 0..MOST_CASCADES {
             let position_in_texel = |camera: &Camera| {
                 let view = ShadowView {
                     camera,
@@ -626,14 +632,14 @@ mod tests {
                     is_complete: false,
                     is_enabled: true,
                 };
-                let cascade = Cascade::new(index, &view, direction_to_sun);
+                let cascade = Cascade::new(index, &view, direction_to_sun, MAP_SIZE);
                 let camera_relative_point = (fixed_point - camera.position).as_vec3();
                 let position = cascade
                     .uniforms(camera.position)
                     .to_shadow
                     .transform_point3(camera_relative_point);
                 assert!(position.min_element() > 0.0 && position.max_element() < 1.0);
-                position.truncate() * SHADOW_MAP_SIZE as f32
+                position.truncate() * MAP_SIZE as f32
             };
             let before = position_in_texel(&camera);
             camera.position += DVec3::new(0.137, 0.011, -0.733);

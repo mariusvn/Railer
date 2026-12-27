@@ -1,9 +1,9 @@
 // One layer of clouds, drawn over the sky. They have no real thickness: it is only guessed from
 // their optical depth, here and towards the sun.
 
+// CLOUD_OCTAVE_COUNT and CLOUD_SUN_STEP_COUNT come from the quality level.
 // Metres between the places where the thickness towards the sun is read.
-const SUN_STEP: f32 = 150.0;
-const SUN_STEP_COUNT: u32 = 3u;
+const SUN_STEP: f32 = 450.0 / f32(CLOUD_SUN_STEP_COUNT);
 
 @fragment
 fn fragment_clouds(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
@@ -25,7 +25,7 @@ fn fragment_clouds(@builtin(position) position: vec4<f32>) -> @location(0) vec4<
     let map_place = frame.weather.cloud_position + direction.xz * metres / CLOUD_CELL_SIZE;
     let pixel_angle = frame.vertical_field_of_view / frame.resolution.y;
     let footprint = metres * pixel_angle / layer_sine / CLOUD_CELL_SIZE;
-    let depth = cloud_depth(map_place, 6u, footprint);
+    let depth = cloud_depth(map_place, CLOUD_OCTAVE_COUNT, footprint);
     if depth <= 0.0 {
         discard;
     }
@@ -33,10 +33,10 @@ fn fragment_clouds(@builtin(position) position: vec4<f32>) -> @location(0) vec4<
     let direction_to_sun = frame.direction_to_sun.xyz;
     let sun_step = direction_to_sun.xz / max(direction_to_sun.y, 0.15) * SUN_STEP / CLOUD_CELL_SIZE;
     var depth_to_sun = depth * 0.5;
-    for (var index = 1u; index <= SUN_STEP_COUNT; index++) {
+    for (var index = 1u; index <= CLOUD_SUN_STEP_COUNT; index++) {
         depth_to_sun += cloud_depth(map_place + sun_step * f32(index), 4u, footprint);
     }
-    depth_to_sun /= f32(SUN_STEP_COUNT) + 0.5;
+    depth_to_sun /= f32(CLOUD_SUN_STEP_COUNT) + 0.5;
 
     // Thin edges shine around the sun, thick parts let a grey light through, and the sides seen near
     // the horizon are white when the sun is behind the camera.

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use winit::keyboard::KeyCode;
 
 use crate::actions::{ACTIONS, Action, CAMERA_KEYS, FREE_CAMERA_KEY, GamepadInput};
+use crate::renderer::{Quality, Upscaling};
 
 const VERSION: u32 = 1;
 
@@ -18,6 +19,11 @@ pub struct UserSettings {
     version: u32,
     pub window_mode: WindowMode,
     pub frame_rate_limit: FrameRateLimit,
+    // Missing from the files written before them.
+    #[serde(default)]
+    pub quality: Quality,
+    #[serde(default)]
+    pub upscaling: Upscaling,
     pub sound: SoundSettings,
     /// Physical keys, named after the US layout.
     keyboard: BTreeMap<Action, KeyCode>,
@@ -53,6 +59,8 @@ impl Default for UserSettings {
             version: VERSION,
             window_mode: WindowMode::Windowed,
             frame_rate_limit: FrameRateLimit::MonitorRefreshRate,
+            quality: Quality::default(),
+            upscaling: Upscaling::default(),
             sound: SoundSettings {
                 master_volume: 80,
                 own_train_volume: 100,
@@ -135,6 +143,12 @@ impl UserSettings {
         write().with_context(|| format!("cannot write {}", path.display()))
     }
 
+    /// With the upscaling that suits it.
+    pub fn choose_quality(&mut self, quality: Quality) {
+        self.quality = quality;
+        self.upscaling = quality.level().upscaling;
+    }
+
     pub fn key(&self, action: Action) -> Option<KeyCode> {
         self.keyboard.get(&action).copied()
     }
@@ -190,6 +204,14 @@ mod tests {
         settings.bind_key(Action::HighHorn, KeyCode::KeyH).unwrap();
         settings.write(&path).unwrap();
         settings.write(&path).unwrap();
+        assert_eq!(UserSettings::read(&path).unwrap(), settings);
+
+        // A file written before the quality levels existed.
+        let text = fs::read_to_string(&path).unwrap();
+        let is_old = |line: &&str| !line.contains("quality:") && !line.contains("upscaling:");
+        let old_text: Vec<&str> = text.lines().filter(is_old).collect();
+        assert_eq!(old_text.len() + 2, text.lines().count());
+        fs::write(&path, old_text.join("\n")).unwrap();
         assert_eq!(UserSettings::read(&path).unwrap(), settings);
 
         assert_eq!(

@@ -27,6 +27,7 @@ mod passes;
 mod pipelines;
 mod profile;
 mod profile_transition;
+mod quality;
 mod range_allocator;
 mod reflections;
 mod scene_drawer;
@@ -65,7 +66,7 @@ use clouds::encode_clouds;
 use color_grading::ColorGrade;
 pub use cpu_timings::{CpuStep, CpuTimings};
 pub use exposure::MeteringArea;
-use frame_uniforms::{FrameUniforms, JITTER_COUNT, ViewPoint, jitter};
+use frame_uniforms::{FrameUniforms, JITTER_COUNT, ViewPoint, jitter, jitter_count};
 use fullscreen_pass::{FullscreenPass, clear_attachment, create_bind_group, update_attachment};
 pub use ground_materials::RAIL_PERIOD;
 pub use interface_painter::InterfaceFrame;
@@ -81,6 +82,7 @@ pub use passes::{GPU_BUDGET_MILLISECONDS, PASSES, Pass, PassDescription, WhenOff
 use pipelines::{BindGroupLayouts, LightPasses, Pipelines};
 pub use profile::{ActiveProfile, PROFILE_VALUES, list_profiles};
 use profile::{DEFAULT_PROFILE, RenderingProfile};
+pub use quality::{QUALITY_LEVELS, Quality, UPSCALING_MODES, Upscaling};
 use reflections::ReflectionPass;
 use scene_drawer::{FrameContent, SceneDrawer};
 use shaders::ShaderSources;
@@ -134,6 +136,8 @@ struct FrameRequest<'a> {
     scene: &'a Scene,
     width: u32,
     height: u32,
+    /// Not above the width and the height, to which temporal anti-aliasing enlarges the image.
+    drawn_size: (u32, u32),
     frame_index: u32,
     /// From cd/m2 to the values of the HDR image.
     exposure: f32,
@@ -153,6 +157,8 @@ pub struct Renderer {
     pub is_material_test_shown: bool,
     pub cpu_timings: CpuTimings,
     are_passes_on: [bool; PASS_COUNT],
+    quality: Quality,
+    upscaling: Upscaling,
     surface: wgpu::Surface<'static>,
     /// Holds the window size, zero when minimised.
     surface_configuration: wgpu::SurfaceConfiguration,
@@ -190,7 +196,11 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    pub fn new(window: Arc<Window>) -> anyhow::Result<Self> {
+    pub fn new(
+        window: Arc<Window>,
+        quality: Quality,
+        upscaling: Upscaling,
+    ) -> anyhow::Result<Self> {
         let window_size = window.inner_size();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::VULKAN,
@@ -256,9 +266,9 @@ impl Renderer {
             .context("the window has no 8-bit format")?;
         surface_configuration.present_mode = wgpu::PresentMode::AutoVsync;
 
-        let shader_sources = ShaderSources::embedded();
+        let shader_sources = ShaderSources::embedded(quality.level().shader_constants());
         let layouts = BindGroupLayouts::new(&device);
-        let light_passes = LightPasses::new(&device, &queue);
+        let light_passes = LightPasses::new(&device, &queue, quality.level());
         let pipelines = Pipelines::compile(
             &device,
             &layouts,
@@ -295,6 +305,8 @@ impl Renderer {
             is_material_test_shown: false,
             cpu_timings: CpuTimings::new(),
             are_passes_on: [true; PASS_COUNT],
+            quality,
+            upscaling,
             rail_texture: scene_drawer.add_texture(rail_view),
             scene_drawer,
             temporal_anti_aliasing: TemporalAntiAliasing::new(&device),
@@ -557,6 +569,42 @@ impl Renderer {
         )
     }
 
+    /// Of the images of the window before temporal anti-aliasing enlarges them. Without this pass,
+    /// nothing would.
+    pub fn drawn_size(&self) -> (u32, u32) {
+        let (width, height) = self.window_size();
+        if !self.is_pass_on(Pass::TemporalAntiAliasing) {
+            return (width, height);
+        }
+        let share = self.upscaling.resolution_share();
+        let scaled = |pixels: u32| ((f64::from(pixels) * share).round() as u32).max(1);
+        (scaled(width), scaled(height))
+    }
+
+    pub fn quality(&self) -> Quality {
+        self.quality
+    }
+
+    pub fn upscaling(&self) -> Upscaling {
+        self.upscaling
+    }
+
+    /// Does nothing when they are already in use. Another level stops the game for a moment, while the
+    /// shaders are compiled.
+    pub fn set_quality(&mut self, quality: Quality, upscaling: Upscaling) {
+        if upscaling != self.upscaling {
+            self.upscaling = upscaling;
+            self.texture_pool.clear();
+        }
+        if quality != self.quality {
+            self.quality = quality;
+            let level = quality.level();
+            self.light_passes.change_level(&self.device, level);
+            self.shader_sources.constants = level.shader_constants();
+            self.compile_shaders();
+        }
+    }
+
     pub fn adapter_name(&self) -> &str {
         &self.adapter_name
     }
@@ -585,8 +633,11 @@ impl Renderer {
             return;
         }
         self.are_passes_on[description.pass as usize] = is_on;
-        if description.pass == Pass::Exposure {
-            self.light_passes.exposure.restart();
+        match description.pass {
+            Pass::Exposure => self.light_passes.exposure.restart(),
+            // The size of the image drawn can change.
+            Pass::TemporalAntiAliasing => self.texture_pool.clear(),
+            _ => {}
         }
     }
 
@@ -608,9 +659,12 @@ impl Renderer {
         }
         self.last_reload_check = Instant::now();
         self.profile.reload_if_changed();
-        if !self.shader_sources.reload() {
-            return;
+        if self.shader_sources.reload() {
+            self.compile_shaders();
         }
+    }
+
+    fn compile_shaders(&mut self) {
         match Pipelines::compile(
             &self.device,
             &self.layouts,
@@ -619,7 +673,7 @@ impl Renderer {
             &self.shader_sources,
         ) {
             Ok(pipelines) => {
-                log::info!("reloaded the shaders");
+                log::info!("compiled the shaders");
                 self.pipelines = pipelines;
                 self.light_passes.atmosphere.invalidate();
                 self.shader_error = None;
@@ -662,7 +716,11 @@ impl Renderer {
         let color_view = surface_texture
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let view = ViewPoint::new(&scene.camera, Vec2::new(width as f32, height as f32));
+        // Its proportions are not exactly those of the window, and the motion must be measured with
+        // the ones it is drawn with.
+        let drawn_size = self.drawn_size();
+        let drawn_resolution = Vec2::new(drawn_size.0 as f32, drawn_size.1 as f32);
+        let view = ViewPoint::new(&scene.camera, drawn_resolution);
         let mut history = self.window_history.take();
         let elapsed = self.window_frame_start.elapsed();
         self.window_frame_start = Instant::now();
@@ -695,6 +753,7 @@ impl Renderer {
             scene,
             width,
             height,
+            drawn_size,
             frame_index: self.window_frame_index,
             exposure: profile::exposure_from_ev100(self.window_ev100),
             previous_view: self.window_view.unwrap_or(view),
@@ -795,7 +854,7 @@ impl Renderer {
             extent,
         );
         self.queue.submit([encoder.finish()]);
-        if (width, height) != self.window_size() {
+        if (width, height) != self.drawn_size() {
             // The history of the window stays valid without the pool.
             self.texture_pool.clear();
         }
@@ -847,6 +906,7 @@ impl Renderer {
             scene,
             width,
             height,
+            drawn_size: (width, height),
             frame_index,
             exposure: profile::exposure_from_ev100(ev100),
             previous_view,
@@ -903,13 +963,15 @@ impl Renderer {
             scene,
             width,
             height,
+            drawn_size,
             ..
         } = request;
         let is_window = kind == FrameKind::Window;
         let is_shown = request.display.is_some();
         let is_temporal =
             self.is_pass_on(Pass::TemporalAntiAliasing) && kind != FrameKind::Metering;
-        let resolution = Vec2::new(width as f32, height as f32);
+        let resolution = Vec2::new(drawn_size.0 as f32, drawn_size.1 as f32);
+        let resolution_share = resolution.y / height as f32;
         let mut weather = scene.weather;
         if !self.is_pass_on(Pass::Clouds) || self.is_material_test_shown {
             weather.cloud_coverage = 0.0;
@@ -924,12 +986,13 @@ impl Renderer {
             resolution,
             request.frame_index,
             if is_temporal {
-                jitter(request.frame_index)
+                jitter(request.frame_index, jitter_count(resolution_share))
             } else {
                 Vec2::ZERO
             },
             &request.previous_view,
         );
+        uniforms.resolution_share = resolution_share;
         uniforms.weather = WeatherUniforms::new(
             &weather,
             &self.light_passes.vegetation.air,
@@ -978,7 +1041,7 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
-        let mut images = FrameImages::new(width, height, request.display);
+        let mut images = FrameImages::new(drawn_size.0, drawn_size.1, request.display);
         let interface = request
             .interface
             .filter(|frame| !frame.primitives.is_empty());
@@ -993,7 +1056,9 @@ impl Renderer {
                 Pass::Fog => weather.fog_density > 0.0,
                 Pass::Lamps => are_lamps_needed,
                 Pass::Clouds => weather.cloud_coverage > 0.0,
-                Pass::Reflections => !self.is_material_test_shown,
+                Pass::Reflections => {
+                    !self.is_material_test_shown && self.quality.level().reflection_steps.is_some()
+                }
                 Pass::TemporalAntiAliasing => is_temporal,
                 Pass::Exposure => matches!(kind, FrameKind::Window | FrameKind::Metering),
                 Pass::MotionBlur => request.shutter_share.is_some() && !is_scene_replaced,
@@ -1007,6 +1072,10 @@ impl Renderer {
             };
             if !is_needed || (!is_on && description.when_off == WhenOff::Skipped) {
                 continue;
+            }
+            if description.pass == Pass::TemporalAntiAliasing {
+                // From its result on, the images are as large as the one shown.
+                (images.width, images.height) = (width, height);
             }
             let outputs: Vec<wgpu::TextureView> = description
                 .outputs

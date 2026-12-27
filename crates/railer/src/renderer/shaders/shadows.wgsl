@@ -1,8 +1,8 @@
 // Shadows of the sun, for the shaders that light surfaces. Needs weather_model.wgsl. Must match
 // shadows.rs.
 
-const CASCADE_COUNT: u32 = 4u;
-const SHADOW_MAP_SIZE: f32 = 2048.0;
+// CASCADE_COUNT and SHADOW_MAP_SIZE come from the quality level.
+const MOST_CASCADES: u32 = 4u;
 // Share of a cascade, from its edges, over which it turns into the next one.
 const CASCADE_BLEND: f32 = 0.1;
 // Room for the filter at the edges.
@@ -26,7 +26,7 @@ struct ShadowCascade {
 }
 
 struct ShadowUniforms {
-    cascades: array<ShadowCascade, CASCADE_COUNT>,
+    cascades: array<ShadowCascade, MOST_CASCADES>,
     is_enabled: u32,
     padding_0: u32,
     padding_1: u32,

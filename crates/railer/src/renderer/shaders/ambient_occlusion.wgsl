@@ -8,8 +8,7 @@
 // Metres.
 const RADIUS: f32 = 1.2;
 const LARGEST_RADIUS_IN_PIXELS: f32 = 160.0;
-const SLICE_COUNT: u32 = 2u;
-const STEP_COUNT: u32 = 4u;
+// OCCLUSION_SLICE_COUNT and OCCLUSION_STEP_COUNT come from the quality level.
 // Fits in 16 bits.
 const LARGEST_DISTANCE: f32 = 60000.0;
 
@@ -50,8 +49,8 @@ fn fragment_horizons(@builtin(position) position: vec4<f32>) -> @location(0) vec
     let step_noise = interleaved_gradient_noise(position.yx + 17.0);
 
     var visibility = 0.0;
-    for (var slice = 0u; slice < SLICE_COUNT; slice++) {
-        let slice_angle = (f32(slice) + slice_noise) * PI / f32(SLICE_COUNT);
+    for (var slice = 0u; slice < OCCLUSION_SLICE_COUNT; slice++) {
+        let slice_angle = (f32(slice) + slice_noise) * PI / f32(OCCLUSION_SLICE_COUNT);
         let screen_direction = vec2<f32>(cos(slice_angle), sin(slice_angle));
         let slice_direction = vec3<f32>(screen_direction, 0.0);
         let sideways = slice_direction
@@ -69,8 +68,8 @@ fn fragment_horizons(@builtin(position) position: vec4<f32>) -> @location(0) vec
             let side = f32(side_index) * 2.0 - 1.0;
             let open_horizon = cos(normal_angle + side * PI * 0.5);
             var horizon = open_horizon;
-            for (var step_index = 0u; step_index < STEP_COUNT; step_index++) {
-                let progress = (f32(step_index) + step_noise) / f32(STEP_COUNT);
+            for (var step_index = 0u; step_index < OCCLUSION_STEP_COUNT; step_index++) {
+                let progress = (f32(step_index) + step_noise) / f32(OCCLUSION_STEP_COUNT);
                 let pixel_distance =
                     max(progress * progress * radius_in_pixels, f32(step_index) + 1.0);
                 let offset = screen_direction * vec2<f32>(side, -side) * pixel_distance;
@@ -89,5 +88,5 @@ fn fragment_horizons(@builtin(position) position: vec4<f32>) -> @location(0) vec
             );
         }
     }
-    return vec2<f32>(saturate(visibility / f32(SLICE_COUNT)), distance);
+    return vec2<f32>(saturate(visibility / f32(OCCLUSION_SLICE_COUNT)), distance);
 }
