@@ -20,7 +20,8 @@ Train simulator in Rust with a homemade engine. First playable target: **free dr
 | GPU | wgpu, Vulkan backend on Windows and Linux |
 | Performance | 60 fps on a mid-range card, so far more on an RTX 4090 |
 | Licence | Non-commercial use only |
-| Large files | Outside git, published as archives |
+| Large files | Outside git, delivered inside the installer |
+| Releases | Windows installers only, made by hand. No continuous integration until it is needed |
 
 ## Licences
 
@@ -58,9 +59,10 @@ Git LFS works on a public repository, but the free tier stops at 10 GiB of stora
 
 - In git: code, text-to-cad and Blender scripts, `.ron` files.
 - Outside git, in `content-packs/`: terrain, models, textures, sounds.
-- Publishing: archives in **GitHub Releases**, free, under 2 GiB per file, with no stated download limit. A file in git gives the expected version and SHA-256 hash.
+- Publishing: one Windows installer per version in **GitHub Releases**, free, under 2 GiB per file, with no stated download limit. It holds the game and all its content.
+- `content/packs.json`, in git, gives the version and the SHA-256 hash of each pack that goes with the code.
 - Commands to pack, check, install and assemble the game: [PACKAGING.md](PACKAGING.md).
-- An archive is published or copied elsewhere at every stage. Until that is done, only one copy exists, on the PC.
+- The archives of the packs are copied elsewhere at every stage. Until that is done, only one copy exists, on the PC.
 
 ## Rendering: wgpu
 

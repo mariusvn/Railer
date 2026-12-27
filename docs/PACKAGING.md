@@ -1,6 +1,6 @@
 # Packaging
 
-Models, textures, sounds and terrain are in `content-packs/`, outside git. `tools/content_packs.py` turns them into archives for GitHub Releases, and `content/packs.json`, kept in git, says which archives this version of the game expects. The tool only needs Python 3.10 or later, and never uses the network.
+Models, textures, sounds and terrain are in `content-packs/`, outside git. `tools/content_packs.py` turns them into archives, for backups and to move them to another computer, and `content/packs.json`, kept in git, says which archives this version of the game expects. The tool only needs Python 3.10 or later, and never uses the network.
 
 | Command | Effect |
 |---|---|
@@ -21,15 +21,18 @@ A command that fails, or a `check` that finds a difference, ends with exit code 
 
 Do not run `pack` while the editor or a script is writing in `content-packs/`: the archive would hold unfinished files.
 
-## Publishing
+## Releases
 
-1. Run `pack`, and fix each `MISSING before publishing` line.
-2. Upload the new archives and `build/packs/ATTRIBUTIONS.md` to a GitHub release, by hand.
-3. Commit `content/packs.json`.
+Players only get **Windows installers**, on GitHub Releases. They are made by hand: there is no continuous integration until it is needed. The archives are not published on their own.
 
-## Installing
+1. Run `pack`, fix each `MISSING before publishing` line, and commit `content/packs.json`.
+2. Build the game with `cargo build --release -p railer`, then run `game`. `build/railer/` then holds everything the player needs, licences and credits included.
+3. Make the installer from that folder. **Its script is not written yet.** The game reads its content from its own folder and the editor writes routes there, so it has to be installed where the player can write.
+4. Try the installer on a clean account, then upload it to a GitHub release, by hand.
 
-Download the archives of the release into one folder, then run `install` on it. The hash is verified before anything is extracted, then the files go to a temporary folder that takes the place of the pack.
+## Installing the packs from archives
+
+Put the archives in one folder, then run `install` on it. The hash is verified before anything is extracted, then the files go to a temporary folder that takes the place of the pack.
 
 A pack that differs from the manifest is not touched, whether it was edited here or is simply an older version: the tool cannot tell them apart. `--replace` installs the new one and moves the old one to `content-packs/replaced/`.
 

@@ -96,7 +96,6 @@
     {"id": "G7", "stage": "7", "status": "in progress", "stream": "Gate", "kind": "gate", "name": "GATE 7: v0.1, polish and performance targets", "tokens": 260, "machine_minutes": 75, "after": ["G6", "Q3", "Q4", "Q5", "Q6", "Q7", "Q9", "K1"]}
   ],
   "user_inputs": [
-    {"id": "U1", "name": "Name or pseudonym for the copyright line", "needed_by": "G1", "without_it": "The licence file keeps a placeholder"},
     {"id": "U2", "name": "TER series seen on the line, cab photos", "needed_by": "Z1", "without_it": "Built from public documents, with estimated values flagged"},
     {"id": "U3", "name": "Photos of the three stations", "needed_by": "B1", "without_it": "Façades rely on public images and are less accurate"},
     {"id": "U4", "name": "Reference photos (place, time, weather, lens)", "needed_by": "GR2", "without_it": "Realism can only be judged by eye"},

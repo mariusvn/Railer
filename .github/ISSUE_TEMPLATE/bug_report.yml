@@ -1,0 +1,34 @@
+name: Bug
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you did, what you expected, and what you got. Pictures help.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: That of the installer, or the commit if you built the game yourself.
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Graphics card and driver version
+    validations:
+      required: true
+  - type: input
+    id: place
+    attributes:
+      label: Route, train, time and weather
+      placeholder: Vic-Mireval - Sète, Z 27500, 16:00, rain
+  - type: textarea
+    id: messages
+    attributes:
+      label: Messages of the console
+      render: text

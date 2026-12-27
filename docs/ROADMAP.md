@@ -27,7 +27,6 @@ What "done" does not cover yet:
 - **Rain, night and reflections** were looked at in the game, but their light levels are estimates.
 - **Sounds** are synthesised. Those of the train were judged good enough for now by the user. Those of the rain and the wipers have only been measured, never listened to.
 - **Frame rate** holds on the RTX 4090. The Low and Medium levels are estimates: nothing has been measured on a mid-range card (U7).
-- **Licence file**: the copyright line still has a placeholder name (U1).
 
 ![Gantt chart to v0.1](roadmap/gantt.svg)
 
@@ -109,7 +108,6 @@ These have no duration in the chart because the wait does not depend on us. None
 <!-- generated:inputs -->
 | Input | What | Needed by | Without it |
 |---|---|---|---|
-| **U1** | Name or pseudonym for the copyright line | G1, passed: still welcome | The licence file keeps a placeholder |
 | **U2** | TER series seen on the line, cab photos | Z1, passed: still welcome | Built from public documents, with estimated values flagged |
 | **U3** | Photos of the three stations | B1, passed: still welcome | Façades rely on public images and are less accurate |
 | **U4** | Reference photos (place, time, weather, lens) | GR2, passed: still welcome | Realism can only be judged by eye |
