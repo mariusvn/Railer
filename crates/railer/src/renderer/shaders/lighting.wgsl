@@ -7,6 +7,10 @@
 @group(3) @binding(4) var ambient_occlusion_image: texture_2d<f32>;
 @group(3) @binding(5) var contact_shadow_image: texture_2d<f32>;
 
+// Leaves point everywhere and hide one another: they do not shine together like the smooth crown or
+// meadow whose normal they have, which would be white against the sun.
+const LEAF_SHINE: f32 = 0.3;
+
 @fragment
 fn fragment_lighting(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let pixel = vec2<i32>(position.xy);
@@ -28,23 +32,30 @@ fn fragment_lighting(@builtin(position) position: vec4<f32>) -> @location(0) vec
 
     let sun_visible = sun_visibility(surface_position, normal, vec2<u32>(position.xy))
         * textureLoad(contact_shadow_image, pixel, 0).r;
+    let is_leaf = surface.a > 0.0;
+    // Distant grass turns little by little into plain ground.
+    let leaf_share = saturate(surface.a * 4.0);
     var ambient_occlusion = textureLoad(ambient_occlusion_image, pixel, 0).r;
-    if surface.a > 0.0 {
-        // The colour of the plants already holds the shade inside them.
-        ambient_occlusion = mix(ambient_occlusion, 1.0, 0.6);
+    var metallic = material.y;
+    if is_leaf {
+        // Their colour already holds the shade of the closest leaves, and `material.y` that of the crown.
+        ambient_occlusion = mix(ambient_occlusion, 1.0, 0.5 * leaf_share) * (1.0 - material.y);
+        metallic = 0.0;
     }
     let light = reflect_light(
         surface_position,
         normal,
         select(base_color, vec3<f32>(0.0), is_emissive),
-        material.y,
+        metallic,
         material.x,
         sun_visible,
-        ambient_occlusion * sky_visibility(surface_position, normal),
+        ambient_occlusion,
+        surroundings(surface_position, normal),
     );
-    var color = light.diffuse + light.specular;
-    if surface.a > 0.0 {
-        color += light_through_leaves(surface_position, normal, base_color, surface.a, vec2<u32>(position.xy));
+    var color = light.diffuse + light.specular * mix(1.0, LEAF_SHINE, leaf_share);
+    if is_leaf {
+        color += (1.0 - material.y)
+            * light_through_leaves(surface_position, normal, base_color, surface.a, vec2<u32>(position.xy));
     }
     if flags != 0u {
         color += base_color * decode_luminance(material.z) * frame.exposure;

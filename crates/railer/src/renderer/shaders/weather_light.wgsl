@@ -39,6 +39,23 @@ fn sky_irradiance(normal: vec3<f32>) -> vec3<f32> {
         + night_radiance(normal.y * 0.5 + 0.5) * PI;
 }
 
+// What hides the sky, such as a roof or leaves, sends back this share of the light of the ground.
+const HIDING_REFLECTANCE: f32 = 0.3;
+
+// The same light, where only a share of the sky is seen, and where the ground around only receives a
+// share of what lights an open ground.
+fn ambient_irradiance(normal: vec3<f32>, sky_seen: f32, ground_light: f32) -> vec3<f32> {
+    let down = vec3<f32>(0.0, -1.0, 0.0);
+    // Shares of what a level surface facing it receives.
+    let above = normal.y * 0.5 + 0.5;
+    let open_ground = sky_irradiance(down);
+    let from_open_ground = open_ground * (1.0 - above);
+    let from_sky = max(sky_irradiance(normal) - from_open_ground, vec3<f32>(0.0));
+    let from_ground = open_ground * ground_light
+        * (1.0 - above + HIDING_REFLECTANCE * (1.0 - sky_seen) * above);
+    return from_sky * sky_seen + from_ground;
+}
+
 fn sky_reflection(direction: vec3<f32>, roughness: f32) -> vec3<f32> {
     return mix(
         clear_sky_reflection(direction, roughness) + night_radiance(direction.y * 4.0 + 0.5),

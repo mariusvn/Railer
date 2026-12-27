@@ -32,7 +32,8 @@ fn fragment_thin_mesh(fragment: MeshFragment) -> ThinOutput {
         fragment.material.x,
         roughness,
         sun_visibility(fragment.camera_relative_position, normal, vec2<u32>(fragment.position.xy)),
-        sky_visibility(fragment.camera_relative_position, normal),
+        1.0,
+        surroundings(fragment.camera_relative_position, normal),
     );
     if fragment.width_in_pixels >= 1.0 {
         discard;
@@ -76,7 +77,8 @@ fn fragment_glass(
         fragment.material.x,
         roughness,
         sun_visibility(fragment.camera_relative_position, normal, vec2<u32>(fragment.position.xy)),
-        sky_visibility(fragment.camera_relative_position, normal),
+        1.0,
+        surroundings(fragment.camera_relative_position, normal),
     );
     // What is reflected does not go through the glass.
     let reflected = max(light.reflectance.r, max(light.reflectance.g, light.reflectance.b));

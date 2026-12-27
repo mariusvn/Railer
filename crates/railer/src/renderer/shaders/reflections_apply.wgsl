@@ -11,7 +11,8 @@ fn fragment_reflections(@builtin(position) position: vec4<f32>) -> @location(0) 
         discard;
     }
     let surface = read_surface(pixel, depth);
-    if surface.roughness >= LARGEST_ROUGHNESS {
+    // Wet leaves keep the sky of lighting.wgsl, which also knows their shade.
+    if surface.roughness >= LARGEST_ROUGHNESS || surface.transmission > 0.0 {
         discard;
     }
 
@@ -47,9 +48,10 @@ fn fragment_reflections(@builtin(position) position: vec4<f32>) -> @location(0) 
     let specular_color = mix(vec3<f32>(0.04), surface.base_color, surface.metallic);
     let reflectance =
         environment_reflectance(specular_color, environment_terms(roughness, normal_dot_camera));
-    let sky_visible =
-        surface.ambient_occlusion * sky_visibility(surface.position, surface.normal);
-    let sky = sky_reflection(reflect(direction, surface.normal), roughness)
+    let reflected_direction = reflect(direction, surface.normal);
+    let sky_visible = surface.ambient_occlusion
+        * surroundings_towards(reflected_direction, surroundings(surface.position, surface.normal));
+    let sky = sky_reflection(reflected_direction, roughness)
         * reflection_visibility(normal_dot_camera, sky_visible, roughness);
     let change = reflectance * (found.rgb - sky * found.a);
     return vec4<f32>(change * air_transmittance(surface.position), 0.0);

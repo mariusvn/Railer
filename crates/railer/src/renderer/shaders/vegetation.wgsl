@@ -13,7 +13,10 @@ const BARK_EDGE: f32 = 0.25;
 const OPACITY_LIMIT: f32 = 0.5;
 const LEAF_ROUGHNESS: f32 = 0.85;
 // Share of the sunlight on the back of the leaves that goes through them.
-const LEAF_TRANSMISSION: f32 = 0.5;
+const LEAF_TRANSMISSION: f32 = 0.4;
+// Per metre from the outside of the crown: how fast the leaves hide the sky from one another.
+const CROWN_DENSITY: f32 = 0.35;
+const DEEPEST_CROWN_SHADE: f32 = 0.5;
 // Each level of detail takes the place of the previous one over this last share of its range.
 const FADE_SHARE: f32 = 0.2;
 // Metres between a leaf and the shadow it casts on its own plant.
@@ -32,6 +35,11 @@ struct Variant {
     impostor_corner: vec2<f32>,
     impostor_size: f32,
     impostor_layer: u32,
+    // Metres from the foot to the middle of the leaves, then half of their height and of their width.
+    leaves_middle: f32,
+    leaves_half_height: f32,
+    leaves_radius: f32,
+    padding: f32,
 }
 
 // Shares its place with `frame`, which the shadow maps do not use.
@@ -107,6 +115,15 @@ fn trunk_sway(plant: Plant, flexibility: f32, height_share: f32, push: vec2<f32>
     return push * rocking * flexibility * plant.scale * height_share * height_share;
 }
 
+// How much darker the light of the sky is among the leaves than outside of them. `offset` goes from the
+// middle of the leaves, in metres for a scale of 1. The models and the impostors must use the same
+// shade, or plants would change when one takes the place of the other.
+fn crown_shade(offset: vec3<f32>, half_height: f32, radius: f32) -> f32 {
+    let place = vec2<f32>(length(offset.xz) / radius, offset.y / half_height);
+    let depth = saturate(1.0 - length(place)) * min(radius, half_height);
+    return min(1.0 - exp(-CROWN_DENSITY * depth), DEEPEST_CROWN_SHADE);
+}
+
 struct PlantVertex {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -143,7 +160,8 @@ struct PlantFragment {
     @location(1) texture_coordinates: vec2<f32>,
     // x, y and w clip coordinates.
     @location(2) previous_position: vec3<f32>,
-    @location(3) occlusion: f32,
+    // Occlusion of the foliage, then shade of the crown.
+    @location(3) occlusion_and_shade: vec2<f32>,
     @location(4) @interpolate(flat) tint: f32,
     // Kept where the noise is between these two values.
     @location(5) @interpolate(flat) kept: vec2<f32>,
@@ -179,7 +197,11 @@ fn place_plant_vertex(vertex: PlantVertex, index: u32, instance: vec4<u32>, is_l
     fragment.texture_coordinates = vertex.texture_coordinates;
     fragment.previous_position =
         (frame.previous_view_projection * vec4<f32>(steady_position + previous_sway, 1.0)).xyw;
-    fragment.occlusion = vertex.movement.w;
+    let from_leaves_middle = vertex.position - vec3<f32>(0.0, variant.leaves_middle, 0.0);
+    fragment.occlusion_and_shade = vec2<f32>(
+        vertex.movement.w,
+        crown_shade(from_leaves_middle, variant.leaves_half_height, variant.leaves_radius),
+    );
     fragment.tint = plant.tint;
     fragment.kept = select(vec2<f32>(fades.x, 1.0), vec2<f32>(fades.y, fades.x), is_light);
     fragment.layer = variant.leaves_layer;
@@ -232,11 +254,12 @@ fn fragment_plant(fragment: PlantFragment) -> GeometryOutput {
     // be turned towards the camera: half of the pieces would be lit from the wrong side.
     var output: GeometryOutput;
     output.base_color = vec4<f32>(
-        surface.rgb * fragment.occlusion * tint_color(fragment.tint),
+        surface.rgb * fragment.occlusion_and_shade.x * tint_color(fragment.tint),
         select(0.0, LEAF_TRANSMISSION, is_leaf),
     );
     output.normal = encode_normal(normalize(fragment.normal));
-    output.material = vec4<f32>(LEAF_ROUGHNESS, 0.0, 0.0, 0.0);
+    output.material =
+        vec4<f32>(LEAF_ROUGHNESS, select(0.0, fragment.occlusion_and_shade.y, is_leaf), 0.0, 0.0);
     output.motion = motion_from(fragment.position.xy, fragment.previous_position);
     return output;
 }
@@ -344,6 +367,11 @@ struct ImpostorFragment {
     @location(10) @interpolate(flat) images: vec4<f32>,
     // Its tint, and the noise up to which it is drawn.
     @location(11) @interpolate(flat) tint_and_kept: vec2<f32>,
+    // From the middle of the leaves, in the size of the model. The axes do not matter: they only turn
+    // around the trunk.
+    @location(12) from_leaves_middle: vec3<f32>,
+    // Half of the height and of the width of the leaves, then the scale of the plant.
+    @location(13) @interpolate(flat) leaves_size_and_scale: vec3<f32>,
 }
 
 // Out of every image.
@@ -404,6 +432,10 @@ fn vertex_impostor(
     fragment.images =
         vec4<f32>(variant.impostor_corner, variant.impostor_size, f32(variant.impostor_layer));
     fragment.tint_and_kept = vec2<f32>(plant.tint, fades.y * fades.z);
+    fragment.from_leaves_middle = turned(corner, plant.turn) * variant.frame_radius
+        + vec3<f32>(0.0, variant.center_height - variant.leaves_middle, 0.0);
+    fragment.leaves_size_and_scale =
+        vec3<f32>(variant.leaves_half_height, variant.leaves_radius, plant.scale);
     return fragment;
 }
 
@@ -473,7 +505,8 @@ fn fragment_impostor(fragment: ImpostorFragment) -> ImpostorOutput {
         discard;
     }
 
-    let position = fragment.plane_position + fragment.to_camera * (height / opacity);
+    let towards_camera = fragment.to_camera * (height / opacity);
+    let position = fragment.plane_position + towards_camera;
     let clip_position = frame.jittered_view_projection * vec4<f32>(position, 1.0);
     let previous_position = position
         + vec3<f32>(fragment.previous_sway.x, 0.0, fragment.previous_sway.y);
@@ -483,7 +516,13 @@ fn fragment_impostor(fragment: ImpostorFragment) -> ImpostorOutput {
     output.base_color =
         vec4<f32>(color / opacity * tint_color(fragment.tint_and_kept.x), LEAF_TRANSMISSION);
     output.normal = encode_normal(normalize(world_normal));
-    output.material = vec4<f32>(LEAF_ROUGHNESS, 0.0, 0.0, 0.0);
+    let leaves_size = fragment.leaves_size_and_scale;
+    let shade = crown_shade(
+        fragment.from_leaves_middle + towards_camera / leaves_size.z,
+        leaves_size.x,
+        leaves_size.y,
+    );
+    output.material = vec4<f32>(LEAF_ROUGHNESS, shade, 0.0, 0.0);
     output.motion = motion_from(
         fragment.position.xy,
         (frame.previous_view_projection * vec4<f32>(previous_position, 1.0)).xyw,

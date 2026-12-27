@@ -25,7 +25,7 @@ use railer_sim::track::Track;
 use serde::Serialize;
 
 pub use plan::{Viewer, Way};
-pub use sky_visibility::{SKY_CELLS_PER_SIDE, SkyGrid};
+pub use sky_visibility::{SKY_CELLS_PER_SIDE, SkyCell, SkyGrid};
 
 use crate::building_mesh;
 use crate::renderer::{

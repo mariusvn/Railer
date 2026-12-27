@@ -30,7 +30,8 @@ fn read_surface(pixel: vec2<i32>, depth: f32) -> LitSurface {
     surface.normal = decode_normal(textureLoad(normal_image, pixel, 0).xy);
     surface.base_color = select(base_color.rgb, vec3<f32>(0.0), is_emissive);
     surface.transmission = base_color.a;
-    surface.metallic = material.y;
+    // For leaves, this holds how deep they are in the crown.
+    surface.metallic = select(material.y, 0.0, base_color.a > 0.0);
     surface.roughness = material.x;
     surface.ambient_occlusion = textureLoad(ambient_occlusion_image, pixel, 0).r;
     return surface;

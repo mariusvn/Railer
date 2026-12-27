@@ -14,12 +14,13 @@
     // At full intensity, the shutter stays open for 1/60 s.
     motion_blur_intensity: 0.8,
     // How strongly dark and bright parts are brought closer to each other. 0 changes nothing.
-    local_exposure_shadows: 0.25,
+    local_exposure_shadows: 0.2,
     local_exposure_highlights: 0.2,
-    // Colour mood. Neutral: 0, 1 and 1.
+    // Colour mood. Neutral: 0, 1 and 1. AgX alone is flat: a little contrast around middle grey makes
+    // the sun look like the sun, and the shade like the shade.
     warmth: 0.0,
-    contrast: 1.0,
-    saturation: 1.0,
+    contrast: 1.12,
+    saturation: 1.1,
     // Used when the atmosphere is off.
     sun_illuminance_lux: 100000.0,
     sky_illuminance_lux: 20000.0,

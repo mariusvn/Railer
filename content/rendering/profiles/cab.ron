@@ -16,10 +16,10 @@
     // How strongly dark and bright parts are brought closer to each other. 0 changes nothing.
     local_exposure_shadows: 0.5,
     local_exposure_highlights: 0.35,
-    // Colour mood. Neutral: 0, 1 and 1.
+    // Colour mood. Neutral: 0, 1 and 1. Less contrast than outside, for the dark parts of the desk.
     warmth: 0.0,
-    contrast: 1.0,
-    saturation: 1.0,
+    contrast: 1.06,
+    saturation: 1.08,
     // Used when the atmosphere is off.
     sun_illuminance_lux: 100000.0,
     sky_illuminance_lux: 20000.0,

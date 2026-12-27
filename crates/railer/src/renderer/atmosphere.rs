@@ -163,6 +163,11 @@ impl Atmosphere {
             view_dimension,
             multisampled: false,
         };
+        let cells_type = wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Uint,
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+            multisampled: false,
+        };
         let layout_entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::VERTEX_FRAGMENT | wgpu::ShaderStages::COMPUTE,
@@ -182,16 +187,10 @@ impl Atmosphere {
                     wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 ),
                 layout_entry(6, uniform_type(sky_visibility.uniform_buffer.size())),
-                layout_entry(
-                    7,
-                    wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Uint,
-                        view_dimension: wgpu::TextureViewDimension::D2Array,
-                        multisampled: false,
-                    },
-                ),
+                layout_entry(7, cells_type),
                 layout_entry(8, table_type(wgpu::TextureViewDimension::D3)),
                 layout_entry(9, uniform_type(lamps.uniform_buffer.size())),
+                layout_entry(10, cells_type),
             ],
         });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -208,6 +207,10 @@ impl Atmosphere {
                 bind(7, wgpu::BindingResource::TextureView(&sky_visibility.cells)),
                 bind(8, wgpu::BindingResource::TextureView(&fog_volume)),
                 bind(9, lamps.uniform_buffer.as_entire_binding()),
+                bind(
+                    10,
+                    wgpu::BindingResource::TextureView(&sky_visibility.canopies),
+                ),
             ],
         });
         Self {
