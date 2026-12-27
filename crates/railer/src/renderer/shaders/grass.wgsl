@@ -4,7 +4,7 @@
 // Each tuft has its own distance at which it grows out of the ground, which only depends on its rank.
 // The coarser levels go on under the finer ones, so nothing is ever replaced by something else.
 //
-// To be used after common.wgsl, geometry_buffer.wgsl and vegetation_air.wgsl.
+// To be used after common.wgsl, geometry_buffer.wgsl, detail_focus.wgsl and vegetation_air.wgsl.
 
 const TUFTS_PER_PATCH: u32 = 1225u;
 // Metres, on each side, for the finest level.
@@ -13,7 +13,8 @@ const SHAPES_PER_LEVEL: u32 = 4u;
 const MOST_BLADES: u32 = 28u;
 const LARGEST_HEIGHT: f32 = 0.95;
 const GRASS_TRANSMISSION: f32 = 0.45;
-// Metres from the camera between which grass takes the look of the ground seen from far away.
+// Between these distances, given by the detail focus, grass takes the look of the ground seen from far
+// away.
 const MELTING_START: f32 = 15.0;
 const MELTING_END: f32 = 160.0;
 // Metres from the camera to which the wake of a train is worth its cost.
@@ -44,14 +45,14 @@ struct GrassFragment {
 }
 
 // How much of a blade is out of the ground, from 0 to 1.
-fn grown_share(view_distance: f32, rank: f32, threshold: f32, level: vec4<f32>) -> f32 {
+fn grown_share(detail_metres: f32, rank: f32, threshold: f32, level: vec4<f32>) -> f32 {
     // Same as `level_share` in grass_drawer.rs.
-    let thinned = min(level.x / max(view_distance, 0.1), 1.0);
-    let share = thinned * saturate((level.y - view_distance) / (level.y * 0.35));
+    let thinned = min(level.x / max(detail_metres, 0.1), 1.0);
+    let share = thinned * saturate((level.y - detail_metres) / (level.y * 0.35));
     var grown = saturate((share * 1.25 - rank) * 4.0);
     if level.z > 0.0 {
         let start = level.z * (0.6 + 0.4 * rank);
-        grown *= saturate((view_distance - start) / (level.z * 0.3));
+        grown *= saturate((detail_metres - start) / (level.z * 0.3));
     }
     return saturate(grown * 1.6 - 0.6 * threshold);
 }
@@ -139,9 +140,11 @@ fn vertex_grass(
 
     // Now, then in the previous image: where it was, and how much it had grown.
     let view_distance = length(foot);
-    let previous_distance = length(foot + vegetation.camera_movement);
-    let grown = grown_share(view_distance, tuft.y, blade.threshold, level);
-    let previous_grown = grown_share(previous_distance, tuft.y, blade.threshold, level);
+    let detail_metres = detail_distance(foot, vegetation.detail_metric);
+    let previous_detail_metres =
+        detail_distance(foot + vegetation.camera_movement, vegetation.detail_metric);
+    let grown = grown_share(detail_metres, tuft.y, blade.threshold, level);
+    let previous_grown = grown_share(previous_detail_metres, tuft.y, blade.threshold, level);
     let full_height = tuft.x * LARGEST_HEIGHT * blade.height;
     let push = grass_push(foot, 0.0, vegetation.gust_travel, view_distance);
     let previous_push =
@@ -159,11 +162,11 @@ fn vertex_grass(
         phase,
     );
 
-    // Wider with distance, as there are fewer of them, and never thinner than a pixel. They mostly
-    // face the camera, but not all in the same way.
+    // Wider where there are fewer of them, and never thinner than a pixel. They mostly face the
+    // camera, but not all in the same way.
     let pixel_size =
         2.0 * tan(frame.vertical_field_of_view * 0.5) * view_distance / frame.resolution.y;
-    let width = max(blade.width * profile * (1.0 + view_distance / 18.0), pixel_size * 1.1);
+    let width = max(blade.width * profile * (1.0 + detail_metres / 18.0), pixel_size * 1.1);
     let towards_side = normalize(vec3<f32>(foot.z + 0.0001, 0.0, -foot.x));
     let own_side = normalize(vec3<f32>(-lean.y + 0.0001, 0.0, lean.x));
     let across = normalize(
@@ -175,7 +178,7 @@ fn vertex_grass(
         + vec3<f32>(root.x, dot(root, ground_slope) - buried, root.y)
         + across * (side * width * 0.5 * saturate(grown * 4.0));
 
-    let melting = smoothstep(MELTING_START, MELTING_END, view_distance);
+    let melting = smoothstep(MELTING_START, MELTING_END, detail_metres);
     let hue = saturate(tuft.z + 0.3 * progress - 0.12 + (blade.threshold - 0.5) * 0.35);
     // Ears are the first to dry.
     var own_color = mix(GREEN_BLADE, DRY_BLADE, saturate(hue + 0.3 * blade.stem));

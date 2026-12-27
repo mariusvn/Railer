@@ -137,6 +137,30 @@ pub struct Lamp {
     pub focus: f32,
 }
 
+/// Where the train goes, seen from its front: the levels of detail are better there. It does not depend
+/// on where the camera looks.
+#[derive(Clone, Copy, Debug)]
+pub struct DetailFocus {
+    pub origin: DVec3,
+    /// Of the track there, as x and z in the world. A unit vector.
+    pub axis: Vec2,
+    /// Curvature of the track ahead, per metre, positive to the right.
+    pub bend: f32,
+    /// From 0, where nothing is preferred, to 1.
+    pub strength: f32,
+}
+
+impl Default for DetailFocus {
+    fn default() -> Self {
+        Self {
+            origin: DVec3::ZERO,
+            axis: Vec2::NEG_Y,
+            bend: 0.0,
+            strength: 0.0,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Scene {
     pub camera: Camera,
@@ -153,6 +177,7 @@ pub struct Scene {
     pub lamps: Vec<Lamp>,
     /// How lit the windows are, from 0 by day to 1.
     pub night_share: f32,
+    pub detail_focus: DetailFocus,
     /// Off in the plan of the editor, seen from far above the air.
     pub has_haze: bool,
     /// Decides of the exposure.
