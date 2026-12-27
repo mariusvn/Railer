@@ -152,14 +152,14 @@ pub const ACTIONS: [ActionDescription; 23] = [
     describe(
         Action::Acknowledge,
         "Acknowledge signal",
-        KeyCode::KeyC,
+        KeyCode::Enter,
         Some(GamepadInput::RightShoulder),
     ),
     describe(
         Action::PassClosedSignal,
         "Pass closed signal",
-        KeyCode::KeyX,
-        Some(GamepadInput::LeftShoulder),
+        KeyCode::KeyC,
+        None,
     ),
     describe(
         Action::CabView,

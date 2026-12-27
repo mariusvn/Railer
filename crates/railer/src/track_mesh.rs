@@ -118,6 +118,8 @@ const WIDEST_PORTAL: f64 = 30.0;
 const PORTAL_BEAM_HEIGHT: f64 = 7.2;
 /// Metres along the track that a support can move to hang from the portal of another track.
 const LONGEST_SUPPORT_MOVE: f64 = 12.0;
+/// Along the track, between a support and a signal or a sign.
+const SIGNAL_CLEARANCE: f64 = 3.5;
 /// Metres between the points used to find what stands near a mast.
 const OBSTACLE_SPACING: f64 = 5.0;
 
@@ -836,6 +838,8 @@ fn bed_section(
 
 /// What a mast must not stand in.
 struct Obstacles {
+    /// On the tracks, beside or below each signal and sign.
+    signals: Vec<DVec3>,
     /// Points of all tracks.
     tracks: Vec<(SegmentId, DVec3)>,
     platforms: Vec<PlatformPoint>,
@@ -889,7 +893,35 @@ impl Obstacles {
                 }
             }));
         }
-        Self { tracks, platforms }
+        let signals = track
+            .signals()
+            .iter()
+            .map(|signal| (signal.segment, signal.distance))
+            .chain(
+                track
+                    .signs()
+                    .iter()
+                    .map(|sign| (sign.segment, sign.distance)),
+            )
+            .filter_map(|(id, distance)| Some(track.segment(id)?.pose_at(distance).position))
+            .collect();
+        Self {
+            signals,
+            tracks,
+            platforms,
+        }
+    }
+
+    /// Metres along the track that bring a support there clear of the signals.
+    fn move_from_signals(&self, pose: &TrackPose) -> f64 {
+        self.signals
+            .iter()
+            .map(|&signal| signal - pose.position)
+            .filter(|to_signal| to_signal.with_y(0.0).length() < WIDEST_PORTAL)
+            .map(|to_signal| to_signal.dot(pose.forward()))
+            .filter(|ahead| ahead.abs() < SIGNAL_CLEARANCE)
+            .min_by(|first, second| first.abs().total_cmp(&second.abs()))
+            .map_or(0.0, |ahead| ahead - SIGNAL_CLEARANCE.copysign(ahead))
     }
 
     /// How the wires of this segment are held there. `portals` holds the feet of those built so far.
@@ -956,15 +988,22 @@ fn distance_to_beam(position: DVec3, posts: &[DVec3; 2]) -> f64 {
 }
 
 /// Where the wires of a segment are held. The ends stay in place, because the wires go on in the next
-/// segment. The others can move a little to hang from a portal that is already there.
-fn support_distances(segment: &SegmentGeometry, portals: &[[DVec3; 2]]) -> Vec<f64> {
+/// segment. The others can move a little to hang from a portal that is already there, or to leave room
+/// for a signal.
+fn support_distances(
+    segment: &SegmentGeometry,
+    obstacles: &Obstacles,
+    portals: &[[DVec3; 2]],
+) -> Vec<f64> {
     let mut places: Vec<f64> = distances(0.0, segment.length(), LONGEST_SPAN).collect();
     let last = places.len() - 1;
     for place in &mut places[1..last] {
-        let position = segment.pose_at(*place).position;
+        let pose = segment.pose_at(*place);
+        let position = pose.position;
         let is_near =
             |posts: &&[DVec3; 2]| distance_to_beam(position, posts) < LONGEST_SUPPORT_MOVE;
         let Some(posts) = portals.iter().find(is_near) else {
+            *place += obstacles.move_from_signals(&pose);
             continue;
         };
         let moved = distances(
@@ -992,7 +1031,7 @@ fn build_catenary(
     obstacles: &Obstacles,
     portals: &mut Vec<[DVec3; 2]>,
 ) -> Vec<StaticMesh> {
-    let support_distances = support_distances(segment, portals);
+    let support_distances = support_distances(segment, obstacles, portals);
     let mut meshes = Vec::new();
     for (span_index, span) in support_distances.windows(2).enumerate() {
         let pose = segment.pose_at(span[0]);

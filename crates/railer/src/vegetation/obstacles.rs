@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use glam::{DVec2, DVec3};
 use railer_sim::format::scenery::SceneryFile;
-use railer_sim::format::track::{Side, StructureKind, TrackFile};
+use railer_sim::format::track::{Side, SignalMount, StructureKind, TrackFile, TravelDirection};
 use railer_sim::track::Track;
 
 /// A chord of this length stays within 2 cm of a curve of 150 m.
@@ -18,6 +18,11 @@ const CROWN_TO_TRACK: f64 = 2.5;
 const PLATFORM_REACH: f64 = 7.0;
 /// Between a trunk and a wall.
 const WALL_CLEARANCE: f64 = 0.6;
+/// Metres before a signal from which no tree may hide it, and from the axis of its track to the signal.
+const SIGHT_LENGTH: f64 = 250.0;
+const SIGNAL_OFFSET: f64 = 2.7;
+/// Metres between a crown and a sight line.
+const CROWN_TO_SIGHT: f64 = 0.5;
 /// Share of a crown that may go over a wall or a platform.
 const OVERHANG: f64 = 0.5;
 
@@ -25,6 +30,8 @@ const OVERHANG: f64 = 0.5;
 enum PathKind {
     Track,
     Platform,
+    /// From the driver to a signal.
+    Sight,
 }
 
 /// A straight piece of something long.
@@ -88,6 +95,29 @@ impl Obstacles {
                 PLATFORM_REACH / 2.0,
                 PathKind::Platform,
             );
+        }
+        for signal in &track_file.signals {
+            let Some(segment) = track.segment(signal.segment) else {
+                continue;
+            };
+            let approach = match signal.direction {
+                TravelDirection::Forward => -SIGHT_LENGTH,
+                TravelDirection::Backward => SIGHT_LENGTH,
+            };
+            // Seen from the start of the segment to its end.
+            let is_at_left = (signal.direction == TravelDirection::Forward)
+                == (signal.mount != SignalMount::Right);
+            let side = if is_at_left { 1.0 } else { -1.0 };
+            let pose = segment.pose_at(signal.distance);
+            let place = pose.position + pose.orientation * DVec3::X * side * SIGNAL_OFFSET;
+            let eye = segment.pose_at(signal.distance + approach).position;
+            obstacles.pieces.push(PathPiece {
+                start: DVec2::new(place.x, place.z),
+                end: DVec2::new(eye.x, eye.z),
+                // The clearance of the tracks is wider, and goes with the crown in the same way.
+                half_width: CROWN_TO_SIGHT - CROWN_TO_TRACK,
+                kind: PathKind::Sight,
+            });
         }
         obstacles
     }
@@ -186,7 +216,7 @@ impl Obstacles {
     pub fn is_clear(&self, position: DVec2, from_tracks: f64, from_others: f64) -> bool {
         let is_near_path = self.pieces.iter().any(|piece| {
             let clearance = match piece.kind {
-                PathKind::Track => from_tracks,
+                PathKind::Track | PathKind::Sight => from_tracks,
                 PathKind::Platform => from_others,
             };
             distance_to_line(position, piece.start, piece.end) < piece.half_width + clearance

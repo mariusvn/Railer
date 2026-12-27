@@ -31,6 +31,8 @@ const CONTROL_INERTIA: f64 = 0.04;
 
 /// In cd/m2, by day. At night the driver dims them.
 const LAMP_LUMINANCE: f32 = 4000.0;
+/// Of LS(SF): SAM S 703, a recommendation of the French safety authority.
+const FLASHES_PER_SECOND: f64 = 6.0;
 const SCREEN_LUMINANCE: f32 = 2000.0;
 const NIGHT_DIMMING: f32 = 0.001;
 /// In lux, at dusk, then in the middle of the night.
@@ -217,10 +219,9 @@ impl Cab {
                 let part = &self.parts[part_index];
                 match part.function.kind() {
                     PartKind::Lamp => {
-                        let is_dark_now = part
-                            .function
-                            .flashing_half_period(train)
-                            .is_some_and(|half| simulation.displayed_seconds() / half % 2.0 >= 1.0);
+                        let half_period = 0.5 / FLASHES_PER_SECOND;
+                        let is_dark_now = part.function.is_flashing(train)
+                            && simulation.displayed_seconds() / half_period % 2.0 >= 1.0;
                         let luminance = if part.function.is_on(train) && !is_dark_now {
                             LAMP_LUMINANCE * dimming
                         } else {

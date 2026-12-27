@@ -453,6 +453,7 @@ impl GameState {
     pub fn prepare_image(&mut self, renderer: &mut Renderer) {
         self.scene.has_haze = self.screen != Screen::Editor
             || self.scene.camera.vertical_field_of_view > TOP_FIELD_OF_VIEW;
+        renderer.move_switch_blades(|node| self.simulation.switch_position(node));
         self.update_vegetation(renderer);
     }
 
@@ -663,11 +664,11 @@ impl GameState {
                 sky_openness(leading.placement.wheelsets[0].position)
             }),
         };
-        let axle_crossings = self.simulation.take_axle_crossings();
+        let news = self.simulation.take_news();
         self.sound.update(
             &self.simulation,
             placed_vehicles,
-            axle_crossings,
+            news,
             listener,
             &rain,
             is_paused,

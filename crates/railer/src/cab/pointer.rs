@@ -295,6 +295,7 @@ impl GameState {
         let held_control = match function {
             PartFunction::Horn => Some("horn"),
             PartFunction::Acknowledge => Some("acknowledge"),
+            PartFunction::PassClosedSignal => Some("pass_closed_signal"),
             _ => None,
         };
         if let Some(control) = held_control {

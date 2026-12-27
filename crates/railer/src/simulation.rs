@@ -1,6 +1,6 @@
 //! Runs the simulation at its fixed step, and turns its trains into model instances.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,8 +9,10 @@ use anyhow::{Context, ensure};
 use glam::{DVec3, Vec3};
 use railer_sim::equipment::EquipmentSettings;
 use railer_sim::format::read_file;
-use railer_sim::format::track::{NodeId, SegmentId, TrackFile};
+use railer_sim::format::signalling::SignallingFile;
+use railer_sim::format::track::{NodeId, NodeKind, SegmentEnd, SegmentId, SignKind, TrackFile};
 use railer_sim::format::vehicle::{VehicleEnd, VehicleFile};
+use railer_sim::signals::Signalling;
 use railer_sim::track::{Direction, Path as TrackPath, Track, TrackPosition};
 use railer_sim::train::{DriverControls, Reverser, Train, TrainId, VehiclePlacement};
 use railer_sim::trip::{StopAssessment, Trip};
@@ -81,6 +83,14 @@ pub struct AxleCrossing {
     pub speed: f64,
 }
 
+/// What happened since the last frame, for the sounds.
+#[derive(Default)]
+pub struct SimulationNews {
+    pub axle_crossings: Vec<AxleCrossing>,
+    /// The player's train passed something that its driver has to acknowledge.
+    pub is_signal_repeated: bool,
+}
+
 /// Of a full service braking, once applied.
 struct ServiceBraking {
     /// Metres per second squared, on level track.
@@ -104,10 +114,14 @@ pub struct Simulation {
     loaded_models: HashMap<String, (ModelId, Arc<ModelSummary>)>,
     /// One per node of the leading vehicle: true for those that would be in front of the driver.
     hidden_in_cab_view: Vec<bool>,
-    /// Since they were last taken.
-    axle_crossings: Vec<AxleCrossing>,
+    news: SimulationNews,
     step_count: u64,
     placed_train_count: u16,
+    /// Changes when a trip starts, maybe on another track.
+    pub trip_count: u32,
+    /// The switches that the path of the player's train takes to their diverging track. Only used
+    /// without signalling.
+    diverging_switches: HashSet<NodeId>,
     /// Time not simulated yet, always shorter than a step after `advance`.
     remaining_seconds: f64,
 }
@@ -127,9 +141,11 @@ impl Simulation {
             vehicle_labels: BTreeMap::new(),
             loaded_models: HashMap::new(),
             hidden_in_cab_view: Vec::new(),
-            axle_crossings: Vec::new(),
+            news: SimulationNews::default(),
             step_count: 0,
             placed_train_count: 0,
+            trip_count: 0,
+            diverging_switches: HashSet::new(),
             remaining_seconds: 0.0,
         }
     }
@@ -161,6 +177,9 @@ impl Simulation {
         front_distance: f64,
         vehicles: &[LoadedVehicle],
     ) -> anyhow::Result<()> {
+        let track = &self.world.track;
+        self.world.signalling = Signalling::new(track, signalling_rules(track));
+        self.trip_count = self.trip_count.wrapping_add(1);
         self.place_player_train(trip, front_distance, vehicles)?;
         if let Some(train) = self.player_train_mut() {
             train.apply_service_brake();
@@ -227,8 +246,9 @@ impl Simulation {
             .map_or_else(Vec::new, |rig| rig.on_leading_body());
         self.vehicle_labels.insert(PLAYER_TRAIN, labels);
         self.world.trains.insert(PLAYER_TRAIN, train);
+        self.diverging_switches = diverging_switches(&self.world.track, &trip.path);
         self.trip = Some(trip);
-        self.axle_crossings.clear();
+        self.news = SimulationNews::default();
         self.placed_train_count = self.placed_train_count.wrapping_add(1);
         Ok(())
     }
@@ -299,15 +319,29 @@ impl Simulation {
             .min(f64::from(MAXIMUM_STEPS_PER_FRAME) * STEP_SECONDS);
         while self.remaining_seconds >= STEP_SECONDS {
             self.run_steps(1);
-            self.record_axle_crossings();
+            self.record_news();
             self.remaining_seconds -= STEP_SECONDS;
         }
     }
 
-    fn record_axle_crossings(&mut self) {
+    fn record_news(&mut self) {
         for &event in &self.world.events {
-            let Event::AxleCrossedNode { train, axle, node } = event else {
-                continue;
+            let (train, axle, node) = match event {
+                Event::AxleCrossedNode { train, axle, node } => (train, axle, node),
+                Event::SignalPassed { train, aspect, .. } => {
+                    self.news.is_signal_repeated |= train == PLAYER_TRAIN
+                        && self.world.signalling.aspect_at(aspect).is_repeated;
+                    continue;
+                }
+                Event::SignPassed { train, sign } => {
+                    let mut signs = self.world.track.signs().iter();
+                    self.news.is_signal_repeated |= train == PLAYER_TRAIN
+                        && signs.any(|known| {
+                            known.id == sign && matches!(known.kind, SignKind::SpeedAnnounced(_))
+                        });
+                    continue;
+                }
+                _ => continue,
             };
             let crossing_train = &self.world.trains[&train];
             let vehicle_of_axle = crossing_train
@@ -319,7 +353,7 @@ impl Simulation {
                 })
                 .nth(axle);
             if let Some((vehicle_index, place)) = vehicle_of_axle.zip(self.world.track.node(node)) {
-                self.axle_crossings.push(AxleCrossing {
+                self.news.axle_crossings.push(AxleCrossing {
                     train,
                     vehicle_index,
                     node,
@@ -328,6 +362,14 @@ impl Simulation {
                     speed: crossing_train.vehicles[vehicle_index].speed.abs(),
                 });
             }
+        }
+    }
+
+    /// From 0, set for the main track, to 1, for the diverging one.
+    pub fn switch_position(&self, node: NodeId) -> f64 {
+        match self.world.signalling.switch_position(node) {
+            Some(state) => state.diverging_share(),
+            None => f64::from(self.diverging_switches.contains(&node)),
         }
     }
 
@@ -344,8 +386,8 @@ impl Simulation {
             .map(|label| label.name.as_str())
     }
 
-    pub fn take_axle_crossings(&mut self) -> Vec<AxleCrossing> {
-        std::mem::take(&mut self.axle_crossings)
+    pub fn take_news(&mut self) -> SimulationNews {
+        std::mem::take(&mut self.news)
     }
 
     /// Since the start of the trip.
@@ -558,6 +600,35 @@ fn light_at_end(controls: &DriverControls, end: VehicleEnd) -> EndLight {
     } else {
         EndLight::TailLights
     }
+}
+
+/// Nothing when the track has no signals. Without its rules, a train runs as if there were none.
+// shortcut: every route is French, until the file of a route names its country.
+fn signalling_rules(track: &Track) -> Option<SignallingFile> {
+    if track.signals().is_empty() {
+        return None;
+    }
+    read_file(Path::new("content/signalling/france.ron"))
+        .inspect_err(|error| log::error!("the signals stay dark: {error:#}"))
+        .ok()
+}
+
+fn diverging_switches(track: &Track, path: &TrackPath) -> HashSet<NodeId> {
+    let segments: Vec<SegmentId> = path.segments().map(|step| step.segment).collect();
+    let is_taken = |stem: SegmentEnd, diverging: SegmentEnd| {
+        let [stem, diverging] = [stem, diverging]
+            .map(|(SegmentEnd::Start(segment) | SegmentEnd::End(segment))| segment);
+        segments
+            .windows(2)
+            .any(|pair| pair == [stem, diverging] || pair == [diverging, stem])
+    };
+    let switches = track.switches().iter();
+    switches
+        .filter(|node| {
+            matches!(node.kind, NodeKind::Switch { stem, diverging, .. } if is_taken(stem, diverging))
+        })
+        .map(|node| node.id)
+        .collect()
 }
 
 pub fn model_path(model: &str) -> PathBuf {

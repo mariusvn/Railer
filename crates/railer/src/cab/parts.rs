@@ -26,6 +26,7 @@ pub enum PartFunction {
     LeftDoors,
     RightDoors,
     Acknowledge,
+    PassClosedSignal,
     Pantograph,
     LineBreaker,
     Headlights,
@@ -45,6 +46,14 @@ pub enum PartFunction {
     WheelSlideLamp,
     /// Flashes when a closed signal has to be acknowledged, then stays on until an open one.
     ClosedSignalLamp,
+    /// Of the panel of the speed control: too fast, emergency braking, then the faults of the track and
+    /// of the train, which never happen.
+    KvbSpeedLamp,
+    KvbBrakeLamp,
+    KvbGroundLamp,
+    KvbTrainLamp,
+    /// In the button that lets a train pass a closed signal.
+    KvbPassLamp,
     InformationScreen,
     KvbScreen,
 }
@@ -79,6 +88,7 @@ impl PartFunction {
             | Self::LeftDoors
             | Self::RightDoors
             | Self::Acknowledge
+            | Self::PassClosedSignal
             | Self::Pantograph
             | Self::LineBreaker
             | Self::Headlights
@@ -96,7 +106,12 @@ impl PartFunction {
             | Self::LineBreakerLamp
             | Self::EmergencyBrakeLamp
             | Self::WheelSlideLamp
-            | Self::ClosedSignalLamp => PartKind::Lamp,
+            | Self::ClosedSignalLamp
+            | Self::KvbSpeedLamp
+            | Self::KvbBrakeLamp
+            | Self::KvbGroundLamp
+            | Self::KvbTrainLamp
+            | Self::KvbPassLamp => PartKind::Lamp,
             Self::InformationScreen | Self::KvbScreen => PartKind::Screen,
         }
     }
@@ -127,6 +142,11 @@ impl PartFunction {
             Self::DoorsLamp => "Doors",
             Self::WheelSlideLamp => "Wheel slide",
             Self::ClosedSignalLamp => "Closed signal passed",
+            Self::KvbSpeedLamp => "Speed control: too fast",
+            Self::KvbBrakeLamp => "Speed control: emergency braking",
+            Self::KvbGroundLamp => "Speed control: track fault",
+            Self::KvbTrainLamp => "Speed control: train fault",
+            Self::PassClosedSignal | Self::KvbPassLamp => "Pass closed signal",
             Self::InformationScreen => "Information screen",
             Self::KvbScreen => "Speed control (KVB)",
         }
@@ -163,6 +183,7 @@ impl PartFunction {
                 WiperSpeed::Fast => 1.0,
             },
             Self::Acknowledge => f64::from(is_held || controls.acknowledge),
+            Self::PassClosedSignal => f64::from(is_held || controls.pass_closed_signal),
             _ => f64::from(self.is_on(train)),
         }
     }
@@ -192,18 +213,37 @@ impl PartFunction {
             // It asks for the breaker to be closed.
             Self::LineBreakerLamp => !controls.line_breaker_closed,
             Self::WheelSlideLamp => train.vehicles[0].status.wheel_slip > LIT_WHEEL_SLIP,
-            Self::ClosedSignalLamp => train
-                .signal_repetition()
-                .is_some_and(|state| state.lamp != CabLamp::Off),
+            Self::ClosedSignalLamp
+            | Self::KvbSpeedLamp
+            | Self::KvbBrakeLamp
+            | Self::KvbGroundLamp
+            | Self::KvbTrainLamp
+            | Self::KvbPassLamp => self.safety_lamp(train) != CabLamp::Off,
             // The other parts are neither on nor off.
             _ => false,
         }
     }
 
-    /// Of a lamp that is on: half a period of its flashing, in seconds. Missing when it is steady.
-    pub fn flashing_half_period(self, train: &Train) -> Option<f64> {
-        let state = train.signal_repetition()?;
-        (self == Self::ClosedSignalLamp && state.lamp == CabLamp::Flashing).then_some(1.0 / 12.0)
+    /// Of a lamp that can flash.
+    pub fn is_flashing(self, train: &Train) -> bool {
+        self.safety_lamp(train) == CabLamp::Flashing
+    }
+
+    /// Off for the parts that are not one of these lamps.
+    fn safety_lamp(self, train: &Train) -> CabLamp {
+        let speed_control = train.speed_control();
+        let lit = |is_on: bool| if is_on { CabLamp::Steady } else { CabLamp::Off };
+        match self {
+            Self::ClosedSignalLamp => train
+                .signal_repetition()
+                .map_or(CabLamp::Off, |state| state.lamp),
+            Self::KvbSpeedLamp => lit(speed_control.is_some_and(|state| state.is_alarm_on)),
+            Self::KvbBrakeLamp => {
+                lit(speed_control.is_some_and(|state| state.emergency_cause.is_some()))
+            }
+            Self::KvbPassLamp => speed_control.map_or(CabLamp::Off, |state| state.pass_button_lamp),
+            _ => CabLamp::Off,
+        }
     }
 
     /// Shown by a gauge: km/h, bar, volts, and kN for the effort, negative with the electric brake.
@@ -293,8 +333,16 @@ impl PartFunction {
             | Self::Headlights
             | Self::CabLight
             | Self::WheelSlideLamp
-            | Self::ClosedSignalLamp => on_or_off(self.is_on(train)),
-            Self::Acknowledge | Self::InformationScreen | Self::KvbScreen => "",
+            | Self::ClosedSignalLamp
+            | Self::KvbSpeedLamp
+            | Self::KvbBrakeLamp
+            | Self::KvbGroundLamp
+            | Self::KvbTrainLamp
+            | Self::KvbPassLamp => on_or_off(self.is_on(train)),
+            Self::Acknowledge
+            | Self::PassClosedSignal
+            | Self::InformationScreen
+            | Self::KvbScreen => "",
         };
         text.to_owned()
     }
@@ -310,6 +358,7 @@ impl PartFunction {
             Self::EmergencyBrake => PartUse::Press(Action::EmergencyBrake),
             Self::Horn => PartUse::Change(horn_change(HornChange::High)),
             Self::Acknowledge => PartUse::Change(acknowledge_change(true)),
+            Self::PassClosedSignal => PartUse::Change(pass_change(true)),
             Self::LeftDoors => PartUse::Press(Action::LeftDoors),
             Self::RightDoors => PartUse::Press(Action::RightDoors),
             Self::Pantograph => PartUse::Press(Action::Pantograph),
@@ -389,6 +438,7 @@ impl PartFunction {
         match self {
             Self::Horn => PartUse::Change(horn_change(HornChange::Off)),
             Self::Acknowledge => PartUse::Change(acknowledge_change(false)),
+            Self::PassClosedSignal => PartUse::Change(pass_change(false)),
             Self::BrakeLever
                 if was_moved && matches!(brake, BrakeHandle::Release | BrakeHandle::Apply) =>
             {
@@ -405,6 +455,13 @@ impl PartFunction {
 fn acknowledge_change(is_held: bool) -> ControlChange {
     ControlChange {
         acknowledge: Some(is_held),
+        ..Default::default()
+    }
+}
+
+fn pass_change(is_held: bool) -> ControlChange {
+    ControlChange {
+        pass_closed_signal: Some(is_held),
         ..Default::default()
     }
 }

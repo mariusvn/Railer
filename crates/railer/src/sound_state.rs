@@ -5,12 +5,11 @@
 //! steps, like the image.
 
 use glam::{DVec3, Quat};
-use railer_sim::equipment::CabLamp;
 use railer_sim::format::track::Side;
 use railer_sim::train::{DoorState, HornTone, Train, TrainId};
 use serde::Serialize;
 
-use crate::simulation::{AxleCrossing, PlacedVehicle, Simulation};
+use crate::simulation::{AxleCrossing, PlacedVehicle, Simulation, SimulationNews};
 
 /// Bar, in the brake cylinders: enough to press the brakes.
 const BRAKING_CYLINDER_BAR: f64 = 0.2;
@@ -38,8 +37,6 @@ pub struct SoundState {
     pub is_line_breaker_closed: bool,
     /// Of the speed control.
     pub speed_warning: Option<SpeedWarning>,
-    #[serde(skip)]
-    is_signal_repeated: bool,
     #[serde(skip)]
     speed_control_display: (&'static str, &'static str),
     pub rain: RainSound,
@@ -156,7 +153,7 @@ impl SoundState {
         &mut self,
         simulation: &Simulation,
         placed_vehicles: &[PlacedVehicle],
-        axle_crossings: Vec<AxleCrossing>,
+        news: SimulationNews,
         listener: Listener,
         rain: &RainAround,
         is_paused: bool,
@@ -165,7 +162,7 @@ impl SoundState {
         self.listener = listener;
         self.events.clear();
         self.events
-            .extend(axle_crossings.into_iter().map(SoundEvent::AxleCrossed));
+            .extend(news.axle_crossings.into_iter().map(SoundEvent::AxleCrossed));
 
         let elapsed_seconds = simulation.elapsed_seconds() - self.simulated_seconds;
         self.simulated_seconds = simulation.elapsed_seconds();
@@ -229,7 +226,7 @@ impl SoundState {
         {
             self.events.push(SoundEvent::WipersTurned);
         }
-        self.follow_safety_systems(simulation.player_train());
+        self.follow_safety_systems(simulation.player_train(), news.is_signal_repeated);
         if is_first_frame {
             self.events.clear();
         }
@@ -237,14 +234,10 @@ impl SoundState {
 }
 
 impl SoundState {
-    fn follow_safety_systems(&mut self, train: Option<&Train>) {
-        let is_signal_repeated = train
-            .and_then(Train::signal_repetition)
-            .is_some_and(|state| state.lamp == CabLamp::Flashing);
-        if is_signal_repeated && !self.is_signal_repeated {
+    fn follow_safety_systems(&mut self, train: Option<&Train>, is_signal_repeated: bool) {
+        if is_signal_repeated && train.and_then(Train::signal_repetition).is_some() {
             self.events.push(SoundEvent::SignalRepeated);
         }
-        self.is_signal_repeated = is_signal_repeated;
 
         let speed_control = train.and_then(Train::speed_control);
         self.speed_warning = speed_control.and_then(|state| {
