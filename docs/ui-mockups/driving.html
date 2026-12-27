@@ -9,7 +9,14 @@
   body { display: flex; flex-direction: column; background: var(--window); overflow: hidden; }
 
   .view { flex: 1; min-height: 0; position: relative; background: linear-gradient(#a9bcc6 0 46%, #7c8068 46%); }
-  .placeholder { position: absolute; left: 16px; top: 12px; color: #1c2321; }
+  .placeholder { position: absolute; left: 16px; top: 44px; color: #1c2321; }
+
+  /* Seen in every view, even without the driving display. */
+  .alert { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; min-height: 44px; padding: 7px 14px; background: var(--window); border: 1px solid var(--warning); white-space: nowrap; }
+  .alert strong { font-size: 18px; font-weight: 600; color: var(--warning); }
+  .alert.danger { border-color: var(--danger); }
+  .alert.danger strong { color: var(--danger); }
+  .alert .time-left { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--warning); }
 
   .tools { position: absolute; top: 12px; right: 12px; max-width: calc(100% - 24px); max-height: calc(100% - 24px); overflow: auto; display: flex; flex-direction: row-reverse; align-items: flex-start; gap: 10px; }
   .tool { background: var(--window); border: 1px solid var(--border); width: 400px; }
@@ -20,13 +27,23 @@
   .tool tfoot tr:first-child td { border-top: 1px solid var(--border); }
   .tool .totals { border-top: 1px solid var(--border); margin-top: 8px; padding-top: 4px; }
 
-  .display { display: grid; grid-template-columns: 176px 250px 370px minmax(320px, 1fr); border-top: 1px solid var(--border); }
+  .display { display: grid; grid-template-columns: 176px 300px 210px 250px 370px minmax(320px, 1fr); border-top: 1px solid var(--border); }
   .display > * { padding: 8px 14px; border-right: 1px solid var(--border); min-width: 0; }
   .display > :last-child { border-right: 0; }
 
   .speed .value { font-size: 60px; line-height: 1; font-weight: 600; }
   .speed .limit { font-size: 18px; margin-top: 6px; }
   .next-limit { font-size: 18px; color: var(--warning); }
+
+  .signal { display: grid; grid-template-columns: 68px 1fr; gap: 12px; }
+  .signal .target { display: grid; place-items: center; }
+  .signal .distance { font-size: 26px; line-height: 1.25; font-weight: 600; }
+  .signal .name { display: flex; justify-content: space-between; color: var(--muted); }
+  .signal .order { margin-top: 2px; }
+  .signal .aspect { font-weight: 600; margin-top: 6px; }
+  .display .states.single { grid-template-columns: 1fr; }
+  .states .danger { color: var(--danger); }
+  .states .warning { color: var(--warning); }
 
   .levers { gap: 6px; display: flex; flex-direction: column; justify-content: space-between; }
   .lever .name { white-space: nowrap; display: flex; justify-content: space-between; }
@@ -64,8 +81,8 @@
   dialog::backdrop { background: rgb(12 16 17 / .5); }
   dialog .actions { display: flex; flex-direction: column; gap: 6px; padding: 12px; }
 
-  @media (max-width: 1240px) {
-    .display { grid-template-columns: 176px 250px minmax(0, 1fr); }
+  @media (max-width: 1650px) {
+    .display { grid-template-columns: 176px 300px 210px 250px minmax(0, 1fr); }
     .line-ahead { grid-column: 1 / -1; border-top: 1px solid var(--border); }
   }
   @media (max-width: 760px) {
@@ -76,6 +93,8 @@
 <body class="dark">
 <main class="view">
   <p class="placeholder">3D view: <span id="view-name">Cab</span></p>
+  <label class="mock-state">State <select id="state"></select></label>
+  <div class="alert" id="alert" role="alert"></div>
   <div class="tools">
     <section class="tool" id="forces" hidden>
       <header><h2>Train forces</h2><button aria-label="Close train forces">×</button></header>
@@ -107,29 +126,41 @@
 
 <section class="display" id="display" aria-label="Driving display">
   <div class="speed">
-    <div><span class="value">137</span> km/h</div>
-    <p class="limit">Limit 150</p>
+    <div><span class="value" id="speed"></span> km/h</div>
+    <p class="limit" id="line-limit"></p>
     <p class="next-limit">110 in 2.4 km</p>
   </div>
+  <!-- Both columns are left out when the route has no signals. -->
+  <div class="signal" aria-label="Next signal">
+    <div class="target" id="target"></div>
+    <div>
+      <div class="name"><span>Next signal</span><span id="signal-name"></span></div>
+      <div class="distance" id="signal-distance"></div>
+      <p class="aspect" id="aspect"></p>
+      <p class="order" id="order"></p>
+    </div>
+  </div>
+  <!-- What the speed control read at the last balises, not what the line has. -->
+  <dl class="states single" id="speed-control" aria-label="Speed control"></dl>
   <div class="levers">
     <div class="lever">
-      <div class="name"><span>Power and brake</span><span>Traction 60 %</span></div>
-      <div class="scale"><div class="fill" style="left:50%;width:30%"></div><div class="zero"></div></div>
+      <div class="name"><span>Power and brake</span><span id="power">Traction 60 %</span></div>
+      <div class="scale"><div class="fill" id="power-fill" style="left:50%;width:30%"></div><div class="zero"></div></div>
       <div class="ends"><span>Electric brake</span><span>Traction</span></div>
     </div>
     <div class="lever">
-      <div class="name"><span>Air brake</span><span>Released</span></div>
-      <div class="scale"><div class="fill" style="left:0;width:3px"></div></div>
+      <div class="name"><span>Air brake</span><span id="air-brake">Released</span></div>
+      <div class="scale"><div class="fill" id="air-brake-fill" style="left:0"></div></div>
       <div class="ends"><span></span><span>Emergency</span></div>
     </div>
   </div>
   <dl class="states">
     <div><dt>Direction</dt><dd>Forward</dd></div>
-    <div><dt>Brake pipe</dt><dd>5.0 bar</dd></div>
+    <div><dt>Brake pipe</dt><dd id="brake-pipe">5.0 bar</dd></div>
     <div><dt>Pantograph</dt><dd>Raised</dd></div>
-    <div><dt>Brake cylinder</dt><dd>0.0 bar</dd></div>
+    <div><dt>Brake cylinder</dt><dd id="brake-cylinder">0.0 bar</dd></div>
     <div><dt>Line voltage</dt><dd>1,480 V</dd></div>
-    <div><dt>Effort</dt><dd>20.5 kN</dd></div>
+    <div><dt>Effort</dt><dd id="effort">20.5 kN</dd></div>
     <div><dt>Line current</dt><dd>590 A</dd></div>
     <div><dt>Doors</dt><dd>Closed</dd></div>
   </dl>
@@ -169,6 +200,7 @@
   </div>
 </dialog>
 
+<script src="signal-target.js"></script>
 <script>
 const element = id => document.getElementById(id);
 const lineLength = 6;
@@ -218,6 +250,63 @@ element("panels").onclick = event => {
 for (const button of document.querySelectorAll(".tool header button")) {
   button.onclick = () => document.querySelector(`[aria-controls=${button.closest(".tool").id}]`).click();
 }
+
+/* Aspects: type of target, lit lamps, name, what it asks. */
+const aspects = {
+  clear: ["A", ["green"], "Voie libre (clear)", "Line speed"],
+  caution: ["A", ["yellow_1"], "Avertissement (caution)", "Be able to stop at the next signal"],
+  flashingCaution: ["C", ["yellow_1*", "eyelet"], "Jaune clignotant (early caution)", "Short block ahead, prepare to stop"],
+  slow: ["H", ["slow_1", "slow_2", "eyelet"], "Ralentissement 30 (slow)", "30 km/h at the next signal"],
+  reminder: ["H", ["reminder_1", "reminder_2", "eyelet"], "Rappel 30 (slow from here)", "30 km/h until the train is past the switches"],
+  stopOnSight: ["A", ["red_1"], "Sémaphore (stop)", "Stop, then go on sight, 30 km/h at most"],
+  stop: ["C", ["red_1", "red_2"], "Carré (absolute stop)", "Stop"],
+  shuntingStop: ["V", ["violet"], "Carré violet (absolute stop)", "Stop"],
+};
+/* Speed, next signal, its distance, its aspect, and the speed control: state, limit, next limit and its distance. */
+const states = {
+  clear: ["Clear line", 137, "S 93,7", "1.4 km", "clear", ["Active", 150]],
+  caution: ["Next signal at caution", 137, "S 93,7", "620 m", "caution", ["Active", 150]],
+  acknowledge: ["Signal to acknowledge", 131, "C721", "1.5 km", "stop", ["Active", 150, "Stop", "1.5 km"],
+    ["", `<strong>Signal closed ahead</strong><button>Acknowledge<span class="key">Enter</span></button><div class="time-left" style="width:62%"></div>`]],
+  flashingCaution: ["Early caution", 137, "C721", "900 m", "flashingCaution", ["Active", 150]],
+  slow: ["Slow announced", 126, "C721", "480 m", "slow", ["Active", 150]],
+  reminder: ["Slow from the next signal", 42, "C786", "210 m", "reminder", ["Active", 150, "30 km/h", "210 m"]],
+  closed: ["Closed signal ahead", 28, "C721", "240 m", "stop", ["Active", 150, "Stop", "240 m"]],
+  semaphore: ["Semaphore ahead", 28, "S 93,7", "180 m", "stopOnSight", ["Active", 150, "Stop", "180 m"]],
+  siding: ["Siding", 12, "Cv 747", "95 m", "shuntingStop", ["Active", 30, "Stop", "95 m"]],
+  alarm: ["Alarm: too fast", 97, "C721", "390 m", "stop", ["Too fast", 150, "Stop", "390 m"], ["danger", `<strong>Too fast</strong><span>97 km/h, 88 allowed here</span>`]],
+  emergency: ["Emergency braking", 64, "C721", "160 m", "stop", ["Emergency", 150, "Stop", "160 m"], ["danger", `<strong>Emergency braking</strong><span>Too fast before a closed signal</span>`]],
+  noData: ["No data yet", 34, "S 91,4", "740 m", "clear", ["No data yet"]],
+  isolated: ["Speed control isolated", 137, "S 93,7", "1.4 km", "clear", ["Isolated"]],
+};
+function showState(name) {
+  const [, speed, signal, distance, aspect, [control, limit, nextLimit, nextDistance], alert] = states[name];
+  const [type, lamps, title, order] = aspects[aspect];
+  element("speed").textContent = speed;
+  element("line-limit").textContent = "Limit 150";
+  element("target").innerHTML = signalTarget(type, lamps, 18);
+  element("signal-name").textContent = signal;
+  element("signal-distance").textContent = distance;
+  element("aspect").textContent = title;
+  element("order").textContent = order;
+  const colour = { Active: "", "No data yet": "warning", Isolated: "warning" }[control] ?? "danger";
+  const rows = [["Speed control", control, colour], ["Limit", limit ? `${limit} km/h` : "-"], ["Next limit", nextLimit ?? "-", nextLimit && "warning"], ["Distance", nextDistance ?? "-"]];
+  element("speed-control").innerHTML = rows.map(([label, value, kind = ""]) => `<div><dt>${label}</dt><dd class="${kind}">${value}</dd></div>`).join("");
+  const isEmergency = control === "Emergency", isBraking = isEmergency || nextLimit;
+  element("power").textContent = isBraking ? "Off" : "Traction 60 %";
+  element("power-fill").style.width = isBraking ? "0" : "30%";
+  element("air-brake").textContent = isEmergency ? "Emergency" : isBraking ? "Applied 40 %" : "Released";
+  element("air-brake-fill").style.width = isEmergency ? "100%" : isBraking ? "32%" : "3px";
+  element("brake-pipe").textContent = isEmergency ? "0.0 bar" : isBraking ? "4.4 bar" : "5.0 bar";
+  element("brake-cylinder").textContent = isEmergency ? "3.8 bar" : isBraking ? "1.5 bar" : "0.0 bar";
+  element("effort").textContent = isBraking ? "0.0 kN" : "20.5 kN";
+  element("alert").hidden = !alert;
+  if (alert) [element("alert").className, element("alert").innerHTML] = [`alert ${alert[0]}`, alert[1]];
+}
+element("state").innerHTML = Object.entries(states).map(([name, [title]]) => `<option value="${name}">${title}</option>`).join("");
+element("state").onchange = event => { showState(event.target.value); event.target.blur(); };
+element("state").value = new URLSearchParams(location.search).get("state") ?? "clear";
+showState(element("state").value);
 
 element("menu").onclick = () => element("pause").showModal();
 element("resume").onclick = () => element("pause").close();

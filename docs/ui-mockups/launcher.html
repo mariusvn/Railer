@@ -28,6 +28,8 @@
   .station .stop { display: flex; gap: 5px; align-items: center; }
   .station.header { color: var(--muted); border-bottom: 1px solid var(--border); }
   .station select { min-height: 24px; width: 84px; padding: 0 4px; float: right; }
+  .check { display: flex; gap: 6px; align-items: center; min-height: 28px; white-space: nowrap; }
+  .check input { margin: 0; }
   .note { color: var(--muted); padding-left: 14px; }
   label.row:has(:checked) .note { color: var(--on-accent); }
   .track { align-self: stretch; position: relative; }
@@ -68,6 +70,8 @@
         <select id="season"><option>Spring</option><option selected>Summer</option><option>Autumn</option><option>Winter</option></select>
         <label for="weather">Weather</label>
         <select id="weather"><option>Clear</option><option>Cloudy</option><option>Rain</option><option>Fog</option></select>
+        <label for="safety">Safety</label>
+        <span class="check"><input type="checkbox" id="safety" checked><label for="safety">Speed control and signal repetition</label></span>
       </div>
     </div>
   </div>
