@@ -16,7 +16,8 @@ const ROOF_TILES_LAYER: u32 = 18u;
 
 // What the surface changes in a material.
 struct SurfaceChange {
-    normal: vec3<f32>,
+    // Rise of the relief per metre, in the world.
+    gradient: vec3<f32>,
     color_factor: vec3<f32>,
     roughness_factor: f32,
 }
@@ -95,17 +96,38 @@ fn sample_surface(
     return SurfaceSample(color.rgb, details.z, unproject_slope(axis, -tilt / up));
 }
 
-// `normal` is the outward normal of the mesh. To be called before any branch. The smallest level of a
+// Turns what changes from one pixel to the next into a slope in the world, whatever the transform of the
+// node and the direction of the texture, mirrored or not (Mikkelsen, 2010).
+struct SurfaceAxes {
+    x: vec3<f32>,
+    y: vec3<f32>,
+}
+
+// `normal` is the outward normal of the mesh. To be called before any branch.
+fn surface_axes(fragment: MeshFragment, normal: vec3<f32>) -> SurfaceAxes {
+    let change_x = dpdx(fragment.camera_relative_position);
+    let change_y = dpdy(fragment.camera_relative_position);
+    let across_x = cross(change_y, normal);
+    let across_y = cross(normal, change_x);
+    let signed_area = dot(change_x, across_x);
+    let scale = sign(signed_area) / max(abs(signed_area), 1e-14);
+    return SurfaceAxes(across_x * scale, across_y * scale);
+}
+
+// Of a value along the surface, per metre. The changes are those from one pixel to the next.
+fn gradient_of(axes: SurfaceAxes, change_x: f32, change_y: f32) -> vec3<f32> {
+    return axes.x * change_x + axes.y * change_y;
+}
+
+// To be called before any branch. The smallest level of a
 // texture is its average, and holds in its roughness the relief that can no longer be seen: from far
 // away, the material is exactly the one of the model.
-fn apply_surface(fragment: MeshFragment, normal: vec3<f32>) -> SurfaceChange {
-    let position_change_x = dpdx(fragment.camera_relative_position);
-    let position_change_y = dpdy(fragment.camera_relative_position);
+fn apply_surface(fragment: MeshFragment, axes: SurfaceAxes) -> SurfaceChange {
     var place = fragment.surface_position;
     var place_change_x = dpdx(place);
     var place_change_y = dpdy(place);
 
-    let plain = SurfaceChange(normal, vec3<f32>(1.0), 1.0);
+    let plain = SurfaceChange(vec3<f32>(0.0), vec3<f32>(1.0), 1.0);
     let layer_number = fragment.surface.x & 0xffu;
     if layer_number == 0u {
         return plain;
@@ -151,16 +173,9 @@ fn apply_surface(fragment: MeshFragment, normal: vec3<f32>) -> SurfaceChange {
         textureSampleLevel(surface_details, surface_sampler, middle, layer, 16.0).z;
     let strengths = unpack2x16unorm(fragment.surface.z);
 
-    // The slope is turned to the world by what the relief and the position both become from one pixel to
-    // the next: right for any transform of the node, mirrored or not (Mikkelsen, 2010).
     let slope = sample.slope * strengths.x * LARGEST_SURFACE_RELIEF;
-    let across_x = cross(position_change_y, normal);
-    let across_y = cross(normal, position_change_x);
-    let signed_area = dot(position_change_x, across_x);
-    let gradient = sign(signed_area)
-        * (across_x * dot(slope, place_change_x) + across_y * dot(slope, place_change_y));
     return SurfaceChange(
-        normalize(max(abs(signed_area), 1e-14) * normal - gradient),
+        gradient_of(axes, dot(slope, place_change_x), dot(slope, place_change_y)),
         mix(vec3<f32>(1.0), sample.color / max(average_color, vec3<f32>(0.001)), strengths.y),
         sample.roughness / max(average_roughness, 0.001),
     );

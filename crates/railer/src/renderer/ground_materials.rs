@@ -12,8 +12,8 @@ use super::fullscreen_pass::create_bind_group;
 
 const DIRECTORY: &str = "content-packs/materials";
 const SIGNATURE: [u8; 4] = *b"RLMT";
+/// Of the files with compressed textures.
 const VERSION: u32 = 1;
-const HEADER_SIZE: usize = 12;
 /// Of a BC7 block, which covers 4 texels on each side.
 const BLOCK_BYTES: usize = 16;
 const ANISOTROPY: u16 = 8;
@@ -204,35 +204,12 @@ impl MaterialLayers {
     }
 
     fn add_layer(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
-        let (header, blocks) = bytes
-            .split_first_chunk::<HEADER_SIZE>()
-            .context("the file is too short")?;
-        let [signature, version, side] =
-            std::array::from_fn(|field| [0, 1, 2, 3].map(|byte| header[field * 4 + byte]));
-        ensure!(signature == SIGNATURE, "this is not a material");
-        let version = u32::from_le_bytes(version);
-        ensure!(
-            version == VERSION,
-            "version: this game reads version {VERSION}, got {version}"
-        );
-        let side = u32::from_le_bytes(side);
-        ensure!(
-            side.is_power_of_two() && (4..=8192).contains(&side),
-            "side: expected a power of 2 from 4 to 8192, got {side}"
-        );
+        let ([side], [color, surface]) = read_compressed_pair(bytes, SIGNATURE)?;
         ensure!(
             self.side == 0 || self.side == side,
             "side: expected {} like the other materials, got {side}",
             self.side
         );
-        let texture_size = compressed_size(side);
-        ensure!(
-            blocks.len() == 2 * texture_size,
-            "expected {} bytes after the header, got {}",
-            2 * texture_size,
-            blocks.len()
-        );
-        let (color, surface) = blocks.split_at(texture_size);
         self.count += 1;
         self.side = side;
         self.colors.extend(color);
@@ -256,38 +233,86 @@ impl MaterialLayers {
 
     /// The colours, then the surfaces.
     pub fn upload(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> [wgpu::Texture; 2] {
+        let size = wgpu::Extent3d {
+            width: self.side,
+            height: self.side,
+            depth_or_array_layers: self.count,
+        };
         [
             (self.color_format, &self.colors),
             (self.surface_format, &self.surfaces),
         ]
         .map(|(format, texels)| {
-            device.create_texture_with_data(
-                queue,
-                &wgpu::TextureDescriptor {
-                    label: Some("materials"),
-                    size: wgpu::Extent3d {
-                        width: self.side,
-                        height: self.side,
-                        depth_or_array_layers: self.count,
-                    },
-                    mip_level_count: self.side.ilog2() + 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                },
-                TextureDataOrder::LayerMajor,
-                texels,
-            )
+            create_compressed_texture(device, queue, "materials", size, format, texels)
         })
     }
 }
 
+/// With all its levels, one layer after the other.
+pub fn create_compressed_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    size: wgpu::Extent3d,
+    format: wgpu::TextureFormat,
+    texels: &[u8],
+) -> wgpu::Texture {
+    device.create_texture_with_data(
+        queue,
+        &wgpu::TextureDescriptor {
+            label: Some(label),
+            size,
+            mip_level_count: size.width.max(size.height).ilog2() + 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        TextureDataOrder::LayerMajor,
+        texels,
+    )
+}
+
+/// A file with two BC7 textures of the same size, each with all its levels: the signature, the version,
+/// the width and, unless they are square, the height, then the blocks.
+pub fn read_compressed_pair<const SIZE_COUNT: usize>(
+    bytes: &[u8],
+    signature: [u8; 4],
+) -> anyhow::Result<([u32; SIZE_COUNT], [&[u8]; 2])> {
+    let (fields, _) = bytes.as_chunks::<4>();
+    let field_count = 2 + SIZE_COUNT;
+    ensure!(fields.len() >= field_count, "the file is too short");
+    ensure!(fields[0] == signature, "this is not such a file");
+    let version = u32::from_le_bytes(fields[1]);
+    ensure!(
+        version == VERSION,
+        "version: this game reads version {VERSION}, got {version}"
+    );
+    let sizes: [u32; SIZE_COUNT] =
+        std::array::from_fn(|index| u32::from_le_bytes(fields[2 + index]));
+    ensure!(
+        sizes
+            .iter()
+            .all(|size| size.is_power_of_two() && (4..=8192).contains(size)),
+        "size: expected powers of 2 from 4 to 8192, got {sizes:?}"
+    );
+    let blocks = &bytes[4 * field_count..];
+    let texture_size = compressed_size(sizes[0], sizes[SIZE_COUNT - 1]);
+    ensure!(
+        blocks.len() == 2 * texture_size,
+        "expected {} bytes after the header, got {}",
+        2 * texture_size,
+        blocks.len()
+    );
+    Ok((sizes, blocks.split_at(texture_size).into()))
+}
+
 /// Of a BC7 texture with all its levels. The smallest ones still take a whole block.
-fn compressed_size(side: u32) -> usize {
-    (0..=side.ilog2())
-        .map(|level| (side >> level).div_ceil(4).pow(2) as usize * BLOCK_BYTES)
+fn compressed_size(width: u32, height: u32) -> usize {
+    let block_count = |size: u32, level: u32| (size >> level).max(1).div_ceil(4) as usize;
+    (0..=width.max(height).ilog2())
+        .map(|level| block_count(width, level) * block_count(height, level) * BLOCK_BYTES)
         .sum()
 }
 
@@ -309,7 +334,7 @@ mod tests {
     fn a_truncated_material_is_refused() {
         let mut bytes = [SIGNATURE, VERSION.to_le_bytes(), 4_u32.to_le_bytes()].concat();
         // 4, 2 and 1 texels: one block each, for both textures.
-        bytes.resize(HEADER_SIZE + 6 * BLOCK_BYTES, 0);
+        bytes.resize(bytes.len() + 6 * BLOCK_BYTES, 0);
         let plain = || MaterialLayers::plain(&[("plain", [128; 3])]);
         assert!(plain().add_layer(&bytes).is_err(), "other side");
         let mut materials = MaterialLayers { side: 0, ..plain() };

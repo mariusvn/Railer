@@ -11,6 +11,10 @@ fn sun_disc(direction: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(0.0);
 }
 
+fn sky_irradiance(normal: vec3<f32>) -> vec3<f32> {
+    return UNIFORM_RADIANCE * PI;
+}
+
 fn ambient_irradiance(normal: vec3<f32>, sky_seen: f32, ground_light: f32) -> vec3<f32> {
     return UNIFORM_RADIANCE * PI;
 }

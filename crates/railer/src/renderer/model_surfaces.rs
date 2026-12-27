@@ -60,10 +60,15 @@ const LARGEST_RELIEF: f32 = 2.0;
 /// In the first number of `Surface::record`: the mesh gives the place of each vertex on the texture.
 /// Must match shaders/mesh.wgsl.
 const IS_MAPPED: u32 = 1 << 8;
+<<<<<<< HEAD
 /// The material only gets the light that comes through the windows of a coach.
 const IS_IN_SALOON: u32 = 1 << 9;
 /// Start of the names of the materials that are inside the coaches.
 const SALOON_PREFIX: &str = "interior_";
+=======
+/// In the same number, with or without a surface.
+pub const IS_HIGHLIGHTED: u32 = 1 << 9;
+>>>>>>> look_surfaces
 
 /// A texture and how it is put on a material.
 #[derive(Clone, Copy, Debug, PartialEq)]

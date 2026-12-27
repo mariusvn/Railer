@@ -128,6 +128,17 @@ Models keep plain glTF materials: a name, a colour, a metallic share, a roughnes
 - Static meshes (buildings, platforms, masts) do not use the table: the surface is in their `Material`, and their texture coordinates are metres on the surface, to the right and upwards. By default, `track_mesh::vertex` computes them from the origin of the mesh, so a wall goes on from one piece to the next. Platforms count along the track, and the size of their textures must divide `SURFACE_PERIOD`.
 - The relief also applies to glass. Wires and rails have none.
 
+#### Painted textures
+
+A material can also have textures of its own, for what is unique to an object: wear on the edges, grime in the corners, smudges, labels. The code is in `renderer/painted_textures.rs` and `shaders/mesh_material.wgsl`.
+
+- The file is `<material>.painted`, beside the model, for the glTF material of that name. `assets/materials/pack_painted.py` makes it from PNG images. It holds the signature `RLMP`, the version, the width and the height, then two BC7 textures with all their levels: colour in sRGB with the ambient occlusion in the alpha, then normal x and y, roughness and metallic.
+- They replace the colour, the roughness and the metallic share of the glTF file. A file `<material>.png` still wins for the colour, and the painted file gives the rest, occlusion included.
+- The model must have texture coordinates for this material, in its hand-made levels of detail too. The normal map follows OpenGL: green towards the top of the image. No tangent is stored: the shader finds the directions of u and v from one pixel to the next, so mirrored coordinates are right.
+- The surface of `content/surfaces.ron` adds its fine relief on top. Keep its `color` low.
+- The painted occlusion only dims the light that comes from everywhere, not the sun nor the lamps. It takes the five free bits of the flags of the geometry buffer, with a noise that temporal anti-aliasing averages. The lighting keeps the darkest of this one and of the one computed from the image.
+- A broken file leaves the material as it was, with an error that names it. Graphics cards that cannot bind all the textures at once do not show painted textures.
+
 ## Post-processing
 
 ### Pass order

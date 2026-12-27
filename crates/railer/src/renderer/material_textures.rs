@@ -7,6 +7,7 @@ use gltf::image::{Data as ImageData, Format as ImageFormat};
 
 use super::fullscreen_pass::{FullscreenPass, create_bind_group};
 use super::model_surfaces::SurfaceTextures;
+use super::painted_textures::PaintedTextures;
 use super::pipelines::{BindGroupLayouts, Pipelines};
 
 pub const TEXTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -24,6 +25,20 @@ pub const TEXTURE_ARRAY_LENGTH: u32 = 1024;
 
 /// Place of the texture of the materials that have none.
 pub const WHITE_TEXTURE: u32 = 0;
+
+/// Of each place in `MaterialTextures::record`. Must match shaders/mesh.wgsl.
+const PLACE_BITS: u32 = TEXTURE_ARRAY_LENGTH.ilog2();
+
+/// Those of a material.
+#[derive(Clone, Copy, Default)]
+pub struct TexturePlaces {
+    /// The white texture without an image.
+    pub color: u32,
+    /// Only for a painted material: normal, roughness and metallic, then the occlusion, in the alpha
+    /// of the painted colour. The white texture otherwise.
+    pub details: u32,
+    pub occlusion: u32,
+}
 
 /// A texture is known by its place in the list.
 pub struct MaterialTextures {
@@ -105,6 +120,50 @@ impl MaterialTextures {
             self.free_places.push(place);
             self.are_bind_groups_outdated = true;
         }
+    }
+
+    pub fn remove_all(&mut self, places: TexturePlaces) {
+        self.remove(places.color);
+        self.remove(places.details);
+        if places.occlusion != places.color {
+            self.remove(places.occlusion);
+        }
+    }
+
+    /// For the shader.
+    pub fn record(&self, places: TexturePlaces) -> u32 {
+        if self.is_array {
+            places.color | (places.details << PLACE_BITS) | (places.occlusion << (2 * PLACE_BITS))
+        } else {
+            WHITE_TEXTURE
+        }
+    }
+
+    /// The painted colour is the colour of the material, unless `color` replaces it.
+    pub fn upload_painted(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        painted: &PaintedTextures,
+    ) -> anyhow::Result<TexturePlaces> {
+        ensure!(
+            self.is_array,
+            "this graphics card cannot use enough textures at once"
+        );
+        let [colors, details] = painted.upload(device, queue)?;
+        // Frees the upload memory.
+        queue.submit([]);
+        let color = self.add(&colors);
+        let places = TexturePlaces {
+            color,
+            details: self.add(&details),
+            occlusion: color,
+        };
+        if places.color == WHITE_TEXTURE || places.details == WHITE_TEXTURE {
+            self.remove_all(places);
+            bail!("there are too many textures");
+        }
+        Ok(places)
     }
 
     /// To be called before the textures are drawn, once those of the frame are known.

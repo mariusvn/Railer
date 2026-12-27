@@ -27,6 +27,7 @@ mod material_textures;
 mod model;
 mod model_surfaces;
 mod motion_blur;
+mod painted_textures;
 mod passes;
 mod pipelines;
 mod profile;

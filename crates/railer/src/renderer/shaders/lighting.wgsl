@@ -35,7 +35,9 @@ fn fragment_lighting(@builtin(position) position: vec4<f32>) -> @location(0) vec
     let is_leaf = surface.a > 0.0;
     // Distant grass turns little by little into plain ground.
     let leaf_share = saturate(surface.a * 4.0);
-    var ambient_occlusion = textureLoad(ambient_occlusion_image, pixel, 0).r;
+    // The darkest of the two: they mostly see the same corners.
+    var ambient_occlusion =
+        min(textureLoad(ambient_occlusion_image, pixel, 0).r, painted_visibility(flags));
     var metallic = material.y;
     if is_leaf {
         // Their colour already holds the shade of the closest leaves, and `material.y` that of the crown.
