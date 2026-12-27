@@ -164,19 +164,16 @@ impl SceneDrawer {
             ),
             ground_uniform_buffer,
             is_ground_drawn: false,
-<<<<<<< current
-            material_test_sphere: UploadedStaticMesh::new(
-                device,
-                queue,
-                &mut geometry_store,
-                build_sphere(),
-                WHITE_TEXTURE,
-            ),
-=======
             material_test_sphere: PreparedMesh::new(build_sphere()).map(|sphere| {
-                UploadedStaticMesh::new(device, queue, &mut geometry_store, sphere, None)
+                UploadedStaticMesh::new(
+                    device,
+                    queue,
+                    &mut geometry_store,
+                    sphere,
+                    WHITE_TEXTURE,
+                    None,
+                )
             }),
->>>>>>> streaming
             is_material_test: false,
             geometry_store,
             library: ModelLibrary {
@@ -299,27 +296,20 @@ impl SceneDrawer {
         static_meshes.are_draws_outdated = true;
     }
 
-<<<<<<< current
     /// Its place is given to `add_static_mesh`.
     pub fn add_texture(&mut self, view: wgpu::TextureView) -> u32 {
         self.library.textures.add_view(view)
     }
 
-=======
     /// Appears at once, unless its batch is hidden.
->>>>>>> streaming
     pub fn add_static_mesh(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         group: StaticMeshGroup,
-<<<<<<< current
-        mesh: StaticMesh,
-        texture: u32,
-=======
         mesh: PreparedMesh,
+        texture: u32,
         batch: Option<MeshBatch>,
->>>>>>> streaming
     ) {
         let static_meshes = &mut self.static_meshes[group as usize];
         static_meshes.are_draws_outdated |= static_meshes.shows(batch);
@@ -328,11 +318,8 @@ impl SceneDrawer {
             queue,
             &mut self.geometry_store,
             mesh,
-<<<<<<< current
             texture,
-=======
             batch,
->>>>>>> streaming
         ));
     }
 

@@ -5,10 +5,7 @@ use std::path::Path;
 use railer_sim::format::track::{StructureKind, StructureSection, TrackFile};
 use railer_sim::format::{parse, read_file};
 
-<<<<<<< current
 use super::natural::NaturalTile;
-=======
->>>>>>> streaming
 use super::water::Grid;
 use super::*;
 

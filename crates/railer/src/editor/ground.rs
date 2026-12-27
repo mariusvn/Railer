@@ -11,14 +11,10 @@ use railer_sim::track::Track;
 
 use super::are_same;
 use crate::renderer::Renderer;
-<<<<<<< current
 use crate::terrain::{
     DisplayedTile, EarthworkSlopes, GroundTrack, Terrain, TerrainLoader, TileCoordinates,
 };
 use crate::vegetation::{GrassField, Obstacles, Planter};
-=======
-use crate::terrain::{EarthworkSlopes, GroundTrack, Terrain, TerrainLoader, TileCoordinates};
->>>>>>> streaming
 
 /// Uploads are spread over several frames.
 const TILES_PER_FRAME: usize = 4;
@@ -192,9 +188,10 @@ impl Garden {
     }
 
     fn plant(&mut self, tile: &DisplayedTile, renderer: &mut Renderer) {
-        let plants = self.planter.plant(tile);
-        renderer.upload_tile_plants(&plants);
-        self.grass_field.insert(plants);
+        let mut plants = self.planter.plant(tile);
+        self.grass_field
+            .insert(plants.coordinates, plants.grass.take());
+        renderer.upload_tile_plants(plants);
     }
 }
 

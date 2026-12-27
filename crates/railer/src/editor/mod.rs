@@ -771,7 +771,6 @@ impl GameState {
             folder,
             track_points: points,
             terrain: Terrain::default(),
-            grass_field: None,
             objects: Vec::new(),
             streaming: None,
         });

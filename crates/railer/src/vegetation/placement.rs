@@ -72,7 +72,8 @@ pub struct TilePlants {
     pub instances: Vec<PlantInstance>,
     /// Rows from north to south.
     pub cells: Vec<PlantCell>,
-    pub(super) grass: Option<GrassMask>,
+    /// Nothing far from the tracks.
+    pub grass: Option<GrassMask>,
 }
 
 /// Plants of an area that are laid out together.
@@ -165,8 +166,21 @@ impl Planter {
 }
 
 impl TilePlants {
-    pub fn is_empty(&self) -> bool {
-        self.instances.is_empty()
+    /// Those seen from kilometres away.
+    pub fn tall_only(&self) -> Self {
+        let mut cells = self.cells.clone();
+        for cell in &mut cells {
+            cell.low = 0..0;
+        }
+        // They come first.
+        let tall_count = cells.iter().map(|cell| cell.tall.end).max().unwrap_or(0);
+        Self {
+            coordinates: self.coordinates,
+            base: self.base,
+            instances: self.instances[..tall_count as usize].to_vec(),
+            cells,
+            grass: None,
+        }
     }
 }
 

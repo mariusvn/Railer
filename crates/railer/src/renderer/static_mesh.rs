@@ -74,17 +74,7 @@ pub struct UploadedPart {
 
 impl PreparedMesh {
     /// Returns nothing for a mesh without triangles.
-<<<<<<< current
-    pub fn new(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        geometry_store: &mut GeometryStore,
-        mesh: StaticMesh,
-        texture: u32,
-    ) -> Option<Self> {
-=======
     pub fn new(mesh: StaticMesh) -> Option<Self> {
->>>>>>> streaming
         if mesh.vertices.is_empty() || mesh.indices.is_empty() {
             return None;
         }
@@ -129,6 +119,7 @@ impl UploadedStaticMesh {
         queue: &wgpu::Queue,
         geometry_store: &mut GeometryStore,
         prepared: PreparedMesh,
+        texture: u32,
         batch: Option<MeshBatch>,
     ) -> Self {
         let PreparedMesh {

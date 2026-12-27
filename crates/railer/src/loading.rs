@@ -5,11 +5,7 @@ use std::fs;
 use std::thread;
 use std::time::Duration;
 
-<<<<<<< current
-use glam::{DVec2, DVec3};
-=======
 use glam::DVec3;
->>>>>>> streaming
 use railer_sim::format::imported_buildings::{self, BUILDINGS_FILE};
 use railer_sim::format::read_file;
 use railer_sim::format::route::RouteFile;
@@ -30,7 +26,6 @@ use crate::streaming::{Streaming, Viewer};
 use crate::terrain::Terrain;
 use crate::track_mesh::build_track_meshes;
 use crate::trip_request::{TripRequest, parse_clock_time};
-use crate::vegetation::{GrassField, Obstacles, Planter};
 
 /// Metres between two points of the track kept to place the trackside camera.
 const TRACK_POINT_SPACING: f64 = 5.0;
@@ -287,54 +282,13 @@ fn load_route(
     state.loaded_route = None;
     renderer.clear_all_static_meshes();
     renderer.clear_terrain();
-<<<<<<< current
-    let ground_track = GroundTrack::new(
-        &content.track_file,
-        &content.track,
-        EarthworkSlopes::default(),
-    );
-    let mut loader =
-        TerrainLoader::new(terrain_directory(folder), ground_track.clone(), DVec2::ZERO)?;
-    let mut terrain = Terrain::default();
-    let empty_scenery = SceneryFile::empty();
-    let scenery = content.scenery.as_ref().unwrap_or(&empty_scenery);
-    let planter = Planter::new(
-        &scenery.vegetation,
-        Obstacles::new(&content.track_file, &content.track, scenery),
-    );
-    let mut grass_field = GrassField::new(&planter);
-    while loader.is_loading() {
-        let tiles = loader.take_ready(usize::MAX);
-        if tiles.is_empty() {
-            thread::sleep(Duration::from_millis(1));
-        }
-        for tile in tiles {
-            for place in &tile.earthworks {
-                log::warn!(
-                    "segment {} from {:.0} to {:.0} m: the platform is {:+.1} m from the natural ground",
-                    place.segment.0,
-                    place.start_distance,
-                    place.end_distance,
-                    place.height
-                );
-            }
-            renderer.upload_terrain_tile(&tile);
-            let plants = planter.plant(&tile.displayed);
-            renderer.upload_tile_plants(&plants);
-            grass_field.insert(plants);
-            terrain.insert(tile.displayed);
-        }
-=======
-    for mesh in build_track_meshes(&content.track_file, &content.track) {
-        renderer.add_static_mesh(StaticMeshGroup::Track, mesh);
-    }
+    renderer.add_track(build_track_meshes(&content.track_file, &content.track));
     for mesh in build_platform_meshes(&content.track) {
         renderer.add_static_mesh(StaticMeshGroup::Track, mesh);
     }
-    let scenery = content.scenery.as_ref();
-    let objects = scenery
-        .map(|scenery| load_objects(scenery, renderer))
-        .unwrap_or_default();
+    let empty_scenery = SceneryFile::empty();
+    let scenery = content.scenery.as_ref().unwrap_or(&empty_scenery);
+    let objects = load_objects(scenery, renderer);
     state.loaded_route = Some(LoadedRoute {
         folder: folder.to_owned(),
         track_points: track_points(&content.track),
@@ -387,7 +341,6 @@ fn load_surroundings(
             thread::sleep(Duration::from_millis(1));
         }
         return Ok(missing_count);
->>>>>>> streaming
     }
     streaming.set_hurried(false);
     route.objects = streaming.place_objects(&route.terrain);
@@ -405,27 +358,7 @@ fn load_surroundings(
             );
         }
     }
-<<<<<<< current
-    renderer.add_track(build_track_meshes(&content.track_file, &content.track));
-    for mesh in build_platform_meshes(&content.track) {
-        renderer.add_static_mesh(StaticMeshGroup::Track, mesh);
-    }
-    let ground_height = |east, north| terrain.ground_height(east, north);
-    for mesh in build_building_meshes(&scenery.buildings, &content.track, ground_height) {
-        renderer.add_static_mesh(StaticMeshGroup::Buildings, mesh);
-    }
-    let track_points = track_points(&content.track);
-    state.loaded_route = Some(LoadedRoute {
-        folder: folder.to_owned(),
-        track_points,
-        objects: place_objects(scenery, &terrain, renderer),
-        terrain,
-        grass_field: Some(grass_field),
-    });
-    Ok(())
-=======
     Ok(0)
->>>>>>> streaming
 }
 
 /// Along every track, a few metres apart.

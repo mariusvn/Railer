@@ -30,11 +30,8 @@ mod temporal;
 mod terrain_drawer;
 mod texture_pool;
 mod timings;
-<<<<<<< current
-mod vegetation_drawer;
-=======
 mod upload_budget;
->>>>>>> streaming
+mod vegetation_drawer;
 mod watched_file;
 
 use std::path::Path;
@@ -46,14 +43,10 @@ use glam::{DVec3, Vec2, Vec3};
 use winit::window::Window;
 
 use crate::scene::{ModelId, Scene};
-<<<<<<< current
-use crate::terrain::{LoadedTile, Terrain};
+use crate::streaming::SkyGrid;
+use crate::terrain::{LoadedTile, Terrain, TileCoordinates};
 use crate::track_mesh::TrackMeshes;
 use crate::vegetation::{Air, GrassField, PlantLibrary, TilePlants};
-=======
-use crate::streaming::SkyGrid;
-use crate::terrain::{LoadedTile, TileCoordinates};
->>>>>>> streaming
 use ambient_occlusion::AmbientOcclusionPass;
 use atmosphere::AtmosphereParameters;
 pub use atmosphere::{UniversalTime, direction_to_sun};
@@ -87,6 +80,7 @@ pub use terrain_drawer::{TileUploader, UploadedTile};
 use texture_pool::{TextureKey, TexturePool};
 use timings::PassTimings;
 pub use upload_budget::UploadBudget;
+pub use vegetation_drawer::{PlantUploader, PlantedTile};
 
 const RELOAD_CHECK_INTERVAL: Duration = Duration::from_millis(500);
 /// Metres in one frame. Beyond, the camera did not move but jumped somewhere else.
@@ -384,7 +378,7 @@ impl Renderer {
 
     pub fn clear_terrain(&mut self) {
         self.light_passes.terrain.clear();
-<<<<<<< current
+        self.light_passes.sky_visibility.clear();
         self.light_passes.vegetation.clear();
     }
 
@@ -394,10 +388,21 @@ impl Renderer {
             .load_plants(&self.device, &self.queue, library);
     }
 
-    pub fn upload_tile_plants(&mut self, plants: &TilePlants) {
-        self.light_passes
-            .vegetation
-            .upload_tile(&self.device, plants);
+    /// Replaces the plants of the tile, and lets its grass grow again.
+    pub fn upload_tile_plants(&mut self, plants: TilePlants) {
+        let plants = self.plant_uploader().upload(plants, None);
+        self.replace_tile_plants(plants);
+    }
+
+    /// For the threads that prepare tiles.
+    pub fn plant_uploader(&self) -> PlantUploader {
+        self.light_passes.vegetation.uploader.clone()
+    }
+
+    /// The same as `upload_tile_plants`, for plants already on the graphics card. Returns the previous
+    /// ones.
+    pub fn replace_tile_plants(&mut self, plants: PlantedTile) -> PlantedTile {
+        self.light_passes.vegetation.replace_tile(plants)
     }
 
     /// Before each image.
@@ -411,9 +416,6 @@ impl Renderer {
         let vegetation = &mut self.light_passes.vegetation;
         vegetation.air = air;
         vegetation.grow_grass(&self.queue, camera, field, terrain);
-=======
-        self.light_passes.sky_visibility.clear();
->>>>>>> streaming
     }
 
     /// For the threads that prepare tiles.
@@ -464,13 +466,14 @@ impl Renderer {
             (track.rails, self.rail_texture),
             (track.equipment, WHITE_TEXTURE),
         ] {
-            for mesh in meshes {
+            for mesh in meshes.into_iter().filter_map(PreparedMesh::new) {
                 self.scene_drawer.add_static_mesh(
                     &self.device,
                     &self.queue,
                     StaticMeshGroup::Track,
                     mesh,
                     texture,
+                    None,
                 );
             }
         }
@@ -487,17 +490,26 @@ impl Renderer {
 
     pub fn add_static_mesh(&mut self, group: StaticMeshGroup, mesh: StaticMesh) {
         if let Some(mesh) = PreparedMesh::new(mesh) {
-            self.scene_drawer
-                .add_static_mesh(&self.device, &self.queue, group, mesh, None);
+            self.scene_drawer.add_static_mesh(
+                &self.device,
+                &self.queue,
+                group,
+                mesh,
+                WHITE_TEXTURE,
+                None,
+            );
         }
     }
 
     pub fn add_batch_mesh(&mut self, group: StaticMeshGroup, batch: MeshBatch, mesh: PreparedMesh) {
-        self.scene_drawer
-<<<<<<< current
-            .add_static_mesh(&self.device, &self.queue, group, mesh, WHITE_TEXTURE);
-=======
-            .add_static_mesh(&self.device, &self.queue, group, mesh, Some(batch));
+        self.scene_drawer.add_static_mesh(
+            &self.device,
+            &self.queue,
+            group,
+            mesh,
+            WHITE_TEXTURE,
+            Some(batch),
+        );
     }
 
     /// Also decides for the meshes that are added to it later. Batches are shown until they are hidden.
@@ -507,7 +519,6 @@ impl Renderer {
 
     pub fn remove_mesh_batch(&mut self, group: StaticMeshGroup, batch: MeshBatch) {
         self.scene_drawer.remove_mesh_batch(group, batch);
->>>>>>> streaming
     }
 
     pub fn window_size(&self) -> (u32, u32) {

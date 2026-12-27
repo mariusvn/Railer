@@ -17,11 +17,8 @@ use crate::cab::Cab;
 use crate::cameras::{CameraTargets, Cameras, View, windscreen_area};
 use crate::driving::LeverMemory;
 use crate::editor::Editor;
-<<<<<<< current
 use crate::editor::view::EditorAction;
-=======
 use crate::fast_run::{FastRun, FastRunRequest};
->>>>>>> streaming
 use crate::input::InputState;
 use crate::loading::Loading;
 use crate::renderer::{CpuStep, MeteringArea, Renderer, direction_to_sun};
@@ -32,7 +29,6 @@ use crate::sound_state::{Listener, SoundState};
 use crate::streaming::{Streaming, Viewer, Way};
 use crate::terrain::Terrain;
 use crate::trip_request::{DEFAULT_START_TIME, TripRequest, format_clock_time, parse_clock_time};
-use crate::vegetation::GrassField;
 use crate::vegetation::{Air, MovingVehicle};
 
 /// A long pause (window dragged, computer asleep) must not throw the camera or a lever far away.
@@ -87,10 +83,8 @@ pub struct LoadedRoute {
     /// Along every track, a few metres apart.
     pub track_points: Vec<DVec3>,
     pub terrain: Terrain,
-    /// Missing during a test drive: the editor has it.
-    pub grass_field: Option<GrassField>,
     pub objects: Vec<ModelInstance>,
-    /// Missing during a test drive: the editor then shows the surroundings.
+    /// Missing during a test drive: the editor then shows the surroundings, and has their grass.
     pub streaming: Option<Streaming>,
 }
 
@@ -283,16 +277,15 @@ impl GameState {
         placed_vehicles
     }
 
-<<<<<<< current
     /// Before each image, once the camera and the trains are in place.
     pub fn update_vegetation(&self, renderer: &mut Renderer) {
         let editor = self.editor.as_ref();
         let grown = match &self.loaded_route {
             Some(LoadedRoute {
                 terrain,
-                grass_field: Some(field),
+                streaming: Some(streaming),
                 ..
-            }) => Some((terrain, field)),
+            }) => Some((terrain, streaming.grass_field())),
             _ => editor.and_then(Editor::grass),
         };
         let Some((terrain, field)) = grown else {
@@ -323,7 +316,8 @@ impl GameState {
             ..Air::default()
         };
         renderer.update_vegetation(air, self.scene.camera.position, field, terrain);
-=======
+    }
+
     /// Loads what the train or the camera will need. Also run before a screenshot, which must not show
     /// a place that is still loading.
     pub fn update_streaming(&mut self, renderer: &mut Renderer) {
@@ -405,7 +399,6 @@ impl GameState {
         if run.advance(frame_time, length, late_tile_count, detail_bytes) {
             run.graphics_memory[1] = renderer.graphics_memory();
         }
->>>>>>> streaming
     }
 
     fn show_cab(&mut self, placed_vehicles: &[PlacedVehicle], elapsed: Duration) {

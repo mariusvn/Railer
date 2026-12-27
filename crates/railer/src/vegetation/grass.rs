@@ -8,7 +8,7 @@ use glam::{DVec2, DVec3};
 
 use super::noise::{RandomValues, hash, smooth_noise};
 use super::obstacles::Obstacles;
-use super::placement::{Planter, TilePlants, water_depth};
+use super::placement::{Planter, water_depth};
 use crate::terrain::{DisplayedTile, TILE_SIZE, Terrain, TileCoordinates};
 
 /// Metres, on each side.
@@ -145,11 +145,11 @@ impl GrassField {
         self.obstacles = Arc::clone(&planter.obstacles);
     }
 
-    /// Takes the grass of a tile, once its plants are uploaded.
-    pub fn insert(&mut self, plants: TilePlants) {
-        match plants.grass {
-            Some(mask) => self.masks.insert(plants.coordinates, mask),
-            None => self.masks.remove(&plants.coordinates),
+    /// Replaces the grass of a tile. Nothing removes it.
+    pub fn insert(&mut self, tile: TileCoordinates, mask: Option<GrassMask>) {
+        match mask {
+            Some(mask) => self.masks.insert(tile, mask),
+            None => self.masks.remove(&tile),
         };
     }
 

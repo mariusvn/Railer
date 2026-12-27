@@ -24,6 +24,14 @@ impl LoadedTile {
         let finest = levels(displayed.intervals)
             .find(|layout| layout.intervals == intervals)
             .expect("every tile has the coarsest levels");
+        let ratio = displayed.intervals / intervals;
+        let kept_depths = displayed
+            .water_depths
+            .chunks_exact(displayed.intervals + 1)
+            .step_by(ratio)
+            .flat_map(|row| row.iter().step_by(ratio))
+            .copied()
+            .collect();
         Self {
             displayed: DisplayedTile {
                 coordinates: displayed.coordinates,
@@ -31,7 +39,7 @@ impl LoadedTile {
                 base: displayed.base,
                 heights: displayed.heights[finest.first_sample..].to_vec(),
                 block_extents: displayed.block_extents[finest.first_block..].to_vec(),
-                water_depths: Vec::new(),
+                water_depths: kept_depths,
                 openings: displayed.openings.clone(),
             },
             textures: TileTextures {
@@ -73,7 +81,8 @@ mod tests {
     fn a_distant_tile_keeps_the_shape_of_the_levels_it_has() {
         let (_, _, ground_track) = test_route();
         let coordinates = TileCoordinates { east: 0, south: -1 };
-        let displayed = displayed_tile(coordinates, &ground_track);
+        let mut displayed = displayed_tile(coordinates, &ground_track);
+        displayed.water_depths = (0..1025 * 1025).map(|index| index as f32).collect();
         let near_runs = ground_track.runs_near(coordinates);
         let image = AerialImage::new(512, vec![[90, 80, 60, 255]; 512 * 512]);
         let tile = LoadedTile {
@@ -91,6 +100,9 @@ mod tests {
                 assert_eq!(height, tile.displayed.height_at(level, place));
             }
         }
+        let depths = &distant.displayed.water_depths;
+        assert_eq!(depths.len(), 129 * 129);
+        assert_eq!(depths[129 + 2], (8 * 1025 + 16) as f32);
         assert_eq!(distant.textures.slopes.len(), (128 * 128 * 4 - 1) / 3);
         let image = distant.textures.image.unwrap();
         assert_eq!(

@@ -6,6 +6,7 @@ use glam::{DVec2, DVec3};
 use railer_sim::track::{Path, Track};
 
 use crate::terrain::{DISTANT_RANGE, TileCoordinates};
+use crate::vegetation::LOW_PLANT_RANGE;
 
 /// Tiles are ready this long before the train arrives.
 const SECONDS_AHEAD: f64 = 60.0;
@@ -35,7 +36,7 @@ pub fn horizontal(position: DVec3) -> DVec2 {
 }
 
 /// Metres to go before the details of each needed tile can be seen. A tile that never comes closer
-/// than `DISTANT_RANGE` is not needed: its distant version looks the same.
+/// than `LOW_PLANT_RANGE` is not needed: its distant version looks the same.
 pub fn needed_tiles(viewer: &Viewer<'_>) -> BTreeMap<TileCoordinates, f64> {
     let mut needed: BTreeMap<TileCoordinates, f64> = BTreeMap::new();
     let mut need = |tile, metres: f64| {
@@ -61,7 +62,7 @@ pub fn needed_tiles(viewer: &Viewer<'_>) -> BTreeMap<TileCoordinates, f64> {
         let place = way.distance + metres;
         if (0.0..=way.path.length()).contains(&place) {
             let position = horizontal(way.path.pose_at(way.track, place).position);
-            for tile in tiles_within(position, DISTANT_RANGE) {
+            for tile in tiles_within(position, LOW_PLANT_RANGE) {
                 need(tile, metres.abs());
             }
         }
@@ -137,7 +138,7 @@ mod tests {
         let path = Path::find(&track, origin, Direction::Forward, &[]).unwrap();
         // The line goes north, along the middle of the tiles.
         let needed_at = |speed: f64| {
-            let distance = 10_500.0;
+            let distance = 10_450.0;
             needed_tiles(&Viewer {
                 camera: path.pose_at(&track, distance).position,
                 way: Some(Way {
@@ -155,7 +156,7 @@ mod tests {
         assert_eq!(kilometres(&needed_at(0.0)), (7, 13));
         let at_full_speed = needed_at(400.0 / 3.6);
         assert_eq!(kilometres(&at_full_speed), (7, 17));
-        assert_eq!(kilometres(&needed_at(-400.0 / 3.6)), (3, 13));
+        assert_eq!(kilometres(&needed_at(-400.0 / 3.6)), (2, 13));
 
         let metres_to = |south| at_full_speed[&TileCoordinates { east: 0, south }];
         assert_eq!(metres_to(-11), 0.0);

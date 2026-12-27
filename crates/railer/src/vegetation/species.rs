@@ -20,6 +20,9 @@ pub struct Species {
     pub flexibility: f32,
 }
 
+/// Metres. No low plant is seen from farther away.
+pub const LOW_PLANT_RANGE: f64 = 900.0;
+
 impl Species {
     const fn tree(name: &'static str, variant_count: usize, crown_radius: f64) -> Self {
         Self {

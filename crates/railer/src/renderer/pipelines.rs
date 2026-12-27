@@ -254,11 +254,8 @@ impl Pipelines {
             exposure,
             bloom,
             terrain,
-<<<<<<< current
             vegetation,
-=======
             sky_visibility: _,
->>>>>>> streaming
         } = light_passes;
         let create_module = |file_names: &[&'static str]| sources.create_module(device, file_names);
         let create_sparse_layout =

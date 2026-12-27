@@ -1,8 +1,8 @@
 //! Loads the surroundings of a route while the train runs. A simplified version of every tile stays in
 //! memory, and the details follow the path of the train, or the camera when it goes elsewhere.
 //!
-//! Tiles are swapped where both versions look the same: the details only show closer than
-//! `DISTANT_RANGE`, and they arrive long before. The track itself is not streamed.
+//! Tiles are swapped where both versions look the same: the details of the ground only show closer
+//! than `DISTANT_RANGE`, those of the plants than `LOW_PLANT_RANGE`, and they arrive long before. The track itself is not streamed.
 // shortcut: 30 MB of track for each 10 km of a double line. Stream its chunks like the buildings
 // for a route of more than 100 km.
 
@@ -29,7 +29,7 @@ pub use sky_visibility::{SKY_CELLS_PER_SIDE, SkyGrid};
 
 use crate::building_mesh;
 use crate::renderer::{
-    MeshBatch, Renderer, SKY_RANGE, StaticMeshGroup, UploadBudget, UploadedTile,
+    MeshBatch, PlantedTile, Renderer, SKY_RANGE, StaticMeshGroup, UploadBudget, UploadedTile,
 };
 use crate::scene::ModelInstance;
 use crate::scenery_objects::{LoadedObject, place_objects};
@@ -37,6 +37,7 @@ use crate::terrain::{
     DISTANT_RANGE, DisplayedTile, EarthworkSlopes, GroundTrack, Terrain, TerrainSource,
     TileCoordinates, terrain_directory,
 };
+use crate::vegetation::{GrassField, Obstacles, Planter};
 use cache::RouteCache;
 use plan::{horizontal, needed_tiles, tiles_to_forget};
 use tile::{TileRequest, TileSource, TileVersion, list_tunnel_points, share_buildings};
@@ -71,6 +72,7 @@ struct StreamedTile {
     distant: Option<DisplayedTile>,
     /// Kept aside while the detailed ground is drawn.
     distant_ground: Option<UploadedTile>,
+    distant_plants: Option<PlantedTile>,
     details: Option<Details>,
     /// Its details can already be seen, and they are not there.
     is_late: bool,
@@ -82,6 +84,7 @@ pub struct Streaming {
     workers: Workers,
     tiles: BTreeMap<TileCoordinates, StreamedTile>,
     arriving: VecDeque<ArrivingVersion>,
+    grass_field: GrassField,
     last_plan: Option<Instant>,
     /// The game waits for the tiles behind a loading screen.
     is_hurried: bool,
@@ -111,7 +114,7 @@ impl Streaming {
         route: &str,
         file: &TrackFile,
         track: &Track,
-        scenery: Option<&SceneryFile>,
+        scenery: &SceneryFile,
         objects: Vec<LoadedObject>,
         renderer: &Renderer,
     ) -> anyhow::Result<Self> {
@@ -121,16 +124,19 @@ impl Streaming {
             .tiles()
             .map(|tile| (tile, StreamedTile::default()))
             .collect();
+        let planter = Planter::new(&scenery.vegetation, Obstacles::new(file, track, scenery));
+        let grass_field = GrassField::new(&planter);
         let source = Arc::new(TileSource {
             terrain,
             tunnels: list_tunnel_points(file, track, &ground_track),
             ground_track,
             track_points: building_mesh::track_points(track),
-            buildings: scenery
-                .map_or_else(BTreeMap::new, |scenery| share_buildings(&scenery.buildings)),
+            buildings: share_buildings(&scenery.buildings),
+            planter,
             objects,
             cache: RouteCache::new(route),
             uploader: renderer.tile_uploader(),
+            plant_uploader: renderer.plant_uploader(),
             budget: Arc::new(UploadBudget::new()),
         });
         Ok(Self {
@@ -138,6 +144,7 @@ impl Streaming {
             source,
             tiles,
             arriving: VecDeque::new(),
+            grass_field,
             last_plan: None,
             is_hurried: false,
             late_tile_count: 0,
@@ -222,6 +229,11 @@ impl Streaming {
         place_objects(&self.source.objects, terrain)
     }
 
+    /// Where the grass grows on the detailed tiles.
+    pub fn grass_field(&self) -> &GrassField {
+        &self.grass_field
+    }
+
     pub fn ground_track(&self) -> &GroundTrack {
         &self.source.ground_track
     }
@@ -271,6 +283,7 @@ impl Streaming {
                         self.arriving.push_back(ArrivingVersion {
                             tile,
                             byte_count: version.ground.byte_count()
+                                + version.plants.byte_count()
                                 + meshes.map(|mesh| mesh.byte_count()).sum::<u64>(),
                             version,
                         });
@@ -320,6 +333,8 @@ impl Streaming {
         } = arriving;
         let state = self.tiles.entry(tile).or_default();
         let previous_ground = renderer.replace_terrain_tile(version.ground);
+        let previous_plants = renderer.replace_tile_plants(version.plants);
+        self.grass_field.insert(tile, version.grass);
         let mut show_batch = |is_detailed, is_shown| {
             let batch = MeshBatch { tile, is_detailed };
             renderer.show_mesh_batch(StaticMeshGroup::Buildings, batch, is_shown);
@@ -328,6 +343,7 @@ impl Streaming {
         if version.is_detailed {
             show_batch(false, false);
             state.distant_ground = previous_ground;
+            state.distant_plants = Some(previous_plants);
             state.details = Some(Details {
                 byte_count,
                 sky: version.sky,
@@ -354,6 +370,10 @@ impl Streaming {
             renderer.replace_terrain_tile(ground);
             terrain.insert(distant.clone());
         }
+        if let Some(plants) = state.distant_plants.take() {
+            renderer.replace_tile_plants(plants);
+        }
+        self.grass_field.insert(tile, None);
         state.details = None;
         let batch = |is_detailed| MeshBatch { tile, is_detailed };
         renderer.remove_mesh_batch(StaticMeshGroup::Buildings, batch(true));

@@ -1,5 +1,5 @@
-//! Prepares the versions of a tile, on any thread: the ground, the buildings on it, and the sky that
-//! is seen from there.
+//! Prepares the versions of a tile, on any thread: the ground, the buildings and the plants on it, and
+//! the sky that is seen from there.
 
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hasher};
@@ -15,11 +15,14 @@ use super::cache::RouteCache;
 use super::plan::horizontal;
 use super::sky_visibility::{SKY_CELLS_PER_SIDE, SkyGrid, Triangle, TunnelPoint, compute_cells};
 use crate::building_mesh;
-use crate::renderer::{PreparedMesh, StaticMesh, TileUploader, UploadBudget, UploadedTile};
+use crate::renderer::{
+    PlantUploader, PlantedTile, PreparedMesh, StaticMesh, TileUploader, UploadBudget, UploadedTile,
+};
 use crate::scenery_objects::{LoadedObject, object_instance};
 use crate::terrain::{
     DisplayedTile, GroundTrack, LoadedTile, TILE_SIZE, TerrainSource, TileCoordinates, finest_level,
 };
+use crate::vegetation::{GrassMask, Planter, TilePlants};
 
 /// To be increased when the sky visibility is computed or stored in another way.
 const SKY_VERSION: u64 = 1;
@@ -35,11 +38,13 @@ pub struct TileSource {
     pub ground_track: GroundTrack,
     pub track_points: Vec<DVec3>,
     pub buildings: BTreeMap<TileCoordinates, Vec<Arc<GeneratedBuilding>>>,
+    pub planter: Planter,
     pub objects: Vec<LoadedObject>,
     /// At the top of the rails, with the metres to the nearest portal.
     pub tunnels: Vec<(DVec3, f64)>,
     pub cache: RouteCache,
     pub uploader: TileUploader,
+    pub plant_uploader: PlantUploader,
     pub budget: Arc<UploadBudget>,
 }
 
@@ -57,6 +62,10 @@ pub struct TileVersion {
     pub ground: UploadedTile,
     pub displayed: DisplayedTile,
     pub buildings: Vec<PreparedMesh>,
+    /// Already on the graphics card. Only the tall ones in a distant version.
+    pub plants: PlantedTile,
+    /// Nothing far from the tracks, and for a distant version.
+    pub grass: Option<GrassMask>,
     /// Nothing where the sky is open everywhere, and for a distant version.
     pub sky: Option<SkyGrid>,
 }
@@ -121,6 +130,8 @@ impl TileSource {
     /// The distant version comes first.
     pub fn prepare(&self, request: TileRequest) -> anyhow::Result<Vec<TileVersion>> {
         let loaded = self.terrain.load(request.tile, &self.ground_track)?;
+        // The trees are the same in both versions, or they would jump when the details arrive.
+        let plants = self.planter.plant(&loaded.displayed);
         let mut versions = Vec::new();
         if request.needs_distant {
             for place in &loaded.earthworks {
@@ -132,15 +143,20 @@ impl TileSource {
                     place.height
                 );
             }
-            versions.push(self.build_version(loaded.distant(), false));
+            versions.push(self.build_version(loaded.distant(), plants.tall_only(), false));
         }
         if request.needs_details {
-            versions.push(self.build_version(loaded, true));
+            versions.push(self.build_version(loaded, plants, true));
         }
         Ok(versions)
     }
 
-    fn build_version(&self, tile: LoadedTile, is_detailed: bool) -> TileVersion {
+    fn build_version(
+        &self,
+        tile: LoadedTile,
+        mut plants: TilePlants,
+        is_detailed: bool,
+    ) -> TileVersion {
         let buildings = self.build_buildings(&tile.displayed, is_detailed);
         let sky = if is_detailed {
             self.find_sky(&tile.displayed, &buildings)
@@ -151,6 +167,8 @@ impl TileSource {
             is_detailed,
             ground: self.uploader.upload(&tile, u64::MAX, Some(&self.budget)),
             displayed: tile.displayed,
+            grass: plants.grass.take(),
+            plants: self.plant_uploader.upload(plants, Some(&self.budget)),
             buildings: buildings
                 .into_iter()
                 .filter_map(PreparedMesh::new)
