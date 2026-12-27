@@ -37,9 +37,18 @@ fn fragment_thin_mesh(fragment: MeshFragment) -> ThinOutput {
     if fragment.width_in_pixels >= 1.0 {
         discard;
     }
+    let lamp_light = light_from_lamps(
+        fragment.camera_relative_position,
+        normal,
+        fragment.base_color.rgb * texture_color,
+        fragment.material.x,
+        roughness,
+        0.0,
+        fragment.position.xy / frame.resolution,
+    );
     var output: ThinOutput;
     output.color = premultiplied(
-        light.diffuse + light.specular,
+        light.diffuse + light.specular + lamp_light,
         fragment.width_in_pixels,
         fragment.camera_relative_position,
     );

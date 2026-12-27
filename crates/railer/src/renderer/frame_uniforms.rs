@@ -30,7 +30,7 @@ pub struct FrameUniforms {
     pub jitter: Vec2,
     /// 0 or 1.
     pub has_haze: u32,
-    pub padding: u32,
+    pub night_share: f32,
     pub camera_right: Vec4,
     pub camera_up: Vec4,
     pub camera_forward: Vec4,
@@ -121,7 +121,7 @@ impl FrameUniforms {
             frame_index,
             jitter,
             has_haze: u32::from(scene.has_haze),
-            padding: 0,
+            night_share: scene.night_share,
             camera_right: (orientation * Vec3::X).extend(0.0),
             camera_up: (orientation * Vec3::Y).extend(0.0),
             camera_forward: camera.forward().extend(0.0),

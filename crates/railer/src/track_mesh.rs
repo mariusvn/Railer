@@ -123,6 +123,8 @@ pub struct Material {
     pub base_color: [f32; 3],
     pub metallic: f32,
     pub roughness: f32,
+    /// Of a window lit from inside at night, see `StaticMeshPart`. Zero for anything else.
+    pub night_luminance: f32,
     pub casts_shadow: bool,
 }
 
@@ -131,24 +133,28 @@ static RAIL_HEAD: Material = Material {
     base_color: [0.933, 0.917, 0.90],
     metallic: 1.0,
     roughness: 0.25,
+    night_luminance: 0.0,
     casts_shadow: true,
 };
 static RAIL_SIDE: Material = Material {
     base_color: [0.317, 0.167, 0.092],
     metallic: 0.0,
     roughness: 0.85,
+    night_luminance: 0.0,
     casts_shadow: true,
 };
 static COPPER: Material = Material {
     base_color: [0.35, 0.20, 0.13],
     metallic: 0.6,
     roughness: 0.5,
+    night_luminance: 0.0,
     casts_shadow: false,
 };
 static GALVANISED_STEEL: Material = Material {
     base_color: [0.38, 0.39, 0.39],
     metallic: 0.3,
     roughness: 0.6,
+    night_luminance: 0.0,
     casts_shadow: true,
 };
 
@@ -1266,6 +1272,7 @@ impl MeshBuilder {
                     base_color: material.base_color,
                     metallic: material.metallic,
                     roughness: material.roughness,
+                    night_luminance: material.night_luminance,
                     casts_shadow: material.casts_shadow,
                 }
             })

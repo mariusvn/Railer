@@ -1,9 +1,10 @@
 // From sunset to sunrise, in every view.
 (
     version: 1,
-    // Automatic exposure. The night stays darker than the day.
+    // Automatic exposure. The night stays darker than the day, and the eye does not get used to a
+    // countryside without lamps: only its outlines are seen.
     exposure_compensation: 0.5,
-    minimum_ev100: -3.0,
+    minimum_ev100: -1.0,
     maximum_ev100: 16.0,
     // Used when the automatic exposure is off.
     exposure_ev100: 4.0,

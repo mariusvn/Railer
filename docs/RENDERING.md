@@ -88,7 +88,7 @@ Destruction, general 3D physics, animated crowds, hundreds of moving lights, mou
 - **Sky light** computed from the atmosphere, attenuated by GTAO ambient occlusion.
 - **Tunnels, station halls and the underside of bridges**: the editor precomputes how much of the sky is visible, on a coarse grid per tile. Without it, the inside of a tunnel would be lit as if it were outdoors.
 - **Reflections**: local probes for the cab and stations, plus screen-space reflections on wet ground.
-- **Night**: lamps grouped by screen area, headlights, signals, platforms, windows.
+- **Night**: lamps grouped by screen area, headlights, signals, platforms, windows. The nearest 64 lamps light the scene, from a list for each of 32 by 16 tiles. They cast no shadows.
 
 ### Sky and weather
 - Hillaire's physical atmosphere, the one used in Unreal Engine: sky, low sun and distant haze consistent with one another.

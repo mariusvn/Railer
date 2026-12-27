@@ -6,6 +6,7 @@ use std::sync::Arc;
 use glam::{DVec2, DVec3, Quat, Vec3};
 use railer_sim::format::scenery::{ObjectHeight, PlacedObject, SceneryFile};
 
+use crate::night::NightLamps;
 use crate::renderer::{ModelData, Renderer, read_model_file};
 use crate::scene::{InstanceLight, ModelId, ModelInstance};
 use crate::simulation::model_path;
@@ -13,6 +14,8 @@ use crate::terrain::Terrain;
 
 /// Apart from the instances of trains.
 const OBJECT_INSTANCES: u64 = 0xFFFF << 48;
+/// Name of the material of the lamps in the models.
+const LAMP_MATERIAL: &str = "lamp_glass";
 
 /// An object whose model is loaded.
 #[derive(Clone)]
@@ -28,6 +31,7 @@ pub struct ObjectShape {
     pub triangles: Vec<[Vec3; 3]>,
     /// Metres from the origin of the model to its farthest corner, seen from above.
     pub radius: f64,
+    pub night_lamps: Option<Arc<NightLamps>>,
 }
 
 /// `ground_height` is the one under the object.
@@ -87,8 +91,47 @@ fn load_shape(model: &str, renderer: &mut Renderer) -> anyhow::Result<ObjectShap
         .map_or(0.0, |[x, z]| x.hypot(z));
     Ok(ObjectShape {
         triangles: opaque_triangles(&data),
+        night_lamps: find_night_lamps(&data).map(Arc::new),
         radius,
         model: renderer.add_model(data)?,
+    })
+}
+
+// shortcut: one lamp in the middle of all those that a node draws, tell them apart once a model has
+// several in the same node.
+fn find_night_lamps(model: &ModelData) -> Option<NightLamps> {
+    let material = model
+        .summary
+        .materials
+        .iter()
+        .position(|name| name == LAMP_MATERIAL)?;
+    let positions: Vec<Vec3> = model
+        .drawn_nodes
+        .iter()
+        .flat_map(|node| {
+            let level = &node.detail_levels[0];
+            let transform = node.transform * level.transform;
+            level
+                .primitives
+                .iter()
+                .filter(move |primitive| primitive.material == material)
+                .map(move |primitive| {
+                    let range = &primitive.index_range;
+                    let indices = &model.indices[range.start as usize..range.end as usize];
+                    let sum: Vec3 = indices
+                        .iter()
+                        .map(|index| {
+                            let vertex = *index as usize + primitive.base_vertex as usize;
+                            Vec3::from(model.vertices[vertex].position)
+                        })
+                        .sum();
+                    transform.transform_point3(sum / indices.len().max(1) as f32)
+                })
+        })
+        .collect();
+    (!positions.is_empty()).then(|| NightLamps {
+        materials: vec![material],
+        positions,
     })
 }
 
@@ -126,11 +169,13 @@ pub fn place_objects(objects: &[LoadedObject], terrain: &Terrain) -> Vec<ModelIn
     objects
         .iter()
         .map(|LoadedObject { object, shape }| {
-            object_instance(object, shape.model, |position| {
+            let mut instance = object_instance(object, shape.model, |position| {
                 terrain
                     .ground_height(position.x, position.y)
                     .unwrap_or_default()
-            })
+            });
+            instance.light.night_lamps.clone_from(&shape.night_lamps);
+            instance
         })
         .collect()
 }

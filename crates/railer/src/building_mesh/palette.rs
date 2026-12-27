@@ -10,6 +10,7 @@ const fn matte(red: f32, green: f32, blue: f32) -> Material {
         base_color: [red, green, blue],
         metallic: 0.0,
         roughness: 0.9,
+        night_luminance: 0.0,
         casts_shadow: true,
     }
 }
@@ -50,9 +51,16 @@ pub static JOINERY: [Material; 5] = [
 ];
 /// Window frames and the plaster around openings.
 pub static TRIM: Material = matte(0.62, 0.60, 0.55);
-pub static GLASS: Material = Material {
-    base_color: [0.03, 0.04, 0.045],
-    metallic: 0.0,
-    roughness: 0.1,
-    casts_shadow: false,
-};
+pub static GLASS: Material = glass(0.0);
+/// Rooms with a small lamp, and with a ceiling lamp. The same as the others by day.
+pub static LIT_GLASS: [Material; 2] = [glass(250.0), glass(900.0)];
+
+const fn glass(night_luminance: f32) -> Material {
+    Material {
+        base_color: [0.03, 0.04, 0.045],
+        metallic: 0.0,
+        roughness: 0.1,
+        night_luminance,
+        casts_shadow: false,
+    }
+}

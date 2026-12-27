@@ -16,6 +16,24 @@ fn environment_terms(roughness: f32, normal_dot_camera: f32) -> vec2<f32> {
     return vec2<f32>(-1.04, 1.04) * grazing + fit.zw;
 }
 
+// Light that bounces several times between the microscopic facets is not lost, so that a white
+// surface reflects everything it receives (Fdez-Aguera, 2019). `terms` are those above.
+fn environment_reflectance(specular_color: vec3<f32>, terms: vec2<f32>) -> vec3<f32> {
+    let single_bounce = specular_color * terms.x + terms.y;
+    let average_fresnel = specular_color + (1.0 - specular_color) / 21.0;
+    let missing = 1.0 - (terms.x + terms.y);
+    let more_bounces =
+        single_bounce * average_fresnel * missing / (1.0 - missing * average_fresnel);
+    return single_bounce + more_bounces;
+}
+
+// Occlusion of reflections: Lagarde and de Rousiers, 2014.
+fn reflection_visibility(normal_dot_camera: f32, sky_visible: f32, roughness: f32) -> f32 {
+    return saturate(
+        pow(normal_dot_camera + sky_visible, exp2(-16.0 * roughness - 1.0)) - 1.0 + sky_visible,
+    );
+}
+
 // Light bounces between close surfaces, more so when they are bright (Jimenez et al., 2016).
 fn occlusion_with_bounces(visibility: f32, base_color: vec3<f32>) -> vec3<f32> {
     let a = 2.0404 * base_color - 0.3324;
@@ -40,16 +58,9 @@ fn reflect_light(
     let direction_to_camera = normalize(-camera_relative_position);
     let normal_dot_camera = clamp(dot(normal, direction_to_camera), 0.0001, 1.0);
 
-    // Light that bounces several times between the microscopic facets is not lost, so that a white
-    // surface reflects everything it receives (Fdez-Aguera, 2019).
     let terms = environment_terms(roughness, normal_dot_camera);
     let white_reflectance = terms.x + terms.y;
-    let single_bounce = specular_color * terms.x + terms.y;
-    let average_fresnel = specular_color + (1.0 - specular_color) / 21.0;
-    let missing = 1.0 - white_reflectance;
-    let more_bounces =
-        single_bounce * average_fresnel * missing / (1.0 - missing * average_fresnel);
-    let specular_reflectance = single_bounce + more_bounces;
+    let specular_reflectance = environment_reflectance(specular_color, terms);
     let diffuse_reflectance = diffuse_color * (1.0 - specular_reflectance);
 
     // Sun: GGX, with the height-correlated Smith visibility.
@@ -70,10 +81,7 @@ fn reflect_light(
     let sun_bounces = 1.0 + specular_color * (1.0 / white_reflectance - 1.0);
     let sun_light = sun_color() * normal_dot_sun * sun_visible;
 
-    // Occlusion of reflections: Lagarde and de Rousiers, 2014.
-    let reflection_visible = saturate(
-        pow(normal_dot_camera + sky_visible, exp2(-16.0 * roughness - 1.0)) - 1.0 + sky_visible,
-    );
+    let reflection_visible = reflection_visibility(normal_dot_camera, sky_visible, roughness);
     let reflected_direction = reflect(-direction_to_camera, normal);
 
     var light: ReflectedLight;

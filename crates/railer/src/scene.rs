@@ -1,8 +1,11 @@
 //! What the renderer draws. World axes: X east, Y up, Z south, in metres.
 
+use std::sync::Arc;
+
 use glam::{DVec3, Quat, Vec2, Vec3};
 use serde::Serialize;
 
+use crate::night::NightLamps;
 use crate::renderer::MeteringArea;
 use crate::weather::WeatherConditions;
 
@@ -99,7 +102,38 @@ pub struct InstanceLight {
     pub screen: Option<(usize, f32)>,
     /// Lux received from everywhere, in addition to the sun and the sky.
     pub lamp_illuminance: f32,
+    /// Numbers of the materials inside a vehicle, and the lux they receive in addition.
+    pub interior: Option<(Arc<[usize]>, f32)>,
+    /// Not used by the renderer, see `night::lit_object`.
+    pub night_lamps: Option<Arc<NightLamps>>,
     pub is_highlighted: bool,
+}
+
+impl InstanceLight {
+    /// Lux that a material receives from the lamps.
+    pub fn illuminance_of(&self, material: usize) -> f32 {
+        let inside = match &self.interior {
+            Some((materials, illuminance)) if materials.contains(&material) => *illuminance,
+            _ => 0.0,
+        };
+        self.lamp_illuminance + inside
+    }
+}
+
+/// A light that reaches what is around it, unlike a material that only shines.
+#[derive(Clone, Copy, Debug)]
+pub struct Lamp {
+    pub position: DVec3,
+    /// Unit vector, along the axis of its beam.
+    pub direction: Vec3,
+    /// Candelas on the axis, in linear red, green and blue.
+    pub intensity: Vec3,
+    /// Metres. Nothing is lit beyond.
+    pub range: f32,
+    /// Cosine of the angle between the axis and the edge of the beam.
+    pub outer_cosine: f32,
+    /// How much the light gathers around the axis: 0 spreads it evenly in the beam.
+    pub focus: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -111,6 +145,9 @@ pub struct Scene {
     pub direction_to_sun: Vec3,
     pub weather: WeatherConditions,
     pub instances: Vec<ModelInstance>,
+    pub lamps: Vec<Lamp>,
+    /// How lit the windows are, from 0 by day to 1.
+    pub night_share: f32,
     /// Off in the plan of the editor, seen from far above the air.
     pub has_haze: bool,
     /// Decides of the exposure.

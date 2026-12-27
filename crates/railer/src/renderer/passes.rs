@@ -15,7 +15,9 @@ pub enum Pass {
     AmbientOcclusion,
     ContactShadows,
     Lighting,
+    Lamps,
     Clouds,
+    Reflections,
     Transparent,
     SafetyNet,
     TemporalAntiAliasing,
@@ -70,7 +72,7 @@ pub struct PassDescription {
     pub outputs: &'static [FrameImage],
 }
 
-pub const PASS_COUNT: usize = 18;
+pub const PASS_COUNT: usize = 20;
 
 pub static PASSES: [PassDescription; PASS_COUNT] = [
     PassDescription {
@@ -150,12 +152,43 @@ pub static PASSES: [PassDescription; PASS_COUNT] = [
         outputs: &[FrameImage::Color],
     },
     PassDescription {
+        pass: Pass::Lamps,
+        name: "lamps",
+        title: "Lamps",
+        when_off: WhenOff::Skipped,
+        inputs: &[
+            FrameImage::BaseColor,
+            FrameImage::Normal,
+            FrameImage::Material,
+            FrameImage::Depth,
+            FrameImage::AmbientOcclusion,
+            FrameImage::ContactShadows,
+        ],
+        updates: &[FrameImage::Color],
+        outputs: &[],
+    },
+    PassDescription {
         pass: Pass::Clouds,
         name: "clouds",
         title: "Clouds",
         when_off: WhenOff::Skipped,
         inputs: &[],
         updates: &[FrameImage::Color, FrameImage::Depth],
+        outputs: &[],
+    },
+    PassDescription {
+        pass: Pass::Reflections,
+        name: "reflections",
+        title: "Reflections",
+        when_off: WhenOff::Skipped,
+        inputs: &[
+            FrameImage::BaseColor,
+            FrameImage::Normal,
+            FrameImage::Material,
+            FrameImage::Depth,
+            FrameImage::AmbientOcclusion,
+        ],
+        updates: &[FrameImage::Color],
         outputs: &[],
     },
     PassDescription {

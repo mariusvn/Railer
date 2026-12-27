@@ -17,8 +17,9 @@ use railer_sim::trip::{StopAssessment, Trip};
 use railer_sim::world::{Event, STEP_SECONDS, World};
 use serde::{Deserialize, Serialize};
 
+use crate::night::{Darkness, add_headlights, add_tail_lights};
 use crate::renderer::{ModelSummary, Renderer};
-use crate::scene::{InstanceLight, ModelId, ModelInstance};
+use crate::scene::{InstanceLight, Lamp, ModelId, ModelInstance};
 use crate::vehicle_animation::{EndLight, VehicleMotion, VehicleRig};
 
 /// After a long pause the simulation slows down rather than trying to catch up at once.
@@ -27,6 +28,8 @@ const PLAYER_TRAIN: TrainId = TrainId(1);
 /// In place of the number of a vehicle, in the identifiers of the instances of the cab.
 const CAB_VEHICLE_INDEX: usize = 0xFFFF;
 const GRAVITY: f64 = 9.81;
+/// Lux, in the cars at night.
+const INTERIOR_ILLUMINANCE: f32 = 200.0;
 /// To lower the brake pipe down to the full service braking.
 const SERVICE_APPLICATION_SECONDS: f64 = 6.0;
 
@@ -403,7 +406,9 @@ impl Simulation {
         &self,
         placed_vehicles: &[PlacedVehicle],
         is_cab_view: bool,
+        darkness: Darkness,
         instances: &mut Vec<ModelInstance>,
+        lamps: &mut Vec<Lamp>,
     ) {
         let progress = self.remaining_seconds / STEP_SECONDS;
         let mut poses = Vec::new();
@@ -437,8 +442,25 @@ impl Simulation {
                     EndLight::Off
                 }
             };
+            let interior = (darkness.lamps > 0.0).then(|| {
+                (
+                    Arc::clone(&rig.interior_materials),
+                    INTERIOR_ILLUMINANCE * darkness.lamps,
+                )
+            });
             let visible_nodes = rig
                 .place(&motion, end_light, &mut poses)
+                .inspect(|node| {
+                    // Also when the cab view hides the node.
+                    let Some(end) = &node.end else {
+                        return;
+                    };
+                    match end.light {
+                        EndLight::Off => {}
+                        EndLight::Headlights => add_headlights(&end.pose, darkness, lamps),
+                        EndLight::TailLights => add_tail_lights(&end.pose, darkness, lamps),
+                    }
+                })
                 .filter(|node| hidden_nodes.get(node.index) != Some(&true));
             instances.extend(visible_nodes.map(|node| ModelInstance {
                 instance_id: self.instance_id(placed.train, vehicle_index, node.index),
@@ -449,6 +471,7 @@ impl Simulation {
                 scale: Vec3::ONE,
                 light: InstanceLight {
                     lamps: node.lamps,
+                    interior: interior.clone(),
                     ..Default::default()
                 },
             }));

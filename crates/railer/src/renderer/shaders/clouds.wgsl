@@ -42,7 +42,7 @@ fn fragment_clouds(@builtin(position) position: vec4<f32>) -> @location(0) vec4<
     // the horizon are white when the sun is behind the camera.
     let sun_cosine = dot(direction, direction_to_sun);
     let straight_share = exp(-depth_to_sun);
-    let phase = mix(phase_functions(sun_cosine).y, EVEN_PHASE, 0.3);
+    let phase = fog_phase(sun_cosine);
     let from_below = diffuse_transmission(depth_to_sun) * max(direction_to_sun.y, 0.1);
     let from_side = 0.5 - 0.5 * sun_cosine;
     let diffused = mix(from_below, from_side, 0.6 * (1.0 - direction.y));
@@ -51,7 +51,7 @@ fn fragment_clouds(@builtin(position) position: vec4<f32>) -> @location(0) vec4<
         clear_sky_irradiance(vec3<f32>(0.0, -1.0, 0.0)),
         clear_sky_irradiance(vec3<f32>(0.0, 1.0, 0.0)),
         diffuse_transmission(depth),
-    ) / PI;
+    ) / PI + night_radiance(0.0);
 
     let opacity = (1.0 - exp(-depth / max(layer_sine, 0.2))) * smoothstep(0.0, 0.01, above_horizon);
     let color = aerial_perspective(sun_light + sky_light, direction * metres);

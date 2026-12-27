@@ -21,6 +21,7 @@ use crate::editor::view::{EditorAction, TOP_FIELD_OF_VIEW};
 use crate::fast_run::{FastRun, FastRunRequest};
 use crate::input::InputState;
 use crate::loading::Loading;
+use crate::night::{Darkness, lit_object};
 use crate::renderer::{CpuStep, MeteringArea, Renderer, direction_to_sun};
 use crate::scene::{Camera, ModelInstance, Scene};
 use crate::settings::UserSettings;
@@ -173,6 +174,8 @@ impl GameState {
                 direction_to_sun: Vec3::new(0.5, 0.7, 0.4).normalize(),
                 weather: WeatherConditions::default(),
                 instances: Vec::new(),
+                lamps: Vec::new(),
+                night_share: 0.0,
                 has_haze: true,
                 metering_area: MeteringArea::default(),
             },
@@ -272,12 +275,18 @@ impl GameState {
             );
         }
         let is_cab_view = self.cameras.view() == View::Cab;
-        let instances = &mut self.scene.instances;
+        let darkness = Darkness::under(self.scene.direction_to_sun);
+        self.scene.night_share = darkness.lamps;
+        let Scene {
+            instances, lamps, ..
+        } = &mut self.scene;
         instances.clear();
+        lamps.clear();
         self.simulation
-            .add_instances(&placed_vehicles, is_cab_view, instances);
+            .add_instances(&placed_vehicles, is_cab_view, darkness, instances, lamps);
         if let Some(route) = &self.loaded_route {
-            instances.extend(route.objects.iter().cloned());
+            let objects = route.objects.iter();
+            instances.extend(objects.map(|object| lit_object(object, darkness, lamps)));
         }
         if let Some(editor) = &self.editor {
             instances.extend(editor.object_instances());
@@ -435,7 +444,12 @@ impl GameState {
         let body = leading.placement.bodies[0];
         let is_night = self.scene.direction_to_sun.y < DUSK_SUN_HEIGHT;
         cab.follow(train, body, elapsed);
-        cab.add_instances(&self.simulation, train, is_night, &mut self.scene.instances);
+        cab.add_instances(
+            &self.simulation,
+            train,
+            self.scene.night_share,
+            &mut self.scene.instances,
+        );
         // With the cab lit at night, the eyes get used to it instead.
         if !(is_night && train.controls.cab_light_on) {
             self.scene.metering_area = windscreen_area(&self.scene.camera, body.forward());

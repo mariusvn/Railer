@@ -52,6 +52,7 @@ const fn matte(red: f32, green: f32, blue: f32) -> Material {
         base_color: [red, green, blue],
         metallic: 0.0,
         roughness: 0.9,
+        night_luminance: 0.0,
         casts_shadow: true,
     }
 }
