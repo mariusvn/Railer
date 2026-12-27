@@ -167,7 +167,9 @@ Differences between the sisters: the radio is the GSM-R one of the B 82500, as o
 
 `cab_materials.py` holds the colour, metal and roughness of each finish, the width of its cut edges and its row in `content/surfaces.ron`. Colours were compared with the white label plates and the paper beside them on two flash photos, then judged by eye: about ±10 %. The desk, the document box and the dark panels have a structured paint, clear on the photo of the B 82500 (sparkle in raking light).
 
-The wear of the large finishes is painted by `cab_paint.py`: contact shadows and edges come from the model, the rest is **our own idea** of a maintained train of 2005 to 2010 (grease around the controls and latches, marks of shoes near the floor, dust on level parts). The photos only show scratches on the front edge of the desk, a few dark specks on the panels, and dust at the foot of the windscreen.
+The wear of the large finishes is painted by `cab_paint.py`, from the model: contact shadows, and edges a little lighter. Metal and painted sheets are matt, even and **without stains**: a choice of the user, from pictures of the game. The floor, the seat and, very lightly, the desk also show use, which is our own idea of a maintained train of 2005 to 2010.
+
+The red "Vitesse limite" is a mesh of letters (`cab_letters.py`): sharp from everywhere, without a plate around it.
 
 `python assets/cad/z27500/cab_build.py [DIRECTORY]` runs every step. The moving parts have no reduced level: an automatic one removed the needles and garbled the lamps, and the engine used it from the seat, since those parts cover less than 140 pixels.
 

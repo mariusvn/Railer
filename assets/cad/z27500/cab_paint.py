@@ -14,7 +14,7 @@ import sys
 
 from cab_build import BLENDER, HERE, PROJECT, run
 from cab_materials import MATERIALS, PAINTED
-from cab_wear import write_masks
+from cab_wear import EVEN, write_masks
 
 TEXTURECRAFT = "C:/Program Files/TextureCraft/texturecraft-cli.exe"
 THREADS = 5
@@ -25,20 +25,21 @@ MESH_MAPS = "normal,worldNormal,ambientOcclusion,curvature,position"
 OCCLUSION_REACH, EDGE_REACH = 0.07, 0.0007
 
 DIRT, DUST, RUBBER = "#4B463E", "#A39C90", "#262422"
+# Metal and painted sheets stay clean, as the user asked: contact shadows and lightly worn edges only.
 # name: strength from 0 to 1 of (clouds, dirt in the corners, dust on top, hands, shoes, worn edges, scratches)
 WEAR = {
-    "desk_skin": (0.35, 0.45, 0.10, 0.75, 0.0, 0.55, 0.45),
-    "panel_laminate": (0.30, 0.40, 0.10, 0.70, 0.0, 0.50, 0.25),
-    "dash_skin": (0.35, 0.45, 0.40, 0.45, 0.0, 0.35, 0.20),
-    "cab_lining_paint": (0.35, 0.50, 0.15, 0.60, 0.8, 0.20, 0.15),
-    "cab_ceiling_paint": (0.45, 0.50, 0.00, 0.00, 0.0, 0.10, 0.05),
-    "cupboard_paint": (0.35, 0.50, 0.25, 0.65, 0.8, 0.45, 0.25),
-    "cab_door_paint": (0.30, 0.45, 0.10, 0.70, 0.9, 0.40, 0.25),
+    "desk_skin": (0.05, 0.40, 0.00, 0.45, 0.00, 0.45, 0.35),
+    "panel_laminate": (0.00, 0.30, 0.00, 0.00, 0.00, 0.25, 0.05),
+    "dash_skin": (0.05, 0.40, 0.15, 0.20, 0.00, 0.30, 0.10),
+    "cab_lining_paint": (0.05, 0.40, 0.00, 0.25, 0.35, 0.10, 0.05),
+    "cab_ceiling_paint": (0.08, 0.40, 0.00, 0.00, 0.00, 0.05, 0.00),
+    "cupboard_paint": (0.00, 0.40, 0.00, 0.00, 0.00, 0.25, 0.05),
+    "cab_door_paint": (0.00, 0.40, 0.00, 0.00, 0.00, 0.25, 0.05),
     "cab_floor_vinyl": (0.45, 0.60, 0.20, 0.75, 0.8, 0.00, 0.35),
-    "cab_floor_plate": (0.40, 0.60, 0.25, 0.70, 0.5, 0.60, 0.50),
-    "pedal_steel": (0.30, 0.55, 0.10, 0.70, 0.0, 0.60, 0.60),
-    "moulded_plastic": (0.25, 0.45, 0.15, 0.75, 0.6, 0.45, 0.20),
-    "window_frame_paint": (0.25, 0.45, 0.20, 0.70, 0.0, 0.50, 0.25),
+    "cab_floor_plate": (0.00, 0.45, 0.00, 0.00, 0.00, 0.30, 0.15),
+    "pedal_steel": (0.00, 0.45, 0.00, 0.00, 0.00, 0.35, 0.15),
+    "moulded_plastic": (0.00, 0.25, 0.00, 0.25, 0.00, 0.25, 0.05),
+    "window_frame_paint": (0.00, 0.40, 0.00, 0.00, 0.00, 0.25, 0.05),
     "seat_side_leather": (0.30, 0.45, 0.10, 0.80, 0.0, 0.40, 0.25),
     "seat_cloth": (0.30, 0.35, 0.05, 0.45, 0.0, 0.00, 0.00),
     "armrest_dark": (0.25, 0.30, 0.05, 0.65, 0.0, 0.00, 0.00),
@@ -83,21 +84,18 @@ def painting(name):
     generator = lambda kind, **settings: ("effect.add.generator", {"generator": kind, **settings})
     clouds, corners, dust, hands, shoes, edges, scratches = WEAR[name]
     is_pale = int(color[1:3], 16) > 150
-    letters = []
-    if name == "panel_laminate":
-        letters = [("resource.import", {"path": (WORK / "masks/stencil.png").as_posix()}), *layer("Speed limit", "#C8301F", 0.35, 0, 1, ("mask.add.bitmap", {"image": "stencil.png"}))]
+    is_even = name in EVEN
     return [
         *(("resource.import", {"path": str((WORK / "masks" / f"{name}_{kind}.png").as_posix())}) for kind in ("clouds", "touched", "kicked", "scratched", "normal")),
         ("layer.add.fill", {"name": "Finish", "color": color, "roughness": roughness, "metallic": metallic}),
         ("layer.fill.set", {"channel": "normal", "image": f"{name}_normal.png", "normalFormat": "openGl"}),
-        *letters,
         *layer("Uneven tone", tinted(color, 0.86), roughness + 0.08, metallic, clouds, image("clouds")),
-        *layer("Dirt in the corners", DIRT, 0.92, 0, corners, generator("dirt", level=0.42, softness=0.35, noise=0.45)),
+        *layer("Dirt in the corners", DIRT, 0.92, 0, corners, generator("dirt", level=0.42, softness=0.35, noise=0.1 if is_even else 0.45)),
         *layer("Dust", DUST, 0.97, 0, dust, generator("direction", level=0.35, softness=0.3, noise=0.5)),
         # Grease darkens a pale finish and polishes every one.
-        *layer("Hands", tinted(color, 0.74 if is_pale else 0.88), roughness * 0.55, metallic, hands, image("touched")),
+        *layer("Hands", tinted(color, 0.74 if is_pale else 0.94 if is_even else 0.88), roughness * (0.8 if is_even else 0.55), metallic, hands, image("touched")),
         *layer("Shoes and bags", RUBBER, 0.7, 0, shoes, image("kicked")),
-        *layer("Worn edges", tinted(color, 1.0 if is_pale else 1.3), roughness * 0.65, metallic, edges, generator("edgeWear", level=0.45, softness=0.2, noise=0.6)),
+        *layer("Worn edges", tinted(color, 1.0 if is_pale else 1.15 if is_even else 1.3), roughness * 0.65, metallic, edges, generator("edgeWear", level=0.45, softness=0.2, noise=0.15 if is_even else 0.6)),
         *layer("Scratches", tinted(color, 0.8 if is_pale else 1.35), roughness * 0.8, metallic, scratches, image("scratched")),
     ]  # fmt: skip
 

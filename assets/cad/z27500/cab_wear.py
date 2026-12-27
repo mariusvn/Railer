@@ -7,7 +7,7 @@ import json
 import struct
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 from scipy.ndimage import distance_transform_edt, map_coordinates
 
 from cab_frame import BULKHEAD, DESK_EDGE, DESK_FOOT, DESK_HEIGHT, FLOOR, PANELS
@@ -96,7 +96,7 @@ def controls(radius, strength=1.0):
 
 
 FIXED_BUTTONS = [
-    on(panel, u, v, 42, 0.8)
+    on(panel, u, v, 32, 0.8)
     for panel, u, v in (
         ("left", -161, -94), ("left", -39, -96), ("left", 32, -97), ("centre", 139, -78), ("centre", -10, -96), ("right", -137, -99), ("right", -62, -101),
         ("right", -11, -60), ("right", 66, -98), ("right", 72, 200), ("right", -26, 100), ("outer_left", -4, 88), ("outer_left", 42, -4), ("outer_left", -30, -4),
@@ -105,7 +105,7 @@ FIXED_BUTTONS = [
         ("overhead_right", 416, 82), ("overhead_right", 473, 88),
     )
 ]  # fmt: skip
-HANDSET = [on("right", 154, 90, 90, 1.0), on("right", 154, -20, 60, 0.6)]
+HANDSET = [on("right", 154, 90, 62, 0.7)]
 
 
 def along(points, radius, strength=1.0, step=40):
@@ -125,7 +125,7 @@ def touched(name, places):
         box = along([(-176, 372, 56), (176, 372, 56)], 34, 0.7) + along([(-176, 60, 60), (-176, 372, 60)], 26, 0.6)
         return near(places, rim + box + controls(70, 0.9) + [(527, 312, 0, 80, 0.7), (-608, 375, 0, 170, 0.5)])
     if name == "panel_laminate":
-        return near(places, controls(44, 0.9) + FIXED_BUTTONS + HANDSET)
+        return near(places, controls(34, 0.9) + FIXED_BUTTONS + HANDSET)
     if name == "dash_skin":
         return near(places, along([(-700, -10, 470), (-300, -90, 330)], 40, 0.5) + along([(700, -10, 470), (300, -90, 330)], 40, 0.5))
     if name == "cab_lining_paint":
@@ -210,25 +210,11 @@ def normals(places, scratched):
     return Image.fromarray(np.round(normal * 127 + 128).astype(np.uint8))
 
 
-# Red letters stuck on the right overhead panel: (panel, u, v, degrees, width, height, lines of (v, size, text)).
-STENCIL = ("overhead_right", 130, 124, 6, 150, 70, ((15, 11, "Vitesse limite"), (-13, 15, "160 km/h")))
-
-
-def stencil(places):
-    name, u, v, degrees, width, height, lines = STENCIL
-    scale = 6
-    image = Image.new("L", (width * scale, height * scale))
-    for y, size, text in lines:
-        font = ImageFont.load_default(size=size * scale * 1.4)
-        ImageDraw.Draw(image).text((width * scale / 2, (height / 2 - y) * scale), text, fill=255, font=font, anchor="mm", stroke_width=round(size * scale * 0.05))
-    panel, turn = PANELS[name], np.radians(degrees)
-    offset = places - np.asarray(panel.origin, np.float32)
-    x, y, lift = (offset @ np.asarray(axis, np.float32) for axis in (panel.u, panel.v, panel.w))
-    x, y = x - u, y - v
-    column = ((x * np.cos(turn) + y * np.sin(turn)) + width / 2) * scale
-    row = (height / 2 - (y * np.cos(turn) - x * np.sin(turn))) * scale
-    letters = map_coordinates(np.asarray(image, np.float32), [row, column], order=1, cval=0)
-    return Image.fromarray(np.where(np.abs(lift) < 0.5, letters, 0).astype(np.uint8))
+# Everything but the floor and the seat: no stains, the hands only leave an even sheen.
+EVEN = (
+    "panel_laminate", "moulded_plastic", "desk_skin", "dash_skin", "cab_lining_paint", "cab_ceiling_paint", "cupboard_paint", "cab_door_paint",
+    "window_frame_paint", "cab_floor_plate", "pedal_steel",
+)  # fmt: skip
 
 
 def write_masks(model, sides, directory):
@@ -239,6 +225,8 @@ def write_masks(model, sides, directory):
             continue
         places = places_of_texels(corners, coordinates, sides[name] // 2)
         uneven = 0.55 + 0.9 * (noise(places, 45) - 0.5) + 0.7 * (noise(places, 9, 2) - 0.5)
+        if name in EVEN:
+            uneven = 0.6 + 0.3 * (uneven - 0.55)
         hands = np.clip(touched(name, places) * np.clip(uneven, 0, 1) * 1.6, 0, 1)
         masks = {"touched": hands, "kicked": kicked(name, places), "clouds": clouds(name, places)}
         for kind, mask in masks.items():
@@ -246,5 +234,3 @@ def write_masks(model, sides, directory):
         scratched = scratches(name, sides[name], hands)
         scratched.save(directory / f"{name}_scratched.png")
         normals(places, scratched).save(directory / f"{name}_normal.png")
-        if name == "panel_laminate":
-            stencil(places_of_texels(corners, coordinates, sides[name])).save(directory / "stencil.png")
