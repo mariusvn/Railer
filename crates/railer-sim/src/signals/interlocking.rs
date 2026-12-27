@@ -4,12 +4,12 @@ use std::collections::BTreeMap;
 
 use super::followed_train::{FollowedTrain, Route};
 use super::places::TracksidePlaces;
-use super::sections::{Branch, Sections};
-use super::{RouteState, SwitchPosition, SwitchState};
+use super::sections::{Branch, MetSection, Sections};
+use super::{BlockStretch, RouteState, SignalBlock, SwitchPosition, SwitchState};
 use crate::format::signalling::{
     AspectIndex, BlockCondition, RouteCondition, Rule, SignallingFile,
 };
-use crate::format::track::{NodeId, Side, SignalId, SignalKind, SignalMount, TravelDirection};
+use crate::format::track::{NodeId, Side, Signal, SignalId, SignalKind, SignalMount};
 use crate::track::{DirectedSegment, Direction, Track};
 use crate::train::{Train, TrainId};
 use crate::world::{Event, STEP_SECONDS};
@@ -24,6 +24,8 @@ pub struct Interlocking {
     /// In the order of `Sections::switches`.
     switches: Vec<SwitchState>,
     trains: BTreeMap<TrainId, FollowedTrain>,
+    /// One per signal: a shunting signal opened by the route of a train that only runs past it.
+    is_run_past: Vec<bool>,
 }
 
 struct SignalSettings {
@@ -35,8 +37,6 @@ struct SignalSettings {
     directed_segment: DirectedSegment,
     /// From the entrance of the segment.
     distance: f64,
-    /// To stop from the speed of the line there.
-    stopping_distance: f64,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -47,10 +47,20 @@ struct SectionState {
 }
 
 /// From a signal to the next one, by the switches as they stand.
+struct Way {
+    /// Distances from the entrance of each segment.
+    stretches: Vec<(DirectedSegment, f64, f64)>,
+    next_signal: Option<usize>,
+    /// It ends at a switch set for the other branch.
+    is_cut: bool,
+}
+
 struct Block {
     is_route_set: bool,
     is_occupied: bool,
     length: f64,
+    /// To stop from the fastest speed at the signal that the limits after it leave possible.
+    stopping_distance: f64,
     /// Kilometres per hour, the lowest of the switches it takes by their diverging branch.
     diverging_speed: Option<f64>,
     next_signal: Option<usize>,
@@ -66,38 +76,25 @@ impl Interlocking {
                 let length = track
                     .segment(signal.segment)
                     .map_or(0.0, |segment| segment.length());
-                let distance_on_segment = signal.distance.min(length);
-                let (direction, distance) = match signal.direction {
-                    TravelDirection::Forward => (Direction::Forward, distance_on_segment),
-                    TravelDirection::Backward => {
-                        (Direction::Backward, length - distance_on_segment)
-                    }
-                };
-                let line_speed = track
-                    .speed_limits()
-                    .iter()
-                    .filter(|limit| {
-                        limit.segment == signal.segment
-                            && (limit.start_distance..=limit.end_distance)
-                                .contains(&distance_on_segment)
-                    })
-                    .map(|limit| limit.kilometres_per_hour / 3.6)
-                    .min_by(f64::total_cmp)
-                    .unwrap_or(0.0);
+                let direction = Direction::from(signal.direction);
                 SignalSettings {
                     id: signal.id,
                     kind: signal.kind,
                     shows_reduced_speed: signal.shows_reduced_speed,
-                    is_usual_direction: !matches!(
-                        (rules.usual_side, signal.mount),
-                        (Side::Left, SignalMount::Right) | (Side::Right, SignalMount::Left)
+                    is_usual_direction: is_usual_direction(
+                        track,
+                        &sections,
+                        rules.usual_side,
+                        signal,
                     ),
                     directed_segment: DirectedSegment {
                         segment: signal.segment,
                         direction,
                     },
-                    distance,
-                    stopping_distance: line_speed.powi(2) / (2.0 * rules.warning_deceleration),
+                    distance: match direction {
+                        Direction::Forward => signal.distance.min(length),
+                        Direction::Backward => length - signal.distance.min(length),
+                    },
                 }
             })
             .collect();
@@ -115,6 +112,7 @@ impl Interlocking {
             ],
             sections,
             trains: BTreeMap::new(),
+            is_run_past: vec![false; track.signals().len()],
         };
         interlocking.choose_aspects(track, places);
         interlocking
@@ -151,7 +149,7 @@ impl Interlocking {
             train.routes.iter().map(move |route| RouteState {
                 train: id,
                 entry: signal_id(route.entry),
-                exit: train.next_protected(route.entry + 1).map(signal_id),
+                exit: (route.end < train.signals.len()).then(|| signal_id(route.end)),
                 is_locked: route.is_locked,
             })
         })
@@ -174,7 +172,7 @@ impl Interlocking {
                 continue;
             }
             let mut followed = FollowedTrain::new(train, &self.sections, places, |signal| {
-                self.signals[signal].kind != SignalKind::Block
+                self.signals[signal].kind
             });
             followed.advance(train);
             self.trains.insert(id, followed);
@@ -217,6 +215,9 @@ impl Interlocking {
                     self.command_switch(branch, is_new);
                 }
                 if let Some(train) = self.trains.get_mut(&id) {
+                    train
+                        .routes
+                        .retain(|set| !(route.entry..route.end).contains(&set.entry));
                     let place = train.routes.partition_point(|set| set.entry < route.entry);
                     train.routes.insert(place, route);
                 }
@@ -234,25 +235,25 @@ impl Interlocking {
             .destination
             .map_or(train.horizon, |destination| destination.min(train.horizon));
         let entry = (train.next_signal..end).find(|&index| {
-            train.signals[index].is_protected
-                && train.routes.iter().all(|route| route.entry != index)
+            train.signals[index].is_protected()
+                && !train
+                    .routes
+                    .iter()
+                    .any(|route| (route.entry..route.end).contains(&index))
         })?;
-        let first_block_end = train
-            .signals
-            .get(entry + 1)
+        let route = train.route_from(entry);
+        let first_block_end = train.signals[entry + 1..]
+            .iter()
+            .find(|signal| signal.kind != SignalKind::Shunting)
             .map_or(f64::INFINITY, |signal| signal.distance);
-        let sections = train.sections_after(entry);
-        sections
+        route
+            .sections
             .clone()
             .all(|index| {
                 let is_first_block = train.sections[index].start_distance < first_block_end;
                 self.is_available(id, index, is_first_block)
             })
-            .then_some(Route {
-                entry,
-                sections,
-                is_locked: false,
-            })
+            .then_some(route)
     }
 
     /// Whether a section of the path of a train is not held for another way. Past the first block of
@@ -329,6 +330,7 @@ impl Interlocking {
     fn choose_aspects(&mut self, track: &Track, places: &TracksidePlaces<usize>) {
         let mut section_states = vec![SectionState::default(); self.sections.count];
         let mut is_route_locked = vec![false; self.signals.len()];
+        let mut is_run_past = vec![false; self.signals.len()];
         for train in self.trains.values() {
             for index in train.held_sections() {
                 let held = &train.sections[index];
@@ -339,8 +341,15 @@ impl Interlocking {
             }
             for route in train.routes.iter().filter(|route| route.is_locked) {
                 is_route_locked[train.signals[route.entry].signal] = true;
+                for met in &train.signals[route.entry..route.end] {
+                    if met.kind == SignalKind::Shunting {
+                        is_route_locked[met.signal] = true;
+                        is_run_past[met.signal] = !route.is_for_shunting;
+                    }
+                }
             }
         }
+        self.is_run_past = is_run_past;
         for (switch, section) in self.switches.iter_mut().zip(&section_states) {
             switch.is_locked = section.is_held.contains(&true) && switch.moved_share == 1.0;
         }
@@ -375,6 +384,115 @@ impl Interlocking {
         self.shown_aspects = aspects.into_iter().flatten().collect();
     }
 
+    /// The one of a signal, for the switches as they stand. Trains run past the shunting signals.
+    pub fn signal_block(
+        &self,
+        track: &Track,
+        places: &TracksidePlaces<usize>,
+        signal: usize,
+    ) -> SignalBlock {
+        let way = self.way_after(track, places, signal, |next| {
+            self.signals[next].kind == SignalKind::Shunting
+        });
+        let mut switches: Vec<NodeId> = self
+            .sections_along(&way)
+            .filter_map(|(met, _)| Some(self.sections.switches[met.branch?.0].node))
+            .collect();
+        switches.dedup();
+        SignalBlock {
+            stretches: way
+                .stretches
+                .iter()
+                .map(|&(DirectedSegment { segment, direction }, start, end)| {
+                    let length = track
+                        .segment(segment)
+                        .map_or(0.0, |segment| segment.length());
+                    let (start_distance, end_distance) = match direction {
+                        Direction::Forward => (start, end),
+                        Direction::Backward => (length - end, length - start),
+                    };
+                    BlockStretch {
+                        segment,
+                        start_distance,
+                        end_distance,
+                    }
+                })
+                .collect(),
+            switches,
+            end_signal: way.next_signal.map(|next| self.signals[next].id),
+        }
+    }
+
+    pub fn is_run_past(&self, signal: usize) -> bool {
+        self.is_run_past[signal]
+    }
+
+    fn way_after(
+        &self,
+        track: &Track,
+        places: &TracksidePlaces<usize>,
+        signal: usize,
+        is_skipped: impl Fn(usize) -> bool,
+    ) -> Way {
+        let settings = &self.signals[signal];
+        let mut way = Way {
+            stretches: Vec::new(),
+            next_signal: None,
+            is_cut: false,
+        };
+        let mut directed_segment = settings.directed_segment;
+        let mut start_distance = settings.distance;
+        let mut is_first_segment = true;
+        // Going round a loop would never end.
+        for _ in 0..=track.segments().count() {
+            let length = track
+                .segment(directed_segment.segment)
+                .map_or(0.0, |segment| segment.length());
+            let next_signal = places
+                .along(directed_segment)
+                .iter()
+                .find(|&&(distance, next)| {
+                    (distance > start_distance || !is_first_segment) && !is_skipped(next)
+                });
+            let end_distance = next_signal.map_or(length, |&(distance, _)| distance);
+            if end_distance > start_distance {
+                way.stretches
+                    .push((directed_segment, start_distance, end_distance));
+            }
+            if let Some(&(_, next_signal)) = next_signal {
+                way.next_signal = Some(next_signal);
+                break;
+            }
+            let exit = directed_segment.exit();
+            let next_segment = self
+                .sections
+                .next_segment(track, exit, |switch| self.switches[switch].position);
+            let Some(next_segment) = next_segment else {
+                way.is_cut = !track.connected_ends(exit).is_empty();
+                break;
+            };
+            directed_segment = next_segment;
+            start_distance = 0.0;
+            is_first_segment = false;
+        }
+        way
+    }
+
+    /// In the order they are met, with their part of the way in metres.
+    fn sections_along(&self, way: &Way) -> impl Iterator<Item = (MetSection, f64)> {
+        way.stretches
+            .iter()
+            .flat_map(move |&(directed_segment, start_distance, end_distance)| {
+                self.sections
+                    .along(directed_segment)
+                    .map(move |met| {
+                        let start = met.start_distance.max(start_distance);
+                        (met, met.end_distance.min(end_distance) - start)
+                    })
+                    .filter(|&(_, metres)| metres > 0.0)
+            })
+    }
+
     fn block_after(
         &self,
         track: &Track,
@@ -383,68 +501,75 @@ impl Interlocking {
         section_states: &[SectionState],
         is_route_locked: bool,
     ) -> Block {
-        let settings = &self.signals[signal];
+        let way = self.way_after(track, places, signal, |next| self.is_run_past[next]);
         let mut block = Block {
             is_route_set: is_route_locked,
             is_occupied: false,
             length: 0.0,
+            stopping_distance: self.stopping_distance(track, &way),
             diverging_speed: None,
-            next_signal: None,
+            next_signal: way.next_signal,
         };
         let mut is_held_for_it = false;
         let mut is_held_against_it = false;
-        let mut is_switch_against_it = false;
-        let mut directed_segment = settings.directed_segment;
-        let mut start_distance = settings.distance;
-        // Going round a loop would never end.
-        for _ in 0..=track.segments().count() {
-            let next_signal = places
-                .along(directed_segment)
-                .iter()
-                .find(|&&(distance, _)| distance > start_distance);
-            let end_distance = next_signal.map_or(f64::INFINITY, |&(distance, _)| distance);
-            for met in self.sections.along(directed_segment) {
-                if met.end_distance <= start_distance || met.start_distance >= end_distance {
-                    continue;
-                }
-                let state = &section_states[met.section];
-                block.is_occupied |= state.is_occupied;
-                is_held_for_it |= state.is_held[usize::from(!met.is_forward)];
-                is_held_against_it |= state.is_held[usize::from(met.is_forward)];
-                block.length +=
-                    met.end_distance.min(end_distance) - met.start_distance.max(start_distance);
-                if let Some((switch, SwitchPosition::Diverging)) = met.branch {
-                    let speed = self.sections.switches[switch].diverging_speed;
-                    block.diverging_speed = [block.diverging_speed, speed]
-                        .into_iter()
-                        .flatten()
-                        .min_by(f64::total_cmp);
-                }
+        for (met, metres) in self.sections_along(&way) {
+            let state = &section_states[met.section];
+            block.is_occupied |= state.is_occupied;
+            is_held_for_it |= state.is_held[usize::from(!met.is_forward)];
+            is_held_against_it |= state.is_held[usize::from(met.is_forward)];
+            block.length += metres;
+            if let Some((switch, SwitchPosition::Diverging)) = met.branch {
+                let speed = self.sections.switches[switch].diverging_speed;
+                block.diverging_speed = [block.diverging_speed, speed]
+                    .into_iter()
+                    .flatten()
+                    .min_by(f64::total_cmp);
             }
-            if let Some(&(_, next_signal)) = next_signal {
-                block.next_signal = Some(next_signal);
-                break;
-            }
-            let exit = directed_segment.exit();
-            let next_segment = self
-                .sections
-                .next_segment(track, exit, |switch| self.switches[switch].position);
-            let Some(next_segment) = next_segment else {
-                is_switch_against_it = !track.connected_ends(exit).is_empty();
-                break;
-            };
-            directed_segment = next_segment;
-            start_distance = f64::NEG_INFINITY;
         }
         if block.next_signal.is_none() {
             block.length = f64::INFINITY;
         }
+        let settings = &self.signals[signal];
         if settings.kind == SignalKind::Block {
             block.is_route_set = !is_held_against_it
-                && !is_switch_against_it
+                && !way.is_cut
                 && (is_held_for_it || settings.is_usual_direction);
         }
         block
+    }
+
+    /// A lower limit soon after a signal already slows the trains down before it.
+    fn stopping_distance(&self, track: &Track, way: &Way) -> f64 {
+        let deceleration = self.rules.warning_deceleration;
+        let mut shortest = f64::INFINITY;
+        let mut travelled = 0.0;
+        for &(DirectedSegment { segment, direction }, start_distance, end_distance) in
+            &way.stretches
+        {
+            let length = track
+                .segment(segment)
+                .map_or(0.0, |segment| segment.length());
+            for limit in track
+                .speed_limits()
+                .iter()
+                .filter(|limit| limit.segment == segment)
+            {
+                let (limit_start, limit_end) = match direction {
+                    Direction::Forward => (limit.start_distance, limit.end_distance),
+                    Direction::Backward => {
+                        (length - limit.end_distance, length - limit.start_distance)
+                    }
+                };
+                if limit_end > start_distance && limit_start < end_distance {
+                    let distance = travelled + (limit_start - start_distance).max(0.0);
+                    let speed = limit.kilometres_per_hour / 3.6;
+                    shortest = shortest.min(distance + speed.powi(2) / (2.0 * deceleration));
+                }
+            }
+            travelled += end_distance - start_distance;
+        }
+        // Without any limit, nothing says how fast trains run.
+        if shortest.is_finite() { shortest } else { 0.0 }
     }
 
     fn choose_aspect(
@@ -457,8 +582,8 @@ impl Interlocking {
         let next_aspect = next_signal
             .and_then(|next| aspects[next])
             .map(|aspect| self.rules.aspects[aspect.0].name.as_str());
-        let is_next_short = next_signal
-            .is_some_and(|next| blocks[next].length < self.signals[next].stopping_distance);
+        let is_next_short =
+            next_signal.is_some_and(|next| blocks[next].length < blocks[next].stopping_distance);
         self.rules
             .rules
             .iter()
@@ -475,6 +600,50 @@ impl Interlocking {
             // Never happens with rules that were validated.
             .unwrap_or(AspectIndex(0))
     }
+}
+
+/// The side a signal stands on tells it. A signal above the track looks at the nearest ones, ahead then
+/// behind, that stand beside it.
+fn is_usual_direction(
+    track: &Track,
+    sections: &Sections,
+    usual_side: Side,
+    signal: &Signal,
+) -> bool {
+    let is_on_usual_side = |signal: &Signal| match signal.mount {
+        SignalMount::Left => Some(usual_side == Side::Left),
+        SignalMount::Right => Some(usual_side == Side::Right),
+        SignalMount::Above => None,
+    };
+    if let Some(is_usual) = is_on_usual_side(signal) {
+        return is_usual;
+    }
+    let own_direction = Direction::from(signal.direction);
+    for (direction, is_ahead) in [(own_direction, true), (own_direction.opposite(), false)] {
+        let mut way = DirectedSegment {
+            segment: signal.segment,
+            direction,
+        };
+        for _ in 0..=track.segments().count() {
+            let neighbour = track
+                .signals()
+                .iter()
+                .filter(|other| other.segment == way.segment)
+                .find_map(|other| {
+                    Some((Direction::from(other.direction), is_on_usual_side(other)?))
+                });
+            if let Some((other_direction, is_usual)) = neighbour {
+                let is_same_way = (other_direction == way.direction) == is_ahead;
+                return is_same_way == is_usual;
+            }
+            let next = sections.next_segment(track, way.exit(), |_| SwitchPosition::Through);
+            let Some(next) = next else {
+                break;
+            };
+            way = next;
+        }
+    }
+    true
 }
 
 fn does_rule_fit(

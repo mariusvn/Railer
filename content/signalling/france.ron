@@ -140,11 +140,12 @@
         (aspect: "Carré", kinds: [ProtectedStop], route: Closed),
         (aspect: "Sémaphore", route: Closed),
         (aspect: "Sémaphore", block: Occupied),
-        // Diverging here. Switches for 40 km/h also get the signals for 30.
+        // Diverging here, at the speed that the signal has lamps for. Switches for 90 km/h and more only
+        // have speed signs.
         (
             aspect: "Rappel 30 et avertissement",
             shows_reduced_speed: 30,
-            diverging_speed: 50,
+            diverging_speed: 70,
             next: [
                 "Carré",
                 "Carré violet",
@@ -161,11 +162,11 @@
         (
             aspect: "Rappel 30 et jaune clignotant",
             shows_reduced_speed: 30,
-            diverging_speed: 50,
+            diverging_speed: 70,
             next: ["Avertissement"],
             next_is_short: true,
         ),
-        (aspect: "Rappel 30", shows_reduced_speed: 30, diverging_speed: 50),
+        (aspect: "Rappel 30", shows_reduced_speed: 30, diverging_speed: 70),
         (
             aspect: "Rappel 60 et avertissement",
             shows_reduced_speed: 60,
@@ -195,7 +196,14 @@
         (
             aspect: "Ralentissement 30",
             shows_reduced_speed: 30,
-            next: ["Rappel 30", "Rappel 30 et avertissement", "Rappel 30 et jaune clignotant"],
+            next: [
+                "Rappel 30",
+                "Rappel 30 et avertissement",
+                "Rappel 30 et jaune clignotant",
+                "Rappel 60",
+                "Rappel 60 et avertissement",
+                "Rappel 60 et jaune clignotant",
+            ],
         ),
         (
             aspect: "Ralentissement 60 et jaune clignotant",
