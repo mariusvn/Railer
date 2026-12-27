@@ -26,7 +26,7 @@ pub fn show_pause_menu(context: &Context, can_restart: bool, commands: &mut Vec<
             ui.painter().rect_filled(screen, CornerRadius::ZERO, shade);
 
             let height =
-                2.0 + CAPTION_HEIGHT + 2.0 * WINDOW_PADDING + 3.0 * BUTTON_STEP + FIELD_HEIGHT;
+                2.0 + CAPTION_HEIGHT + 2.0 * WINDOW_PADDING + 4.0 * BUTTON_STEP + FIELD_HEIGHT;
             let top_left = (screen.center() - vec2(WIDTH, height) / 2.0).round();
             let dialog = Rect::from_min_size(top_left, vec2(WIDTH, height));
             ui.painter().rect(
@@ -50,6 +50,11 @@ pub fn show_pause_menu(context: &Context, can_restart: bool, commands: &mut Vec<
                     "Resume",
                     ButtonKind::Primary,
                     PlayerCommand::ShowScreen(Screen::Driving),
+                ),
+                (
+                    "Photo mode",
+                    ButtonKind::Normal,
+                    PlayerCommand::ShowScreen(Screen::Photo),
                 ),
                 (
                     "Options",

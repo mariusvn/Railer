@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use crate::night::NightLamps;
 use crate::rain::WetCab;
-use crate::renderer::MeteringArea;
+use crate::renderer::{DepthOfField, MeteringArea};
 use crate::weather::WeatherConditions;
 
 const MAXIMUM_PITCH: f32 = 89.9_f32.to_radians();
@@ -157,6 +157,10 @@ pub struct Scene {
     pub has_haze: bool,
     /// Decides of the exposure.
     pub metering_area: MeteringArea,
+    /// Stops added to it. Positive makes the image brighter.
+    pub exposure_compensation: f32,
+    /// Missing when everything is sharp.
+    pub depth_of_field: Option<DepthOfField>,
 }
 
 #[cfg(test)]

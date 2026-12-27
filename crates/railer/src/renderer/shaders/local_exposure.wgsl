@@ -8,6 +8,8 @@ struct LocalExposureUniforms {
     highlights: f32,
     // Pixels.
     cell_size: u32,
+    // Stops that the player added to the exposure.
+    compensation: f32,
 }
 
 @group(0) @binding(0) var<uniform> local_exposure: LocalExposureUniforms;
@@ -26,7 +28,8 @@ const STOPS_PER_BIN: f32 = 1.5;
 fn brightness_of(color: vec3<f32>) -> f32 {
     let luminance = dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
     let highest_brightness = LOWEST_BRIGHTNESS + STOPS_PER_BIN * f32(BIN_COUNT);
-    return clamp(log2(max(luminance, 1e-8) / MIDDLE_GREY), LOWEST_BRIGHTNESS, highest_brightness);
+    let brightness = log2(max(luminance, 1e-8) / MIDDLE_GREY) - local_exposure.compensation;
+    return clamp(brightness, LOWEST_BRIGHTNESS, highest_brightness);
 }
 
 // From 0 to the number of bins. The middle of a bin is at a half.

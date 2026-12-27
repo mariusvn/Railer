@@ -1,9 +1,10 @@
 //! The commands of the control API. To add one, write its handler and add a line to `COMMANDS`.
 
 use std::ops::RangeInclusive;
+use std::sync::mpsc;
 use std::time::Duration;
 
-use glam::DVec3;
+use glam::{DVec3, Vec2};
 use railer_sim::format::track::Side;
 use railer_sim::track::PathPlatform;
 use railer_sim::train::Vehicle;
@@ -20,6 +21,8 @@ use crate::editor::control::EDITOR_COMMANDS;
 use crate::fast_run::FastRunRequest;
 use crate::game::{GameState, OptionsPage, Screen};
 use crate::interface::editor::control::EDITOR_VIEW_COMMANDS;
+use crate::photo::{FIELDS_OF_VIEW, PhotoValues};
+use crate::photo_file::SaveResult;
 use crate::renderer::{
     ActiveProfile, GPU_BUDGET_MILLISECONDS, ModelSummary, PASSES, PROFILE_VALUES, Quality,
     Renderer, Screenshot, Upscaling, WhenOff, list_profiles,
@@ -27,12 +30,11 @@ use crate::renderer::{
 use crate::scene::Camera;
 use crate::simulation::{Simulation, TrainRequest};
 use crate::streaming::Streaming;
-use crate::trip_request::TripRequest;
+use crate::trip_request::{TripRequest, format_clock_time, parse_clock_time};
 use crate::weather::WeatherConditions;
 
 const FIELD_OF_VIEW_DEGREES: RangeInclusive<f64> = 5.0..=120.0;
 const MAXIMUM_STEP_COUNT: u64 = 100_000;
-const MINIMISED_WINDOW_SCREENSHOT_SIZE: (u32, u32) = (1280, 720);
 
 pub struct Command {
     pub method: &'static str,
@@ -54,6 +56,8 @@ pub struct CommandInput {
 pub enum CommandOutput {
     Json(Value),
     Image(Screenshot),
+    /// Waits for the result, on the thread of the control API, and replies with the path of the image.
+    SavedPhoto(mpsc::Receiver<SaveResult>),
 }
 
 #[derive(Debug)]
@@ -102,7 +106,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/camera",
         query_parameters: &[],
-        description: "Switches to the free view and moves the camera. Fields, at least one: position and target ([x, y, z] in metres: X east, Y up, Z south), vertical_field_of_view_degrees. Without a target, the direction is kept.",
+        description: "Switches to the free view and moves the camera, or only moves it in photo mode. Fields, at least one: position and target ([x, y, z] in metres: X east, Y up, Z south), vertical_field_of_view_degrees. Without a target, the direction is kept.",
         example_arguments: r#"-d '{"position":[0,3,20],"target":[0,1,0]}'"#,
         handler: move_camera,
     },
@@ -174,7 +178,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/screen",
         query_parameters: &[],
-        description: "Chooses the screen. Fields: screen (launcher, which ends the trip, driving, pause_menu, options) and options_page (graphics, sound, controls). The simulation only runs on the driving screen.",
+        description: "Chooses the screen. Fields: screen (launcher, which ends the trip, driving, pause_menu, photo, options) and options_page (graphics, sound, controls). The simulation only runs on the driving screen.",
         example_arguments: r#"-d '{"screen":"pause_menu"}'"#,
         handler: choose_screen,
     },
@@ -201,6 +205,30 @@ pub static COMMANDS: &[Command] = &[
         description: "Changes the weather at once, until the next trip. Fields, at least one: cloud_coverage (0 to 1), fog_density (0 to 100, how much the fog dims the light per kilometre: one can see 4 km away with 1 and 400 m away with 10), wind (metres per second to the east and to the south), rain (0 to 1), wetness (0 to 1, how wet the ground is now: it then follows the rain, in minutes of simulated time).",
         example_arguments: r#"-d '{"cloud_coverage":1,"fog_density":0.5,"wind":[3.5,3.5],"rain":0.6,"wetness":1}'"#,
         handler: change_weather,
+    },
+    Command {
+        method: "POST",
+        path: "/photo",
+        query_parameters: &[],
+        description: "Opens photo mode if it is closed, then changes what is given. The trip stands still, and gets its view, time and weather back at the end. The body can be left out. Fields: field_of_view (vertical, 5 to 100 degrees), exposure (-3 to 3 stops), depth_of_field (true or false), focus_distance (0.5 to 2000 m), aperture (1.4, 2, 2.8, 4, 5.6, 8, 11, 16 or 22), time (HH:MM, only seen during a trip), weather (clear, cloudy, rain, fog), image_size ([width, height] of the saved image, or null for that of the window), focus_at ([x, y], focuses on what is seen there, from 0, 0 at the top left corner of the view to 1, 1), interface_hidden (true or false), reset (true: first goes back to the values that photo mode opened with). Move the camera with /camera.",
+        example_arguments: r#"-d '{"field_of_view":30,"aperture":1.4,"focus_at":[0.5,0.6],"time":"19:45"}'"#,
+        handler: change_photo,
+    },
+    Command {
+        method: "POST",
+        path: "/photo/save",
+        query_parameters: &[],
+        description: "Saves the image of photo mode in Pictures/Railer, like its button, and replies with its path once it is written.",
+        example_arguments: "-X POST",
+        handler: save_photo,
+    },
+    Command {
+        method: "POST",
+        path: "/photo/close",
+        query_parameters: &[],
+        description: "Leaves photo mode, back to the train.",
+        example_arguments: "-X POST",
+        handler: close_photo,
     },
     Command {
         method: "POST",
@@ -299,6 +327,7 @@ fn describe_state(_input: &CommandInput, game: &mut RunningGame) -> CommandResul
         "view": describe_view(state),
         "panels": state.panels,
         "camera": describe_camera(&state.scene.camera),
+        "photo": describe_photo(state),
         "frame_time_ms": state.frame_time.as_secs_f64() * 1000.0,
         "cpu_times_ms": describe_cpu_times(renderer),
         "window": { "width": window_width, "height": window_height },
@@ -802,10 +831,7 @@ fn take_screenshot(input: &CommandInput, game: &mut RunningGame) -> CommandResul
         interface: game_interface,
         ..
     } = game;
-    let (default_width, default_height) = match renderer.window_size() {
-        (0, _) | (_, 0) => MINIMISED_WINDOW_SCREENSHOT_SIZE,
-        window_size => window_size,
-    };
+    let (default_width, default_height) = renderer.window_image_size();
     let width = pixel_count(input, "width")?.unwrap_or(default_width);
     let height = pixel_count(input, "height")?.unwrap_or(default_height);
     state.update_streaming(renderer);
@@ -866,12 +892,141 @@ fn is_interface_included(input: &CommandInput) -> Result<bool, ControlError> {
 fn move_camera(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
     let state = &mut game.state;
     state.scene.camera = changed_camera(state.scene.camera, &input.body)?;
-    state.cameras.select(View::Free);
-    state.cameras.cut();
+    match &mut state.photo {
+        Some(photo) => {
+            let field_of_view = state.scene.camera.vertical_field_of_view.to_degrees();
+            photo.values.field_of_view =
+                f64::from(field_of_view).clamp(*FIELDS_OF_VIEW.start(), *FIELDS_OF_VIEW.end());
+            state.scene.camera_cut_count = state.scene.camera_cut_count.wrapping_add(1);
+        }
+        None => {
+            state.cameras.select(View::Free);
+            state.cameras.cut();
+        }
+    }
     state.update_view(Duration::ZERO);
     Ok(CommandOutput::Json(
         json!({ "camera": describe_camera(&state.scene.camera) }),
     ))
+}
+
+/// Null while photo mode is closed.
+fn describe_photo(state: &GameState) -> Value {
+    let Some(photo) = &state.photo else {
+        return Value::Null;
+    };
+    let mut description = json!(photo.values);
+    description["time"] = json!(format_clock_time(photo.values.time));
+    description["focus_at"] = json!(photo.focus_place);
+    description["interface_hidden"] = json!(photo.is_interface_hidden);
+    description["save_problem"] = match &photo.save_result {
+        Some(Err(problem)) => json!(problem),
+        _ => Value::Null,
+    };
+    description
+}
+
+fn change_photo(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let field_names = [
+        "field_of_view",
+        "exposure",
+        "depth_of_field",
+        "focus_distance",
+        "aperture",
+        "time",
+        "weather",
+        "image_size",
+        "focus_at",
+        "interface_hidden",
+        "reset",
+    ];
+    let mut fields = if input.body.is_empty() {
+        Map::new()
+    } else {
+        parse_fields(&input.body, &field_names)?
+    };
+    let focus_place = fields
+        .remove("focus_at")
+        .map(|value| {
+            serde_json::from_value::<Vec2>(value.clone())
+                .ok()
+                .filter(|place| place.cmpge(Vec2::ZERO).all() && place.cmple(Vec2::ONE).all())
+                .ok_or_else(|| {
+                    ControlError::new(
+                        400,
+                        format!("focus_at: expected two numbers from 0 to 1, got {value}"),
+                    )
+                })
+        })
+        .transpose()?;
+    let mut remove_boolean = |name: &str| {
+        fields
+            .remove(name)
+            .map(|value| parse_boolean(name, &value))
+            .transpose()
+    };
+    let is_interface_hidden = remove_boolean("interface_hidden")?;
+    let is_reset = remove_boolean("reset")?;
+
+    let RunningGame {
+        state, renderer, ..
+    } = game;
+    state.show_screen(Screen::Photo).map_err(refused)?;
+    if is_reset == Some(true) {
+        state.reset_photo().map_err(refused)?;
+    }
+    // Opening and resetting focus on the middle of the view: a distance that is given comes after.
+    state.update_view(Duration::ZERO);
+    state.measure_photo_focus(renderer);
+    let mut changed = json!(state.open_photo().map_err(refused)?.values);
+    for (name, value) in fields {
+        changed[&name] = match (name.as_str(), value.as_str()) {
+            ("time", Some(time)) => json!(parse_clock_time(time).map_err(refused)?),
+            ("time", None) => {
+                return Err(ControlError::new(
+                    400,
+                    format!("time: expected HH:MM, such as 08:30, got {value}"),
+                ));
+            }
+            _ => value,
+        };
+    }
+    let values: PhotoValues = serde_json::from_value(changed)
+        .map_err(|error| ControlError::new(400, format!("body: {error}")))?;
+    state.change_photo(values).map_err(refused)?;
+    let photo = state.open_photo().map_err(refused)?;
+    if let Some(place) = focus_place {
+        photo.focus_on(place);
+    }
+    if let Some(is_hidden) = is_interface_hidden {
+        photo.is_interface_hidden = is_hidden;
+    }
+    state.update_view(Duration::ZERO);
+    state.measure_photo_focus(renderer);
+    Ok(CommandOutput::Json(
+        json!({ "screen": state.screen, "photo": describe_photo(state) }),
+    ))
+}
+
+fn save_photo(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let RunningGame {
+        state,
+        renderer,
+        interface,
+        ..
+    } = game;
+    interface.cab_screens.draw(state, renderer);
+    let (reply_sender, reply_receiver) = mpsc::channel();
+    state
+        .save_photo(Some(reply_sender), renderer)
+        .map_err(refused)?;
+    Ok(CommandOutput::SavedPhoto(reply_receiver))
+}
+
+fn close_photo(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    game.state.open_photo().map_err(refused)?;
+    game.state.show_screen(Screen::Driving).map_err(refused)?;
+    Ok(driving_reply(&mut game.state))
 }
 
 /// The fields of a JSON object, at least one, all among the expected names.

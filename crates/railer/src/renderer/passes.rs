@@ -23,6 +23,7 @@ pub enum Pass {
     SafetyNet,
     TemporalAntiAliasing,
     Exposure,
+    DepthOfField,
     MotionBlur,
     Rain,
     Windscreen,
@@ -75,7 +76,7 @@ pub struct PassDescription {
     pub outputs: &'static [FrameImage],
 }
 
-pub const PASS_COUNT: usize = 23;
+pub const PASS_COUNT: usize = 24;
 
 pub static PASSES: [PassDescription; PASS_COUNT] = [
     PassDescription {
@@ -247,6 +248,15 @@ pub static PASSES: [PassDescription; PASS_COUNT] = [
         inputs: &[FrameImage::Color],
         updates: &[],
         outputs: &[],
+    },
+    PassDescription {
+        pass: Pass::DepthOfField,
+        name: "depth_of_field",
+        title: "Depth of field",
+        when_off: WhenOff::Skipped,
+        inputs: &[FrameImage::Color, FrameImage::Depth],
+        updates: &[],
+        outputs: &[FrameImage::Color],
     },
     PassDescription {
         pass: Pass::MotionBlur,

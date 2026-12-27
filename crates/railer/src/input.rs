@@ -39,7 +39,9 @@ const GAMEPAD_INPUTS: [GamepadInput; 16] = [
     GamepadInput::Menu,
 ];
 
-/// Keys are physical positions, named after the US layout, so AZERTY and QWERTY both work.
+/// Keys are physical positions, named after the US layout, so AZERTY and QWERTY both work. The default
+/// one reads no gamepad.
+#[derive(Default)]
 pub struct InputState {
     pressed_keys: HashSet<KeyCode>,
     /// Pressed since the last frame, without the repetitions of a held key.
@@ -69,19 +71,8 @@ impl InputState {
             .inspect_err(|error| log::warn!("gamepads disabled: {error}"))
             .ok();
         Self {
-            pressed_keys: HashSet::new(),
-            new_keys: HashSet::new(),
-            pressed_mouse_buttons: HashSet::new(),
-            pointer_position: None,
-            is_left_button_new: false,
-            mouse_motion: Vec2::ZERO,
-            wheel_steps: 0.0,
             gamepads,
-            active_gamepad: None,
-            pressed_gamepad_inputs: HashSet::new(),
-            new_gamepad_inputs: HashSet::new(),
-            stick_rotation: Vec2::ZERO,
-            held_by_script: HashSet::new(),
+            ..Self::default()
         }
     }
 

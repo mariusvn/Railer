@@ -9,6 +9,7 @@ mod launcher;
 mod loading_screen;
 mod options;
 mod pause_menu;
+mod photo_mode;
 mod status_bar;
 mod style;
 mod tool_panel;
@@ -36,6 +37,7 @@ use launcher::Launcher;
 use loading_screen::show_loading_screen;
 use options::Options;
 use pause_menu::show_pause_menu;
+use photo_mode::show_photo_mode;
 use status_bar::{STATUS_BAR_HEIGHT, show_status_bar};
 use tool_panel::PANEL_WIDTH;
 use train_forces::show_train_forces;
@@ -110,7 +112,10 @@ impl Interface {
         }
         // While driving, keys never move from button to button nor press one: they drive.
         let is_key = matches!(event, WindowEvent::KeyboardInput { .. });
-        if is_key && screen == Screen::Driving && !self.context.text_edit_focused() {
+        if is_key
+            && matches!(screen, Screen::Driving | Screen::Photo)
+            && !self.context.text_edit_focused()
+        {
             return false;
         }
         let is_consumed = self.window_state.on_window_event(window, event).consumed;
@@ -174,7 +179,7 @@ impl Interface {
         let mut commands = Vec::new();
         let context = self.context.clone();
         context.set_theme(match state.screen {
-            Screen::Driving | Screen::PauseMenu | Screen::Editor => Theme::Dark,
+            Screen::Driving | Screen::PauseMenu | Screen::Photo | Screen::Editor => Theme::Dark,
             Screen::Launcher | Screen::Loading | Screen::Options => Theme::Light,
         });
         let output = context.run_ui(input, |ui| match state.screen {
@@ -195,6 +200,9 @@ impl Interface {
                 .options
                 .get_or_insert_with(|| Options::new(&state.settings))
                 .show(ui, state.options_page, &mut commands),
+            Screen::Photo => {
+                show_photo_mode(ui.ctx(), state, renderer.window_image_size(), &mut commands);
+            }
             Screen::Driving | Screen::PauseMenu => {
                 self.show_driving_screen(ui.ctx(), state, renderer, &mut commands);
                 if state.screen == Screen::PauseMenu {

@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use winit::keyboard::KeyCode;
 
-use crate::actions::{Action, FREE_CAMERA_KEY};
+use crate::actions::{Action, FREE_CAMERA_KEY, PHOTO_MODE_KEY};
 use crate::cab::Cab;
 use crate::cameras::{CameraTargets, Cameras, View, windscreen_area};
 use crate::driving::LeverMemory;
@@ -23,8 +23,10 @@ use crate::fast_run::{FastRun, FastRunRequest};
 use crate::input::InputState;
 use crate::loading::Loading;
 use crate::night::{Darkness, lit_object};
+use crate::photo::{PhotoMode, PhotoValues};
+use crate::photo_file::PhotoWriter;
 use crate::rain::{RainMemory, WetCab};
-use crate::renderer::{CpuStep, MeteringArea, Renderer, direction_to_sun};
+use crate::renderer::{CpuStep, DepthOfField, MeteringArea, Renderer, direction_to_sun};
 use crate::scene::{Camera, ModelInstance, Scene};
 use crate::settings::UserSettings;
 use crate::simulation::{PlacedVehicle, Simulation, TrainRequest};
@@ -39,6 +41,8 @@ use crate::weather::WeatherConditions;
 const MAXIMUM_FRAME_TIME: Duration = Duration::from_millis(100);
 /// Height of the sun, as the vertical part of its direction, below which the desk needs lighting.
 const DUSK_SUN_HEIGHT: f32 = 0.0;
+/// Wide open: with a usual lens, nothing else would show at the size of a train.
+const EXTERNAL_VIEW_APERTURE: f32 = 1.4;
 const FAST_RUN_SPEEDS: std::ops::RangeInclusive<f64> = 1.0..=1000.0;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -48,6 +52,7 @@ pub enum Screen {
     Loading,
     Driving,
     PauseMenu,
+    Photo,
     Options,
     Editor,
 }
@@ -70,6 +75,10 @@ pub enum PlayerCommand {
     ChangeSettings(UserSettings),
     StartTrip(TripRequest),
     RestartTrip,
+    ChangePhoto(PhotoValues),
+    ResetPhoto,
+    SavePhoto,
+    HidePhotoInterface,
     Editor(EditorAction),
 }
 
@@ -119,6 +128,9 @@ pub struct GameState {
     pub current_trip: Option<CurrentTrip>,
     pub editor: Option<Editor>,
     pub cameras: Cameras,
+    /// Only on its screen. Another screen gives the trip its view back, see `update_view`.
+    pub photo: Option<PhotoMode>,
+    pub photo_writer: PhotoWriter,
     /// Kept when it is over, for its results.
     pub fast_run: Option<FastRun>,
     /// Around which everything was loaded.
@@ -161,6 +173,8 @@ impl GameState {
             current_trip: None,
             editor: None,
             cameras: Cameras::default(),
+            photo: None,
+            photo_writer: PhotoWriter::new(),
             fast_run: None,
             streamed_cut_count: 0,
             cab: Err("no train is placed yet".to_owned()),
@@ -181,6 +195,8 @@ impl GameState {
                 night_share: 0.0,
                 has_haze: true,
                 metering_area: MeteringArea::default(),
+                exposure_compensation: 0.0,
+                depth_of_field: None,
             },
             rain: RainMemory::default(),
             sound: SoundState::default(),
@@ -215,6 +231,12 @@ impl GameState {
         if self.screen == Screen::Driving && self.input.is_key_just_pressed(FREE_CAMERA_KEY) {
             self.cameras.select(View::Free);
         }
+        if self.screen == Screen::Driving
+            && self.input.is_key_just_pressed(PHOTO_MODE_KEY)
+            && let Err(error) = self.show_screen(Screen::Photo)
+        {
+            log::info!("{error:#}");
+        }
 
         if self.screen == Screen::Loading {
             self.advance_loading(renderer);
@@ -231,12 +253,13 @@ impl GameState {
         self.advance_fast_run(frame_time, renderer);
         let placed_vehicles = self.update_view(elapsed);
         renderer.choose_profile(
-            self.screen != Screen::Editor && self.cameras.view() == View::Cab,
+            self.screen != Screen::Editor && self.is_cab_shown(),
             self.scene.direction_to_sun.y < DUSK_SUN_HEIGHT,
             self.scene.weather.rain > 0.0,
         );
         renderer.cpu_timings.record(CpuStep::ViewUpdate);
         self.update_streaming(renderer);
+        self.update_photo(renderer);
         renderer.cpu_timings.record(CpuStep::Streaming);
         self.update_sound(&placed_vehicles);
         self.input.end_frame();
@@ -245,6 +268,9 @@ impl GameState {
     /// Everything drawn follows the simulation. Also run by the control API, so that a screenshot
     /// shows the result of a command without waiting for a new frame.
     pub fn update_view(&mut self, elapsed: Duration) -> Vec<PlacedVehicle> {
+        if self.screen != Screen::Photo && self.restore_after_photo() {
+            self.cameras.restart_image();
+        }
         let placed_vehicles = self.simulation.place_vehicles();
         let targets = CameraTargets {
             simulation: &self.simulation,
@@ -257,7 +283,9 @@ impl GameState {
             terrain: self.loaded_route.as_ref().map(|route| &route.terrain),
         };
         let camera = &mut self.scene.camera;
-        if self.screen != Screen::Editor
+        if let Some(photo) = &mut self.photo {
+            photo.move_camera(camera, &self.input, elapsed);
+        } else if self.screen != Screen::Editor
             && self.cameras.update(camera, &self.input, &targets, elapsed)
         {
             self.scene.camera_cut_count = self.scene.camera_cut_count.wrapping_add(1);
@@ -268,16 +296,20 @@ impl GameState {
             let track = &self.simulation.world.track;
             run.place_camera(&mut self.scene.camera, &trip.path, track);
         }
+        self.choose_lens();
         self.update_rain(&placed_vehicles);
         if let Some(trip) = &self.current_trip {
-            let local_time = trip.start_time + self.simulation.elapsed_seconds();
+            let local_time = match &self.photo {
+                Some(photo) => photo.values.time,
+                None => self.trip_seconds(),
+            };
             self.scene.direction_to_sun = direction_to_sun(
                 trip.route.projection.central_latitude_degrees,
                 trip.route.projection.central_longitude_degrees,
                 &trip.request.season.universal_time(local_time, &trip.route),
             );
         }
-        let is_cab_view = self.cameras.view() == View::Cab;
+        let is_cab_view = self.is_cab_shown();
         let darkness = Darkness::under(self.scene.direction_to_sun);
         self.scene.night_share = darkness.lamps;
         let Scene {
@@ -298,7 +330,39 @@ impl GameState {
         if is_cab_view {
             self.show_cab(&placed_vehicles, elapsed);
         }
+        if self.photo.is_some() {
+            // The pointer may have been on a part of the cab.
+            for instance in &mut self.scene.instances {
+                instance.light.is_highlighted = false;
+            }
+        }
         placed_vehicles
+    }
+
+    /// Photo mode starts with the picture of the view it was opened from.
+    fn is_cab_shown(&self) -> bool {
+        self.cameras.view() == View::Cab
+            && self
+                .photo
+                .as_ref()
+                .is_none_or(|photo| photo.is_near_the_first_view(&self.scene.camera))
+    }
+
+    fn choose_lens(&mut self) {
+        let watched_distance = self
+            .cameras
+            .watched_distance()
+            .filter(|_| self.settings.external_depth_of_field && self.screen != Screen::Editor);
+        (self.scene.exposure_compensation, self.scene.depth_of_field) = match &self.photo {
+            Some(photo) => (photo.values.exposure as f32, photo.lens()),
+            None => (
+                0.0,
+                watched_distance.map(|distance| DepthOfField {
+                    focus_distance: distance as f32,
+                    aperture: EXTERNAL_VIEW_APERTURE,
+                }),
+            ),
+        };
     }
 
     fn update_rain(&mut self, placed_vehicles: &[PlacedVehicle]) {
@@ -522,11 +586,16 @@ impl GameState {
 
     /// Such as `08:32:47`.
     pub fn clock_text(&self) -> String {
+        format_clock_time(self.trip_seconds())
+    }
+
+    /// Local time, since the midnight before the trip.
+    pub fn trip_seconds(&self) -> f64 {
         let start_time = match &self.current_trip {
             Some(trip) => trip.start_time,
             None => parse_clock_time(DEFAULT_START_TIME).unwrap_or(0.0),
         };
-        format_clock_time(start_time + self.simulation.elapsed_seconds())
+        start_time + self.simulation.elapsed_seconds()
     }
 
     pub fn execute(
@@ -564,6 +633,13 @@ impl GameState {
                     .as_ref()
                     .context("no trip to restart: this train was placed by hand")?;
                 self.begin_trip(trip.request.clone());
+                Ok(())
+            }
+            PlayerCommand::ChangePhoto(values) => self.change_photo(values),
+            PlayerCommand::ResetPhoto => self.reset_photo(),
+            PlayerCommand::SavePhoto => self.save_photo(None, renderer),
+            PlayerCommand::HidePhotoInterface => {
+                self.open_photo()?.is_interface_hidden = true;
                 Ok(())
             }
         }
@@ -609,13 +685,29 @@ impl GameState {
                 self.screen != Screen::Loading && self.simulation.player_train().is_some(),
                 "there is no train to drive: start a trip first"
             ),
+            Screen::Photo => {
+                ensure!(
+                    self.screen != Screen::Loading && self.simulation.player_train().is_some(),
+                    "there is no train to take a picture of: start a trip first"
+                );
+                ensure!(
+                    self.fast_run.as_ref().is_none_or(|run| run.is_over),
+                    "a fast run moves the camera: wait for its end"
+                );
+                if self.photo.is_none() {
+                    self.open_photo_mode();
+                }
+            }
             Screen::Options => {
                 ensure!(
                     self.screen != Screen::Loading,
                     "the options do not open while a trip is loading"
                 );
                 if self.screen != Screen::Options {
-                    self.screen_behind_options = self.screen;
+                    self.screen_behind_options = match self.screen {
+                        Screen::Photo => Screen::Driving,
+                        screen => screen,
+                    };
                 }
             }
         }
@@ -639,6 +731,13 @@ impl GameState {
                 self.close_options();
                 Ok(())
             }
+            Screen::Photo => match &mut self.photo {
+                Some(photo) if photo.is_interface_hidden => {
+                    photo.is_interface_hidden = false;
+                    Ok(())
+                }
+                _ => self.show_screen(Screen::Driving),
+            },
             Screen::Launcher | Screen::Editor => Ok(()),
         }
     }
@@ -689,6 +788,7 @@ impl GameState {
     }
 
     fn leave_trip(&mut self) {
+        self.restore_after_photo();
         self.simulation.remove_player_train();
         self.current_trip = None;
         self.fast_run = None;

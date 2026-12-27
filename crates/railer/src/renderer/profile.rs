@@ -76,6 +76,7 @@ impl RenderingProfile {
         LocalExposureSettings {
             shadows: self.local_exposure_shadows as f32,
             highlights: self.local_exposure_highlights as f32,
+            compensation: 0.0,
         }
     }
 

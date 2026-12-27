@@ -44,7 +44,7 @@
 <body class="dark">
 <main class="view" id="view">
   <p class="placeholder">3D view: free camera, time stopped</p>
-  <div class="focus-mark" id="focus-mark" style="left:38%;top:52%"></div>
+  <div class="focus-mark" id="focus-mark" style="left:50%;top:50%"></div>
   <aside class="tool" id="panel" aria-labelledby="heading">
     <header><h2 id="heading">Photo mode</h2><button id="close" aria-label="Leave photo mode (Esc)" title="Esc">×</button></header>
     <section>
@@ -130,6 +130,7 @@ element("reset").onclick = () => {
   for (const slider of sliders) slider.value = defaults.get(slider.id);
   element("depth-of-field").checked = true;
   element("weather").selectedIndex = 0;
+  element("focus-mark").style.left = element("focus-mark").style.top = "50%";
   show();
 };
 element("view").onclick = event => {

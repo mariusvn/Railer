@@ -129,6 +129,7 @@ Destruction, general 3D physics, animated crowds, hundreds of moving lights, mou
 - **Upscaler**: our own TAA, which keeps its history at the size shown and weighs each sample by its distance to the pixel. FSR 3.1 (MIT) was the first candidate, but it is a chain of compute shaders to port and maintain, and it would replace the rules that keep masts and wires from leaving trails. To be reconsidered if the image at half resolution is not good enough. The jitter gets longer and textures are read more finely as the scale goes down. Without the TAA pass, the image is drawn at full size. Screenshots are never upscaled. DLSS as an option through `dlss_wgpu`, licence to be checked.
 - **No dynamic resolution**: every image of the frame would have to be allocated again at each change, or every shader would have to work in a part of its images.
 - **Tone mapping**: AgX by default, because it desaturates highlights cleanly. To be compared with Tony McMapface (Apache 2.0) on our reference photos. No ACES, which shifts hues.
+- **Depth of field**: the circle of confusion of a thin lens, from the aperture and the field of view, on a sensor 24 mm high. At half size, in six steps: circles, near and far layers, largest near radius of each tile, 64 samples in a disc (256 for a screenshot), a step that fills the gaps between them, and the composite at full size. A sharp surface is in neither layer, so it leaves no halo. Discs stop at 5 % of the height of the image. Photo mode sets the lens. The external views can have it too, at f/1.4 and focused on the train: with a usual lens, only what is close to the camera then shows any blur.
 - **No gimmick effects by default**: no chromatic aberration, vignetting or lens dirt. They only exist in photo mode.
 
 ### What makes the chain robust
@@ -141,7 +142,7 @@ Destruction, general 3D physics, animated crowds, hundreds of moving lights, mou
 - Shaders and profiles are **hot reloaded**, without restarting the game. A broken shader shows the error and keeps the previous version.
 - In-game settings panel, and a **split screen** to compare before and after.
 - Everything also goes through the control API: switch off a pass, change profile, take a screenshot, read timings.
-- Photo mode: depth of field, shutter speed, time and weather.
+- Photo mode, with F4 or from the pause menu: free camera, field of view, exposure, depth of field, time and weather, and images up to 7680 x 4320. Still to do: shutter speed.
 
 ## Budget
 

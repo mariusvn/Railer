@@ -9,7 +9,7 @@ use egui::{
 };
 
 use super::style::{DARK, heading_font};
-use super::tool_panel::show_tool_panel;
+use super::tool_panel::{show_section, show_tool_panel};
 use super::widgets::{allocate_row, child_ui, show_checkbox, show_slider, show_text};
 use crate::renderer::{
     ActiveProfile, GPU_BUDGET_MILLISECONDS, PROFILE_VALUES, Renderer, WhenOff, list_profiles,
@@ -67,17 +67,6 @@ impl DebugPanel {
             show_problems(ui, renderer);
         })
     }
-}
-
-fn show_section(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
-    let border = allocate_row(ui, 1.0);
-    ui.painter().rect_filled(border, CornerRadius::ZERO, BORDER);
-    Frame::new()
-        .inner_margin(Margin::symmetric(10, 8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add_contents(ui);
-        });
 }
 
 fn show_passes(ui: &mut Ui, frame_milliseconds: f64, renderer: &mut Renderer) {

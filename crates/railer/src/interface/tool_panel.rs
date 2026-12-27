@@ -1,7 +1,8 @@
 //! The panels opened over the 3D view: a title, a cross to close them, and what they show.
 
 use egui::{
-    Align2, Area, Context, CornerRadius, Frame, Id, Pos2, Rect, ScrollArea, Stroke, Ui, Vec2, vec2,
+    Align2, Area, Context, CornerRadius, Frame, Id, Margin, Pos2, Rect, ScrollArea, Stroke, Ui,
+    Vec2, vec2,
 };
 
 use super::style::{DARK, heading_font};
@@ -37,6 +38,19 @@ pub fn show_tool_panel(
                 });
         });
     is_open
+}
+
+/// A part of the panel, below a line.
+pub fn show_section(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
+    let border = allocate_row(ui, 1.0);
+    ui.painter()
+        .rect_filled(border, CornerRadius::ZERO, DARK.border);
+    Frame::new()
+        .inner_margin(Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add_contents(ui);
+        });
 }
 
 /// Returns true when the cross is clicked.

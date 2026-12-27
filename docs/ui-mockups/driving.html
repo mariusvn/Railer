@@ -162,6 +162,7 @@
   <h2 class="caption" id="pause-heading">Paused</h2>
   <div class="actions">
     <button class="primary" id="resume">Resume</button>
+    <button id="photo">Photo mode</button>
     <button id="options">Options</button>
     <button id="restart">Restart trip</button>
     <button id="end">End trip</button>
@@ -220,6 +221,7 @@ for (const button of document.querySelectorAll(".tool header button")) {
 
 element("menu").onclick = () => element("pause").showModal();
 element("resume").onclick = () => element("pause").close();
+element("photo").onclick = () => location.href = "photo-mode.html";
 element("options").onclick = () => location.href = "options.html";
 element("restart").onclick = () => location.href = "loading.html" + location.search;
 element("end").onclick = () => location.href = "launcher.html";

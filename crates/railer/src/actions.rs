@@ -178,6 +178,8 @@ pub const ACTIONS: [ActionDescription; 21] = [
 
 /// Not in the table of the options, so that the free camera never takes a driving key.
 pub const FREE_CAMERA_KEY: KeyCode = KeyCode::Digit4;
+/// Not in this table either. The pause menu also opens it.
+pub const PHOTO_MODE_KEY: KeyCode = KeyCode::F4;
 /// Move the free camera. Left and right also choose the car of the external view.
 pub const CAMERA_KEYS: [KeyCode; 8] = [
     KeyCode::ArrowUp,

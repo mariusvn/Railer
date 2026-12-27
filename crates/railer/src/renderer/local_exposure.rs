@@ -21,6 +21,8 @@ const BLUR_WORKGROUP_SIZE: u32 = 4;
 pub struct LocalExposureSettings {
     pub shadows: f32,
     pub highlights: f32,
+    /// Stops chosen by the player, which this must not take back.
+    pub compensation: f32,
 }
 
 impl LocalExposureSettings {
@@ -35,7 +37,7 @@ struct LocalExposureUniforms {
     shadows: f32,
     highlights: f32,
     cell_size: u32,
-    padding: f32,
+    compensation: f32,
 }
 
 pub struct LocalExposurePipelines {
@@ -167,7 +169,7 @@ impl LocalExposure {
             shadows: settings.shadows,
             highlights: settings.highlights,
             cell_size,
-            padding: 0.0,
+            compensation: settings.compensation,
         };
         queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
 

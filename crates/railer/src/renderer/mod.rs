@@ -9,6 +9,7 @@ mod clouds;
 mod color_grading;
 mod cpu_timings;
 mod culling;
+mod depth_of_field;
 mod draw_group;
 mod exposure;
 mod frame_uniforms;
@@ -46,6 +47,7 @@ mod volumetric_fog;
 mod watched_file;
 mod weather_uniforms;
 
+use std::io::Write;
 use std::path::Path;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
@@ -66,12 +68,15 @@ pub use ballast_drawer::{BedChunk, BedVertex, Sleeper};
 use clouds::encode_clouds;
 use color_grading::ColorGrade;
 pub use cpu_timings::{CpuStep, CpuTimings};
+pub use depth_of_field::DepthOfField;
+use depth_of_field::{DISTANCE_FORMAT, DepthOfFieldPass, LensImages};
 pub use exposure::MeteringArea;
 use frame_uniforms::{FrameUniforms, JITTER_COUNT, ViewPoint, jitter, jitter_count};
 use fullscreen_pass::{FullscreenPass, clear_attachment, create_bind_group, update_attachment};
 pub use ground_materials::RAIL_PERIOD;
 pub use interface_painter::InterfaceFrame;
 use interface_painter::InterfacePainter;
+use local_exposure::LocalExposureSettings;
 use material_textures::{
     SCREEN_DRAWING_FORMAT, TEXTURE_ARRAY_FEATURES, TEXTURE_ARRAY_LENGTH, WHITE_TEXTURE,
     encode_mipmaps,
@@ -100,6 +105,8 @@ pub use vegetation_drawer::{PlantUploader, PlantedTile};
 use volumetric_fog::FogPass;
 use weather_uniforms::WeatherUniforms;
 
+/// Of the images asked for while the window is minimised.
+const MINIMISED_WINDOW_IMAGE_SIZE: (u32, u32) = (1280, 720);
 const RELOAD_CHECK_INTERVAL: Duration = Duration::from_millis(500);
 /// Metres in one frame. Beyond, the camera did not move but jumped somewhere else.
 const CAMERA_CUT_DISTANCE: f64 = 30.0;
@@ -113,6 +120,19 @@ pub struct Screenshot {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
+}
+
+impl Screenshot {
+    pub fn write_png(&self, output: impl Write) -> Result<(), png::EncodingError> {
+        let mut encoder = png::Encoder::new(output, self.width, self.height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
+        encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
+        let mut writer = encoder.write_header()?;
+        writer.write_image_data(&self.rgba)?;
+        writer.finish()
+    }
 }
 
 /// A pass as shown by the control API and the debug panel.
@@ -571,6 +591,14 @@ impl Renderer {
         )
     }
 
+    /// Of an image like the one of the window, even while it is minimised.
+    pub fn window_image_size(&self) -> (u32, u32) {
+        match self.window_size() {
+            (0, _) | (_, 0) => MINIMISED_WINDOW_IMAGE_SIZE,
+            window_size => window_size,
+        }
+    }
+
     /// Of the images of the window before temporal anti-aliasing enlarges them. Without this pass,
     /// nothing would.
     pub fn drawn_size(&self) -> (u32, u32) {
@@ -757,7 +785,7 @@ impl Renderer {
             height,
             drawn_size,
             frame_index: self.window_frame_index,
-            exposure: profile::exposure_from_ev100(self.window_ev100),
+            exposure: compensated_exposure(self.window_ev100, scene),
             previous_view: self.window_view.unwrap_or(view),
             profile,
             shutter_share: self
@@ -794,6 +822,34 @@ impl Renderer {
         scene: &Scene,
         width: u32,
         height: u32,
+        interface: Option<InterfaceFrame>,
+    ) -> anyhow::Result<Screenshot> {
+        // Otherwise wgpu stops the game when the memory is full.
+        let memory_scope = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation_scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let result = self.render_screenshot(scene, width, height, interface);
+        let validation_error = pollster::block_on(validation_scope.pop());
+        let memory_error = pollster::block_on(memory_scope.pop());
+        if memory_error.is_some() || validation_error.is_some() {
+            // It can hold textures that were never created.
+            self.texture_pool.clear();
+        }
+        // First: a missing texture also makes everything that uses it invalid.
+        if let Some(error) = memory_error {
+            log::error!("{error}");
+            bail!("the graphics card has not enough memory for an image of {width} x {height}");
+        }
+        if let Some(error) = validation_error {
+            bail!("the graphics card refused an image of {width} x {height}: {error}");
+        }
+        result
+    }
+
+    fn render_screenshot(
+        &mut self,
+        scene: &Scene,
+        width: u32,
+        height: u32,
         mut interface: Option<InterfaceFrame>,
     ) -> anyhow::Result<Screenshot> {
         if let Some(interface) = &mut interface {
@@ -807,14 +863,14 @@ impl Renderer {
         let valid_sizes = 1..=limits.max_texture_dimension_2d;
         ensure!(
             valid_sizes.contains(&width) && valid_sizes.contains(&height),
-            "invalid screenshot size {width}x{height}: each side must be between 1 and {}",
+            "this graphics card cannot hold an image of {width} x {height}: each side must be between 1 and {}",
             limits.max_texture_dimension_2d
         );
         let padded_bytes_per_row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let buffer_size = u64::from(padded_bytes_per_row) * u64::from(height);
         ensure!(
             buffer_size <= limits.max_buffer_size,
-            "invalid screenshot size {width}x{height}: too many pixels"
+            "this graphics card cannot hold an image of {width} x {height}: too many pixels"
         );
 
         let format = self.surface_configuration.format;
@@ -861,19 +917,7 @@ impl Renderer {
             self.texture_pool.clear();
         }
 
-        let (sender, receiver) = mpsc::channel();
-        read_buffer.map_async(wgpu::MapMode::Read, .., move |result| {
-            // The receiver only disappears when waiting for the GPU failed, which is reported.
-            let _ = sender.send(result);
-        });
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .context("the graphics card did not finish the screenshot")?;
-        receiver
-            .recv()
-            .context("the screenshot was never read back")?
-            .context("cannot read the screenshot back")?;
-
+        self.wait_for(&read_buffer)?;
         let mapped_bytes = read_buffer.get_mapped_range(..)?;
         let bytes_per_row = width as usize * 4;
         let mut rgba = Vec::with_capacity(bytes_per_row * height as usize);
@@ -890,6 +934,96 @@ impl Renderer {
             height,
             rgba,
         })
+    }
+
+    /// Until what was submitted has filled this buffer, which can then be read.
+    fn wait_for(&self, read_buffer: &wgpu::Buffer) -> anyhow::Result<()> {
+        let (sender, receiver) = mpsc::channel();
+        read_buffer.map_async(wgpu::MapMode::Read, .., move |result| {
+            // The receiver only disappears when waiting for the GPU failed, which is reported.
+            let _ = sender.send(result);
+        });
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .context("the graphics card did not finish the image")?;
+        receiver
+            .recv()
+            .context("the image was never read back")?
+            .context("cannot read the image back")
+    }
+
+    /// Metres along the camera axis, to what is seen at this place of the window, from (0, 0) at its
+    /// top left corner to (1, 1). Draws the scene again: the last image can be older than the scene.
+    pub fn distance_at(&mut self, scene: &Scene, place: Vec2) -> anyhow::Result<f32> {
+        let (width, height) = match self.window_size() {
+            (0, _) | (_, 0) => MINIMISED_WINDOW_IMAGE_SIZE,
+            // The textures of the window are then used again.
+            _ => self.drawn_size(),
+        };
+        let request = FrameRequest {
+            kind: FrameKind::Accumulated(0),
+            scene,
+            width,
+            height,
+            drawn_size: (width, height),
+            frame_index: 0,
+            exposure: compensated_exposure(self.window_ev100, scene),
+            previous_view: ViewPoint::new(&scene.camera, Vec2::new(width as f32, height as f32)),
+            profile: self.shown_profile(),
+            shutter_share: None,
+            display: None,
+            interface: None,
+        };
+        // Only this pass keeps the depth after the frame.
+        let anti_aliasing = Pass::TemporalAntiAliasing as usize;
+        let was_on = std::mem::replace(&mut self.are_passes_on[anti_aliasing], true);
+        let (mut encoder, history) = self.encode_frame(request, None);
+        self.are_passes_on[anti_aliasing] = was_on;
+        let history = history.context("the image has no depth")?;
+
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("distance"),
+            size: wgpu::Extent3d::default(),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DISTANCE_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        self.light_passes.depth_of_field.encode_distance(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            &LensImages {
+                layouts: &self.layouts,
+                pipelines: &self.pipelines.depth_of_field,
+                frame_bind_group: &self.frame_bind_group,
+                color: &history.color,
+                depth: &history.depth,
+            },
+            place,
+            &texture.create_view(&wgpu::TextureViewDescriptor::default()),
+        );
+        history.release(&mut self.texture_pool);
+        let read_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("distance"),
+            size: size_of::<f32>() as wgpu::BufferAddress,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &read_buffer,
+                layout: wgpu::TexelCopyBufferLayout::default(),
+            },
+            texture.size(),
+        );
+        self.queue.submit([encoder.finish()]);
+        self.wait_for(&read_buffer)?;
+        let bytes = read_buffer.get_mapped_range(..)?;
+        Ok(bytemuck::pod_read_unaligned(&bytes[..]))
     }
 
     /// Submits all the images but the last one, whose commands are returned.
@@ -910,7 +1044,7 @@ impl Renderer {
             height,
             drawn_size: (width, height),
             frame_index,
-            exposure: profile::exposure_from_ev100(ev100),
+            exposure: compensated_exposure(ev100, scene),
             previous_view,
             profile,
             shutter_share: None,
@@ -1079,6 +1213,7 @@ impl Renderer {
                 }
                 Pass::TemporalAntiAliasing => is_temporal,
                 Pass::Exposure => matches!(kind, FrameKind::Window | FrameKind::Metering),
+                Pass::DepthOfField => is_shown && scene.depth_of_field.is_some(),
                 Pass::MotionBlur => request.shutter_share.is_some() && !is_scene_replaced,
                 Pass::LocalExposure => is_shown && !request.profile.local_exposure().is_neutral(),
                 Pass::ColorGrading => {
@@ -1374,6 +1509,30 @@ impl Renderer {
                     &scene.metering_area,
                     timer,
                 ),
+                Pass::DepthOfField => {
+                    if let Some(lens) = scene.depth_of_field {
+                        self.light_passes.depth_of_field.encode(
+                            &self.device,
+                            &self.queue,
+                            &mut encoder,
+                            &mut self.texture_pool,
+                            DepthOfFieldPass {
+                                images: LensImages {
+                                    layouts: &self.layouts,
+                                    pipelines: &self.pipelines.depth_of_field,
+                                    frame_bind_group: &self.frame_bind_group,
+                                    color: images.read(FrameImage::Color),
+                                    depth: images.read(FrameImage::Depth),
+                                },
+                                lens,
+                                vertical_field_of_view: scene.camera.vertical_field_of_view,
+                                is_window,
+                                output: &outputs[0],
+                                timer,
+                            },
+                        );
+                    }
+                }
                 Pass::MotionBlur => {
                     if let Some(shutter_share) = request.shutter_share {
                         self.light_passes.motion_blur.encode(
@@ -1425,7 +1584,10 @@ impl Renderer {
                     &mut encoder,
                     &self.pipelines.local_exposure,
                     images.read(FrameImage::Color),
-                    request.profile.local_exposure(),
+                    LocalExposureSettings {
+                        compensation: scene.exposure_compensation,
+                        ..request.profile.local_exposure()
+                    },
                     &outputs[0],
                     timer,
                 ),
@@ -1487,6 +1649,10 @@ impl Renderer {
         }
         (encoder, history)
     }
+}
+
+fn compensated_exposure(ev100: f64, scene: &Scene) -> f32 {
+    profile::exposure_from_ev100(ev100 - f64::from(scene.exposure_compensation))
 }
 
 fn depth_attachment(

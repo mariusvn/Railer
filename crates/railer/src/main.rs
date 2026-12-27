@@ -15,6 +15,8 @@ mod input;
 mod interface;
 mod loading;
 mod night;
+mod photo;
+mod photo_file;
 mod platform_mesh;
 mod rain;
 mod renderer;

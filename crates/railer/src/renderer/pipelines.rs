@@ -7,6 +7,7 @@ use super::bloom::{Bloom, BloomPipelines};
 use super::clouds::create_cloud_pipeline;
 use super::color_grading::ColorGrading;
 use super::culling::CullingPipelines;
+use super::depth_of_field::{DISTANCE_FORMAT, DepthOfFieldEffect};
 use super::draw_group::MESH_VERTEX_BUFFERS;
 use super::exposure::Exposure;
 use super::lamps::Lamps;
@@ -78,6 +79,7 @@ pub struct BindGroupLayouts {
     pub ambient_occlusion: wgpu::BindGroupLayout,
     pub temporal: wgpu::BindGroupLayout,
     pub lighting: wgpu::BindGroupLayout,
+    pub depth_of_field: wgpu::BindGroupLayout,
     pub motion_blur: wgpu::BindGroupLayout,
     pub color_grading: wgpu::BindGroupLayout,
     /// The first step of the reflections. The second one uses that of the lighting.
@@ -162,6 +164,20 @@ impl BindGroupLayouts {
                     UNIFORMS,
                 ],
             ),
+            depth_of_field: create_layout(
+                "depth of field",
+                fragment,
+                &[
+                    UNIFORMS,
+                    COLOR_IMAGE,
+                    DEPTH_IMAGE,
+                    COLOR_IMAGE,
+                    COLOR_IMAGE,
+                    COLOR_IMAGE,
+                    COLOR_IMAGE,
+                    COLOR_IMAGE,
+                ],
+            ),
             motion_blur: create_layout(
                 "motion blur",
                 fragment,
@@ -221,6 +237,7 @@ pub struct LightPasses {
     pub shadows: Shadows,
     pub fog: VolumetricFog,
     pub exposure: Exposure,
+    pub depth_of_field: DepthOfFieldEffect,
     pub motion_blur: MotionBlur,
     pub bloom: Bloom,
     pub local_exposure: LocalExposure,
@@ -241,6 +258,7 @@ impl LightPasses {
             shadows: Shadows::new(device, level.shadow_map_size, level.shadow_cascade_count),
             fog: VolumetricFog::new(device, level.fog_grid_size),
             exposure: Exposure::new(device),
+            depth_of_field: DepthOfFieldEffect::new(device),
             motion_blur: MotionBlur::new(device),
             bloom: Bloom::new(device),
             local_exposure: LocalExposure::new(device),
@@ -278,6 +296,17 @@ pub struct TransparentPipelines {
     pub double_sided_glass: wgpu::RenderPipeline,
 }
 
+pub struct DepthOfFieldPipelines {
+    pub circles: wgpu::RenderPipeline,
+    pub split: wgpu::RenderPipeline,
+    pub tiles: wgpu::RenderPipeline,
+    pub gather: wgpu::RenderPipeline,
+    pub fill_gaps: wgpu::RenderPipeline,
+    pub composite: wgpu::RenderPipeline,
+    /// Not a step of the pass: measures the distance of one place of the image.
+    pub distance: wgpu::RenderPipeline,
+}
+
 pub struct MotionBlurPipelines {
     pub velocity: wgpu::RenderPipeline,
     pub row_tiles: wgpu::RenderPipeline,
@@ -312,6 +341,7 @@ pub struct Pipelines {
     pub temporal: wgpu::RenderPipeline,
     pub accumulation: wgpu::RenderPipeline,
     pub exposure: wgpu::ComputePipeline,
+    pub depth_of_field: DepthOfFieldPipelines,
     pub motion_blur: MotionBlurPipelines,
     pub bloom: BloomPipelines,
     pub local_exposure: LocalExposurePipelines,
@@ -357,6 +387,7 @@ impl Pipelines {
             shadows,
             fog,
             exposure,
+            depth_of_field: _,
             motion_blur: _,
             bloom,
             local_exposure,
@@ -462,6 +493,16 @@ impl Pipelines {
         };
         let tone_mapping_files = ["fullscreen.wgsl", "tone_mapping.wgsl"];
         let temporal_files = ["common.wgsl", "fullscreen.wgsl", "temporal.wgsl"];
+        let depth_of_field_layout =
+            create_layout("depth of field", &[&layouts.frame, &layouts.depth_of_field]);
+        let create_depth_of_field = |fragment_entry_point, formats: &[wgpu::TextureFormat]| {
+            create_fullscreen(
+                &["common.wgsl", "fullscreen.wgsl", "depth_of_field.wgsl"],
+                fragment_entry_point,
+                &depth_of_field_layout,
+                formats,
+            )
+        };
         let motion_blur_layout =
             create_layout("motion blur", &[&layouts.frame, &layouts.motion_blur]);
         let create_motion_blur = |fragment_entry_point, format| {
@@ -715,6 +756,18 @@ impl Pipelines {
                 &[COLOR_FORMAT; 2],
             ),
             exposure: exposure.create_pipeline(device, &create_module(&["exposure.wgsl"])),
+            depth_of_field: DepthOfFieldPipelines {
+                circles: create_depth_of_field("fragment_circles", &[MOTION_FORMAT]),
+                split: create_depth_of_field(
+                    "fragment_split",
+                    &[COLOR_FORMAT, COLOR_FORMAT, MOTION_FORMAT],
+                ),
+                tiles: create_depth_of_field("fragment_tiles", &[MOTION_FORMAT]),
+                gather: create_depth_of_field("fragment_gather", &[COLOR_FORMAT; 2]),
+                fill_gaps: create_depth_of_field("fragment_fill_gaps", &[COLOR_FORMAT; 2]),
+                composite: create_depth_of_field("fragment_composite", &[COLOR_FORMAT]),
+                distance: create_depth_of_field("fragment_distance", &[DISTANCE_FORMAT]),
+            },
             motion_blur: MotionBlurPipelines {
                 velocity: create_motion_blur("fragment_velocity", COLOR_FORMAT),
                 row_tiles: create_motion_blur("fragment_row_tiles", MOTION_FORMAT),

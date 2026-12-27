@@ -72,6 +72,8 @@ pub struct Cameras {
     trackside: Option<TracksideCamera>,
     free: FreeCamera,
     is_cut_pending: bool,
+    /// Metres to what the view is about. Missing in the cab and for the free camera.
+    watched_distance: Option<f64>,
 }
 
 /// Turned from the axis of the car, in radians.
@@ -153,6 +155,15 @@ impl Cameras {
         self.is_cut_pending = true;
     }
 
+    /// The image comes from elsewhere, such as photo mode, but no camera moved.
+    pub fn restart_image(&mut self) {
+        self.is_cut_pending = true;
+    }
+
+    pub fn watched_distance(&self) -> Option<f64> {
+        self.watched_distance
+    }
+
     pub fn car_index(&self) -> usize {
         self.external.car_index
     }
@@ -172,6 +183,7 @@ impl Cameras {
         targets: &CameraTargets,
         elapsed: Duration,
     ) -> bool {
+        self.watched_distance = None;
         match self.view {
             View::Cab => self.update_cab(camera, input, targets),
             View::External => self.update_external(camera, input, targets),
@@ -252,6 +264,7 @@ impl Cameras {
         camera.position = centre + direction * f64::from(orbit.distance);
         targets.keep_above_ground(&mut camera.position, centre);
         camera.look_at(centre);
+        self.watched_distance = Some(camera.position.distance(centre));
     }
 
     fn update_trackside(&mut self, camera: &mut Camera, targets: &CameraTargets) {
@@ -279,8 +292,10 @@ impl Cameras {
         };
         camera.position = trackside.position;
         let nearest_point = trackside.path_distance.clamp(rear, front);
-        let watched = train.path.pose_at(track, nearest_point).position;
-        camera.look_at(watched + DVec3::Y * BODY_CENTRE_HEIGHT);
+        let watched =
+            train.path.pose_at(track, nearest_point).position + DVec3::Y * BODY_CENTRE_HEIGHT;
+        camera.look_at(watched);
+        self.watched_distance = Some(camera.position.distance(watched));
         self.trackside = Some(trackside);
     }
 }

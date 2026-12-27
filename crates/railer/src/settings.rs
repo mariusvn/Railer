@@ -9,7 +9,7 @@ use anyhow::{Context, ensure};
 use serde::{Deserialize, Serialize};
 use winit::keyboard::KeyCode;
 
-use crate::actions::{ACTIONS, Action, CAMERA_KEYS, FREE_CAMERA_KEY, GamepadInput};
+use crate::actions::{ACTIONS, Action, CAMERA_KEYS, FREE_CAMERA_KEY, GamepadInput, PHOTO_MODE_KEY};
 use crate::renderer::{Quality, Upscaling};
 
 const VERSION: u32 = 1;
@@ -24,6 +24,9 @@ pub struct UserSettings {
     pub quality: Quality,
     #[serde(default)]
     pub upscaling: Upscaling,
+    /// Blurs what is out of focus in the external views.
+    #[serde(default)]
+    pub external_depth_of_field: bool,
     pub sound: SoundSettings,
     /// Physical keys, named after the US layout.
     keyboard: BTreeMap<Action, KeyCode>,
@@ -61,6 +64,7 @@ impl Default for UserSettings {
             frame_rate_limit: FrameRateLimit::MonitorRefreshRate,
             quality: Quality::default(),
             upscaling: Upscaling::default(),
+            external_depth_of_field: false,
             sound: SoundSettings {
                 master_volume: 80,
                 own_train_volume: 100,
@@ -161,6 +165,9 @@ impl UserSettings {
     pub fn bind_key(&mut self, action: Action, key: KeyCode) -> Result<(), &'static str> {
         if key == FREE_CAMERA_KEY {
             return Err("Free camera");
+        }
+        if key == PHOTO_MODE_KEY {
+            return Err("Photo mode");
         }
         if CAMERA_KEYS.contains(&key) {
             return Err("Camera movement");

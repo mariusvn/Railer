@@ -150,8 +150,8 @@ impl Options {
             top,
             "Depth of field",
             "Enable in external views",
-            &mut false,
-            false,
+            &mut self.settings.external_depth_of_field,
+            true,
         );
     }
 

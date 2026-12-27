@@ -12,11 +12,11 @@ use crate::cameras::View;
 use crate::game::{GameState, PlayerCommand};
 
 pub const STATUS_BAR_HEIGHT: f32 = 37.0;
-const PADDING_X: f32 = 14.0;
+pub const PADDING_X: f32 = 14.0;
 const BUTTON_PADDING: f32 = 15.0;
-const KEY_SPACING: f32 = 6.0;
+pub const KEY_SPACING: f32 = 6.0;
 const BUTTON_SPACING: f32 = 4.0;
-const GROUP_SPACING: f32 = 20.0;
+pub const GROUP_SPACING: f32 = 20.0;
 
 struct StatusButton {
     title: &'static str,
@@ -24,7 +24,14 @@ struct StatusButton {
     is_on: bool,
 }
 
-pub fn show_status_bar(ui: &Ui, rect: Rect, state: &GameState, commands: &mut Vec<PlayerCommand>) {
+/// What `show_key_button` returns.
+pub struct ShownButton {
+    pub is_clicked: bool,
+    /// Of the next button towards the left, in the same group.
+    pub next_right: f32,
+}
+
+pub fn show_bar_background(ui: &Ui, rect: Rect) {
     ui.painter()
         .rect_filled(rect, CornerRadius::ZERO, DARK.caption);
     ui.painter().hline(
@@ -32,7 +39,10 @@ pub fn show_status_bar(ui: &Ui, rect: Rect, state: &GameState, commands: &mut Ve
         rect.top() + 0.5,
         Stroke::new(1.0, DARK.border),
     );
+}
 
+pub fn show_status_bar(ui: &Ui, rect: Rect, state: &GameState, commands: &mut Vec<PlayerCommand>) {
+    show_bar_background(ui, rect);
     let button = |title, action, is_on| StatusButton {
         title,
         action,
@@ -65,8 +75,17 @@ pub fn show_status_bar(ui: &Ui, rect: Rect, state: &GameState, commands: &mut Ve
     let mut right = rect.right() - PADDING_X;
     for group in &groups {
         for status_button in group {
-            let left = show_status_button(ui, rect, right, status_button, state, commands);
-            right = left - BUTTON_SPACING;
+            let StatusButton {
+                title,
+                action,
+                is_on,
+            } = *status_button;
+            let key = key_text(state, action);
+            let shown = show_key_button(ui, rect, right, title, &key, is_on);
+            if shown.is_clicked {
+                commands.push(PlayerCommand::Press(action));
+            }
+            right = shown.next_right;
         }
         right -= GROUP_SPACING - BUTTON_SPACING;
     }
@@ -83,28 +102,32 @@ pub fn show_status_bar(ui: &Ui, rect: Rect, state: &GameState, commands: &mut Ve
     show_text_within(ui, stop_rect, &describe_next_stop(state), DARK.text);
 }
 
-/// Returns its left edge.
-fn show_status_button(
+/// The key that does this action, as short as the bar needs.
+pub fn key_text(state: &GameState, action: Action) -> String {
+    match state.settings.key(action).map(key_label) {
+        Some(label) if label == "Escape" => "Esc".to_owned(),
+        label => label.unwrap_or_default(),
+    }
+}
+
+/// `right` is where the button ends.
+pub fn show_key_button(
     ui: &Ui,
     bar: Rect,
     right: f32,
-    button: &StatusButton,
-    state: &GameState,
-    commands: &mut Vec<PlayerCommand>,
-) -> f32 {
-    let key = match state.settings.key(button.action).map(key_label) {
-        Some(label) if label == "Escape" => "Esc".to_owned(),
-        label => label.unwrap_or_default(),
-    };
-    let title_width = text_width(ui, button.title);
-    let width = 2.0 * BUTTON_PADDING + title_width + KEY_SPACING + text_width(ui, &key);
+    title: &str,
+    key: &str,
+    is_on: bool,
+) -> ShownButton {
+    let title_width = text_width(ui, title);
+    let width = 2.0 * BUTTON_PADDING + title_width + KEY_SPACING + text_width(ui, key);
     let rect = Rect::from_min_size(
         pos2(right - width, bar.top() + 5.0),
         vec2(width, FIELD_HEIGHT),
     );
-    let id = ui.make_persistent_id(button.title);
+    let id = ui.make_persistent_id(title);
     let response = ui.interact(rect, id, Sense::click());
-    let (fill, border) = if button.is_on {
+    let (fill, border) = if is_on {
         (DARK.hover, DARK.text)
     } else if response.hovered() {
         (DARK.hover, DARK.border)
@@ -117,19 +140,13 @@ fn show_status_button(
         .rect(rect, radius, fill, border, StrokeKind::Inside);
     show_focus(ui, rect, &response, DARK.accent);
     let title_position = rect.left_center() + vec2(BUTTON_PADDING, 0.0);
-    show_text(
-        ui,
-        title_position,
-        Align2::LEFT_CENTER,
-        button.title,
-        DARK.text,
-    );
+    show_text(ui, title_position, Align2::LEFT_CENTER, title, DARK.text);
     let key_position = title_position + vec2(title_width + KEY_SPACING, 0.0);
-    show_text(ui, key_position, Align2::LEFT_CENTER, &key, DARK.muted);
-    if response.clicked() {
-        commands.push(PlayerCommand::Press(button.action));
+    show_text(ui, key_position, Align2::LEFT_CENTER, key, DARK.muted);
+    ShownButton {
+        is_clicked: response.clicked(),
+        next_right: rect.left() - BUTTON_SPACING,
     }
-    rect.left()
 }
 
 fn describe_next_stop(state: &GameState) -> String {

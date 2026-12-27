@@ -14,7 +14,6 @@ use tiny_http::{Header, Request, Response, Server};
 use winit::event_loop::EventLoopProxy;
 
 use crate::app::{AppEvent, RunningGame};
-use crate::renderer::Screenshot;
 use commands::{Command, CommandInput, CommandOutput, CommandResult, ControlError, all_commands};
 
 const MAXIMUM_BODY_LENGTH: usize = 64 * 1024;
@@ -236,12 +235,23 @@ fn build_response(result: CommandResult) -> Response<Cursor<Vec<u8>>> {
     let encoded = result.and_then(|output| match output {
         CommandOutput::Json(value) => Ok(("application/json", format!("{value:#}\n").into_bytes())),
         // Encoded here, on the worker thread, so that the game does not freeze meanwhile.
-        CommandOutput::Image(screenshot) => match encode_png(&screenshot) {
-            Ok(png_file) => Ok(("image/png", png_file)),
-            Err(error) => Err(ControlError::new(
-                500,
-                format!("cannot encode the image: {error}"),
+        CommandOutput::Image(screenshot) => {
+            let mut png_file = Vec::new();
+            match screenshot.write_png(&mut png_file) {
+                Ok(()) => Ok(("image/png", png_file)),
+                Err(error) => Err(ControlError::new(
+                    500,
+                    format!("cannot encode the image: {error}"),
+                )),
+            }
+        }
+        CommandOutput::SavedPhoto(result_receiver) => match result_receiver.recv() {
+            Ok(Ok(path)) => Ok((
+                "application/json",
+                format!("{:#}\n", json!({ "path": path.display().to_string() })).into_bytes(),
             )),
+            Ok(Err(problem)) => Err(ControlError::new(500, problem)),
+            Err(_) => Err(ControlError::new(500, "the image was not written")),
         },
     });
     let (status, content_type, body) = match encoded {
@@ -260,19 +270,6 @@ fn build_response(result: CommandResult) -> Response<Cursor<Vec<u8>>> {
     Response::from_data(body)
         .with_status_code(status)
         .with_header(content_type_header)
-}
-
-fn encode_png(screenshot: &Screenshot) -> Result<Vec<u8>, png::EncodingError> {
-    let mut png_file = Vec::new();
-    let mut encoder = png::Encoder::new(&mut png_file, screenshot.width, screenshot.height);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    encoder.set_compression(png::Compression::Fast);
-    encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
-    let mut writer = encoder.write_header()?;
-    writer.write_image_data(&screenshot.rgba)?;
-    writer.finish()?;
-    Ok(png_file)
 }
 
 #[cfg(test)]
