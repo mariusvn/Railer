@@ -14,11 +14,7 @@ in content/surfaces.ron for the surfaces, which go in a folder of that name.
 """
 
 import argparse
-import os
-import shutil
 import struct
-import subprocess
-import tempfile
 import zlib
 from pathlib import Path
 
@@ -50,10 +46,10 @@ from drawing import (
     uneven,
     with_average,
 )
+from pack_painted import compress
 from preview import lit_preview
 
 VERSION = 1
-DDS_HEADER_SIZE = 148
 OUTPUT_DIRECTORY = Path(__file__).resolve().parents[2] / "content-packs" / "materials"
 
 
@@ -323,26 +319,6 @@ def water_ripples(random):
     return np.full((SIDE, SIDE, 3), 0.02), spread(height), np.full((SIDE, SIDE), 0.05)
 
 
-def compress(images, directory):
-    """All the images in BC7, one after the other."""
-    encoder = os.environ.get("NVCOMPRESS") or shutil.which("nvcompress")
-    if encoder is None:
-        raise SystemExit("nvcompress was not found: install the NVIDIA Texture Tools or set NVCOMPRESS")
-    blocks = b""
-    for level, image in enumerate(images):
-        source, target = directory / f"{level}.png", directory / f"{level}.dds"
-        Image.fromarray(image).save(source)
-        alpha = "-alpha" if image.shape[-1] == 4 else "-noalpha"
-        command = [encoder, "-silent", "-nomips", "-bc7", alpha, str(source), str(target)]
-        subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
-        level_blocks = target.read_bytes()[DDS_HEADER_SIZE:]
-        expected_size = max(len(image) // 4, 1) ** 2 * 16
-        if len(level_blocks) != expected_size:
-            raise SystemExit(f"nvcompress wrote {len(level_blocks)} bytes instead of {expected_size}")
-        blocks += level_blocks
-    return blocks
-
-
 def write_stones(path):
     """A few broken stones, as convex hulls that fit in a ball of radius 1. Y is up."""
     random = np.random.default_rng(zlib.crc32(b"stones"))
@@ -380,8 +356,7 @@ def main():
             Image.fromarray(color_images[0][..., :3]).save(arguments.preview / f"{name}_color.png")
             Image.fromarray(surface_images[0]).save(arguments.preview / f"{name}_surface.png")
             lit_preview(name, color_images[0], surface_images[0]).save(arguments.preview / f"{name}_lit.png")
-        with tempfile.TemporaryDirectory() as directory:
-            blocks = compress(color_images, Path(directory)) + compress(surface_images, Path(directory))
+        blocks = compress(color_images) + compress(surface_images)
         header = struct.pack("<4sII", b"RLMT", VERSION, SIDE)
         path = arguments.output / materials[name][3] / f"{name}.material"
         path.parent.mkdir(exist_ok=True)
