@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::detail_focus::FocusShape;
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Quality {
@@ -73,6 +75,8 @@ pub struct QualityLevel {
     /// Towards the sun.
     pub cloud_sun_steps: u32,
     pub vegetation: VegetationDetail,
+    /// In the views from the front of the train.
+    pub focus: FocusShape,
     /// Of the detailed tiles, on the graphics card, in bytes.
     pub detail_memory_budget: u64,
 }
@@ -88,7 +92,19 @@ pub struct VegetationDetail {
     pub plant_density: f32,
     pub grass_range: f32,
     pub grass_density: f32,
+    /// Part of the grass density that is left with a focus, which puts more grass in view.
+    pub focused_grass_density: f32,
 }
+
+/// Detailed trees go to 135 m ahead and, at High, 44 m to the sides instead of 70 m all around, and
+/// light ones to 357 m and 142 m instead of 260 m.
+const USUAL_FOCUS: FocusShape = FocusShape {
+    ahead: 2.6,
+    ahead_reach: 400.0,
+    sides: 3.0,
+    rear: 3.0,
+    spread: 30.0,
+};
 
 /// In the order of `Quality`.
 pub static QUALITY_LEVELS: [QualityLevel; 4] = [
@@ -110,7 +126,9 @@ pub static QUALITY_LEVELS: [QualityLevel; 4] = [
             plant_density: 0.75,
             grass_range: 0.4,
             grass_density: 0.5,
+            focused_grass_density: 0.7,
         },
+        focus: USUAL_FOCUS,
         detail_memory_budget: 512 << 20,
     },
     QualityLevel {
@@ -131,7 +149,9 @@ pub static QUALITY_LEVELS: [QualityLevel; 4] = [
             plant_density: 1.0,
             grass_range: 0.7,
             grass_density: 0.75,
+            focused_grass_density: 0.7,
         },
+        focus: USUAL_FOCUS,
         detail_memory_budget: 1024 << 20,
     },
     QualityLevel {
@@ -152,6 +172,11 @@ pub static QUALITY_LEVELS: [QualityLevel; 4] = [
             plant_density: 1.0,
             grass_range: 1.0,
             grass_density: 1.0,
+            focused_grass_density: 0.7,
+        },
+        focus: FocusShape {
+            sides: 2.0,
+            ..USUAL_FOCUS
         },
         detail_memory_budget: 1536 << 20,
     },
@@ -173,6 +198,11 @@ pub static QUALITY_LEVELS: [QualityLevel; 4] = [
             plant_density: 1.0,
             grass_range: 1.25,
             grass_density: 1.5,
+            focused_grass_density: 0.75,
+        },
+        focus: FocusShape {
+            sides: 1.7,
+            ..USUAL_FOCUS
         },
         detail_memory_budget: 3072 << 20,
     },

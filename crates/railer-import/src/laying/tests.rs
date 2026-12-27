@@ -157,6 +157,7 @@ fn edits_keep_attached_items_in_place_and_the_ends_fixed() {
         end_distance: 1300.0,
         side: Side::Left,
         height: 0.55,
+        is_furnished: true,
     });
     let whole = curve_of(&track, id);
     let places = |track: &TrackFile| -> Vec<DVec2> {

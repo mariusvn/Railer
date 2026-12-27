@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::{BufReader, Read, Write};
+use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, ensure};
@@ -64,6 +64,10 @@ impl Header {
             body_count,
         })
     }
+
+    fn sample_count(&self) -> usize {
+        (self.intervals + 1).pow(2)
+    }
 }
 
 impl TerrainFolder {
@@ -103,6 +107,24 @@ impl TerrainFolder {
             .map_err(anyhow::Error::from)
             .and_then(|bytes| decode_natural(&bytes))
             .with_context(|| format!("invalid file {}", path.display()))
+    }
+
+    /// Without the ground, which takes most of the file. Nothing when the tile is dry.
+    pub fn read_water(&self, coordinates: TileCoordinates) -> anyhow::Result<Option<Water>> {
+        let path = self.tile_path(coordinates, "terrain");
+        let read = || {
+            let mut file = File::open(&path)?;
+            let mut header = [0; HEADER_SIZE];
+            file.read_exact(&mut header)?;
+            let header = Header::decode(&header)?;
+            let mut bytes = Vec::new();
+            if header.body_count > 0 {
+                file.seek(SeekFrom::Current(header.sample_count() as i64 * 2))?;
+                file.read_to_end(&mut bytes)?;
+            }
+            decode_water(&header, &bytes)
+        };
+        read().with_context(|| format!("invalid file {}", path.display()))
     }
 
     pub fn write_natural(
@@ -238,46 +260,51 @@ fn decode_natural(bytes: &[u8]) -> anyhow::Result<NaturalTile> {
     let (header, content) = bytes
         .split_first_chunk::<HEADER_SIZE>()
         .context("the file is too short")?;
-    let Header {
-        intervals,
-        base,
-        body_count,
-    } = Header::decode(header)?;
-    let sample_count = (intervals + 1).pow(2);
-    let water_size = if body_count > 0 {
-        body_count * 4 + sample_count
-    } else {
-        0
-    };
-    let expected_size = sample_count * 2 + water_size;
-    ensure!(
-        content.len() == expected_size,
-        "expected {expected_size} bytes after the header, got {}",
-        content.len()
-    );
-    let (heights, water) = content.split_at(sample_count * 2);
-    let (levels, bodies) = water.split_at(body_count * 4);
-    ensure!(
-        bodies.iter().all(|&body| usize::from(body) <= body_count),
-        "water: a sample is in a body that does not exist"
-    );
-    let from_steps = |steps: i32| (f64::from(steps) / HEIGHT_STEPS) as f32;
+    let header = Header::decode(header)?;
+    let (heights, water) = content
+        .split_at_checked(header.sample_count() * 2)
+        .context("the file is cut")?;
     Ok(NaturalTile {
-        intervals,
+        intervals: header.intervals,
         heights: heights
             .as_chunks::<2>()
             .0
             .iter()
-            .map(|&height| base as f32 + from_steps(u16::from_le_bytes(height).into()))
+            .map(|&height| header.base as f32 + from_steps(u16::from_le_bytes(height).into()))
             .collect(),
-        water: (body_count > 0).then(|| Water {
-            levels: levels
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|&level| from_steps(i32::from_le_bytes(level)))
-                .collect(),
-            bodies: bodies.to_vec(),
-        }),
+        water: decode_water(&header, water)?,
     })
+}
+
+fn decode_water(header: &Header, bytes: &[u8]) -> anyhow::Result<Option<Water>> {
+    let body_count = header.body_count;
+    let expected_size = if body_count > 0 {
+        body_count * 4 + header.sample_count()
+    } else {
+        0
+    };
+    ensure!(
+        bytes.len() == expected_size,
+        "water: expected {expected_size} bytes, got {}",
+        bytes.len()
+    );
+    let (levels, bodies) = bytes.split_at(body_count * 4);
+    ensure!(
+        bodies.iter().all(|&body| usize::from(body) <= body_count),
+        "water: a sample is in a body that does not exist"
+    );
+    Ok((body_count > 0).then(|| Water {
+        levels: levels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&level| from_steps(i32::from_le_bytes(level)))
+            .collect(),
+        bodies: bodies.to_vec(),
+        shares: Vec::new(),
+    }))
+}
+
+fn from_steps(steps: i32) -> f32 {
+    (f64::from(steps) / HEIGHT_STEPS) as f32
 }

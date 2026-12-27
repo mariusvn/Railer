@@ -25,7 +25,7 @@ What "done" does not cover yet:
 - **Keyboard and gamepad** have not been tried by hand: trips were driven through the control API, which uses the same actions.
 - **The editor** lays, edits, saves and test drives, and its interface was compared with the mockups on screen. Every tool was used through the control API, not with a mouse.
 - **Rain, night and reflections** were looked at in the game, but their light levels are estimates.
-- **Rain and wipers have no sound** yet.
+- **The sounds of the rain and wipers** were set by meter only, and nobody has listened to them yet.
 - **Sounds** are synthesised, and judged good enough for now by the user.
 - **Frame rate** holds on the RTX 4090. Nothing has been measured on a mid-range card (U7).
 - **Licence file**: the copyright line still has a placeholder name (U1).

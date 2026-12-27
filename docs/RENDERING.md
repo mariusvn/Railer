@@ -75,11 +75,13 @@ Destruction, general 3D physics, animated crowds, hundreds of moving lights, mou
 - Grid with continuous levels of detail (CDLOD): no visible seams or popping.
 - Materials blended by slope, altitude and ground type. Hex-tiling to break up repetition. In the distance, colour taken from aerial photos.
 - Levels of detail stay under the track platform, as described in the plan.
+- Shores: the edge of the water is smoothed into a beach, and the coarser levels are flat around it. The depth held by a texture draws the water line, so the triangles never show.
 
 ### Vegetation
 - Garrigue, vineyards, pines and lagoon reeds: a few accurate species are better than many generic ones.
 - Near: real models. Far: impostors, images of the tree seen from several angles. The transition between them is gradual.
 - Grass: four levels of tufts fixed to the world, to 300 m. The coarser ones go on under the finer ones, and each tuft sinks into the ground at its own distance. The aerial photo decides where it grows. Speed only makes the nearest levels less dense.
+- Detail focus: from the front of the train, levels of detail of models, plants and grass are chosen from a distance that is shorter ahead along the track, and longer to the sides and behind. It follows the track, not the head. In the other views, it is the real distance. The formula and why details only appear as the train comes closer are in `renderer/detail_focus.rs`.
 - Leaves are cut out in the depth pass, so lighting is only paid for once.
 - Wind shared by the whole scene, stronger when the train passes.
 
@@ -178,6 +180,7 @@ Four quality levels act on every pass, from one table in `renderer/quality.rs`. 
 | Clouds, octaves and steps to the sun | 4 and 1 | 5 and 2 | 6 and 3 | 7 and 5 |
 | Plants: range of the models, visible range, density | 0.5, 0.5, 0.75 | 0.75, 0.75, 1 | 1, 1, 1 | 1.5, 1, 1 |
 | Grass: range, density | 0.4, 0.5 | 0.7, 0.75 | 1, 1 | 1.25, 1.5 |
+| Detail focus: nearer ahead, farther aside, grass density | 2.6, 4, 0.7 | 2.6, 4, 0.7 | 2.6, 4, 0.7 | 2.6, 3, 0.75 |
 | Memory of the detailed tiles | 512 MB | 1 GB | 1.5 GB | 3 GB |
 
 Still to do: suggest a level at first launch, based on a short measurement.

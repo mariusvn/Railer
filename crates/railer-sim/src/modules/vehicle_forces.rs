@@ -2,7 +2,7 @@
 
 use crate::equipment::EquipmentInput;
 use crate::train::{Doors, Train};
-use crate::world::World;
+use crate::world::{World, adhesion_at};
 
 const GRAVITY: f64 = 9.81;
 /// Curve resistance divided by weight, times the radius in metres. Standard gauge.
@@ -24,8 +24,7 @@ pub fn step(world: &mut World) {
         for vehicle in vehicles {
             let weight = vehicle.mass_kilograms * GRAVITY;
             let kilometres_per_hour = vehicle.speed.abs() * 3.6;
-            let grip = weight * *rail_adhesion * (8.0 + 0.1 * kilometres_per_hour)
-                / (8.0 + 0.2 * kilometres_per_hour);
+            let grip = weight * adhesion_at(*rail_adhesion, vehicle.speed);
             let input = EquipmentInput {
                 controls,
                 speed: vehicle.speed,
@@ -34,6 +33,7 @@ pub fn step(world: &mut World) {
                 trailer_axle_grip_newtons: grip * (1.0 - vehicle.motor_axle_mass_share),
                 moving_door_sides: vehicle.doors.as_ref().map_or(0, Doors::moving_sides),
             };
+            vehicle.status.wheel_slip = 0.0;
             let mut driving = 0.0;
             let mut braking = 0.0;
             for equipment in &mut vehicle.equipment {

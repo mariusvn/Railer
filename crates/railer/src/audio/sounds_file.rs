@@ -56,7 +56,7 @@ pub enum LoopPlace {
     /// Noise of the train itself, as heard in the cab and nowhere else.
     InsideCab,
     CabEquipment,
-    /// All around the listener. Only read in the `generic` folder.
+    /// All around the listener. Only read in the `generic` and `rain` folders.
     Surroundings,
 }
 
@@ -72,6 +72,8 @@ pub enum OneShotEvent {
     LineBreaker,
     EmergencyVent,
     CompressorStop,
+    /// Heard in the cab only.
+    WiperTurn,
 }
 
 /// What a curve depends on. Those without a unit are 0 or 1.
@@ -93,6 +95,15 @@ pub enum Signal {
     HornLow,
     HornHigh,
     DoorsClosing,
+    /// Around the listener, from 0 to 1.
+    Rain,
+    /// On the cab, from 0 to 1: none under a roof.
+    RainOnTrain,
+    /// From 0 to 1, like the next one.
+    TrackWetness,
+    WindscreenWater,
+    /// Sweeps per second. Zero only when the wipers are parked.
+    WiperSpeed,
 }
 
 /// Straight lines between points given as (signal, value). Constant beyond the first and the last.
@@ -183,8 +194,9 @@ impl ContentFile for SoundsFile {
                 .and_then(|()| {
                     ensure!(
                         !matches!(settings.place, LoopPlace::Surroundings)
-                            || (settings.level.is_empty() && settings.pitch.is_none()),
-                        "place: Surroundings does not follow a vehicle, so level and pitch must be left out"
+                            || (settings.pitch.is_none()
+                                && settings.level.iter().all(|curve| curve.signal == Signal::Rain)),
+                        "place: Surroundings does not follow a vehicle, so level can only follow Rain, and pitch must be left out"
                     );
                     Ok(())
                 })

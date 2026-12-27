@@ -16,6 +16,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Mat4, Quat, Vec2, Vec3};
 
 use super::culling::{CAMERA_VIEW, CullView, Culling, CullingPipelines, ViewBatch};
+use super::detail_focus::DetailMetric;
 use super::draw_group::{BucketKey, DrawGroup, DrawKind, DrawRecord};
 use super::frame_uniforms::GridPosition;
 use super::fullscreen_pass::create_bind_group;
@@ -36,12 +37,15 @@ const GROUND_TILES_PER_SIDE: u32 = 41;
 /// Metres. Leaves room above it for the ballast and the rails.
 const GROUND_HEIGHT: f64 = -0.75;
 
-/// Size on screen, in pixels, below which each reduced level of detail is used. The levels lose
-/// details smaller than 3 % and 12 % of the size of the part.
+/// Size on screen, in pixels, below which each reduced level of detail is used, at the distance given
+/// by the detail focus. The levels lose details smaller than 3 % and 12 % of the size of the part.
 const DETAIL_LEVEL_SIZES: [f32; 2] = [140.0, 35.0];
 /// A part must grow this much beyond the limit before it gets its details back, so that it does not
 /// change at every frame.
 const DETAIL_LEVEL_MARGIN: f32 = 1.2;
+/// Metres from the camera. The parts of the cab are nearer to the eyes than to the front of the train,
+/// from which the detail focus counts.
+const CAB_LENGTH: f32 = 5.0;
 
 /// Metres in one frame. Beyond, an instance did not move but was placed somewhere else.
 const LARGEST_MOVEMENT: f64 = 30.0;
@@ -126,6 +130,8 @@ pub struct FrameContent<'a> {
     pub has_terrain: bool,
     /// The next frame will look for what moved since this one.
     pub is_remembered: bool,
+    /// Chooses the levels of detail.
+    pub detail_metric: DetailMetric,
 }
 
 pub struct SceneDrawer {
@@ -456,7 +462,12 @@ impl SceneDrawer {
             for (index, node) in nodes.iter().enumerate() {
                 let transform = instance_transform * node_transform(instance, node);
                 let (sphere_center, sphere_radius) = node_sphere(node, transform);
-                let distance = sphere_center.length().max(sphere_radius);
+                let mut distance = content.detail_metric.distance(sphere_center);
+                let real_distance = sphere_center.length();
+                if real_distance < CAB_LENGTH {
+                    distance = distance.min(real_distance);
+                }
+                let distance = distance.max(sphere_radius);
                 let size_in_pixels = 2.0 * sphere_radius * pixels_per_metre_at_one_metre / distance;
                 let previous_level = known.detail_levels.get(index).copied();
                 let level =

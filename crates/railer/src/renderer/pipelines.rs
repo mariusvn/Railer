@@ -888,12 +888,14 @@ impl Pipelines {
                 &create_module(&[
                     "common.wgsl",
                     "geometry_buffer.wgsl",
+                    "detail_focus.wgsl",
                     "vegetation_air.wgsl",
                     "vegetation.wgsl",
                 ]),
                 &create_module(&[
                     "common.wgsl",
                     "geometry_buffer.wgsl",
+                    "detail_focus.wgsl",
                     "vegetation_air.wgsl",
                     "grass.wgsl",
                 ]),

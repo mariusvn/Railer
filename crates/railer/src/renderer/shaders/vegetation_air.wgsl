@@ -1,6 +1,8 @@
 // The air that moves every plant: one field for the whole scene, with slow gusts, and the wake of the
 // trains. Must match vegetation_drawer.rs. Nothing here may use `frame`, as the shadow maps do not
 // have it.
+//
+// To be used after detail_focus.wgsl.
 
 const MOST_VEHICLES: u32 = 8u;
 // Metres after which the gusts repeat. The offsets of the uniforms are taken modulo this length.
@@ -38,6 +40,8 @@ struct VegetationUniforms {
     // Metres to which each level is dense, to which it is seen, from which it is seen, and segments of
     // its blades.
     grass_levels: array<vec4<f32>, GRASS_LEVEL_COUNT>,
+    // Gives the distances from which models and grass are chosen.
+    detail_metric: DetailMetric,
 }
 
 @group(1) @binding(0) var<uniform> vegetation: VegetationUniforms;

@@ -98,6 +98,16 @@ impl MovingParts {
         }
     }
 
+    /// Share of the current cycle, there and back: they turn round at 0.5 and at 1. Zero when parked.
+    pub fn wiper_phase(&self) -> f64 {
+        self.wiper_phase
+    }
+
+    /// Sweeps per second, never negative.
+    pub fn wiper_speed(&self) -> f64 {
+        (self.current.wipers - self.previous.wipers).abs() / STEP_SECONDS
+    }
+
     /// For each slice of the sweep of the wipers. Infinite where they never went.
     pub fn seconds_since_wiped(&self) -> [f64; WIPER_PLACE_COUNT] {
         self.wiped_at.map(|wiped_at| self.seconds - wiped_at)

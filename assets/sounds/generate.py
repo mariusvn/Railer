@@ -1,12 +1,13 @@
 """Synthesises the temporary sounds of the game into content-packs/sounds/.
 
-    uv run --with numpy assets/sounds/generate.py
+    uv run --with numpy assets/sounds/generate.py [folder]
 
-Always gives the same files. A recording can replace any of them: keep its name, and do not run this
+Without a folder, such as `rain`, it writes all of them. Always gives the same files. A recording can replace any of them: keep its name, and do not run this
 script again on that folder. Loops are periodic by construction, so they have no seam.
 """
 
 import shutil
+import sys
 import wave
 import zlib
 from pathlib import Path
@@ -373,7 +374,133 @@ def cab_wind(random):
     return signal * slow_variation(random, 8.0, 0.15, 2.0)
 
 
+# Rain. The levels of a drop spread over a wide range, as their sizes do.
+
+
+def drops(random, seconds, per_second, make_kernel):
+    """Periodic. `make_kernel` gives the sound of one drop, a little different each time."""
+    count = round(seconds * SAMPLE_RATE)
+    spectrum = np.zeros(count // 2 + 1, dtype=complex)
+    kernel_count = 24
+    for _ in range(kernel_count):
+        drop_count = max(round(per_second * seconds / kernel_count), 1)
+        impulses = np.zeros(count)
+        strengths = random.lognormal(0.0, 0.6, drop_count) * random.choice([-1.0, 1.0], drop_count)
+        np.add.at(impulses, random.integers(count, size=drop_count), strengths)
+        spectrum += np.fft.rfft(impulses) * np.fft.rfft(make_kernel(), count)
+    signal = np.fft.irfft(spectrum, count)
+    # The nearest drops are rounded off rather than heard as clicks.
+    return 5.0 * np.tanh(signal / np.sqrt(np.mean(signal**2)) / 5.0)
+
+
+def stereo(build):
+    """Two different sides: the rain comes from everywhere."""
+    return lambda random: np.stack([build(random), build(random)], axis=1)
+
+
+def struck_plate(random, modes):
+    """`modes` as in `ringing`, on a plate that is not hit twice at the same place."""
+    moved = [
+        (frequency * random.uniform(0.75, 1.3), decay, decibels + random.normal(0.0, 3.0))
+        for frequency, decay, decibels in modes
+    ]
+    return ringing(random, 0.12, moved)
+
+
+def drop_on_ground(random):
+    centre = random.uniform(1800.0, 6000.0)
+    splash = burst(random, 0.06, [(centre, 0.6, 0), (centre / 4.0, 0.7, -9)], 0.0006, random.uniform(0.0015, 0.005))
+    if random.random() < 0.3:
+        # The bubble left in a puddle.
+        splash += 0.5 * ringing(random, 0.06, [(random.uniform(1100.0, 3200.0), 0.009, 0)], start=0.006)
+    return splash
+
+
+@loop("rain/ground_light")
+@stereo
+def rain_ground_light(random):
+    hiss = noise(random, 12.0, [(1100, 0.8, -8), (3200, 0.8, 0), (7500, 0.7, -3)])
+    return drops(random, 12.0, 90.0, lambda: drop_on_ground(random)) + 0.45 * hiss
+
+
+@loop("rain/ground_heavy")
+@stereo
+def rain_ground_heavy(random):
+    hiss = noise(random, 12.0, [(260, 0.8, -9), (800, 0.8, -4), (2400, 0.9, 0), (6500, 0.8, -3)])
+    splashes = drops(random, 12.0, 700.0, lambda: drop_on_ground(random))
+    return hiss * slow_variation(random, 12.0, 0.12, 1.5) + 0.7 * splashes
+
+
+@loop("rain/cab_roof")
+@stereo
+def rain_cab_roof(random):
+    sheet = [(170, 0.030, 0), (310, 0.022, -2), (560, 0.013, -4), (980, 0.007, -9), (1900, 0.004, -17)]
+    murmur = noise(random, 12.0, [(150, 0.6, -2), (420, 0.7, 0), (1100, 0.7, -9)])
+    patter = drops(random, 12.0, 160.0, lambda: struck_plate(random, sheet))
+    return patter + 0.5 * murmur * slow_variation(random, 12.0, 0.15, 1.5)
+
+
+GLASS_MODES = [(420, 0.009, -4), (950, 0.006, -2), (1900, 0.004, 0), (3600, 0.0025, -5), (6200, 0.0015, -12)]
+
+
+@loop("rain/windscreen_drops")
+@stereo
+def rain_windscreen_drops(random):
+    return drops(random, 12.0, 85.0, lambda: struck_plate(random, GLASS_MODES))
+
+
+@loop("rain/windscreen_spray")
+@stereo
+def rain_windscreen_spray(random):
+    blows = drops(random, 12.0, 2500.0, lambda: struck_plate(random, GLASS_MODES))
+    roar = noise(random, 12.0, [(300, 0.7, -5), (800, 0.7, -1), (1900, 0.8, 0), (4600, 0.7, -8)])
+    return blows + 0.8 * roar * slow_variation(random, 12.0, 0.2, 2.5)
+
+
+@loop("rain/wheel_spray")
+def rain_wheel_spray(random):
+    hiss = noise(random, 8.0, [(700, 0.7, -9), (2200, 0.7, -2), (4800, 0.7, 0), (9500, 0.5, -5)])
+    return hiss * slow_variation(random, 8.0, 0.3, 8.0)
+
+
+# At one sweep per second and a half, where its pitch is 1.
+@loop("rain/wiper_motor")
+def rain_wiper_motor(random):
+    machine = lines(
+        random, 6.0, [(52, -5), (104, 0), (208, -3), (312, -8), (416, -6), (832, -13), (1245, -17)], vibrato=0.35
+    )
+    gears = noise(random, 6.0, [(230, 0.4, 0), (830, 0.3, -5), (2100, 0.6, -14)])
+    return machine * slow_variation(random, 6.0, 0.1) + 0.7 * gears
+
+
+@loop("rain/wiper_blade")
+def rain_wiper_blade(random):
+    rub = noise(random, 9.0, [(240, 0.6, -5), (700, 0.7, 0), (1800, 0.7, -3), (4200, 0.7, -9)])
+    return rub * slow_variation(random, 9.0, 0.3, 14.0)
+
+
+@loop("rain/wiper_squeak")
+def rain_wiper_squeak(random):
+    # The rubber sticks and slips: a whistle that shudders and never holds.
+    whistle = lines(random, 11.0, [(735, 0), (1470, -4), (2205, -7), (2940, -13), (3675, -17)], vibrato=2.5)
+    second = lines(random, 11.0, [(1120, -5), (2240, -8), (3360, -15)], vibrato=2.0)
+    shudder = 0.65 + 0.35 * np.sin(2.0 * np.pi * 31.0 * time_axis(11.0) + 1.5 * tone(11.0, 1.7))
+    grain = noise(random, 11.0, [(780, 0.12, 0), (2300, 0.3, -7)])
+    voices = whistle * slow_variation(random, 11.0, 0.6, 4.0) + second * slow_variation(random, 11.0, 0.7, 3.0)
+    return voices * shudder + 0.3 * grain
+
+
+@one_shot("rain/wiper_turn")
+def rain_wiper_turn(random):
+    flop = ringing(random, 0.25, [(130, 0.022, 0), (270, 0.016, -3), (610, 0.009, -9)])
+    rubber = burst(random, 0.25, [(420, 0.7, 0), (1500, 0.7, -8)], 0.003, 0.016)
+    linkage = ringing(random, 0.25, [(880, 0.012, -15), (1730, 0.008, -20)], start=0.018)
+    return flop + 0.5 * rubber + linkage
+
+
 def finish(signal, is_loop):
+    if signal.ndim == 2:
+        return np.stack([finish(side, is_loop) for side in signal.T], axis=1)
     signal = signal - np.mean(signal)
     peak_limit = amplitude(PEAK_LEVEL_DECIBELS)
     if is_loop:
@@ -392,19 +519,22 @@ def write(name, signal):
     path = OUTPUT_DIRECTORY / f"{name}.wav"
     path.parent.mkdir(parents=True, exist_ok=True)
     with wave.open(str(path), "wb") as file:
-        file.setnchannels(1)
+        file.setnchannels(1 if signal.ndim == 1 else signal.shape[1])
         file.setsampwidth(2)
         file.setframerate(SAMPLE_RATE)
         file.writeframes(np.round(signal * 32767.0).astype("<i2").tobytes())
 
 
 def main():
+    folder = sys.argv[1] if len(sys.argv) > 1 else "*"
     for builds, is_loop in [(loops, True), (one_shots, False)]:
         for name, build in builds.items():
+            if folder not in ("*", name.split("/")[0]):
+                continue
             signal = finish(build(np.random.default_rng(zlib.crc32(name.encode()))), is_loop)
             write(name, signal)
             print(f"{name}: {len(signal) / SAMPLE_RATE:.2f} s, peak {20 * np.log10(np.max(np.abs(signal))):.1f} dB")
-    for settings in SOURCE_DIRECTORY.glob("*/sounds.ron"):
+    for settings in SOURCE_DIRECTORY.glob(f"{folder}/sounds.ron"):
         shutil.copy(settings, OUTPUT_DIRECTORY / settings.parent.name / "sounds.ron")
 
 

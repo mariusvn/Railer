@@ -9,6 +9,9 @@ use super::{SAMPLE_SPACING, finest_level, for_each_row};
 
 /// Metres. The water looks the same beyond.
 const DARKEST_DEPTH: f32 = 4.0;
+/// Metres of depth over which dry ground turns into water, half of them above the water line. On a
+/// beach, about one metre on each side.
+const SHORE_DEPTH: f32 = 0.3;
 /// Metres from the middle of a track to which the ground knows how far it is. Must match terrain.wgsl.
 const TRACK_REACH: f64 = 16.0;
 
@@ -17,7 +20,8 @@ pub struct TileTextures {
     pub side: usize,
     /// Rise per metre towards the east and the south, as 16-bit floats.
     pub slopes: Vec<[u16; 2]>,
-    /// First the water: 0 when it is dry, then from 0.5 at the shore to 1 where it is the darkest.
+    /// First the water: 0 when it is dry, 0.25 on the water line, then from 0.5 where the shore ends to 1
+    /// where it is the darkest.
     /// Then the nearness of a track on the ground, from 0 at `TRACK_REACH` to 1 under its middle.
     /// Empty with neither.
     pub surroundings: Vec<[u8; 2]>,
@@ -71,11 +75,8 @@ impl TileTextures {
         if !tile.water_depths.is_empty() {
             let corner = |row: usize, column: usize| {
                 let depth = tile.water_depths[row * row_length + column];
-                if depth > 0.0 {
-                    0.5 + 0.5 * (depth / DARKEST_DEPTH).min(1.0)
-                } else {
-                    0.0
-                }
+                let shore = 0.25 + 0.5 * depth / SHORE_DEPTH;
+                shore.clamp(0.0, 0.5) + 0.5 * (depth / DARKEST_DEPTH).clamp(0.0, 1.0)
             };
             for row in 0..side {
                 for column in 0..side {

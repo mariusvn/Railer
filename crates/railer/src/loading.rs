@@ -18,9 +18,10 @@ use railer_sim::world::World;
 use crate::catalogue::load_consist;
 use crate::editor::{RouteFolders, finish_interrupted_save};
 use crate::game::{CurrentTrip, GameState, LoadedRoute};
+use crate::platform_furniture::PlatformFurniture;
 use crate::platform_mesh::build_platform_meshes;
 use crate::renderer::{Renderer, StaticMeshGroup};
-use crate::scenery_objects::load_objects;
+use crate::scenery_objects::{ObjectShapes, load_objects};
 use crate::simulation::{LoadedVehicle, ensure_content_name, load_track, load_vehicles};
 use crate::streaming::{Streaming, Viewer};
 use crate::terrain::Terrain;
@@ -289,12 +290,16 @@ fn load_route(
     }
     let empty_scenery = SceneryFile::empty();
     let scenery = content.scenery.as_ref().unwrap_or(&empty_scenery);
-    let objects = load_objects(scenery, renderer);
+    let mut shapes = ObjectShapes::default();
+    let objects = load_objects(scenery, &mut shapes, renderer);
+    let mut furniture = PlatformFurniture::default();
+    furniture.place(&content.track, scenery, &mut shapes, renderer);
     state.loaded_route = Some(LoadedRoute {
         folder: folder.to_owned(),
         track_points: track_points(&content.track),
         terrain: Terrain::default(),
         objects: Vec::new(),
+        furniture,
         streaming: Some(Streaming::new(
             folder,
             &content.track_file,

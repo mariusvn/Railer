@@ -263,6 +263,7 @@ impl<B: Backend> Engine<B> {
             horn: state.horn,
             is_powered,
             is_compressor_running: self.compressor.is_running,
+            rain: state.rain,
         });
 
         self.update_emitters(&library, state, own_train, &ear);
@@ -431,12 +432,13 @@ impl<B: Backend> Engine<B> {
         };
         let cab_set = library.set_of_vehicle(&vehicle.sounds);
         let generic_set = library.generic_set();
+        let rain_set = library.rain_set();
         self.ambient_voices
-            .retain(|&(set, _), _| Some(set) == cab_set || Some(set) == generic_set);
+            .retain(|&(set, _), _| [cab_set, generic_set, rain_set].contains(&Some(set)));
         let signal = |signal| signal_value(signal, vehicle, own_train);
         for (set_index, set) in library.sets.iter().enumerate() {
             for (loop_index, (settings, sound)) in set.loops.iter().enumerate() {
-                let is_of_cab = Some(set_index) == cab_set;
+                let is_of_cab = [cab_set, rain_set].contains(&Some(set_index));
                 let (track, presence) = match settings.place {
                     LoopPlace::InsideCab if is_of_cab => {
                         (&mut self.own_train.group, self.cab_presence)
@@ -444,7 +446,9 @@ impl<B: Backend> Engine<B> {
                     LoopPlace::CabEquipment if is_of_cab => {
                         (&mut self.cab_equipment, self.cab_presence)
                     }
-                    LoopPlace::Surroundings if Some(set_index) == generic_set => {
+                    LoopPlace::Surroundings
+                        if [generic_set, rain_set].contains(&Some(set_index)) =>
+                    {
                         (&mut self.surroundings.outside, 1.0)
                     }
                     _ => continue,
@@ -471,6 +475,10 @@ impl<B: Backend> Engine<B> {
         ear: &Ear,
     ) {
         let vehicle = one_shot.vehicle;
+        if one_shot.event == OneShotEvent::WiperTurn {
+            self.play_wiper_turn(library, vehicle, own_train);
+            return;
+        }
         let Some(set_index) = library.set_of_vehicle(&vehicle.sounds) else {
             return;
         };
@@ -512,6 +520,29 @@ impl<B: Backend> Engine<B> {
                     .playback_rate(pitch * heard.doppler)
                     .start_time(start),
             );
+        }
+    }
+
+    fn play_wiper_turn(
+        &mut self,
+        library: &Library,
+        vehicle: &VehicleSound,
+        own_train: Option<OwnTrain>,
+    ) {
+        let Some(rain_set) = library.rain_set() else {
+            return;
+        };
+        for (settings, sound) in library.sets[rain_set].one_shots(OneShotEvent::WiperTurn) {
+            let amplitude = settings.amplitude(|signal| signal_value(signal, vehicle, own_train));
+            let volume = decibels(amplitude * self.cab_presence);
+            if f64::from(volume) <= SILENCE_DECIBELS {
+                continue;
+            }
+            let pitch = 0.94 + 0.12 * next_variation(&mut self.variation_count);
+            // Fails when too many sounds are already playing.
+            let _ = self
+                .cab_equipment
+                .play(sound.volume(volume).playback_rate(pitch));
         }
     }
 }

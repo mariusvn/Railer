@@ -279,6 +279,8 @@ Starting budget, to be adjusted after measurement: 100,000 triangles for a train
 
 **Buildings.** We model the stations and whatever makes a place recognisable. Dimensions come from BD TOPO and the LiDAR, façades from our photos. All other buildings are generated from their footprint and height.
 
+**Platforms.** They are generated along the track, and so is their furniture: lamp posts, signs with the name of the station, benches and so on follow fixed rules and avoid the models and the buildings around them. `is_furnished: false` in `track.ron` leaves a platform bare, for an author who places everything by hand.
+
 ## Stages
 
 Tasks, dependencies, critical path and parallel work are in [ROADMAP.md](ROADMAP.md).

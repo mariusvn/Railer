@@ -10,6 +10,7 @@ mod color_grading;
 mod cpu_timings;
 mod culling;
 mod depth_of_field;
+mod detail_focus;
 mod draw_group;
 mod exposure;
 mod frame_uniforms;
@@ -56,7 +57,7 @@ use anyhow::{Context, bail, ensure};
 use glam::{DVec3, Vec2, Vec3};
 use winit::window::Window;
 
-use crate::scene::{ModelId, Scene};
+use crate::scene::{DetailFocus, ModelId, Scene};
 use crate::streaming::SkyGrid;
 use crate::terrain::{LoadedTile, Terrain, TileCoordinates};
 use crate::track_mesh::TrackMeshes;
@@ -70,6 +71,7 @@ use color_grading::ColorGrade;
 pub use cpu_timings::{CpuStep, CpuTimings};
 pub use depth_of_field::DepthOfField;
 use depth_of_field::{DISTANCE_FORMAT, DepthOfFieldPass, LensImages};
+use detail_focus::DetailMetric;
 pub use exposure::MeteringArea;
 use frame_uniforms::{FrameUniforms, JITTER_COUNT, ViewPoint, jitter, jitter_count};
 use fullscreen_pass::{FullscreenPass, clear_attachment, create_bind_group, update_attachment};
@@ -468,17 +470,24 @@ impl Renderer {
         self.light_passes.vegetation.air = air;
     }
 
+    /// The distances that choose the levels of detail, around a camera.
+    fn detail_metric(&self, focus: &DetailFocus, camera: DVec3) -> DetailMetric {
+        DetailMetric::new(focus, &self.quality.level().focus, camera)
+    }
+
     /// Before each image.
     pub fn update_vegetation(
         &mut self,
         air: Air,
         camera: DVec3,
+        focus: &DetailFocus,
         field: &GrassField,
         terrain: &Terrain,
     ) {
+        let metric = self.detail_metric(focus, camera);
         let vegetation = &mut self.light_passes.vegetation;
         vegetation.air = air;
-        vegetation.grow_grass(&self.queue, camera, field, terrain);
+        vegetation.grow_grass(&self.queue, camera, focus.strength, &metric, field, terrain);
     }
 
     /// For the threads that prepare tiles.
@@ -1155,6 +1164,7 @@ impl Renderer {
             is_material_test: self.is_material_test_shown,
             has_terrain: !self.light_passes.terrain.is_empty(),
             is_remembered: is_window,
+            detail_metric: self.detail_metric(&scene.detail_focus, scene.camera.position),
         };
         let are_lamps_needed = self.light_passes.lamps.prepare_frame(
             &self.queue,

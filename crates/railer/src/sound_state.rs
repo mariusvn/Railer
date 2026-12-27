@@ -15,6 +15,14 @@ use crate::simulation::{AxleCrossing, PlacedVehicle, Simulation};
 const BRAKING_CYLINDER_BAR: f64 = 0.2;
 /// Beyond this radius in metres, a track is straight.
 const LARGEST_CURVE_RADIUS: f64 = 10_000.0;
+/// Shares of the sky below which no rain reaches the train, and above which all of it does.
+const SHELTERED_SKY: f64 = 0.6;
+const OPEN_SKY: f64 = 0.9;
+/// For the windscreen to lose about two thirds of its water, wiped or not. Estimated.
+const WIPED_DRYING_SECONDS: f64 = 5.0;
+const DRYING_SECONDS: f64 = 60.0;
+/// Of wipers that turn round, in sweeps per second: only parked ones have none.
+const LEAST_WIPER_SPEED: f64 = 0.01;
 
 #[derive(Debug, Default, Serialize)]
 pub struct SoundState {
@@ -27,10 +35,34 @@ pub struct SoundState {
     pub horn: Option<HornTone>,
     pub is_pantograph_raised: bool,
     pub is_line_breaker_closed: bool,
+    pub rain: RainSound,
     /// What happened since the last frame, in no particular order. Heard once.
     pub events: Vec<SoundEvent>,
     #[serde(skip)]
     simulated_seconds: f64,
+}
+
+/// What the weather does around the train, from 0 to 1.
+pub struct RainAround {
+    pub rain: f64,
+    pub track_wetness: f64,
+    /// Share of the sky that can be seen: little under a roof, almost none in a tunnel.
+    pub sky_above_listener: f64,
+    pub sky_above_train: f64,
+}
+
+/// From 0 to 1, except the speed.
+#[derive(Clone, Copy, Debug, Default, Serialize)]
+pub struct RainSound {
+    pub around_listener: f64,
+    /// On the cab of the player's train.
+    pub on_train: f64,
+    pub track_wetness: f64,
+    pub windscreen_water: f64,
+    /// In sweeps per second. Zero only when the wipers are parked.
+    pub wiper_speed: f64,
+    #[serde(skip)]
+    wiper_phase: f64,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize)]
@@ -96,6 +128,8 @@ pub enum SoundEvent {
     LineBreakerChanged {
         is_closed: bool,
     },
+    /// At either end of their sweep.
+    WipersTurned,
 }
 
 impl SoundState {
@@ -105,6 +139,7 @@ impl SoundState {
         placed_vehicles: &[PlacedVehicle],
         axle_crossings: Vec<AxleCrossing>,
         listener: Listener,
+        rain: &RainAround,
         is_paused: bool,
     ) {
         self.is_paused = is_paused;
@@ -163,9 +198,56 @@ impl SoundState {
                 is_closed: controls.line_breaker_closed,
             });
         }
+        let wipers = simulation
+            .player_train()
+            .map(|train| &train.vehicles[0].moving_parts);
+        let (wiper_phase, wiper_speed) = wipers.map_or((0.0, 0.0), |parts| {
+            (parts.wiper_phase(), parts.wiper_speed())
+        });
+        if self
+            .rain
+            .follow(rain, wiper_phase, wiper_speed, elapsed_seconds)
+        {
+            self.events.push(SoundEvent::WipersTurned);
+        }
         if is_first_frame {
             self.events.clear();
         }
+    }
+}
+
+impl RainSound {
+    /// Returns true when the wipers have just turned round.
+    fn follow(
+        &mut self,
+        around: &RainAround,
+        wiper_phase: f64,
+        wiper_speed: f64,
+        elapsed_seconds: f64,
+    ) -> bool {
+        let exposure = (around.sky_above_train - SHELTERED_SKY) / (OPEN_SKY - SHELTERED_SKY);
+        self.around_listener = around.rain * around.sky_above_listener;
+        self.on_train = around.rain * exposure.clamp(0.0, 1.0);
+        self.track_wetness = around.track_wetness;
+
+        let has_turned =
+            wiper_phase < self.wiper_phase || (self.wiper_phase < 0.5 && wiper_phase >= 0.5);
+        self.wiper_phase = wiper_phase;
+        let is_wiping = wiper_phase > 0.0;
+        self.wiper_speed = if is_wiping {
+            wiper_speed.max(LEAST_WIPER_SPEED)
+        } else {
+            0.0
+        };
+
+        let drying_seconds = if is_wiping {
+            WIPED_DRYING_SECONDS
+        } else {
+            DRYING_SECONDS
+        };
+        let water_left = (-elapsed_seconds.max(0.0) / drying_seconds).exp();
+        self.windscreen_water = (self.windscreen_water * water_left).max(self.on_train);
+        has_turned
     }
 }
 

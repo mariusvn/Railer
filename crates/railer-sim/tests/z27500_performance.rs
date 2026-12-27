@@ -349,3 +349,37 @@ fn performance_matches_the_data_sheet() {
     println!("{table}");
     assert!(!report.has_failure, "out of tolerance:\n{table}");
 }
+
+/// The dry values themselves are checked above.
+#[test]
+fn wheels_only_slip_and_slide_on_wet_rails() {
+    let file = vehicle_file("z27500");
+    // At the start of the rain, see docs/vehicles/z27500.md.
+    let greasy_rails = 0.1;
+    let (dry_metres, _) = stop(&file, BrakeHandle::Apply, 160.0, DRY_RAILS);
+    for (rail_adhesion, lengthening) in [(WET_RAILS, 1.01..1.10), (greasy_rails, 1.25..1.60)] {
+        let (metres, _) = stop(&file, BrakeHandle::Apply, 160.0, rail_adhesion);
+        assert!(
+            lengthening.contains(&(metres / dry_metres)),
+            "{metres:.0} m at {rail_adhesion}, {dry_metres:.0} m on dry rails"
+        );
+    }
+
+    // Slip and speed after 20 seconds of full power from rest.
+    let start = |rail_adhesion| {
+        let mut world = world_at_full_power(&file, 0.0, 0.0);
+        world.rail_adhesion = rail_adhesion;
+        let mut largest_slip: f64 = 0.0;
+        for _ in 0..2_000 {
+            world.step();
+            largest_slip = largest_slip.max(vehicle(&world).status.wheel_slip);
+        }
+        (largest_slip, vehicle(&world).speed)
+    };
+    let (dry_slip, dry_speed) = start(DRY_RAILS);
+    let (greasy_slip, greasy_speed) = start(greasy_rails);
+    assert_eq!(dry_slip, 0.0);
+    assert!((0.3..4.0).contains(&greasy_slip), "{greasy_slip} m/s");
+    let speed_share = greasy_speed / dry_speed;
+    assert!((0.35..0.65).contains(&speed_share), "{speed_share}");
+}

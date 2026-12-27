@@ -31,13 +31,41 @@ pub struct ObjectShape {
     pub triangles: Vec<[Vec3; 3]>,
     /// Metres from the origin of the model to its farthest corner, seen from above.
     pub radius: f64,
+    pub minimum: [f32; 3],
+    pub maximum: [f32; 3],
     pub night_lamps: Option<Arc<NightLamps>>,
+}
+
+/// The models read so far. Nothing for those that cannot be read: their objects stay invisible.
+#[derive(Default)]
+pub struct ObjectShapes(BTreeMap<String, Option<Arc<ObjectShape>>>);
+
+impl ObjectShapes {
+    /// Reads the model the first time.
+    pub fn load(&mut self, model: &str, renderer: &mut Renderer) -> Option<Arc<ObjectShape>> {
+        if !self.0.contains_key(model) {
+            let shape = load_shape(model, renderer)
+                .inspect_err(|error| log::warn!("objects without their model {model}: {error:#}"))
+                .ok()
+                .map(Arc::new);
+            self.0.insert(model.to_owned(), shape);
+        }
+        self.get(model).cloned()
+    }
+
+    pub fn contains(&self, model: &str) -> bool {
+        self.0.contains_key(model)
+    }
+
+    pub fn get(&self, model: &str) -> Option<&Arc<ObjectShape>> {
+        self.0.get(model)?.as_ref()
+    }
 }
 
 /// `ground_height` is the one under the object.
 pub fn object_instance(
     object: &PlacedObject,
-    model: ModelId,
+    shape: &ObjectShape,
     ground_height: impl FnOnce(DVec2) -> f64,
 ) -> ModelInstance {
     let position = DVec2::from_array(object.position);
@@ -49,33 +77,30 @@ pub fn object_instance(
     let turn = std::f64::consts::PI - object.heading_degrees.to_radians();
     ModelInstance {
         instance_id: OBJECT_INSTANCES | u64::from(object.id.0),
-        model,
+        model: shape.model,
         node: None,
         position: DVec3::new(position.x, height, -position.y),
         orientation: Quat::from_rotation_y(turn as f32),
         scale: Vec3::ONE,
-        light: InstanceLight::default(),
+        light: InstanceLight {
+            night_lamps: shape.night_lamps.clone(),
+            ..InstanceLight::default()
+        },
     }
 }
 
-/// Loads the models. Objects without theirs stay invisible.
-pub fn load_objects(scenery: &SceneryFile, renderer: &mut Renderer) -> Vec<LoadedObject> {
-    let mut shapes: BTreeMap<&str, Option<Arc<ObjectShape>>> = BTreeMap::new();
+pub fn load_objects(
+    scenery: &SceneryFile,
+    shapes: &mut ObjectShapes,
+    renderer: &mut Renderer,
+) -> Vec<LoadedObject> {
     scenery
         .objects
         .iter()
         .filter_map(|object| {
-            let shape = shapes.entry(&object.model).or_insert_with(|| {
-                load_shape(&object.model, renderer)
-                    .inspect_err(|error| {
-                        log::warn!("objects without their model {}: {error:#}", object.model);
-                    })
-                    .ok()
-                    .map(Arc::new)
-            });
             Some(LoadedObject {
                 object: Arc::clone(object),
-                shape: shape.clone()?,
+                shape: shapes.load(&object.model, renderer)?,
             })
         })
         .collect()
@@ -93,6 +118,8 @@ fn load_shape(model: &str, renderer: &mut Renderer) -> anyhow::Result<ObjectShap
         triangles: opaque_triangles(&data),
         night_lamps: find_night_lamps(&data).map(Arc::new),
         radius,
+        minimum: summary.minimum,
+        maximum: summary.maximum,
         model: renderer.add_model(data)?,
     })
 }
@@ -169,13 +196,11 @@ pub fn place_objects(objects: &[LoadedObject], terrain: &Terrain) -> Vec<ModelIn
     objects
         .iter()
         .map(|LoadedObject { object, shape }| {
-            let mut instance = object_instance(object, shape.model, |position| {
+            object_instance(object, shape, |position| {
                 terrain
                     .ground_height(position.x, position.y)
                     .unwrap_or_default()
-            });
-            instance.light.night_lamps.clone_from(&shape.night_lamps);
-            instance
+            })
         })
         .collect()
 }

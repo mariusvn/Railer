@@ -1,0 +1,92 @@
+// Rain, heard with any train. Copied into content-packs/sounds by generate.py. Every level is
+// estimated, and was compared with those of the Z 27500 by meter only.
+(
+    version: 1,
+    loops: [
+        // On the ground around the listener, muffled in the cab. Drops one by one, then a downpour.
+        (
+            file: "rain/ground_light.wav",
+            place: Surroundings,
+            volume_decibels: -16,
+            level: [(signal: Rain, points: [(0.01, -60), (0.05, -16), (0.3, -4), (0.6, 0), (1, 0)])],
+        ),
+        (
+            file: "rain/ground_heavy.wav",
+            place: Surroundings,
+            volume_decibels: -9,
+            level: [(signal: Rain, points: [(0.15, -60), (0.3, -18), (0.6, -7), (1, 0)])],
+        ),
+
+        (
+            file: "rain/cab_roof.wav",
+            place: InsideCab,
+            volume_decibels: -11,
+            level: [(signal: RainOnTrain, points: [(0.01, -60), (0.05, -20), (0.3, -8), (0.6, -3), (1, 2)])],
+        ),
+        // The windscreen meets more drops, and faster ones, as the train speeds up: separate knocks
+        // turn into a roar.
+        (
+            file: "rain/windscreen_drops.wav",
+            place: InsideCab,
+            volume_decibels: -19,
+            level: [
+                (signal: RainOnTrain, points: [(0.01, -60), (0.05, -14), (0.3, -5), (0.6, -2), (1, 0)]),
+                (signal: Speed, points: [(0, 0), (60, 4), (100, 2), (160, -6)]),
+            ],
+            pitch: (signal: Speed, points: [(0, 0.95), (160, 1.15)]),
+        ),
+        (
+            file: "rain/windscreen_spray.wav",
+            place: InsideCab,
+            volume_decibels: -5,
+            level: [
+                (signal: RainOnTrain, points: [(0.01, -60), (0.05, -20), (0.3, -8), (0.6, -3), (1, 0)]),
+                (signal: Speed, points: [(20, -60), (40, -19), (80, -9), (120, -4), (160, 0)]),
+            ],
+            pitch: (signal: Speed, points: [(40, 0.85), (160, 1.1)]),
+        ),
+
+        // The splash of the wheels on a wet track.
+        (
+            file: "rain/wheel_spray.wav",
+            place: EachBogie,
+            volume_decibels: 0,
+            level: [
+                (signal: TrackWetness, points: [(0.1, -60), (0.3, -14), (0.7, -3), (1, 0)]),
+                (signal: Speed, points: [(15, -60), (40, -22), (80, -9), (120, -3), (160, 0)]),
+            ],
+            pitch: (signal: Speed, points: [(40, 0.85), (160, 1.1)]),
+        ),
+
+        // At their fastest, the slow wipers do 1.7 sweeps per second and the fast ones 2.9.
+        (
+            file: "rain/wiper_motor.wav",
+            place: CabEquipment,
+            volume_decibels: -16,
+            level: [(signal: WiperSpeed, points: [(0, -60), (0.005, -8), (1.7, 0), (2.9, 3)])],
+            pitch: (signal: WiperSpeed, points: [(0, 0.82), (1.7, 1), (2.9, 1.3)]),
+        ),
+        (
+            file: "rain/wiper_blade.wav",
+            place: CabEquipment,
+            volume_decibels: -15,
+            level: [
+                (signal: WiperSpeed, points: [(0, -60), (0.005, -40), (0.4, -14), (1.7, 0), (2.9, 3)]),
+                (signal: WindscreenWater, points: [(0, 3), (0.1, 0), (1, -3)]),
+            ],
+            pitch: (signal: WiperSpeed, points: [(0, 0.8), (1.7, 1), (2.9, 1.2)]),
+        ),
+        // Once the windscreen dries.
+        (
+            file: "rain/wiper_squeak.wav",
+            place: CabEquipment,
+            volume_decibels: -17,
+            level: [
+                (signal: WiperSpeed, points: [(0, -60), (0.005, -40), (0.5, -20), (1, -4), (1.7, 0), (2.9, 1)]),
+                (signal: WindscreenWater, points: [(0, -3), (0.03, 0), (0.1, -9), (0.2, -60)]),
+            ],
+            pitch: (signal: WiperSpeed, points: [(0, 0.75), (1.7, 1), (2.9, 1.12)]),
+        ),
+    ],
+    one_shots: [(event: WiperTurn, file: "rain/wiper_turn.wav", volume_decibels: -24)],
+)

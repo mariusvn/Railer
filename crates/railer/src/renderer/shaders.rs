@@ -63,6 +63,7 @@ impl ShaderSources {
                 "contact_shadows.wgsl",
                 "culling.wgsl",
                 "depth_of_field.wgsl",
+                "detail_focus.wgsl",
                 "exposure.wgsl",
                 "falling_rain.wgsl",
                 "fog_accumulation.wgsl",

@@ -44,8 +44,9 @@ const COPING_OVERHANG: f64 = 0.08;
 const COPING_END: f64 = 0.50;
 const TACTILE_STRIP_END: f64 = 0.90;
 const LINE_START: f64 = 1.00;
-const LINE_END: f64 = 1.12;
-const KERB_WIDTH: f64 = 0.12;
+/// Metres from the edge that stay free.
+pub const LINE_END: f64 = 1.12;
+pub const KERB_WIDTH: f64 = 0.12;
 
 const fn matte(red: f32, green: f32, blue: f32) -> Material {
     Material {
@@ -64,12 +65,12 @@ static WHITE_LINE: Material = matte(0.75, 0.75, 0.73);
 static ASPHALT: Material = matte(0.075, 0.075, 0.078);
 
 /// A cross-section of a platform.
-struct Section {
+pub struct Section {
     /// Top of the edge, on the side of the track.
-    edge: DVec3,
+    pub edge: DVec3,
     /// Level unit vector, from the track to the platform.
-    outward: DVec3,
-    width: f64,
+    pub outward: DVec3,
+    pub width: f64,
     /// Bottom of the walls, below the edge.
     foot: f64,
 }
@@ -83,7 +84,7 @@ struct FacingTrack {
 }
 
 /// Straight pieces of all tracks, to find the ones beside a platform.
-struct TrackChord {
+pub struct TrackChord {
     segment: SegmentId,
     start_distance: f64,
     end_distance: f64,
@@ -106,7 +107,7 @@ fn edge_offset(curvature: f64) -> f64 {
     EDGE_OFFSET + CURVE_WIDENING * curvature.abs()
 }
 
-fn list_chords(track: &Track) -> Vec<TrackChord> {
+pub fn list_chords(track: &Track) -> Vec<TrackChord> {
     const LENGTH: f64 = 5.0;
     let mut chords = Vec::new();
     for (id, segment) in track.segments() {
@@ -181,7 +182,7 @@ fn towards_platform(pose: &TrackPose, side: Side) -> DVec3 {
     }
 }
 
-fn section_at(
+pub fn section_at(
     track: &Track,
     chords: &[TrackChord],
     platform: &Platform,
@@ -231,6 +232,24 @@ fn width_at(
         _ => (facing.gap - BACK_CLEARANCE).min(USUAL_WIDTH),
     };
     width.max(NARROWEST_WIDTH)
+}
+
+/// Where the middle of another platform faces this one, when they are the two sides of an island.
+pub fn island_middle(
+    track: &Track,
+    chords: &[TrackChord],
+    other: &Platform,
+    platform: &Platform,
+) -> Option<f64> {
+    let middle = f64::midpoint(other.start_distance, other.end_distance);
+    let section = section_at(track, chords, other, track.segment(other.segment)?, middle);
+    let facing = nearest_facing_track(chords, other.segment, section.edge, section.outward)?;
+    let pose = track.segment(platform.segment)?.pose_at(facing.distance);
+    let is_behind = facing.segment == platform.segment
+        && facing.gap <= WIDEST_ISLAND + EDGE_OFFSET
+        && (platform.start_distance..=platform.end_distance).contains(&facing.distance)
+        && towards_platform(&pose, platform.side).dot(section.outward) < 0.0;
+    is_behind.then_some(facing.distance)
 }
 
 fn nearest_facing_track(
@@ -373,6 +392,7 @@ mod tests {
                 end_distance: 350.0,
                 side,
                 height: 0.55,
+                is_furnished: true,
             }];
             let track = Track::new(&file).unwrap();
             let segment = track.segment(CURVE).unwrap();

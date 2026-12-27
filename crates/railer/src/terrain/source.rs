@@ -9,6 +9,7 @@ use super::displayed::DisplayedTile;
 use super::files::TerrainFolder;
 use super::ground_track::{GroundTrack, Piece};
 use super::natural::NaturalTile;
+use super::shore::{Neighbour, WaterAround};
 use super::textures::TileTextures;
 use super::{BLOCK_QUADS, FINEST_INTERVALS, TILE_SIZE, TileCoordinates};
 use crate::track_mesh::BALLAST_FOOT;
@@ -84,10 +85,16 @@ impl TerrainSource {
         coordinates: TileCoordinates,
         track: &GroundTrack,
     ) -> anyhow::Result<LoadedTile> {
-        let natural = if self.is_flat {
+        let mut natural = if self.is_flat {
             NaturalTile::flat(BALLAST_FOOT.y as f32)
         } else {
             self.folder.read_natural(coordinates)?
+        };
+        let water = if self.is_flat {
+            None
+        } else {
+            self.water_around(coordinates, &natural)?
+                .map(|water| water.smooth_shores(&mut natural))
         };
         let near_runs = track.runs_near(coordinates);
         let neighbour_intervals = coordinates.direct_neighbours().map(|neighbour| {
@@ -101,6 +108,7 @@ impl TerrainSource {
         let mut displayed = DisplayedTile::new(
             coordinates,
             &natural,
+            water,
             &near_runs,
             track.slopes,
             neighbour_intervals,
@@ -126,6 +134,25 @@ impl TerrainSource {
             displayed,
             textures,
             earthworks,
+        })
+    }
+
+    /// Nothing when there is no water in the tile and beside it.
+    fn water_around(
+        &self,
+        coordinates: TileCoordinates,
+        natural: &NaturalTile,
+    ) -> anyhow::Result<Option<WaterAround>> {
+        WaterAround::new(natural, |east, south| {
+            let neighbour = TileCoordinates {
+                east: coordinates.east + east,
+                south: coordinates.south + south,
+            };
+            if self.tiles.get(&neighbour) != Some(&natural.intervals) {
+                return Ok(Neighbour::Unknown);
+            }
+            let water = self.folder.read_water(neighbour)?;
+            Ok(water.map_or(Neighbour::Dry, Neighbour::Wet))
         })
     }
 }

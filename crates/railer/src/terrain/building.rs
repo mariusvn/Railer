@@ -183,12 +183,13 @@ fn natural_tile(
         water: (!tile_levels.is_empty()).then_some(Water {
             levels: tile_levels,
             bodies,
+            shares: Vec::new(),
         }),
     })
 }
 
 /// A file holds at most 255 levels per tile: beyond, the nearest one is taken.
-fn level_index(levels: &mut Vec<f32>, level: f32) -> u8 {
+pub(super) fn level_index(levels: &mut Vec<f32>, level: f32) -> u8 {
     let difference = |known: f32| (known - level).abs();
     let nearest = (0..levels.len())
         .min_by(|first, second| difference(levels[*first]).total_cmp(&difference(levels[*second])));

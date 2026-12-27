@@ -2,7 +2,7 @@
 // the plant seen from 64 directions. Must match vegetation_drawer.rs, vegetation/placement.rs and
 // assets/plants/impostors.py.
 //
-// To be used after common.wgsl, geometry_buffer.wgsl and vegetation_air.wgsl.
+// To be used after common.wgsl, geometry_buffer.wgsl, detail_focus.wgsl and vegetation_air.wgsl.
 
 const TILE_SIZE: f32 = 1000.0;
 const HEIGHT_STEPS: f32 = 64.0;
@@ -87,8 +87,9 @@ fn turned_back(vector: vec3<f32>, turn: vec2<f32>) -> vec3<f32> {
 // of the plant is left. Same as `Fades` in vegetation_drawer.rs.
 fn plant_fades(plant: Plant, ranges: vec3<f32>) -> vec3<f32> {
     let metres = length(plant.position);
-    let replaced =
-        saturate((metres * vegetation.model_zoom / ranges.xy - (1.0 - FADE_SHARE)) / FADE_SHARE);
+    let model_metres =
+        detail_distance(plant.position, vegetation.detail_metric) * vegetation.model_zoom;
+    let replaced = saturate((model_metres / ranges.xy - (1.0 - FADE_SHARE)) / FADE_SHARE);
     let wanted_share = saturate(2.2 * (1.0 - metres * vegetation.visibility_zoom / ranges.z));
     let kept = saturate((wanted_share * 1.125 - plant.rank) * 8.0);
     return vec3<f32>(replaced, kept);
