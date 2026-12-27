@@ -21,6 +21,9 @@ MOTOR_DOOR = (MOTOR_DOOR_CENTRE - DOOR_HALF_WIDTH, MOTOR_DOOR_CENTRE + DOOR_HALF
 # Only on the right side, behind the motor bogie.
 GRILLE = (7350, 8750, 470, 880)
 
+# Foothold in the skirt, in front of the Jacobs bogie.
+MOTOR_POCKET = (MOTOR_CAR_LENGTH - JACOBS_CUTOUT - 306, MOTOR_CAR_LENGTH - JACOBS_CUTOUT - 16, 460, 760)
+
 TRAILER_END = TRAILER_LENGTH / 2 - HALF_GANGWAY
 TRAILER_DOOR = (-DOOR_HALF_WIDTH, DOOR_HALF_WIDTH, *DOOR_HEIGHTS)
 TRAILER_HALF_WINDOWS = [
@@ -65,6 +68,12 @@ def trailer_displays():
 def trailer_cutouts():
     limit = TRAILER_LENGTH / 2 - JACOBS_CUTOUT
     return [(limit, TRAILER_LENGTH, 0, JACOBS_CUTOUT_TOP), (-TRAILER_LENGTH, -limit, 0, JACOBS_CUTOUT_TOP)]
+
+
+def trailer_pockets():
+    first, last, low, high = MOTOR_POCKET
+    first, last = first - MOTOR_CAR_LENGTH + TRAILER_LENGTH / 2, last - MOTOR_CAR_LENGTH + TRAILER_LENGTH / 2
+    return [(-last, -first, low, high), (first, last, low, high)]
 
 
 LOW_SLOTS = [(3570, 3605), (3635, 3670)]

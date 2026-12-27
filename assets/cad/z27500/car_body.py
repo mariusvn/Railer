@@ -1,7 +1,10 @@
 """Parts common to motor cars and trailers: sides, fairings, interior, underframe, gangways, doors."""
 
+import math
+
 from ..shared.facets import FacetMesh
 from .body_shape import half_width
+from .door_details import door_leaf_details
 from .side_layout import DOOR_GLASS, DOOR_HALF_WIDTH, LOW_SLOTS, HIGH_SLOTS
 from .train_dimensions import *
 from .walls import edges, inside, opening, pane, wall
@@ -30,14 +33,15 @@ def fixed(start, end):
     return lambda z, below: (start, end)
 
 
-def side(level, start, end, windows, door, bands, displays, cutouts, grille=None):
-    """Left side of a car, without its door leaves."""
+def side(level, start, end, windows, door, bands, displays, cutouts, grille=None, pockets=()):
+    """Left side of a car, without its door leaves. Its fittings are in exterior.py."""
     mesh = FacetMesh()
-    heights = sorted({*SIDE_HEIGHTS[level], *(grille[2:] if grille and level < 2 else ())})
     grilles = [grille] if grille and level < 2 else []
+    holes = [*grilles, *pockets] if level == 0 else []
+    heights = sorted({*SIDE_HEIGHTS[level], *(z for rectangle in holes for z in rectangle[2:]), *(z for rectangle in grilles for z in rectangle[2:])})
 
     def material_of(s, z):
-        if inside(cutouts, s, z) or inside([door], s, z):
+        if inside(cutouts, s, z) or inside([door], s, z) or inside(holes, s, z):
             return None
         if inside(windows, s, z):
             return "window_band" if level else None
@@ -45,23 +49,16 @@ def side(level, start, end, windows, door, bands, displays, cutouts, grille=None
             return "window_band"
         return "roof_dark" if inside(grilles, s, z) else "livery"
 
-    columns = edges([*windows, door, *bands, *displays, *cutouts, *grilles])
+    columns = edges([*windows, door, *bands, *displays, *cutouts, *grilles, *holes])
     wall(mesh, place, heights, columns, fixed(start, end), material_of)
     if level == 0:
         for window in windows:
-            opening(mesh, place, window, heights, WALL_THICKNESS, "rubber")
+            opening(mesh, place, window, heights, WALL_THICKNESS, "window_gasket")
             pane(mesh, place, window, heights, GLASS_DEPTH)
-        for first, last, low, high in grilles:
-            for index in range(11):
-                z = low + 20 + index * (high - low - 40) / 10
-                outer, inner = place(first + 25, z)[0] + 6, place(first + 25, z)[0] - 2
-                corners = [(outer, first + 25, z - 9), (outer, last - 25, z - 9), (outer, last - 25, z + 9), (outer, first + 25, z + 9)]
-                mesh.polygon("skirt_paint", corners)
-                mesh.polygon("skirt_paint", [corners[3], corners[2], (inner, last - 25, z + 14), (inner, first + 25, z + 14)])
     if level < 2:
         opening(mesh, place, door, heights, WALL_THICKNESS, "rubber", "interior_floor")
-        step = (door[0] - 10, door[1] + 10)
-        mesh.box("bare_steel", (1330, 1435), step, (445, 535), without=("right",))
+    if level == 1:
+        mesh.box("bare_steel", (1330, 1435), (door[0] - 10, door[1] + 10), (445, 535), without=("right",))
     return mesh
 
 
@@ -126,35 +123,52 @@ def across(mesh, material, s, low, high, towards_rear, inset=0):
 
 
 def gangway(level, s, direction):
-    """Half of the bellows, from the end of the car body at `s` to just past the pivot."""
+    """Half of the bellows, from the end of the car body at `s` to just past the pivot. The folds hang
+    between metal hoops, and turn inwards at the bottom to leave room for the dampers."""
     mesh = FacetMesh()
-    outline = [(1290, 720), (1360, 950), (1385, 1500), (1385, 2100), (1340, 2600), (1240, 3050), (1080, 3400), (900, 3480)]
+    outline = [
+        (930, 715), (985, 760), (1040, 900), (1110, 1080), (1205, 1280), (1290, 1460), (1335, 1640), (1345, 1850),
+        (1340, 2200), (1315, 2550), (1265, 2850), (1185, 3110), (1075, 3320), (940, 3440), (800, 3480),
+    ]  # fmt: skip
     if level:
-        outline = [outline[index] for index in (0, 2, 3, 5, 7)]
+        outline = [outline[index] for index in (0, 3, 6, 9, 11, 14)]
     outline += [(-x, z) for x, z in reversed(outline)]
-    folds = {0: 6, 1: 2, 2: 1}[level]
+    folds = {0: 5, 1: 2, 2: 1}[level]
     length = HALF_GANGWAY + 20
+    # Shape of one fold: (share of its length, depth).
+    fold = [(0, 0), (0.12, 40), (0.3, 72), (0.5, 84), (0.7, 72), (0.88, 40)] if level == 0 else [(0, 0), (0.5, 55)]
+    if level == 2:
+        fold = [(0, 0)]
 
-    def ring(index):
-        inset = 0 if index % 2 == 0 or level == 2 else 55
-        y = s + direction * length * index / folds
-        return [(x - (inset if x > 0 else -inset), y, z + (inset if z < 800 else -inset if z > 3300 else 0)) for x, z in outline]
+    def ring(reach, inset):
+        y = s + direction * reach
+        middle = 2050
+        return [(x - math.copysign(inset, x), y, z + inset * 0.7 * (middle - z) / 1430) for x, z in outline]
 
-    for index in range(folds):
-        first, second = ring(index), ring(index + 1)
+    pitch = length / folds
+    rings = [ring((index + share) * pitch, depth) for index in range(folds) for share, depth in fold] + [ring(length, 0)]
+    for first, second in zip(rings, rings[1:]):
         for corner in range(len(outline)):
             following = (corner + 1) % len(outline)
             points = [first[corner], second[corner], second[following], first[following]]
-            mesh.patch("rubber", points if direction > 0 else points[::-1])
+            mesh.patch("bellows_fabric", points if direction > 0 else points[::-1])
+    if level == 0:
+        for index in range(folds):
+            section = [ring(index * pitch + reach, inset) for reach, inset in ((-5, 6), (-5, -9), (5, -9), (5, 6))]
+            for first, second in zip(section, section[1:]):
+                for corner in range(len(outline)):
+                    following = (corner + 1) % len(outline)
+                    points = [first[corner], second[corner], second[following], first[following]]
+                    mesh.patch("bellows_frame", points if direction > 0 else points[::-1])
     return mesh
 
 
 def underframe(mesh, start, end, slope=350):
     outline = [(start + slope, UNDERFRAME_BOTTOM), (end - slope, UNDERFRAME_BOTTOM), (end, BODY_BOTTOM), (start, BODY_BOTTOM)]
-    mesh.prism("cast_iron", "x", outline, (-1250, 1250))
+    mesh.prism("underframe_grey", "x", outline, (-1250, 1250))
 
 
-def door_leaf(level, first, last, meeting_edge):
+def door_leaf(level, first, last, meeting_edge, reading=1):
     """Left side leaf between two positions. `meeting_edge` is the edge that touches the other leaf."""
     mesh = FacetMesh()
     heights = [z for z in SIDE_HEIGHTS[level] if DOOR_HEIGHTS[0] <= z <= 3120]
@@ -162,7 +176,8 @@ def door_leaf(level, first, last, meeting_edge):
     if level == 2:
         heights = [550, 1150, 2100, 3120]
     first, last = first + 6, last - 6
-    middle = meeting_edge + (390 if first >= meeting_edge else -390)
+    is_rear = first >= meeting_edge
+    middle = meeting_edge + (390 if is_rear else -390)
     glass = (middle - 130, middle + 130, *DOOR_GLASS)
     hole = [glass] if level < 2 else []
     wall(
@@ -171,7 +186,7 @@ def door_leaf(level, first, last, meeting_edge):
     )  # fmt: skip
     if level:
         return mesh
-    opening(mesh, place, glass, heights, 45, "rubber")
+    opening(mesh, place, glass, heights, 45, "window_gasket")
     pane(mesh, place, glass, heights, GLASS_DEPTH)
     back = FacetMesh()
     wall(
@@ -182,8 +197,5 @@ def door_leaf(level, first, last, meeting_edge):
     rim = FacetMesh()
     opening(rim, place, (first, last, *DOOR_HEIGHTS), heights, 45, "rubber")
     mesh.add(rim.reversed())
-    # Handle bar and opening button.
-    side_of_handle = middle + (230 if first >= meeting_edge else -230)
-    x = half_width(1600)
-    mesh.box("bare_steel", (x - 5, x), (side_of_handle - 25, side_of_handle + 25), (1500, 1620), without=("right",))
+    door_leaf_details(mesh, first, last, glass, meeting_edge, is_rear, reading)
     return mesh

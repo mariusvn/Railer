@@ -359,11 +359,11 @@ def motor_bogie():
             brake_unit(mesh, side, axle, inwards)
         sand_box(mesh, side, -half, 1)
         track_brake(mesh, side)
-        air_spring(mesh, side * 1000, 0, 578, 905, 270)
+        air_spring(mesh, side * 1000, 0, 578, 905, 235)
         anti_roll_bar(mesh, side, 330, -1, 445, 870)
         chamfered_box(mesh, "underframe_grey", across(side, 1140, 1232), (110, 220), (905, 928), 6)
-        damper(mesh, (side * 1212, -78, 440), (side * 1212, -78, 890), 40)
-        chamfered_box(mesh, FRAME, across(side, 1060, 1190), (-110, -46), (404, 424), 5)
+        damper(mesh, (side * 1270, -78, 440), (side * 1270, -78, 890), 40)
+        chamfered_box(mesh, FRAME, across(side, 1060, 1290), (-110, -46), (404, 424), 5)
         # Yaw damper, along the frame.
         damper(mesh, (side * 1168, 560, 640), (side * 1150, 1180, 770), 36, axis=(0, 0, 1))
         # Maker's plate, wheelbase and plug sockets.
@@ -385,7 +385,7 @@ def motor_bogie():
         chamfered_box(mesh, FRAME, (-946, 946), sorted((axle - inwards * 296, axle - inwards * 316)), (730, 800), 6)
     for side in SIDES:
         # Rail guard in front of the wheel.
-        guard = [(-half - 470, 800), (-half - 300, 800), (-half - 430, 460), (-half - 500, 85), (-half - 540, 85), (-half - 520, 460)]
+        guard = [(-half - 470, 800), (-half - 370, 800), (-half - 462, 460), (-half - 506, 85), (-half - 538, 85), (-half - 522, 460)]
         mesh.prism(FRAME, "x", guard, across(side, 738, 762))
         chamfered_box(mesh, "rubber", across(side, 715, 785), (-half - 534, -half - 508), (62, 190), 4)
         bolts(mesh, "galvanised", [(side * 762, -half - 519, z) for z in (120, 165)], (side, 0, 0), 20, 10)
