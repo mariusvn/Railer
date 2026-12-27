@@ -21,8 +21,9 @@ Options for painted models:
                             density. Levels made by hand get a plain copy of it, `<material>_far`.
 
 Options for cabs:
---emissive MATERIAL [...]   materials that give light, in their own hue at full strength. The engine
-                            sets how much.
+--emissive MATERIAL[=#RRGGBB] [...]
+                            materials that give light, in this colour or in their own hue at full
+                            strength. The engine sets how much.
 --detail-levels COUNT       number of reduced levels, 2 when not given.
 --keep-detail NODE [...]    nodes without reduced levels: the engine always draws their full mesh. A thin
                             part, such as the needle of a dial, does not survive an automatic reduction.
@@ -402,9 +403,12 @@ def build_nodes(parts, textured_names=(), texture_coordinates=None, bevel_widths
         material.name = name
 
 
-def light_up(name):
+def light_up(name, light=""):
     shader = bpy.data.materials[name].node_tree.nodes["Principled BSDF"].inputs
     colour = shader["Base Color"].default_value[:3]
+    if light:
+        channels = [int(light[start : start + 2], 16) / 255 for start in (1, 3, 5)]
+        colour = [channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4 for channel in channels]
     shader["Emission Color"].default_value = (*(channel / max(colour) for channel in colour), 1)
     shader["Emission Strength"].default_value = 1
 
@@ -470,8 +474,8 @@ def main():
         bevel_widths.update(dict.fromkeys(textures, 0))
     painted_sides = {name: int(pixels) for name, pixels in (item.split("=", 1) for item in arguments.paint)}
     build_nodes(import_parts(arguments.input), textures, texture_coordinates, bevel_widths, arguments.keep_detail, painted_sides)
-    for name in arguments.emissive:
-        light_up(name)
+    for item in arguments.emissive:
+        light_up(*item.split("=", 1))
     arguments.output.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.export_scene.gltf(
         filepath=str(arguments.output.resolve()),
