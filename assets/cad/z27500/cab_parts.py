@@ -12,10 +12,10 @@ from pathlib import Path
 
 try:
     from .cab_dials import COLUMNS, DIALS, ROWS
-    from .cab_frame import EYE, PANELS, world
+    from .cab_frame import EYE, KVB, KVB_BUTTON_ROW, KVB_BUTTONS, KVB_CAP_TOP, KVB_LAMPS, KVB_SIGNAL, PANELS, world
 except ImportError:  # run by a plain Python, outside the package
     from cab_dials import COLUMNS, DIALS, ROWS
-    from cab_frame import EYE, PANELS, world
+    from cab_frame import EYE, KVB, KVB_BUTTON_ROW, KVB_BUTTONS, KVB_CAP_TOP, KVB_LAMPS, KVB_SIGNAL, PANELS, world
 
 OUTPUT = Path(__file__).resolve().parents[3] / "content-packs/vehicles/z27500/cab.ron"
 # The cab model has everything that shows from the seat, except the wiper.
@@ -39,6 +39,8 @@ class Part:
     value_range: tuple = ()
     place: str = MEASURED
     note: str = ""
+    # Node that carries it along.
+    parent: str = ""
 
 
 def engine(vector):
@@ -80,6 +82,11 @@ def indicator(node, represents, column, row, place=ESTIMATED):
     return Part(node, on("centre", 128 + COLUMNS[column], 45 + ROWS[row], 7.6), represents, place=place, note="on the indicator box; which square is a guess")
 
 
+def kvb(node, represents, x, y, lift, note, parent=""):
+    """Lamp of the KVB panel."""
+    return Part(node, on("centre", KVB[0] + x, KVB[1] + y, lift), represents, note=note, parent=parent)
+
+
 LEFTWARDS = (1, 0, 0)
 UPWARDS = (0, 0, 1)
 PARTS = [
@@ -110,7 +117,13 @@ PARTS = [
     indicator("lamp_wheel_slide", "WheelSlideLamp", 2, 1),
     Part("screen_information", on("outer_right", 53, 26, 9.4), "InformationScreen", note="228 x 174 mm"),
     Part("screen_kvb", on("centre", -31, -58, 6.6), "KvbScreen", note="79 x 17 mm, over both windows of the KVB panel"),
-    Part("lamp_signal", on("centre", 51, -55, 14), None, note="round lamp LS(SF), closed signal passed"),
+    kvb("lamp_signal", "ClosedSignalLamp", *KVB_SIGNAL, 9, "round lamp LS(SF) of the KVB panel, under its hood: signal to acknowledge"),
+    kvb("lamp_kvb_speed", "KvbSpeedLamp", *KVB_LAMPS["speed"], 6.1, "lamp V: too fast"),
+    kvb("lamp_kvb_brake", "KvbBrakeLamp", *KVB_LAMPS["brake"], 6.1, "lamp of the brake symbol: emergency braking"),
+    kvb("lamp_kvb_ground", "KvbGroundLamp", *KVB_LAMPS["ground"], 6.1, "PANNE SOL: failure on the track"),
+    kvb("lamp_kvb_train", "KvbTrainLamp", *KVB_LAMPS["train"], 6.1, "PANNE ENGIN: failure on the train"),
+    button("button_kvb_pass", "PassClosedSignal", "centre", KVB[0] + KVB_BUTTONS["FC"], KVB[1] + KVB_BUTTON_ROW, 0.0025, KVB_CAP_TOP, "chequered button BP(FC), pressed in; the travel is estimated"),
+    kvb("lamp_kvb_pass", "KvbPassLamp", KVB_BUTTONS["FC"], KVB_BUTTON_ROW, KVB_CAP_TOP, "face of this button, white and red; it moves with it", "button_kvb_pass"),
     indicator("lamp_line_breaker_order", None, 1, 0),
     indicator("lamp_traction_off", None, 2, 0),
     indicator("lamp_brake_released", None, 3, 5),

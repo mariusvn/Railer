@@ -6,7 +6,8 @@ use glam::DVec2;
 use railer_sim::format::ContentFile;
 use railer_sim::format::track::{
     CantPoint, LayoutElement, Node, NodeId, NodeKind, Platform, ProfileElement, Segment,
-    SegmentEnd, SegmentId, SpeedLimit, StartPose, StructureKind, StructureSection, TrackFile,
+    SegmentEnd, SegmentId, Sign, Signal, SpeedLimit, StartPose, StructureKind, StructureSection,
+    TrackFile,
 };
 
 use super::alignment::{Alignment, Pose};
@@ -255,6 +256,7 @@ impl Assembly<'_> {
 
         let nodes = self.nodes(&parts, &ids);
         let platforms = self.kept_platforms(&segments, &mut warnings);
+        let (signals, signs) = self.kept_signals(&segments, &mut warnings);
         report.warnings = warnings;
         Laying {
             track: TrackFile {
@@ -264,8 +266,8 @@ impl Assembly<'_> {
                 speed_limits,
                 platforms,
                 structures,
-                signals: Vec::new(),
-                signs: Vec::new(),
+                signals,
+                signs,
             },
             report,
         }
@@ -628,6 +630,39 @@ impl Assembly<'_> {
             }
         }
         kept
+    }
+
+    fn kept_signals(
+        &self,
+        segments: &[Segment],
+        warnings: &mut Vec<LayingWarning>,
+    ) -> (Vec<Signal>, Vec<Sign>) {
+        let Some(previous) = self.previous else {
+            return (Vec::new(), Vec::new());
+        };
+        let mut is_kept = |id: SegmentId, distance: f64, name: String| {
+            let is_there = segments
+                .iter()
+                .any(|segment| segment.id == id && distance <= segment.length());
+            if !is_there {
+                warnings.push(LayingWarning {
+                    position: self.laid[0].source.points[0],
+                    message: format!("{name}: its track is not there any more, place it again"),
+                });
+            }
+            is_there
+        };
+        let mut signals = previous.signals.clone();
+        signals.retain(|signal| {
+            let name = format!("signal {} {}", signal.id.0, signal.name);
+            is_kept(signal.segment, signal.distance, name)
+        });
+        let mut signs = previous.signs.clone();
+        signs.retain(|sign| {
+            let name = format!("sign {} {:?}", sign.id.0, sign.kind);
+            is_kept(sign.segment, sign.distance, name)
+        });
+        (signals, signs)
     }
 }
 

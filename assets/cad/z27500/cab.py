@@ -31,11 +31,18 @@ def fixed_part(level):
     return FacetMesh().add(desk(level)).add(room(level)).mapped(world).part("shell")
 
 
+def moving_part(part, meshes, origin=(0, 0, 0)):
+    """With the parts that it carries, placed from its own origin."""
+    place = tuple(a - b for a, b in zip(world(part.origin), origin))
+    carried = [moving_part(child, meshes, world(part.origin)) for child in PARTS if child.parent == part.node]
+    return placed(assembly("part", [origin_marker(), meshes[part.node].part("shell"), *carried]), part.node, *place)
+
+
 @model
 def z27500_cab():
     meshes = controls()
     parts = [origin_marker(), fixed_part(0), assembly("LOD1", [fixed_part(1)])]
-    parts += [placed(assembly("part", [origin_marker(), meshes[part.node].part("shell")]), part.node, *world(part.origin)) for part in PARTS]
+    parts += [moving_part(part, meshes) for part in PARTS if not part.parent]
     return assembly("z27500_cab", [assembly("cab", parts)])
 
 

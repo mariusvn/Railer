@@ -21,9 +21,10 @@ impl<T: Copy> TracksidePlaces<T> {
             let Some(length) = track.segment(segment).map(|segment| segment.length()) else {
                 continue;
             };
-            let (direction, travelled) = match direction {
-                TravelDirection::Forward => (Direction::Forward, distance.min(length)),
-                TravelDirection::Backward => (Direction::Backward, length - distance.min(length)),
+            let direction = Direction::from(direction);
+            let travelled = match direction {
+                Direction::Forward => distance.min(length),
+                Direction::Backward => length - distance.min(length),
             };
             by_segment
                 .entry(DirectedSegment { segment, direction })

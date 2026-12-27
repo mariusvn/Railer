@@ -5,7 +5,10 @@ import math
 from ..shared.facets import FacetMesh
 from .body_shape import smooth
 from .cab_dials import PRINTS
-from .cab_frame import CENTRE_JOINT, DESK_EDGE, FLOOR, HUMP, OUTER_JOINT, OVERHEAD_EDGE, PANELS, RIDGE, Panel, hump_height, hump_stations, on_front
+from .cab_frame import (
+    CENTRE_JOINT, DESK_EDGE, FLOOR, HUMP, KVB, KVB_BUTTON_ROW, KVB_BUTTONS, KVB_CAP_TOP, KVB_LAMPS, KVB_SIGNAL, OUTER_JOINT, OVERHEAD_EDGE, PANELS, RIDGE,
+    Panel, hump_height, hump_stations, on_front,
+)  # fmt: skip
 from .cab_shapes import (
     along_panel, at_height, bezel, body, cap, collar, curve, disc, facing, fixed_button, frame, gauge, knob, louvres, on_panel, pane, panel_plate, plate,
     prints, quad, rounded, screw, slab, socket_screw, sphere, square_frame, stack, tilted,
@@ -166,26 +169,36 @@ def centre_instruments(level):
         return on_panel("centre", mesh)
     frame(mesh, "satin_plastic", [(34, 34, 0), (34, 34, 7), (32, 32, 9.5), (28.4, 28.4, 9.5), (28.4, 28.4, 8)], 3, 2, -155, 39)
     stack(mesh, "satin_plastic", [at_height(rounded(27.4, 27.4, 0.4, 2, -155, 39), w) for w in (8, 11)])
-    # Shutter of the round window, with its milled ring.
-    collar(mesh, "satin_plastic", 51, -55, [(6, 18.4), (9, 18.4), (9.6, 17.4), (14, 17), (15.6, 15.8), (15.6, 13.6), (14.4, 12.8), (10, 12.6)], 40)
+    # Hood of the signal lamp, with its milled ring.
+    u, v = KVB[0] + KVB_SIGNAL[0], KVB[1] + KVB_SIGNAL[1]
+    collar(mesh, "satin_plastic", u, v, [(6, 18.4), (9, 18.4), (9.6, 17.4), (14, 17), (15.6, 15.8), (15.6, 13.6), (14.4, 12.8), (6, 11.4), (6, 10.6)], 40)
     for k in range(20):
-        angle = math.tau * k / 20
         bump = FacetMesh()
         bump.box("satin_plastic", (17, 18), (-0.9, 0.9), (9.4, 13.6), without=("bottom", "right"))
-        mesh.add(tilted(bump, 51, -55, math.degrees(angle)))
-    for x in (-63.5, -41.5, -18.5, 4.5, 60.5):
-        u, v = kvb.u + x, kvb.v - 20
-        frame(mesh, "satin_plastic", [(18, 18, 6), (18, 18, 8), (17, 17, 8.8), (15.2, 15.2, 8.8), (15, 15, 6)], 1.6, 2, u, v)
-        pane(mesh, 15, 15, 7.9, u, v)
+        mesh.add(tilted(bump, u, v, 18 * k))
+    for x, y in KVB_LAMPS.values():
+        collar(mesh, "satin_plastic", KVB[0] + x, KVB[1] + y, [(6, 3.9), (6.5, 3.8), (6.6, 3.4), (6.1, 3.1)], 24)
+    for name, x in KVB_BUTTONS.items():
+        u, v = KVB[0] + x, KVB[1] + KVB_BUTTON_ROW
+        frame(mesh, "satin_plastic", [(20, 20, 6), (20, 20, 8.2), (19.2, 19.2, 8.8), (16.8, 16.8, 8.8), (16.6, 16.6, 6)], 0.8, 2, u, v)
+        if name != "FC":
+            mesh.add(kvb_cap().moved(u, v, KVB_CAP_TOP))
     mesh.add(knob().mapped(lambda p: (139 - p[0], -78 - p[1], 1.5 + p[2])))
     for u, v in ((-217, 111), (223, 109), (-198, -94), (198, -97)):
         screw(mesh, u, v)
-    for u, v in ((-98, -46), (87, -46)):
-        screw(mesh, u, v, 10, 3.6)
+    for u, v in ((-98, -46), (91, -46)):
+        socket_screw(mesh, u, v, 10, 3.6, "screw_steel")
     # Clips on both sides of the indicator box.
     for side in (-1, 1):
         plate(mesh, "satin_plastic", 5, 12, 1, 0, 6, 128 + side * 67, 45)
     return on_panel("centre", mesh)
+
+
+def kvb_cap():
+    """Clear rim of a lit button, 16 mm wide. Its origin is on its face."""
+    mesh = FacetMesh()
+    frame(mesh, "kvb_cap", [(16, 16, -5), (16, 16, -0.4), (15.4, 15.4, 0.1), (14.4, 14.4, 0.1), (14, 14, 0)], 1.4, 3)
+    return mesh
 
 
 def bar_housing(level):

@@ -5,8 +5,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use glam::{DVec3, Vec2};
-use railer_sim::format::track::Side;
-use railer_sim::track::PathPlatform;
+use railer_sim::format::track::{Side, SignalId, TravelDirection};
+use railer_sim::track::{DirectedSegment, Direction, PathPlatform};
 use railer_sim::train::{Train, Vehicle};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -28,6 +28,7 @@ use crate::renderer::{
     Renderer, Screenshot, Upscaling, WhenOff, list_profiles,
 };
 use crate::scene::Camera;
+use crate::signal_placement::driver_eye;
 use crate::simulation::{Simulation, TrainRequest};
 use crate::streaming::Streaming;
 use crate::trip_request::{TripRequest, format_clock_time, parse_clock_time};
@@ -141,6 +142,22 @@ pub static COMMANDS: &[Command] = &[
         description: "Does what a key does. Fields: action (increase_traction, increase_electric_brake, apply_air_brake, release_air_brake, emergency_brake, direction_forward, direction_reverse, pantograph, left_doors, right_doors, high_horn, low_horn, headlights, wipers, acknowledge, pass_closed_signal, cab_view, external_view, trackside_view, driving_display, train_forces, rendering_time, pause_menu), and held (true, then false) for the first four, the two horns, acknowledge and pass_closed_signal.",
         example_arguments: r#"-d '{"action":"left_doors"}'"#,
         handler: perform_action,
+    },
+    Command {
+        method: "GET",
+        path: "/signals",
+        query_parameters: &[],
+        description: "Signals of the route: id, name, kind, place, aspect with its lamps, and distance (metres along the path of the player's train from its front, negative once passed, null when it does not face this path). Then the switches of the route with their position (0 for the main track, 1 for the diverging one, null without signalling) and whether they are locked, and the routes set or being set.",
+        example_arguments: "",
+        handler: describe_signals,
+    },
+    Command {
+        method: "POST",
+        path: "/signals/look",
+        query_parameters: &[],
+        description: "Moves the free camera to where a driver sees a signal. Fields: name or id of the signal, and distance (metres left before it, 100 unless given).",
+        example_arguments: r#"-d '{"name":"C721","distance":300}'"#,
+        handler: look_at_signal,
     },
     Command {
         method: "GET",
@@ -610,6 +627,144 @@ fn perform_action(input: &CommandInput, game: &mut RunningGame) -> CommandResult
         }
     }
     Ok(driving_reply(&mut game.state))
+}
+
+fn describe_signals(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let simulation = &game.state.simulation;
+    let world = &simulation.world;
+    let front = simulation.player_train().map_or(0.0, Train::front_distance);
+    let mut step_start = 0.0;
+    let path_steps: Vec<(DirectedSegment, f64)> = simulation
+        .player_train()
+        .iter()
+        .flat_map(|train| train.path.segments())
+        .map(|step| {
+            let start = step_start;
+            step_start += world
+                .track
+                .segment(step.segment)
+                .map_or(0.0, |segment| segment.length());
+            (step, start)
+        })
+        .collect();
+    let signals: Vec<Value> = world
+        .track
+        .signals()
+        .iter()
+        .map(|signal| {
+            let segment = world.track.segment(signal.segment);
+            let distance = path_steps.iter().find_map(|(step, start)| {
+                if step.segment != signal.segment {
+                    return None;
+                }
+                let from_entrance = match (step.direction, signal.direction) {
+                    (Direction::Forward, TravelDirection::Forward) => signal.distance,
+                    (Direction::Backward, TravelDirection::Backward) => {
+                        segment?.length() - signal.distance
+                    }
+                    _ => return None,
+                };
+                Some(start + from_entrance - front)
+            });
+            let aspect = world.signalling.aspect(signal.id);
+            json!({
+                "id": signal.id,
+                "name": signal.name,
+                "kind": signal.kind,
+                "segment": signal.segment,
+                "segment_distance": signal.distance,
+                "direction": signal.direction,
+                "mount": signal.mount,
+                "position": segment.map(|segment| segment.pose_at(signal.distance).position),
+                "aspect": aspect.name,
+                "lamps": aspect.lamps,
+                "distance": distance,
+            })
+        })
+        .collect();
+    let switches: Vec<Value> = world
+        .track
+        .switches()
+        .iter()
+        .map(|node| {
+            let state = world.signalling.switch_position(node.id);
+            json!({
+                "node": node.id,
+                "position": state.map(|state| state.diverging_share()),
+                "is_locked": state.map(|state| state.is_locked),
+                "place": world.track.node(node.id).map(|place| place.position),
+            })
+        })
+        .collect();
+    let routes: Vec<Value> = world
+        .signalling
+        .routes()
+        .map(|route| {
+            json!({
+                "train": route.train,
+                "entry": route.entry,
+                "exit": route.exit,
+                "is_locked": route.is_locked,
+            })
+        })
+        .collect();
+    Ok(CommandOutput::Json(json!({
+        "signals": signals,
+        "switches": switches,
+        "routes": routes,
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SignalLookRequest {
+    #[serde(default)]
+    id: Option<SignalId>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default = "usual_signal_distance")]
+    distance: f64,
+}
+
+fn usual_signal_distance() -> f64 {
+    100.0
+}
+
+fn look_at_signal(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let request: SignalLookRequest = parse_body(input)?;
+    if !request.distance.is_finite() {
+        return Err(ControlError::new(400, "distance: expected a number"));
+    }
+    let state = &mut game.state;
+    let track = &state.simulation.world.track;
+    let signal = track
+        .signals()
+        .iter()
+        .find(|signal| match (&request.id, &request.name) {
+            (Some(id), _) => signal.id == *id,
+            (None, Some(name)) => signal.name == *name,
+            (None, None) => false,
+        });
+    let found = signal.and_then(|signal| {
+        let eye = driver_eye(track, signal, request.distance)?;
+        let foot = driver_eye(track, signal, 0.0)?;
+        let target = state.signal_scenery.middle_of(signal.id);
+        Some((eye, target.unwrap_or(foot)))
+    });
+    let Some((eye, target)) = found else {
+        return Err(ControlError::new(
+            400,
+            "id or name: expected one of the signals listed by /signals, on the route of a trip",
+        ));
+    };
+    state.scene.camera.position = eye;
+    state.scene.camera.look_at(target);
+    state.cameras.select(View::Free);
+    state.cameras.cut();
+    state.update_view(Duration::ZERO);
+    Ok(CommandOutput::Json(
+        json!({ "camera": describe_camera(&state.scene.camera) }),
+    ))
 }
 
 fn describe_cab(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {

@@ -5,6 +5,7 @@ use std::ops::Range;
 use super::front_overhang;
 use super::places::TracksidePlaces;
 use super::sections::{MetSection, Sections};
+use crate::format::track::SignalKind;
 use crate::track::Path;
 use crate::train::Train;
 
@@ -41,17 +42,27 @@ pub struct MetSignal {
     /// In the order of the track file.
     pub signal: usize,
     pub distance: f64,
-    /// Opens only for a route.
-    pub is_protected: bool,
+    pub kind: SignalKind,
 }
 
-/// From a protected signal to the next one.
+/// From a protected signal to the next protected stop, past the shunting signals in between.
 pub struct Route {
-    /// In `FollowedTrain::signals`.
+    /// In `FollowedTrain::signals`. Once a train has passed it, the next shunting signal of the route.
     pub entry: usize,
+    /// In the same list, its length when no signal ends the route.
+    pub end: usize,
+    /// It started from a shunting signal, so those it goes past concern its driver.
+    pub is_for_shunting: bool,
     /// In `FollowedTrain::sections`.
     pub sections: Range<usize>,
     pub is_locked: bool,
+}
+
+impl MetSignal {
+    /// Opens only for a route.
+    pub fn is_protected(&self) -> bool {
+        self.kind != SignalKind::Block
+    }
 }
 
 impl FollowedTrain {
@@ -59,7 +70,7 @@ impl FollowedTrain {
         train: &Train,
         sections: &Sections,
         signals: &TracksidePlaces<usize>,
-        is_protected: impl Fn(usize) -> bool,
+        kind_of: impl Fn(usize) -> SignalKind,
     ) -> Self {
         let path = train.path.clone();
         let signals: Vec<MetSignal> = signals
@@ -67,17 +78,17 @@ impl FollowedTrain {
             .map(|(signal, distance)| MetSignal {
                 signal,
                 distance,
-                is_protected: is_protected(signal),
+                kind: kind_of(signal),
             })
             .collect();
         let destination = path.destination.and_then(|destination| {
             let last_at_platform = signals
                 .iter()
-                .rposition(|met| met.is_protected && destination.contains(met.distance));
+                .rposition(|met| met.is_protected() && destination.contains(met.distance));
             last_at_platform.or_else(|| {
                 signals
                     .iter()
-                    .position(|met| met.is_protected && met.distance > destination.end_distance)
+                    .position(|met| met.is_protected() && met.distance > destination.end_distance)
             })
         });
         Self {
@@ -124,7 +135,23 @@ impl FollowedTrain {
             .max(next_signal + DISPATCH_SIGNAL_COUNT)
             .min(self.signals.len());
         self.next_signal = next_signal;
-        self.routes.retain(|route| route.entry >= next_signal);
+        self.routes.retain_mut(|route| {
+            if route.entry >= next_signal {
+                return true;
+            }
+            // The rest of a route stays set, for the shunting signals still ahead.
+            let shunting_signal = (next_signal..route.end)
+                .find(|&index| self.signals[index].kind == SignalKind::Shunting);
+            let Some(entry) = shunting_signal.filter(|_| route.is_locked) else {
+                return false;
+            };
+            let entry_distance = self.signals[entry].distance;
+            route.entry = entry;
+            route.sections.start = self
+                .sections
+                .partition_point(|section| section.end_distance <= entry_distance);
+            true
+        });
         self.places() != before
     }
 
@@ -137,19 +164,34 @@ impl FollowedTrain {
         ]
     }
 
-    /// From a signal to the next protected one.
-    pub fn sections_after(&self, entry: usize) -> Range<usize> {
+    /// The one that would start from this protected signal.
+    pub fn route_from(&self, entry: usize) -> Route {
+        let end = (entry + 1..self.signals.len())
+            .find(|&index| {
+                self.signals[index].kind == SignalKind::ProtectedStop
+                    || self.destination == Some(index)
+            })
+            .unwrap_or(self.signals.len());
         let start_distance = self.signals[entry].distance;
         let start = self
             .sections
             .partition_point(|section| section.end_distance <= start_distance);
-        start..self.end_of_route(entry + 1)
+        Route {
+            entry,
+            end,
+            is_for_shunting: self.signals[entry].kind == SignalKind::Shunting,
+            sections: start..self.first_section_after(end),
+            is_locked: false,
+        }
     }
 
     /// Up to the next protected signal, whatever the signals say: the train stands on them, or
     /// nothing stops it before them.
     pub fn sections_without_route(&self) -> Range<usize> {
-        self.rear_section..self.end_of_route(self.next_signal)
+        let end = (self.next_signal..self.signals.len())
+            .find(|&index| self.signals[index].is_protected())
+            .unwrap_or(self.signals.len());
+        self.rear_section..self.first_section_after(end)
     }
 
     /// Kept for this train, those under it included.
@@ -158,17 +200,12 @@ impl FollowedTrain {
             .chain(self.routes.iter().flat_map(|route| route.sections.clone()))
     }
 
-    /// In `signals`.
-    pub fn next_protected(&self, from_signal: usize) -> Option<usize> {
-        (from_signal..self.signals.len()).find(|&index| self.signals[index].is_protected)
-    }
-
-    fn end_of_route(&self, from_signal: usize) -> usize {
-        self.next_protected(from_signal)
-            .map_or(self.sections.len(), |end| {
-                let end_distance = self.signals[end].distance;
+    fn first_section_after(&self, signal: usize) -> usize {
+        self.signals
+            .get(signal)
+            .map_or(self.sections.len(), |signal| {
                 self.sections
-                    .partition_point(|section| section.start_distance < end_distance)
+                    .partition_point(|section| section.start_distance < signal.distance)
             })
     }
 }
