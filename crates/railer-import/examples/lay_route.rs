@@ -68,7 +68,10 @@ fn main() -> anyhow::Result<()> {
             {
                 let found = import_features(&downloader, source, &projection, &area)?;
                 println!("{}: {} skipped", source.id, found.skipped.len());
-                features.tracks.extend(found.tracks);
+                // SNCF publishes one shape per line, not one per track.
+                if source.kind == SourceKind::Overpass {
+                    features.tracks.extend(found.tracks);
+                }
                 features.points.extend(found.points);
                 features.gradients.extend(found.gradients);
                 features.curves.extend(found.curves);

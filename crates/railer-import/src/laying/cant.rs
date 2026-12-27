@@ -145,9 +145,10 @@ pub(super) fn plan_cant(
 
     let length = chain.curve.length;
     if let Some(host_cant) = ends[0]
-        && host_cant != 0.0
+        && host_cant != cant_at(&points, 0.0)
     {
-        let ramp = (host_cant.abs() / SWITCH_RAMP).min(length / 3.0);
+        let change = (host_cant - cant_at(&points, 0.0)).abs();
+        let ramp = (change / SWITCH_RAMP).min(length / 3.0);
         let reached = cant_at(&points, ramp);
         points.retain(|point| point.distance > ramp + 1e-3);
         points.insert(
@@ -166,9 +167,10 @@ pub(super) fn plan_cant(
         );
     }
     if let Some(host_cant) = ends[1]
-        && host_cant != 0.0
+        && host_cant != cant_at(&points, length)
     {
-        let ramp = length - (host_cant.abs() / SWITCH_RAMP).min(length / 3.0);
+        let change = (host_cant - cant_at(&points, length)).abs();
+        let ramp = length - (change / SWITCH_RAMP).min(length / 3.0);
         let reached = cant_at(&points, ramp);
         points.retain(|point| point.distance < ramp - 1e-3);
         points.push(CantPoint {

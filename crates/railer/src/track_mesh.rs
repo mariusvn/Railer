@@ -212,10 +212,12 @@ fn add_rails_and_ballast(
     }
 
     let mirrored = |point: DVec2| DVec2::new(-point.x, point.y);
+    // The ground is level but the ballast leans in curves: its high side must still reach it.
+    let buried_foot = BALLAST_FOOT + (BALLAST_FOOT - BALLAST_TOP);
     for points in [
-        [BALLAST_FOOT, BALLAST_TOP],
+        [buried_foot, BALLAST_TOP],
         [BALLAST_TOP, mirrored(BALLAST_TOP)],
-        [mirrored(BALLAST_TOP), mirrored(BALLAST_FOOT)],
+        [mirrored(BALLAST_TOP), mirrored(buried_foot)],
     ] {
         builder.sweep(
             &ProfileEdge {
