@@ -215,13 +215,13 @@ Axes of the engine. The movement starts from the pose of the model. Written by `
 | `lamp_wheel_slide` | WheelSlideLamp | None |  | estimated | on the indicator box; which square is a guess |
 | `screen_information` | InformationScreen | None |  | measured | 228 x 174 mm |
 | `screen_kvb` | KvbScreen | None |  | measured | 79 x 17 mm, over both windows of the KVB panel |
-| `lamp_signal` | nothing yet | None |  | measured | round lamp LS(SF) of the KVB panel, under its hood: signal to acknowledge |
-| `lamp_kvb_speed` | nothing yet | None |  | measured | lamp V: too fast |
-| `lamp_kvb_brake` | nothing yet | None |  | measured | lamp of the brake symbol: emergency braking |
-| `lamp_kvb_ground` | nothing yet | None |  | measured | PANNE SOL: failure on the track |
-| `lamp_kvb_train` | nothing yet | None |  | measured | PANNE ENGIN: failure on the train |
-| `button_kvb_pass` | nothing yet | Translation(axis: (0, -0.4299, 0.9029), start_metres: 0, end_metres: 0.0025) |  | measured | chequered button BP(FC), pressed in; the travel is estimated |
-| `lamp_kvb_pass` | nothing yet | None |  | measured | face of this button, white and red; it moves with it |
+| `lamp_signal` | ClosedSignalLamp | None |  | measured | round lamp LS(SF) of the KVB panel, under its hood: signal to acknowledge |
+| `lamp_kvb_speed` | KvbSpeedLamp | None |  | measured | lamp V: too fast |
+| `lamp_kvb_brake` | KvbBrakeLamp | None |  | measured | lamp of the brake symbol: emergency braking |
+| `lamp_kvb_ground` | KvbGroundLamp | None |  | measured | PANNE SOL: failure on the track |
+| `lamp_kvb_train` | KvbTrainLamp | None |  | measured | PANNE ENGIN: failure on the train |
+| `button_kvb_pass` | PassClosedSignal | Translation(axis: (0, -0.4299, 0.9029), start_metres: 0, end_metres: 0.0025) |  | measured | chequered button BP(FC), pressed in; the travel is estimated |
+| `lamp_kvb_pass` | KvbPassLamp | None |  | measured | face of this button, white and red; it moves with it |
 | `lamp_line_breaker_order` | nothing yet | None |  | estimated | on the indicator box; which square is a guess |
 | `lamp_traction_off` | nothing yet | None |  | estimated | on the indicator box; which square is a guess |
 | `lamp_brake_released` | nothing yet | None |  | estimated | on the indicator box; which square is a guess |

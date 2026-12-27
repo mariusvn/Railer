@@ -90,7 +90,7 @@ impl Cab {
             if let Some(reach) = reach.filter(|reach| *reach < nearest_reach) {
                 nearest_reach = reach;
                 hit = Some(PartHit {
-                    part,
+                    part: self.usable_part(part),
                     grip: ray.origin + ray.direction * reach,
                 });
             }
@@ -107,6 +107,16 @@ impl Cab {
                     })
             });
         hit.filter(|_| !is_behind_something)
+    }
+
+    /// A lamp in a button is the button for the pointer.
+    pub(super) fn usable_part(&self, part: usize) -> usize {
+        let kind = |part: usize| self.parts[part].function.kind();
+        self.nodes[self.parts[part].node]
+            .parent
+            .and_then(|parent| self.nodes[parent].part)
+            .filter(|&carrier| kind(part) == PartKind::Lamp && kind(carrier) == PartKind::Button)
+            .unwrap_or(part)
     }
 
     fn press(&mut self, hit: &PartHit, pointer: Vec2, train: &Train) -> PartUse {
