@@ -1,15 +1,18 @@
-//! Opens and closes the doors. `vehicle_forces` cuts the traction until they are all closed.
+//! Opens and closes the doors, then moves the parts that only show. `vehicle_forces` cuts the
+//! traction until all the doors are closed.
 
 use crate::world::World;
 
 pub fn step(world: &mut World) {
     for train in world.trains.values_mut() {
-        for doors in train
-            .vehicles
-            .iter_mut()
-            .filter_map(|vehicle| vehicle.doors.as_mut())
-        {
-            doors.step();
+        for (index, vehicle) in train.vehicles.iter_mut().enumerate() {
+            if let Some(doors) = &mut vehicle.doors {
+                doors.step();
+            }
+            let doors = vehicle.doors.as_ref();
+            vehicle
+                .moving_parts
+                .step(&train.controls, doors, index == 0);
         }
     }
 }

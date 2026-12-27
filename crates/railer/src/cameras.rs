@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use glam::{DQuat, DVec3, EulerRot};
+use glam::{DQuat, DVec3, EulerRot, Vec2};
 use railer_sim::track::{Path, Track, TrackPose};
 use railer_sim::train::Train;
 use serde::{Deserialize, Serialize};
@@ -10,18 +10,28 @@ use winit::keyboard::KeyCode;
 
 use crate::free_camera::FreeCamera;
 use crate::input::InputState;
+use crate::renderer::MeteringArea;
 use crate::scene::Camera;
 use crate::simulation::{PlacedVehicle, Simulation};
 use crate::terrain::Terrain;
 
-// shortcut: one eye point for every train, just behind the windscreen and in the middle, until
-// cab.glb gives the seat of the driver. The leading body is hidden meanwhile.
+// For a vehicle without a cab model: just behind the windscreen and in the middle. Its leading body is
+// hidden.
 const EYE_BEHIND_FRONT: f64 = 2.2;
 /// High floor of the Z 27500, 1.26 m, and the eyes of a seated driver.
 const EYE_HEIGHT: f64 = 2.5;
 /// How far the driver can turn the head.
 const LARGEST_CAB_YAW: f32 = 140_f32.to_radians();
 const LARGEST_CAB_PITCH: f32 = 60_f32.to_radians();
+/// Metres, from the neck to the eyes, straight ahead: turning the head moves the eyes a little.
+const NECK_TO_EYES: DVec3 = DVec3::new(0.0, 0.1, 0.12);
+
+/// The windscreen, as a share of the image, when the driver looks ahead.
+const WINDSCREEN_HALF_SIZE: Vec2 = Vec2::new(0.2, 0.15);
+const DESK_WEIGHT: f32 = 0.03;
+// shortcut: the metering area is a little off to one side in a window of other proportions, when the
+// head is turned.
+const USUAL_ASPECT_RATIO: f32 = 16.0 / 9.0;
 
 const BODY_CENTRE_HEIGHT: f64 = 2.0;
 const DEFAULT_ORBIT_DISTANCE: f32 = 35.0;
@@ -90,6 +100,8 @@ struct TracksideCamera {
 pub struct CameraTargets<'a> {
     pub simulation: &'a Simulation,
     pub placed_vehicles: &'a [PlacedVehicle],
+    /// Of the driver, in the axes of the leading body. Missing without a cab model.
+    pub eye_point: Option<DVec3>,
     /// Points of every track of the route, a few metres apart.
     pub track_points: &'a [DVec3],
     pub terrain: Option<&'a Terrain>,
@@ -187,7 +199,15 @@ impl Cameras {
             / 2.0;
         let body = leading.placement.bodies[0];
         // Track axes: X left, Y up, Z forward.
-        let eye = DVec3::new(0.0, EYE_HEIGHT, body_centre - EYE_BEHIND_FRONT);
+        let eye = match targets.eye_point {
+            Some(eye_point) => {
+                let yaw = f64::from(self.cab.yaw);
+                let pitch = f64::from(self.cab.pitch);
+                let head_turn = DQuat::from_euler(EulerRot::YXZ, yaw, -pitch, 0.0);
+                eye_point + head_turn * NECK_TO_EYES - NECK_TO_EYES
+            }
+            None => DVec3::new(0.0, EYE_HEIGHT, body_centre - EYE_BEHIND_FRONT),
+        };
         camera.position = body.position + body.orientation * eye;
         look_along(camera, body.forward(), self.cab.yaw, self.cab.pitch);
     }
@@ -306,6 +326,18 @@ fn heading_of(direction: DVec3) -> f64 {
 fn look_along(camera: &mut Camera, forward: DVec3, yaw: f32, pitch: f32) {
     camera.yaw = heading_of(forward) as f32 + yaw;
     camera.set_pitch(forward.y.clamp(-1.0, 1.0).asin() as f32 + pitch);
+}
+
+/// In the cab, the eyes get used to the line ahead, and not to the dark desk around it.
+pub fn windscreen_area(camera: &Camera, forward: DVec3) -> MeteringArea {
+    camera
+        .project(forward.as_vec3(), USUAL_ASPECT_RATIO)
+        .filter(|center| center.cmpge(Vec2::ZERO).all() && center.cmple(Vec2::ONE).all())
+        .map_or_else(MeteringArea::default, |center| MeteringArea {
+            center,
+            half_size: WINDSCREEN_HALF_SIZE,
+            outside_weight: DESK_WEIGHT,
+        })
 }
 
 /// The external view looks at one of them.

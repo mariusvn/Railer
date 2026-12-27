@@ -46,6 +46,16 @@
         ),
         // Calibrated on the emergency stops.
         TrackBrake(force_newtons: 30000, application_seconds: 3),
+        // Estimated.
+        Compressor(
+            start_bar: 7.5,
+            stop_bar: 9.0,
+            filling_bar_per_second: 0.06,
+            leak_bar_per_second: 0.008,
+            cylinder_consumption: 0.1,
+            brake_pipe_consumption: 0.2,
+            door_bar_per_second: 0.03,
+        ),
     ],
     shape: (
         model: "vehicles/z27500",
@@ -53,7 +63,7 @@
         bogies: [
             (
                 pivot_distance: 4.6,
-                wheelbase: 2.7,
+                wheelbase: 2.3,
                 wheel_diameter: 0.84,
                 node: "bogie_1",
                 wheelset_nodes: ("wheelset_1", "wheelset_2"),
@@ -81,7 +91,7 @@
             ),
             (
                 pivot_distance: 68.2,
-                wheelbase: 2.7,
+                wheelbase: 2.3,
                 wheel_diameter: 0.84,
                 node: "bogie_5",
                 wheelset_nodes: ("wheelset_9", "wheelset_10"),
@@ -94,4 +104,99 @@
             (front_bogie: 3, rear_bogie: 4, node: "car_m2"),
         ],
     ),
+    // Movements: assets/cad/z27500/REFERENCES.md. The doors first come out, then slide along the car.
+    animations: [
+        (
+            nodes: [
+                "door_m1_left_front",
+                "door_r1_left_front",
+                "door_r2_left_front",
+                "door_m2_left_front",
+            ],
+            driven_by: LeftDoors,
+            movement: Translation(
+                keys: [(0, (0, 0, 0)), (0.25, (0.075, 0, 0)), (1, (0.075, 0, 0.7))],
+            ),
+        ),
+        (
+            nodes: [
+                "door_m1_left_rear",
+                "door_r1_left_rear",
+                "door_r2_left_rear",
+                "door_m2_left_rear",
+            ],
+            driven_by: LeftDoors,
+            movement: Translation(
+                keys: [(0, (0, 0, 0)), (0.25, (0.075, 0, 0)), (1, (0.075, 0, -0.7))],
+            ),
+        ),
+        (
+            nodes: [
+                "door_m1_right_front",
+                "door_r1_right_front",
+                "door_r2_right_front",
+                "door_m2_right_front",
+            ],
+            driven_by: RightDoors,
+            movement: Translation(
+                keys: [(0, (0, 0, 0)), (0.25, (-0.075, 0, 0)), (1, (-0.075, 0, 0.7))],
+            ),
+        ),
+        (
+            nodes: [
+                "door_m1_right_rear",
+                "door_r1_right_rear",
+                "door_r2_right_rear",
+                "door_m2_right_rear",
+            ],
+            driven_by: RightDoors,
+            movement: Translation(
+                keys: [(0, (0, 0, 0)), (0.25, (-0.075, 0, 0)), (1, (-0.075, 0, -0.7))],
+            ),
+        ),
+        (
+            nodes: ["pantograph_lower_arm"],
+            driven_by: Pantograph,
+            movement: Rotation(
+                axis: (1, 0, 0),
+                keys: [(3.97, 0), (5.0, -18.21), (5.5, -27.61), (6.0, -37.93)],
+            ),
+        ),
+        (
+            nodes: ["pantograph_upper_arm"],
+            driven_by: Pantograph,
+            movement: Rotation(
+                axis: (1, 0, 0),
+                keys: [(3.97, 0), (5.0, 34.31), (5.5, 52.17), (6.0, 71.77)],
+            ),
+        ),
+        (
+            nodes: ["pantograph_head"],
+            driven_by: Pantograph,
+            movement: Rotation(
+                axis: (1, 0, 0),
+                keys: [(3.97, 0), (5.0, -16.09), (5.5, -24.56), (6.0, -33.83)],
+            ),
+        ),
+        // Estimated sweep. The driver sits in M1: the wiper of M2 stays parked.
+        (
+            nodes: ["wiper_m1"],
+            driven_by: Wipers,
+            movement: Rotation(axis: (0, 0.47, 0.88), keys: [(0, 0), (1, -65)]),
+        ),
+    ],
+    lamps: [
+        (
+            end: Front,
+            node: "car_m1",
+            headlight_material: "headlight",
+            tail_light_material: "tail_light",
+        ),
+        (
+            end: Rear,
+            node: "car_m2",
+            headlight_material: "headlight",
+            tail_light_material: "tail_light",
+        ),
+    ],
 )

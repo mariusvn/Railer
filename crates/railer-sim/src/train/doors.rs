@@ -64,6 +64,27 @@ impl Doors {
         }
     }
 
+    /// From 0, closed and locked, to 1.
+    pub fn openness(&self, side: Side) -> f64 {
+        match side {
+            Side::Left => self.left.openness,
+            Side::Right => self.right.openness,
+        }
+    }
+
+    /// From 0 to 2.
+    pub(crate) fn moving_sides(&self) -> u8 {
+        [Side::Left, Side::Right]
+            .into_iter()
+            .map(|side| {
+                u8::from(matches!(
+                    self.state(side),
+                    DoorState::Opening | DoorState::Closing
+                ))
+            })
+            .sum()
+    }
+
     pub(super) fn ask(&mut self, side: Side, is_open: bool) {
         match side {
             Side::Left => self.left.is_asked_open = is_open,

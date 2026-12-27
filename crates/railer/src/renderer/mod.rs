@@ -31,17 +31,20 @@ use anyhow::{Context, bail, ensure};
 use glam::{Vec2, Vec3};
 use winit::window::Window;
 
-use crate::scene::Scene;
 use crate::terrain::LoadedTile;
+use crate::scene::{ModelId, Scene};
 use ambient_occlusion::AmbientOcclusionPass;
 use atmosphere::AtmosphereParameters;
 pub use atmosphere::{UniversalTime, direction_to_sun};
-use exposure::MeteringArea;
+pub use exposure::MeteringArea;
 use frame_uniforms::{FrameUniforms, JITTER_COUNT, ViewPoint, jitter};
 use fullscreen_pass::{FullscreenPass, clear_attachment, create_bind_group, update_attachment};
 pub use interface_painter::InterfaceFrame;
 use interface_painter::InterfacePainter;
-pub use model::{ModelSummary, Vertex};
+use material_textures::{SCREEN_DRAWING_FORMAT, encode_mipmaps};
+#[cfg(test)]
+pub use model::NodeSummary;
+pub use model::{ModelData, ModelSummary, Vertex, read_model_file};
 use passes::{COLOR_FORMAT, FrameImage, FrameImages, PASS_COUNT};
 pub use passes::{GPU_BUDGET_MILLISECONDS, PASSES, Pass, PassDescription, WhenOff};
 use pipelines::{BindGroupLayouts, LightPasses, Pipelines};
@@ -134,6 +137,8 @@ pub struct Renderer {
     window_frame_index: u32,
     window_frame_start: Instant,
     interface_painter: InterfacePainter,
+    /// For the screens of the cab, which have their own fonts.
+    screen_painter: InterfacePainter,
 }
 
 impl Renderer {
@@ -228,6 +233,7 @@ impl Renderer {
             ),
             frame_uniform_buffer,
             interface_painter: InterfacePainter::new(&device, surface_configuration.format),
+            screen_painter: InterfacePainter::new(&device, SCREEN_DRAWING_FORMAT),
             surface,
             surface_configuration,
             device,
@@ -262,18 +268,62 @@ impl Renderer {
     }
 
     /// Replaces the model already loaded under this identifier, if any.
-    pub fn load_model(&mut self, identifier: &str, path: &Path) -> anyhow::Result<()> {
-        self.scene_drawer.load_model(
+    pub fn load_model(
+        &mut self,
+        identifier: &str,
+        path: &Path,
+    ) -> anyhow::Result<(ModelId, Arc<ModelSummary>)> {
+        let model_data = read_model_file(identifier, path)?;
+        let summary = Arc::clone(&model_data.summary);
+        Ok((self.add_model(model_data)?, summary))
+    }
+
+    pub fn add_model(&mut self, model_data: ModelData) -> anyhow::Result<ModelId> {
+        self.scene_drawer.add_model(
             &self.device,
             &self.queue,
             &self.layouts,
             &self.pipelines,
-            identifier,
-            path,
+            model_data,
         )
     }
 
-    /// Sorted by identifier.
+    /// Changes the image that `InstanceLight::screen` calls by this number. Its size is in pixels.
+    pub fn draw_screen(&mut self, screen: usize, size: [u32; 2], mut frame: InterfaceFrame) {
+        self.screen_painter
+            .update_textures(&self.device, &self.queue, &mut frame.textures);
+        let texture = self
+            .scene_drawer
+            .screen_texture(&self.device, &self.layouts, screen, size);
+        let drawing_view = texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(SCREEN_DRAWING_FORMAT),
+            mip_level_count: Some(1),
+            ..Default::default()
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("cab screen"),
+            });
+        self.screen_painter.encode(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            &frame,
+            &drawing_view,
+            None,
+        );
+        encode_mipmaps(
+            &self.device,
+            &mut encoder,
+            &self.layouts,
+            &self.pipelines,
+            texture,
+        );
+        self.queue.submit([encoder.finish()]);
+    }
+
+    /// In the order of their `ModelId`.
     pub fn models(&self) -> impl Iterator<Item = &ModelSummary> {
         self.scene_drawer.models()
     }
@@ -900,7 +950,7 @@ impl Renderer {
                     &self.pipelines.exposure,
                     images.read(FrameImage::Color),
                     request.exposure,
-                    &MeteringArea::default(),
+                    &scene.metering_area,
                     timer,
                 ),
                 Pass::Bloom => self.light_passes.bloom.encode(

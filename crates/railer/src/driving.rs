@@ -41,6 +41,7 @@ pub struct ControlChange {
     pub horn: Option<HornChange>,
     pub headlights_on: Option<bool>,
     pub wipers_on: Option<bool>,
+    pub cab_light_on: Option<bool>,
     pub left_doors_open: Option<bool>,
     pub right_doors_open: Option<bool>,
 }
@@ -202,6 +203,9 @@ impl GameState {
         }
         if let Some(is_on) = change.wipers_on {
             controls.wipers_on = is_on;
+        }
+        if let Some(is_on) = change.cab_light_on {
+            controls.cab_light_on = is_on;
         }
         Ok(())
     }

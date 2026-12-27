@@ -5,7 +5,7 @@ struct GeometryOutput {
     @location(0) base_color: vec4<f32>,
     // Octahedral.
     @location(1) normal: vec2<f32>,
-    // Roughness, metallic, emitted luminance on a logarithmic scale, flags.
+    // Roughness, metallic, added luminance on a logarithmic scale, flags.
     @location(2) material: vec4<f32>,
     // From the previous image to this one, as a share of its size, without the jitter.
     @location(3) motion: vec2<f32>,
@@ -13,6 +13,8 @@ struct GeometryOutput {
 
 // The surface emits light and reflects like black glass.
 const FLAG_EMISSIVE: u32 = 1u;
+// The added luminance is that of a white surface under the lamps.
+const FLAG_LIT_BY_LAMPS: u32 = 2u;
 const LUMINANCE_STOPS: f32 = 20.0;
 
 fn encode_normal(normal: vec3<f32>) -> vec2<f32> {

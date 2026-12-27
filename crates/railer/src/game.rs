@@ -11,11 +11,12 @@ use railer_sim::track::Track;
 use serde::{Deserialize, Serialize};
 
 use crate::actions::{Action, FREE_CAMERA_KEY};
-use crate::cameras::{CameraTargets, Cameras, View};
+use crate::cab::Cab;
+use crate::cameras::{CameraTargets, Cameras, View, windscreen_area};
 use crate::driving::LeverMemory;
 use crate::input::InputState;
 use crate::loading::Loading;
-use crate::renderer::{Renderer, direction_to_sun};
+use crate::renderer::{MeteringArea, Renderer, direction_to_sun};
 use crate::scene::{Camera, Scene};
 use crate::settings::UserSettings;
 use crate::simulation::{PlacedVehicle, Simulation, TrainRequest};
@@ -25,6 +26,8 @@ use crate::trip_request::{DEFAULT_START_TIME, TripRequest, format_clock_time, pa
 
 /// A long pause (window dragged, computer asleep) must not throw the camera or a lever far away.
 const MAXIMUM_FRAME_TIME: Duration = Duration::from_millis(100);
+/// Height of the sun, as the vertical part of its direction, below which the desk needs lighting.
+const DUSK_SUN_HEIGHT: f32 = 0.0;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -96,6 +99,8 @@ pub struct GameState {
     /// Missing on the launcher, and for a train placed through the control API.
     pub current_trip: Option<CurrentTrip>,
     pub cameras: Cameras,
+    /// Of the leading vehicle, or why there is none to show.
+    pub cab: Result<Cab, String>,
     pub scene: Scene,
     pub sound: SoundState,
     pub frame_time: Duration,
@@ -129,6 +134,7 @@ impl GameState {
             loading: None,
             current_trip: None,
             cameras: Cameras::default(),
+            cab: Err("no train is placed yet".to_owned()),
             scene: Scene {
                 camera: Camera {
                     position: DVec3::new(0.0, 2.0, 0.0),
@@ -139,6 +145,7 @@ impl GameState {
                 camera_cut_count: 0,
                 direction_to_sun: Vec3::new(0.5, 0.7, 0.4).normalize(),
                 instances: Vec::new(),
+                metering_area: MeteringArea::default(),
             },
             sound: SoundState::default(),
             frame_time: Duration::ZERO,
@@ -172,6 +179,7 @@ impl GameState {
         }
         if self.screen == Screen::Driving {
             self.move_held_controls(elapsed);
+            self.use_cab_pointer(renderer.window_size());
         }
         if !self.is_paused() {
             self.simulation.advance(frame_time);
@@ -188,6 +196,7 @@ impl GameState {
         let targets = CameraTargets {
             simulation: &self.simulation,
             placed_vehicles: &placed_vehicles,
+            eye_point: self.cab.as_ref().ok().map(|cab| cab.eye_point),
             track_points: self
                 .loaded_route
                 .as_ref()
@@ -198,9 +207,6 @@ impl GameState {
         if self.cameras.update(camera, &self.input, &targets, elapsed) {
             self.scene.camera_cut_count = self.scene.camera_cut_count.wrapping_add(1);
         }
-        self.scene.instances = self
-            .simulation
-            .model_instances(&placed_vehicles, self.cameras.view() == View::Cab);
         if let Some(trip) = &self.current_trip {
             let local_time = trip.start_time + self.simulation.elapsed_seconds();
             self.scene.direction_to_sun = direction_to_sun(
@@ -209,7 +215,54 @@ impl GameState {
                 &trip.request.season.universal_time(local_time, &trip.route),
             );
         }
+        let is_cab_view = self.cameras.view() == View::Cab;
+        let instances = &mut self.scene.instances;
+        instances.clear();
+        self.simulation
+            .add_instances(&placed_vehicles, is_cab_view, instances);
+        self.scene.metering_area = MeteringArea::default();
+        if is_cab_view {
+            self.show_cab(&placed_vehicles, elapsed);
+        }
         placed_vehicles
+    }
+
+    fn show_cab(&mut self, placed_vehicles: &[PlacedVehicle], elapsed: Duration) {
+        let (Ok(cab), Some(train), Some(leading)) = (
+            &mut self.cab,
+            self.simulation.player_train(),
+            placed_vehicles.first(),
+        ) else {
+            return;
+        };
+        let body = leading.placement.bodies[0];
+        let is_night = self.scene.direction_to_sun.y < DUSK_SUN_HEIGHT;
+        cab.follow(train, body, elapsed);
+        cab.add_instances(&self.simulation, train, is_night, &mut self.scene.instances);
+        // With the cab lit at night, the eyes get used to it instead.
+        if !(is_night && train.controls.cab_light_on) {
+            self.scene.metering_area = windscreen_area(&self.scene.camera, body.forward());
+        }
+    }
+
+    /// The vehicle at the front of a train that was just placed. Read once per vehicle.
+    fn load_cab(&mut self, renderer: &mut Renderer) {
+        let Some(train) = self.simulation.player_train() else {
+            return;
+        };
+        let folder = train.vehicles[0].shape.model.clone();
+        match &mut self.cab {
+            Ok(cab) if cab.folder() == folder => cab.reset(),
+            cab => {
+                *cab = Cab::load(&folder, renderer).map_err(|error| {
+                    log::warn!("simple cab view, without a cab model: {error:#}");
+                    format!("{error:#}")
+                });
+            }
+        }
+        if let Ok(cab) = &self.cab {
+            self.simulation.hide_in_cab_view(&cab.hidden_exterior_nodes);
+        }
     }
 
     fn update_sound(&mut self, placed_vehicles: &[PlacedVehicle]) {
@@ -328,6 +381,7 @@ impl GameState {
             return false;
         };
         if loading.advance(self, renderer) {
+            self.load_cab(renderer);
             self.screen = Screen::Driving;
             self.cameras.cut();
             return false;
@@ -348,6 +402,7 @@ impl GameState {
             "no route is loaded: start a trip first"
         );
         self.simulation.place_train(request, renderer)?;
+        self.load_cab(renderer);
         self.current_trip = None;
         self.levers = LeverMemory::default();
         self.sound = SoundState::default();

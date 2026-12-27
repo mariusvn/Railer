@@ -37,7 +37,7 @@ const ADAPTATION_TO_BRIGHT_SECONDS: f64 = 0.6;
 const ADAPTATION_TO_DARK_SECONDS: f64 = 2.5;
 
 /// The part of the image that decides of the exposure: an ellipse.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct MeteringArea {
     /// From (0, 0) at the top left corner of the image to (1, 1).
     pub center: Vec2,

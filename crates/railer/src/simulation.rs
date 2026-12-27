@@ -1,27 +1,31 @@
 //! Runs the simulation at its fixed step, and turns its trains into model instances.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, ensure};
-use glam::DVec3;
+use glam::{DVec3, Vec3};
 use railer_sim::equipment::EquipmentSettings;
 use railer_sim::format::read_file;
 use railer_sim::format::track::{NodeId, SegmentId, TrackFile};
-use railer_sim::format::vehicle::VehicleFile;
-use railer_sim::track::{Direction, Path as TrackPath, Track, TrackPose, TrackPosition};
-use railer_sim::train::{Reverser, Train, TrainId, VehiclePlacement, VehicleShape};
+use railer_sim::format::vehicle::{VehicleEnd, VehicleFile};
+use railer_sim::track::{Direction, Path as TrackPath, Track, TrackPosition};
+use railer_sim::train::{DriverControls, Reverser, Train, TrainId, VehiclePlacement};
 use railer_sim::trip::{StopAssessment, Trip};
 use railer_sim::world::{Event, STEP_SECONDS, World};
 use serde::{Deserialize, Serialize};
 
-use crate::renderer::Renderer;
-use crate::scene::ModelInstance;
+use crate::renderer::{ModelSummary, Renderer};
+use crate::scene::{InstanceLight, ModelId, ModelInstance};
+use crate::vehicle_animation::{EndLight, VehicleMotion, VehicleRig};
 
 /// After a long pause the simulation slows down rather than trying to catch up at once.
 const MAXIMUM_STEPS_PER_FRAME: u32 = 20;
 const PLAYER_TRAIN: TrainId = TrainId(1);
+/// In place of the number of a vehicle, in the identifiers of the instances of the cab.
+const CAB_VEHICLE_INDEX: usize = 0xFFFF;
 const GRAVITY: f64 = 9.81;
 /// To lower the brake pipe down to the full service braking.
 const SERVICE_APPLICATION_SECONDS: f64 = 6.0;
@@ -48,6 +52,8 @@ pub struct LoadedVehicle {
 struct VehicleLabel {
     folder: String,
     name: String,
+    /// Shared by the vehicles of the same folder. Missing when the model is.
+    rig: Option<Arc<VehicleRig>>,
 }
 
 /// A vehicle as shown in this frame, between the last two steps.
@@ -90,7 +96,9 @@ pub struct Simulation {
     service_braking: ServiceBraking,
     /// One per vehicle of each train.
     vehicle_labels: BTreeMap<TrainId, Vec<VehicleLabel>>,
-    loaded_models: HashSet<String>,
+    loaded_models: HashMap<String, (ModelId, Arc<ModelSummary>)>,
+    /// One per node of the leading vehicle: true for those that would be in front of the driver.
+    hidden_in_cab_view: Vec<bool>,
     /// Since they were last taken.
     axle_crossings: Vec<AxleCrossing>,
     step_count: u64,
@@ -111,7 +119,8 @@ impl Simulation {
                 delay_seconds: 0.0,
             },
             vehicle_labels: BTreeMap::new(),
-            loaded_models: HashSet::new(),
+            loaded_models: HashMap::new(),
+            hidden_in_cab_view: Vec::new(),
             axle_crossings: Vec::new(),
             step_count: 0,
             placed_train_count: 0,
@@ -193,13 +202,15 @@ impl Simulation {
         train.controls.pantograph_raised = true;
         train.controls.line_breaker_closed = true;
         train.controls.headlights_on = true;
+        train.settle_moving_parts();
         self.maximum_speed_kilometres_per_hour = maximum_speed(vehicles);
         self.service_braking = ServiceBraking::of(vehicles);
-        let labels = vehicles.iter().map(|vehicle| VehicleLabel {
-            folder: vehicle.folder.clone(),
-            name: vehicle.file.name.clone(),
-        });
-        self.vehicle_labels.insert(PLAYER_TRAIN, labels.collect());
+        let labels = self.label_vehicles(vehicles);
+        self.hidden_in_cab_view = labels
+            .first()
+            .and_then(|leading| leading.rig.as_ref())
+            .map_or_else(Vec::new, |rig| rig.on_leading_body());
+        self.vehicle_labels.insert(PLAYER_TRAIN, labels);
         self.world.trains.insert(PLAYER_TRAIN, train);
         self.trip = Some(trip);
         self.axle_crossings.clear();
@@ -207,14 +218,44 @@ impl Simulation {
         Ok(())
     }
 
+    fn label_vehicles(&self, vehicles: &[LoadedVehicle]) -> Vec<VehicleLabel> {
+        let mut rigs: BTreeMap<&str, Option<Arc<VehicleRig>>> = BTreeMap::new();
+        vehicles
+            .iter()
+            .map(|LoadedVehicle { folder, file }| {
+                let rig = rigs.entry(folder).or_insert_with(|| {
+                    let (id, model) = self.loaded_models.get(&file.shape.model)?;
+                    Some(Arc::new(VehicleRig::new(folder, file, *id, model)))
+                });
+                VehicleLabel {
+                    folder: folder.clone(),
+                    name: file.name.clone(),
+                    rig: rig.clone(),
+                }
+            })
+            .collect()
+    }
+
+    /// Once the cab of the leading vehicle is there to be seen. Until then, its whole leading body is
+    /// hidden: it would hide the line.
+    pub fn hide_in_cab_view(&mut self, node_names: &[String]) {
+        let leading = self
+            .vehicle_labels
+            .get(&PLAYER_TRAIN)
+            .and_then(|labels| labels.first());
+        if let Some(rig) = leading.and_then(|leading| leading.rig.as_ref()) {
+            self.hidden_in_cab_view = rig.named(node_names);
+        }
+    }
+
     /// The simulation runs without a model that is missing or invalid.
     pub fn load_model(&mut self, model: &str, renderer: &mut Renderer) {
-        if self.loaded_models.contains(model) {
+        if self.loaded_models.contains_key(model) {
             return;
         }
         match renderer.load_model(model, &model_path(model)) {
-            Ok(()) => {
-                self.loaded_models.insert(model.to_owned());
+            Ok(loaded) => {
+                self.loaded_models.insert(model.to_owned(), loaded);
             }
             Err(error) => {
                 log::warn!("vehicles stay invisible without their model {model}: {error:#}");
@@ -344,42 +385,71 @@ impl Simulation {
         placed_vehicles
     }
 
-    /// The first body of the player's train is left out in the cab view: it would hide the line.
-    pub fn model_instances(
+    pub fn add_instances(
         &self,
         placed_vehicles: &[PlacedVehicle],
         is_cab_view: bool,
-    ) -> Vec<ModelInstance> {
-        let mut instances = Vec::new();
+        instances: &mut Vec<ModelInstance>,
+    ) {
+        let progress = self.remaining_seconds / STEP_SECONDS;
+        let mut poses = Vec::new();
         for placed in placed_vehicles {
-            let shape = &self.world.trains[&placed.train].vehicles[placed.vehicle_index].shape;
-            if !self.loaded_models.contains(&shape.model) {
+            let vehicle_index = placed.vehicle_index;
+            let Some(rig) = &self.vehicle_labels[&placed.train][vehicle_index].rig else {
                 continue;
-            }
-            let is_leading_vehicle = placed.train == PLAYER_TRAIN && placed.vehicle_index == 0;
-            let hidden_part = (is_cab_view && is_leading_vehicle).then_some(0);
-            instances.extend(
-                vehicle_parts(shape, &placed.placement)
-                    .enumerate()
-                    .filter(|(part_index, _)| Some(*part_index) != hidden_part)
-                    .map(|(part_index, part)| ModelInstance {
-                        instance_id: self.instance_id(placed, part_index),
-                        model: shape.model.clone(),
-                        node: Some(part.node.to_owned()),
-                        position: part.pose.position
-                            + part.pose.orientation * DVec3::Y * part.height,
-                        orientation: part.pose.orientation.as_quat(),
-                    }),
-            );
+            };
+            let train = &self.world.trains[&placed.train];
+            let is_leading_vehicle = placed.train == PLAYER_TRAIN && vehicle_index == 0;
+            let hidden_nodes = if is_cab_view && is_leading_vehicle {
+                self.hidden_in_cab_view.as_slice()
+            } else {
+                &[]
+            };
+            let motion = VehicleMotion {
+                placement: &placed.placement,
+                front_distance: placed.front_distance,
+                parts: train.vehicles[vehicle_index]
+                    .moving_parts
+                    .interpolated(progress),
+            };
+            let end_light = |end| {
+                let is_end_of_train = match end {
+                    VehicleEnd::Front => vehicle_index == 0,
+                    VehicleEnd::Rear => vehicle_index == train.vehicles.len() - 1,
+                };
+                if is_end_of_train {
+                    light_at_end(&train.controls, end)
+                } else {
+                    EndLight::Off
+                }
+            };
+            let visible_nodes = rig
+                .place(&motion, end_light, &mut poses)
+                .filter(|node| hidden_nodes.get(node.index) != Some(&true));
+            instances.extend(visible_nodes.map(|node| ModelInstance {
+                instance_id: self.instance_id(placed.train, vehicle_index, node.index),
+                model: rig.model,
+                node: Some(node.drawn_node),
+                position: node.pose.position,
+                orientation: node.pose.orientation.as_quat(),
+                scale: Vec3::ONE,
+                light: InstanceLight {
+                    lamps: node.lamps,
+                    ..Default::default()
+                },
+            }));
         }
-        instances
+    }
+
+    pub fn cab_instance_id(&self, node_index: usize) -> u64 {
+        self.instance_id(PLAYER_TRAIN, CAB_VEHICLE_INDEX, node_index)
     }
 
     /// The same for a given part from one frame to the next, and never that of an earlier train.
-    fn instance_id(&self, placed: &PlacedVehicle, part_index: usize) -> u64 {
+    fn instance_id(&self, train: TrainId, vehicle_index: usize, part_index: usize) -> u64 {
         (u64::from(self.placed_train_count) << 48)
-            | (u64::from(placed.train.0) << 32)
-            | ((placed.vehicle_index as u64) << 16)
+            | (u64::from(train.0) << 32)
+            | ((vehicle_index as u64) << 16)
             | part_index as u64
     }
 }
@@ -407,47 +477,19 @@ impl ServiceBraking {
     }
 }
 
-/// A node of the model of a vehicle, with its origin raised above the rails.
-struct VehiclePart<'a> {
-    node: &'a str,
-    pose: &'a TrackPose,
-    height: f64,
-}
-
-/// Always in the same order, which gives each part its number: bodies, then each bogie followed by
-/// its two wheelsets.
-fn vehicle_parts<'a>(
-    shape: &'a VehicleShape,
-    placement: &'a VehiclePlacement,
-) -> impl Iterator<Item = VehiclePart<'a>> {
-    let bodies = shape
-        .bodies
-        .iter()
-        .zip(&placement.bodies)
-        .map(|(body, pose)| VehiclePart {
-            node: &body.node,
-            pose,
-            height: 0.0,
-        });
-    let bogies = shape
-        .bogies
-        .iter()
-        .zip(&placement.bogies)
-        .zip(placement.wheelsets.as_chunks::<2>().0)
-        .flat_map(|((bogie, bogie_pose), wheelset_poses)| {
-            let wheelset = move |index: usize| VehiclePart {
-                node: &bogie.wheelset_nodes[index],
-                pose: &wheelset_poses[index],
-                height: bogie.wheel_diameter / 2.0,
-            };
-            let frame = VehiclePart {
-                node: &bogie.node,
-                pose: bogie_pose,
-                height: 0.0,
-            };
-            [frame, wheelset(0), wheelset(1)]
-        });
-    bodies.chain(bogies)
+/// White towards the way the train is set to go, red on the other side.
+fn light_at_end(controls: &DriverControls, end: VehicleEnd) -> EndLight {
+    let leading_end = match controls.reverser {
+        Reverser::Forward | Reverser::Neutral => VehicleEnd::Front,
+        Reverser::Reverse => VehicleEnd::Rear,
+    };
+    if !controls.headlights_on {
+        EndLight::Off
+    } else if end == leading_end {
+        EndLight::Headlights
+    } else {
+        EndLight::TailLights
+    }
 }
 
 pub fn model_path(model: &str) -> PathBuf {

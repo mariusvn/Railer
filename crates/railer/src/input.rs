@@ -45,6 +45,9 @@ pub struct InputState {
     /// Pressed since the last frame, without the repetitions of a held key.
     new_keys: HashSet<KeyCode>,
     pressed_mouse_buttons: HashSet<MouseButton>,
+    /// Pixels from the top left corner of the window. Missing outside it and over the interface.
+    pointer_position: Option<Vec2>,
+    is_left_button_new: bool,
     mouse_motion: Vec2,
     wheel_steps: f32,
     /// Missing when the system cannot read gamepads.
@@ -69,6 +72,8 @@ impl InputState {
             pressed_keys: HashSet::new(),
             new_keys: HashSet::new(),
             pressed_mouse_buttons: HashSet::new(),
+            pointer_position: None,
+            is_left_button_new: false,
             mouse_motion: Vec2::ZERO,
             wheel_steps: 0.0,
             gamepads,
@@ -103,8 +108,14 @@ impl InputState {
                     self.pressed_mouse_buttons.remove(button);
                 } else if !is_for_interface {
                     self.pressed_mouse_buttons.insert(*button);
+                    self.is_left_button_new |= *button == MouseButton::Left;
                 }
             }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.pointer_position =
+                    (!is_for_interface).then(|| Vec2::new(position.x as f32, position.y as f32));
+            }
+            WindowEvent::CursorLeft { .. } => self.pointer_position = None,
             WindowEvent::MouseWheel { delta, .. } if !is_for_interface => {
                 self.wheel_steps += match delta {
                     MouseScrollDelta::LineDelta(_, vertical) => *vertical,
@@ -152,6 +163,7 @@ impl InputState {
     /// Forgets the presses and movements, which only count for one frame.
     pub fn end_frame(&mut self) {
         self.new_keys.clear();
+        self.is_left_button_new = false;
         self.mouse_motion = Vec2::ZERO;
         self.wheel_steps = 0.0;
     }
@@ -164,10 +176,28 @@ impl InputState {
         self.new_keys.contains(&key)
     }
 
+    pub fn pointer_position(&self) -> Option<Vec2> {
+        self.pointer_position
+    }
+
+    pub fn is_left_button_pressed(&self) -> bool {
+        self.pressed_mouse_buttons.contains(&MouseButton::Left)
+    }
+
+    /// Since the last frame.
+    pub fn is_left_button_just_pressed(&self) -> bool {
+        self.is_left_button_new
+    }
+
+    /// The mouse turns the camera, and points at nothing.
+    pub fn is_looking_around(&self) -> bool {
+        self.pressed_mouse_buttons.contains(&MouseButton::Right)
+    }
+
     /// Rotation asked of the camera since the last frame, in radians: X to the right, Y down. With
     /// the mouse, only while its right button is held.
     pub fn look_motion(&self) -> Vec2 {
-        if self.pressed_mouse_buttons.contains(&MouseButton::Right) {
+        if self.is_looking_around() {
             self.stick_rotation + self.mouse_motion * RADIANS_PER_MOUSE_UNIT
         } else {
             self.stick_rotation

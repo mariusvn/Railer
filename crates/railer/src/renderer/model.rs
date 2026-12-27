@@ -2,10 +2,11 @@
 
 use std::ops::Range;
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{Context, ensure};
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Quat, Vec3};
 use gltf::image::{Data as ImageData, Source as ImageSource};
 use gltf::material::AlphaMode;
 use gltf::mesh::Mode;
@@ -20,7 +21,10 @@ pub struct ModelSummary {
     pub size_metres: [f32; 3],
     /// Triangles drawn, without the reduced levels of detail.
     pub triangle_count: usize,
+    /// Parents come before their children.
     pub nodes: Vec<NodeSummary>,
+    /// Names, in the order of their numbers.
+    pub materials: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -31,6 +35,19 @@ pub struct NodeSummary {
     pub position: [f32; 3],
     /// Triangles of this node alone, also given for reduced levels of detail.
     pub triangle_count: usize,
+    /// In `ModelSummary::nodes`.
+    #[serde(skip)]
+    pub parent_index: Option<usize>,
+    /// From the axes of its parent.
+    #[serde(skip)]
+    pub translation: Vec3,
+    #[serde(skip)]
+    pub rotation: Quat,
+    #[serde(skip)]
+    pub scale: Vec3,
+    /// What `ModelInstance::node` calls this node. Missing when it draws nothing by itself.
+    #[serde(skip)]
+    pub drawn_node: Option<usize>,
 }
 
 /// Luminance in cd/m2 of an emissive factor of 1, for materials that do not give their own through
@@ -51,7 +68,7 @@ pub struct Vertex {
 }
 
 pub struct ModelData {
-    pub summary: ModelSummary,
+    pub summary: Arc<ModelSummary>,
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
     pub drawn_nodes: Vec<DrawnNode>,
@@ -96,7 +113,30 @@ pub struct Material {
 
 pub struct MaterialData {
     pub material: Material,
+    /// Linear colour and opacity of the surface, without the light it emits.
+    pub surface_color: [f32; 4],
     pub base_color_image: Option<ImageData>,
+}
+
+impl Material {
+    /// The same material as a lamp giving this luminance in cd/m2, or switched off at zero.
+    pub fn as_lamp(self, surface_color: [f32; 4], luminance: f32) -> Self {
+        let base_color = if luminance <= 0.0 {
+            surface_color
+        } else if self.emitted_luminance > 0.0 {
+            self.base_color
+        } else {
+            let [red, green, blue, opacity] = surface_color;
+            let brightest_channel = red.max(green).max(blue).max(f32::EPSILON);
+            let [red, green, blue] = [red, green, blue].map(|channel| channel / brightest_channel);
+            [red, green, blue, opacity]
+        };
+        Self {
+            base_color,
+            emitted_luminance: luminance,
+            ..self
+        }
+    }
 }
 
 pub fn read_model_file(identifier: &str, path: &Path) -> anyhow::Result<ModelData> {
@@ -132,6 +172,7 @@ fn read_model(
             double_sided: false,
             is_glass: false,
         },
+        surface_color: [1.0; 4],
         base_color_image: None,
     });
 
@@ -154,14 +195,18 @@ fn read_model(
     reader.attach_reduced_nodes(identifier);
 
     Ok(ModelData {
-        summary: ModelSummary {
+        summary: Arc::new(ModelSummary {
             identifier: identifier.to_owned(),
             minimum: reader.minimum.to_array(),
             maximum: reader.maximum.to_array(),
             size_metres: (reader.maximum - reader.minimum).to_array(),
             triangle_count: reader.triangle_count,
             nodes: reader.node_summaries,
-        },
+            materials: document
+                .materials()
+                .map(|material| material.name().unwrap_or("(unnamed)").to_owned())
+                .collect(),
+        }),
         vertices: reader.vertices,
         indices: reader.indices,
         drawn_nodes: reader.drawn_nodes,
@@ -216,7 +261,8 @@ fn read_material(
             .transpose()?,
     };
 
-    let mut base_color = surface.base_color_factor();
+    let surface_color = surface.base_color_factor();
+    let mut base_color = surface_color;
     let emission =
         Vec3::from(material.emissive_factor()) * material.emissive_strength().unwrap_or(1.0);
     let brightest_channel = emission.max_element();
@@ -240,6 +286,7 @@ fn read_material(
             double_sided: material.double_sided(),
             is_glass: material.alpha_mode() == AlphaMode::Blend,
         },
+        surface_color,
         base_color_image,
     })
 }
@@ -294,7 +341,7 @@ impl ModelReader<'_> {
     fn read_node(
         &mut self,
         node: &gltf::Node<'_>,
-        parent_name: Option<&str>,
+        parent_index: Option<usize>,
         parent_transform: Mat4,
         parent_is_reduced: bool,
     ) -> anyhow::Result<()> {
@@ -324,6 +371,7 @@ impl ModelReader<'_> {
                 );
             }
         }
+        let mut drawn_node = None;
         if !primitives.is_empty() {
             if let Some((part_name, level)) = reduced_level {
                 self.reduced_nodes.push(ReducedNode {
@@ -334,19 +382,27 @@ impl ModelReader<'_> {
                 });
             } else {
                 self.triangle_count += triangle_count;
+                drawn_node = Some(self.drawn_nodes.len());
                 self.add_drawn_node(&name, transform, primitives, first_vertex);
             }
         }
+        let is_reduced = parent_is_reduced || reduced_level.is_some();
+        let node_index = self.node_summaries.len();
+        let (translation, rotation, scale) = node.transform().decomposed();
         self.node_summaries.push(NodeSummary {
-            name: name.clone(),
-            parent: parent_name.map(str::to_owned),
+            name,
+            parent: parent_index.map(|parent| self.node_summaries[parent].name.clone()),
             position: transform.w_axis.truncate().to_array(),
             triangle_count,
+            parent_index,
+            translation: Vec3::from(translation),
+            rotation: Quat::from_array(rotation),
+            scale: Vec3::from(scale),
+            drawn_node,
         });
 
         for child in node.children() {
-            let is_reduced = parent_is_reduced || reduced_level.is_some();
-            self.read_node(&child, Some(&name), transform, is_reduced)?;
+            self.read_node(&child, Some(node_index), transform, is_reduced)?;
         }
         Ok(())
     }
@@ -548,6 +604,8 @@ mod tests {
             .collect();
         assert_eq!(node_names, ["Wagon", "Body", "Body_LOD1"]);
         assert_eq!(model.summary.nodes[2].parent.as_deref(), Some("Wagon"));
+        assert_eq!(model.summary.nodes[1].drawn_node, Some(0));
+        assert_eq!(model.summary.nodes[2].drawn_node, None);
         assert_eq!(model.summary.nodes[2].position, [0.0, 0.0, 10.0]);
     }
 }

@@ -1,0 +1,156 @@
+//! Fills the main reservoir, which supplies the brakes and the doors.
+
+use anyhow::ensure;
+use serde::Deserialize;
+
+use super::{Effort, Equipment, EquipmentInput, VehicleStatus};
+use crate::format::{ensure_not_negative, ensure_positive};
+use crate::world::STEP_SECONDS;
+
+// shortcut: a reservoir that is too low does not weaken the brakes, until failures are simulated.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompressorSettings {
+    /// It starts below the first pressure, and stops at the second one.
+    pub start_bar: f64,
+    pub stop_bar: f64,
+    /// While it runs, when nothing uses air.
+    pub filling_bar_per_second: f64,
+    pub leak_bar_per_second: f64,
+    /// What the reservoir loses for each bar sent to the brake cylinders, and to the brake pipe.
+    pub cylinder_consumption: f64,
+    pub brake_pipe_consumption: f64,
+    /// While the doors of one side move.
+    pub door_bar_per_second: f64,
+}
+
+struct Compressor {
+    settings: CompressorSettings,
+    reservoir_bar: f64,
+    is_running: bool,
+    previous_cylinder_bar: f64,
+    previous_brake_pipe_bar: Option<f64>,
+}
+
+impl CompressorSettings {
+    pub(super) fn validate(&self) -> anyhow::Result<()> {
+        ensure_positive("start_bar", self.start_bar)?;
+        ensure!(
+            self.stop_bar.is_finite() && self.stop_bar > self.start_bar,
+            "stop_bar: expected a number above start_bar, got {}",
+            self.stop_bar
+        );
+        ensure_positive("filling_bar_per_second", self.filling_bar_per_second)?;
+        ensure_not_negative("leak_bar_per_second", self.leak_bar_per_second)?;
+        ensure_not_negative("cylinder_consumption", self.cylinder_consumption)?;
+        ensure_not_negative("brake_pipe_consumption", self.brake_pipe_consumption)?;
+        ensure_not_negative("door_bar_per_second", self.door_bar_per_second)
+    }
+
+    pub(super) fn build(&self) -> Box<dyn Equipment> {
+        Box::new(Compressor {
+            settings: self.clone(),
+            reservoir_bar: (self.start_bar + self.stop_bar) / 2.0,
+            is_running: false,
+            previous_cylinder_bar: 0.0,
+            previous_brake_pipe_bar: None,
+        })
+    }
+}
+
+impl Equipment for Compressor {
+    fn step(&mut self, input: &EquipmentInput, status: &mut VehicleStatus) -> Effort {
+        let settings = &self.settings;
+        let cylinder_bar = status.motor_cylinder_bar.max(status.trailer_cylinder_bar);
+        let cylinder_filling = (cylinder_bar - self.previous_cylinder_bar).max(0.0);
+        self.previous_cylinder_bar = cylinder_bar;
+        let pipe_filling = self
+            .previous_brake_pipe_bar
+            .replace(input.brake_pipe_bar)
+            .map_or(0.0, |previous| (input.brake_pipe_bar - previous).max(0.0));
+
+        let is_supplied = status.line_voltage_volts > 0.0 && input.controls.line_breaker_closed;
+        let turning_point = if self.is_running {
+            settings.stop_bar
+        } else {
+            settings.start_bar
+        };
+        self.is_running = is_supplied && self.reservoir_bar < turning_point;
+
+        let production = if self.is_running {
+            settings.filling_bar_per_second
+        } else {
+            0.0
+        };
+        let steady_consumption = settings.leak_bar_per_second
+            + settings.door_bar_per_second * f64::from(input.moving_door_sides);
+        self.reservoir_bar = (self.reservoir_bar
+            + (production - steady_consumption) * STEP_SECONDS
+            - cylinder_filling * settings.cylinder_consumption
+            - pipe_filling * settings.brake_pipe_consumption)
+            .max(0.0);
+
+        status.main_reservoir_bar = self.reservoir_bar;
+        status.is_compressor_running = self.is_running;
+        Effort::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::train::DriverControls;
+
+    #[test]
+    fn the_reservoir_cycles_between_its_two_pressures() {
+        let settings = CompressorSettings {
+            start_bar: 7.5,
+            stop_bar: 9.0,
+            filling_bar_per_second: 0.06,
+            leak_bar_per_second: 0.01,
+            cylinder_consumption: 0.1,
+            brake_pipe_consumption: 0.1,
+            door_bar_per_second: 0.05,
+        };
+        let mut compressor = settings.build();
+        let mut input = EquipmentInput {
+            controls: DriverControls {
+                line_breaker_closed: true,
+                ..Default::default()
+            },
+            speed: 0.0,
+            brake_pipe_bar: 5.0,
+            motor_axle_grip_newtons: 0.0,
+            trailer_axle_grip_newtons: 0.0,
+            moving_door_sides: 0,
+        };
+        let mut status = VehicleStatus {
+            line_voltage_volts: 1500.0,
+            ..Default::default()
+        };
+
+        let mut start_count = 0;
+        let mut pressures = Vec::new();
+        for _ in 0..60_000 {
+            let was_running = status.is_compressor_running;
+            compressor.step(&input, &mut status);
+            start_count += u32::from(status.is_compressor_running && !was_running);
+            pressures.push(status.main_reservoir_bar);
+        }
+        // Down in 150 s and up in 30 s.
+        assert!((3..=4).contains(&start_count), "{start_count}");
+        assert!(pressures.iter().all(|bar| (7.49..=9.01).contains(bar)));
+
+        // Without power, brakes and doors empty the reservoir.
+        input.controls.line_breaker_closed = false;
+        input.moving_door_sides = 1;
+        let before = status.main_reservoir_bar;
+        status.trailer_cylinder_bar = 3.8;
+        for _ in 0..100 {
+            compressor.step(&input, &mut status);
+        }
+        assert!(!status.is_compressor_running);
+        let drop = before - status.main_reservoir_bar;
+        assert!((drop - (0.38 + 0.05 + 0.01)).abs() < 1e-6, "{drop}");
+    }
+}

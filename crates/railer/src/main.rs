@@ -1,6 +1,7 @@
 mod actions;
 mod app;
 mod audio;
+mod cab;
 mod cameras;
 mod catalogue;
 mod control;
@@ -18,6 +19,7 @@ mod sound_state;
 mod terrain;
 mod track_mesh;
 mod trip_request;
+mod vehicle_animation;
 
 use app::{App, AppEvent};
 use winit::event_loop::EventLoop;

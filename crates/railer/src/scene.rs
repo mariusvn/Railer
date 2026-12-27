@@ -1,7 +1,9 @@
 //! What the renderer draws. World axes: X east, Y up, Z south, in metres.
 
-use glam::{DVec3, Quat, Vec3};
+use glam::{DVec3, Quat, Vec2, Vec3};
 use serde::Serialize;
+
+use crate::renderer::MeteringArea;
 
 const MAXIMUM_PITCH: f32 = 89.9_f32.to_radians();
 
@@ -25,6 +27,31 @@ impl Camera {
         self.orientation() * Vec3::NEG_Z
     }
 
+    /// Towards a point of the image, given from (0, 0) at its top left corner to (1, 1). Its length is
+    /// one metre along the axis of the camera.
+    pub fn ray(&self, image_point: Vec2, aspect_ratio: f32) -> Vec3 {
+        let half_height = (self.vertical_field_of_view * 0.5).tan();
+        self.orientation()
+            * Vec3::new(
+                (image_point.x * 2.0 - 1.0) * half_height * aspect_ratio,
+                (1.0 - image_point.y * 2.0) * half_height,
+                -1.0,
+            )
+    }
+
+    /// The opposite of `ray`, for a point relative to the camera. Missing behind the camera.
+    pub fn project(&self, point: Vec3, aspect_ratio: f32) -> Option<Vec2> {
+        let seen_point = self.orientation().conjugate() * point;
+        let depth = -seen_point.z;
+        let half_height = (self.vertical_field_of_view * 0.5).tan() * depth;
+        (depth > 0.01).then(|| {
+            Vec2::new(
+                0.5 + seen_point.x / (2.0 * half_height * aspect_ratio),
+                0.5 - seen_point.y / (2.0 * half_height),
+            )
+        })
+    }
+
     /// Does nothing when the target is the camera position itself.
     pub fn look_at(&mut self, target: DVec3) {
         let Some(direction) = (target - self.position).try_normalize() else {
@@ -41,19 +68,37 @@ impl Camera {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
+/// Given by `Renderer::load_model`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ModelId(pub usize);
+
+#[derive(Clone, Debug)]
 pub struct ModelInstance {
     /// Unique in the scene, and the same from one frame to the next: this is how the renderer knows
     /// how much an object moved. A new train must not take the identifiers of the previous one.
     pub instance_id: u64,
-    /// Identifier given to `Renderer::load_model`.
-    pub model: String,
-    /// Draws only this node, without its children: its own origin takes the position and the
-    /// orientation of the instance, and its transform in the file is ignored, scale included.
-    /// Without a name, draws the whole model.
-    pub node: Option<String>,
+    pub model: ModelId,
+    /// The `drawn_node` of a node of the model. Draws only this node, without its children: its own
+    /// origin takes the position, the orientation and the scale of the instance, and its transform in
+    /// the file is ignored. Without it, draws the whole model.
+    pub node: Option<usize>,
     pub position: DVec3,
     pub orientation: Quat,
+    pub scale: Vec3,
+    pub light: InstanceLight,
+}
+
+/// How an instance shines, when it is not as its model file says.
+#[derive(Clone, Debug, Default)]
+pub struct InstanceLight {
+    /// Materials used as lamps, by their number in the model, and their luminance in cd/m2. Zero
+    /// switches the lamp off.
+    pub lamps: Vec<(usize, f32)>,
+    /// An image given to `Renderer::draw_screen` replaces the materials, with this luminance.
+    pub screen: Option<(usize, f32)>,
+    /// Lux received from everywhere, in addition to the sun and the sky.
+    pub lamp_illuminance: f32,
+    pub is_highlighted: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -64,6 +109,8 @@ pub struct Scene {
     /// Unit vector pointing from the ground to the sun.
     pub direction_to_sun: Vec3,
     pub instances: Vec<ModelInstance>,
+    /// Decides of the exposure.
+    pub metering_area: MeteringArea,
 }
 
 #[cfg(test)]

@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Railer - Label of a cab control</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body { background: #14181a; }
+  /* Stands in for the 3D cab: only the labels belong to the interface. */
+  .cab { position: relative; height: 100%; min-height: 620px; overflow: hidden; background: linear-gradient(#a9bcc6 0 26%, #7c8068 26% 38%, #454c4f 38%); }
+  .note { position: absolute; left: 16px; top: 12px; color: #1c2321; }
+  .part { position: absolute; transform: translate(-50%, -50%); background: #0f1112; cursor: pointer; }
+  /* The renderer lightens the part by 12 %. */
+  .part.pointed { background: #2c2e2f; }
+  .lever { width: 26px; height: 92px; border-radius: 13px 13px 4px 4px; cursor: grab; }
+  .button { width: 34px; height: 34px; border-radius: 50%; }
+  .mushroom { width: 54px; height: 54px; border-radius: 50%; background: #8d1d14; }
+  .mushroom.pointed { background: #9b382f; }
+  .dial { width: 120px; height: 120px; border-radius: 50%; background: #e4e4dc; cursor: default; }
+  .dial::after { content: ""; position: absolute; left: 59px; top: 14px; width: 3px; height: 50px; background: #14181a; transform: rotate(38deg); transform-origin: 50% 46px; }
+
+  /* 8 px above the part, so that neither the part nor the pointer is hidden. */
+  .label {
+    position: absolute; transform: translate(-50%, -100%); white-space: nowrap; pointer-events: none;
+    display: flex; gap: 10px; height: 28px; align-items: center; padding: 0 10px;
+    background: var(--window); border: 1px solid var(--border); border-radius: 2px;
+  }
+  .label .title { color: var(--muted); }
+  .label.held { border-color: var(--text); }
+</style>
+</head>
+<body class="dark">
+<main class="cab">
+  <p class="note">3D view: Cab. One label at a time in the game; they are all shown here.</p>
+
+  <div class="part lever pointed" style="left: 62%; top: 68%"></div>
+  <div class="label held" style="left: 62%; top: calc(68% - 54px)"><span class="title">Power and brake</span><span>Traction 60 %</span></div>
+
+  <div class="part lever" style="left: 26%; top: 68%"></div>
+  <div class="label" style="left: 26%; top: calc(68% - 54px)"><span class="title">Air brake</span><span>Hold</span></div>
+
+  <div class="part mushroom pointed" style="left: 14%; top: 82%"></div>
+  <div class="label" style="left: 14%; top: calc(82% - 35px)"><span class="title">Emergency brake</span><span>Off</span></div>
+
+  <div class="part button pointed" style="left: 80%; top: 74%"></div>
+  <div class="label" style="left: 80%; top: calc(74% - 25px)"><span class="title">Doors, right side</span><span>Closed</span></div>
+
+  <div class="part button" style="left: 88%; top: 88%"></div>
+  <div class="label" style="left: 88%; top: calc(88% - 25px)"><span class="title">Acknowledge signal</span></div>
+
+  <div class="part dial" style="left: 44%; top: 52%"></div>
+  <div class="label" style="left: 44%; top: calc(52% - 68px)"><span class="title">Speed</span><span>87 km/h</span></div>
+</main>
+</body>
+</html>

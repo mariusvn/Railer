@@ -35,6 +35,64 @@ pub struct VehicleFile {
     /// Runs in this order.
     pub equipment: Vec<EquipmentSettings>,
     pub shape: VehicleShape,
+    /// Nodes of the model that move on the vehicle. The wheels turn by themselves.
+    #[serde(default)]
+    pub animations: Vec<NodeAnimation>,
+    #[serde(default)]
+    pub lamps: Vec<EndLamps>,
+}
+
+/// Several nodes that move in the same way.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NodeAnimation {
+    pub nodes: Vec<String>,
+    pub driven_by: AnimationDriver,
+    pub movement: NodeMovement,
+}
+
+/// Gives the value that `NodeMovement` starts from.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+pub enum AnimationDriver {
+    /// From 0, closed, to 1, open.
+    LeftDoors,
+    RightDoors,
+    /// Height of the contact strips above the rails, in metres. The first key is the lowered
+    /// pantograph.
+    Pantograph,
+    /// From 0, parked, to 1, the other side of the glass.
+    Wipers,
+}
+
+/// From the place of the node in the model, in its own axes. The keys are pairs of a value of the
+/// driver and a movement, joined by straight lines, and constant beyond the first and the last.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum NodeMovement {
+    /// Metres.
+    Translation { keys: Vec<(f64, [f64; 3])> },
+    /// Degrees.
+    Rotation {
+        axis: [f64; 3],
+        keys: Vec<(f64, f64)>,
+    },
+}
+
+/// The lamps of one end of the vehicle, lit at the ends of a train.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EndLamps {
+    pub end: VehicleEnd,
+    pub node: String,
+    /// Names of materials of the model.
+    pub headlight_material: String,
+    pub tail_light_material: String,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+pub enum VehicleEnd {
+    Front,
+    Rear,
 }
 
 /// On straight and level track, with the speed in km/h.
@@ -98,8 +156,50 @@ impl ContentFile for VehicleFile {
                 .validate()
                 .with_context(|| format!("equipment {}", index + 1))?;
         }
-        self.shape.validate().context("shape")
+        self.shape.validate().context("shape")?;
+        for (index, animation) in self.animations.iter().enumerate() {
+            animation
+                .validate()
+                .with_context(|| format!("animation {}", index + 1))?;
+        }
+        Ok(())
     }
+}
+
+impl NodeAnimation {
+    fn validate(&self) -> anyhow::Result<()> {
+        ensure!(!self.nodes.is_empty(), "nodes: expected at least one");
+        match &self.movement {
+            NodeMovement::Translation { keys } => {
+                ensure_ordered_keys(keys)?;
+                ensure!(
+                    keys.iter()
+                        .all(|(_, offset)| offset.iter().all(|metres| metres.is_finite())),
+                    "keys: expected finite numbers"
+                );
+            }
+            NodeMovement::Rotation { axis, keys } => {
+                ensure_ordered_keys(keys)?;
+                ensure!(
+                    keys.iter().all(|(_, degrees)| degrees.is_finite()),
+                    "keys: expected finite numbers"
+                );
+                let squared_length: f64 = axis.iter().map(|component| component * component).sum();
+                ensure_positive("axis: length", squared_length)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn ensure_ordered_keys<T>(keys: &[(f64, T)]) -> anyhow::Result<()> {
+    ensure!(
+        keys.len() >= 2
+            && keys.iter().all(|(value, _)| value.is_finite())
+            && keys.is_sorted_by(|(first, _), (second, _)| first < second),
+        "keys: expected at least two, in increasing order"
+    );
+    Ok(())
 }
 
 impl RunningResistance {
@@ -181,6 +281,11 @@ mod tests {
                 "equipment 3: AirBrake: fill_seconds",
             ),
             ("TrackBrake(", "TrackBrakes(", "TrackBrakes"),
+            (
+                "(5.0, -18.21)",
+                "(3.0, -18.21)",
+                "animation 5: keys: expected at least two, in increasing order",
+            ),
         ] {
             assert!(valid_vehicle.contains(valid_text), "{valid_text}");
             let error = parse::<VehicleFile>(&valid_vehicle.replacen(valid_text, faulty_text, 1))
