@@ -11,6 +11,8 @@ use super::sounds_file::{LoopSettings, OneShotEvent, OneShotSettings, SoundsFile
 
 /// For the vehicles without a folder of their own, and for the surroundings.
 const GENERIC_SET: &str = "generic";
+/// Added to those of every vehicle.
+const RAIN_SET: &str = "rain";
 const SETTINGS_FILE: &str = "sounds.ron";
 
 #[derive(Default)]
@@ -92,6 +94,10 @@ impl Library {
 
     pub fn generic_set(&self) -> Option<usize> {
         self.find_set(GENERIC_SET)
+    }
+
+    pub fn rain_set(&self) -> Option<usize> {
+        self.find_set(RAIN_SET)
     }
 
     fn find_set(&self, name: &str) -> Option<usize> {

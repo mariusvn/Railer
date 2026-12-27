@@ -444,7 +444,11 @@ fn describe_simulation(simulation: &Simulation) -> Value {
             })
         })
         .collect();
-    json!({ "paused": simulation.is_paused, "trains": trains })
+    json!({
+        "paused": simulation.is_paused,
+        "rail_adhesion": simulation.world.rail_adhesion,
+        "trains": trains,
+    })
 }
 
 fn describe_vehicle(vehicle: &Vehicle) -> Value {
@@ -458,6 +462,7 @@ fn describe_vehicle(vehicle: &Vehicle) -> Value {
         "brake_pipe_bar": vehicle.brake_pipe_bar,
         "motor_cylinder_bar": status.motor_cylinder_bar,
         "trailer_cylinder_bar": status.trailer_cylinder_bar,
+        "wheel_slip_metres_per_second": status.wheel_slip,
         "main_reservoir_bar": status.main_reservoir_bar,
         "is_compressor_running": status.is_compressor_running,
         "rear_coupler_force_newtons": vehicle.rear_coupler_force,
@@ -892,15 +897,14 @@ fn change_weather(input: &CommandInput, game: &mut RunningGame) -> CommandResult
         &input.body,
         &["cloud_coverage", "fog_density", "wind", "rain", "wetness"],
     )?;
-    let scene = &mut game.state.scene;
-    let mut changed = json!(scene.weather);
+    let mut changed = json!(game.state.scene.weather);
     for (name, value) in fields {
         changed[name] = value;
     }
     let weather: WeatherConditions = serde_json::from_value(changed)
         .map_err(|error| ControlError::new(400, format!("body: {error}")))?;
     weather.check().map_err(refused)?;
-    scene.weather = weather;
+    game.state.set_weather(weather);
     Ok(CommandOutput::Json(json!({ "weather": weather })))
 }
 

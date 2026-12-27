@@ -23,12 +23,12 @@ use crate::fast_run::{FastRun, FastRunRequest};
 use crate::input::InputState;
 use crate::loading::Loading;
 use crate::night::{Darkness, lit_object};
-use crate::rain::{RainMemory, WetCab};
+use crate::rain::{RailSurface, RainMemory, WetCab};
 use crate::renderer::{CpuStep, MeteringArea, Renderer, direction_to_sun};
 use crate::scene::{Camera, ModelInstance, Scene};
 use crate::settings::UserSettings;
 use crate::simulation::{PlacedVehicle, Simulation, TrainRequest};
-use crate::sound_state::{Listener, SoundState};
+use crate::sound_state::{Listener, RainAround, SoundState};
 use crate::streaming::{Streaming, Viewer, Way};
 use crate::terrain::Terrain;
 use crate::trip_request::{DEFAULT_START_TIME, TripRequest, format_clock_time, parse_clock_time};
@@ -187,6 +187,14 @@ impl GameState {
             frame_time: Duration::ZERO,
             quit_requested: false,
         })
+    }
+
+    pub fn set_weather(&mut self, weather: WeatherConditions) {
+        if weather.wetness != self.scene.weather.wetness {
+            self.simulation.rails = RailSurface::new(&weather);
+        }
+        self.simulation.rails.change_rain(weather.rain);
+        self.scene.weather = weather;
     }
 
     pub fn is_paused(&self) -> bool {
@@ -510,12 +518,28 @@ impl GameState {
             is_in_cab: self.cameras.view() == View::Cab,
             camera_cut_count: self.scene.camera_cut_count,
         };
+        let sky_openness = |position| {
+            self.loaded_route
+                .as_ref()
+                .and_then(|route| route.streaming.as_ref())
+                .map_or(1.0, |streaming| streaming.sky_openness(position))
+        };
+        let weather = &self.scene.weather;
+        let rain = RainAround {
+            rain: weather.rain.into(),
+            track_wetness: weather.wetness.into(),
+            sky_above_listener: sky_openness(listener.position),
+            sky_above_train: placed_vehicles.first().map_or(1.0, |leading| {
+                sky_openness(leading.placement.wheelsets[0].position)
+            }),
+        };
         let axle_crossings = self.simulation.take_axle_crossings();
         self.sound.update(
             &self.simulation,
             placed_vehicles,
             axle_crossings,
             listener,
+            &rain,
             is_paused,
         );
     }
@@ -646,7 +670,7 @@ impl GameState {
     pub fn begin_trip(&mut self, request: TripRequest) {
         self.leave_trip();
         self.cameras.select(View::Cab);
-        self.scene.weather = request.weather_conditions();
+        self.set_weather(request.weather_conditions());
         self.loading = Some(Loading::new(request));
         self.screen = Screen::Loading;
     }

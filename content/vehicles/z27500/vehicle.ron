@@ -43,6 +43,7 @@
             maximum_cylinder_bar: 3.8,
             fill_seconds: 4,
             release_seconds: 17,
+            wheel_slide_protection: true,
         ),
         // Calibrated on the emergency stops.
         TrackBrake(force_newtons: 30000, application_seconds: 3),

@@ -14,14 +14,15 @@ use railer_sim::format::vehicle::{VehicleEnd, VehicleFile};
 use railer_sim::track::{Direction, Path as TrackPath, Track, TrackPosition};
 use railer_sim::train::{DriverControls, Reverser, Train, TrainId, VehiclePlacement};
 use railer_sim::trip::{StopAssessment, Trip};
-use railer_sim::world::{Event, STEP_SECONDS, World};
+use railer_sim::world::{Event, STEP_SECONDS, World, adhesion_at};
 use serde::{Deserialize, Serialize};
 
 use crate::night::{Darkness, add_headlights, add_tail_lights};
-use crate::rain::CabGlass;
+use crate::rain::{CabGlass, RailSurface};
 use crate::renderer::{ModelSummary, Renderer};
 use crate::scene::{InstanceLight, Lamp, ModelId, ModelInstance};
 use crate::vehicle_animation::{EndLight, VehicleMotion, VehicleRig};
+use crate::weather::WeatherConditions;
 
 /// After a long pause the simulation slows down rather than trying to catch up at once.
 const MAXIMUM_STEPS_PER_FRAME: u32 = 20;
@@ -92,6 +93,7 @@ struct ServiceBraking {
 
 pub struct Simulation {
     pub world: World,
+    pub rails: RailSurface,
     /// Through the control API. Menus pause the game on their own.
     pub is_paused: bool,
     /// What the player's train follows.
@@ -116,6 +118,7 @@ impl Simulation {
     pub fn new(track: Track) -> Self {
         Self {
             world: World::new(track),
+            rails: RailSurface::new(&WeatherConditions::default()),
             is_paused: false,
             trip: None,
             maximum_speed_kilometres_per_hour: None,
@@ -286,6 +289,8 @@ impl Simulation {
     /// Advances by an exact number of steps, even when paused.
     pub fn run_steps(&mut self, step_count: u32) {
         for _ in 0..step_count {
+            self.rails.step();
+            self.world.rail_adhesion = self.rails.adhesion();
             self.world.step();
             self.step_count += 1;
         }
@@ -386,6 +391,9 @@ impl Simulation {
             delay_seconds,
         } = self.service_braking;
         let slowest_deceleration = 0.1 * deceleration;
+        // At half the speed, for the average grip of the whole stop.
+        let grip = adhesion_at(self.world.rail_adhesion, speed / 2.0);
+        let deceleration = deceleration.min(GRAVITY * grip);
         let deceleration = (deceleration + GRAVITY * gradient).max(slowest_deceleration);
         speed * delay_seconds + speed.powi(2) / (2.0 * deceleration)
     }

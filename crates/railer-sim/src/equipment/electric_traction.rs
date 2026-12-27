@@ -3,6 +3,7 @@
 use anyhow::{Context, ensure};
 use serde::Deserialize;
 
+use super::wheel_grip::WheelGrip;
 use super::{Effort, Equipment, EquipmentInput, VehicleStatus, approach};
 use crate::format::{ensure_not_negative, ensure_positive};
 use crate::train::{BrakeHandle, Reverser};
@@ -35,8 +36,10 @@ pub struct ElectricBrakeSettings {
 
 struct ElectricTraction {
     settings: ElectricTractionSettings,
-    /// Positive when pulling, negative when braking.
+    /// Asked of the wheels. Positive when pulling, negative when braking.
     effort_newtons: f64,
+    /// Inverters always limit the slip.
+    wheels: WheelGrip,
 }
 
 impl ElectricTractionSettings {
@@ -61,6 +64,7 @@ impl ElectricTractionSettings {
         Box::new(ElectricTraction {
             settings: self.clone(),
             effort_newtons: 0.0,
+            wheels: WheelGrip::new(true),
         })
     }
 }
@@ -122,16 +126,26 @@ impl Equipment for ElectricTraction {
         } else {
             0.0
         };
-        // shortcut: wheels never slip, the effort is only limited to what the rails can take, until
-        // wheel slip is simulated.
-        let grip = input.motor_axle_grip_newtons;
         let largest_change =
             settings.starting_effort_newtons / settings.effort_rise_seconds * STEP_SECONDS;
-        self.effort_newtons =
-            approach(self.effort_newtons, target, largest_change).clamp(-grip, grip);
+        self.effort_newtons = approach(self.effort_newtons, target, largest_change);
 
-        status.traction_effort_newtons = self.effort_newtons.max(0.0);
-        status.electric_brake_effort_newtons = (-self.effort_newtons).max(0.0);
+        let is_braking = self.effort_newtons < 0.0;
+        let transmitted = self.wheels.transmit(
+            self.effort_newtons.abs(),
+            input.motor_axle_grip_newtons,
+            speed,
+            if is_braking { speed } else { f64::INFINITY },
+        );
+        status.wheel_slip = status.wheel_slip.max(self.wheels.slip_speed);
+        (
+            status.traction_effort_newtons,
+            status.electric_brake_effort_newtons,
+        ) = if is_braking {
+            (0.0, transmitted)
+        } else {
+            (transmitted, 0.0)
+        };
         status.traction_share = status.traction_effort_newtons / settings.starting_effort_newtons;
         status.electric_brake_effort_share =
             settings.electric_brake.as_ref().map_or(0.0, |brake| {

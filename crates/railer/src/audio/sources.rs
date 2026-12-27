@@ -7,7 +7,7 @@ use super::EQUIPMENT_HEIGHT;
 use super::acoustics::Ear;
 use super::library::Library;
 use super::sounds_file::{LoopPlace, Signal};
-use crate::sound_state::{SoundState, VehicleSound};
+use crate::sound_state::{RainSound, SoundState, VehicleSound};
 
 #[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct EmitterKey {
@@ -39,13 +39,14 @@ pub struct Source<'a> {
     pub distance: f64,
 }
 
-/// What only the player's train has.
+/// What only the player's train has, and the rain around it.
 #[derive(Clone, Copy)]
 pub struct OwnTrain {
     pub train: TrainId,
     pub horn: Option<HornTone>,
     pub is_powered: bool,
     pub is_compressor_running: bool,
+    pub rain: RainSound,
 }
 
 impl SourcePlace {
@@ -68,10 +69,10 @@ pub fn find_sources<'a>(
     ear: &Ear,
 ) -> Vec<Source<'a>> {
     let mut sources = Vec::new();
+    let rain_set = library
+        .rain_set()
+        .filter(|_| state.rain.track_wetness > 0.0);
     for vehicle in &state.vehicles {
-        let Some(sound_set) = library.set_of_vehicle(&vehicle.sounds) else {
-            continue;
-        };
         let roof = DVec3::Y * EQUIPMENT_HEIGHT;
         let bogies = vehicle
             .wheel_positions
@@ -86,12 +87,16 @@ pub fn find_sources<'a>(
             .then(|| vehicle.wheel_positions.first())
             .flatten()
             .map(|&first_wheel| (SourcePlace::TrainFront, first_wheel + roof));
+        let vehicle_set = library.set_of_vehicle(&vehicle.sounds);
         for (place, position) in bogies.chain([body]).chain(front) {
-            let loops = &library.sets[sound_set].loops;
-            if loops
-                .iter()
-                .any(|(settings, _)| place.has_loop(&settings.place))
-            {
+            for sound_set in [vehicle_set, rain_set].into_iter().flatten() {
+                let loops = &library.sets[sound_set].loops;
+                if !loops
+                    .iter()
+                    .any(|(settings, _)| place.has_loop(&settings.place))
+                {
+                    continue;
+                }
                 sources.push(Source {
                     key: EmitterKey {
                         is_own_train: own_train
@@ -115,6 +120,9 @@ pub fn find_sources<'a>(
 }
 
 pub fn signal_value(signal: Signal, vehicle: &VehicleSound, own_train: Option<OwnTrain>) -> f64 {
+    let rain = own_train
+        .map(|own_train| own_train.rain)
+        .unwrap_or_default();
     let own_train = own_train.filter(|own_train| own_train.train == vehicle.train);
     let horn = own_train.and_then(|own_train| own_train.horn);
     let as_number = |is_true: bool| f64::from(is_true);
@@ -135,5 +143,10 @@ pub fn signal_value(signal: Signal, vehicle: &VehicleSound, own_train: Option<Ow
         Signal::DoorsClosing => {
             as_number([vehicle.left_doors, vehicle.right_doors].contains(&Some(DoorState::Closing)))
         }
+        Signal::Rain => rain.around_listener,
+        Signal::RainOnTrain => rain.on_train,
+        Signal::TrackWetness => rain.track_wetness,
+        Signal::WindscreenWater => rain.windscreen_water,
+        Signal::WiperSpeed => rain.wiper_speed,
     }
 }

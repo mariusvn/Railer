@@ -228,6 +228,18 @@ impl Streaming {
         place_objects(&self.source.objects, terrain)
     }
 
+    /// From 0, deep in a tunnel, to 1, where nothing hides the sky or the details are not loaded.
+    pub fn sky_openness(&self, position: DVec3) -> f64 {
+        let place = horizontal(position);
+        let tile = TileCoordinates::containing(place);
+        self.tiles
+            .get(&tile)
+            .and_then(|state| state.details.as_ref()?.sky.as_ref())
+            .map_or(1.0, |sky| {
+                sky.openness((place - tile.corner()).as_vec2(), position.y)
+            })
+    }
+
     /// Where the grass grows on the detailed tiles.
     pub fn grass_field(&self) -> &GrassField {
         &self.grass_field

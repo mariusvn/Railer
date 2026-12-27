@@ -210,7 +210,8 @@ fn loops_have_no_seam_and_joints_land_on_time() {
 fn sound_settings_are_checked() {
     let generic = include_str!("../../../../assets/sounds/generic/sounds.ron");
     let z27500 = include_str!("../../../../assets/sounds/z27500/sounds.ron");
-    for text in [generic, z27500] {
+    let rain = include_str!("../../../../assets/sounds/rain/sounds.ron");
+    for text in [generic, z27500, rain] {
         parse::<SoundsFile>(text).unwrap();
     }
     let faulty = generic.replacen("volume_decibels: ", "volume_decibels: 9", 1);
