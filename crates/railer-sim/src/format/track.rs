@@ -28,6 +28,14 @@ pub struct NodeId(pub u32);
 #[serde(transparent)]
 pub struct PlatformId(pub u32);
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct SignalId(pub u32);
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct SignId(pub u32);
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TrackFile {
@@ -42,6 +50,10 @@ pub struct TrackFile {
     /// Outside these sections, the track is on the ground.
     #[serde(default)]
     pub structures: Vec<StructureSection>,
+    #[serde(default)]
+    pub signals: Vec<Signal>,
+    #[serde(default)]
+    pub signs: Vec<Sign>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -201,6 +213,75 @@ pub struct StructureSection {
 pub enum StructureKind {
     Bridge,
     Tunnel,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Signal {
+    pub id: SignalId,
+    /// As written on its plate, such as "C733". May be empty.
+    pub name: String,
+    pub kind: SignalKind,
+    pub segment: SegmentId,
+    pub distance: f64,
+    pub direction: TravelDirection,
+    pub mount: SignalMount,
+    /// Kilometres per hour of the diverging routes it can announce and remind. Missing when it has
+    /// no lamps for them.
+    #[serde(default)]
+    pub shows_reduced_speed: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+pub enum SignalKind {
+    /// Works alone, from the trains ahead.
+    Block,
+    /// Closed until a route is set from it.
+    ProtectedStop,
+    /// The same, on sidings.
+    Shunting,
+}
+
+/// Of the trains that obey a signal, along its segment.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+pub enum TravelDirection {
+    /// From the start of the segment to its end.
+    Forward,
+    Backward,
+}
+
+/// Seen by the driver who obeys the signal.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+pub enum SignalMount {
+    Left,
+    Right,
+    /// On a gantry.
+    Above,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sign {
+    pub id: SignId,
+    pub kind: SignKind,
+    pub segment: SegmentId,
+    pub distance: f64,
+    pub direction: TravelDirection,
+    pub mount: SignalMount,
+}
+
+/// Speeds are in kilometres per hour.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum SignKind {
+    /// To reach at the next `ZoneStarts` or `SpeedStarts`.
+    SpeedAnnounced(u32),
+    SpeedStarts(u32),
+    ZoneStarts,
+    ZoneEnds,
+    /// Stop here unless told otherwise, as before a movable bridge.
+    StopBoard,
+    /// Any other plate, with what is written on it. Only shown.
+    Plate(String),
 }
 
 impl LayoutElement {
@@ -448,6 +529,40 @@ impl ContentFile for TrackFile {
                 "platform {id}: station and track: expected some text"
             );
         }
+
+        let ensure_place = |segment: SegmentId, distance: f64| {
+            let segment_length = *segment_lengths
+                .get(&segment)
+                .with_context(|| format!("segment {} does not exist", segment.0))?;
+            ensure_distance("distance", distance, segment_length)
+        };
+        let mut signal_ids = HashSet::new();
+        for signal in &self.signals {
+            let SignalId(id) = signal.id;
+            ensure!(
+                signal_ids.insert(signal.id),
+                "signal {id}: this id is used twice"
+            );
+            ensure_place(signal.segment, signal.distance)
+                .with_context(|| format!("signal {id}"))?;
+            ensure!(
+                signal.shows_reduced_speed != Some(0),
+                "signal {id}: shows_reduced_speed: expected a number above 0"
+            );
+        }
+        let mut sign_ids = HashSet::new();
+        for sign in &self.signs {
+            let SignId(id) = sign.id;
+            ensure!(sign_ids.insert(sign.id), "sign {id}: this id is used twice");
+            ensure_place(sign.segment, sign.distance).with_context(|| format!("sign {id}"))?;
+            ensure!(
+                !matches!(
+                    sign.kind,
+                    SignKind::SpeedAnnounced(0) | SignKind::SpeedStarts(0)
+                ),
+                "sign {id}: kind: expected a speed above 0"
+            );
+        }
         Ok(())
     }
 }
@@ -492,6 +607,20 @@ mod tests {
                 height: 0.55,
             ),
         ],
+        signals: [
+            (
+                id: 1,
+                name: "C733",
+                kind: ProtectedStop,
+                segment: 1,
+                distance: 95,
+                direction: Forward,
+                mount: Above,
+            ),
+        ],
+        signs: [
+            (id: 1, kind: SpeedAnnounced(90), segment: 1, distance: 20, direction: Backward, mount: Left),
+        ],
     )"#;
 
     #[test]
@@ -523,6 +652,8 @@ mod tests {
                 "end_distance: 9",
                 "platform 1: end_distance",
             ),
+            ("distance: 95", "distance: 950", "signal 1: distance"),
+            ("SpeedAnnounced(90)", "SpeedAnnounced(0)", "sign 1: kind"),
         ] {
             assert!(VALID_TRACK.contains(valid_text), "{valid_text}");
             let error = parse::<TrackFile>(&VALID_TRACK.replacen(valid_text, faulty_text, 1))

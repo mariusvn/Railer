@@ -264,6 +264,8 @@ impl Assembly<'_> {
                 speed_limits,
                 platforms,
                 structures,
+                signals: Vec::new(),
+                signs: Vec::new(),
             },
             report,
         }

@@ -162,6 +162,8 @@ impl GameState {
             speed_limits: Vec::new(),
             platforms: Vec::new(),
             structures: Vec::new(),
+            signals: Vec::new(),
+            signs: Vec::new(),
         })?;
         Ok(Self {
             screen: Screen::Launcher,

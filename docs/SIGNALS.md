@@ -30,15 +30,15 @@ signals: [
     (id: 12, name: "C733", kind: ProtectedStop, segment: 14, distance: 8021.4, direction: Forward, mount: Above),
 ],
 signs: [
-    (id: 40, kind: SpeedAnnounced, value: Some(90), segment: 14, distance: 9120.0, direction: Forward, mount: Left),
+    (id: 40, kind: SpeedAnnounced(90), segment: 14, distance: 9120.0, direction: Forward, mount: Left),
 ],
 ```
 
 - `kind` of a signal: `Block` (S), `ProtectedStop` (CARRE), `Shunting` (CV).
-- `direction`: that of the trains that obey it, along the segment (`Forward` from its start to its end).
+- `direction`: that of the trains that obey it, along the segment (`Forward` from its start to its end, or `Backward`).
 - `mount`: `Left`, `Right` or `Above`, seen by the driver.
-- `shows_reduced_speed: Option<30 | 60>`: the signal has the lamps for R 30 or R 60 and their reminder. Missing: it does not.
-- `kind` of a sign: `SpeedAnnounced`, `SpeedStarts`, `SpeedEnds`, `ZoneStarts` (Z), `ZoneEnds` (R), `StopBoard` (GA), `PantographDown`..., `KilometrePost`, or `Plate(text)`. The list belongs to `railer-sim/src/format/track.rs`.
+- `shows_reduced_speed: Some(30)` or `Some(60)`: the signal has the lamps for R 30 or R 60 and their reminder. Missing: it does not.
+- `kind` of a sign: `SpeedAnnounced(90)`, `SpeedStarts(90)`, `ZoneStarts` (Z), `ZoneEnds` (R), `StopBoard` (GA), or `Plate(text)`, which is only shown. The list belongs to `railer-sim/src/format/track.rs`.
 
 ## Rules of a country
 

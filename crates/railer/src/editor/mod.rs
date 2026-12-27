@@ -665,6 +665,8 @@ impl NewRoute {
                 speed_limits: Vec::new(),
                 platforms: Vec::new(),
                 structures: Vec::new(),
+                signals: Vec::new(),
+                signs: Vec::new(),
             }),
             scenery: Arc::new(SceneryFile::empty()),
         }
