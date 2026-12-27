@@ -1292,7 +1292,7 @@ mod tests {
         assert_eq!(std::mem::offset_of!(VegetationUniforms, vehicles), 64);
         assert_eq!(size_of::<VehicleWake>(), 32);
         assert_eq!(std::mem::offset_of!(VariantUniforms, impostor_corner), 32);
-        assert_eq!(size_of::<VariantUniforms>(), 48);
+        assert_eq!(size_of::<VariantUniforms>(), 64);
         assert_eq!(size_of::<PlantInstance>(), 16);
         assert_eq!(
             std::mem::offset_of!(VegetationUniforms, camera_movement),
