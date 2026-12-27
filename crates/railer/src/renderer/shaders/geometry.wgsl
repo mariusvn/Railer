@@ -7,7 +7,13 @@ fn mesh_output(fragment: MeshFragment, front_facing: bool) -> GeometryOutput {
     let texture_color =
         textureSample(base_color_texture, base_color_sampler, fragment.texture_coordinates).rgb;
     let emitted_luminance = fragment.material.z;
-    let flags = select(0u, FLAG_EMISSIVE, emitted_luminance > 0.0);
+    let lamp_illuminance = fragment.material.w;
+    var added_luminance = lamp_illuminance / PI;
+    var flags = select(0u, FLAG_LIT_BY_LAMPS, lamp_illuminance > 0.0);
+    if emitted_luminance > 0.0 {
+        added_luminance = emitted_luminance;
+        flags = FLAG_EMISSIVE;
+    }
 
     var output: GeometryOutput;
     output.base_color = vec4<f32>(fragment.base_color.rgb * texture_color, 0.0);
@@ -15,7 +21,7 @@ fn mesh_output(fragment: MeshFragment, front_facing: bool) -> GeometryOutput {
     output.material = vec4<f32>(
         roughness,
         fragment.material.x,
-        encode_luminance(emitted_luminance),
+        encode_luminance(added_luminance),
         f32(flags) / 255.0,
     );
     output.motion = motion_from(fragment.position.xy, fragment.previous_position);

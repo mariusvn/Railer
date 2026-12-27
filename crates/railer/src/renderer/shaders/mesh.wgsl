@@ -15,8 +15,8 @@ struct MeshVertex {
     @location(9) previous_transform_y: vec4<f32>,
     @location(10) previous_transform_z: vec4<f32>,
     @location(11) base_color: vec4<f32>,
-    // Metallic, roughness, emitted luminance in cd/m2.
-    @location(12) material: vec3<f32>,
+    // Metallic, roughness, emitted luminance in cd/m2, light received from lamps in lux.
+    @location(12) material: vec4<f32>,
 }
 
 struct MeshFragment {
@@ -29,7 +29,7 @@ struct MeshFragment {
     // Below 1, a thin object is drawn one pixel wide with this opacity.
     @location(4) width_in_pixels: f32,
     @location(5) @interpolate(flat) base_color: vec4<f32>,
-    @location(6) @interpolate(flat) material: vec3<f32>,
+    @location(6) @interpolate(flat) material: vec4<f32>,
 }
 
 @vertex

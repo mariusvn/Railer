@@ -36,7 +36,7 @@ fn fragment_lighting(@builtin(position) position: vec4<f32>) -> @location(0) vec
         textureLoad(ambient_occlusion_image, pixel, 0).r,
     );
     var color = light.diffuse + light.specular;
-    if is_emissive {
+    if flags != 0u {
         color += base_color * decode_luminance(material.z) * frame.exposure;
     }
     return vec4<f32>(aerial_perspective(color, surface_position), 1.0);

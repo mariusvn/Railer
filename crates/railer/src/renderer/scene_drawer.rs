@@ -26,7 +26,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
-use std::path::Path;
+use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Mat4, Quat, Vec2, Vec3};
@@ -34,11 +34,11 @@ use wgpu::util::{BufferInitDescriptor, DeviceExt};
 
 use super::fullscreen_pass::create_bind_group;
 use super::material_test::{build_sphere, place_spheres};
-use super::material_textures::MaterialTextures;
-use super::model::{self, DrawnNode, Material, ModelSummary, Vertex};
+use super::material_textures::{MaterialTextures, ScreenTexture};
+use super::model::{DrawnNode, Material, ModelData, ModelSummary, Vertex};
 use super::pipelines::{BindGroupLayouts, GeometryPipelines, Pipelines, TransparentPipelines};
 use super::static_mesh::{Frustum, StaticMesh, UploadedStaticMesh};
-use crate::scene::{ModelInstance, Scene};
+use crate::scene::{ModelId, ModelInstance, Scene};
 
 /// Metres.
 const GROUND_TILE_SIZE: f64 = 1000.0;
@@ -59,6 +59,9 @@ const LARGEST_MOVEMENT: f64 = 30.0;
 
 const INITIAL_DRAW_CAPACITY: u64 = 256;
 
+/// How much a highlighted colour goes towards white.
+const HIGHLIGHT_STRENGTH: f32 = 0.12;
+
 /// One drawn primitive. Read as per-instance vertex data. Transforms go to axes parallel to the
 /// world, centred on the camera, and are stored by rows.
 #[repr(C)]
@@ -71,6 +74,7 @@ struct DrawInstance {
     metallic: f32,
     roughness: f32,
     emitted_luminance: f32,
+    lamp_illuminance: f32,
 }
 
 pub const DEPTH_ONLY_VERTEX_BUFFERS: [Option<wgpu::VertexBufferLayout<'static>>; 2] = [
@@ -109,7 +113,7 @@ pub const MESH_VERTEX_BUFFERS: [Option<wgpu::VertexBufferLayout<'static>>; 2] = 
             9 => Float32x4,
             10 => Float32x4,
             11 => Float32x4,
-            12 => Float32x3,
+            12 => Float32x4,
         ],
     }),
 ];
@@ -125,12 +129,13 @@ struct GroundUniforms {
 }
 
 struct Model {
-    summary: ModelSummary,
+    summary: Arc<ModelSummary>,
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
     drawn_nodes: Vec<DrawnNode>,
     materials: Vec<Material>,
-    /// One per material.
+    /// One per material, like the textures.
+    surface_colors: Vec<[f32; 4]>,
     textures: Vec<wgpu::BindGroup>,
 }
 
@@ -161,12 +166,16 @@ pub struct DepthDraws {
     draw_indices: Vec<usize>,
 }
 
-/// What an instance looked like in the last image shown in the window.
-struct InstanceHistory {
+/// Identifier of the instance, and number of the drawn node.
+type DrawnPart = (u64, usize);
+
+/// What a part looked like in the last image shown in the window.
+struct PartHistory {
+    /// Those of the instance.
     position: DVec3,
     orientation: Quat,
-    /// One per drawn node.
-    detail_levels: Vec<usize>,
+    scale: Vec3,
+    detail_level: usize,
 }
 
 pub struct FrameContent<'a> {
@@ -184,13 +193,16 @@ pub struct SceneDrawer {
     ground_uniform_buffer: wgpu::Buffer,
     ground_bind_group: wgpu::BindGroup,
     material_textures: MaterialTextures,
-    models: BTreeMap<String, Model>,
+    /// `ModelId` is a place in this list.
+    models: Vec<Model>,
+    screens: BTreeMap<usize, ScreenTexture>,
     static_meshes: Vec<UploadedStaticMesh>,
     material_test_sphere: Option<UploadedStaticMesh>,
     draws: Vec<Draw>,
     is_ground_drawn: bool,
-    /// By identifier of the instance.
-    instance_history: HashMap<u64, InstanceHistory>,
+    part_history: HashMap<DrawnPart, PartHistory>,
+    /// Emptied, and kept for its memory.
+    spare_part_history: HashMap<DrawnPart, PartHistory>,
 }
 
 impl SceneDrawer {
@@ -214,26 +226,27 @@ impl SceneDrawer {
             ),
             ground_uniform_buffer,
             material_textures: MaterialTextures::new(device, queue, &layouts.material),
-            models: BTreeMap::new(),
+            models: Vec::new(),
+            screens: BTreeMap::new(),
             static_meshes: Vec::new(),
             material_test_sphere: UploadedStaticMesh::new(device, build_sphere()),
             draws: Vec::new(),
             is_ground_drawn: false,
-            instance_history: HashMap::new(),
+            part_history: HashMap::new(),
+            spare_part_history: HashMap::new(),
         }
     }
 
-    /// Replaces the model already loaded under this identifier, if any.
-    pub fn load_model(
+    /// Replaces the model already added under this identifier, if any.
+    pub fn add_model(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         layouts: &BindGroupLayouts,
         pipelines: &Pipelines,
-        identifier: &str,
-        path: &Path,
-    ) -> anyhow::Result<()> {
-        let model_data = model::read_model_file(identifier, path)?;
+        model_data: ModelData,
+    ) -> anyhow::Result<ModelId> {
+        let identifier = model_data.summary.identifier.as_str();
         let textures = model_data
             .materials
             .iter()
@@ -259,27 +272,50 @@ impl SceneDrawer {
             model_data.summary.triangle_count,
             model_data.summary.size_metres
         );
-        self.models.insert(
-            identifier.to_owned(),
-            Model {
-                summary: model_data.summary,
-                vertex_buffer,
-                index_buffer,
-                drawn_nodes: model_data.drawn_nodes,
-                materials: model_data
-                    .materials
-                    .iter()
-                    .map(|data| data.material)
-                    .collect(),
-                textures,
-            },
-        );
-        Ok(())
+        let materials = &model_data.materials;
+        let model = Model {
+            materials: materials.iter().map(|data| data.material).collect(),
+            surface_colors: materials.iter().map(|data| data.surface_color).collect(),
+            summary: model_data.summary,
+            vertex_buffer,
+            index_buffer,
+            drawn_nodes: model_data.drawn_nodes,
+            textures,
+        };
+        let known_index = self
+            .models
+            .iter()
+            .position(|known| known.summary.identifier == model.summary.identifier);
+        if let Some(index) = known_index {
+            self.models[index] = model;
+            return Ok(ModelId(index));
+        }
+        self.models.push(model);
+        Ok(ModelId(self.models.len() - 1))
     }
 
-    /// Sorted by identifier.
+    /// In the order of their `ModelId`.
     pub fn models(&self) -> impl Iterator<Item = &ModelSummary> {
-        self.models.values().map(|model| &model.summary)
+        self.models.iter().map(|model| &*model.summary)
+    }
+
+    /// The texture to draw on for this screen, which every image then shows.
+    pub fn screen_texture(
+        &mut self,
+        device: &wgpu::Device,
+        layouts: &BindGroupLayouts,
+        screen: usize,
+        size: [u32; 2],
+    ) -> &wgpu::Texture {
+        let is_reusable = self
+            .screens
+            .get(&screen)
+            .is_some_and(|known| known.size() == size);
+        if !is_reusable {
+            let texture = self.material_textures.create_screen(device, layouts, size);
+            self.screens.insert(screen, texture);
+        }
+        &self.screens[&screen].texture
     }
 
     pub fn clear_static_meshes(&mut self) {
@@ -309,20 +345,21 @@ impl SceneDrawer {
         let mut draws = std::mem::take(&mut self.draws);
         draws.clear();
         let mut draw_instances = Vec::new();
-        let mut instance_history = HashMap::new();
+        let mut part_history = std::mem::take(&mut self.spare_part_history);
+        part_history.clear();
+        let mut is_any_part_known = false;
         if content.is_material_test {
             self.collect_material_test(content, &mut draws, &mut draw_instances);
         } else {
             for instance in &content.scene.instances {
-                if let Some(history) = self.collect_instance(
+                is_any_part_known |= self.collect_instance(
                     instance,
                     content,
                     &frustum,
                     &mut draws,
                     &mut draw_instances,
-                ) {
-                    instance_history.insert(instance.instance_id, history);
-                }
+                    &mut part_history,
+                );
             }
             self.collect_static_meshes(content, &frustum, &mut draws, &mut draw_instances);
         }
@@ -343,23 +380,21 @@ impl SceneDrawer {
             bytemuck::bytes_of(&ground_uniforms),
         );
 
-        let are_instances_new = !instance_history.is_empty()
-            && !instance_history
-                .iter()
-                .any(|(identifier, new)| self.last_seen(*identifier, new.position).is_some());
+        let are_parts_new = !part_history.is_empty() && !is_any_part_known;
         if content.is_remembered {
-            self.instance_history = instance_history;
+            std::mem::swap(&mut self.part_history, &mut part_history);
         }
-        are_instances_new
+        self.spare_part_history = part_history;
+        are_parts_new
     }
 
-    fn last_seen(&self, instance_id: u64, position: DVec3) -> Option<&InstanceHistory> {
-        self.instance_history
-            .get(&instance_id)
+    fn last_seen(&self, part: DrawnPart, position: DVec3) -> Option<&PartHistory> {
+        self.part_history
+            .get(&part)
             .filter(|history| history.position.distance(position) < LARGEST_MOVEMENT)
     }
 
-    /// Returns nothing when the model is not loaded.
+    /// Returns true when at least one of its parts was in the last remembered frame.
     fn collect_instance(
         &self,
         instance: &ModelInstance,
@@ -367,27 +402,40 @@ impl SceneDrawer {
         frustum: &Frustum,
         draws: &mut Vec<Draw>,
         draw_instances: &mut Vec<DrawInstance>,
-    ) -> Option<InstanceHistory> {
-        let model = self.models.get(&instance.model)?;
-        let history = self.last_seen(instance.instance_id, instance.position);
-        let camera = &content.scene.camera;
-        let place = |position: DVec3, orientation: Quat| {
-            Mat4::from_rotation_translation(orientation, (position - camera.position).as_vec3())
+        part_history: &mut HashMap<DrawnPart, PartHistory>,
+    ) -> bool {
+        let Some(model) = self.models.get(instance.model.0) else {
+            return false;
         };
-        let instance_transform = place(instance.position, instance.orientation);
-        let previous_instance_transform = history.map_or(instance_transform, |history| {
-            place(history.position, history.orientation)
-        });
+        let camera = &content.scene.camera;
+        let place = |position: DVec3, orientation: Quat, scale: Vec3| {
+            Mat4::from_scale_rotation_translation(
+                scale,
+                orientation,
+                (position - camera.position).as_vec3(),
+            )
+        };
+        let instance_transform = place(instance.position, instance.orientation, instance.scale);
+        let node_indices = match instance.node {
+            Some(node_index) => node_index..node_index + 1,
+            None => 0..model.drawn_nodes.len(),
+        };
 
-        let mut detail_levels = Vec::with_capacity(model.drawn_nodes.len());
-        for (node_index, node) in model.drawn_nodes.iter().enumerate() {
-            let node_transform = match &instance.node {
-                None => node.transform,
-                Some(name) if *name == node.name => Mat4::IDENTITY,
-                Some(_) => {
-                    detail_levels.push(0);
-                    continue;
-                }
+        let mut is_any_part_known = false;
+        for node_index in node_indices {
+            let Some(node) = model.drawn_nodes.get(node_index) else {
+                continue;
+            };
+            let part = (instance.instance_id, node_index);
+            let history = self.last_seen(part, instance.position);
+            is_any_part_known |= history.is_some();
+            let previous_instance_transform = history.map_or(instance_transform, |history| {
+                place(history.position, history.orientation, history.scale)
+            });
+            let node_transform = if instance.node.is_some() {
+                Mat4::IDENTITY
+            } else {
+                node.transform
             };
             let transform = instance_transform * node_transform;
             let sphere_center = transform.transform_point3(node.sphere_center);
@@ -398,11 +446,19 @@ impl SceneDrawer {
             let pixels_per_metre = content.resolution.y
                 / (2.0 * (camera.vertical_field_of_view * 0.5).tan() * distance);
             let detail_level = choose_detail_level(
-                history.and_then(|history| history.detail_levels.get(node_index).copied()),
+                history.map(|history| history.detail_level),
                 2.0 * sphere_radius * pixels_per_metre,
                 node.detail_levels.len(),
             );
-            detail_levels.push(detail_level);
+            part_history.insert(
+                part,
+                PartHistory {
+                    position: instance.position,
+                    orientation: instance.orientation,
+                    scale: instance.scale,
+                    detail_level,
+                },
+            );
 
             let level = &node.detail_levels[detail_level];
             let level_transform = transform * level.transform;
@@ -410,12 +466,12 @@ impl SceneDrawer {
                 previous_instance_transform * node_transform * level.transform;
             let is_in_view = frustum.touches_sphere(sphere_center, sphere_radius);
             for primitive in &level.primitives {
-                let material = &model.materials[primitive.material];
-                draw_instances.push(DrawInstance::new(
-                    level_transform,
-                    previous_level_transform,
-                    material,
-                ));
+                let (material, texture) =
+                    self.shining_material(model, primitive.material, instance);
+                draw_instances.push(DrawInstance {
+                    lamp_illuminance: instance.light.lamp_illuminance,
+                    ..DrawInstance::new(level_transform, previous_level_transform, &material)
+                });
                 draws.push(Draw {
                     kind: if material.is_glass {
                         DrawKind::Glass
@@ -429,17 +485,45 @@ impl SceneDrawer {
                     index_buffer: model.index_buffer.clone(),
                     index_range: primitive.index_range.clone(),
                     base_vertex: primitive.base_vertex,
-                    texture: model.textures[primitive.material].clone(),
+                    texture: texture.clone(),
                     sphere_center,
                     sphere_radius,
                 });
             }
         }
-        Some(InstanceHistory {
-            position: instance.position,
-            orientation: instance.orientation,
-            detail_levels,
-        })
+        is_any_part_known
+    }
+
+    /// A material of the model, with what the light of the instance changes.
+    fn shining_material<'a>(
+        &'a self,
+        model: &'a Model,
+        material_index: usize,
+        instance: &ModelInstance,
+    ) -> (Material, &'a wgpu::BindGroup) {
+        let light = &instance.light;
+        let mut material = model.materials[material_index];
+        let mut texture = &model.textures[material_index];
+        if let Some((screen, luminance)) = light.screen
+            && let Some(image) = self.screens.get(&screen)
+        {
+            material.base_color = [1.0; 4];
+            material.emitted_luminance = luminance;
+            texture = &image.bind_group;
+        }
+        let lamp = light
+            .lamps
+            .iter()
+            .find(|(index, _)| *index == material_index);
+        if let Some((_, luminance)) = lamp {
+            material = material.as_lamp(model.surface_colors[material_index], *luminance);
+        }
+        if light.is_highlighted {
+            for channel in &mut material.base_color[..3] {
+                *channel += (1.0 - *channel) * HIGHLIGHT_STRENGTH;
+            }
+        }
+        (material, texture)
     }
 
     fn collect_static_meshes(
@@ -624,6 +708,7 @@ impl DrawInstance {
             metallic: material.metallic,
             roughness: material.roughness,
             emitted_luminance: material.emitted_luminance,
+            lamp_illuminance: 0.0,
         }
     }
 }

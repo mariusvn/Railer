@@ -4,6 +4,7 @@
 //! the order of the vehicle file.
 
 pub mod air_brake;
+pub mod compressor;
 pub mod electric_traction;
 pub mod pantograph;
 pub mod track_brake;
@@ -27,6 +28,8 @@ pub struct EquipmentInput {
     /// The most the rails can pass on to each group of axles, from their load and the adhesion.
     pub motor_axle_grip_newtons: f64,
     pub trailer_axle_grip_newtons: f64,
+    /// Whose doors are opening or closing, from 0 to 2.
+    pub moving_door_sides: u8,
 }
 
 /// In newtons.
@@ -55,6 +58,9 @@ pub struct VehicleStatus {
     pub brake_demand: f64,
     /// Part of the braking of the motor bogies done electrically, from 0 to 1. Air does the rest.
     pub electric_brake_share: f64,
+    /// Zero on a vehicle without a compressor.
+    pub main_reservoir_bar: f64,
+    pub is_compressor_running: bool,
 }
 
 macro_rules! equipment_kinds {
@@ -87,6 +93,7 @@ equipment_kinds! {
     ElectricTraction(electric_traction::ElectricTractionSettings),
     AirBrake(air_brake::AirBrakeSettings),
     TrackBrake(track_brake::TrackBrakeSettings),
+    Compressor(compressor::CompressorSettings),
 }
 
 /// Moves a value towards its target by at most `largest_change`.

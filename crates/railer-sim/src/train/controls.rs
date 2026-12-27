@@ -13,6 +13,7 @@ pub struct DriverControls {
     pub horn: Option<HornTone>,
     pub headlights_on: bool,
     pub wipers_on: bool,
+    pub cab_light_on: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

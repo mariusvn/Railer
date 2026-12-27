@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Railer - Screens of the cab</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  /* Images shown by the screens of the 3D cab. Sizes are shares of the height of the screen. */
+  body { background: #14181a; padding: 24px; display: flex; gap: 32px; align-items: flex-start; flex-wrap: wrap; }
+  .screen { --unit: 4.2px; height: calc(100 * var(--unit)); background: var(--field); position: relative; }
+  .information { aspect-ratio: 4 / 3; }
+  .information > * { position: absolute; white-space: nowrap; line-height: 1; }
+  .clock { right: calc(6 * var(--unit)); top: calc(6 * var(--unit)); font-size: calc(9 * var(--unit)); }
+  .train { left: calc(6 * var(--unit)); top: calc(6 * var(--unit)); font-size: calc(9 * var(--unit)); color: var(--muted); }
+  .rule { left: 0; right: 0; height: 1px; background: var(--border); }
+  .speed { left: calc(6 * var(--unit)); top: calc(26 * var(--unit)); font-size: calc(30 * var(--unit)); font-weight: 600; }
+  .speed small { font-size: calc(9 * var(--unit)); font-weight: 400; }
+  .caption-line { left: calc(6 * var(--unit)); top: calc(69 * var(--unit)); font-size: calc(7 * var(--unit)); color: var(--muted); }
+  .stop { left: calc(6 * var(--unit)); top: calc(81 * var(--unit)); font-size: calc(11 * var(--unit)); }
+  .distance { right: calc(6 * var(--unit)); top: calc(81 * var(--unit)); font-size: calc(11 * var(--unit)); }
+  .kvb { --unit: 2px; aspect-ratio: 2 / 1; background: #26312c; }
+</style>
+</head>
+<body class="dark">
+  <section class="screen information" aria-label="Information screen">
+    <span class="train">Z 27500</span>
+    <span class="clock">08:32:47</span>
+    <div class="rule" style="top: calc(20 * var(--unit))"></div>
+    <span class="speed">137 <small>km/h</small></span>
+    <div class="rule" style="top: calc(63 * var(--unit))"></div>
+    <span class="caption-line">Next stop</span>
+    <span class="stop">Frontignan</span>
+    <span class="distance">4.4 km</span>
+  </section>
+  <!-- Lit but blank, until signals exist. -->
+  <section class="screen kvb" aria-label="KVB panel"></section>
+</body>
+</html>

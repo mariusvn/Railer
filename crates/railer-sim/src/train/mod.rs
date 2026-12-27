@@ -2,10 +2,12 @@
 
 mod controls;
 mod doors;
+mod moving_parts;
 mod shape;
 
 pub use controls::{BrakeHandle, DriverControls, HornTone, Reverser};
 pub use doors::{DoorSettings, DoorState, Doors};
+pub use moving_parts::{MovingParts, PartPositions};
 pub use shape::{BodyShape, BogieShape, VehiclePlacement, VehicleShape};
 
 use anyhow::ensure;
@@ -51,6 +53,7 @@ pub struct Vehicle {
     pub status: VehicleStatus,
     /// Missing on a vehicle without passenger doors.
     pub doors: Option<Doors>,
+    pub moving_parts: MovingParts,
     pub brake_pipe_bar: f64,
     /// Newtons, positive along the path: traction and gradient.
     pub driving_force: f64,
@@ -122,6 +125,13 @@ impl Train {
         }
     }
 
+    /// Puts the parts that only show where the controls lead, without waiting for them to move.
+    pub fn settle_moving_parts(&mut self) {
+        for vehicle in &mut self.vehicles {
+            vehicle.moving_parts.settle(&self.controls);
+        }
+    }
+
     /// Of the whole train: its doors move together. Missing when it has none.
     pub fn door_state(&self, side: Side) -> Option<DoorState> {
         self.vehicles
@@ -182,6 +192,7 @@ impl Vehicle {
                 .collect(),
             status: VehicleStatus::default(),
             doors: file.doors.map(Doors::new),
+            moving_parts: MovingParts::default(),
             brake_pipe_bar: RELEASED_PIPE_BAR,
             driving_force: 0.0,
             braking_force: 0.0,

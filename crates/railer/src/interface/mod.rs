@@ -1,5 +1,7 @@
 //! What is drawn over the 3D view. Every screen follows its mockup in docs/ui-mockups.
 
+mod cab_label;
+mod cab_screens;
 mod debug_panel;
 mod driving_display;
 mod launcher;
@@ -22,7 +24,10 @@ use winit::window::Window;
 use crate::actions::Action;
 use crate::game::{GameState, PlayerCommand, Screen};
 use crate::renderer::{InterfaceFrame, Renderer};
+use cab_label::show_cab_label;
+use cab_screens::CabScreens;
 use debug_panel::DebugPanel;
+pub use driving_display::one_decimal;
 use driving_display::{display_height, show_driving_display};
 use launcher::Launcher;
 use loading_screen::show_loading_screen;
@@ -44,6 +49,7 @@ pub struct Interface {
     /// Only while the options are open.
     options: Option<Options>,
     debug_panel: DebugPanel,
+    pub cab_screens: CabScreens,
 }
 
 impl Interface {
@@ -64,6 +70,7 @@ impl Interface {
             launcher: Launcher::new(),
             options: None,
             debug_panel: DebugPanel::default(),
+            cab_screens: CabScreens::new(),
         }
     }
 
@@ -95,7 +102,11 @@ impl Interface {
         if is_key && screen == Screen::Driving && !self.context.text_edit_focused() {
             return false;
         }
-        self.window_state.on_window_event(window, event).consumed
+        let is_consumed = self.window_state.on_window_event(window, event).consumed;
+        // egui leaves the movements over its panels to the game.
+        is_consumed
+            || (matches!(event, WindowEvent::CursorMoved { .. })
+                && self.context.is_pointer_over_egui())
     }
 
     /// Runs even when nothing is open, so that egui always knows what it covers. Also returns what
@@ -106,6 +117,7 @@ impl Interface {
         state: &GameState,
         renderer: &mut Renderer,
     ) -> (InterfaceFrame, Vec<PlayerCommand>) {
+        self.cab_screens.refresh(state, renderer);
         let input = self.window_state.take_egui_input(window);
         let (mut output, commands) = self.run(input, state, renderer);
         let platform_output = std::mem::take(&mut output.platform_output);
@@ -186,6 +198,10 @@ impl Interface {
         } else {
             status_top
         };
+        if state.screen == Screen::Driving {
+            let view = Rect::from_min_max(screen.min, pos2(screen.right(), display_top));
+            show_cab_label(context, view, state);
+        }
         let status_rect = Rect::from_min_max(pos2(screen.left(), status_top), screen.max);
         show_fixed_area(context, "status bar", status_rect, |ui| {
             show_status_bar(ui, status_rect, state, commands);

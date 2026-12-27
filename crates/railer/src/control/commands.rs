@@ -13,12 +13,13 @@ use serde_json::{Map, Value, json};
 
 use crate::actions::Action;
 use crate::app::RunningGame;
+use crate::cab::PartKind;
 use crate::cameras::{View, car_count};
 use crate::driving::ControlChange;
 use crate::game::{GameState, OptionsPage, Screen};
 use crate::renderer::{
-    ActiveProfile, GPU_BUDGET_MILLISECONDS, PASSES, PROFILE_VALUES, Renderer, Screenshot, WhenOff,
-    list_profiles,
+    ActiveProfile, GPU_BUDGET_MILLISECONDS, ModelSummary, PASSES, PROFILE_VALUES, Renderer,
+    Screenshot, WhenOff, list_profiles,
 };
 use crate::scene::Camera;
 use crate::simulation::{Simulation, TrainRequest};
@@ -120,7 +121,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/controls",
         query_parameters: &[],
-        description: "Sets controls of the train, which stay there. Fields: power (-1 full electric brake, to 1 full traction), air_brake (release, hold, apply, emergency), direction (forward, neutral, reverse), horn (off, low, high), and true or false for pantograph_raised, line_breaker_closed, headlights_on, wipers_on, left_doors_open, right_doors_open.",
+        description: "Sets controls of the train, which stay there. Fields: power (-1 full electric brake, to 1 full traction), air_brake (release, hold, apply, emergency), direction (forward, neutral, reverse), horn (off, low, high), and true or false for pantograph_raised, line_breaker_closed, headlights_on, wipers_on, cab_light_on, left_doors_open, right_doors_open.",
         example_arguments: r#"-d '{"air_brake":"release","power":0.6}'"#,
         handler: change_controls,
     },
@@ -131,6 +132,30 @@ pub static COMMANDS: &[Command] = &[
         description: "Does what a key does. Fields: action (increase_traction, increase_electric_brake, apply_air_brake, release_air_brake, emergency_brake, direction_forward, direction_reverse, pantograph, left_doors, right_doors, high_horn, low_horn, headlights, wipers, cab_view, external_view, trackside_view, driving_display, train_forces, rendering_time, pause_menu), and held (true, then false) for the first four and the two horns.",
         example_arguments: r#"-d '{"action":"left_doors"}'"#,
         handler: perform_action,
+    },
+    Command {
+        method: "GET",
+        path: "/cab",
+        query_parameters: &[],
+        description: "Parts of the cab of the leading vehicle: node, what it represents, kind (lever, button, gauge, lamp, screen), title, state as written in its label, and position (of a lever, a button or a gauge, from 0, the start of its movement, to 1). An error says why there is no cab.",
+        example_arguments: "",
+        handler: describe_cab,
+    },
+    Command {
+        method: "POST",
+        path: "/cab/click",
+        query_parameters: &[],
+        description: "Uses a part of the cab, as the mouse does. Fields: node (one of the buttons or levers listed by /cab), and for a lever notches (whole number, negative towards the start of its movement).",
+        example_arguments: r#"-d '{"node":"lever_power","notches":2}'"#,
+        handler: click_cab_part,
+    },
+    Command {
+        method: "POST",
+        path: "/cab/hover",
+        query_parameters: &[],
+        description: "Highlights a part of the cab and shows its label, as the pointer does, until another call. Field: node, or null to stop. Seen in the cab view, with ?interface=true for the screenshot.",
+        example_arguments: r#"-d '{"node":"lever_power"}'"#,
+        handler: hover_cab_part,
     },
     Command {
         method: "POST",
@@ -237,8 +262,34 @@ fn describe_state(_input: &CommandInput, game: &mut RunningGame) -> CommandResul
         "rendering": describe_rendering(state, renderer),
         "simulation": describe_simulation(&state.simulation),
         "models": renderer.models().collect::<Vec<_>>(),
-        "instances": state.scene.instances,
+        "instances": describe_instances(state, renderer),
     })))
+}
+
+fn describe_instances(state: &GameState, renderer: &Renderer) -> Vec<Value> {
+    let models: Vec<&ModelSummary> = renderer.models().collect();
+    state
+        .scene
+        .instances
+        .iter()
+        .map(|instance| {
+            let model = models[instance.model.0];
+            let node = instance.node.and_then(|drawn_node| {
+                model
+                    .nodes
+                    .iter()
+                    .find(|node| node.drawn_node == Some(drawn_node))
+            });
+            json!({
+                "instance_id": instance.instance_id,
+                "model": model.identifier,
+                "node": node.map(|node| &node.name),
+                "position": instance.position,
+                "orientation": instance.orientation,
+                "scale": instance.scale,
+            })
+        })
+        .collect()
 }
 
 fn describe_view(state: &GameState) -> Value {
@@ -263,6 +314,7 @@ fn describe_controls(state: &GameState) -> Value {
         "horn": controls.horn,
         "headlights_on": controls.headlights_on,
         "wipers_on": controls.wipers_on,
+        "cab_light_on": controls.cab_light_on,
         "left_doors": train.door_state(Side::Left),
         "right_doors": train.door_state(Side::Right),
     })
@@ -352,6 +404,8 @@ fn describe_vehicle(vehicle: &Vehicle) -> Value {
         "brake_pipe_bar": vehicle.brake_pipe_bar,
         "motor_cylinder_bar": status.motor_cylinder_bar,
         "trailer_cylinder_bar": status.trailer_cylinder_bar,
+        "main_reservoir_bar": status.main_reservoir_bar,
+        "is_compressor_running": status.is_compressor_running,
         "rear_coupler_force_newtons": vehicle.rear_coupler_force,
     })
 }
@@ -418,6 +472,75 @@ fn perform_action(input: &CommandInput, game: &mut RunningGame) -> CommandResult
         }
     }
     Ok(driving_reply(&mut game.state))
+}
+
+fn describe_cab(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    cab_reply(&game.state)
+}
+
+fn cab_reply(state: &GameState) -> CommandResult {
+    let cab = state.known_cab().map_err(refused)?;
+    let Some(train) = state.simulation.player_train() else {
+        return Err(ControlError::new(
+            400,
+            "there is no train to drive: start a trip first",
+        ));
+    };
+    let parts: Vec<Value> = cab
+        .parts()
+        .iter()
+        .map(|part| {
+            let kind = part.function.kind();
+            let has_position = matches!(kind, PartKind::Lever | PartKind::Button | PartKind::Gauge);
+            json!({
+                "node": part.node_name,
+                "represents": part.function,
+                "kind": kind,
+                "title": part.function.title(),
+                "state": part.function.describe(train),
+                "position": has_position.then(|| part.position(train, false)),
+            })
+        })
+        .collect();
+    Ok(CommandOutput::Json(json!({
+        "folder": cab.folder(),
+        "eye_point": cab.eye_point,
+        "parts": parts,
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CabClickRequest {
+    node: String,
+    #[serde(default)]
+    notches: Option<i32>,
+}
+
+fn click_cab_part(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let request: CabClickRequest = parse_body(input)?;
+    let state = &mut game.state;
+    state
+        .click_cab_part(&request.node, request.notches)
+        .map_err(refused)?;
+    state.update_view(Duration::ZERO);
+    cab_reply(state)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CabHoverRequest {
+    node: Option<String>,
+}
+
+fn hover_cab_part(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let request: CabHoverRequest = parse_body(input)?;
+    let state = &mut game.state;
+    state
+        .hover_cab_part(request.node.as_deref())
+        .map_err(refused)?;
+    state.update_view(Duration::ZERO);
+    cab_reply(state)
 }
 
 #[derive(Deserialize)]
@@ -585,6 +708,7 @@ fn take_screenshot(input: &CommandInput, game: &mut RunningGame) -> CommandResul
     };
     let width = pixel_count(input, "width")?.unwrap_or(default_width);
     let height = pixel_count(input, "height")?.unwrap_or(default_height);
+    game_interface.cab_screens.draw(state, renderer);
     let interface = is_interface_included(input)?
         .then(|| game_interface.run_for_screenshot(width, height, state, renderer));
     renderer

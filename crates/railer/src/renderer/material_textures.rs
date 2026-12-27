@@ -7,6 +7,8 @@ use super::fullscreen_pass::{FullscreenPass, create_bind_group};
 use super::pipelines::{BindGroupLayouts, Pipelines};
 
 pub const TEXTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+/// Of the view the interface draws on: it encodes sRGB by itself.
+pub const SCREEN_DRAWING_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Keeps the sides of a train sharp when they are seen at an angle.
 const ANISOTROPY: u16 = 16;
 
@@ -14,6 +16,18 @@ pub struct MaterialTextures {
     sampler: wgpu::Sampler,
     /// For the materials without a texture.
     pub white: wgpu::BindGroup,
+}
+
+/// The image of a screen of the cab.
+pub struct ScreenTexture {
+    pub texture: wgpu::Texture,
+    pub bind_group: wgpu::BindGroup,
+}
+
+impl ScreenTexture {
+    pub fn size(&self) -> [u32; 2] {
+        [self.texture.width(), self.texture.height()]
+    }
 }
 
 impl MaterialTextures {
@@ -51,36 +65,14 @@ impl MaterialTextures {
             image.width,
             image.height
         );
-        let level_count = largest_side.ilog2() + 1;
+        let level_count = mip_level_count(image.width, image.height);
         let texture = create_texture(device, image.width, image.height, level_count);
         write_pixels(queue, &texture, &to_rgba(image)?);
 
-        let level_view = |base_mip_level| {
-            texture.create_view(&wgpu::TextureViewDescriptor {
-                base_mip_level,
-                mip_level_count: Some(1),
-                ..Default::default()
-            })
-        };
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("mipmaps"),
         });
-        for level in 1..level_count {
-            let larger_level = create_bind_group(
-                device,
-                "mipmap",
-                &layouts.input_image,
-                &[wgpu::BindingResource::TextureView(&level_view(level - 1))],
-            );
-            FullscreenPass {
-                label: "mipmap",
-                pipeline: &pipelines.mipmap,
-                bind_groups: &[&larger_level],
-                outputs: &[&level_view(level)],
-                timestamp_writes: None,
-            }
-            .encode(&mut encoder);
-        }
+        encode_mipmaps(device, &mut encoder, layouts, pipelines, &texture);
         queue.submit([encoder.finish()]);
         Ok(bind_texture(
             device,
@@ -89,6 +81,57 @@ impl MaterialTextures {
             &self.sampler,
         ))
     }
+
+    /// Black until something is drawn on it.
+    pub fn create_screen(
+        &self,
+        device: &wgpu::Device,
+        layouts: &BindGroupLayouts,
+        [width, height]: [u32; 2],
+    ) -> ScreenTexture {
+        let texture = create_texture(device, width, height, mip_level_count(width, height));
+        ScreenTexture {
+            bind_group: bind_texture(device, &layouts.material, &texture, &self.sampler),
+            texture,
+        }
+    }
+}
+
+/// Fills the smaller levels from the largest one.
+pub fn encode_mipmaps(
+    device: &wgpu::Device,
+    encoder: &mut wgpu::CommandEncoder,
+    layouts: &BindGroupLayouts,
+    pipelines: &Pipelines,
+    texture: &wgpu::Texture,
+) {
+    let level_view = |base_mip_level| {
+        texture.create_view(&wgpu::TextureViewDescriptor {
+            base_mip_level,
+            mip_level_count: Some(1),
+            ..Default::default()
+        })
+    };
+    for level in 1..texture.mip_level_count() {
+        let larger_level = create_bind_group(
+            device,
+            "mipmap",
+            &layouts.input_image,
+            &[wgpu::BindingResource::TextureView(&level_view(level - 1))],
+        );
+        FullscreenPass {
+            label: "mipmap",
+            pipeline: &pipelines.mipmap,
+            bind_groups: &[&larger_level],
+            outputs: &[&level_view(level)],
+            timestamp_writes: None,
+        }
+        .encode(encoder);
+    }
+}
+
+fn mip_level_count(width: u32, height: u32) -> u32 {
+    width.max(height).ilog2() + 1
 }
 
 fn create_texture(
@@ -111,7 +154,7 @@ fn create_texture(
         usage: wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::COPY_DST
             | wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
+        view_formats: &[SCREEN_DRAWING_FORMAT],
     })
 }
 
