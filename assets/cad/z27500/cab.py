@@ -1,7 +1,8 @@
 """Driving cab, seen from the seat. Same origin and axes as the motor car `car_m1`.
 
-The sources are cab_frame.py (measured places), cab_dials.py (printed faces), cab_parts.py (moving parts),
-cab_desk.py, cab_room.py and cab_controls.py.
+The sources are cab_frame.py (measured places), cab_materials.py (finishes), cab_dials.py (printed faces),
+cab_parts.py (moving parts), cab_desk.py, cab_room.py, cab_bulkhead.py, cab_seat.py and cab_controls.py.
+cab_build.py runs every step.
 """
 
 from pathlib import Path

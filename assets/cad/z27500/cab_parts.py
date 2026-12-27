@@ -1,11 +1,12 @@
 """Moving, clickable and lit parts of the cab: where they are and how they move.
 
-python assets/cad/z27500/cab_parts.py
+python assets/cad/z27500/cab_parts.py [CAB.ron]
 
 Writes `cab.ron` beside the model and prints the table of REFERENCES.md. The engine reads the file
 with crates/railer/src/cab/cab_file.rs. Its axes are x to the left, y upwards, z to the front.
 """
 
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -153,5 +154,6 @@ def table():
 
 
 if __name__ == "__main__":
-    OUTPUT.write_text(cab_file(), encoding="utf-8", newline="\n")
+    output = Path(sys.argv[1]) if len(sys.argv) > 1 else OUTPUT
+    output.write_text(cab_file(), encoding="utf-8", newline="\n")
     print(table())

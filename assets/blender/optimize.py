@@ -19,6 +19,13 @@ Options for cabs:
 --emissive MATERIAL [...]   materials that give light, in their own hue at full strength. The engine
                             sets how much.
 --detail-levels COUNT       number of reduced levels, 2 when not given.
+--keep-detail NODE [...]    nodes without reduced levels: the engine always draws their full mesh. A thin
+                            part, such as the needle of a dial, does not survive an automatic reduction.
+--bevel MILLIMETRES         cuts the hard outer edges at this width and shades them round. Edges of
+                            open sheets and of textured faces stay as they are.
+--bevel-width MATERIAL=MILLIMETRES [...]
+                            width for the edges of a material, 0 to keep them sharp. Between two
+                            materials, the smaller width counts.
 """
 
 import argparse
@@ -42,6 +49,11 @@ SMOOTH_ANGLE = math.radians(37)
 DETAIL_LEVELS = [("_LOD1", 0.25, 0.03), ("_LOD2", 0.05, 0.12)]
 # Parts this simple are not reduced.
 SIMPLE_TRIANGLES = 12
+# An edge is cut by at most this share of the shortest edge that it meets.
+LARGEST_BEVEL_SHARE = 0.3
+# Metres. Finer cuts would not show.
+SMALLEST_BEVEL = 0.00012
+BEVEL_LAYER = "bevel"
 
 
 def parse_arguments():
@@ -54,6 +66,9 @@ def parse_arguments():
     parser.add_argument("--unwrap", type=Path, metavar="MODULE.py")
     parser.add_argument("--emissive", nargs="+", default=[], metavar="MATERIAL")
     parser.add_argument("--detail-levels", type=int, default=len(DETAIL_LEVELS), choices=range(1, len(DETAIL_LEVELS) + 1))
+    parser.add_argument("--keep-detail", nargs="+", default=[], metavar="NODE")
+    parser.add_argument("--bevel", type=float, default=0, metavar="MILLIMETRES")
+    parser.add_argument("--bevel-width", nargs="+", default=[], metavar="MATERIAL=MILLIMETRES")
     return parser.parse_args(sys.argv[sys.argv.index("--") + 1 :])
 
 
@@ -156,12 +171,69 @@ def unwrap(mesh, node, origin, textured, texture_coordinates):
 def shade_by_angle(mesh):
     geometry = bmesh.new()
     geometry.from_mesh(mesh)
+    bevelled = geometry.faces.layers.int.get(BEVEL_LAYER)
     for face in geometry.faces:
         face.smooth = True
     for edge in geometry.edges:
-        edge.smooth = edge.is_manifold and edge.calc_face_angle() < SMOOTH_ANGLE
+        is_bevelled = bevelled is not None and any(face[bevelled] for face in edge.link_faces)
+        edge.smooth = edge.is_manifold and (is_bevelled or edge.calc_face_angle() < SMOOTH_ANGLE)
     geometry.to_mesh(mesh)
     geometry.free()
+
+
+def bevel_components(edges):
+    """Groups of edges that share vertices."""
+    unvisited = set(edges)
+    while unvisited:
+        front = [unvisited.pop()]
+        component = list(front)
+        while front:
+            for vertex in front.pop().verts:
+                for edge in vertex.link_edges:
+                    if edge in unvisited:
+                        unvisited.remove(edge)
+                        front.append(edge)
+                        component.append(edge)
+        yield component
+
+
+def bevel_hard_edges(node, width_of_material):
+    """Cuts the hard outer edges, then lets the large faces decide the normals: they stay flat."""
+    mesh = node.data
+    widths = [width_of_material(material) for material in mesh.materials]
+    geometry = bmesh.new()
+    geometry.from_mesh(mesh)
+    bevelled = geometry.faces.layers.int.new(BEVEL_LAYER)
+    width_of_edge = lambda edge: min(widths[face.material_index] for face in edge.link_faces)
+    hard_edges = [
+        edge
+        for edge in geometry.edges
+        if edge.is_manifold and edge.is_convex and edge.calc_face_angle() >= SMOOTH_ANGLE and width_of_edge(edge) > 0
+    ]
+    edges_by_width = {}
+    for component in bevel_components(hard_edges):
+        vertices = {vertex for edge in component for vertex in edge.verts}
+        shortest = min(edge.calc_length() for vertex in vertices for edge in vertex.link_edges)
+        width = min(shortest * LARGEST_BEVEL_SHARE, *(width_of_edge(edge) for edge in component))
+        if width >= SMALLEST_BEVEL:
+            edges_by_width.setdefault(round(width, 5), []).extend(component)
+    for width, edges in edges_by_width.items():
+        result = bmesh.ops.bevel(
+            geometry, geom=edges, offset=width, offset_type="OFFSET", segments=1, profile=0.5,
+            affect="EDGES", clamp_overlap=False, loop_slide=True, material=-1,
+        )  # fmt: skip
+        for face in result["faces"]:
+            face[bevelled] = 1
+    geometry.to_mesh(mesh)
+    geometry.free()
+    shade_by_angle(mesh)
+    mesh.attributes.remove(mesh.attributes[BEVEL_LAYER])
+    select_only([node])
+    modifier = node.modifiers.new("normals", "WEIGHTED_NORMAL")
+    modifier.keep_sharp = True
+    # The largest face of a corner decides nearly alone.
+    modifier.weight = 100
+    bpy.ops.object.modifier_apply(modifier=modifier.name)
 
 
 def select_only(items):
@@ -253,7 +325,8 @@ def hand_made_suffix(path, group):
     return f"_{first}" if any(first == suffix[1:] for suffix, *_ in DETAIL_LEVELS) else ""
 
 
-def build_nodes(parts, textured_names=(), texture_coordinates=None):
+def build_nodes(parts, textured_names=(), texture_coordinates=None, bevel_widths=None, kept_nodes=()):
+    """`bevel_widths`: metres by name of material, and under None for the others."""
     origins, parts = find_moving_parts(parts)
     meshes, materials = {(group, ""): [] for group in origins}, {}
     for part in parts:
@@ -267,6 +340,11 @@ def build_nodes(parts, textured_names=(), texture_coordinates=None):
         meshes.setdefault((group, hand_made_suffix(part.name, group)), []).append(mesh)
     bpy.data.batch_remove(list(bpy.data.objects))
     nodes = {group: join_group(group.rpartition("/")[2], meshes[group, ""]) for group in origins}
+    if bevel_widths:
+        names = {material: name for name, material in materials.items()}
+        width_of_material = lambda material: bevel_widths.get(names[material], bevel_widths[None])
+        for node in nodes.values():
+            bevel_hard_edges(node, width_of_material)
     for group, node in nodes.items():
         parent = enclosing_group(group, origins)
         node.location = origins[group] - (origins[parent] if parent else Vector())
@@ -274,7 +352,7 @@ def build_nodes(parts, textured_names=(), texture_coordinates=None):
         for level in DETAIL_LEVELS:
             if (group, level[0]) in meshes:
                 add_hand_made_level(node, level[0], meshes[group, level[0]])
-            else:
+            elif node.name not in kept_nodes:
                 add_detail_level(node, *level)
     for material in list(bpy.data.materials):
         if material not in materials.values():
@@ -315,7 +393,7 @@ def refer_to_textures(path, textures):
     path.write_bytes(struct.pack("<III", 0x46546C67, 2, 12 + len(chunks)) + chunks)
 
 
-def check_output(path, expected, max_triangles):
+def check_output(path, expected, max_triangles, kept_nodes=()):
     gltf = read_gltf_header(path)
     counts = {}
     for node in gltf["nodes"]:
@@ -323,9 +401,12 @@ def check_output(path, expected, max_triangles):
             primitives = gltf["meshes"][node["mesh"]]["primitives"]
             counts[node["name"]] = sum(gltf["accessors"][item["indices"]]["count"] // 3 for item in primitives)
     suffixes = ["", *(level[0] for level in DETAIL_LEVELS)]
-    missing = [name + suffix for name in expected for suffix in suffixes if not counts.get(name + suffix)]
+    missing = [name + suffix for name in expected for suffix in (suffixes[:1] if name in kept_nodes else suffixes) if not counts.get(name + suffix)]
     if missing:
         raise ValueError(f"missing or empty nodes: {', '.join(missing)}")
+    # What is drawn at each level.
+    for name in kept_nodes:
+        counts.update({name + suffix: counts[name] for suffix in suffixes})
     names = sorted(name for name in counts if "_LOD" not in name)
     print(f"{'node':<20}" + "".join(f"{suffix or 'full':>10}" for suffix in suffixes))
     for name in names:
@@ -341,7 +422,12 @@ def main():
     textures = dict(item.split("=", 1) for item in arguments.texture)
     texture_coordinates = load_unwrap(arguments.unwrap) if arguments.unwrap else None
     del DETAIL_LEVELS[arguments.detail_levels :]
-    build_nodes(import_parts(arguments.input), textures, texture_coordinates)
+    bevel_widths = None
+    if arguments.bevel or arguments.bevel_width:
+        widths = {None: arguments.bevel, **dict(item.split("=", 1) for item in arguments.bevel_width)}
+        bevel_widths = {name: float(width) / 1000 for name, width in widths.items()}
+        bevel_widths.update(dict.fromkeys(textures, 0))
+    build_nodes(import_parts(arguments.input), textures, texture_coordinates, bevel_widths, arguments.keep_detail)
     for name in arguments.emissive:
         light_up(name)
     arguments.output.parent.mkdir(parents=True, exist_ok=True)
@@ -354,7 +440,7 @@ def main():
     )
     if textures:
         refer_to_textures(arguments.output, textures)
-    check_output(arguments.output, arguments.expect, arguments.max_triangles)
+    check_output(arguments.output, arguments.expect, arguments.max_triangles, arguments.keep_detail)
 
 
 try:
