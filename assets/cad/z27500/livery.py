@@ -170,7 +170,7 @@ def weathered(image):
         clouds, streaks = layered_noise(shape, (90, 240), random), layered_noise(shape, (255, 7), random)
         fine = noise(shape, (2, 2), random)
         grime = {
-            DUST: fade(heights, 1150, 300) * (0.2 + 0.5 * clouds) * (0.75 + 0.5 * streaks) * 1.1,
+            DUST: fade(heights, 1100, 260) * (0.35 + 0.55 * clouds) * (0.75 + 0.5 * streaks) * 1.1,
             BRAKE_DUST: sum(
                 np.exp(-(((along - pivot) / (1900 if motor else 1700)) ** 2)) for pivot, motor in ((MOTOR_PIVOT, True), (MOTOR_CAR_LENGTH, False), (TRAIN_LENGTH / 2, False))
             ) * fade(heights, 1500, 420) * (0.15 + 0.6 * clouds) * 0.7,

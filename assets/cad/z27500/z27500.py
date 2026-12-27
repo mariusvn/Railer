@@ -4,8 +4,16 @@ Origin: middle of the train, at rail level. A group named LOD1 or LOD2 is a leve
 hand; assets/blender/optimize.py makes the others.
 """
 
+import importlib
+import sys
 from functools import lru_cache
 from pathlib import Path
+
+if not __package__:
+    # `cad run` finds the package of a script only when it declares a CAD model.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+    __package__ = "assets.cad.z27500"
+    importlib.import_module(__package__)
 
 from . import bogies, cars, nose, pantograph, side_layout
 from .body_shape import front_panel

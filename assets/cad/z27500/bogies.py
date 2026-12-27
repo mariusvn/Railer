@@ -364,11 +364,9 @@ def motor_bogie():
         chamfered_box(mesh, "underframe_grey", across(side, 1140, 1232), (110, 220), (905, 928), 6)
         damper(mesh, (side * 1270, -78, 440), (side * 1270, -78, 890), 40)
         chamfered_box(mesh, FRAME, across(side, 1060, 1290), (-110, -46), (404, 424), 5)
-        # Yaw damper, along the frame.
-        damper(mesh, (side * 1168, 560, 640), (side * 1150, 1180, 770), 36, axis=(0, 0, 1))
         # Maker's plate, wheelbase and plug sockets.
         chamfered_box(mesh, "galvanised", across(side, 1064, 1068), (500, 620), (500, 570), 1)
-        write_wheelbase(mesh, side, 800 if side > 0 else -800, 745, "> 2,30m <")
+        write_wheelbase(mesh, side, 800 if side > 0 else -800, 758, "> 2,30m <", 44)
         for index in range(3):
             path = [(side * 1100, 420 + index * 30, 560), (side * 1130, 380 + index * 30, 700), (side * 1110, 300 + index * 34, 830), (side * 1080, 260 + index * 34, 928)]
             corrugated_hose(mesh, "conduit", path, 14, 22, 5)
@@ -392,10 +390,10 @@ def motor_bogie():
     return mesh
 
 
-def write_wheelbase(mesh, side, y, z, string):
+def write_wheelbase(mesh, side, y, z, string, height):
     place = lambda s, height, depth: (side * (WEB_X[1] + 1 - depth), s, height)
     drawn = FacetMesh()
-    lettering.text(drawn, place, y, z, 44, string, reading=side)
+    lettering.text(drawn, place, y, z, height, string, reading=side)
     mesh.add(drawn if side > 0 else drawn.reversed())
 
 
@@ -427,7 +425,7 @@ def jacobs_bogie():
         chamfered_box(mesh, "brass", across(side, 1088, 1130), (128, 172), (412, 446), 5)
         chamfered_box(mesh, "label_red", across(side, 1104, 1114), (112, 190), (452, 462), 3)
         chamfered_box(mesh, "galvanised", across(side, 1064, 1068), (590 * side - 70, 590 * side + 70), (270, 340), 1)
-        write_wheelbase(mesh, side, 870 if side > 0 else -870, 556, "> 2,80m <")
+        write_wheelbase(mesh, side, 880 if side > 0 else -880, 566, "> 2,80m <", 30)
         stiffener = [(-8, 206), (8, 206), (8, 372), (-8, 372)]
         mesh.prism(FRAME, "x", stiffener, across(side, 1060, 1090))
     chamfered_box(mesh, FRAME, (-960, 960), (-520, 520), (235, 372), 14)
