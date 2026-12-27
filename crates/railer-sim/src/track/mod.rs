@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{Context, ensure};
 
-use crate::format::track::{NodeKind, SegmentEnd, SegmentId, SpeedLimit, TrackFile};
+use crate::format::track::{NodeId, NodeKind, SegmentEnd, SegmentId, SpeedLimit, TrackFile};
 pub use geometry::{SegmentGeometry, TrackPose};
 pub use path::{DirectedSegment, Direction, Path, TrackPosition};
 
@@ -20,6 +20,7 @@ pub struct Track {
     segments: BTreeMap<SegmentId, SegmentGeometry>,
     /// Where a train leaving by one end can enter. A switch stem leads to two ends.
     connections: HashMap<SegmentEnd, Vec<SegmentEnd>>,
+    nodes: HashMap<SegmentEnd, NodeId>,
     speed_limits: Vec<SpeedLimit>,
 }
 
@@ -34,6 +35,16 @@ impl Track {
                 .map(|segment| (segment.id, SegmentGeometry::new(segment)))
                 .collect(),
             connections: HashMap::new(),
+            nodes: file
+                .nodes
+                .iter()
+                .flat_map(|node| {
+                    node.kind
+                        .segment_ends()
+                        .into_iter()
+                        .map(|end| (end, node.id))
+                })
+                .collect(),
             speed_limits: file.speed_limits.clone(),
         };
         for node in &file.nodes {

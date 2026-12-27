@@ -230,9 +230,9 @@ Undo and safe saving from day one: write to a temporary file, then replace. A re
 | 2 | Z 56300 (Régio 2N) | Double-deck, very recognisable |
 | 3 | Régiolis | Comes next, version to be chosen |
 
-We found no source stating which series runs which train on this line: to be confirmed on site.
+The Z 27500 is confirmed on Avignon - Port-Bou by dated photos, and a B 81500 has been photographed there too. Sources in [vehicles/z27500.md](vehicles/z27500.md).
 
-Already known about the Z 27500, from the Compagnons du Rail manual and to be cross-checked: articulated trainset of 3 or 4 cars, 160 km/h, 1,500 V and 25 kV with one pantograph per voltage on the intermediate trailer, one controller for traction and electric braking, another for the air brake. Above 20 km/h, the power cars brake with the electric brake only.
+About the Z 27500, detailed in its [data sheet](vehicles/z27500.md): articulated trainset, 4 cars for the Nîmes and Perpignan sets, 160 km/h, one controller for traction and electric braking, another for the air brake. Built with one pantograph per voltage, but the Occitanie sets only have the 1,500 V one. Above 20 km/h, the motor bogies brake with the electric brake only, while the trailer bogies use air.
 
 Each series has a data sheet with its sources, written **before** the model and the physics: dimensions, masses, tractive effort curve, brakes, voltages, desk, sounds. A value that cannot be found is marked as estimated. Sounds are recorded by us, or under a compatible licence.
 

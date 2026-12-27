@@ -2,6 +2,7 @@
 
 pub mod route;
 pub mod track;
+pub mod vehicle;
 
 use std::path::Path;
 
@@ -58,7 +59,7 @@ fn ensure_finite(name: &str, value: f64) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn ensure_positive(name: &str, value: f64) -> anyhow::Result<()> {
+pub(crate) fn ensure_positive(name: &str, value: f64) -> anyhow::Result<()> {
     ensure!(
         value.is_finite() && value > 0.0,
         "{name}: expected a number above 0, got {value}"

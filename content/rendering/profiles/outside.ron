@@ -1,0 +1,8 @@
+// Clear sky, high sun.
+(
+    version: 1,
+    // A sunny day is about 15 on a light meter. Slightly brighter here, since AgX darkens the image.
+    exposure_ev100: 14.5,
+    sun_illuminance_lux: 100000.0,
+    sky_illuminance_lux: 20000.0,
+)

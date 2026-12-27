@@ -4,7 +4,7 @@ use std::collections::{BinaryHeap, HashMap};
 use anyhow::{Context, ensure};
 
 use super::{Track, TrackPose};
-use crate::format::track::{SegmentEnd, SegmentId};
+use crate::format::track::{NodeId, SegmentEnd, SegmentId};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Direction {
@@ -38,6 +38,8 @@ struct PathStep {
 #[derive(Clone, Debug)]
 pub struct Path {
     steps: Vec<PathStep>,
+    /// Between two consecutive steps, so one fewer than the steps.
+    nodes: Vec<NodeId>,
     length: f64,
 }
 
@@ -110,7 +112,15 @@ impl Path {
             });
             length += segment_length(track, directed_segment.segment)?;
         }
-        Ok(Self { steps, length })
+        let nodes = steps
+            .windows(2)
+            .map(|steps| track.nodes[&steps[0].directed_segment.exit()])
+            .collect();
+        Ok(Self {
+            steps,
+            nodes,
+            length,
+        })
     }
 
     pub fn length(&self) -> f64 {
@@ -119,6 +129,34 @@ impl Path {
 
     pub fn segments(&self) -> impl Iterator<Item = DirectedSegment> {
         self.steps.iter().map(|step| step.directed_segment)
+    }
+
+    /// Nodes met when moving from one distance to another, in order, in either direction. A point
+    /// belongs to the move that reaches it, never to the one that leaves it.
+    pub fn nodes_between(
+        &self,
+        from_distance: f64,
+        to_distance: f64,
+    ) -> impl Iterator<Item = NodeId> {
+        let is_forward = to_distance >= from_distance;
+        let index_after = |distance: f64| {
+            self.steps[1..].partition_point(|step| {
+                if is_forward {
+                    step.start_distance <= distance
+                } else {
+                    step.start_distance < distance
+                }
+            })
+        };
+        let (from_index, to_index) = (index_after(from_distance), index_after(to_distance));
+        let crossed = &self.nodes[from_index.min(to_index)..from_index.max(to_index)];
+        (0..crossed.len()).map(move |index| {
+            if is_forward {
+                crossed[index]
+            } else {
+                crossed[crossed.len() - 1 - index]
+            }
+        })
     }
 
     /// Clamped to the path.

@@ -1,0 +1,45 @@
+// Not a real vehicle: three wagon bodies on shared bogies, to test articulated trainsets.
+(
+    version: 1,
+    name: "Articulated test set",
+    empty_mass_kilograms: 60000,
+    shape: (
+        model: "vehicles/eaos_wagon",
+        length: 46.12,
+        bogies: [
+            (
+                pivot_distance: 2.0,
+                wheelbase: 1.8,
+                wheel_diameter: 0.92,
+                node: "bogie_1",
+                wheelset_nodes: ("wheelset_1", "wheelset_2"),
+            ),
+            (
+                pivot_distance: 16.04,
+                wheelbase: 1.8,
+                wheel_diameter: 0.92,
+                node: "bogie_1",
+                wheelset_nodes: ("wheelset_1", "wheelset_2"),
+            ),
+            (
+                pivot_distance: 30.08,
+                wheelbase: 1.8,
+                wheel_diameter: 0.92,
+                node: "bogie_2",
+                wheelset_nodes: ("wheelset_3", "wheelset_4"),
+            ),
+            (
+                pivot_distance: 44.12,
+                wheelbase: 1.8,
+                wheel_diameter: 0.92,
+                node: "bogie_2",
+                wheelset_nodes: ("wheelset_3", "wheelset_4"),
+            ),
+        ],
+        bodies: [
+            (front_bogie: 0, rear_bogie: 1, node: "body"),
+            (front_bogie: 1, rear_bogie: 2, node: "body"),
+            (front_bogie: 2, rear_bogie: 3, node: "body"),
+        ],
+    ),
+)

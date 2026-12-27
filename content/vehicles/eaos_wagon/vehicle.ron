@@ -1,0 +1,27 @@
+// Dimensions: assets/cad/eaos_wagon/REFERENCES.md. The mass is estimated.
+(
+    version: 1,
+    name: "Eaos open wagon",
+    empty_mass_kilograms: 22000,
+    shape: (
+        model: "vehicles/eaos_wagon",
+        length: 14.04,
+        bogies: [
+            (
+                pivot_distance: 2.52,
+                wheelbase: 1.8,
+                wheel_diameter: 0.92,
+                node: "bogie_1",
+                wheelset_nodes: ("wheelset_1", "wheelset_2"),
+            ),
+            (
+                pivot_distance: 11.52,
+                wheelbase: 1.8,
+                wheel_diameter: 0.92,
+                node: "bogie_2",
+                wheelset_nodes: ("wheelset_3", "wheelset_4"),
+            ),
+        ],
+        bodies: [(front_bogie: 0, rear_bogie: 1, node: "body")],
+    ),
+)
