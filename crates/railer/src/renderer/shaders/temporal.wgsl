@@ -84,17 +84,24 @@ fn history_at(uv: vec2<f32>, weight: f32) -> vec4<f32> {
     return vec4<f32>(compress(color * temporal.history_scale), 1.0) * weight;
 }
 
-// True when what is seen now was hidden behind something nearer in the previous image.
-fn was_hidden(history_uv: vec2<f32>, expected_distance: f32) -> bool {
+// Distances seen around a place of the previous image: the farthest of the 4 nearest pixels, since
+// the jitter moves the edges, then the nearest one among all those `sharp_history` reads.
+fn previous_distances(history_uv: vec2<f32>) -> vec2<f32> {
     let size = vec2<i32>(textureDimensions(history_depth_image));
     let corner = vec2<i32>(floor(history_uv * vec2<f32>(size) - 0.5));
-    // Only the farthest of the four pixels counts, since the jitter moves the edges.
-    var depth = 1.0;
-    for (var index = 0; index < 4; index++) {
-        let pixel = clamp(corner + vec2<i32>(index & 1, index >> 1u), vec2<i32>(0), size - 1);
-        depth = min(depth, textureLoad(history_depth_image, pixel, 0));
+    var farthest_depth = 1.0;
+    var nearest_depth = 0.0;
+    for (var row = -1; row <= 2; row++) {
+        for (var column = -1; column <= 2; column++) {
+            let pixel = clamp(corner + vec2<i32>(column, row), vec2<i32>(0), size - 1);
+            let depth = textureLoad(history_depth_image, pixel, 0);
+            nearest_depth = max(nearest_depth, depth);
+            if (row == 0 || row == 1) && (column == 0 || column == 1) {
+                farthest_depth = min(farthest_depth, depth);
+            }
+        }
     }
-    return linear_depth(depth) < expected_distance * 0.9 - 0.3;
+    return vec2<f32>(linear_depth(farthest_depth), linear_depth(nearest_depth));
 }
 
 fn place_at(pixel: vec2<i32>) -> vec3<f32> {
@@ -163,17 +170,29 @@ fn fragment_temporal(@builtin(position) position: vec4<f32>) -> TemporalOutput {
         || previous_place.w <= 0.0
         || any(history_uv < vec2<f32>(0.0))
         || any(history_uv > vec2<f32>(1.0))
-        || was_hidden(history_uv, expected_distance)
     {
         return temporal_output(from_luma_chroma(current), current.x * current.x);
     }
-
+    // Nearer than this, something else was in front in the previous image.
+    let nearer_limit = expected_distance * 0.9 - 0.3;
+    let old_distances = previous_distances(history_uv);
     let mean = sum / 9.0;
+    if old_distances.x < nearer_limit {
+        // Just uncovered: a single sample is grainy, so the pixels around help until there is a past.
+        let first = mix(current, mean, 0.6);
+        return temporal_output(max(from_luma_chroma(first), vec3<f32>(0.0)), first.x * first.x);
+    }
+
     let deviation = sqrt(max(sum_of_squares / 9.0 - mean * mean, vec3<f32>(0.0)));
     let old_color = to_luma_chroma(sharp_history(history_uv));
     // Details thinner than a pixel, such as distant sleepers, appear in one image and not in the
     // next. The pixels around do not show it, only the past does.
-    let squared_luma = textureSampleLevel(history_color_image, history_sampler, history_uv, 0.0).a;
+    var squared_luma = textureSampleLevel(history_color_image, history_sampler, history_uv, 0.0).a;
+    if old_distances.y < nearer_limit {
+        // A thin object, such as a mast, has just left: its passage is not a usual change, and would
+        // leave a trail.
+        squared_luma = 0.0;
+    }
     // Near the camera nothing is that thin: a change there is a moving shadow, which must not trail.
     let usual_change = sqrt(max(squared_luma - old_color.x * old_color.x, 0.0))
         * smoothstep(0.15, 0.35, surface_per_pixel(pixel));
@@ -184,6 +203,7 @@ fn fragment_temporal(@builtin(position) position: vec4<f32>) -> TemporalOutput {
     let history = mean + offset / max(max(excess.x, max(excess.y, excess.z)), 1.0);
 
     let result = mix(history, current, temporal.current_weight);
+    squared_luma = max(squared_luma, history.x * history.x);
     return temporal_output(
         max(from_luma_chroma(result), vec3<f32>(0.0)),
         mix(squared_luma, current.x * current.x, temporal.current_weight),
