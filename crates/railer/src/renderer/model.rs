@@ -75,6 +75,83 @@ pub struct ModelData {
     pub materials: Vec<MaterialData>,
 }
 
+impl ModelData {
+    /// A box between two corners, with an image on its two faces along Z. The rest has the colour of
+    /// the corner of the image.
+    pub fn plate(identifier: &str, image: ImageData, minimum: Vec3, maximum: Vec3) -> Self {
+        let center = (minimum + maximum) * 0.5;
+        let half_size = (maximum - minimum) * 0.5;
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
+        for (right, up) in [
+            (Vec3::X, Vec3::Y),
+            (Vec3::NEG_X, Vec3::Y),
+            (Vec3::Z, Vec3::Y),
+            (Vec3::NEG_Z, Vec3::Y),
+            (Vec3::X, Vec3::NEG_Z),
+            (Vec3::X, Vec3::Z),
+        ] {
+            let normal = right.cross(up);
+            let first = vertices.len() as u32;
+            indices.extend([0, 1, 2, 0, 2, 3].map(|corner| first + corner));
+            for (across, upwards) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                let corner = normal + right * across + up * upwards;
+                vertices.push(Vertex {
+                    position: (center + half_size * corner).to_array(),
+                    normal: normal.to_array(),
+                    texture_coordinates: if normal.z == 0.0 {
+                        [0.0, 0.0]
+                    } else {
+                        [0.5 + 0.5 * across, 0.5 - 0.5 * upwards]
+                    },
+                    axis_offset: [0.0; 3],
+                    half_width: 0.0,
+                });
+            }
+        }
+        let material = Material {
+            base_color: [1.0; 4],
+            metallic: 0.0,
+            roughness: 0.5,
+            emitted_luminance: 0.0,
+            double_sided: false,
+            is_glass: false,
+        };
+        Self {
+            summary: Arc::new(ModelSummary {
+                identifier: identifier.to_owned(),
+                minimum: minimum.to_array(),
+                maximum: maximum.to_array(),
+                size_metres: (maximum - minimum).to_array(),
+                triangle_count: indices.len() / 3,
+                nodes: Vec::new(),
+                materials: vec!["plate".to_owned()],
+            }),
+            drawn_nodes: vec![DrawnNode {
+                name: "plate".to_owned(),
+                transform: Mat4::IDENTITY,
+                detail_levels: vec![DetailLevel {
+                    transform: Mat4::IDENTITY,
+                    primitives: vec![DrawnPrimitive {
+                        index_range: 0..indices.len() as u32,
+                        base_vertex: 0,
+                        material: 0,
+                    }],
+                }],
+                sphere_center: center,
+                sphere_radius: half_size.length(),
+            }],
+            vertices,
+            indices,
+            materials: vec![MaterialData {
+                material,
+                surface_color: material.base_color,
+                base_color_image: Some(image),
+            }],
+        }
+    }
+}
+
 pub struct DrawnNode {
     pub name: String,
     /// From node space to model space.

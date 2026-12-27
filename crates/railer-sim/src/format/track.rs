@@ -162,6 +162,13 @@ pub struct Platform {
     pub side: Side,
     /// Above the top of the rails.
     pub height: f64,
+    /// Lamp posts, benches, signs and the like are placed by rule. False leaves the platform bare.
+    #[serde(default = "yes")]
+    pub is_furnished: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Seen going from the start of a segment to its end, or towards the front of a train.
@@ -492,6 +499,8 @@ mod tests {
         let track: TrackFile = parse(VALID_TRACK).unwrap();
         assert_eq!(track.segments[0].length(), 200.0);
         assert_eq!(track.segments[0].layout[1].curvatures(), (0.0, -0.002));
+        // Files from before this field.
+        assert!(track.platforms[0].is_furnished);
 
         for (valid_text, faulty_text, expected_message) in [
             ("version: 1", "version: 2", "version"),

@@ -20,8 +20,12 @@ pub struct NaturalTile {
 pub struct Water {
     /// Height of the surface of each body of water.
     pub levels: Vec<f32>,
-    /// For each sample, 0 when it is dry, or 1 more than an index in `levels`.
+    /// For each sample, 0 when it is dry, or 1 more than an index in `levels`. On a smoothed shore, the
+    /// samples just above the water have one too.
     pub bodies: Vec<u8>,
+    /// Of the water around each sample: 0.5 on the water line. Not in the files, empty before
+    /// `WaterAround::smooth_shores`.
+    pub shares: Vec<f32>,
 }
 
 impl Water {

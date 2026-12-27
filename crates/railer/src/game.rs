@@ -23,6 +23,7 @@ use crate::fast_run::{FastRun, FastRunRequest};
 use crate::input::InputState;
 use crate::loading::Loading;
 use crate::night::{Darkness, lit_object};
+use crate::platform_furniture::PlatformFurniture;
 use crate::rain::{RainMemory, WetCab};
 use crate::renderer::{CpuStep, MeteringArea, Renderer, direction_to_sun};
 use crate::scene::{Camera, ModelInstance, Scene};
@@ -88,6 +89,7 @@ pub struct LoadedRoute {
     pub track_points: Vec<DVec3>,
     pub terrain: Terrain,
     pub objects: Vec<ModelInstance>,
+    pub furniture: PlatformFurniture,
     /// Missing during a test drive: the editor then shows the surroundings, and has their grass.
     pub streaming: Option<Streaming>,
 }
@@ -288,11 +290,12 @@ impl GameState {
         self.simulation
             .add_instances(&placed_vehicles, is_cab_view, darkness, instances, lamps);
         if let Some(route) = &self.loaded_route {
-            let objects = route.objects.iter();
+            let objects = route.objects.iter().chain(&route.furniture.instances);
             instances.extend(objects.map(|object| lit_object(object, darkness, lamps)));
         }
         if let Some(editor) = &self.editor {
-            instances.extend(editor.object_instances());
+            let objects = editor.object_instances();
+            instances.extend(objects.map(|object| lit_object(&object, darkness, lamps)));
         }
         self.scene.metering_area = MeteringArea::default();
         if is_cab_view {

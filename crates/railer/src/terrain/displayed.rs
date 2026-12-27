@@ -12,6 +12,7 @@ use glam::DVec2;
 
 use super::ground_track::{Contact, EarthworkSlopes, INFLUENCE, Piece, TunnelOpening};
 use super::natural::{NaturalTile, natural_heights};
+use super::shore::{BEACH_RISE, WaterAround};
 use super::{
     BLOCK_QUADS, COARSEST_LEVEL, FINEST_INTERVALS, SAMPLE_SPACING, TileCoordinates, for_each_row,
     surface_height,
@@ -37,6 +38,9 @@ const SAME_SIDE_PENALTY: f64 = 20.0;
 /// Share of the influence of a track after which the slopes fade into the natural ground, where
 /// they did not reach it.
 const FADE_START: f64 = 0.8;
+/// Metres above the water up to which a bank is flattened at the coarser levels of detail. Higher, it
+/// is a quay or an embankment, which would be missed.
+const LARGEST_FLATTENED_BANK: f32 = 2.5;
 /// Tracks taken into account to find those on each side of a point.
 const NEAREST_COUNT: usize = 4;
 
@@ -58,7 +62,8 @@ pub struct DisplayedTile {
     pub heights: Vec<f32>,
     /// Lowest and highest point of each block, above the base, in the same order.
     pub block_extents: Vec<[f32; 2]>,
-    /// Of the water above each sample of the finest level, 0 when it is dry. Empty without water.
+    /// Of the water above each sample of the finest level. Negative on dry ground: the metres down to
+    /// the water beside a shore, and infinite elsewhere. Empty without water.
     pub water_depths: Vec<f32>,
     pub openings: Vec<TunnelOpening>,
 }
@@ -96,11 +101,13 @@ pub fn levels(finest_intervals: usize) -> impl Iterator<Item = LevelLayout> {
 }
 
 impl DisplayedTile {
+    /// `water` has already smoothed the shores of `natural`: it is missing far from any water.
     /// `near_runs` comes from `GroundTrack::runs_near`. `neighbour_intervals` is the detail of the
     /// displayed tiles to the north, south, west and east, where there are some.
     pub fn new(
         coordinates: TileCoordinates,
         natural: &NaturalTile,
+        water_around: Option<WaterAround>,
         near_runs: &[Vec<Piece>],
         slopes: EarthworkSlopes,
         neighbour_intervals: [Option<usize>; 4],
@@ -132,7 +139,7 @@ impl DisplayedTile {
         let ceilings = (!near_runs.is_empty()).then(|| Ceilings::under(near_runs, corner, base));
         let mut water_depths = Vec::new();
         if let Some(water) = &natural.water {
-            water_depths = vec![0.0; heights.len()];
+            water_depths = vec![f32::NEG_INFINITY; heights.len()];
             let ratio = intervals / natural.intervals;
             let nearest = |index: usize| (index + ratio / 2) / ratio;
             for (index, height) in heights.iter_mut().enumerate() {
@@ -141,18 +148,25 @@ impl DisplayedTile {
                 let is_under_track = ceilings
                     .as_ref()
                     .is_some_and(|ceilings| ceilings.at(row, column).is_finite());
-                if let Some(level) = water.level_at(sample) {
+                if let Some(level) = water.level_at(sample)
+                    && !is_under_track
+                {
                     let level = above_base(f64::from(level), base);
-                    if level > *height && !is_under_track {
-                        water_depths[index] = level - *height;
+                    let depth = level - *height;
+                    water_depths[index] = if depth > 0.0 {
                         *height = level;
-                    }
+                        depth
+                    } else {
+                        // A low marsh dries slowly too: the last sample of a shore must look dry.
+                        let share = water.shares.get(sample).copied().unwrap_or(0.5);
+                        depth.min((2.0 * share - 1.0) * BEACH_RISE)
+                    };
                 }
             }
         }
 
         join_edges(&mut heights, intervals, neighbour_intervals);
-        add_coarser_levels(&mut heights, intervals, ceilings);
+        add_coarser_levels(&mut heights, intervals, base, ceilings, water_around);
         Self {
             coordinates,
             intervals,
@@ -434,10 +448,25 @@ fn join_edges(heights: &mut [f32], intervals: usize, neighbour_intervals: [Optio
 }
 
 /// Each level keeps one sample out of two, except near a track, where it follows the platform: the
-/// ground must neither rise above the rails nor leave them in the air.
-fn add_coarser_levels(heights: &mut Vec<f32>, intervals: usize, mut ceilings: Option<Ceilings>) {
+/// ground must neither rise above the rails nor leave them in the air, and beside the water, where it
+/// is flat.
+fn add_coarser_levels(
+    heights: &mut Vec<f32>,
+    intervals: usize,
+    base: f64,
+    mut ceilings: Option<Ceilings>,
+    mut water: Option<WaterAround>,
+) {
     for finer in levels(intervals).take_while(|layout| layout.level < COARSEST_LEVEL) {
         ceilings = ceilings.map(|ceilings| ceilings.at_next_level());
+        // The natural ground can have fewer samples than the displayed one.
+        let water = water
+            .as_mut()
+            .filter(|water| water.intervals() == finer.intervals)
+            .map(|water| {
+                *water = water.at_next_level();
+                &*water
+            });
         for row in 0..=finer.intervals / 2 {
             for column in 0..=finer.intervals / 2 {
                 let kept =
@@ -446,7 +475,13 @@ fn add_coarser_levels(heights: &mut Vec<f32>, intervals: usize, mut ceilings: Op
                     .as_ref()
                     .map(|ceilings| ceilings.at(row, column))
                     .filter(|ceiling| ceiling.is_finite());
-                heights.push(ceiling.unwrap_or(kept));
+                heights.push(ceiling.unwrap_or_else(|| {
+                    water
+                        .and_then(|water| water.level_at(row, column))
+                        .map(|level| above_base(f64::from(level), base))
+                        .filter(|level| kept - level < LARGEST_FLATTENED_BANK)
+                        .map_or(kept, |level| kept.min(level))
+                }));
             }
         }
     }

@@ -20,7 +20,6 @@ mod tests;
 pub mod view;
 pub mod workspace;
 
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -40,11 +39,12 @@ use crate::cameras::View;
 use crate::driving::LeverMemory;
 use crate::game::{GameState, LoadedRoute, Screen};
 use crate::loading::track_points;
+use crate::platform_furniture::PlatformFurniture;
 use crate::platform_mesh::build_platform_meshes;
 use crate::renderer::{Renderer, StaticMeshGroup};
-use crate::scene::{Camera, ModelId, ModelInstance};
-use crate::scenery_objects::object_instance;
-use crate::simulation::{ensure_content_name, model_path};
+use crate::scene::{Camera, ModelInstance};
+use crate::scenery_objects::{ObjectShapes, object_instance};
+use crate::simulation::ensure_content_name;
 use crate::sound_state::SoundState;
 use crate::terrain::{Terrain, terrain_directory};
 use crate::track_mesh::build_track_meshes;
@@ -125,8 +125,9 @@ pub struct Editor {
     ground: EditorGround,
     opened_at: Instant,
     last_drawing: Instant,
-    /// Of the placed objects. Nothing for those that cannot be read: their objects stay invisible.
-    models: BTreeMap<String, Option<ModelId>>,
+    /// Of the placed objects and of the furniture.
+    shapes: ObjectShapes,
+    furniture: PlatformFurniture,
     /// During a test drive: where the camera goes back to.
     camera_before_test: Option<Camera>,
 }
@@ -221,7 +222,8 @@ impl Editor {
             ground: EditorGround::default(),
             opened_at: Instant::now(),
             last_drawing: Instant::now(),
-            models: BTreeMap::new(),
+            shapes: ObjectShapes::default(),
+            furniture: PlatformFurniture::default(),
             camera_before_test: None,
             view: view::EditorView::default(),
         };
@@ -548,20 +550,11 @@ impl Editor {
     fn draw(&mut self, is_urgent: bool, viewer: DVec3, renderer: &mut Renderer) {
         let RouteContent { track, scenery, .. } = self.document.content();
         for object in &scenery.objects {
-            if !self.models.contains_key(&object.model) {
-                let loaded = renderer.load_model(&object.model, &model_path(&object.model));
-                match &loaded {
-                    Ok((_, summary)) => self.problem_finder.set_model_box(
-                        &object.model,
-                        summary.minimum,
-                        summary.maximum,
-                    ),
-                    Err(error) => {
-                        log::warn!("objects without their model {}: {error:#}", object.model);
-                    }
-                }
-                self.models
-                    .insert(object.model.clone(), loaded.ok().map(|(id, _)| id));
+            if !self.shapes.contains(&object.model)
+                && let Some(shape) = self.shapes.load(&object.model, renderer)
+            {
+                self.problem_finder
+                    .set_model_box(&object.model, shape.minimum, shape.maximum);
             }
         }
         let is_drawn = self
@@ -586,6 +579,14 @@ impl Editor {
         }
         if must_wait {
             return;
+        }
+        let has_same_surroundings = self.drawn_scenery.as_ref().is_some_and(|drawn| {
+            are_same(&drawn.objects, &scenery.objects) && are_same_buildings(drawn, scenery)
+        });
+        if !is_drawn || !has_same_surroundings {
+            self.furniture
+                .place(&self.survey.track, scenery, &mut self.shapes, renderer);
+            self.last_drawing = Instant::now();
         }
         if !is_drawn {
             renderer.clear_static_meshes(StaticMeshGroup::Track);
@@ -629,15 +630,16 @@ impl Editor {
         self.opened_at.elapsed().as_secs_f64()
     }
 
-    /// The placed objects, to be drawn with the trains.
+    /// The placed objects and the furniture of the platforms, to be drawn with the trains.
     pub fn object_instances(&self) -> impl Iterator<Item = ModelInstance> {
         let content = self.document.content();
-        content.scenery.objects.iter().filter_map(move |object| {
-            let model = self.models.get(&object.model).copied().flatten()?;
-            Some(object_instance(object, model, |position| {
+        let objects = content.scenery.objects.iter().filter_map(move |object| {
+            let shape = self.shapes.get(&object.model)?;
+            Some(object_instance(object, shape, |position| {
                 elements::ground_height(content, &self.layers, position)
             }))
-        })
+        });
+        objects.chain(self.furniture.instances.iter().cloned())
     }
 }
 
@@ -785,6 +787,7 @@ impl GameState {
             track_points: points,
             terrain: Terrain::default(),
             objects: Vec::new(),
+            furniture: PlatformFurniture::default(),
             streaming: None,
         });
         if let Some(editor) = &mut self.editor {

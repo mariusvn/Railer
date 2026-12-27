@@ -278,7 +278,7 @@ impl TileSource {
     fn object_triangles(&self, ground: &DisplayedTile, corner: DVec3) -> Vec<Triangle> {
         let mut triangles = Vec::new();
         for LoadedObject { object, shape } in &self.objects {
-            let instance = object_instance(object, shape.model, |position| {
+            let instance = object_instance(object, shape, |position| {
                 height_at(ground, DVec2::new(position.x, -position.y))
             });
             let distance = ground

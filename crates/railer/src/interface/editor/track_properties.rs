@@ -545,6 +545,7 @@ pub fn show_platform(
             station,
             track,
             height,
+            is_furnished: None,
         });
     }
 

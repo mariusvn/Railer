@@ -5,7 +5,8 @@ use std::path::Path;
 use railer_sim::format::track::{StructureKind, StructureSection, TrackFile};
 use railer_sim::format::{parse, read_file};
 
-use super::natural::NaturalTile;
+use super::natural::{NaturalTile, Water};
+use super::shore::{Neighbour, WaterAround};
 use super::water::Grid;
 use super::*;
 
@@ -48,6 +49,7 @@ pub fn displayed_tile(coordinates: TileCoordinates, ground_track: &GroundTrack) 
     DisplayedTile::new(
         coordinates,
         &natural_tile(coordinates, FINEST_INTERVALS),
+        None,
         &ground_track.runs_near(coordinates),
         ground_track.slopes,
         [None; 4],
@@ -219,6 +221,7 @@ fn neighbours_share_their_edges() {
     let fine = DisplayedTile::new(
         coordinates,
         &natural_tile(coordinates, FINEST_INTERVALS),
+        None,
         &[],
         EarthworkSlopes::default(),
         [None, None, None, Some(256)],
@@ -350,7 +353,14 @@ fn bodies_that_touch_share_one_level_across_tiles_and_survive_the_disk() {
         assert_eq!(surface(west_tile, 128), surface(east_tile, 0), "row {row}");
     }
 
-    let displayed = DisplayedTile::new(west, west_tile, &[], EarthworkSlopes::default(), [None; 4]);
+    let displayed = DisplayedTile::new(
+        west,
+        west_tile,
+        None,
+        &[],
+        EarthworkSlopes::default(),
+        [None; 4],
+    );
     let lake = west.corner() + DVec2::new(60.0, 35.0) * 15.625;
     let surface = displayed.height_at(finest_level(128), lake).unwrap();
     assert_eq!(surface, 1.0);
@@ -378,4 +388,89 @@ fn bodies_that_touch_share_one_level_across_tiles_and_survive_the_disk() {
     std::fs::write(folder.path.join("tile_3_-7.terrain"), b"RLTR").unwrap();
     assert!(folder.list().is_err());
     std::fs::remove_dir_all(&folder.path).unwrap();
+}
+
+/// Metres into a lake whose shore is straight and crosses the samples at an angle.
+fn depth_into_lake(position: DVec2) -> f64 {
+    (position - DVec2::new(500.0, -480.0)).dot(DVec2::new(0.28, 0.96))
+}
+
+/// The lake as it is imported: its bank is 1 m high, and its edge is a stair.
+fn lake_tile(coordinates: TileCoordinates) -> NaturalTile {
+    let intervals = 128;
+    let is_wet: Vec<bool> = (0..=intervals)
+        .flat_map(|row| (0..=intervals).map(move |column| DVec2::new(column as f64, row as f64)))
+        .map(|sample| depth_into_lake(coordinates.corner() + sample * 7.8125) > 0.0)
+        .collect();
+    NaturalTile {
+        intervals,
+        heights: is_wet
+            .iter()
+            .map(|is_wet| if *is_wet { 0.75 } else { 2.0 })
+            .collect(),
+        water: is_wet.contains(&true).then(|| Water {
+            levels: vec![1.0],
+            bodies: is_wet.iter().map(|is_wet| u8::from(*is_wet)).collect(),
+            shares: Vec::new(),
+        }),
+    }
+}
+
+#[test]
+fn shores_have_no_teeth_at_any_level_of_detail() {
+    let show = |east: i32| {
+        let coordinates = TileCoordinates { east, south: -1 };
+        let mut natural = lake_tile(coordinates);
+        let water = WaterAround::new(&natural, |east, south| {
+            let neighbour = TileCoordinates {
+                east: coordinates.east + east,
+                south: coordinates.south + south,
+            };
+            let water = lake_tile(neighbour).water;
+            Ok(water.map_or(Neighbour::Dry, Neighbour::Wet))
+        });
+        let water = water.unwrap().unwrap().smooth_shores(&mut natural);
+        DisplayedTile::new(
+            coordinates,
+            &natural,
+            Some(water),
+            &[],
+            EarthworkSlopes::default(),
+            [None; 4],
+        )
+    };
+    let (west, east) = (show(0), show(1));
+    let shore_at = |x: f64| DVec2::new(x, -480.0 - (x - 500.0) * 0.28 / 0.96);
+
+    // The water line is straight, where the ground crosses the level of the water.
+    for column in 0..=128 {
+        let depth = |row: usize| f64::from(west.water_depths[row * 129 + column]);
+        let row = (0..128)
+            .find(|row| depth(*row) <= 0.0 && depth(row + 1) > 0.0)
+            .unwrap();
+        let steps = row as f64 + depth(row) / (depth(row) - depth(row + 1));
+        let shore = (shore_at(column as f64 * 7.8125).y + 1000.0) / 7.8125;
+        assert!((steps - shore).abs() < 0.35, "column {column}");
+    }
+    // It lies on flat ground, beside which a bank would look like teeth.
+    for step in 2..98 {
+        let place = shore_at(f64::from(step) * 10.0);
+        for level in 3..=COARSEST_LEVEL {
+            let rise = west.height_at(level, place).unwrap() - 1.0;
+            let largest = if level == 3 { 0.15 } else { 0.002 };
+            assert!(rise.abs() < largest, "level {level} at {place}: {rise}");
+        }
+    }
+    assert_eq!(west.base, east.base);
+    for layout in levels(128) {
+        for row in 0..=layout.intervals {
+            let first = layout.first_sample + row * (layout.intervals + 1);
+            assert_eq!(
+                west.heights[first + layout.intervals],
+                east.heights[first],
+                "level {}, row {row}",
+                layout.level
+            );
+        }
+    }
 }

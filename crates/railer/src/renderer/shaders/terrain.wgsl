@@ -376,7 +376,8 @@ fn fragment_terrain(fragment: TerrainFragment) -> GeometryOutput {
         roughness = mix(soil.roughness, 0.95, image_share);
     }
 
-    // Damp sand and mud along the shore, then the water itself.
+    // Damp sand and mud along the shore, then the water itself: 0.25 is the water line. It comes from
+    // the depth, and not from the triangles, which are flat around it.
     let wetness = smoothstep(0.2, 0.3, surroundings.r);
     let dampness = smoothstep(0.02, 0.18, surroundings.r);
     color *= mix(1.0, 0.55, dampness);

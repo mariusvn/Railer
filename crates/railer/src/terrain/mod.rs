@@ -9,6 +9,7 @@ mod files;
 mod ground_track;
 mod loader;
 mod natural;
+mod shore;
 mod source;
 mod textures;
 mod water;

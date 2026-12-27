@@ -75,6 +75,7 @@ Destruction, general 3D physics, animated crowds, hundreds of moving lights, mou
 - Grid with continuous levels of detail (CDLOD): no visible seams or popping.
 - Materials blended by slope, altitude and ground type. Hex-tiling to break up repetition. In the distance, colour taken from aerial photos.
 - Levels of detail stay under the track platform, as described in the plan.
+- Shores: the edge of the water is smoothed into a beach, and the coarser levels are flat around it. The depth held by a texture draws the water line, so the triangles never show.
 
 ### Vegetation
 - Garrigue, vineyards, pines and lagoon reeds: a few accurate species are better than many generic ones.

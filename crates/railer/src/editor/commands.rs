@@ -159,6 +159,8 @@ pub enum EditCommand {
         track: Option<String>,
         #[serde(default)]
         height: Option<f64>,
+        #[serde(default)]
+        is_furnished: Option<bool>,
     },
 
     SetEarthworks {
@@ -485,6 +487,7 @@ impl EditCommand {
                     end_distance: *end_distance,
                     side: *side,
                     height: *height,
+                    is_furnished: true,
                 });
                 outcome.created.push(ElementId::Platform(id));
             }
@@ -496,6 +499,7 @@ impl EditCommand {
                 station,
                 track: track_name,
                 height,
+                is_furnished,
             } => {
                 let platform = Arc::make_mut(&mut content.track)
                     .platforms
@@ -508,6 +512,7 @@ impl EditCommand {
                 replace(&mut platform.station, station);
                 replace(&mut platform.track, track_name);
                 replace(&mut platform.height, height);
+                replace(&mut platform.is_furnished, is_furnished);
             }
             Self::Delete { elements } => delete(content, elements)?,
             _ => self.apply_to_scenery(content, layers, outcome)?,
@@ -737,6 +742,7 @@ fn edit_track(
             end_distance: range.end_distance,
             side: Side::Left,
             height: 0.0,
+            is_furnished: false,
         });
     track.platforms.extend(carriers);
     let mut track = edit(&track)?;
