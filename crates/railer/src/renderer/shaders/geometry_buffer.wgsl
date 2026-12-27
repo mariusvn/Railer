@@ -18,6 +18,9 @@ const FLAG_EMISSIVE: u32 = 1u;
 const FLAG_LIT_BY_LAMPS: u32 = 2u;
 // Water runs through it, or off it. Only read when it rains.
 const FLAG_NO_PUDDLE: u32 = 128u;
+// The five bits between these flags hold the ambient occlusion painted on a material, from 0 for none.
+const OCCLUSION_SHIFT: u32 = 2u;
+const LARGEST_OCCLUSION: u32 = 31u;
 const LUMINANCE_STOPS: f32 = 20.0;
 
 fn encode_normal(normal: vec3<f32>) -> vec2<f32> {
@@ -32,6 +35,17 @@ fn decode_normal(encoded: vec2<f32>) -> vec3<f32> {
     let fold = max(-height, 0.0);
     let signs = select(vec2<f32>(-1.0), vec2<f32>(1.0), encoded >= vec2<f32>(0.0));
     return normalize(vec3<f32>(encoded - signs * fold, height));
+}
+
+// `noise` goes from 0 to 1 and hides the steps.
+fn occlusion_flags(visibility: f32, noise: f32) -> u32 {
+    let occlusion = u32(saturate(1.0 - visibility) * f32(LARGEST_OCCLUSION) + noise);
+    return min(occlusion, LARGEST_OCCLUSION) << OCCLUSION_SHIFT;
+}
+
+// Share of the light coming from everywhere that the painted occlusion leaves.
+fn painted_visibility(flags: u32) -> f32 {
+    return 1.0 - f32((flags >> OCCLUSION_SHIFT) & LARGEST_OCCLUSION) / f32(LARGEST_OCCLUSION);
 }
 
 // From cd/m2, with steps of less than 6 %.

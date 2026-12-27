@@ -60,6 +60,8 @@ const LARGEST_RELIEF: f32 = 2.0;
 /// In the first number of `Surface::record`: the mesh gives the place of each vertex on the texture.
 /// Must match shaders/mesh.wgsl.
 const IS_MAPPED: u32 = 1 << 8;
+/// In the same number, with or without a surface.
+pub const IS_HIGHLIGHTED: u32 = 1 << 9;
 
 /// A texture and how it is put on a material.
 #[derive(Clone, Copy, Debug, PartialEq)]

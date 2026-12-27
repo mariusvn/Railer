@@ -49,7 +49,7 @@ fn fragment_reflections(@builtin(position) position: vec4<f32>) -> @location(0) 
     let reflectance =
         environment_reflectance(specular_color, environment_terms(roughness, normal_dot_camera));
     let reflected_direction = reflect(direction, surface.normal);
-    let sky_visible = surface.ambient_occlusion
+    let sky_visible = surface.ambient_visibility
         * surroundings_towards(reflected_direction, surroundings(surface.position, surface.normal));
     let sky = sky_reflection(reflected_direction, roughness)
         * reflection_visibility(normal_dot_camera, sky_visible, roughness);

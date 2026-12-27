@@ -83,6 +83,7 @@ impl ShaderSources {
                 "local_exposure_apply.wgsl",
                 "local_exposure_grid.wgsl",
                 "mesh.wgsl",
+                "mesh_material.wgsl",
                 "mipmap.wgsl",
                 "model_surfaces.wgsl",
                 "motion_blur.wgsl",

@@ -24,7 +24,10 @@ fn fragment_thin_mesh(fragment: MeshFragment) -> ThinOutput {
     let normal = normalize(fragment.normal);
     let roughness = filtered_roughness(fragment.material.y, normal);
     let texture_color =
-        sample_base_color(fragment.texture_index, fragment.texture_coordinates).rgb;
+        sample_base_color(
+            fragment.texture_index & TEXTURE_PLACE_MASK,
+            fragment.texture_coordinates,
+        ).rgb;
     let light = reflect_light(
         fragment.camera_relative_position,
         normal,
@@ -62,22 +65,17 @@ fn fragment_glass(
     fragment: MeshFragment,
     @builtin(front_facing) front_facing: bool,
 ) -> @location(0) vec4<f32> {
-    let outward_normal = normalize(fragment.normal);
-    let surface = apply_surface(fragment, outward_normal);
-    let normal = select(-surface.normal, surface.normal, front_facing);
-    let roughness =
-        filtered_roughness(fragment.material.y * surface.roughness_factor, surface.normal);
-    let base_color = fragment.base_color
-        * sample_base_color(fragment.texture_index, fragment.texture_coordinates)
-        * vec4<f32>(surface.color_factor, 1.0);
+    let material = mesh_material(fragment);
+    let normal = select(-material.normal, material.normal, front_facing);
+    let base_color = material.base_color;
     let light = reflect_light(
         fragment.camera_relative_position,
         normal,
         base_color.rgb,
-        fragment.material.x,
-        roughness,
+        material.metallic,
+        material.roughness,
         sun_visibility(fragment.camera_relative_position, normal, vec2<u32>(fragment.position.xy)),
-        1.0,
+        material.visibility,
         surroundings(fragment.camera_relative_position, normal),
     );
     // What is reflected does not go through the glass.
