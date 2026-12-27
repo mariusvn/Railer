@@ -13,11 +13,13 @@ use glam::DVec2;
 use railer_sim::format::scenery::VegetationArea;
 
 use super::grass::GRASS_CORRIDOR;
-use super::grass_cover::{GroundPhoto, TOWN_REACH, TileGrass};
+use super::grass_cover::{GroundPhoto, TOWN_REACH, TileGrass, town_shares};
 use super::noise::{RandomValues, hash, smooth_noise};
 use super::obstacles::{Obstacles, bounds, edges, is_surrounded, to_world};
 use super::species::{KINDS, PlantKind, SPECIES, first_variant, species_index};
-use crate::terrain::{DisplayedTile, TILE_SIZE, TileCoordinates, finest_level};
+use crate::terrain::{
+    DisplayedTile, TILE_SIZE, TOWN_SIDE, TileCoordinates, TilePaving, finest_level,
+};
 
 /// Along one side of a tile. Cells are what the renderer draws or skips at once.
 pub const PLANT_CELLS_PER_SIDE: usize = 16;
@@ -38,6 +40,8 @@ const LOW_PLANT_REACH: f64 = 1200.0;
 /// Metres. The edges of an outline are sorted in bands from north to south, to only look at a few.
 const BAND_HEIGHT: f64 = 16.0;
 const MOST_BANDS: f64 = 1024.0;
+/// Square metres. The ground around a station or a warehouse is paved as in a town.
+const LARGEST_PAVED_BUILDING: f64 = 2000.0;
 /// Between the plants of a species named directly.
 const USUAL_GRASS_SHARE: f64 = 0.7;
 
@@ -231,6 +235,15 @@ impl Planter {
             cells,
             grass,
         }
+    }
+}
+
+impl Planter {
+    /// How much each place of a tile is between houses, for `TileTextures::set_town_shares`.
+    pub fn town_shares(&self, tile: TileCoordinates) -> Vec<f32> {
+        let corner = tile.corner();
+        let obstacles = self.obstacles.near(corner, corner + TILE_SIZE, TOWN_REACH);
+        town_shares(corner, &obstacles, TOWN_SIDE - 1, LARGEST_PAVED_BUILDING)
     }
 }
 
@@ -463,8 +476,8 @@ fn clumping(position: DVec2, seed: i64) -> f64 {
     progress * progress * (3.0 - 2.0 * progress)
 }
 
-/// Nothing when it falls in another tile, out of the area, in one that covers it, in water or on an
-/// obstacle. There are obstacles for each cell of the tile.
+/// Nothing when it falls in another tile, out of the area, in one that covers it, in water, on
+/// paved ground or on an obstacle. There are obstacles for each cell of the tile.
 fn place(
     candidate: Candidate,
     area: &PlantedArea,
@@ -485,6 +498,10 @@ fn place(
         return None;
     }
     let from_corner = position - tile.coordinates.corner();
+    let is_paved = |paving: &Arc<TilePaving>| paving.edge_distance(from_corner) > 0.0;
+    if tile.paving.as_ref().is_some_and(is_paved) {
+        return None;
+    }
     let [column, row] = (from_corner / PLANT_CELL_SIZE)
         .to_array()
         .map(|cell| (cell as usize).min(PLANT_CELLS_PER_SIDE - 1));

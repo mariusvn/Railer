@@ -74,13 +74,15 @@ Destruction, general 3D physics, animated crowds, hundreds of moving lights, mou
 ### Terrain
 - Grid with continuous levels of detail (CDLOD): no visible seams or popping.
 - Materials blended by slope, altitude and ground type. Hex-tiling to break up repetition. In the distance, colour taken from aerial photos.
+- Roads, car parks and squares: each detailed tile has a texture with the distance to the nearest edge, which stays sharp between texels 1 m apart, and one with the number of the road and the kind of area. The markings are computed from the road itself, for two lanes and 5 m or more. The guess from the photo is only used elsewhere, and leans to old asphalt between houses.
+- The photo is read through a cubic filter to colour the materials: its large texels would draw stars. Close by, it hardly colours what is paved, because of its cars and shadows.
 - Levels of detail stay under the track platform, as described in the plan.
 - Shores: the edge of the water is smoothed into a beach, and the coarser levels are flat around it. The depth held by a texture draws the water line, so the triangles never show.
 
 ### Vegetation
 - Garrigue, vineyards, pines and lagoon reeds: a few accurate species are better than many generic ones.
 - Near: real models. Far: impostors, images of the tree seen from several angles. The transition between them is gradual.
-- Grass: four levels of tufts fixed to the world, to 300 m. The coarser ones go on under the finer ones, and each tuft sinks into the ground at its own distance. The aerial photo decides where it grows. Speed only makes the nearest levels less dense.
+- Grass: four levels of tufts fixed to the world, to 300 m. The coarser ones go on under the finer ones, and each tuft sinks into the ground at its own distance. The aerial photo decides where it grows, never on paving. Speed only makes the nearest levels less dense.
 - Detail focus: from the front of the train, levels of detail of models, plants and grass are chosen from a distance that is shorter ahead along the track, and longer to the sides and behind. It follows the track, not the head. In the other views, it is the real distance. The formula and why details only appear as the train comes closer are in `renderer/detail_focus.rs`.
 - Leaves are cut out in the depth pass, so lighting is only paid for once.
 - Wind shared by the whole scene, stronger when the train passes.

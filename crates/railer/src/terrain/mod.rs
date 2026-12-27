@@ -9,6 +9,7 @@ mod files;
 mod ground_track;
 mod loader;
 mod natural;
+mod paving;
 mod shore;
 mod source;
 mod textures;
@@ -30,8 +31,9 @@ pub use distant::DISTANT_RANGE;
 pub use files::TerrainFolder;
 pub use ground_track::{EarthworkSlopes, GroundTrack};
 pub use loader::TerrainLoader;
+pub use paving::{GroundSurface, PavedArea, PavedSource, Road, RoadPiece, TilePaving};
 pub use source::{LoadedTile, TerrainSource};
-pub use textures::{AerialImage, texture_level_count};
+pub use textures::{AerialImage, TOWN_SIDE, texture_level_count};
 pub use water::WaterShapes;
 
 use crate::track_mesh::BALLAST_FOOT;

@@ -250,6 +250,8 @@ pub fn found_text(data: &LayerData) -> String {
             (features.water.len(), "body of water"),
             (features.coastlines.len(), "coastline"),
             (features.vegetation.len(), "planted area"),
+            (features.roads.len(), "road"),
+            (features.paved_areas.len(), "paved area"),
             (features.gradients.len(), "gradient"),
             (features.curves.len(), "curve"),
             (features.line_shapes.len(), "line shape"),

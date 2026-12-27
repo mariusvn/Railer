@@ -35,7 +35,7 @@ const fn layer(name: &'static str, period: f32, plain_color: [u8; 3]) -> Layer {
 }
 
 /// The order must match shaders/ground_materials.wgsl, and the periods generate.py.
-const LAYERS: [Layer; 12] = [
+const LAYERS: [Layer; 15] = [
     layer("ballast", 2.0, [113, 111, 107]),
     layer("concrete_sleeper", 1.0, [162, 154, 143]),
     layer("rail", 5.0, [203, 203, 203]),
@@ -47,6 +47,9 @@ const LAYERS: [Layer; 12] = [
     layer("field_soil", 4.0, [141, 125, 106]),
     layer("gravel_path", 2.0, [142, 136, 125]),
     layer("asphalt", 2.5, [99, 98, 96]),
+    layer("old_asphalt", 5.0, [126, 123, 117]),
+    layer("concrete_slabs", 4.0, [164, 159, 149]),
+    layer("paving_stones", 2.5, [150, 143, 132]),
     layer("water_ripples", 5.0, [39, 39, 39]),
 ];
 const RAIL_LAYER: u32 = 2;

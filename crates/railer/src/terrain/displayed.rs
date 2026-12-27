@@ -7,11 +7,13 @@
 //! neighbours find exactly the same ones.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use glam::DVec2;
 
 use super::ground_track::{Contact, EarthworkSlopes, INFLUENCE, Piece, TunnelOpening};
 use super::natural::{NaturalTile, natural_heights};
+use super::paving::TilePaving;
 use super::shore::{BEACH_RISE, WaterAround};
 use super::{
     BLOCK_QUADS, COARSEST_LEVEL, FINEST_INTERVALS, SAMPLE_SPACING, TileCoordinates, for_each_row,
@@ -66,6 +68,8 @@ pub struct DisplayedTile {
     /// the water beside a shore, and infinite elsewhere. Empty without water.
     pub water_depths: Vec<f32>,
     pub openings: Vec<TunnelOpening>,
+    /// Only for the most detailed tiles.
+    pub paving: Option<Arc<TilePaving>>,
 }
 
 /// Where the samples and the blocks of one level of detail are.
@@ -175,6 +179,7 @@ impl DisplayedTile {
             heights,
             water_depths,
             openings: Vec::new(),
+            paving: None,
         }
     }
 

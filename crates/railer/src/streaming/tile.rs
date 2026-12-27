@@ -129,7 +129,7 @@ fn height_at(tile: &DisplayedTile, position: DVec2) -> f64 {
 impl TileSource {
     /// The distant version comes first.
     pub fn prepare(&self, request: TileRequest) -> anyhow::Result<Vec<TileVersion>> {
-        let loaded = self.terrain.load(request.tile, &self.ground_track)?;
+        let mut loaded = self.terrain.load(request.tile, &self.ground_track)?;
         // The trees are the same in both versions, or they would jump when the details arrive.
         let photo = loaded.textures.image.as_ref();
         let photo = photo.map(|image| Arc::new(GroundPhoto::new(image)));
@@ -151,6 +151,9 @@ impl TileSource {
             if let Some(grass) = &plants.grass {
                 grass.prepare();
             }
+            loaded
+                .textures
+                .set_town_shares(&self.planter.town_shares(request.tile));
             versions.push(self.build_version(loaded, plants, true));
         }
         Ok(versions)

@@ -6,7 +6,7 @@ use railer_sim::format::route::Projection;
 
 use crate::download::Downloader;
 use crate::projection::{Area, Converter};
-use crate::source::{Planting, Source, SourceKind};
+use crate::source::{Planting, Source, SourceKind, Surface};
 use crate::{geojson, overpass};
 
 /// Stops a service that ignores the page asked and would answer forever.
@@ -21,6 +21,8 @@ pub struct ImportedFeatures {
     pub buildings: Vec<Building>,
     pub water: Vec<WaterArea>,
     pub vegetation: Vec<PlantedArea>,
+    pub roads: Vec<Road>,
+    pub paved_areas: Vec<PavedArea>,
     /// The sea is on the right of each line. Lines that meet share exactly the same position.
     pub coastlines: Vec<Vec<DVec2>>,
     pub gradients: Vec<GradientSection>,
@@ -149,6 +151,31 @@ pub struct PlantedArea {
     pub planting: Planting,
 }
 
+/// Whole even when it goes beyond the area.
+#[derive(Clone, Debug)]
+pub struct Road {
+    pub identifier: String,
+    /// Roads that meet share exactly the same position.
+    pub shape: Vec<DVec2>,
+    pub surface: Surface,
+    /// Of the carriageway, in metres.
+    pub width: f64,
+    pub lane_count: Option<u8>,
+    /// From 1 for the main roads of the country to 6 for paths.
+    pub importance: Option<u8>,
+}
+
+/// Whole even when it goes beyond the area. Rings do not repeat their first point. They turn either
+/// way.
+#[derive(Clone, Debug)]
+pub struct PavedArea {
+    /// Those of the other pieces of a feature end with their number.
+    pub identifier: String,
+    pub outline: Vec<DVec2>,
+    pub holes: Vec<Vec<DVec2>>,
+    pub surface: Surface,
+}
+
 /// Part of a line between two kilometre points, in metres, `start` before `end`.
 #[derive(Clone, Debug)]
 pub struct LineSection {
@@ -231,6 +258,8 @@ impl ImportedFeatures {
         self.buildings.extend(other.buildings);
         self.water.extend(other.water);
         self.vegetation.extend(other.vegetation);
+        self.roads.extend(other.roads);
+        self.paved_areas.extend(other.paved_areas);
         self.coastlines.extend(other.coastlines);
         self.gradients.extend(other.gradients);
         self.curves.extend(other.curves);

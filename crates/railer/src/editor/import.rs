@@ -12,9 +12,9 @@ use std::thread;
 use anyhow::{Context, ensure};
 use glam::{DVec2, dvec2};
 use railer_import::{
-    Area, Converter, Downloader, ElevationContent, ElevationGrid, FeatureContent, Source,
-    SourceFile, SourceKind, import_elevation, import_features, import_image, is_downloaded,
-    raster_addresses,
+    Area, Converter, Downloader, ElevationContent, ElevationGrid, FeatureContent, ImportedFeatures,
+    Source, SourceFile, SourceKind, Surface, import_elevation, import_features, import_image,
+    is_downloaded, raster_addresses,
 };
 use railer_sim::format::read_file;
 use railer_sim::format::route::Projection;
@@ -25,8 +25,8 @@ use super::layers::{Layer, LayerData, found_text, short_reason};
 use super::workspace::ImportRequest;
 use crate::simulation::ensure_content_name;
 use crate::terrain::{
-    Elevation, FINEST_INTERVALS, TILE_SIZE, TerrainFolder, TileCoordinates, WaterShapes,
-    build_natural_tiles,
+    Elevation, FINEST_INTERVALS, GroundSurface, PavedArea, PavedSource, Road, TILE_SIZE,
+    TerrainFolder, TileCoordinates, WaterShapes, build_natural_tiles,
 };
 
 const SOURCE_FOLDER: &str = "content/sources";
@@ -37,7 +37,7 @@ const LARGEST_AREA: f64 = 200.0;
 const SMALLEST_MARGIN: f64 = 100.0;
 const LARGEST_CORRIDOR: f64 = 3000.0;
 const LARGEST_HORIZON: f64 = 30_000.0;
-/// Each one takes up to 35 MB on the graphics card. The first section has 61.
+/// Each one takes up to 40 MB on the graphics card. The first section has 61.
 const MOST_DETAILED_TILES: usize = 150;
 
 /// Metres from the track. The best photos, and what stands on the ground, are only read there.
@@ -56,9 +56,15 @@ const BUILDINGS_SIZE: f64 = 0.22;
 const WATER_SIZE: f64 = 0.004;
 const VEGETATION_SIZE: f64 = 0.075;
 const WETLANDS_SIZE: f64 = 0.0008;
+const ROADS_SIZE: f64 = 0.055;
+const CAR_PARKS_SIZE: f64 = 0.0004;
+const PAVED_AREAS_SIZE: f64 = 0.0025;
 const TRACKS_SIZE: f64 = 0.02;
 const COASTLINE_SIZE: f64 = 0.0002;
 const OTHER_FEATURES_SIZE: f64 = 0.01;
+/// From the importance that the IGN gives to roads, 1 being the highest.
+const MAIN_ROAD_IMPORTANCE: u8 = 3;
+const OLD_ROAD_IMPORTANCE: u8 = 5;
 /// Bytes per pixel.
 const ELEVATION_SIZE: f64 = 4.0;
 const IMAGE_SIZE: f64 = 0.22;
@@ -376,6 +382,7 @@ fn features_megabytes(source: &Source, area: &Area) -> Option<f64> {
     let size = match source.kind {
         SourceKind::Overpass if source.reaches_horizon => COASTLINE_SIZE,
         SourceKind::Overpass if !source.vegetation.is_empty() => WETLANDS_SIZE,
+        SourceKind::Overpass if !source.paving.is_empty() => PAVED_AREAS_SIZE,
         SourceKind::Overpass => TRACKS_SIZE,
         SourceKind::Wfs {
             content: FeatureContent::Water,
@@ -385,6 +392,14 @@ fn features_megabytes(source: &Source, area: &Area) -> Option<f64> {
             content: FeatureContent::Vegetation,
             ..
         } => VEGETATION_SIZE,
+        SourceKind::Wfs {
+            content: FeatureContent::Roads,
+            ..
+        } => ROADS_SIZE,
+        SourceKind::Wfs {
+            content: FeatureContent::PavedAreas,
+            ..
+        } => CAR_PARKS_SIZE,
         SourceKind::Wfs { .. } => BUILDINGS_SIZE,
         SourceKind::GeoJson { .. } if source.address.contains('{') => OTHER_FEATURES_SIZE,
         _ => return None,
@@ -695,6 +710,7 @@ impl Worker {
         let mut found_tracks: Vec<Vec<DVec2>> = Vec::new();
         let mut water = WaterShapes::default();
         let mut grounds = Vec::new();
+        let mut paved_sources = BTreeMap::new();
         for index in order {
             if self.cancelled.load(Ordering::Relaxed) {
                 return;
@@ -743,6 +759,9 @@ impl Worker {
                 for coastline in &features.coastlines {
                     water.add_coastline(coastline);
                 }
+                if !features.roads.is_empty() || !features.paved_areas.is_empty() {
+                    paved_sources.insert(source.id.clone(), paved_source(features));
+                }
                 skipped.extend(features.skipped.iter().map(|feature| Skipped {
                     identifier: feature.identifier.clone(),
                     reason: short_reason(&feature.reason),
@@ -760,6 +779,12 @@ impl Worker {
             self.send(JobEvent::State(index, SourceState::Done { found, skipped }));
         }
 
+        if let Some(folder) = &self.terrain_folder
+            && !paved_sources.is_empty()
+            && let Err(error) = write_paving(folder, &self.plan.area, paved_sources)
+        {
+            self.send(JobEvent::Error(format!("roads and paved areas: {error:#}")));
+        }
         if let Some(folder) = &self.terrain_folder
             && !grounds.is_empty()
             && let Err(error) = write_natural_terrain(folder, &self.plan.tiles, &grounds, &water)
@@ -882,6 +907,71 @@ fn enclosing_area(tiles: &[TileCoordinates]) -> Area {
             north: first.north.max(second.north),
         })
         .expect("data is read for one tile or more")
+}
+
+/// In the axes of the world.
+fn paved_source(features: &ImportedFeatures) -> PavedSource {
+    let to_world = |points: &[DVec2]| -> Vec<DVec2> {
+        points
+            .iter()
+            .map(|point| dvec2(point.x, -point.y))
+            .collect()
+    };
+    let to_ground = |surface: Surface| match surface {
+        Surface::Asphalt => GroundSurface::Asphalt,
+        Surface::OldAsphalt => GroundSurface::OldAsphalt,
+        Surface::Concrete => GroundSurface::Concrete,
+        Surface::PavingStones => GroundSurface::PavingStones,
+        Surface::Gravel => GroundSurface::Gravel,
+    };
+    PavedSource {
+        roads: features
+            .roads
+            .iter()
+            .map(|road| Road {
+                shape: to_world(&road.shape),
+                surface: match (road.surface, road.importance) {
+                    // Side streets are seldom made new.
+                    (Surface::Asphalt, Some(OLD_ROAD_IMPORTANCE..)) => GroundSurface::OldAsphalt,
+                    (surface, _) => to_ground(surface),
+                },
+                width: road.width,
+                lane_count: road.lane_count.unwrap_or(1),
+                is_main: road
+                    .importance
+                    .is_some_and(|importance| importance <= MAIN_ROAD_IMPORTANCE),
+            })
+            .collect(),
+        areas: features
+            .paved_areas
+            .iter()
+            .map(|area| PavedArea {
+                surface: to_ground(area.surface),
+                rings: std::iter::once(&area.outline)
+                    .chain(&area.holes)
+                    .map(|ring| to_world(ring))
+                    .collect(),
+            })
+            .collect(),
+    }
+}
+
+/// Keeps the other sources, and what the same ones gave outside the area.
+fn write_paving(
+    folder: &TerrainFolder,
+    area: &Area,
+    sources: BTreeMap<String, PavedSource>,
+) -> anyhow::Result<()> {
+    let mut paving = folder.read_paving().unwrap_or_else(|error| {
+        log::warn!("the roads of the earlier imports are lost: {error:#}");
+        Default::default()
+    });
+    let low = dvec2(area.west, -area.north);
+    let high = dvec2(area.east, -area.south);
+    for (id, source) in sources {
+        paving.replace(id, low, high, source);
+    }
+    folder.write_paving(&paving)
 }
 
 /// Detailed ground where it was read, distant one elsewhere and in its holes.

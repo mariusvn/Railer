@@ -14,6 +14,9 @@ const DARKEST_DEPTH: f32 = 4.0;
 const SHORE_DEPTH: f32 = 0.3;
 /// Metres from the middle of a track to which the ground knows how far it is. Must match terrain.wgsl.
 const TRACK_REACH: f64 = 16.0;
+/// Texels along one side of `town_shares`. The first and the last ones are on the edges of the tile.
+/// Must match terrain.wgsl.
+pub const TOWN_SIDE: usize = 64;
 
 pub struct TileTextures {
     /// Texels along one side of `slopes` and `surroundings`.
@@ -26,6 +29,8 @@ pub struct TileTextures {
     /// Empty with neither.
     pub surroundings: Vec<[u8; 2]>,
     pub image: Option<AerialImage>,
+    /// From 0 in the country to 1 between houses. Empty until `set_town_shares`.
+    pub town_shares: Vec<u8>,
 }
 
 pub struct AerialImage {
@@ -105,6 +110,18 @@ impl TileTextures {
                 .collect(),
             surroundings,
             image,
+            town_shares: Vec::new(),
+        }
+    }
+
+    /// `TOWN_SIDE` rows from north to south. It needs the buildings, which the terrain does not know.
+    pub fn set_town_shares(&mut self, shares: &[f32]) {
+        if shares.iter().any(|share| *share > 0.0) {
+            let texels = shares.iter().map(|share| (share * 255.0).round() as u8);
+            self.town_shares =
+                with_smaller_levels(texels.collect(), TOWN_SIDE, |texels: [u8; 4]| {
+                    (texels.iter().copied().map(u32::from).sum::<u32>() / 4) as u8
+                });
         }
     }
 }
@@ -140,7 +157,7 @@ pub fn texture_level_count(side: usize) -> u32 {
     side.ilog2() + 1
 }
 
-fn with_smaller_levels<T: Copy>(
+pub(super) fn with_smaller_levels<T: Copy>(
     mut texels: Vec<T>,
     mut side: usize,
     average: impl Fn([T; 4]) -> T,

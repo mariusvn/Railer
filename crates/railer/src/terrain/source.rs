@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use railer_sim::format::track::SegmentId;
 
@@ -9,6 +10,7 @@ use super::displayed::DisplayedTile;
 use super::files::TerrainFolder;
 use super::ground_track::{GroundTrack, Piece};
 use super::natural::NaturalTile;
+use super::paving::Paving;
 use super::shore::{Neighbour, WaterAround};
 use super::textures::TileTextures;
 use super::{BLOCK_QUADS, FINEST_INTERVALS, TILE_SIZE, TileCoordinates};
@@ -28,6 +30,7 @@ pub struct TerrainSource {
     tiles: BTreeMap<TileCoordinates, usize>,
     /// The route has no terrain yet: the ground is flat, just below the ballast at height 0.
     is_flat: bool,
+    paving: Paving,
 }
 
 /// Ready for the graphics card.
@@ -63,10 +66,16 @@ impl TerrainSource {
                 }
             }
         }
+        // A route stays usable without its roads.
+        let paving = folder.read_paving().unwrap_or_else(|error| {
+            log::error!("the ground has no road: {error:#}");
+            Paving::default()
+        });
         Ok(Self {
             folder,
             tiles,
             is_flat,
+            paving,
         })
     }
 
@@ -123,6 +132,9 @@ impl TerrainSource {
             })
             .copied()
             .collect();
+        if displayed.intervals == FINEST_INTERVALS {
+            displayed.paving = self.paving.of_tile(coordinates).map(Arc::new);
+        }
         let earthworks = if self.is_flat {
             Vec::new()
         } else {
