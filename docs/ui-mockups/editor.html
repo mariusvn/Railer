@@ -88,6 +88,7 @@
   .view { flex: 1; min-width: 0; position: relative; overflow: hidden; background: var(--land); touch-action: none; }
   .view > svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
   .view.placing { cursor: crosshair; }
+  .sign text { font: 600 11px var(--font); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
   .label { position: absolute; transform: translate(-50%, -50%); background: var(--window); padding: 0 5px; white-space: nowrap; pointer-events: none; line-height: 19px; }
   .label.warning { color: var(--warning); }
   .label.error { color: var(--danger); }
@@ -99,7 +100,6 @@
   .empty-route { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); width: 380px; background: var(--window); border: 1px solid var(--border); }
   .empty-route div { padding: 12px; }
   .empty-route button { margin-top: 10px; }
-  .mock-state { position: absolute; left: 10px; top: 8px; background: var(--window); padding-left: 6px; }
 
   #profile { border-top: 1px solid var(--border); height: 208px; flex: none; }
   #profile.tall { height: 52%; }
@@ -185,6 +185,11 @@
           <option value="platform">Platform selected</option>
           <option value="object">Building selected</option>
           <option value="several">Several selected</option>
+          <option value="signal">Signal selected</option>
+          <option value="sign">Speed sign selected</option>
+          <option value="placing-signal">Placing a signal</option>
+          <option value="placing-sign">Placing a sign</option>
+          <option value="signal-problem">Switch without signal</option>
           <option value="none">Nothing selected</option>
           <option value="profile">Profile</option>
           <option value="terrain">Terrain</option>
@@ -351,6 +356,22 @@ let route = {
     { id: "o3", name: "Sète station", model: "structures/sete-station", kilometre: 104.543, side: -25, length: 98.5, width: 13.7, height: 9, rotation: 0, footprint: "98.5 × 13.7 m", offset: 0.4 },
     { id: "o4", name: "Sète train shed", model: "structures/sete-train-shed", kilometre: 104.541, side: 3.7, length: 98.7, width: 31.5, height: 14.7, rotation: 0, footprint: "98.7 × 31.5 m", offset: 0.6 },
     { id: "o5", name: "Sète footbridge", model: "structures/sete-footbridge", kilometre: 104.597, side: 4, length: 4, width: 71, height: 11, rotation: 0, footprint: "71 × 4 m", offset: 1.1 }],
+  /* From the SNCF copy of 2018. A direction of 1 goes towards Sète. */
+  signals: [
+    ["C721", "ProtectedStop", "V1", 97.793, 1, "Left", 60], ["C723", "ProtectedStop", "V2", 97.797, 1, "Right", 60], ["C722", "ProtectedStop", "V2", 98.717, -1, "Above", 60], ["C724", "ProtectedStop", "V1", 98.717, -1, "Above", 60],
+    ["S 99,2", "Block", "V1", 99.245, 1, "Above"], ["C733", "ProtectedStop", "V2", 99.245, 1, "Above"], ["C732", "ProtectedStop", "V2", 100.17, -1, "Above"], ["S 100,1", "Block", "V1", 100.17, -1, "Above"],
+    ["C741", "ProtectedStop", "V1", 100.72, 1, "Above"], ["C743", "ProtectedStop", "V2", 100.72, 1, "Above"], ["C742", "ProtectedStop", "V2", 101.795, -1, "Above"], ["C744", "ProtectedStop", "V1", 101.795, -1, "Above"],
+    ["C751", "ProtectedStop", "V1", 102.105, 1, "Above"], ["C753", "ProtectedStop", "V2", 102.105, 1, "Above"], ["C752", "ProtectedStop", "V2", 103.02, -1, "Above"], ["C754", "ProtectedStop", "V1", 103.02, -1, "Above"],
+    ["C769", "ProtectedStop", "V2", 103.522, 1, "Above", 30], ["C771", "ProtectedStop", "V1", 103.522, 1, "Above", 30],
+    ["C782", "ProtectedStop", "D", 104.184, -1, "Above"], ["C784", "ProtectedStop", "V2", 104.184, -1, "Above"], ["C786", "ProtectedStop", "V1", 104.184, -1, "Above"], ["C788", "ProtectedStop", "A", 104.184, -1, "Above"],
+    ["C783", "ProtectedStop", "A", 104.686, 1, "Above"], ["C785", "ProtectedStop", "V1", 104.686, 1, "Above"], ["C787", "ProtectedStop", "V2", 104.686, 1, "Above"], ["C789", "ProtectedStop", "D", 104.686, 1, "Above"],
+  ].map(([name, type, track, kilometre, direction, mount, reduced = "None"], id) => ({ id, name, type, track, kilometre, direction, mount, reduced: String(reduced) })),
+  signs: [
+    ["ZoneEnds", "V1", 98.235, -1, "Left"], ["ZoneStarts", "V1", 99.4, -1, "Left"], ["ZoneStarts", "V1", 102.9, 1, "Left"], ["ZoneStarts", "V2", 102.9, 1, "Right"],
+    ["SpeedAnnounced", "V1", 103.02, 1, "Left", 90], ["SpeedAnnounced", "V2", 103.02, 1, "Above", 90], ["ZoneEnds", "V1", 103.02, -1, "Above"], ["ZoneEnds", "V2", 103.02, -1, "Above"],
+    ["SpeedStarts", "V1", 103.916, 1, "Left", 90], ["SpeedStarts", "V2", 103.916, 1, "Right", 90], ["SpeedAnnounced", "V1", 103.946, 1, "Left", 60], ["SpeedAnnounced", "V2", 103.946, 1, "Right", 60],
+    ["ZoneStarts", "V1", 104.1, 1, "Left"], ["ZoneStarts", "V2", 104.1, 1, "Right"], ["StopBoard", "V1", 105.21, 1, "Left"], ["StopBoard", "V2", 105.21, 1, "Right"], ["Plate", "V1", 97.943, 1, "Left", "Chevron"],
+  ].map(([type, track, kilometre, direction, mount, value = ""], id) => ({ id, type, track, kilometre, direction, mount, value })),
   terrain: { slope: 34, shoulder: 1.2, ballast: 0.35 },
   gapClosed: false, driftFixed: false,
 };
@@ -475,7 +496,7 @@ const signals = [[97.18, 1], [97.31, -1], [97.944, -1], [98.039, 1], [98.12, 1],
 const openDatabase = "ODbL 1.0", openLicence = "Licence Ouverte 2.0";
 const layers = [
   { id: "track", name: "Track", on: true, opacity: 100 }, { id: "terrain", name: "Terrain", on: true, opacity: 100 },
-  { id: "scenery", name: "Scenery", on: true, opacity: 100 }, { id: "points", name: "Kilometre points", on: true, opacity: 100 },
+  { id: "scenery", name: "Scenery", on: true, opacity: 100 }, { id: "signs", name: "Signals and signs", on: true, opacity: 100 }, { id: "points", name: "Kilometre points", on: true, opacity: 100 },
   { id: "osm", name: "Tracks, OpenStreetMap", on: true, opacity: 100, colour: "--open-street-map", dash: "4 3", licence: openDatabase, credit: "© OpenStreetMap contributors", server: "overpass-api.de", found: "93 tracks, 41 points" },
   { id: "gradients", name: "Gradients, SNCF", on: true, opacity: 100, licence: openDatabase, credit: "SNCF Réseau, open data", server: "ressources.data.sncf.com", found: "9 sections, in the profile" },
   { id: "curves", name: "Curves, SNCF 2018", on: false, opacity: 100, colour: "--sncf", licence: openDatabase, credit: "SNCF Réseau, open data, 2018 copy republished by signal.eu.org", server: "signal.eu.org", found: "38 sections" },
@@ -567,6 +588,65 @@ function visibleRange() {
   let from = Infinity, to = -Infinity;
   lineTable.forEach(([east, north], index) => { if (Math.hypot(east - camera.east, north - camera.north) < reach + 60) { from = Math.min(from, index); to = Math.max(to, index); } });
   return from > to ? null : [lineStart + from / 200, lineStart + to / 200];
+}
+
+/* Signals and signs. */
+const signalKinds = { Block: "Block (sémaphore)", ProtectedStop: "Protected stop (carré)", Shunting: "Shunting (carré violet)" };
+const signKinds = { SpeedAnnounced: "Speed announced", SpeedStarts: "Speed starts", ZoneStarts: "Zone starts (Z)", ZoneEnds: "Zone ends (R)", StopBoard: "Stop board", Plate: "Other plate" };
+const directions = { 1: "Towards Sète", "-1": "Towards Montpellier" };
+const trackOf = (item, k) => segmentOf(item.track, k) || item.track === "A" || item.track === "D" ? trackSide(item.track, k) : trackSide("V1", k);
+/* To the next stop signal of the same direction, along the main track. */
+function blockEnd({ track, kilometre, direction }) {
+  const next = route.signals.filter(other => other.track === track && other.direction === direction && (other.kilometre - kilometre) * direction > 0.001).sort((a, b) => (a.kilometre - b.kilometre) * direction)[0];
+  return next ?? { name: "", kilometre: direction > 0 ? lineEnd : lineStart };
+}
+const unprotectedSwitches = () => route.switches.filter(item => item.from === "V1" && item.start > 103 && !route.signals.some(({ track, kilometre, direction }) => track === "V1" && direction === 1 && kilometre > 103.1 && kilometre < item.start));
+/* Foot on the track, stem towards the side where it stands, head pointing where its trains go. Above: a line across the track. */
+function placeMark({ track, kilometre, direction, mount }, distance) {
+  const side = trackOf({ track }, kilometre), z = railHeight(kilometre) + (camera.isTilted ? 5 : 0), foot = toScreen(toCamera(at(kilometre, side, z)));
+  const ahead = toScreen(toCamera(at(kilometre + 0.002 * direction, trackOf({ track }, kilometre + 0.002 * direction), z))), length = Math.hypot(ahead[0] - foot[0], ahead[1] - foot[1]) || 1;
+  const along = [(ahead[0] - foot[0]) / length, (ahead[1] - foot[1]) / length], outwards = mount === "Left" ? [along[1], -along[0]] : [-along[1], along[0]], reach = mount === "Above" ? 0 : distance;
+  return { foot, along, outwards, head: [foot[0] + outwards[0] * reach, foot[1] + outwards[1] * reach] };
+}
+const screenLine = ([a, b], [c, d], colour, width) => `<path d="M${a.toFixed(1)} ${b.toFixed(1)}L${c.toFixed(1)} ${d.toFixed(1)}" stroke="${colour}" stroke-width="${width}"/>`;
+function drawSignal(item, isChosen, extra = "") {
+  const { foot, along, outwards, head } = placeMark(item, 20), move = (point, forwards, sideways = 0) => [point[0] + along[0] * forwards + outwards[0] * sideways, point[1] + along[1] * forwards + outwards[1] * sideways];
+  const isAbove = item.mount === "Above", lamps = { Block: ["#ff5a4d"], ProtectedStop: ["#ff5a4d", "#ff5a4d"], Shunting: ["#b48aff"] }[item.type], edge = isChosen ? css("--selected") : "#eef1ef", reach = 7 + lamps.length * 7;
+  const stem = isAbove ? [move(head, 0, -11), move(head, 0, 11)] : [foot, head];
+  return `<g ${extra}>${screenLine(...stem, css("--ink"), 4)}${screenLine(...stem, edge, 1.8)}` +
+    `<path d="M${move(head, 4).map(value => value.toFixed(1)).join(" ")}L${move(head, reach).map(value => value.toFixed(1)).join(" ")}" stroke="${css("--ink")}" stroke-width="16" stroke-linecap="round"/><path d="M${move(head, 4).map(value => value.toFixed(1)).join(" ")}L${move(head, reach).map(value => value.toFixed(1)).join(" ")}" stroke="${edge}" stroke-width="13" stroke-linecap="round"/><path d="M${move(head, 4).map(value => value.toFixed(1)).join(" ")}L${move(head, reach).map(value => value.toFixed(1)).join(" ")}" stroke="#0b0d0e" stroke-width="10" stroke-linecap="round"/>` +
+    lamps.map((colour, index) => { const [x, y] = move(head, 5.5 + index * 10); return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.4" fill="${colour}"/>`; }).join("") + `</g>`;
+}
+function drawSign(item, isChosen, extra = "") {
+  const { foot, along, outwards, head } = placeMark(item, 24), [x, y] = item.mount === "Above" ? [head[0] + along[0] * 13, head[1] + along[1] * 13] : head;
+  const isBlack = item.type === "SpeedStarts", text = { ZoneStarts: "Z", ZoneEnds: "R", StopBoard: "GA", Plate: "" }[item.type] ?? item.value, edge = isChosen ? css("--selected") : isBlack ? "#eef1ef" : css("--ink"), width = isChosen ? 3 : 1.5;
+  const stem = item.mount === "Above" ? [[head[0] - outwards[0] * 11, head[1] - outwards[1] * 11], [head[0] + outwards[0] * 11, head[1] + outwards[1] * 11]] : [foot, head];
+  const shape = item.type === "SpeedAnnounced" ? `<path d="M${x} ${y - 14}L${x + 14} ${y}L${x} ${y + 14}L${x - 14} ${y}Z" fill="#f4f6f4" stroke="${edge}" stroke-width="${width}"/>` : `<rect x="${x - 10}" y="${y - 9}" width="20" height="18" fill="${isBlack ? "#0b0d0e" : "#f4f6f4"}" stroke="${edge}" stroke-width="${width}"/>`;
+  return `<g class="sign" ${extra}>${screenLine(...stem, css("--ink"), 4)}${screenLine(...stem, "#eef1ef", 1.8)}${shape}${item.type === "Plate" ? `<path d="M${x - 5} ${y + 3}L${x} ${y - 3}L${x + 5} ${y + 3}" fill="none" stroke="#0b0d0e" stroke-width="2"/>` : `<text x="${x}" y="${y + 0.5}" fill="${isBlack ? "#fff" : "#0b0d0e"}">${text}</text>`}</g>`;
+}
+function drawSignals(isSeen, label, pick, isSelected, keepFree) {
+  if (camera.scale > 5) return "";
+  let drawing = "";
+  for (const item of [...route.signals, ...route.signs]) if (isSeen(item.kilometre, item.kilometre)) { const { head, along } = placeMark(item, 24); keepFree([head[0] + along[0] * 8, head[1] + along[1] * 8]); }
+  const chosen = route.signals.find(({ id }) => isSelected(`signal:${id}`));
+  if (chosen) {
+    const end = blockEnd(chosen), [first, last] = [chosen.kilometre, end.kilometre].sort((a, b) => a - b);
+    drawing += stroke(along(first, last, k => trackOf(chosen, k), railHeight), css("--selected"), 9, 'stroke-opacity=".75"');
+    const across = k => stroke([at(k, trackOf(chosen, k) - 9 * camera.scale, railHeight(k)), at(k, trackOf(chosen, k) + 9 * camera.scale, railHeight(k))], css("--selected"), 3);
+    drawing += across(first) + across(last);
+    label((first + last) / 2, 62 * camera.scale, `Block, ${thousands((last - first) * 1000)} m`, "selected");
+  }
+  for (const item of route.signs) if (isSeen(item.kilometre, item.kilometre)) drawing += drawSign(item, isSelected(`sign:${item.id}`), `${pick(`sign:${item.id}`)} style="cursor:pointer"`);
+  for (const item of route.signals) if (isSeen(item.kilometre, item.kilometre)) {
+    drawing += drawSignal(item, item === chosen, `${pick(`signal:${item.id}`)} style="cursor:pointer"`);
+    if (item !== chosen && camera.scale < 2.5) label(item.kilometre, trackOf(item, item.kilometre) + (item.track === "V1" || item.track === "A" ? -1 : 1) * 62 * camera.scale, item.name, item === (chosen && blockEnd(chosen)) ? "selected" : "");
+  }
+  if (tool === "Signal" || tool === "Sign") {
+    const place = pointed ?? 98.42, ghost = { track: "V1", kilometre: place, direction: 1, mount: "Left", type: tool === "Signal" ? "Block" : "SpeedAnnounced", value: 90 };
+    drawing += `<g opacity=".8">${tool === "Signal" ? drawSignal(ghost, true) : drawSign(ghost, true)}</g>`;
+    label(place, trackOf(ghost, place) - 86 * camera.scale, `KP ${kilometrePoint(place)}`, "selected");
+  }
+  return drawing;
 }
 
 function drawScene() {
@@ -703,6 +783,8 @@ function drawScene() {
     return `<rect x="${(x - 4).toFixed(1)}" y="${(y - 4).toFixed(1)}" width="8" height="8" fill="${css("--sncf")}" stroke="${css("--ink")}"/>`;
   }).join(""));
 
+  drawing += group("signs", drawSignals(isSeen, label, pick, isSelected, ([x, y]) => taken.push([x, y, 13])));
+
   /* Handles and marks. */
   const mark = (k, side, colour, size = 5, extra = "") => { const point = toCamera(at(k, side, railHeight(k))); if (camera.isTilted && point[2] < camera.scale * 90) return ""; const [x, y] = toScreen(point); return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${size}" fill="${colour}" stroke="${css("--ink")}" stroke-width="1.5" ${extra}/>`; };
   for (const { track, start, end, id } of tracks) {
@@ -809,6 +891,8 @@ function problems() {
   for (const item of route.structures) if (item.type === "On the ground") list.push({ kind: "warning", kilometre: (item.start + item.end) / 2, text: `Rail ${(railHeight(item.start) - openings[item.id]).toFixed(1)} m above the ground for ${Math.round((item.end - item.start) * 1000)} m. Bridge missing?`, short: "Bridge missing?", target: `structure:${item.id}` });
   if (bend.value > 1.5) list.push({ kind: "warning", kilometre: bend.kilometre, text: `V1 is ${bend.value.toFixed(1)} m from OpenStreetMap`, short: `${bend.value.toFixed(1)} m off`, target: `layout:V1:${mainCurve}` });
   if (sete.value > 1.5) list.push({ kind: "warning", kilometre: sete.kilometre, text: `V1 is ${sete.value.toFixed(1)} m from OpenStreetMap`, short: `${sete.value.toFixed(1)} m off`, target: "layout:V1:12" });
+  for (const item of unprotectedSwitches()) list.push({ kind: "error", kilometre: item.start, text: `No signal protects switch ${item.id} towards Sète`, short: "No signal", target: `switch:${item.id}` });
+  for (const item of route.signs) if (item.type === "SpeedAnnounced" && !route.signs.some(other => ["SpeedStarts", "ZoneStarts"].includes(other.type) && other.track === item.track && other.direction === item.direction && (other.kilometre - item.kilometre) * item.direction > 0)) list.push({ kind: "warning", kilometre: item.kilometre, text: `${item.value} km/h announced on ${item.track}, but starts nowhere after it`, short: `${item.value} starts nowhere`, target: `sign:${item.id}` });
   list.push({ kind: "warning", kilometre: 98.05, text: "No official gradient up to KP 104.022. Taken from the LiDAR.", short: "No gradient", target: "gradient:4" });
   return list.sort((a, b) => (a.kind === "warning") - (b.kind === "warning") || a.kilometre - b.kilometre);
 }
@@ -885,6 +969,23 @@ function describe(id) {
       body: `<section>${fields(row("KP", `${kilometrePoint(start)} to ${kilometrePoint(end)}`) + number("Gradient", "gradient", gradient.toFixed(1), "‰") + number("Start height", "startHeight", low.toFixed(2), "m") + number("End height", "endHeight", high.toFixed(2), "m") + number("Rounding at end", "rounding", "60", "m"))}<p class="note muted">The end height moves. What follows keeps its place.</p></section>` +
         sourceTable([["SNCF gradient", official ? `${official[2].toFixed(1)} ‰` : "none", official ? `${Math.abs(gradient - official[2]).toFixed(1)} ‰` : "", official && Math.abs(gradient - official[2]) > 0.3], ["LiDAR HD, largest", "", `${largest.toFixed(1)} m`, largest > 0.5]]) + actions([["Fit to sources", "fit-gradient"]]) + "</section>" };
   }
+  if (kind === "signal") {
+    const item = route.signals.find(entry => entry.id === +key);
+    if (!item) return null;
+    const end = blockEnd(item), [first, last] = [item.kilometre, end.kilometre].sort((a, b) => a - b), protectedSwitches = route.switches.filter(entry => entry.start > first && entry.start < last && [entry.from, entry.to].includes(item.track)), segment = segmentOf(item.track, item.kilometre);
+    return { title: `Signal ${item.name}`, label: item.name, kilometre: item.kilometre, start: first, end: last, side: trackOf(item, item.kilometre), labelOffset: item.track === "V1" || item.track === "A" ? -66 : 66, item,
+      body: `<section>${fields(choice("Kind", "signal-type", signalKinds[item.type], Object.values(signalKinds)) + `<label for="field-name">Name</label><input type="text" class="wide" id="field-name" data-field="name" value="${item.name}">` + choice("Direction", "direction", directions[item.direction], Object.values(directions)) + choice("Stands", "mount", item.mount, ["Left", "Right", "Above"]) + choice("Reduced speed", "reduced", item.reduced, ["None", "30", "60"]) + row("Track", `Segment ${segment.id}, ${item.track}`) + number("KP", "kilometre", kilometrePoint(item.kilometre), ""))}</section>` +
+        `<section><h2>Block</h2>${fields(row("Ends at", end.name ? `${end.name}, KP ${kilometrePoint(end.kilometre)}` : "End of the route") + row("Length", `${thousands((last - first) * 1000)} m`) + row("Switches", protectedSwitches.map(entry => entry.id).join(", ") || "None"))}</section>` +
+        sourceTable([["SNCF 2018, position", `KP ${kilometrePoint(item.kilometre)}`, "0 m"]]) + actions([...(end.name ? [["Next signal", `select signal:${end.id}`]] : []), ["Delete", "delete"]]) + "</section>" };
+  }
+  if (kind === "sign") {
+    const item = route.signs.find(entry => entry.id === +key);
+    if (!item) return null;
+    const segment = segmentOf(item.track, item.kilometre), hasSpeed = item.type.startsWith("Speed"), title = hasSpeed ? `${item.value} km/h` : signKinds[item.type];
+    return { title: `Sign, ${title}`, label: signKinds[item.type], kilometre: item.kilometre, start: item.kilometre, end: item.kilometre, side: trackOf(item, item.kilometre), labelOffset: item.track === "V1" ? -98 : 98, item,
+      body: `<section>${fields(choice("Kind", "sign-type", signKinds[item.type], Object.values(signKinds)) + (hasSpeed ? number("Speed", "value", item.value, "km/h") : item.type === "Plate" ? `<label for="field-value">Text</label><input type="text" class="wide" id="field-value" data-field="value" value="${item.value}">` : "") + choice("Direction", "direction", directions[item.direction], Object.values(directions)) + choice("Stands", "mount", item.mount, ["Left", "Right", "Above"]) + row("Track", `Segment ${segment.id}, ${item.track}`) + number("KP", "kilometre", kilometrePoint(item.kilometre), ""))}</section>` +
+        sourceTable([["SNCF 2018, position", `KP ${kilometrePoint(item.kilometre)}`, "0 m"]]) + actions([["Delete", "delete"]]) + "</section>" };
+  }
   if (kind === "gap") return route.gapClosed ? null : { title: "Gap in track D", kilometre: 104.21, start: 104.21, end: 104.21, side: 14,
     body: `<section><p style="color:var(--danger)">0.8 m between two ends of segment 17, KP 104.210. A train cannot pass.</p>${actions([["Join the ends", "join", true]])}</section>` };
 }
@@ -913,7 +1014,7 @@ function showProperties() {
 }
 
 const tools = {
-  track: { list: [["Select", "V"], ["Draw", "D"], ["Parallel", "P"], ["Switch", "W"], ["Cut", "C"]], hints: { Select: "", Draw: "Click along the track. Curves are fitted. Enter ends.", Parallel: "Click the track to follow.", Switch: "Click a track where it divides.", Cut: "Click a track. Signals and limits stay in place." } },
+  track: { list: [["Select", "V"], ["Draw", "D"], ["Parallel", "P"], ["Switch", "W"], ["Cut", "C"], ["Signal", "S"], ["Sign", "N"]], hints: { Signal: "Click a track. R turns it.", Sign: "Click a track. R turns it.", Select: "", Draw: "Click along the track. Curves are fitted. Enter ends.", Parallel: "Click the track to follow.", Switch: "Click a track where it divides.", Cut: "Click a track. Signals and limits stay in place." } },
   profile: { list: [["Select", "V"], ["Gradient point", "G"], ["Bridge", "B"], ["Tunnel", "U"]], hints: { Select: "Drag a point in the profile to change its height.", "Gradient point": "Click the profile to add a point.", Bridge: "Drag along the profile.", Tunnel: "Drag along the profile." } },
   terrain: { list: [["Select", "V"]], hints: { Select: "" } },
   scenery: { list: [["Select", "V"], ["Object", "O"], ["Platform", "P"], ["Vegetation", "G"], ["Catenary", "C"]], hints: { Select: "", Object: "Click to place. R turns it.", Platform: "Drag along a track.", Vegetation: "Click the corners. Enter ends.", Catenary: "Drag along the tracks to cover." } },
@@ -922,6 +1023,8 @@ const option = (name, values) => `<label>${name} <select>${values.map(value => `
 function showTools() {
   const { list, hints } = tools[mode];
   const options = { Draw: option("Follow", ["OpenStreetMap", "Nothing"]) + `<label>Smallest radius <input type="text" value="500" style="width:60px;text-align:right"> m</label>`, Parallel: `<label>Spacing <input type="text" value="3.60" style="width:60px;text-align:right"> m</label>`, Switch: option("Turnout", ["Radius 500 m", "Radius 300 m", "Radius 1,000 m"]),
+    Signal: option("Kind", Object.values(signalKinds)) + option("Stands", ["Left", "Right", "Above"]) + option("Reduced speed", ["None", "30", "60"]),
+    Sign: option("Kind", Object.values(signKinds)) + `<label>Speed <input type="text" value="90" style="width:60px;text-align:right"> km/h</label>` + option("Stands", ["Left", "Right", "Above"]),
     Object: option("Model", ["Lamp post", "Platform shelter", "Frontignan station", "Sète station", "Oil tank"]), Platform: option("Side", ["Left", "Right"]), Vegetation: option("Plants", ["Reeds and tamarisks", "Plane trees", "Garrigue"]), Catenary: option("Masts", ["Concrete", "Steel portal"]) }[tool] ?? "";
   element("tool-bar").innerHTML = `<div class="group" role="group" aria-label="Tool">${list.map(([name, key]) => `<button data-tool="${name}" data-key="${key.toLowerCase()}" aria-pressed="${name === tool}" ${isEmpty ? "disabled" : ""}>${name}<span class="key">${key}</span></button>`).join("")}</div>` +
     (mode === "track" && tool === "Select" ? `<button id="propose" ${isEmpty ? "disabled" : ""}>Lay from sources</button>` : "") +
@@ -934,7 +1037,7 @@ function showLayers() {
   const details = item => `<div class="details"><div class="settings">${item.none ? "" : `<label for="opacity">Opacity</label><input type="range" id="opacity" min="10" max="100" step="5" value="${item.opacity}">`}${item.server ? `<span>Found</span><span>${item.found}</span><span>From</span><span>${item.server}</span><span>Licence</span><span>${item.licence}</span><span>Credit</span><span>${item.credit}</span>` : ""}</div></div>`;
   const line = item => `<div class="layer ${item.id === currentLayer ? "current" : ""}" data-layer="${item.id}"><input type="checkbox" ${item.on ? "checked" : ""} ${item.none ? "disabled" : ""} aria-label="Show ${item.name}">${swatch(item)}<span class="name ${item.none ? "none" : item.on ? "" : "off"}">${item.name}</span><span class="value ${item.on ? "" : "off"}">${item.none ? "none" : item.on ? `${item.opacity} %` : ""}</span></div>${item.id === currentLayer ? details(item) : ""}`;
   const scrolled = element("layer-list").scrollTop;
-  element("layer-list").innerHTML = isEmpty ? `<p class="empty">No data yet.</p>` : `<p class="heading">Route</p>${layers.slice(0, 4).map(line).join("")}<p class="heading">Sources</p>${layers.slice(4).map(line).join("")}`;
+  element("layer-list").innerHTML = isEmpty ? `<p class="empty">No data yet.</p>` : `<p class="heading">Route</p>${layers.slice(0, 5).map(line).join("")}<p class="heading">Sources</p>${layers.slice(5).map(line).join("")}`;
   element("layer-list").scrollTop = scrolled;
   const credits = [...new Set(layers.filter(entry => entry.on && entry.credit).map(entry => entry.credit.replace(/, 2018 copy.*/, "")))];
   const national = credits.filter(credit => credit.startsWith("© IGN")).map(credit => credit.slice(7));
@@ -1008,6 +1111,10 @@ element("property-body").addEventListener("change", event => {
     else if (key === "radius") item.radius = Math.sign(item.radius) * clamp(value, 150, 20000);
     else if (key === "all-limit") for (const id of selection) { const target = describe(id).item; if (target && "limit" in target) target.limit = value; }
     else if (kind === "gradient") { const index = +name, [first, last] = [route.vertices[index], route.vertices[index + 1]]; if (key === "gradient") last[1] = first[1] + value * (last[0] - first[0]); if (key === "startHeight") first[1] = value; if (key === "endHeight") last[1] = value; }
+    else if (key === "signal-type") item.type = Object.keys(signalKinds).find(name => signalKinds[name] === event.target.value);
+    else if (key === "sign-type") item.type = Object.keys(signKinds).find(name => signKinds[name] === event.target.value);
+    else if (key === "direction") item.direction = event.target.value === directions[1] ? 1 : -1;
+    else if (key === "mount" || key === "reduced" || (key === "name" && kind === "signal") || (key === "value" && item.type === "Plate")) item[key] = event.target.value;
     else if (key === "side") item.side = Math.sign(item.side) * Math.abs(value);
     else if (key === "length") item.end = item.start + value / 1000;
     else if (key === "type" || key === "station") item[key] = event.target.value;
@@ -1026,9 +1133,9 @@ element("property-body").onclick = event => {
   if (action === "footprint") change(`${item.name} moved to its footprint`, () => { item.offset = 0; });
   if (action === "test-here") { testDrive.from = item.station === "Sète" ? "Sète, B" : item.name; testDrive.direction = item.station === "Sète" ? -1 : 1; show(); showTest(true); }
   if (action === "delete") {
-    const removable = selection.filter(id => /^(platform|object):/.test(id));
-    if (!removable.length) { message = "The mockup only deletes platforms and objects"; return show(); }
-    change(`${removable.length} deleted`, () => { for (const id of removable) { const [kind, name] = id.split(":"); route[`${kind}s`] = route[`${kind}s`].filter(entry => entry.id !== name); } });
+    const removable = selection.filter(id => /^(platform|object|signal|sign):/.test(id));
+    if (!removable.length) { message = "The mockup only deletes platforms, objects, signals and signs"; return show(); }
+    change(`${removable.length} deleted`, () => { for (const id of removable) { const [kind, name] = id.split(":"); route[`${kind}s`] = route[`${kind}s`].filter(entry => String(entry.id) !== name); } });
     selection = []; show();
   }
   if (action === "cut" || action === "swap") { message = action === "cut" ? "Click where to cut" : "Branches swapped"; if (action === "cut") tool = "Cut"; show(); }
@@ -1082,6 +1189,7 @@ view.onpointerup = event => {
   if (hasMoved) return show();
   const ground = groundPoint(viewPoint(event)), place = nearest(...ground);
   if (tool === "Object") { change("Lamp post placed", () => { route.objects.push({ id: `o${Date.now()}`, name: "Lamp post", model: "structures/platform-lamp", kilometre: place.kilometre, side: place.side, length: 1.5, width: 1.5, height: 5, rotation: 0 }); }); select(`object:${route.objects.at(-1).id}`); return show(); }
+  if (tool === "Signal") { change("Signal placed", () => { route.signals.push({ id: route.signals.length, name: "", type: "Block", track: "V1", kilometre: place.kilometre, direction: 1, mount: "Left", reduced: "None" }); }); select(`signal:${route.signals.at(-1).id}`); return show(); }
   if (tool !== "Select") { message = `${tool}: KP ${kilometrePoint(place.kilometre)}, not simulated in the mockup`; return show(); }
   select(target, event.shiftKey); message = ""; show();
 };
@@ -1255,6 +1363,11 @@ function showState(state) {
   if (state === "platform") { selection = ["platform:f2"]; goTo(97.55, 0, 0.6); }
   if (state === "object") { mode = "scenery"; selection = ["object:o1"]; goTo(97.7, 12, 0.18); }
   if (state === "several") { selection = ["layout:V1:2", "layout:V2:2", "switch:31", "platform:f2"]; goTo(97.85, 0, 0.7); edited(); message = ""; }
+  if (state === "signal") { selection = ["signal:0"]; goTo(98.52, 0, 2.4); }
+  if (state === "sign") { selection = ["sign:8"]; goTo(103.94, 0, 0.3); }
+  if (state === "placing-signal") { tool = "Signal"; goTo(98.42, 0, 0.8); }
+  if (state === "placing-sign") { tool = "Sign"; goTo(98.42, 0, 0.8); }
+  if (state === "signal-problem") { change("Signal C771 deleted", () => { route.signals = route.signals.filter(({ name }) => name !== "C771"); }); change("Sign deleted", () => { route.signs = route.signs.filter(({ type, track, kilometre }) => !(type === "ZoneStarts" && track === "V1" && kilometre > 104)); }); selection = ["switch:34"]; goTo(103.85, 0, 0.7); }
   if (state === "profile") { mode = "profile"; selection = ["gradient:3"]; goTo(97.75, 0, 0.9); }
   if (state === "terrain") { mode = "terrain"; terrainShown = "Difference"; goTo(97.86, 0, 0.45); }
   if (state === "3d") { selection = ["object:o1"]; camera.isTilted = true; goTo(97.72, 8, 0.24); }

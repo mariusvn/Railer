@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Railer - Train stopped by the speed control</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body { display: flex; flex-direction: column; background: var(--window); overflow: hidden; }
+  /* Stands in for the 3D view, darkened as behind the pause menu. */
+  .view { flex: 1; min-height: 0; position: relative; display: grid; place-items: center; background: linear-gradient(rgb(12 16 17 / .5) 0 100%), url("../images/cab.jpg") center / cover; }
+  .message { width: 460px; background: var(--window); border: 1px solid var(--border); }
+  .happened { display: grid; grid-template-columns: 76px 1fr; gap: 16px; padding: 14px 12px; }
+  .happened .target { display: grid; place-items: center; }
+  .happened:not(:has(svg)) { grid-template-columns: 1fr; }
+  .happened:not(:has(svg)) .target { display: none; }
+  .what { font-size: 18px; font-weight: 600; color: var(--danger); margin-bottom: 8px; }
+  .facts { display: grid; grid-template-columns: 130px 1fr; gap: 4px 10px; margin: 0; }
+  .facts dt { color: var(--muted); }
+  .facts dd { margin: 0; }
+  .restart { border-top: 1px solid var(--border); padding: 10px 12px 12px; }
+  .restart ol { margin: 4px 0 0; padding: 0; list-style: none; counter-reset: step; }
+  .restart li { display: grid; grid-template-columns: 18px 1fr auto; gap: 4px; align-items: center; min-height: 26px; counter-increment: step; }
+  .restart li::before { content: counter(step); color: var(--muted); }
+  .key { color: var(--muted); margin-left: 6px; }
+  .buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border); }
+  .status { min-height: 37px; padding: 8px 14px; background: var(--caption); border-top: 1px solid var(--border); display: flex; gap: 20px; }
+</style>
+</head>
+<body class="dark">
+<main class="view">
+  <label class="mock-state">State <select id="state"></select></label>
+  <section class="message" role="dialog" aria-labelledby="heading">
+    <h1 class="caption" id="heading">Train stopped by the speed control</h1>
+    <div class="happened">
+      <div class="target" id="target"></div>
+      <div><p class="what" id="what"></p><dl class="facts" id="facts"></dl></div>
+    </div>
+    <div class="restart"><h2>To start again</h2><ol id="steps"></ol></div>
+    <div class="buttons"><button id="restart">Restart trip</button><button class="primary" id="continue">Continue</button></div>
+  </section>
+</main>
+<footer class="status"><span>08:41:05</span><span id="next-stop">Next stop: Sète, 1.0 km</span></footer>
+<script src="signal-target.js"></script>
+<script>
+const element = id => document.getElementById(id);
+const powerOff = ["Power lever to 0", "D or A"], release = ["Release the air brake", "W"];
+/* Target and lamps, what happened, facts, last step. The keys are those chosen in the options. */
+const states = {
+  passed: ["Closed signal passed", "Train stopped by the speed control", ["C", ["red_1", "red_2"]], "Closed signal passed",
+    [["Signal", "C771, carré (absolute stop)"], ["Speed at the signal", "42 km/h"], ["Stopped", "86 m past it"]], [powerOff, ["Press the chequered button (BP-FC)", "C"], release, ["On sight to the next signal, 30 km/h at most", ""]]],
+  fast: ["Too fast before a closed signal", "Train stopped by the speed control", ["C", ["red_1", "red_2"]], "Too fast before a closed signal",
+    [["Speed", "99 km/h, 88 allowed"], ["Next signal", "C771, carré (absolute stop)"], ["Stopped", "160 m before it"]], [powerOff, release, ["Stop before the signal, wait until it opens", ""]]],
+  limit: ["Above the speed limit", "Train stopped by the speed control", null, "Above the speed limit",
+    [["Speed", "104 km/h, 90 allowed"], ["Limit", "From KP 103.916"], ["Stopped", "KP 104.012"]], [powerOff, release, ["90 km/h at most", ""]]],
+  acknowledge: ["Signal not acknowledged", "Train stopped by the signal repetition", ["A", ["yellow_1"]], "Signal not acknowledged",
+    [["Signal", "S 99,2, avertissement (caution)"], ["Time to answer", "4 s"], ["Stopped", "740 m past it"]], [["Acknowledge: press, then release", "Enter"], ["Be able to stop at the next signal", ""]]],
+};
+function showState(name) {
+  const [, heading, target, what, facts, steps] = states[name];
+  element("heading").textContent = heading;
+  element("target").innerHTML = target ? signalTarget(...target, 20) : "";
+  element("what").textContent = what;
+  element("facts").innerHTML = facts.map(([label, value]) => `<dt>${label}</dt><dd>${value}</dd>`).join("");
+  element("steps").innerHTML = steps.map(([step, key]) => `<li><span>${step}</span><span class="key">${key}</span></li>`).join("");
+}
+element("state").innerHTML = Object.entries(states).map(([name, [title]]) => `<option value="${name}">${title}</option>`).join("");
+element("state").onchange = event => showState(event.target.value);
+element("state").value = new URLSearchParams(location.search).get("state") ?? "passed";
+showState(element("state").value);
+element("continue").onclick = () => location.href = "driving.html";
+element("restart").onclick = () => location.href = "loading.html";
+// Not Enter: the driver may still be holding it to acknowledge.
+addEventListener("keydown", event => { if (event.key === "Escape") element("continue").click(); });
+</script>
+</body>
+</html>
