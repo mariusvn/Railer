@@ -29,7 +29,9 @@
         "button_yellow": (surface: "smooth_plastic", size_metres: 0.2, relief: 1.2, color: 0.8),
 
         // Vehicles
-        "livery": (surface: "composite_panel", size_metres: 1.0, relief: 1.5, color: 0.35),
+        // No relief on the shiny body: its waves are weaker than one step of the texture, which would break
+        // what it reflects into blobs.
+        "livery": (surface: "composite_panel", size_metres: 1.0, relief: 0.0, color: 0.35),
         "skirt_paint": (surface: "painted_metal", size_metres: 0.5, relief: 1.6, color: 0.8),
         "painted_steel": (surface: "painted_metal", size_metres: 1.0, relief: 1.2, color: 1.0),
         "dark_panel": (surface: "painted_metal", size_metres: 0.5, relief: 1.2, color: 0.7),
@@ -159,7 +161,7 @@
         "screen_off": (surface: "smudged_glass", size_metres: 0.3, relief: 0.3, color: 1.0),
 
         // Outside of the Z 27500
-        "window_band": (surface: "composite_panel", size_metres: 1.0, relief: 0.6, color: 0.3),
+        "window_band": (surface: "composite_panel", size_metres: 1.0, relief: 0.0, color: 0.3),
         "window_frame": (surface: "painted_metal", size_metres: 0.35, relief: 1.2, color: 0.6),
         "window_gasket": (surface: "rubber", size_metres: 0.25, relief: 1.0, color: 0.8),
         "door_seal": (surface: "rubber", size_metres: 0.25, relief: 1.0, color: 0.8),
