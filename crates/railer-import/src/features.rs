@@ -19,6 +19,9 @@ pub struct ImportedFeatures {
     pub tracks: Vec<Track>,
     pub points: Vec<RailwayPoint>,
     pub buildings: Vec<Building>,
+    pub water: Vec<WaterArea>,
+    /// The sea is on the right of each line. Lines that meet share exactly the same position.
+    pub coastlines: Vec<Vec<DVec2>>,
     pub gradients: Vec<GradientSection>,
     pub curves: Vec<CurveSection>,
     pub line_shapes: Vec<LineShape>,
@@ -124,6 +127,15 @@ pub struct Building {
     pub usage: Option<String>,
 }
 
+/// Permanent water on the ground. Rings do not repeat their first point. They turn either way.
+#[derive(Clone, Debug)]
+pub struct WaterArea {
+    pub identifier: String,
+    pub outline: Vec<DVec2>,
+    /// Islands.
+    pub holes: Vec<Vec<DVec2>>,
+}
+
 /// Part of a line between two kilometre points, in metres, `start` before `end`.
 #[derive(Clone, Debug)]
 pub struct LineSection {
@@ -204,6 +216,8 @@ impl ImportedFeatures {
         self.tracks.extend(other.tracks);
         self.points.extend(other.points);
         self.buildings.extend(other.buildings);
+        self.water.extend(other.water);
+        self.coastlines.extend(other.coastlines);
         self.gradients.extend(other.gradients);
         self.curves.extend(other.curves);
         self.line_shapes.extend(other.line_shapes);

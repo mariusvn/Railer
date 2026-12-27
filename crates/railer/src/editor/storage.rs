@@ -5,14 +5,15 @@
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::{ErrorKind, Write};
+use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
 use anyhow::{Context, ensure};
-use railer_sim::format::parse;
+use railer_sim::format::imported_buildings::{self, BUILDINGS_FILE};
 use railer_sim::format::scenery::SceneryFile;
+use railer_sim::format::{ContentFile, parse};
 use ron::extensions::Extensions;
 use ron::ser::PrettyConfig;
 use serde::Serialize;
@@ -24,7 +25,14 @@ const ROUTE_FILE: &str = "route.ron";
 const TRACK_FILE: &str = "track.ron";
 const SCENERY_FILE: &str = "scenery.ron";
 const WORKSPACE_FILE: &str = "editor.ron";
-const FILE_NAMES: [&str; 4] = [ROUTE_FILE, TRACK_FILE, SCENERY_FILE, WORKSPACE_FILE];
+const FILE_COUNT: usize = 5;
+const FILE_NAMES: [&str; FILE_COUNT] = [
+    ROUTE_FILE,
+    TRACK_FILE,
+    SCENERY_FILE,
+    WORKSPACE_FILE,
+    BUILDINGS_FILE,
+];
 
 const INCOMPLETE_SAVE: &str = ".saving";
 const COMPLETE_SAVE: &str = ".saved";
@@ -36,14 +44,17 @@ const INDENTED_DEPTH: usize = 4;
 pub struct RouteFolders {
     /// The files of the route, in git.
     pub route: PathBuf,
+    /// Its content pack, outside git, with the buildings that can be imported again.
+    pub pack: PathBuf,
     /// The files of the previous save.
     pub backup: PathBuf,
     /// Work that was not saved.
     pub autosave: PathBuf,
 }
 
-/// The texts of the files of a route, in the order of `FILE_NAMES`.
-pub struct RouteTexts([String; 4]);
+/// The files of a route, in the order of `FILE_NAMES`. One that is missing is left as it is on the
+/// disk.
+pub struct RouteFiles([Option<Vec<u8>>; FILE_COUNT]);
 
 /// Fingerprints of the files as the editor last read or wrote them.
 pub struct KnownFiles(HashMap<&'static str, Vec<u64>>);
@@ -52,6 +63,8 @@ pub struct LoadedFiles {
     pub content: RouteContent,
     pub workspace: Workspace,
     pub known_files: KnownFiles,
+    /// Why the imported buildings are not in the content.
+    pub warning: Option<String>,
 }
 
 impl RouteFolders {
@@ -59,31 +72,43 @@ impl RouteFolders {
         let editor = Path::new("content-packs/editor");
         Self {
             route: Path::new("content/routes").join(folder),
+            pack: Path::new("content-packs/routes").join(folder),
             backup: editor.join("backup").join(folder),
             autosave: editor.join("autosave").join(folder),
         }
     }
+
+    fn path(&self, name: &str) -> PathBuf {
+        if name == BUILDINGS_FILE {
+            self.pack.join(name)
+        } else {
+            self.route.join(name)
+        }
+    }
 }
 
-impl RouteTexts {
+impl RouteFiles {
     pub fn new(content: &RouteContent, workspace: &Workspace) -> anyhow::Result<Self> {
+        let (scenery, buildings) = imported_buildings::split(&content.scenery);
         Ok(Self([
-            to_ron(&*content.route)?,
-            to_ron(&*content.track)?,
-            to_ron(&*content.scenery)?,
-            to_ron(workspace)?,
+            Some(to_ron(&*content.route)?),
+            Some(to_ron(&*content.track)?),
+            Some(to_ron(&scenery)?),
+            Some(to_ron(workspace)?),
+            buildings,
         ]))
     }
 
-    fn files(&self) -> impl Iterator<Item = (&'static str, &str)> {
+    fn iter(&self) -> impl Iterator<Item = (&'static str, &[u8])> {
         FILE_NAMES
             .into_iter()
-            .zip(self.0.iter().map(String::as_str))
+            .zip(&self.0)
+            .filter_map(|(name, bytes)| Some((name, bytes.as_deref()?)))
     }
 }
 
 /// With the same options as the reader in `railer_sim::format`.
-fn to_ron<T: Serialize>(value: &T) -> anyhow::Result<String> {
+fn to_ron<T: Serialize>(value: &T) -> anyhow::Result<Vec<u8>> {
     let options = ron::Options::default()
         .with_default_extension(Extensions::IMPLICIT_SOME | Extensions::UNWRAP_VARIANT_NEWTYPES);
     let layout = PrettyConfig::new()
@@ -91,69 +116,82 @@ fn to_ron<T: Serialize>(value: &T) -> anyhow::Result<String> {
         .new_line("\n");
     let mut text = options.to_string_pretty(value, layout)?;
     text.push('\n');
-    Ok(text)
+    Ok(text.into_bytes())
 }
 
-/// Scenery and editor state are missing from a route written by hand.
+/// Scenery, editor state and imported buildings can be missing.
 pub fn load(folders: &RouteFolders) -> anyhow::Result<LoadedFiles> {
-    finish_interrupted_save(&folders.route)?;
-    let texts = read_texts(&folders.route)?;
+    finish_interrupted_save(folders)?;
+    let files = read_files(|name| folders.path(name))?;
     let known_files = KnownFiles(
         FILE_NAMES
             .into_iter()
-            .zip(&texts)
-            .map(|(name, text)| (name, vec![fingerprint(text.as_deref())]))
+            .zip(&files)
+            .map(|(name, bytes)| (name, vec![fingerprint(bytes.as_deref())]))
             .collect(),
     );
-    let (content, workspace) = parse_texts(&folders.route, &texts)?;
-    Ok(LoadedFiles {
-        content,
-        workspace,
-        known_files,
-    })
+    parse_files(&folders.route, &files, known_files)
 }
 
-fn parse_texts(
+fn parse_files(
     folder: &Path,
-    [route, track, scenery, workspace]: &[Option<String>; 4],
-) -> anyhow::Result<(RouteContent, Workspace)> {
+    [route, track, scenery, workspace, buildings]: &[Option<Vec<u8>>; FILE_COUNT],
+    known_files: KnownFiles,
+) -> anyhow::Result<LoadedFiles> {
     let invalid = |name: &str| format!("invalid file {}", folder.join(name).display());
-    let required = |text: &Option<String>| text.clone().context("this file is missing");
+    let mut scenery_file = match scenery {
+        Some(bytes) => parse_file(bytes).with_context(|| invalid(SCENERY_FILE))?,
+        None => SceneryFile::empty(),
+    };
+    let warning = imported_buildings::merge(&mut scenery_file, buildings.as_deref())
+        .err()
+        .map(|error| format!("{error:#}"));
+    if let Some(warning) = &warning {
+        log::warn!("{}: {warning}", folder.display());
+    }
+    let required = |bytes: &Option<Vec<u8>>| bytes.clone().context("this file is missing");
     let content = RouteContent {
         route: Arc::new(
             required(route)
-                .and_then(|text| parse(&text))
+                .and_then(|bytes| parse_file(&bytes))
                 .with_context(|| invalid(ROUTE_FILE))?,
         ),
         track: Arc::new(
             required(track)
-                .and_then(|text| parse(&text))
+                .and_then(|bytes| parse_file(&bytes))
                 .with_context(|| invalid(TRACK_FILE))?,
         ),
-        scenery: Arc::new(match scenery {
-            Some(text) => parse(text).with_context(|| invalid(SCENERY_FILE))?,
-            None => SceneryFile::empty(),
-        }),
+        scenery: Arc::new(scenery_file),
     };
     content
         .scenery
-        .validate_on(&content.track)
+        .validate()
+        .and_then(|()| content.scenery.validate_on(&content.track))
         .with_context(|| invalid(SCENERY_FILE))?;
     let workspace = match workspace {
-        Some(text) => parse(text).with_context(|| invalid(WORKSPACE_FILE))?,
+        Some(bytes) => parse_file(bytes).with_context(|| invalid(WORKSPACE_FILE))?,
         None => Workspace::default(),
     };
-    Ok((content, workspace))
+    Ok(LoadedFiles {
+        content,
+        workspace,
+        known_files,
+        warning,
+    })
+}
+
+fn parse_file<T: ContentFile>(bytes: &[u8]) -> anyhow::Result<T> {
+    parse(std::str::from_utf8(bytes).context("expected text in UTF-8")?)
 }
 
 /// Refuses to erase the work of another program, unless `overwrite` is set.
 pub fn save(
     folders: &RouteFolders,
-    texts: &RouteTexts,
+    files: &RouteFiles,
     known_files: &mut KnownFiles,
     overwrite: bool,
 ) -> anyhow::Result<()> {
-    finish_interrupted_save(&folders.route)?;
+    finish_interrupted_save(folders)?;
     if !overwrite {
         let changed_files = changed_files(folders, known_files)?;
         ensure!(
@@ -163,14 +201,14 @@ pub fn save(
         );
     }
     // Both versions are ours while the save is not finished.
-    for (name, text) in texts.files() {
+    for (name, bytes) in files.iter() {
         known_files
             .0
             .entry(name)
             .or_default()
-            .push(fingerprint(Some(text)));
+            .push(fingerprint(Some(bytes)));
     }
-    replace_files(folders, texts, &mut || Ok(()))?;
+    replace_files(folders, files, &mut || Ok(()))?;
     for fingerprints in known_files.0.values_mut() {
         fingerprints.drain(..fingerprints.len() - 1);
     }
@@ -182,13 +220,13 @@ pub fn changed_files(
     folders: &RouteFolders,
     known_files: &KnownFiles,
 ) -> anyhow::Result<Vec<&'static str>> {
-    let texts = read_texts(&folders.route)?;
+    let files = read_files(|name| folders.path(name))?;
     Ok(FILE_NAMES
         .into_iter()
-        .zip(&texts)
-        .filter(|(name, text)| {
+        .zip(&files)
+        .filter(|(name, bytes)| {
             let known = known_files.0.get(name);
-            !known.is_some_and(|known| known.contains(&fingerprint(text.as_deref())))
+            !known.is_some_and(|known| known.contains(&fingerprint(bytes.as_deref())))
         })
         .map(|(name, _)| name)
         .collect())
@@ -209,12 +247,12 @@ impl KnownFiles {
 /// `before_step` runs before each change on the disk: tests stop there, like a crash would.
 fn replace_files(
     folders: &RouteFolders,
-    texts: &RouteTexts,
+    files: &RouteFiles,
     before_step: &mut dyn FnMut() -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     let incomplete_save = folders.route.join(INCOMPLETE_SAVE);
     before_step()?;
-    write_folder(&incomplete_save, texts, before_step)?;
+    write_folder(&incomplete_save, files, before_step)?;
 
     before_step()?;
     back_up(folders)?;
@@ -222,22 +260,22 @@ fn replace_files(
     before_step()?;
     let complete_save = folders.route.join(COMPLETE_SAVE);
     fs::rename(&incomplete_save, &complete_save).with_context(|| cannot_write(&complete_save))?;
-    put_in_place(&folders.route, before_step)
+    put_in_place(folders, before_step)
 }
 
 fn write_folder(
     folder: &Path,
-    texts: &RouteTexts,
+    files: &RouteFiles,
     before_step: &mut dyn FnMut() -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     remove_folder(folder)?;
     fs::create_dir_all(folder).with_context(|| cannot_write(folder))?;
-    for (name, text) in texts.files() {
+    for (name, bytes) in files.iter() {
         before_step()?;
         let path = folder.join(name);
         let write = || {
             let mut file = File::create(&path)?;
-            file.write_all(text.as_bytes())?;
+            file.write_all(bytes)?;
             file.sync_all()
         };
         write().with_context(|| cannot_write(&path))?;
@@ -250,7 +288,7 @@ fn back_up(folders: &RouteFolders) -> anyhow::Result<()> {
     remove_folder(&new_backup)?;
     fs::create_dir_all(&new_backup).with_context(|| cannot_write(&new_backup))?;
     for name in FILE_NAMES {
-        let path = folders.route.join(name);
+        let path = folders.path(name);
         match fs::copy(&path, new_backup.join(name)) {
             Err(error) if error.kind() != ErrorKind::NotFound => {
                 return Err(error).with_context(|| format!("cannot back up {}", path.display()));
@@ -263,36 +301,51 @@ fn back_up(folders: &RouteFolders) -> anyhow::Result<()> {
 }
 
 /// To call before anything reads the files of a route.
-pub fn finish_interrupted_save(route: &Path) -> anyhow::Result<()> {
-    remove_folder(&route.join(INCOMPLETE_SAVE))?;
-    if route.join(COMPLETE_SAVE).exists() {
-        put_in_place(route, &mut || Ok(()))?;
+pub fn finish_interrupted_save(folders: &RouteFolders) -> anyhow::Result<()> {
+    remove_folder(&folders.route.join(INCOMPLETE_SAVE))?;
+    if folders.route.join(COMPLETE_SAVE).exists() {
+        put_in_place(folders, &mut || Ok(()))?;
     }
     Ok(())
 }
 
 /// Can be started again after an interruption: files already moved are no longer in the folder.
 fn put_in_place(
-    route: &Path,
+    folders: &RouteFolders,
     before_step: &mut dyn FnMut() -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
-    let complete_save = route.join(COMPLETE_SAVE);
+    let complete_save = folders.route.join(COMPLETE_SAVE);
     for name in FILE_NAMES {
         let written_path = complete_save.join(name);
         if written_path.exists() {
             before_step()?;
-            let path = route.join(name);
-            fs::rename(&written_path, &path).with_context(|| cannot_write(&path))?;
+            let path = folders.path(name);
+            move_file(&written_path, &path).with_context(|| cannot_write(&path))?;
         }
     }
     before_step()?;
     remove_folder(&complete_save)
 }
 
+/// The content packs can be on another disk, where a file cannot be renamed to.
+fn move_file(from: &Path, to: &Path) -> io::Result<()> {
+    if let Some(folder) = to.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    if fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    let copy = to.with_added_extension("new");
+    fs::copy(from, &copy)?;
+    File::options().write(true).open(&copy)?.sync_all()?;
+    fs::rename(&copy, to)?;
+    fs::remove_file(from)
+}
+
 /// Unsaved work, kept apart from the route.
-pub fn write_autosave(folders: &RouteFolders, texts: &RouteTexts) -> anyhow::Result<()> {
+pub fn write_autosave(folders: &RouteFolders, files: &RouteFiles) -> anyhow::Result<()> {
     let new_autosave = folders.autosave.with_extension("new");
-    write_folder(&new_autosave, texts, &mut || Ok(()))?;
+    write_folder(&new_autosave, files, &mut || Ok(()))?;
     remove_folder(&folders.autosave)?;
     fs::rename(&new_autosave, &folders.autosave).with_context(|| cannot_write(&folders.autosave))
 }
@@ -304,27 +357,28 @@ pub fn autosave_time(folders: &RouteFolders) -> Option<SystemTime> {
         .ok()
 }
 
-pub fn load_autosave(folders: &RouteFolders) -> anyhow::Result<(RouteContent, Workspace)> {
-    parse_texts(&folders.autosave, &read_texts(&folders.autosave)?)
+pub fn load_autosave(folders: &RouteFolders) -> anyhow::Result<LoadedFiles> {
+    let files = read_files(|name| folders.autosave.join(name))?;
+    parse_files(&folders.autosave, &files, KnownFiles::none())
 }
 
 pub fn remove_autosave(folders: &RouteFolders) -> anyhow::Result<()> {
     remove_folder(&folders.autosave)
 }
 
-fn read_texts(folder: &Path) -> anyhow::Result<[Option<String>; 4]> {
-    let mut texts = [const { None }; 4];
-    for (text, name) in texts.iter_mut().zip(FILE_NAMES) {
-        let path = folder.join(name);
-        *text = match fs::read_to_string(&path) {
-            Ok(content) => Some(content),
+fn read_files(path: impl Fn(&str) -> PathBuf) -> anyhow::Result<[Option<Vec<u8>>; FILE_COUNT]> {
+    let mut files = [const { None }; FILE_COUNT];
+    for (file, name) in files.iter_mut().zip(FILE_NAMES) {
+        let path = path(name);
+        *file = match fs::read(&path) {
+            Ok(bytes) => Some(bytes),
             Err(error) if error.kind() == ErrorKind::NotFound => None,
             Err(error) => {
                 return Err(error).with_context(|| format!("cannot read {}", path.display()));
             }
         };
     }
-    Ok(texts)
+    Ok(files)
 }
 
 fn remove_folder(path: &Path) -> anyhow::Result<()> {
@@ -341,10 +395,10 @@ fn cannot_write(path: &Path) -> String {
 }
 
 /// 0 for a missing file.
-fn fingerprint(text: Option<&str>) -> u64 {
-    text.map_or(0, |text| {
+fn fingerprint(bytes: Option<&[u8]>) -> u64 {
+    bytes.map_or(0, |bytes| {
         let mut hasher = DefaultHasher::new();
-        text.hash(&mut hasher);
+        bytes.hash(&mut hasher);
         hasher.finish()
     })
 }
@@ -361,14 +415,14 @@ mod tests {
         let folders = TemporaryFolders::new("interrupted_save");
         let old = sample_content("Old");
         let new = sample_content("New");
-        let old_texts = RouteTexts::new(&old, &Workspace::default()).unwrap();
-        let new_texts = RouteTexts::new(&new, &Workspace::default()).unwrap();
+        let old_files = RouteFiles::new(&old, &Workspace::default()).unwrap();
+        let new_files = RouteFiles::new(&new, &Workspace::default()).unwrap();
         let mut is_finished = false;
         let mut found_versions = Vec::new();
         for crash_step in 0.. {
-            replace_files(&folders, &old_texts, &mut || Ok(())).unwrap();
+            replace_files(&folders, &old_files, &mut || Ok(())).unwrap();
             let mut step = 0;
-            let result = replace_files(&folders, &new_texts, &mut || {
+            let result = replace_files(&folders, &new_files, &mut || {
                 step += 1;
                 if step > crash_step {
                     bail!("crash");
@@ -376,9 +430,9 @@ mod tests {
                 Ok(())
             });
             let loaded = load(&folders).unwrap();
-            let loaded_texts = RouteTexts::new(&loaded.content, &loaded.workspace).unwrap();
-            let is_new = loaded_texts.0 == new_texts.0;
-            assert!(is_new || loaded_texts.0 == old_texts.0, "step {crash_step}");
+            let loaded_files = RouteFiles::new(&loaded.content, &loaded.workspace).unwrap();
+            let is_new = loaded_files.0 == new_files.0;
+            assert!(is_new || loaded_files.0 == old_files.0, "step {crash_step}");
             found_versions.push(is_new);
             if result.is_ok() {
                 is_finished = is_new;
@@ -390,28 +444,53 @@ mod tests {
         // The files were moved one by one: some crashes happened in between.
         assert!(found_versions.iter().filter(|is_new| **is_new).count() > FILE_NAMES.len());
         assert_eq!(
-            fs::read_to_string(folders.backup.join(ROUTE_FILE)).unwrap(),
-            old_texts.0[0]
+            fs::read(folders.backup.join(ROUTE_FILE)).ok(),
+            old_files.0[0]
         );
+    }
+
+    #[test]
+    fn a_route_opens_without_its_imported_buildings_and_keeps_expecting_them() {
+        let folders = TemporaryFolders::new("missing_buildings");
+        let files = RouteFiles::new(&sample_content("Mine"), &Workspace::default()).unwrap();
+        let scenery = String::from_utf8(files.0[2].clone().unwrap()).unwrap();
+        assert!(!scenery.contains("BATIMENT1"), "{scenery}");
+        let mut known_files = KnownFiles::none();
+        save(&folders, &files, &mut known_files, false).unwrap();
+        assert!(load(&folders).unwrap().warning.is_none());
+
+        let pack = fs::read(folders.pack.join(BUILDINGS_FILE)).unwrap();
+        fs::remove_file(folders.pack.join(BUILDINGS_FILE)).unwrap();
+        let loaded = load(&folders).unwrap();
+        assert!(loaded.warning.unwrap().contains("1 imported buildings"));
+        assert!(loaded.content.scenery.buildings.is_empty());
+        let files = RouteFiles::new(&loaded.content, &loaded.workspace).unwrap();
+        save(&folders, &files, &mut { loaded.known_files }, false).unwrap();
+
+        // The file comes back, for example with the content packs of another computer.
+        fs::write(folders.pack.join(BUILDINGS_FILE), pack).unwrap();
+        let loaded = load(&folders).unwrap();
+        assert!(loaded.warning.is_none());
+        assert_eq!(loaded.content.scenery.buildings.len(), 1);
     }
 
     #[test]
     fn changes_of_another_program_are_not_erased() {
         let folders = TemporaryFolders::new("changed_on_disk");
-        let texts = RouteTexts::new(&sample_content("Mine"), &Workspace::default()).unwrap();
+        let files = RouteFiles::new(&sample_content("Mine"), &Workspace::default()).unwrap();
         let mut known_files = KnownFiles::none();
-        save(&folders, &texts, &mut known_files, false).unwrap();
-        save(&folders, &texts, &mut known_files, false).unwrap();
+        save(&folders, &files, &mut known_files, false).unwrap();
+        save(&folders, &files, &mut known_files, false).unwrap();
 
         let route_path = folders.route.join(ROUTE_FILE);
         let theirs = fs::read_to_string(&route_path)
             .unwrap()
             .replace("Mine", "Theirs");
         fs::write(&route_path, &theirs).unwrap();
-        let error = save(&folders, &texts, &mut known_files, false).unwrap_err();
+        let error = save(&folders, &files, &mut known_files, false).unwrap_err();
         assert!(error.to_string().contains(ROUTE_FILE), "{error}");
         assert_eq!(fs::read_to_string(&route_path).unwrap(), theirs);
-        save(&folders, &texts, &mut known_files, true).unwrap();
+        save(&folders, &files, &mut known_files, true).unwrap();
         assert!(changed_files(&folders, &known_files).unwrap().is_empty());
     }
 }

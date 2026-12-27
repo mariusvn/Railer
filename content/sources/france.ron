@@ -12,6 +12,17 @@
             licence: "Open Database License (ODbL) 1.0",
             attribution: "© OpenStreetMap contributors",
         ),
+        // The sea is on the right of each line. No other source draws its outline.
+        (
+            id: "osm_coastline",
+            name: "OpenStreetMap, coastline",
+            kind: Overpass,
+            address: "https://overpass-api.de/api/interpreter?data=[out:json][timeout:120][bbox:{south},{west},{north},{east}];way[\"natural\"=\"coastline\"];out body geom;",
+            projection: 4326,
+            licence: "Open Database License (ODbL) 1.0",
+            attribution: "© OpenStreetMap contributors",
+            reaches_horizon: true,
+        ),
         // The next three are downloaded for the whole country: the 2018 copies are plain files, and
         // some records have no position to search by.
         (
@@ -158,10 +169,29 @@
                 Use: "usage_1",
             },
         ),
+        // Canals, lagoons, harbours, lakes and rivers, but not the open sea.
+        (
+            id: "ign_water",
+            name: "IGN, BD TOPO, water",
+            kind: Wfs(content: Water, features_per_request: 5000),
+            address: "https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=BDTOPO_V3:surface_hydrographique&OUTPUTFORMAT=application/json&SRSNAME=EPSG:2154&BBOX={west},{south},{east},{north},EPSG:2154&COUNT={count}&STARTINDEX={start}",
+            projection: 2154,
+            licence: "Licence Ouverte / Open Licence 2.0 (Etalab)",
+            attribution: "© IGN, BD TOPO",
+            reaches_horizon: true,
+            fields: {
+                Identifier: "cleabs",
+                Permanence: "persistance",
+                Layer: "position_par_rapport_au_sol",
+            },
+            meanings: {
+                "Intermittent": Intermittent,
+            },
+        ),
         (
             id: "ign_lidar_ground",
             name: "IGN, LiDAR HD MNT, bare ground at 50 cm",
-            kind: WmsElevation(pixel_size: 0.5, tile_pixels: 2000, lowest_height: -20),
+            kind: WmsElevation(pixel_size: 0.5, tile_pixels: 1000, lowest_height: -20),
             address: "https://data.geopf.fr/wms-r/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=IGNF_LIDAR-HD_MNT_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93&STYLES=&FORMAT=image/geotiff&CRS=EPSG:2154&BBOX={west},{south},{east},{north}&WIDTH={width}&HEIGHT={height}",
             projection: 2154,
             licence: "Licence Ouverte / Open Licence 2.0 (Etalab)",
@@ -171,7 +201,7 @@
             id: "ign_lidar_surface",
             elevation: Surface,
             name: "IGN, LiDAR HD MNS, with buildings, bridges and vegetation at 50 cm",
-            kind: WmsElevation(pixel_size: 0.5, tile_pixels: 2000, lowest_height: -20),
+            kind: WmsElevation(pixel_size: 0.5, tile_pixels: 1000, lowest_height: -20),
             address: "https://data.geopf.fr/wms-r/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=IGNF_LIDAR-HD_MNS_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93&STYLES=&FORMAT=image/geotiff&CRS=EPSG:2154&BBOX={west},{south},{east},{north}&WIDTH={width}&HEIGHT={height}",
             projection: 2154,
             licence: "Licence Ouverte / Open Licence 2.0 (Etalab)",
@@ -181,7 +211,7 @@
             id: "ign_lidar_height",
             elevation: HeightAboveGround,
             name: "IGN, LiDAR HD MNH, height above the ground at 50 cm",
-            kind: WmsElevation(pixel_size: 0.5, tile_pixels: 2000, lowest_height: -20),
+            kind: WmsElevation(pixel_size: 0.5, tile_pixels: 1000, lowest_height: -20),
             address: "https://data.geopf.fr/wms-r/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=IGNF_LIDAR-HD_MNH_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93&STYLES=&FORMAT=image/geotiff&CRS=EPSG:2154&BBOX={west},{south},{east},{north}&WIDTH={width}&HEIGHT={height}",
             projection: 2154,
             licence: "Licence Ouverte / Open Licence 2.0 (Etalab)",
@@ -190,7 +220,7 @@
         (
             id: "ign_rge_alti",
             name: "IGN, RGE ALTI, bare ground at 1 m, for distant terrain",
-            kind: WmsElevation(pixel_size: 1, tile_pixels: 2000, lowest_height: -20),
+            kind: WmsElevation(pixel_size: 1, tile_pixels: 500, lowest_height: -20),
             address: "https://data.geopf.fr/wms-r/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=RGEALTI-MNT_PYR-ZIP_FXX_LAMB93_WMS&STYLES=&FORMAT=image/geotiff&CRS=EPSG:2154&BBOX={west},{south},{east},{north}&WIDTH={width}&HEIGHT={height}",
             projection: 2154,
             licence: "Licence Ouverte / Open Licence 2.0 (Etalab)",

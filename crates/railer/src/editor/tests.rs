@@ -1,13 +1,17 @@
-use railer_sim::format::scenery::{ObjectHeight, SceneryId};
+use glam::DVec2;
+use railer_import::{Area, Building, ImportedFeatures, SourceFile};
+use railer_sim::format::read_file;
+use railer_sim::format::scenery::{GeneratedBuilding, ObjectHeight, SceneryId};
 use railer_sim::format::track::{SegmentId, StructureKind};
 
+use super::layers::{Layer, LayerData};
 use super::test_support::{TemporaryFolders, sample_content};
 use super::*;
 
 fn saved_editor(folders: &TemporaryFolders) -> Editor {
     let content = sample_content("Test");
-    let texts = RouteTexts::new(&content, &Workspace::default()).unwrap();
-    storage::save(folders, &texts, &mut KnownFiles::none(), false).unwrap();
+    let files = RouteFiles::new(&content, &Workspace::default()).unwrap();
+    storage::save(folders, &files, &mut KnownFiles::none(), false).unwrap();
     open(folders)
 }
 
@@ -310,4 +314,154 @@ fn cutting_and_joining_moves_nothing_attached() {
             "{kind}"
         );
     }
+}
+
+/// As if they had been downloaded. The numbers are the identifiers and the places.
+fn show_buildings(editor: &mut Editor, numbers: &[u32]) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/sources/france.ron");
+    let sources = read_file::<SourceFile>(&path).unwrap().sources;
+    let source = sources
+        .into_iter()
+        .find(|source| source.id == "ign_buildings")
+        .unwrap();
+    let buildings = numbers
+        .iter()
+        .map(|number| {
+            let corner = DVec2::new(500.123_456, 40.0 * f64::from(*number));
+            Building {
+                identifier: format!("BATIMENT{number}"),
+                footprint: [(0.0, 0.0), (10.0, 0.0), (10.0, 20.0), (0.0, 20.0)]
+                    .map(|offset| corner + DVec2::from(offset))
+                    .to_vec(),
+                holes: Vec::new(),
+                height: Some(6.4),
+                name: None,
+                usage: Some("Résidentiel".to_owned()),
+            }
+        })
+        .collect();
+    let features = ImportedFeatures {
+        buildings,
+        ..ImportedFeatures::default()
+    };
+    editor.layers.area = Some(Area {
+        west: -1000.0,
+        south: -1000.0,
+        east: 1000.0,
+        north: 1000.0,
+    });
+    editor.layers.insert(Arc::new(Layer {
+        source,
+        data: LayerData::Features(features),
+    }));
+}
+
+fn building_of(editor: &Editor, number: u32) -> Option<&GeneratedBuilding> {
+    let feature = format!("BATIMENT{number}");
+    let buildings = &editor.content().scenery.buildings;
+    buildings
+        .iter()
+        .find(|building| {
+            building
+                .source
+                .as_ref()
+                .is_some_and(|source| source.feature == feature)
+        })
+        .map(|building| &**building)
+}
+
+#[test]
+fn imported_buildings_survive_edits_saves_and_other_imports() {
+    let folders = TemporaryFolders::new("imported_buildings");
+    let mut editor = saved_editor(&folders);
+    show_buildings(&mut editor, &[2, 3, 4, 5]);
+    let import = || request(vec![EditCommand::ImportBuildings {}]);
+    editor.apply(&import()).unwrap();
+    let id = |editor: &Editor, number| building_of(editor, number).unwrap().id;
+    let (edited, deleted, untouched) = (id(&editor, 2), id(&editor, 3), id(&editor, 4));
+    let imported = text(&editor);
+    editor
+        .apply(&request(vec![
+            EditCommand::ChangeBuilding {
+                building: edited,
+                footprint: None,
+                height: Some(12.0),
+            },
+            EditCommand::Delete {
+                elements: vec![ElementId::Scenery(deleted)],
+            },
+        ]))
+        .unwrap();
+    let changed = text(&editor);
+    editor.undo().unwrap();
+    assert_eq!(text(&editor), imported);
+    editor.redo().unwrap();
+    editor.save(false).unwrap();
+
+    let mut reopened = open(&folders);
+    assert_eq!(text(&reopened), changed);
+    assert!(reopened.is_saved() && reopened.buildings_warning().is_none());
+    // The source lost a building and has a new one.
+    show_buildings(&mut reopened, &[2, 3, 4, 6]);
+    reopened.apply(&import()).unwrap();
+    assert_eq!(building_of(&reopened, 2).unwrap().height, 12.0);
+    assert!(building_of(&reopened, 3).is_none() && building_of(&reopened, 5).is_none());
+    assert_eq!(id(&reopened, 4), untouched);
+    assert!(building_of(&reopened, 6).is_some());
+}
+
+#[test]
+fn buildings_make_room_for_models_and_for_the_track() {
+    let folders = TemporaryFolders::new("conflicts");
+    let mut editor = saved_editor(&folders);
+    show_buildings(&mut editor, &[2, 3]);
+    // It is turned: the model is as long as the building once it lies along it.
+    let model = "structures/sete_station";
+    editor
+        .problem_finder
+        .set_model_box(model, [-10.0, 0.0, -5.0], [10.0, 8.0, 5.0]);
+    let pose = editor.survey.pose(SegmentId(1), 60.0).unwrap();
+    let forward = plan(pose.forward());
+    let corner = |along: f64, across: f64| {
+        (plan(pose.position) + forward * along + forward.perp() * across).to_array()
+    };
+    editor
+        .apply(&request(vec![
+            EditCommand::ImportBuildings {},
+            EditCommand::AddObject {
+                model: model.to_owned(),
+                position: [505.0, 90.0],
+                height: ObjectHeight::AboveGround { metres: 0.0 },
+                heading_degrees: 90.0,
+            },
+            EditCommand::AddBuilding {
+                footprint: vec![
+                    corner(0.0, -1.0),
+                    corner(20.0, -1.0),
+                    corner(20.0, 14.0),
+                    corner(0.0, 14.0),
+                ],
+                height: 5.0,
+            },
+        ]))
+        .unwrap();
+    let replaced = building_of(&editor, 2).unwrap().id;
+    let conflicts = |editor: &mut Editor| -> Vec<EditCommand> {
+        let problems = editor.find_problems().iter();
+        problems
+            .filter(|problem| {
+                problem.text.contains("where this model is") || problem.text.contains("Building on")
+            })
+            .map(|problem| problem.fix.clone().unwrap().command)
+            .collect()
+    };
+    let fixes = conflicts(&mut editor);
+    assert_eq!(fixes.len(), 2, "{fixes:?}");
+    editor.apply(&request(fixes)).unwrap();
+    assert!(conflicts(&mut editor).is_empty());
+    let scenery = &editor.content().scenery;
+    assert!(scenery.ids().all(|id| id != replaced));
+    assert!(building_of(&editor, 3).is_some());
+    let trimmed = scenery.buildings.iter().find(|building| building.is_edited);
+    assert!(trimmed.unwrap().source.is_none());
 }

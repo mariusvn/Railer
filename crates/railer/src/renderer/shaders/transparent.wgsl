@@ -23,10 +23,12 @@ fn premultiplied(
 fn fragment_thin_mesh(fragment: MeshFragment) -> ThinOutput {
     let normal = normalize(fragment.normal);
     let roughness = filtered_roughness(fragment.material.y, normal);
+    let texture_color =
+        sample_base_color(fragment.texture_index, fragment.texture_coordinates).rgb;
     let light = reflect_light(
         fragment.camera_relative_position,
         normal,
-        fragment.base_color.rgb,
+        fragment.base_color.rgb * texture_color,
         fragment.material.x,
         roughness,
         sun_visibility(fragment.camera_relative_position, normal, vec2<u32>(fragment.position.xy)),

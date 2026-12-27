@@ -26,6 +26,9 @@ const SUPPORT_HALF_WIDTH: f64 = BALLAST_FOOT.x + 0.1 + std::f64::consts::SQRT_2 
 const PLATFORM_HALF_WIDTH: f64 = 4.1;
 /// Rise per metre from a low track to a higher one beside it, when there is no room for a slope.
 const RETAINED_SLOPE: f64 = 3.0;
+/// Metres over which the edges of the earthworks are rounded. Samples 1 m apart cannot follow a sharp
+/// edge that crosses them at an angle: it would look like a saw.
+const EDGE_ROUNDING: f64 = 3.0;
 /// Metres between two tracks, up to which the ground between them is levelled, and beyond which
 /// it stays natural.
 const LEVELLED_GAPS: Range<f64> = 12.0..20.0;
@@ -180,6 +183,12 @@ fn smooth_step(start: f64, end: f64, value: f64) -> f64 {
     progress * progress * (3.0 - 2.0 * progress)
 }
 
+/// Same as `max`, but goes from one value to the other over `width`.
+fn smooth_max(first: f64, second: f64, width: f64) -> f64 {
+    let overlap = (width - (first - second).abs()).max(0.0);
+    first.max(second) + overlap * overlap / (4.0 * width.max(1e-9))
+}
+
 /// What the tracks ask from one point of the ground.
 #[derive(Clone, Copy)]
 struct Demands {
@@ -241,11 +250,21 @@ impl Demands {
                 nearest.distance + other.distance + SAME_SIDE_PENALTY * side_similarity
             })
             .fold(f64::INFINITY, f64::min);
-        let distance_from_platform = (nearest.distance - PLATFORM_HALF_WIDTH).max(0.0)
-            * smooth_step(LEVELLED_GAPS.start, LEVELLED_GAPS.end, gap);
-        let shaped = ground
-            .max(platform_height - slopes.embankment * distance_from_platform)
-            .min(platform_height + slopes.cutting * distance_from_platform);
+        // The slope starts slowly, outside the platform, which stays level.
+        let beyond_platform = (nearest.distance - PLATFORM_HALF_WIDTH).max(0.0);
+        let rounded_distance = if beyond_platform < EDGE_ROUNDING {
+            beyond_platform * beyond_platform / (2.0 * EDGE_ROUNDING)
+        } else {
+            beyond_platform - EDGE_ROUNDING * 0.5
+        };
+        let distance_from_platform =
+            rounded_distance * smooth_step(LEVELLED_GAPS.start, LEVELLED_GAPS.end, gap);
+        // At most what separates both slopes, so that they never disturb each other.
+        let width = distance_from_platform.min(EDGE_ROUNDING * 0.5);
+        let lowest = platform_height - slopes.embankment * distance_from_platform;
+        let highest = platform_height + slopes.cutting * distance_from_platform;
+        let filled = smooth_max(ground, lowest, slopes.embankment * width);
+        let shaped = -smooth_max(-filled, -highest, slopes.cutting * width);
         let fade = smooth_step(FADE_START * INFLUENCE, INFLUENCE, nearest.distance);
         Some((shaped + (ground - shaped) * fade).min(self.highest))
     }

@@ -122,7 +122,7 @@ pub static EDITOR_COMMANDS: &[Command] = &[
         method: "POST",
         path: "/editor/import/plan",
         query_parameters: &[],
-        description: "Prepares an import and lists the servers it would contact, with the size expected from each. Nothing is sent. Fields: source_file (of content/sources), first_point and second_point ([latitude, longitude]), and if needed margin_metres and sources (ids, all of them otherwise).",
+        description: "Prepares an import and lists the servers it would contact, with the size expected from each. Nothing is sent. Fields: source_file (of content/sources), first_point and second_point ([latitude, longitude]), and if needed margin_metres (features around the two points, 1000), corridor_metres (detailed ground and photos on each side of the track, 1000), horizon_metres (distant terrain and water, 15000) and sources (ids, all of them otherwise). To replace the terrain, ask for the ground, the distant ground and the water together.",
         example_arguments: r#"-d '{"source_file":"france","first_point":[43.44488,3.75896],"second_point":[43.4128,3.69661],"margin_metres":1000}'"#,
         handler: plan_import,
     },
@@ -221,6 +221,7 @@ fn describe_editor(editor: &Editor) -> Value {
         "platforms": content.track.platforms.len(),
         "objects": content.scenery.objects.len(),
         "buildings": content.scenery.buildings.len(),
+        "buildings_warning": editor.buildings_warning(),
         "problems": { "errors": error_count, "warnings": editor.problems().len() - error_count },
         "layers": describe_layers(editor),
         "is_importing": editor.import.as_ref().is_some_and(|job| !job.is_finished),
@@ -395,6 +396,7 @@ fn plan_import(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
 }
 
 fn describe_plan(plan: &ImportPlan) -> Value {
+    let (terrain_size, detailed_size) = plan.terrain_size();
     let hosts: Vec<Value> = plan
         .hosts()
         .into_iter()
@@ -421,6 +423,8 @@ fn describe_plan(plan: &ImportPlan) -> Value {
             "width": plan.area.width(),
             "height": plan.area.height(),
         },
+        "terrain_square_kilometres": terrain_size,
+        "detailed_square_kilometres": detailed_size,
         "hosts_to_contact": hosts,
         "sources": sources,
     })

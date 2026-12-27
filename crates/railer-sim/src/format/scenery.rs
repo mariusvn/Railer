@@ -30,6 +30,10 @@ pub struct SceneryFile {
     pub objects: Vec<Arc<PlacedObject>>,
     #[serde(default)]
     pub buildings: Vec<Arc<GeneratedBuilding>>,
+    /// Buildings that are not in this file, because the author did not touch them since their
+    /// import. Absent once they are loaded, see [`super::imported_buildings`].
+    #[serde(default)]
+    pub imported_buildings: Option<ImportedBuildings>,
     /// Features the author removed, so that a new import does not bring them back.
     #[serde(default)]
     pub deleted_features: Vec<SourceReference>,
@@ -37,6 +41,14 @@ pub struct SceneryFile {
     pub vegetation: Vec<Arc<VegetationArea>>,
     #[serde(default)]
     pub catenary: Vec<CatenaryRange>,
+}
+
+/// The file of the content pack that goes with a scenery.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportedBuildings {
+    pub count: usize,
+    pub fingerprint: u64,
 }
 
 /// How the terrain follows the rails, on the whole route.
@@ -260,7 +272,7 @@ impl PlacedObject {
 }
 
 impl GeneratedBuilding {
-    fn validate(&self) -> anyhow::Result<()> {
+    pub(super) fn validate(&self) -> anyhow::Result<()> {
         ensure_positive("height", self.height)?;
         ensure_outline("footprint", &self.footprint)?;
         for hole in &self.holes {

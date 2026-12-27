@@ -19,7 +19,8 @@ pub struct Workspace {
     pub layers: BTreeMap<String, LayerDisplay>,
 }
 
-/// The area is the box around two points, with a margin.
+/// Tracks, buildings and other features come from the box around two points, with a margin. The
+/// terrain comes from what surrounds the tracks of this box, and is less and less detailed.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ImportRequest {
@@ -30,6 +31,12 @@ pub struct ImportRequest {
     pub second_point: [f64; 2],
     #[serde(default = "default_margin")]
     pub margin_metres: f64,
+    /// Up to this distance from the track, the ground and the photos are detailed.
+    #[serde(default = "default_corridor")]
+    pub corridor_metres: f64,
+    /// Up to this distance from the track, there is terrain and water.
+    #[serde(default = "default_horizon")]
+    pub horizon_metres: f64,
     /// Identifiers of the chosen sources. Every source of the file when absent.
     #[serde(default)]
     pub sources: Option<Vec<String>>,
@@ -44,6 +51,16 @@ pub struct LayerDisplay {
 
 fn default_margin() -> f64 {
     1000.0
+}
+
+fn default_corridor() -> f64 {
+    1000.0
+}
+
+/// Around Sète: the Thau lagoon, the Gardiole and Mont Saint-Clair, and the sea as far as it is seen
+/// from a train.
+fn default_horizon() -> f64 {
+    15_000.0
 }
 
 impl Default for LayerDisplay {

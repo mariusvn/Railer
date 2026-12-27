@@ -13,15 +13,15 @@ mod projection;
 mod raster;
 mod source;
 
-pub use download::Downloader;
+pub use download::{Downloader, is_downloaded};
 pub use features::{
     Building, CurveSection, GradientSection, ImportedFeatures, LineSection, LineShape,
     RailwayPoint, RailwayPointKind, RunningDirection, Side, SkippedFeature, Track, TrackStructure,
-    import_features,
+    WaterArea, import_features,
 };
 pub use kilometre_point::{KilometreReference, parse_kilometre_point};
 pub use projection::{Area, Converter};
-pub use raster::{ElevationGrid, ImageTile, import_elevation, import_image};
+pub use raster::{ElevationGrid, ImageTile, import_elevation, import_image, raster_addresses};
 pub use source::{
     ElevationContent, FeatureContent, Field, Meaning, Source, SourceFile, SourceKind,
 };

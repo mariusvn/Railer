@@ -1,22 +1,28 @@
-//! Rails, sleepers, ballast and catenary, generated from the track. Shapes are drawn in track
+//! Rails, ballast, sleepers, switches and catenary, generated from the track. Shapes are drawn in track
 //! axes: X left, Y up from the top of the rails, Z forward.
 
 use std::f64::consts::TAU;
+use std::ops::Range;
 
 use glam::{DVec2, DVec3, Vec3};
-use railer_sim::format::track::{NodeKind, SegmentEnd, SegmentId, TrackFile};
+use railer_sim::format::track::{NodeKind, SegmentEnd, SegmentId, Side, TrackFile};
 use railer_sim::track::{SegmentGeometry, Track, TrackPose};
 
-use crate::renderer::{StaticMesh, StaticMeshPart, Vertex};
+use crate::renderer::{
+    BedChunk, BedVertex, RAIL_PERIOD, Sleeper, StaticMesh, StaticMeshPart, Vertex,
+};
 
 /// Each mesh covers this length of track, so that the renderer can skip those out of view.
 const CHUNK_LENGTH: f64 = 100.0;
-/// On a 500 m curve, a chord of this length stays within 2 mm of the rail.
-const SWEEP_STEP: f64 = 2.5;
+/// Lengths of the straight pieces that make a track. Each chunk takes the longest ones that stay close
+/// enough to it. The last ones stay within 2 mm of a curve of 500 m.
+const SWEEP_STEPS: [f64; 3] = [10.0, 5.0, 2.5];
+const LARGEST_SWEEP_ERROR: f64 = 0.002;
 const ROD_SIDE_COUNT: usize = 6;
 
-const RAIL_CENTRE_OFFSET: f64 = 0.7535;
+pub const RAIL_CENTRE_OFFSET: f64 = 0.7535;
 const RAIL_HEAD_HALF_WIDTH: f64 = 0.036;
+pub const RAIL_FOOT_HALF_WIDTH: f64 = 0.075;
 /// Half of the 60E1 rail, simplified, from the middle of its top down to its foot.
 const HALF_RAIL_PROFILE: [(f64, f64); 7] = [
     (0.026, 0.0),
@@ -24,23 +30,63 @@ const HALF_RAIL_PROFILE: [(f64, f64); 7] = [
     (0.036, -0.038),
     (0.008, -0.051),
     (0.008, -0.140),
-    (0.075, -0.160),
-    (0.075, -0.172),
+    (RAIL_FOOT_HALF_WIDTH, -0.160),
+    (RAIL_FOOT_HALF_WIDTH, -0.172),
 ];
 /// Directions the polished surface faces at the first two points of the profile. The top is slightly
 /// rounded and its corner turns to vertical, which spreads the reflections.
 const RAIL_CROWN_NORMAL: DVec2 = DVec2::new(0.087, 0.996);
 const RAIL_CORNER_NORMAL: DVec2 = DVec2::new(0.94, 0.34);
 
-const SLEEPER_SPACING: f64 = 0.6;
-const SLEEPER_HALF_LENGTH: f64 = 1.3;
-const SLEEPER_HALF_WIDTH: f64 = 0.145;
-const SLEEPER_TOP: f64 = -0.18;
-const SLEEPER_BOTTOM: f64 = -0.40;
+pub const SLEEPER_SPACING: f64 = 0.6;
+pub const SLEEPER_TOP: f64 = -0.18;
+/// Sleepers of this line are made of two concrete blocks, one under each rail.
+pub const BLOCK_START: f64 = 0.36;
+pub const BLOCK_END: f64 = 1.2;
 
-/// Half of the ballast bed, from its top edge down to the ground.
-const BALLAST_TOP: DVec2 = DVec2::new(1.75, -0.215);
+/// Half of the ballast bed, from the edge of its level top down to the ground, and the directions it
+/// faces there. Stones that rolled down make its edge round.
+const BED_PROFILE: [(DVec2, DVec2); 3] = [
+    (DVec2::new(1.60, BED_TOP), DVec2::new(0.12, 0.993)),
+    (DVec2::new(1.90, -0.285), DVec2::new(0.42, 0.907)),
+    (BALLAST_FOOT, DVec2::new(0.58, 0.815)),
+];
+const BED_TOP: f64 = -0.215;
 pub const BALLAST_FOOT: DVec2 = DVec2::new(2.55, -0.75);
+const BED_SECTION_LENGTH: usize = 2 * (BED_PROFILE.len() + 1);
+/// Metres along the track after which the patterns of the ballast and of the sleepers start again.
+/// Must match shaders/ballast.wgsl.
+const PATTERN_PERIOD: f64 = 60.0;
+
+/// Between the two branches of a switch, in metres from one track to the other. Up to the first one,
+/// both lie on the same sleepers. Up to the second one, each has its half of the ballast. Up to the
+/// third one, their stones must avoid each other.
+const SHARED_SLEEPERS_OFFSET: f64 = 2.6;
+const SHARED_BED_OFFSET: f64 = 3.5;
+const NEIGHBOUR_OFFSET: f64 = 4.0;
+/// Metres by which each half goes past the line between them, so that no gap opens in the curves.
+const SHARED_BED_OVERLAP: f64 = 0.03;
+/// Metres from a switch within which its branches are looked at.
+const SWITCH_REACH: f64 = 120.0;
+const SWITCH_STEP: f64 = 1.0;
+const DISTANCE_ROUNDING: f64 = 1e-6;
+/// Where the inner rails of the two branches cross: the frog.
+const CROSSING_OFFSET: f64 = 2.0 * RAIL_CENTRE_OFFSET;
+/// Between the middles of a rail and of another one that lets the flange of a wheel go through.
+const FLANGEWAY_SPACING: f64 = 0.117;
+/// Distance between the branches where a blade is thick enough to start.
+const BLADE_START_OFFSET: f64 = 0.004;
+/// Distance between the branches where the blades no longer move, and how far the open one is at its tip.
+const BLADE_HEEL_OFFSET: f64 = 0.16;
+const BLADE_OPENING: f64 = 0.12;
+/// From the crossing, in metres between the two rails.
+const NOSE_START: f64 = -0.06;
+const WING_END: f64 = 0.25;
+const PLAIN_TRACK_START: f64 = 0.30;
+/// Metres on each side of the crossing, and how much of it turns away from the rail.
+const CHECK_RAIL_HALF_LENGTH: f64 = 2.2;
+const CHECK_RAIL_FLARE: f64 = 0.5;
+const CHECK_RAIL_FLARE_WIDTH: f64 = 0.05;
 
 const CONTACT_WIRE_HEIGHT: f64 = 5.5;
 const CONTACT_WIRE_RADIUS: f64 = 0.0062;
@@ -53,12 +99,26 @@ const WIRE_STAGGER: f64 = 0.2;
 const LONGEST_SPAN: f64 = 54.0;
 const WIRE_PIECES_PER_SPAN: usize = 12;
 // shortcut: plain box masts, to be replaced by a text-to-cad model made from photos of the line.
-const MAST_OFFSET: f64 = 3.1;
+/// Beside the track, or else behind its platform.
+const MAST_OFFSETS: [f64; 4] = [3.1, -3.1, 5.9, -5.9];
 const MAST_HALF_WIDTH: f64 = 0.12;
 const MAST_TOP: f64 = 7.4;
 /// A mast needs this much room from the middle of any other track.
 const MAST_CLEARANCE: f64 = 2.6;
+/// Metres from the middle of its track that a platform covers. Must hold the widest usual one, see
+/// platform_mesh.rs.
+const PLATFORM_REACH: Range<f64> = 1.4..5.6;
+/// Metres of ramp at both ends of a platform.
+const PLATFORM_RAMP: f64 = 7.0;
+/// Metres on each side of the track within which the posts of a portal are looked for.
+const WIDEST_PORTAL: f64 = 30.0;
+const PORTAL_BEAM_HEIGHT: f64 = 7.2;
+/// Metres along the track that a support can move to hang from the portal of another track.
+const LONGEST_SUPPORT_MOVE: f64 = 12.0;
+/// Metres between the points used to find what stands near a mast.
+const OBSTACLE_SPACING: f64 = 5.0;
 
+/// Linear colour. Meshes of buildings and platforms use the same description.
 pub struct Material {
     pub base_color: [f32; 3],
     pub metallic: f32,
@@ -66,81 +126,80 @@ pub struct Material {
     pub casts_shadow: bool,
 }
 
-const POLISHED_STEEL: Material = Material {
-    base_color: [0.56, 0.55, 0.54],
+// The texture of the rails is 0.6 on average, for both.
+static RAIL_HEAD: Material = Material {
+    base_color: [0.933, 0.917, 0.90],
     metallic: 1.0,
     roughness: 0.25,
     casts_shadow: true,
 };
-const RUSTY_STEEL: Material = Material {
-    base_color: [0.16, 0.085, 0.05],
+static RAIL_SIDE: Material = Material {
+    base_color: [0.317, 0.167, 0.092],
     metallic: 0.0,
     roughness: 0.85,
     casts_shadow: true,
 };
-const CONCRETE: Material = Material {
-    base_color: [0.42, 0.40, 0.37],
-    metallic: 0.0,
-    roughness: 0.9,
-    casts_shadow: true,
-};
-const BALLAST: Material = Material {
-    base_color: [0.25, 0.225, 0.20],
-    metallic: 0.0,
-    roughness: 0.95,
-    casts_shadow: true,
-};
-const COPPER: Material = Material {
+static COPPER: Material = Material {
     base_color: [0.35, 0.20, 0.13],
     metallic: 0.6,
     roughness: 0.5,
     casts_shadow: false,
 };
-const GALVANISED_STEEL: Material = Material {
+static GALVANISED_STEEL: Material = Material {
     base_color: [0.38, 0.39, 0.39],
     metallic: 0.3,
     roughness: 0.6,
     casts_shadow: true,
 };
 
-/// Two tracks that leave a switch side by side: their sleepers would overlap.
-struct SwitchBranches {
-    through: SegmentEnd,
-    diverging: SegmentEnd,
+/// Everything the renderer draws for the tracks of a route.
+pub struct TrackMeshes {
+    /// Their texture goes around them.
+    pub rails: Vec<StaticMesh>,
+    /// Catenary and point machines.
+    pub equipment: Vec<StaticMesh>,
+    pub ballast: Vec<BedChunk>,
 }
 
-pub fn build_track_meshes(file: &TrackFile, track: &Track) -> Vec<StaticMesh> {
-    let switches: Vec<SwitchBranches> = file
-        .nodes
-        .iter()
-        .filter_map(|node| match node.kind {
-            NodeKind::Switch {
-                through, diverging, ..
-            } => Some(SwitchBranches { through, diverging }),
-            _ => None,
-        })
-        .collect();
-    let track_points: Vec<(SegmentId, DVec3)> = track
-        .segments()
-        .flat_map(|(id, segment)| {
-            distances(0.0, segment.length(), 5.0)
-                .map(move |distance| (id, segment.pose_at(distance).position))
-        })
-        .collect();
-
-    let mut meshes = Vec::new();
+pub fn build_track_meshes(file: &TrackFile, track: &Track) -> TrackMeshes {
+    let obstacles = Obstacles::new(track);
+    let mut portals = Vec::new();
+    let mut meshes = TrackMeshes {
+        rails: Vec::new(),
+        equipment: Vec::new(),
+        ballast: Vec::new(),
+    };
     for (id, segment) in track.segments() {
+        let branches = switch_branches(file, track, id, segment);
+        let mut plain_rails = 0.0..segment.length();
+        for branch in &branches {
+            meshes.rails.push(branch.build_rails());
+            if !branch.is_diverging {
+                meshes.equipment.push(branch.build_point_machine());
+            }
+            if branch.starts_segment {
+                plain_rails.start = branch.reach;
+            } else {
+                plain_rails.end = segment.length() - branch.reach;
+            }
+        }
+
         let chunk_count = (segment.length() / CHUNK_LENGTH).ceil().max(1.0);
         let chunk_length = segment.length() / chunk_count;
         for chunk in 0..chunk_count as usize {
             let start = chunk as f64 * chunk_length;
             let end = start + chunk_length;
-            let mut builder = MeshBuilder::new(segment.pose_at(start).position);
-            add_rails_and_ballast(&mut builder, segment, start, end);
-            add_sleepers(&mut builder, track, &switches, id, segment, start, end);
-            meshes.push(builder.finish());
+            meshes
+                .ballast
+                .push(build_ballast(segment, &branches, start, end));
+            let rails = start.max(plain_rails.start)..end.min(plain_rails.end);
+            if rails.start < rails.end {
+                meshes.rails.push(build_plain_rails(segment, rails));
+            }
         }
-        meshes.extend(build_catenary(id, segment, &track_points));
+        meshes
+            .equipment
+            .extend(build_catenary(id, segment, &obstacles, &mut portals));
     }
     meshes
 }
@@ -151,95 +210,471 @@ fn distances(start: f64, end: f64, largest_step: f64) -> impl Iterator<Item = f6
     (0..=count).map(move |index| start + (end - start) * index as f64 / count as f64)
 }
 
-fn add_rails_and_ballast(
-    builder: &mut MeshBuilder,
-    segment: &SegmentGeometry,
-    start: f64,
-    end: f64,
-) {
-    let poses: Vec<TrackPose> = distances(start, end, SWEEP_STEP)
-        .map(|distance| segment.pose_at(distance))
-        .collect();
-    for rail_offset in [-RAIL_CENTRE_OFFSET, RAIL_CENTRE_OFFSET] {
-        let rail = ThinObject {
-            axis_offset: rail_offset,
-            half_width: RAIL_HEAD_HALF_WIDTH,
+/// As far apart as the curves allow.
+fn sweep_distances(segment: &SegmentGeometry, start: f64, end: f64) -> Vec<f64> {
+    let place = |distance| segment.pose_at(distance).position;
+    let is_close = |places: &Vec<f64>| {
+        places.windows(2).all(|pair| {
+            let chord_middle = (place(pair[0]) + place(pair[1])) * 0.5;
+            chord_middle.distance(place((pair[0] + pair[1]) * 0.5)) <= LARGEST_SWEEP_ERROR
+        })
+    };
+    let [longest, medium, shortest] =
+        SWEEP_STEPS.map(|step| distances(start, end, step).collect::<Vec<f64>>());
+    [longest, medium]
+        .into_iter()
+        .find(is_close)
+        .unwrap_or(shortest)
+}
+
+/// Of the surface of the bed, from the top of the rails.
+pub fn ballast_height(offset: f64) -> f64 {
+    let offset = offset.abs();
+    let points = BED_PROFILE.map(|(point, _)| point);
+    points
+        .windows(2)
+        .find(|pair| offset <= pair[1].x)
+        .map_or(BALLAST_FOOT.y, |pair| {
+            let progress = ((offset - pair[0].x) / (pair[1].x - pair[0].x)).max(0.0);
+            pair[0].y + (pair[1].y - pair[0].y) * progress
+        })
+}
+
+/// A track that leaves a switch, beside another one.
+struct SwitchBranch<'a> {
+    segment: &'a SegmentGeometry,
+    other: &'a SegmentGeometry,
+    /// Whether the switch is at the start of the segment, and of the other one.
+    starts_segment: bool,
+    starts_other: bool,
+    is_diverging: bool,
+    /// Of the other branch: 1 to the left, -1 to the right.
+    side: f64,
+    /// Metres from the switch to which its rails are special.
+    reach: f64,
+}
+
+/// The other branch, seen from a point of this one.
+#[derive(Clone, Copy)]
+struct OtherBranch {
+    /// Metres to the left.
+    offset: f64,
+    /// 1 when it goes to the left, -1 to the right. Known even where the offset is still zero.
+    side: f64,
+    /// Along its own segment.
+    distance: f64,
+    /// 1 when both segments go the same way, otherwise -1.
+    direction: f64,
+    /// Both lie on the sleepers of the main track, which are those of the other branch.
+    owns_sleepers: bool,
+}
+
+/// Those of the switches at both ends of the segment, if any.
+fn switch_branches<'a>(
+    file: &TrackFile,
+    track: &'a Track,
+    id: SegmentId,
+    segment: &'a SegmentGeometry,
+) -> Vec<SwitchBranch<'a>> {
+    let mut branches = Vec::new();
+    for node in &file.nodes {
+        let NodeKind::Switch {
+            through, diverging, ..
+        } = node.kind
+        else {
+            continue;
         };
-        let place = |(x, y): (f64, f64)| DVec2::new(rail_offset + x, y);
-        let mirror = |(x, y): (f64, f64)| place((-x, y));
-        let mirror_normal = |normal: DVec2| DVec2::new(-normal.x, normal.y);
-        // Counter-clockwise seen from ahead, so along +X first at the bottom, then up.
-        for side in HALF_RAIL_PROFILE.windows(2) {
-            let is_running_surface = side[0].1 == 0.0;
-            let (material, right_normals, left_normals) = if is_running_surface {
-                (
-                    &POLISHED_STEEL,
-                    Some([RAIL_CORNER_NORMAL, RAIL_CROWN_NORMAL]),
-                    Some([RAIL_CROWN_NORMAL, RAIL_CORNER_NORMAL].map(mirror_normal)),
-                )
-            } else {
-                (&RUSTY_STEEL, None, None)
+        for (own_end, other_end, is_diverging) in
+            [(through, diverging, false), (diverging, through, true)]
+        {
+            let (SegmentEnd::Start(own_id) | SegmentEnd::End(own_id)) = own_end;
+            let (SegmentEnd::Start(other_id) | SegmentEnd::End(other_id)) = other_end;
+            if own_id != id {
+                continue;
+            }
+            let Some(other) = track.segment(other_id) else {
+                continue;
             };
-            builder.sweep(
-                &ProfileEdge {
-                    material,
-                    points: [place(side[1]), place(side[0])],
-                    normals: right_normals,
-                    thin_object: Some(rail),
-                },
-                &poses,
-            );
-            builder.sweep(
-                &ProfileEdge {
-                    material,
-                    points: [mirror(side[0]), mirror(side[1])],
-                    normals: left_normals,
-                    thin_object: Some(rail),
-                },
-                &poses,
-            );
+            branches.push(SwitchBranch {
+                segment,
+                other,
+                starts_segment: matches!(own_end, SegmentEnd::Start(_)),
+                starts_other: matches!(other_end, SegmentEnd::Start(_)),
+                is_diverging,
+                side: 1.0,
+                reach: 0.0,
+            });
         }
-        let top = HALF_RAIL_PROFILE[0];
-        builder.sweep(
-            &ProfileEdge {
-                material: &POLISHED_STEEL,
-                points: [place(top), mirror(top)],
-                normals: Some([RAIL_CROWN_NORMAL, mirror_normal(RAIL_CROWN_NORMAL)]),
-                thin_object: Some(rail),
-            },
-            &poses,
-        );
+    }
+    let share = 1.0 / branches.len().max(1) as f64;
+    for branch in &mut branches {
+        let longest_reach = (segment.length() * share)
+            .min(branch.other.length())
+            .min(SWITCH_REACH);
+        branch.reach = longest_reach;
+        if let Some(reach) = branch.find_offset(CROSSING_OFFSET + PLAIN_TRACK_START) {
+            branch.reach = reach;
+        }
+        branch.side = branch.offset_at(branch.reach).signum();
+    }
+    branches
+}
+
+impl SwitchBranch<'_> {
+    fn segment_distance(&self, from_switch: f64) -> f64 {
+        if self.starts_segment {
+            from_switch
+        } else {
+            self.segment.length() - from_switch
+        }
     }
 
-    let mirrored = |point: DVec2| DVec2::new(-point.x, point.y);
-    // The ground is level but the ballast leans in curves: its high side must still reach it.
-    let buried_foot = BALLAST_FOOT + (BALLAST_FOOT - BALLAST_TOP);
-    for points in [
-        [buried_foot, BALLAST_TOP],
-        [BALLAST_TOP, mirrored(BALLAST_TOP)],
-        [mirrored(BALLAST_TOP), mirrored(buried_foot)],
-    ] {
-        builder.sweep(
-            &ProfileEdge {
-                material: &BALLAST,
-                points,
-                normals: None,
-                thin_object: None,
+    /// Nothing too far from the switch.
+    fn other_at(&self, segment_distance: f64) -> Option<OtherBranch> {
+        let from_switch = if self.starts_segment {
+            segment_distance
+        } else {
+            self.segment.length() - segment_distance
+        };
+        let limit = SWITCH_REACH.min(self.other.length());
+        if from_switch < -DISTANCE_ROUNDING || from_switch > limit + DISTANCE_ROUNDING {
+            return None;
+        }
+        let distance = if self.starts_other {
+            from_switch
+        } else {
+            self.other.length() - from_switch
+        };
+        let pose = self.segment.pose_at(segment_distance);
+        let to_other = self.other.pose_at(distance).position - pose.position;
+        Some(OtherBranch {
+            offset: to_other.dot(pose.orientation * DVec3::X),
+            side: self.side,
+            distance,
+            direction: if self.starts_segment == self.starts_other {
+                1.0
+            } else {
+                -1.0
             },
-            &poses,
+            owns_sleepers: self.is_diverging,
+        })
+    }
+
+    /// Of the other branch to the left, in metres.
+    fn offset_at(&self, from_switch: f64) -> f64 {
+        self.other_at(self.segment_distance(from_switch))
+            .map_or(0.0, |other| other.offset)
+    }
+
+    /// Metres from the switch at which the branches are this far apart. Nothing when they are not
+    /// within reach.
+    fn find_offset(&self, offset: f64) -> Option<f64> {
+        let is_beyond = |from_switch: f64| self.offset_at(from_switch).abs() >= offset;
+        let mut beyond = distances(0.0, self.reach, SWITCH_STEP).find(|&place| is_beyond(place))?;
+        let mut before = (beyond - SWITCH_STEP).max(0.0);
+        for _ in 0..16 {
+            let middle = (before + beyond) * 0.5;
+            if is_beyond(middle) {
+                beyond = middle;
+            } else {
+                before = middle;
+            }
+        }
+        Some(beyond)
+    }
+
+    /// The two rails of the branch, from the switch to the plain track: the outer one is whole, and
+    /// the inner one starts with a blade and is cut by the frog. The switch is set for the main track.
+    // shortcut: the blades do not follow the path of the train, to be moved once signals set the routes.
+    fn build_rails(&self) -> StaticMesh {
+        let mut builder =
+            MeshBuilder::new(self.segment.pose_at(self.segment_distance(0.0)).position);
+        let place = |offset: f64| self.find_offset(offset);
+        let end = self.reach;
+        let outer = -self.side * RAIL_CENTRE_OFFSET;
+        let inner = self.side * RAIL_CENTRE_OFFSET;
+        self.add_rail(&mut builder, 0.0..end, true, |_, _| {
+            (outer, RAIL_FOOT_HALF_WIDTH)
+        });
+
+        let blade_start = place(BLADE_START_OFFSET).unwrap_or(end);
+        let wing_end = place(CROSSING_OFFSET + WING_END).unwrap_or(end);
+        self.add_rail(&mut builder, blade_start..wing_end, true, |_, gap| {
+            // Cut on the side of the outer rail of the other branch, which it leans against.
+            let outward_width = (gap - RAIL_HEAD_HALF_WIDTH).min(RAIL_FOOT_HALF_WIDTH);
+            let opening = if self.is_diverging {
+                BLADE_OPENING * (1.0 - gap / BLADE_HEEL_OFFSET).max(0.0)
+            } else {
+                0.0
+            };
+            // Before the frog, it turns away to let the wheels of the other branch cross.
+            let wing = (gap - CROSSING_OFFSET + FLANGEWAY_SPACING).max(0.0);
+            (inner + self.side * (wing - opening), outward_width)
+        });
+        if let Some(nose) = place(CROSSING_OFFSET + NOSE_START) {
+            self.add_rail(&mut builder, nose..end, true, |_, gap| {
+                (
+                    inner,
+                    ((gap - CROSSING_OFFSET) * 0.5).min(RAIL_FOOT_HALF_WIDTH),
+                )
+            });
+        }
+        if let Some(crossing) = place(CROSSING_OFFSET) {
+            let check_rail = (crossing - CHECK_RAIL_HALF_LENGTH).max(0.0)
+                ..(crossing + CHECK_RAIL_HALF_LENGTH).min(self.segment.length());
+            self.add_rail(&mut builder, check_rail, false, |from_switch, _| {
+                let from_end = CHECK_RAIL_HALF_LENGTH - (from_switch - crossing).abs();
+                let flare = (1.0 - from_end / CHECK_RAIL_FLARE).max(0.0);
+                let gap = FLANGEWAY_SPACING + CHECK_RAIL_FLARE_WIDTH * flare * flare;
+                (outer + self.side * gap, RAIL_FOOT_HALF_WIDTH)
+            });
+        }
+        builder.finish()
+    }
+
+    /// `shape` receives the distance from the switch and the gap between the branches. It returns the
+    /// offset of the rail and its half width towards the other branch.
+    fn add_rail(
+        &self,
+        builder: &mut MeshBuilder,
+        range: Range<f64>,
+        is_running: bool,
+        shape: impl Fn(f64, f64) -> (f64, f64),
+    ) {
+        if range.end - range.start < 0.1 {
+            return;
+        }
+        let mut points: Vec<RailPoint> = distances(range.start, range.end, SWITCH_STEP * 0.5)
+            .map(|from_switch| {
+                let distance = self.segment_distance(from_switch);
+                let (offset, width) = shape(from_switch, self.offset_at(from_switch).abs());
+                RailPoint {
+                    pose: self.segment.pose_at(distance),
+                    distance,
+                    offset,
+                    left_width: if self.side > 0.0 {
+                        width
+                    } else {
+                        RAIL_FOOT_HALF_WIDTH
+                    },
+                    right_width: if self.side > 0.0 {
+                        RAIL_FOOT_HALF_WIDTH
+                    } else {
+                        width
+                    },
+                }
+            })
+            .collect();
+        if !self.starts_segment {
+            points.reverse();
+        }
+        builder.add_rail(&points, is_running);
+        builder.add_rail_end(&points[0], false);
+        builder.add_rail_end(&points[points.len() - 1], true);
+    }
+
+    /// A box beside the blades, with the rods that move them.
+    // Dimensions are estimated.
+    fn build_point_machine(&self) -> StaticMesh {
+        let pose = self.segment.pose_at(self.segment_distance(1.0));
+        let mut builder = MeshBuilder::new(pose.position);
+        let outward = -self.side;
+        let (near, far) = (outward * 1.35, outward * 2.05);
+        builder.add_box(
+            &GALVANISED_STEEL,
+            &pose,
+            DVec3::new(near.min(far), -0.32, -0.25),
+            DVec3::new(near.max(far), -0.05, 0.25),
         );
+        for along in [-0.08, 0.08] {
+            let place = |x: f64| pose.position + pose.orientation * DVec3::new(x, -0.12, along);
+            let (first, second) = (place(near), place(-outward * RAIL_CENTRE_OFFSET));
+            builder.add_rod(&GALVANISED_STEEL, first, second, 0.018);
+        }
+        builder.finish()
     }
 }
 
-fn add_sleepers(
-    builder: &mut MeshBuilder,
-    track: &Track,
-    switches: &[SwitchBranches],
-    id: SegmentId,
+/// A cross-section of a rail.
+struct RailPoint {
+    pose: TrackPose,
+    /// Along the segment.
+    distance: f64,
+    /// Of its middle, to the left of the track.
+    offset: f64,
+    /// What is farther from its middle is cut off.
+    left_width: f64,
+    right_width: f64,
+}
+
+impl RailPoint {
+    /// Brings a point of the profile back to what is left of the rail.
+    fn cut(&self, offset: f64) -> f64 {
+        offset.clamp(-self.right_width, self.left_width)
+    }
+}
+
+/// One side of the profile of a rail. It is visible from the right when going from the first point to
+/// the second, looking at the profile from ahead of it.
+struct RailEdge {
+    material: &'static Material,
+    points: [DVec2; 2],
+    normals: [DVec2; 2],
+    /// Texture coordinates of the points, from one foot to the other through the top.
+    around: [f64; 2],
+}
+
+fn rail_edges() -> Vec<RailEdge> {
+    let mirrored = |point: DVec2| DVec2::new(-point.x, point.y);
+    let points = HALF_RAIL_PROFILE.map(|(x, y)| DVec2::new(x, y));
+    let half_girth = points[0].x
+        + points
+            .windows(2)
+            .map(|side| side[0].distance(side[1]))
+            .sum::<f64>();
+    let top = 0.5 * points[0].x / half_girth;
+    let mut edges = vec![RailEdge {
+        material: &RAIL_HEAD,
+        points: [points[0], mirrored(points[0])],
+        normals: [RAIL_CROWN_NORMAL, mirrored(RAIL_CROWN_NORMAL)],
+        around: [0.5 + top, 0.5 - top],
+    }];
+    let mut from_top = top;
+    for side in points.windows(2) {
+        let start = from_top;
+        from_top += 0.5 * side[0].distance(side[1]) / half_girth;
+        let is_running_surface = side[0].y == 0.0;
+        let (material, normals) = if is_running_surface {
+            (&RAIL_HEAD, [RAIL_CORNER_NORMAL, RAIL_CROWN_NORMAL])
+        } else {
+            let upwards = side[0] - side[1];
+            let normal = DVec2::new(upwards.y, -upwards.x).normalize();
+            (&RAIL_SIDE, [normal; 2])
+        };
+        edges.push(RailEdge {
+            material,
+            points: [side[1], side[0]],
+            normals,
+            around: [0.5 + from_top, 0.5 + start],
+        });
+        edges.push(RailEdge {
+            material,
+            points: [side[0], side[1]].map(mirrored),
+            normals: [normals[1], normals[0]].map(mirrored),
+            around: [0.5 - start, 0.5 - from_top],
+        });
+    }
+    edges
+}
+
+fn build_plain_rails(segment: &SegmentGeometry, range: Range<f64>) -> StaticMesh {
+    let places = sweep_distances(segment, range.start, range.end);
+    let mut builder = MeshBuilder::new(segment.pose_at(range.start).position);
+    for offset in [-RAIL_CENTRE_OFFSET, RAIL_CENTRE_OFFSET] {
+        let points: Vec<RailPoint> = places
+            .iter()
+            .map(|&distance| RailPoint {
+                pose: segment.pose_at(distance),
+                distance,
+                offset,
+                left_width: RAIL_FOOT_HALF_WIDTH,
+                right_width: RAIL_FOOT_HALF_WIDTH,
+            })
+            .collect();
+        builder.add_rail(&points, true);
+    }
+    builder.finish()
+}
+
+/// Right and left ends of the sleepers there, and half of the gap between their two blocks. `other`
+/// is to the left of the track that owns the sleepers.
+fn sleeper_ends(other_offset: Option<f64>) -> [f64; 3] {
+    match other_offset {
+        Some(offset) if offset.abs() < SHARED_SLEEPERS_OFFSET => [
+            (offset - BLOCK_END).min(-BLOCK_END),
+            (offset + BLOCK_END).max(BLOCK_END),
+            0.0,
+        ],
+        _ => [-BLOCK_END, BLOCK_END, BLOCK_START],
+    }
+}
+
+/// The bed and its sleepers.
+fn build_ballast(
     segment: &SegmentGeometry,
+    branches: &[SwitchBranch<'_>],
     start: f64,
     end: f64,
-) {
+) -> BedChunk {
+    let origin = segment.pose_at(start).position;
+    let mut chunk = BedChunk {
+        origin,
+        vertices: Vec::new(),
+        indices: Vec::new(),
+        sleepers: Vec::new(),
+        shared_slices: Vec::new(),
+    };
+    let other_at = |distance: f64| {
+        branches
+            .iter()
+            .filter_map(|branch| branch.other_at(distance))
+            .find(|other| other.offset.abs() < NEIGHBOUR_OFFSET)
+    };
+    // The sleepers of the other branch, when this one lies on them.
+    let sleeper_owner = |distance: f64| {
+        other_at(distance)
+            .filter(|other| other.owns_sleepers && other.offset.abs() < SHARED_SLEEPERS_OFFSET)
+    };
+
+    let has_neighbour =
+        distances(start, end, OBSTACLE_SPACING).any(|place| other_at(place).is_some());
+    let places = if has_neighbour {
+        distances(start, end, SWEEP_STEPS[2]).collect()
+    } else {
+        sweep_distances(segment, start, end)
+    };
+    // Whether the last strip follows the patterns of the owner of the sleepers, and where these start.
+    let mut strip: Option<(bool, f64)> = None;
+    for pair in places.windows(2) {
+        let is_shared = pair
+            .iter()
+            .all(|&distance| sleeper_owner(distance).is_some());
+        let owner_at = |distance: f64| sleeper_owner(distance).filter(|_| is_shared);
+        let (pattern_start, new_places) = match strip {
+            Some((was_shared, pattern_start)) if was_shared == is_shared => {
+                (pattern_start, &pair[1..])
+            }
+            _ => {
+                let first = owner_at(pair[0]).map_or(pair[0], |owner| owner.distance);
+                // Two periods before, because the other branch can go the other way.
+                (
+                    ((first / PATTERN_PERIOD).floor() - 2.0) * PATTERN_PERIOD,
+                    pair,
+                )
+            }
+        };
+        strip = Some((is_shared, pattern_start));
+        for &distance in new_places {
+            chunk.vertices.extend(bed_section(
+                &segment.pose_at(distance),
+                origin,
+                distance - pattern_start,
+                other_at(distance),
+                owner_at(distance).map(|owner| OtherBranch {
+                    distance: owner.distance - pattern_start,
+                    ..owner
+                }),
+            ));
+        }
+        let length = BED_SECTION_LENGTH as u32;
+        let next = chunk.vertices.len() as u32 - length;
+        for left in next - length..next - 1 {
+            chunk
+                .indices
+                .extend([0, 1, length + 1, 0, length + 1, length].map(|corner| left + corner));
+        }
+    }
+
     // Counted from the start of the segment, so that the spacing is even across chunks.
     let first = (start / SLEEPER_SPACING - 0.5).ceil().max(0.0) as usize;
     for index in first.. {
@@ -247,95 +682,284 @@ fn add_sleepers(
         if distance >= end {
             break;
         }
+        if sleeper_owner(distance).is_some() {
+            continue;
+        }
         let pose = segment.pose_at(distance);
-        let mut left = SLEEPER_HALF_LENGTH;
-        let mut right = -SLEEPER_HALF_LENGTH;
-        let mut is_carried_by_other_branch = false;
-        for switch in switches {
-            for (own_end, other_end, is_diverging) in [
-                (switch.through, switch.diverging, false),
-                (switch.diverging, switch.through, true),
-            ] {
-                let Some(offset) =
-                    offset_of_other_branch(track, id, segment, distance, own_end, other_end)
-                else {
-                    continue;
-                };
-                if offset.abs() < 2.0 * SLEEPER_HALF_LENGTH {
-                    is_carried_by_other_branch |= is_diverging;
-                    left = left.max(offset + SLEEPER_HALF_LENGTH);
-                    right = right.min(offset - SLEEPER_HALF_LENGTH);
+        let other_offset = other_at(distance).map(|other| other.offset);
+        let [right_end, left_end, gap] = sleeper_ends(other_offset);
+        let place = |offset: f64, neighbour_offset: Option<f64>| Sleeper {
+            position: (pose.position + pose.orientation * DVec3::new(offset, 0.0, 0.0) - origin)
+                .as_vec3()
+                .to_array(),
+            chunk: 0,
+            orientation: pose.orientation.as_quat().to_array(),
+            right_end: (right_end - offset) as f32,
+            left_end: (left_end - offset) as f32,
+            neighbour_offset: neighbour_offset
+                .map_or(Sleeper::NO_NEIGHBOUR, |neighbour| neighbour as f32),
+            distance: (distance % PATTERN_PERIOD) as f32,
+        };
+        chunk.sleepers.push(place(0.0, other_offset));
+        let is_shared = gap == 0.0;
+        if let Some(offset) = other_offset
+            && is_shared
+        {
+            chunk.shared_slices.push(place(offset, Some(-offset)));
+        }
+    }
+    chunk
+}
+
+/// From left to right. The patterns are those of the `owner` of the sleepers, or else of the track.
+fn bed_section(
+    pose: &TrackPose,
+    origin: DVec3,
+    distance: f64,
+    other: Option<OtherBranch>,
+    owner: Option<OtherBranch>,
+) -> [BedVertex; BED_SECTION_LENGTH] {
+    // The ground is level but the ballast leans in curves: its high side must still reach it.
+    let (foot, foot_normal) = BED_PROFILE[2];
+    let buried_foot = (foot + (foot - BED_PROFILE[1].0), foot_normal);
+    let half = [buried_foot, BED_PROFILE[2], BED_PROFILE[1], BED_PROFILE[0]];
+    // Each branch of a switch covers its side of the line halfway between both.
+    let shared_edge = other
+        .filter(|other| other.offset.abs() < SHARED_BED_OFFSET)
+        .map(|other| {
+            (
+                other.offset * 0.5 + SHARED_BED_OVERLAP * other.side,
+                other.side,
+            )
+        });
+    let ends = match owner {
+        Some(owner) => sleeper_ends(Some(-owner.offset * owner.direction)),
+        None => sleeper_ends(other.map(|other| other.offset)),
+    };
+    std::array::from_fn(|index| {
+        let is_left = index < half.len();
+        let (point, normal) = half[if is_left {
+            index
+        } else {
+            BED_SECTION_LENGTH - 1 - index
+        }];
+        let side = if is_left { 1.0 } else { -1.0 };
+        let mut offset = side * point.x;
+        let mut height = point.y;
+        let mut normal = DVec3::new(side * normal.x, normal.y, 0.0);
+        if let Some((edge, other_side)) = shared_edge
+            && (offset - edge) * other_side > 0.0
+        {
+            offset = edge;
+            height = ballast_height(edge);
+            normal = DVec3::Y;
+        }
+        let place = pose.position + pose.orientation * DVec3::new(offset, height, 0.0) - origin;
+        let track_position = match owner {
+            Some(owner) => [(offset - owner.offset) * owner.direction, owner.distance],
+            None => [offset, distance],
+        };
+        BedVertex {
+            position: place.as_vec3().to_array(),
+            normal: (pose.orientation * normal).as_vec3().to_array(),
+            track_position: track_position.map(|value| value as f32),
+            sleeper: ends.map(|end| end as f32),
+        }
+    })
+}
+
+/// What a mast must not stand in.
+struct Obstacles {
+    /// Points of all tracks.
+    tracks: Vec<(SegmentId, DVec3)>,
+    platforms: Vec<PlatformPoint>,
+}
+
+struct PlatformPoint {
+    /// In the middle of its track.
+    position: DVec3,
+    /// Level unit vectors, to the platform and along it.
+    outward: DVec3,
+    forward: DVec3,
+}
+
+/// What holds the wires at one place.
+enum Support {
+    /// Metres from its track to the left.
+    Mast { offset: f64 },
+    /// Right and left posts, and what is between them.
+    Portal { right: f64, left: f64 },
+    /// The portal already built for another track.
+    SharedPortal,
+}
+
+impl Obstacles {
+    fn new(track: &Track) -> Self {
+        let tracks = track
+            .segments()
+            .flat_map(|(id, segment)| {
+                distances(0.0, segment.length(), OBSTACLE_SPACING)
+                    .map(move |distance| (id, segment.pose_at(distance).position))
+            })
+            .collect();
+        let mut platforms = Vec::new();
+        for platform in track.platforms() {
+            let Some(segment) = track.segment(platform.segment) else {
+                continue;
+            };
+            let side = match platform.side {
+                Side::Left => 1.0,
+                Side::Right => -1.0,
+            };
+            let start = (platform.start_distance - PLATFORM_RAMP).max(0.0);
+            let end = (platform.end_distance + PLATFORM_RAMP).min(segment.length());
+            platforms.extend(distances(start, end, OBSTACLE_SPACING).map(|distance| {
+                let pose = segment.pose_at(distance);
+                let level = |axis: DVec3| (pose.orientation * axis).with_y(0.0).normalize();
+                PlatformPoint {
+                    position: pose.position,
+                    outward: level(DVec3::X * side),
+                    forward: level(DVec3::Z),
                 }
-            }
+            }));
         }
-        if !is_carried_by_other_branch {
-            builder.add_box(
-                &CONCRETE,
-                &pose,
-                DVec3::new(right, SLEEPER_BOTTOM, -SLEEPER_HALF_WIDTH),
-                DVec3::new(left, SLEEPER_TOP, SLEEPER_HALF_WIDTH),
-            );
+        Self { tracks, platforms }
+    }
+
+    /// How the wires of this segment are held there. `portals` holds the feet of those built so far.
+    fn choose_support(
+        &self,
+        id: SegmentId,
+        pose: &TrackPose,
+        portals: &[[DVec3; 2]],
+    ) -> Option<Support> {
+        let near = |position: DVec3| position.distance(pose.position) < WIDEST_PORTAL + 10.0;
+        let tracks: Vec<DVec3> = self
+            .tracks
+            .iter()
+            .filter(|&&(other_id, position)| other_id != id && near(position))
+            .map(|&(_, position)| position)
+            .collect();
+        let platforms: Vec<&PlatformPoint> = self
+            .platforms
+            .iter()
+            .filter(|point| near(point.position))
+            .collect();
+        let is_clear = |offset: f64| {
+            let place = pose.position + pose.orientation * DVec3::X * offset;
+            tracks
+                .iter()
+                .all(|&track| (track - place).with_y(0.0).length() >= MAST_CLEARANCE)
+                && platforms.iter().all(|point| !point.covers(place))
+        };
+        if portals
+            .iter()
+            .any(|posts| distance_to_beam(pose.position, posts) < 0.3)
+        {
+            return Some(Support::SharedPortal);
         }
+        if let Some(offset) = MAST_OFFSETS.into_iter().find(|&offset| is_clear(offset)) {
+            return Some(Support::Mast { offset });
+        }
+        let find_post = |side: f64| {
+            distances(MAST_OFFSETS[0], WIDEST_PORTAL, 0.5)
+                .map(|offset| offset * side)
+                .find(|&offset| is_clear(offset))
+        };
+        Some(Support::Portal {
+            right: find_post(-1.0)?,
+            left: find_post(1.0)?,
+        })
     }
 }
 
-/// How far to the left the other branch of a switch is, at the same distance from the switch.
-fn offset_of_other_branch(
-    track: &Track,
-    id: SegmentId,
-    segment: &SegmentGeometry,
-    distance: f64,
-    own_end: SegmentEnd,
-    other_end: SegmentEnd,
-) -> Option<f64> {
-    let distance_from_switch = match own_end {
-        SegmentEnd::Start(own) if own == id => distance,
-        SegmentEnd::End(own) if own == id => segment.length() - distance,
-        _ => return None,
-    };
-    let (SegmentEnd::Start(other_id) | SegmentEnd::End(other_id)) = other_end;
-    let other = track.segment(other_id)?;
-    let other_distance = match other_end {
-        SegmentEnd::Start(_) => distance_from_switch,
-        SegmentEnd::End(_) => other.length() - distance_from_switch,
-    };
-    let is_on_other = (0.0..=other.length()).contains(&other_distance);
-    is_on_other.then(|| {
-        let pose = segment.pose_at(distance);
-        let to_other = other.pose_at(other_distance).position - pose.position;
-        to_other.dot(pose.orientation * DVec3::X)
-    })
+impl PlatformPoint {
+    fn covers(&self, place: DVec3) -> bool {
+        let to_place = place - self.position;
+        to_place.dot(self.forward).abs() <= OBSTACLE_SPACING * 0.5 + MAST_HALF_WIDTH
+            && PLATFORM_REACH.contains(&to_place.dot(self.outward))
+    }
+}
+
+/// Seen from above, in metres.
+fn distance_to_beam(position: DVec3, posts: &[DVec3; 2]) -> f64 {
+    let along = (posts[1] - posts[0]).with_y(0.0);
+    let from_post = (position - posts[0]).with_y(0.0);
+    let progress = (from_post.dot(along) / along.length_squared()).clamp(0.0, 1.0);
+    (from_post - along * progress).length()
+}
+
+/// Where the wires of a segment are held. The ends stay in place, because the wires go on in the next
+/// segment. The others can move a little to hang from a portal that is already there.
+fn support_distances(segment: &SegmentGeometry, portals: &[[DVec3; 2]]) -> Vec<f64> {
+    let mut places: Vec<f64> = distances(0.0, segment.length(), LONGEST_SPAN).collect();
+    let last = places.len() - 1;
+    for place in &mut places[1..last] {
+        let position = segment.pose_at(*place).position;
+        let is_near =
+            |posts: &&[DVec3; 2]| distance_to_beam(position, posts) < LONGEST_SUPPORT_MOVE;
+        let Some(posts) = portals.iter().find(is_near) else {
+            continue;
+        };
+        let moved = distances(
+            *place - LONGEST_SUPPORT_MOVE,
+            *place + LONGEST_SUPPORT_MOVE,
+            0.25,
+        )
+        .map(|distance| {
+            let position = segment.pose_at(distance).position;
+            (distance, distance_to_beam(position, posts))
+        })
+        .min_by(|(_, first), (_, second)| first.total_cmp(second));
+        if let Some((distance, from_beam)) = moved
+            && from_beam < 0.3
+        {
+            *place = distance;
+        }
+    }
+    places
 }
 
 fn build_catenary(
     id: SegmentId,
     segment: &SegmentGeometry,
-    track_points: &[(SegmentId, DVec3)],
+    obstacles: &Obstacles,
+    portals: &mut Vec<[DVec3; 2]>,
 ) -> Vec<StaticMesh> {
-    let mast_distances: Vec<f64> = distances(0.0, segment.length(), LONGEST_SPAN).collect();
-    let is_clear = |position: DVec3| {
-        track_points.iter().all(|&(other_id, point)| {
-            other_id == id || (point - position).with_y(0.0).length() >= MAST_CLEARANCE
-        })
-    };
-
+    let support_distances = support_distances(segment, portals);
     let mut meshes = Vec::new();
-    for (span_index, span) in mast_distances.windows(2).enumerate() {
-        let mast_pose = segment.pose_at(span[0]);
-        let mut builder = MeshBuilder::new(mast_pose.position);
+    for (span_index, span) in support_distances.windows(2).enumerate() {
+        let pose = segment.pose_at(span[0]);
+        let mut builder = MeshBuilder::new(pose.position);
 
-        // The next segment, or nobody, puts a mast at the end of this one.
-        let mast_side = [1.0, -1.0].into_iter().find(|side| {
-            is_clear(mast_pose.position + mast_pose.orientation * DVec3::X * side * MAST_OFFSET)
-        });
-        if let Some(side) = mast_side {
-            add_mast(&mut builder, &mast_pose, side, stagger(span_index));
+        // The next segment, or nobody, holds the wires at the end of this one.
+        let stagger_here = stagger(span_index);
+        match obstacles.choose_support(id, &pose, portals) {
+            Some(Support::Mast { offset }) => {
+                add_post(&mut builder, &pose, offset);
+                add_mast_arms(&mut builder, &pose, offset, stagger_here);
+            }
+            Some(Support::Portal { right, left }) => {
+                portals.push([right, left].map(|offset| {
+                    add_post(&mut builder, &pose, offset);
+                    pose.position + pose.orientation * DVec3::X * offset
+                }));
+                builder.add_box(
+                    &GALVANISED_STEEL,
+                    &pose,
+                    DVec3::new(right, PORTAL_BEAM_HEIGHT - 0.15, -0.1),
+                    DVec3::new(left, PORTAL_BEAM_HEIGHT + 0.15, 0.1),
+                );
+                add_portal_arms(&mut builder, &pose, stagger_here);
+            }
+            Some(Support::SharedPortal) => add_portal_arms(&mut builder, &pose, stagger_here),
+            None => {}
         }
 
         let wire_point = |piece: usize, is_contact_wire: bool| {
             let progress = piece as f64 / WIRE_PIECES_PER_SPAN as f64;
             let pose = segment.pose_at(span[0] + (span[1] - span[0]) * progress);
-            let sideways = stagger(span_index) * (1.0 - 2.0 * progress);
+            let sideways = stagger_here * (1.0 - 2.0 * progress);
             let sag = 4.0 * progress * (1.0 - progress);
             let spacing =
                 WIRE_SPACING_AT_MAST + (WIRE_SPACING_AT_MIDDLE - WIRE_SPACING_AT_MAST) * sag;
@@ -375,55 +999,58 @@ fn stagger(span_index: usize) -> f64 {
     }
 }
 
-fn add_mast(builder: &mut MeshBuilder, pose: &TrackPose, side: f64, stagger: f64) {
-    let mast_x = side * MAST_OFFSET;
+fn add_post(builder: &mut MeshBuilder, pose: &TrackPose, offset: f64) {
     builder.add_box(
         &GALVANISED_STEEL,
         pose,
-        DVec3::new(mast_x - MAST_HALF_WIDTH, BALLAST_FOOT.y, -MAST_HALF_WIDTH),
-        DVec3::new(mast_x + MAST_HALF_WIDTH, MAST_TOP, MAST_HALF_WIDTH),
+        DVec3::new(offset - MAST_HALF_WIDTH, BALLAST_FOOT.y, -MAST_HALF_WIDTH),
+        DVec3::new(offset + MAST_HALF_WIDTH, MAST_TOP, MAST_HALF_WIDTH),
     );
+}
+
+fn add_mast_arms(builder: &mut MeshBuilder, pose: &TrackPose, offset: f64, stagger: f64) {
     let place = |x: f64, y: f64| pose.position + pose.orientation * DVec3::new(x, y, 0.0);
     let catenary_wire_height = CONTACT_WIRE_HEIGHT + WIRE_SPACING_AT_MAST;
-    let arm_joint = place(side * 0.9, CONTACT_WIRE_HEIGHT + 0.35);
+    let arm_joint = place(offset.signum() * 0.9, CONTACT_WIRE_HEIGHT + 0.35);
     for (from, to, radius) in [
         (
-            place(mast_x, catenary_wire_height + 0.2),
+            place(offset, catenary_wire_height + 0.2),
             place(stagger, catenary_wire_height),
             0.025,
         ),
         (
-            place(mast_x, CONTACT_WIRE_HEIGHT + 0.1),
+            place(offset, CONTACT_WIRE_HEIGHT + 0.1),
             place(stagger, catenary_wire_height),
             0.03,
         ),
-        (place(mast_x, CONTACT_WIRE_HEIGHT + 0.35), arm_joint, 0.022),
+        (place(offset, CONTACT_WIRE_HEIGHT + 0.35), arm_joint, 0.022),
         (arm_joint, place(stagger, CONTACT_WIRE_HEIGHT), 0.015),
     ] {
         builder.add_rod(&GALVANISED_STEEL, from, to, radius);
     }
 }
 
-/// A rail, seen in the profile of the track. See `Vertex::axis_offset`.
-#[derive(Clone, Copy)]
-struct ThinObject {
-    /// Of its middle, to the left of the track.
-    axis_offset: f64,
-    half_width: f64,
-}
-
-/// One side of a profile. It is visible from the right when going from the first point to the second,
-/// looking at the profile from ahead of it.
-struct ProfileEdge {
-    material: &'static Material,
-    points: [DVec2; 2],
-    /// Perpendicular to the edge if missing.
-    normals: Option<[DVec2; 2]>,
-    thin_object: Option<ThinObject>,
+/// Between the beam above the tracks and the wires of one of them.
+fn add_portal_arms(builder: &mut MeshBuilder, pose: &TrackPose, stagger: f64) {
+    let place = |x: f64, y: f64| pose.position + pose.orientation * DVec3::new(x, y, 0.0);
+    let catenary_wire_height = CONTACT_WIRE_HEIGHT + WIRE_SPACING_AT_MAST;
+    let arm_joint = place(1.0, CONTACT_WIRE_HEIGHT + 0.35);
+    for (from, to, radius) in [
+        (
+            place(stagger, PORTAL_BEAM_HEIGHT),
+            place(stagger, catenary_wire_height),
+            0.03,
+        ),
+        (place(1.0, PORTAL_BEAM_HEIGHT), arm_joint, 0.035),
+        (arm_joint, place(stagger, CONTACT_WIRE_HEIGHT), 0.015),
+    ] {
+        builder.add_rod(&GALVANISED_STEEL, from, to, radius);
+    }
 }
 
 const QUAD_INDICES: [u32; 6] = [0, 1, 2, 0, 2, 3];
 
+/// `axis_offset` and `half_width` are those of a thin object, see `Vertex`. Zero for anything else.
 pub fn vertex(position: DVec3, normal: DVec3, axis_offset: DVec3, half_width: f64) -> Vertex {
     Vertex {
         position: position.as_vec3().to_array(),
@@ -485,35 +1112,64 @@ impl MeshBuilder {
         );
     }
 
-    /// Drags one edge of a profile along the track.
-    fn sweep(&mut self, edge: &ProfileEdge, poses: &[TrackPose]) {
-        let along = edge.points[1] - edge.points[0];
-        let flat_normal = DVec2::new(along.y, -along.x).normalize_or(DVec2::Y);
-        let normals = edge.normals.unwrap_or([flat_normal; 2]);
+    /// The points go forward. A rail that carries no wheel has a rusty top.
+    fn add_rail(&mut self, points: &[RailPoint], is_running: bool) {
         let origin = self.origin;
-        let place = |pose: &TrackPose, end: usize| {
-            let point = edge.points[end];
-            let (axis_offset, half_width) = edge.thin_object.map_or((0.0, 0.0), |object| {
-                (point.x - object.axis_offset, object.half_width)
+        // Whole periods of the texture before the rail, for precision.
+        let texture_start = (points[0].distance / RAIL_PERIOD).floor() * RAIL_PERIOD;
+        for edge in rail_edges() {
+            let vertices = points.iter().flat_map(|point| {
+                [0, 1].map(|end| {
+                    let offset = point.cut(edge.points[end].x);
+                    let place = DVec3::new(point.offset + offset, edge.points[end].y, 0.0);
+                    let from_top = edge.around[end] - 0.5;
+                    let around = if is_running {
+                        edge.around[end]
+                    } else {
+                        0.5 + from_top.signum() * from_top.abs().max(0.25)
+                    };
+                    let along = (point.distance - texture_start) / RAIL_PERIOD;
+                    let orientation = point.pose.orientation;
+                    Vertex {
+                        texture_coordinates: [around as f32, along as f32],
+                        ..vertex(
+                            point.pose.position + orientation * place - origin,
+                            orientation * edge.normals[end].extend(0.0),
+                            orientation * DVec3::X * offset,
+                            RAIL_HEAD_HALF_WIDTH,
+                        )
+                    }
+                })
             });
-            vertex(
-                pose.position + pose.orientation * point.extend(0.0) - origin,
-                pose.orientation * normals[end].extend(0.0),
-                pose.orientation * DVec3::new(axis_offset, 0.0, 0.0),
-                half_width,
-            )
-        };
-        for pair in poses.windows(2) {
-            self.add_triangles(
-                edge.material,
-                [
-                    place(&pair[0], 0),
-                    place(&pair[0], 1),
-                    place(&pair[1], 1),
-                    place(&pair[1], 0),
-                ],
-                QUAD_INDICES,
-            );
+            let indices = (0..points.len() as u32 - 1)
+                .flat_map(|index| [0, 1, 3, 0, 3, 2].map(|corner| 2 * index + corner));
+            let material = if is_running {
+                edge.material
+            } else {
+                &RAIL_SIDE
+            };
+            self.add_triangles(material, vertices, indices);
+        }
+    }
+
+    /// Closes a rail. Its front is what is seen from ahead.
+    fn add_rail_end(&mut self, point: &RailPoint, is_front: bool) {
+        for side in HALF_RAIL_PROFILE.windows(2) {
+            let place = |sign: f64, (x, y): (f64, f64)| {
+                let across = point.offset + point.cut(sign * x);
+                point.pose.position + point.pose.orientation * DVec3::new(across, y, 0.0)
+            };
+            // Counter-clockwise seen from behind, then from ahead.
+            let mut corners = [
+                place(1.0, side[0]),
+                place(1.0, side[1]),
+                place(-1.0, side[1]),
+                place(-1.0, side[0]),
+            ];
+            if is_front {
+                corners.reverse();
+            }
+            self.add_quad(&RAIL_SIDE, corners);
         }
     }
 
@@ -619,6 +1275,38 @@ impl MeshBuilder {
             vertices: self.vertices,
             indices,
             parts,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::terrain::tests::test_route;
+
+    #[test]
+    fn branches_of_a_switch_share_their_sleepers_and_have_a_frog() {
+        let (file, track, _) = test_route();
+        let ids = [SegmentId(2), SegmentId(3)];
+        let [through, diverging] = ids.map(|id| {
+            let segment = track.segment(id).unwrap();
+            let branches = switch_branches(&file, &track, id, segment);
+            assert_eq!(branches.len(), 2, "one switch at each end");
+            let crossing = branches[0].find_offset(CROSSING_OFFSET).unwrap();
+            // A curve of 500 m leaves the straight track by 1.5 m after 39 m.
+            assert!((crossing - 38.8).abs() < 0.5, "{crossing}");
+            build_ballast(segment, &branches, 0.0, 100.0)
+        });
+        assert!(through.sleepers.len() > 160);
+        let shared_count = through.shared_slices.len();
+        assert!(shared_count > 50, "{shared_count}");
+        // The other branch has its own sleepers only where they are no longer shared. The limit can
+        // fall on either side of one of them.
+        let count = diverging.sleepers.len() + shared_count;
+        assert!(count.abs_diff(through.sleepers.len()) <= 1, "{count}");
+        assert!(diverging.shared_slices.is_empty());
+        for sleeper in &through.sleepers[..shared_count] {
+            assert!(sleeper.left_end - sleeper.right_end >= 2.4);
         }
     }
 }

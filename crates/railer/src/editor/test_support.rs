@@ -60,6 +60,7 @@ impl TemporaryFolders {
         Self {
             folders: RouteFolders {
                 route: root.join("route"),
+                pack: root.join("pack"),
                 backup: root.join("backup"),
                 autosave: root.join("autosave"),
             },

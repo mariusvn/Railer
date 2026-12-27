@@ -1,11 +1,12 @@
 //! Prepares a trip a little at a time, one piece per frame, so that the loading screen stays alive.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::fs;
 use std::thread;
 use std::time::Duration;
 
 use glam::{DVec2, DVec3};
+use railer_sim::format::imported_buildings::{self, BUILDINGS_FILE};
 use railer_sim::format::read_file;
 use railer_sim::format::route::RouteFile;
 use railer_sim::format::scenery::SceneryFile;
@@ -16,7 +17,7 @@ use railer_sim::world::World;
 
 use crate::building_mesh::build_building_meshes;
 use crate::catalogue::load_consist;
-use crate::editor::finish_interrupted_save;
+use crate::editor::{RouteFolders, finish_interrupted_save};
 use crate::game::{CurrentTrip, GameState, LoadedRoute};
 use crate::platform_mesh::build_platform_meshes;
 use crate::renderer::{Renderer, StaticMeshGroup};
@@ -134,8 +135,9 @@ impl Loading {
     fn read_files(&mut self) -> anyhow::Result<TripContent> {
         let start_time = parse_clock_time(&self.request.start_time)?;
         ensure_content_name(&self.request.route)?;
-        let directory = Path::new("content/routes").join(&self.request.route);
-        finish_interrupted_save(&directory)?;
+        let folders = RouteFolders::new(&self.request.route);
+        finish_interrupted_save(&folders)?;
+        let directory = &folders.route;
         let route: RouteFile = read_file(&directory.join("route.ron"))?;
         self.route_name.clone_from(&route.name);
         self.credits = route
@@ -149,12 +151,18 @@ impl Loading {
             })
             .collect::<Vec<_>>()
             .join(" ");
-        let (track_file, track) = load_track(&directory)?;
+        let (track_file, track) = load_track(directory)?;
         let scenery_path = directory.join("scenery.ron");
-        let scenery = scenery_path
+        let mut scenery: Option<SceneryFile> = scenery_path
             .exists()
             .then(|| read_file(&scenery_path))
             .transpose()?;
+        if let Some(scenery) = &mut scenery {
+            let buildings = fs::read(folders.pack.join(BUILDINGS_FILE)).ok();
+            if let Err(error) = imported_buildings::merge(scenery, buildings.as_deref()) {
+                log::warn!("{}: {error:#}", directory.display());
+            }
+        }
         let station_name = |platform: PlatformId| {
             track
                 .platform(platform)
@@ -306,9 +314,7 @@ fn load_surroundings(
             );
         }
     }
-    for mesh in build_track_meshes(&content.track_file, &content.track) {
-        renderer.add_static_mesh(StaticMeshGroup::Track, mesh);
-    }
+    renderer.add_track(build_track_meshes(&content.track_file, &content.track));
     for mesh in build_platform_meshes(&content.track) {
         renderer.add_static_mesh(StaticMeshGroup::Track, mesh);
     }

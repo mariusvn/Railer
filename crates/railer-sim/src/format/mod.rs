@@ -1,6 +1,7 @@
 //! Content files: reading, versions and validation. Files are RON and start with a version number.
 
 pub mod consist;
+pub mod imported_buildings;
 pub mod route;
 pub mod scenery;
 pub mod track;

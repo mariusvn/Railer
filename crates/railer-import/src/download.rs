@@ -88,10 +88,7 @@ impl Downloader {
             }
         };
 
-        let key: String = Sha256::digest(address.as_str())
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let key = cache_key(address.as_str());
         let data_path = self.cache_folder.join(format!("{key}.data"));
         if let Ok(bytes) = fs::read(&data_path) {
             match decode(&bytes) {
@@ -242,6 +239,20 @@ impl Downloader {
         ensure!(!self.cancelled.load(Ordering::Relaxed), "cancelled");
         Ok(())
     }
+}
+
+fn cache_key(address: &str) -> String {
+    Sha256::digest(address)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// Whether the answer to this request is in the cache.
+pub fn is_downloaded(cache_folder: &Path, address: &str) -> bool {
+    cache_folder
+        .join(format!("{}.data", cache_key(address)))
+        .exists()
 }
 
 /// The user has only been shown the server of the source, so a redirect stays on it.

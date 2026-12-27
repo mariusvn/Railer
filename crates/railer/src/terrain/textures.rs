@@ -1,20 +1,26 @@
 //! What is drawn on the terrain, ready to be copied to the graphics card. Each texture holds all its
 //! levels one after the other, down to one texel.
 
+use glam::DVec2;
+
 use super::displayed::DisplayedTile;
+use super::ground_track::Piece;
 use super::{SAMPLE_SPACING, finest_level, for_each_row};
 
 /// Metres. The water looks the same beyond.
 const DARKEST_DEPTH: f32 = 4.0;
+/// Metres from the middle of a track to which the ground knows how far it is. Must match terrain.wgsl.
+const TRACK_REACH: f64 = 16.0;
 
 pub struct TileTextures {
-    /// Texels along one side of `slopes` and `water`.
+    /// Texels along one side of `slopes` and `surroundings`.
     pub side: usize,
     /// Rise per metre towards the east and the south, as 16-bit floats.
     pub slopes: Vec<[u16; 2]>,
-    /// 0 when it is dry, then from 0.5 at the shore to 1 where the water is the darkest. Empty
-    /// without water.
-    pub water: Vec<u8>,
+    /// First the water: 0 when it is dry, then from 0.5 at the shore to 1 where it is the darkest.
+    /// Then the nearness of a track on the ground, from 0 at `TRACK_REACH` to 1 under its middle.
+    /// Empty with neither.
+    pub surroundings: Vec<[u8; 2]>,
     pub image: Option<AerialImage>,
 }
 
@@ -36,7 +42,8 @@ impl AerialImage {
 }
 
 impl TileTextures {
-    pub fn new(tile: &DisplayedTile, image: Option<AerialImage>) -> Self {
+    /// `near_runs` comes from `GroundTrack::runs_near`.
+    pub fn new(tile: &DisplayedTile, near_runs: &[Vec<Piece>], image: Option<AerialImage>) -> Self {
         let side = tile.intervals;
         let row_length = side + 1;
         let spacing = SAMPLE_SPACING * (1_usize << finest_level(side)) as f64;
@@ -57,7 +64,10 @@ impl TileTextures {
             [0, 1].map(|axis| texels.iter().map(|texel| texel[axis]).sum::<f32>() * 0.25)
         });
 
-        let mut water = Vec::new();
+        let mut surroundings = Vec::new();
+        if !tile.water_depths.is_empty() || !near_runs.is_empty() {
+            surroundings = vec![[0; 2]; side * side];
+        }
         if !tile.water_depths.is_empty() {
             let corner = |row: usize, column: usize| {
                 let depth = tile.water_depths[row * row_length + column];
@@ -73,11 +83,17 @@ impl TileTextures {
                         + corner(row, column + 1)
                         + corner(row + 1, column)
                         + corner(row + 1, column + 1);
-                    water.push((sum * 0.25 * 255.0).round() as u8);
+                    surroundings[row * side + column][0] = (sum * 0.25 * 255.0).round() as u8;
                 }
             }
-            water = with_smaller_levels(water, side, |texels| {
-                (texels.iter().map(|&texel| u32::from(texel)).sum::<u32>() / 4) as u8
+        }
+        add_track_nearness(tile, near_runs, spacing, &mut surroundings);
+        if !surroundings.is_empty() {
+            surroundings = with_smaller_levels(surroundings, side, |texels| {
+                [0, 1].map(|channel| {
+                    let sum: u32 = texels.iter().map(|texel| u32::from(texel[channel])).sum();
+                    (sum / 4) as u8
+                })
             });
         }
         Self {
@@ -86,8 +102,34 @@ impl TileTextures {
                 .into_iter()
                 .map(|slope| slope.map(half_float))
                 .collect(),
-            water,
+            surroundings,
             image,
+        }
+    }
+}
+
+fn add_track_nearness(
+    tile: &DisplayedTile,
+    near_runs: &[Vec<Piece>],
+    spacing: f64,
+    surroundings: &mut [[u8; 2]],
+) {
+    let side = tile.intervals;
+    let corner = tile.coordinates.corner();
+    let index = |samples: f64| (samples.max(0.0) as usize).min(side);
+    for piece in near_runs.iter().flatten() {
+        let (low, high) = piece.bounds(TRACK_REACH);
+        let low = (low - corner) / spacing;
+        let high = (high - corner) / spacing;
+        for row in index(low.y)..index(high.y + 1.0) {
+            for column in index(low.x)..index(high.x + 1.0) {
+                let place = corner + (DVec2::new(column as f64, row as f64) + 0.5) * spacing;
+                if let Some(contact) = piece.contact(place) {
+                    let nearness = (1.0 - contact.distance / TRACK_REACH).max(0.0);
+                    let known = &mut surroundings[row * side + column][1];
+                    *known = (*known).max((nearness * 255.0).round() as u8);
+                }
+            }
         }
     }
 }

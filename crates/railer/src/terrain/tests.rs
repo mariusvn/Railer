@@ -1,8 +1,12 @@
+use std::f64::consts::TAU;
+use std::ops::Range;
 use std::path::Path;
 
 use railer_sim::format::track::{StructureKind, StructureSection, TrackFile};
 use railer_sim::format::{parse, read_file};
 
+use super::natural::NaturalTile;
+use super::water::Grid;
 use super::*;
 
 pub fn test_route() -> (TrackFile, Track, GroundTrack) {
@@ -227,68 +231,146 @@ fn neighbours_share_their_edges() {
     }
 }
 
+fn circle(center: DVec2, radius: f64) -> Vec<DVec2> {
+    (0..256)
+        .map(|step| center + DVec2::from_angle(f64::from(step) * TAU / 256.0) * radius)
+        .collect()
+}
+
 #[test]
-fn holes_become_water_or_ground_and_survive_the_disk() {
-    let spacing = TILE_SIZE / 64.0;
+fn water_is_burned_with_its_islands_and_the_sea_on_the_right_side() {
+    let mut water = WaterShapes::default();
+    let lake = DVec2::new(-20.0, 20.0);
+    water.add_body(&[circle(lake, 18.0), circle(lake, 7.0)]);
+    // Towards the east: the sea is in the south. Some rows of the grid never meet it.
+    let bend = DVec2::new(0.0, 10.0);
+    water.add_coastline(&[DVec2::new(-100.0, -30.0), bend, DVec2::new(100.0, 20.0)]);
+    let grid = Grid {
+        west: -60.25,
+        north: 60.25,
+        spacing: 0.5,
+        columns: 241,
+        rows: 241,
+    };
+    for (index, label) in water.labels(&grid).into_iter().enumerate() {
+        let position = grid.position(index);
+        let from_lake = position.distance(lake);
+        let slope = if position.x < bend.x { 0.4 } else { 0.1 };
+        let above_sea = position.y - (bend.y + slope * position.x);
+        let shores = [from_lake - 18.0, from_lake - 7.0, above_sea];
+        if shores.iter().any(|distance| distance.abs() < 0.01) {
+            continue;
+        }
+        let expected = if (7.0..18.0).contains(&from_lake) {
+            2
+        } else {
+            u32::from(above_sea < 0.0)
+        };
+        assert_eq!(label, expected, "{position}");
+    }
+}
+
+/// A box around samples 15.625 m apart, counted from the north-west corner of two tiles.
+fn sample_box(columns: Range<usize>, rows: Range<usize>) -> Vec<DVec2> {
+    let place = |column: usize, row: usize| {
+        DVec2::new(
+            -1000.0 + (column as f64 - 0.5) * 15.625,
+            1000.0 - (row as f64 - 0.5) * 15.625,
+        )
+    };
+    vec![
+        place(columns.start, rows.start),
+        place(columns.end, rows.start),
+        place(columns.end, rows.end),
+        place(columns.start, rows.end),
+    ]
+}
+
+#[test]
+fn bodies_that_touch_share_one_level_across_tiles_and_survive_the_disk() {
     let columns = 129;
-    let mut elevation = Elevation {
+    let mut heights = vec![5.0_f32; 65 * columns];
+    // A lake across both tiles, a canal that starts from it, and a pond higher up.
+    let bodies = [
+        (50..80, 20..40, 1.0),
+        (80..101, 29..32, 1.25),
+        (10..21, 50..56, 3.0),
+    ];
+    let island = (55..59, 25..29);
+    let mut water = WaterShapes::default();
+    for (body_columns, body_rows, height) in bodies {
+        let mut rings = vec![sample_box(body_columns.clone(), body_rows.clone())];
+        if height == 1.0 {
+            rings.push(sample_box(island.0.clone(), island.1.clone()));
+        }
+        water.add_body(&rings);
+        for row in body_rows {
+            heights[row * columns..][body_columns.clone()].fill(height);
+        }
+    }
+    heights[5 * columns + 10] = f32::NAN;
+    let elevation = Elevation {
         west: -1000.0,
         north: 1000.0,
-        spacing,
+        spacing: 15.625,
         columns,
         rows: 65,
-        heights: (0..65 * columns)
-            .map(|index| 2.0 + (index % columns) as f32 * 0.013)
-            .collect(),
+        heights: &heights,
     };
-    // A lake across both tiles, and one missing point, smaller than any water.
-    for row in 20..40 {
-        elevation.heights[row * columns + 50..row * columns + 80].fill(f32::NAN);
+    let west = TileCoordinates {
+        east: -1,
+        south: -1,
+    };
+    let east = TileCoordinates { east: 0, south: -1 };
+    let mut tiles = BTreeMap::new();
+    let wanted = BTreeMap::from([(west, 128), (east, 64)]);
+    build_natural_tiles(&[elevation], &water, &wanted, |coordinates, tile| {
+        tiles.insert(coordinates, tile);
+        Ok(())
+    })
+    .unwrap();
+    let (west_tile, east_tile) = (&tiles[&west], &tiles[&east]);
+    let level_in = |tile: &NaturalTile, row: usize, column: usize| {
+        let ratio = tile.intervals / 64;
+        let sample = row * ratio * (tile.intervals + 1) + column * ratio;
+        tile.water.as_ref().unwrap().level_at(sample)
+    };
+    assert_eq!(level_in(west_tile, 35, 60), Some(1.0));
+    assert_eq!(level_in(east_tile, 35, 10), Some(1.0));
+    assert_eq!(level_in(east_tile, 30, 26), Some(1.0));
+    assert_eq!(level_in(west_tile, 52, 15), Some(3.0));
+    assert_eq!(level_in(west_tile, 27, 57), None);
+    assert_eq!(west_tile.heights[10 * 129 + 20], 5.0);
+    assert!(west_tile.heights[70 * 129 + 120] < 1.0);
+    for row in 0..=64 {
+        let surface = |tile: &NaturalTile, column: usize| {
+            let sample = row * (tile.intervals / 64) * (tile.intervals + 1) + column;
+            level_in(tile, row, column * 64 / tile.intervals).unwrap_or(tile.heights[sample])
+        };
+        assert_eq!(surface(west_tile, 128), surface(east_tile, 0), "row {row}");
     }
-    elevation.heights[5 * columns + 10] = f32::NAN;
 
-    let tiles = build_natural_tiles(elevation, 64).unwrap();
-    assert_eq!(tiles.len(), 2);
-    let (west, west_tile) = &tiles[0];
-    let (_, east_tile) = &tiles[1];
-    assert_eq!(
-        *west,
-        TileCoordinates {
-            east: -1,
-            south: -1
-        }
-    );
-    assert!((west_tile.heights[5 * 65 + 10] - 2.13).abs() < 0.03);
-    let in_lake = |row: usize, column: usize| row * 65 + column;
-    let level_in = |tile: &NaturalTile, sample| tile.water.as_ref().unwrap().level_at(sample);
-    let level = level_in(west_tile, in_lake(30, 60)).unwrap();
-    assert!((2.6..3.1).contains(&level), "{level}");
-    assert_eq!(level_in(east_tile, in_lake(30, 10)), Some(level));
-    assert_eq!(level_in(west_tile, in_lake(5, 10)), None);
-    assert!(west_tile.heights[in_lake(30, 60)] < level);
-
-    let displayed =
-        DisplayedTile::new(*west, west_tile, &[], EarthworkSlopes::default(), [None; 4]);
-    let lake = west.corner() + DVec2::new(60.0, 30.0) * spacing;
-    let surface = displayed.height_at(finest_level(64), lake).unwrap();
-    assert_eq!(surface, f64::from(level));
+    let displayed = DisplayedTile::new(west, west_tile, &[], EarthworkSlopes::default(), [None; 4]);
+    let lake = west.corner() + DVec2::new(60.0, 35.0) * 15.625;
+    let surface = displayed.height_at(finest_level(128), lake).unwrap();
+    assert_eq!(surface, 1.0);
 
     let folder = TerrainFolder {
         path: std::env::temp_dir().join(format!("railer-terrain-test-{}", std::process::id())),
     };
-    folder.write_natural(*west, west_tile).unwrap();
+    folder.write_natural(west, west_tile).unwrap();
     let hills = natural_tile(TileCoordinates { east: 3, south: -7 }, 256);
     let far_away = TileCoordinates { east: 3, south: -7 };
     folder.write_natural(far_away, &hills).unwrap();
     let pixels = [[200, 100, 50, 255]; 16];
-    folder.write_image(*west, 4, &pixels).unwrap();
+    folder.write_image(west, 4, &pixels).unwrap();
 
     let list = folder.list().unwrap();
     assert_eq!(list.len(), 2);
     assert_eq!(list[&far_away], 256);
-    assert_eq!(folder.read_natural(*west).unwrap(), *west_tile);
+    assert_eq!(folder.read_natural(west).unwrap(), *west_tile);
     assert_eq!(folder.read_natural(far_away).unwrap(), hills);
-    let image = folder.read_image(*west).unwrap().unwrap();
+    let image = folder.read_image(west).unwrap().unwrap();
     assert_eq!((image.side, image.texels.len()), (4, 16 + 4 + 1));
     assert_eq!(image.texels[20], [200, 100, 50, 255]);
     assert!(folder.read_image(far_away).unwrap().is_none());

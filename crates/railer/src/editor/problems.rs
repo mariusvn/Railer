@@ -1,10 +1,12 @@
 //! What is probably wrong in a route. Computed on another thread after each change.
 
-use std::sync::mpsc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, mpsc};
 use std::thread;
 
-use glam::{DVec2, DVec3};
-use railer_sim::format::scenery::ObjectHeight;
+use glam::{DQuat, DVec2, DVec3};
+use railer_sim::format::imported_buildings::rounded_length;
+use railer_sim::format::scenery::{GeneratedBuilding, ObjectHeight, PlacedObject};
 use railer_sim::format::track::{NodeKind, SegmentEnd, SegmentId, StructureKind};
 use railer_sim::track::TrackPose;
 use serde::Serialize;
@@ -13,7 +15,7 @@ use super::commands::EditCommand;
 use super::document::RouteContent;
 use super::elements::ElementId;
 use super::layers::Layers;
-use super::survey::{Survey, distance_to_outline, nearest_on_line, plan, world};
+use super::survey::{Survey, area_of, clip, distance_to_outline, nearest_on_line, plan, world};
 
 /// What `railer_sim::track::Track` accepts between two connected segments.
 const JOINT_POSITION_TOLERANCE: f64 = 0.001;
@@ -51,6 +53,16 @@ const OBSTACLE_STEP: f64 = 2.0;
 const HALF_GAUGE: f64 = 1.7;
 /// Above the rails, nothing touches a train.
 const CLEARANCE_HEIGHT: f64 = 4.5;
+/// From the middle of the track to a building that is cut to make room for it.
+const TRIMMED_DISTANCE: f64 = 2.5;
+/// Share of its surface that a cut building must keep. Otherwise, it is probably a hall over the
+/// tracks.
+const LEAST_TRIMMED_SHARE: f64 = 0.5;
+
+/// Smaller models, such as benches, stand inside buildings. Square metres.
+const SMALLEST_BUILDING_MODEL: f64 = 30.0;
+/// Share of the smaller one, of a building and of a model, from which both are the same thing.
+const LARGEST_SHARED_AREA: f64 = 0.5;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -85,7 +97,11 @@ pub struct ProblemFinder {
     /// Of the content and of the layers of `problems`.
     found_key: Option<ProblemKey>,
     search: Option<Search>,
+    model_boxes: Arc<ModelBoxes>,
 }
+
+/// Lowest and highest corner of each model, in its own axes.
+pub type ModelBoxes = BTreeMap<String, [[f32; 3]; 2]>;
 
 /// Revisions of the document and of the layers.
 pub type ProblemKey = (u64, u64);
@@ -98,6 +114,14 @@ struct Search {
 impl ProblemFinder {
     pub fn problems(&self) -> &[Problem] {
         &self.problems
+    }
+
+    /// To be told once for each placed model.
+    pub fn set_model_box(&mut self, model: &str, minimum: [f32; 3], maximum: [f32; 3]) {
+        Arc::make_mut(&mut self.model_boxes).insert(model.to_owned(), [minimum, maximum]);
+        // The current search does not know it.
+        self.search = None;
+        self.found_key = None;
     }
 
     /// Runs one search at a time: during a drag, only some of the changes are looked at.
@@ -117,7 +141,8 @@ impl ProblemFinder {
         if self.found_key != Some(key) {
             let (sender, receiver) = mpsc::channel();
             let (content, layers) = (content.clone(), layers.clone());
-            thread::spawn(move || sender.send(find_problems(&content, &layers)));
+            let model_boxes = Arc::clone(&self.model_boxes);
+            thread::spawn(move || sender.send(find_problems(&content, &layers, &model_boxes)));
             self.search = Some(Search { key, receiver });
         }
     }
@@ -137,7 +162,11 @@ impl ProblemFinder {
     }
 }
 
-pub fn find_problems(content: &RouteContent, layers: &Layers) -> Vec<Problem> {
+pub fn find_problems(
+    content: &RouteContent,
+    layers: &Layers,
+    model_boxes: &ModelBoxes,
+) -> Vec<Problem> {
     let survey = match Survey::new(&content.track) {
         Ok(survey) => survey,
         Err(error) => {
@@ -160,6 +189,7 @@ pub fn find_problems(content: &RouteContent, layers: &Layers) -> Vec<Problem> {
         finder.check_obstacles(segment.id, length);
     }
     finder.check_gradients();
+    finder.check_models(model_boxes);
     let mut problems = finder.problems;
     problems.sort_by(|first, second| {
         let place = |problem: &Problem| problem.kilometre_point.unwrap_or(f64::INFINITY);
@@ -505,20 +535,23 @@ impl Finder<'_> {
 
     fn check_obstacles(&mut self, segment: SegmentId, length: f64) {
         let scenery = &self.content.scenery;
-        let samples: Vec<(DVec2, f64)> = self
+        let samples: Vec<TrackPlace> = self
             .survey
             .samples(segment, 0.0, length, OBSTACLE_STEP)
             .filter(|sample| self.survey.structure_at(segment, sample.distance).is_none())
-            .map(|sample| (plan(sample.pose.position), sample.pose.position.y))
+            .map(|sample| TrackPlace {
+                position: plan(sample.pose.position),
+                rail_height: sample.pose.position.y,
+                direction: plan(sample.pose.forward()).normalize_or_zero(),
+            })
             .collect();
-        let Some(&(first, _)) = samples.first() else {
+        let Some(first) = samples.first() else {
             return;
         };
-        let (minimum, maximum) = samples
-            .iter()
-            .fold((first, first), |(minimum, maximum), (position, _)| {
-                (minimum.min(*position), maximum.max(*position))
-            });
+        let (minimum, maximum) = samples.iter().fold(
+            (first.position, first.position),
+            |(minimum, maximum), place| (minimum.min(place.position), maximum.max(place.position)),
+        );
         let is_near = |outline: &[[f64; 2]]| {
             let margin = DVec2::splat(HALF_GAUGE);
             let corners = || outline.iter().copied().map(DVec2::from_array);
@@ -531,11 +564,23 @@ impl Finder<'_> {
             if !is_near(&building.footprint) {
                 continue;
             }
-            let touched = samples.iter().find(|(position, _)| {
-                distance_to_outline(&building.footprint, *position) < HALF_GAUGE
-            });
-            if let Some((position, height)) = touched {
-                obstacles.push((building.id, "Building", world(*position, *height)));
+            let touched: Vec<&TrackPlace> = samples
+                .iter()
+                .filter(|place| {
+                    distance_to_outline(&building.footprint, place.position) < HALF_GAUGE
+                })
+                .collect();
+            if let Some(place) = touched.first() {
+                let fix = trimmed_footprint(building, &touched).map(|footprint| ProposedFix {
+                    title: "Cut it beside the track".to_owned(),
+                    command: EditCommand::ChangeBuilding {
+                        building: building.id,
+                        footprint: Some(footprint),
+                        height: None,
+                    },
+                });
+                let position = world(place.position, place.rail_height);
+                obstacles.push((building.id, "Building", position, fix));
             }
         }
         for object in &scenery.objects {
@@ -543,27 +588,92 @@ impl Finder<'_> {
                 continue;
             }
             let object_position = DVec2::from_array(object.position);
-            let touched = samples.iter().find(|(position, rail_height)| {
+            let touched = samples.iter().find(|place| {
                 let is_above = match object.height {
                     ObjectHeight::AboveGround { metres } => metres > CLEARANCE_HEIGHT,
-                    ObjectHeight::Absolute { metres } => metres > rail_height + CLEARANCE_HEIGHT,
+                    ObjectHeight::Absolute { metres } => {
+                        metres > place.rail_height + CLEARANCE_HEIGHT
+                    }
                 };
-                !is_above && object_position.distance(*position) < HALF_GAUGE
+                !is_above && object_position.distance(place.position) < HALF_GAUGE
             });
-            if let Some((position, height)) = touched {
-                obstacles.push((object.id, "Object", world(*position, *height)));
+            if let Some(place) = touched {
+                let position = world(place.position, place.rail_height);
+                obstacles.push((object.id, "Object", position, None));
             }
         }
-        for (id, name, position) in obstacles {
+        for (id, name, position, fix) in obstacles {
             let element = ElementId::Scenery(id);
-            let fix = ProposedFix {
+            let fix = fix.unwrap_or_else(|| ProposedFix {
                 title: "Delete it".to_owned(),
                 command: EditCommand::Delete {
                     elements: vec![element.clone()],
                 },
-            };
+            });
             let text = format!("{name} on the track");
             self.add(Severity::Warning, position, element, text, Some(fix));
+        }
+    }
+
+    /// Imported buildings that a placed model replaces.
+    fn check_models(&mut self, model_boxes: &ModelBoxes) {
+        let content = self.content;
+        let scenery = &content.scenery;
+        let imported: Vec<(&GeneratedBuilding, Vec<DVec2>)> = scenery
+            .buildings
+            .iter()
+            .filter(|building| building.source.is_some() && !building.is_edited)
+            .map(|building| {
+                let footprint = building.footprint.iter().copied().map(DVec2::from_array);
+                (&**building, footprint.collect())
+            })
+            .collect();
+        for object in &scenery.objects {
+            let Some(model_box) = model_boxes.get(&object.model) else {
+                continue;
+            };
+            let base = model_footprint(object, model_box);
+            let base_area = area_of(&base);
+            if base_area < SMALLEST_BUILDING_MODEL {
+                continue;
+            }
+            let replaced: Vec<ElementId> = imported
+                .iter()
+                .filter(|(_, footprint)| {
+                    let smaller_area = area_of(footprint).min(base_area);
+                    shared_area(footprint, &base) > LARGEST_SHARED_AREA * smaller_area
+                })
+                .map(|(building, _)| ElementId::Scenery(building.id))
+                .collect();
+            let (text, title) = match replaced.len() {
+                0 => continue,
+                1 => (
+                    "An imported building stands where this model is".to_owned(),
+                    "Delete the building",
+                ),
+                count => (
+                    format!("{count} imported buildings stand where this model is"),
+                    "Delete the buildings",
+                ),
+            };
+            let position = DVec2::from_array(object.position);
+            let height = match object.height {
+                ObjectHeight::AboveGround { metres } => {
+                    self.layers.ground_height(position).unwrap_or(0.0) + metres
+                }
+                ObjectHeight::Absolute { metres } => metres,
+            };
+            let fix = ProposedFix {
+                title: title.to_owned(),
+                command: EditCommand::Delete { elements: replaced },
+            };
+            self.add(
+                Severity::Warning,
+                world(position, height),
+                ElementId::Scenery(object.id),
+                text,
+                Some(fix),
+            );
         }
     }
 
@@ -629,6 +739,82 @@ impl Finder<'_> {
             }
         }
     }
+}
+
+/// On a segment, seen from above.
+struct TrackPlace {
+    position: DVec2,
+    rail_height: f64,
+    direction: DVec2,
+}
+
+/// What is left of a building beside the track that crosses it. Nothing when most of it is on the
+/// track, or when it has a courtyard, which the cut could open.
+fn trimmed_footprint(
+    building: &GeneratedBuilding,
+    touched: &[&TrackPlace],
+) -> Option<Vec<[f64; 2]>> {
+    if !building.holes.is_empty() {
+        return None;
+    }
+    let outline: Vec<DVec2> = building
+        .footprint
+        .iter()
+        .copied()
+        .map(DVec2::from_array)
+        .collect();
+    let middle = touched[touched.len() / 2];
+    let leftwards = middle.direction.perp();
+    // The track may turn between both ends of the building.
+    let spread = touched
+        .iter()
+        .map(|place| (place.position - middle.position).dot(leftwards).abs())
+        .fold(0.0, f64::max);
+    let trimmed = [leftwards, -leftwards]
+        .map(|side| {
+            // On the other side of the track, as seen from `side`.
+            let limit = middle.position.dot(side) - TRIMMED_DISTANCE - spread;
+            clip(&outline, side, limit)
+        })
+        .into_iter()
+        .max_by(|first, second| area_of(first).total_cmp(&area_of(second)))?;
+    let is_worth_keeping =
+        trimmed.len() >= 3 && area_of(&trimmed) >= LEAST_TRIMMED_SHARE * area_of(&outline);
+    is_worth_keeping.then(|| {
+        trimmed
+            .iter()
+            .map(|corner| corner.to_array().map(rounded_length))
+            .collect()
+    })
+}
+
+/// The box of a placed model on the ground, counterclockwise.
+fn model_footprint(object: &PlacedObject, [minimum, maximum]: &[[f32; 3]; 2]) -> Vec<DVec2> {
+    // Same turn as in `scenery_objects::object_instance`.
+    let turn = DQuat::from_rotation_y(std::f64::consts::PI - object.heading_degrees.to_radians());
+    [
+        (minimum[0], maximum[2]),
+        (maximum[0], maximum[2]),
+        (maximum[0], minimum[2]),
+        (minimum[0], minimum[2]),
+    ]
+    .into_iter()
+    .map(|(x, z)| {
+        let corner = turn * DVec3::new(f64::from(x), 0.0, f64::from(z));
+        DVec2::from_array(object.position) + plan(corner)
+    })
+    .collect()
+}
+
+/// `base` is convex and counterclockwise.
+fn shared_area(outline: &[DVec2], base: &[DVec2]) -> f64 {
+    let mut shared = outline.to_vec();
+    for (index, &start) in base.iter().enumerate() {
+        let end = base[(index + 1) % base.len()];
+        let outwards = -(end - start).perp();
+        shared = clip(&shared, outwards, start.dot(outwards));
+    }
+    area_of(&shared)
 }
 
 fn segment_of(end: SegmentEnd) -> SegmentId {

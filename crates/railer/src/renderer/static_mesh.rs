@@ -39,6 +39,8 @@ pub struct StaticMeshPart {
 pub struct UploadedStaticMesh {
     pub origin: DVec3,
     pub geometry: StoredGeometry,
+    /// Among the material textures.
+    pub texture: u32,
     pub parts: Vec<UploadedPart>,
     /// Sphere around the vertices, relative to the origin.
     pub sphere_center: Vec3,
@@ -58,6 +60,7 @@ impl UploadedStaticMesh {
         queue: &wgpu::Queue,
         geometry_store: &mut GeometryStore,
         mesh: StaticMesh,
+        texture: u32,
     ) -> Option<Self> {
         if mesh.vertices.is_empty() || mesh.indices.is_empty() {
             return None;
@@ -76,6 +79,7 @@ impl UploadedStaticMesh {
         Some(Self {
             origin: mesh.origin,
             geometry: geometry_store.add(device, queue, &mesh.vertices, &mesh.indices),
+            texture,
             parts: mesh
                 .parts
                 .into_iter()

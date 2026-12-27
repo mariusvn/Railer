@@ -13,6 +13,7 @@ use railer_import::laying::{
     DEFAULT_RAIL_HEIGHT_ABOVE_GROUND, LayingOptions, LayingSources, lay_tracks, select_line_tracks,
 };
 use railer_import::{Area, Building, ImportedFeatures, Track as SourceTrack};
+use railer_sim::format::imported_buildings::rounded_length;
 use railer_sim::format::route::SourceCredit;
 use railer_sim::format::scenery::{
     CatenaryRange, Earthworks, GeneratedBuilding, MastKind, ObjectHeight, PlacedObject,
@@ -1000,14 +1001,15 @@ fn import_buildings(
             );
             buildings.push(Arc::new(GeneratedBuilding {
                 id,
-                footprint: feature.footprint.iter().map(DVec2::to_array).collect(),
+                footprint: rounded_outline(&feature.footprint),
                 holes: feature
                     .holes
                     .iter()
-                    .map(|hole| hole.iter().map(DVec2::to_array).collect())
+                    .map(|hole| rounded_outline(hole))
                     .collect(),
                 height: feature
                     .height
+                    .map(rounded_length)
                     .filter(|height| *height > 0.0)
                     .unwrap_or(USUAL_BUILDING_HEIGHT),
                 source: Some(reference),
@@ -1036,7 +1038,16 @@ fn import_buildings(
         ),
     });
     scenery.buildings = buildings;
+    scenery.imported_buildings = None;
     Ok(())
+}
+
+/// As the file of imported buildings will give it back.
+fn rounded_outline(outline: &[DVec2]) -> Vec<[f64; 2]> {
+    outline
+        .iter()
+        .map(|corner| corner.to_array().map(rounded_length))
+        .collect()
 }
 
 fn centre_of(footprint: &[DVec2]) -> DVec2 {

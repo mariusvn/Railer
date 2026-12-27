@@ -6,8 +6,8 @@ use std::sync::atomic::AtomicBool;
 
 use glam::dvec2;
 use railer_import::{
-    Area, Downloader, ImportedFeatures, KilometreReference, RunningDirection, Side, Source,
-    SourceFile, SourceKind, import_elevation, import_features, import_image,
+    Area, Downloader, FeatureContent, ImportedFeatures, KilometreReference, RunningDirection, Side,
+    Source, SourceFile, SourceKind, import_elevation, import_features, import_image,
 };
 use railer_sim::format::route::Projection;
 use railer_sim::format::{parse, read_file};
@@ -152,6 +152,28 @@ fn buildings_are_read_in_lambert_93() {
     assert_eq!(building.usage.as_deref(), Some("Commercial et services"));
 }
 
+#[test]
+fn only_permanent_water_is_kept() {
+    let source = Source {
+        kind: SourceKind::GeoJson {
+            content: FeatureContent::Water,
+        },
+        ..saved_source("ign_water", "water_wfs.geojson")
+    };
+    let area = Area {
+        west: 0.0,
+        south: 0.0,
+        east: 10_000.0,
+        north: 10_000.0,
+    };
+    let water = import_features(&offline_downloader(), &source, &ROUTE, &area)
+        .unwrap()
+        .water;
+    let hole_counts: Vec<usize> = water.iter().map(|body| body.holes.len()).collect();
+    // The second feature of the file is an intermittent basin.
+    assert_eq!(hole_counts, [1, 0]);
+}
+
 /// Expected heights computed with pyproj and numpy from the same file.
 #[test]
 fn elevation_is_resampled_and_holes_stay_holes() {
@@ -207,6 +229,7 @@ fn france_answers_then_works_offline() {
         let railway = features("osm_railway");
         assert!(!railway.tracks.is_empty() && !railway.points.is_empty());
         assert!(!features("ign_buildings").buildings.is_empty());
+        assert!(!features("ign_water").water.is_empty());
         assert!(!features("sncf_line_speeds").tracks.is_empty());
         features("sncf_level_crossings");
 

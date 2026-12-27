@@ -144,6 +144,16 @@ fn import_element(
                     .push(building(tags, identifier, footprint, Vec::new()));
             }
         }
+        ElementKind::Way
+            if tags
+                .get("natural")
+                .is_some_and(|value| value == "coastline") =>
+        {
+            let shape = shape(converter, &element.geometry)?;
+            if area.touches(&shape) {
+                features.coastlines.push(shape);
+            }
+        }
         ElementKind::Way => {
             let shape = shape(converter, &element.geometry)?;
             ensure!(shape.len() >= 2, "expected 2 points or more");
@@ -358,6 +368,20 @@ mod tests {
 
         assert_eq!(features.buildings.len(), 1);
         assert_eq!(features.buildings[0].holes.len(), 1);
+    }
+
+    #[test]
+    fn coastlines_keep_their_direction() {
+        let answer = r#"{"elements": [{
+            "type": "way", "id": 1, "tags": {"natural": "coastline"},
+            "geometry": [{"lat": 43.40, "lon": 3.70}, {"lat": 43.41, "lon": 3.71}]
+        }]}"#;
+        let features = parse(answer.as_bytes(), &converter(), &AREA).unwrap();
+        assert!(features.tracks.is_empty() && features.skipped.is_empty());
+        let [coastline] = &features.coastlines[..] else {
+            panic!("expected 1 coastline, got {}", features.coastlines.len());
+        };
+        assert!(coastline[0].length() < 0.001 && coastline[1].cmpgt(DVec2::splat(800.0)).all());
     }
 
     #[test]

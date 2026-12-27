@@ -1,15 +1,19 @@
-//! Draws the terrain: chooses the level of detail of each part of it, and holds its textures.
+//! Draws the ground: chooses the level of detail of each part of the terrain, holds its textures, and
+//! draws the ballast laid on it.
 //!
 //! Every pass draws the same blocks with the same shape, so that the ground does not cast shadows on
 //! itself.
 
 use std::ops::Range;
+use std::time::Instant;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec2, DVec3, Vec2, Vec3};
 use wgpu::util::{BufferInitDescriptor, DeviceExt, TextureDataOrder};
 
+use super::ballast_drawer::{BallastDrawer, BallastPipelines, BedChunk};
 use super::fullscreen_pass::create_bind_group;
+use super::ground_materials::GroundMaterials;
 use super::passes::{
     BASE_COLOR_FORMAT, DEPTH_FORMAT, MATERIAL_FORMAT, MOTION_FORMAT, NORMAL_FORMAT,
 };
@@ -37,8 +41,10 @@ const VERTICES_PER_BLOCK_SIDE: u16 = BLOCK_QUADS as u16 + 1;
 const INDEX_COUNT: u32 = (BLOCK_QUADS * BLOCK_QUADS * 6) as u32;
 const ANISOTROPY: u16 = 8;
 /// For the aerial images of all the tiles together. Beyond, tiles get smaller images.
-const IMAGE_MEMORY_BUDGET: u64 = 512 << 20;
+const IMAGE_MEMORY_BUDGET: u64 = 1280 << 20;
 const INITIAL_BLOCK_CAPACITY: u64 = 4096;
+/// Seconds after which the waves are back at their first place.
+const WAVE_PERIOD: f64 = 1000.0;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -49,6 +55,7 @@ struct BlockInstance {
     first_sample: [u32; 2],
     level: [u32; 4],
     is_grid_shown: u32,
+    water_time: f32,
 }
 
 const BLOCK_VERTEX_BUFFER: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
@@ -60,6 +67,7 @@ const BLOCK_VERTEX_BUFFER: wgpu::VertexBufferLayout<'static> = wgpu::VertexBuffe
         2 => Uint32x2,
         3 => Uint32x4,
         4 => Uint32,
+        5 => Float32,
     ],
 };
 
@@ -86,6 +94,7 @@ struct TileUniforms {
 pub struct TerrainPipelines {
     geometry: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
+    ballast: BallastPipelines,
 }
 
 /// Which blocks of a tile are drawn, and where.
@@ -127,8 +136,13 @@ pub struct TerrainDrawer {
     index_buffer: wgpu::Buffer,
     instance_buffer: wgpu::Buffer,
     sampler: wgpu::Sampler,
-    /// For the tiles without water or without image: dry, or fully transparent.
-    no_water: wgpu::TextureView,
+    pub materials: GroundMaterials,
+    ballast: BallastDrawer,
+    /// Stands still in screenshots, so that their images can be averaged.
+    water_time: f32,
+    first_frame: Instant,
+    /// For the tiles without water nor track, or without image: far from both, or fully transparent.
+    no_surroundings: wgpu::TextureView,
     no_image: wgpu::TextureView,
     tiles: Vec<UploadedTile>,
     blocks: Vec<DrawnBlock>,
@@ -178,8 +192,13 @@ impl TerrainDrawer {
                 ),
             ],
         });
+        let materials = GroundMaterials::new(device, queue);
         Self {
             tile_layout,
+            ballast: BallastDrawer::new(device),
+            materials,
+            water_time: 0.0,
+            first_frame: Instant::now(),
             index_buffer: device.create_buffer_init(&BufferInitDescriptor {
                 label: Some("terrain block"),
                 contents: bytemuck::cast_slice(&block_indices()),
@@ -197,7 +216,13 @@ impl TerrainDrawer {
                 anisotropy_clamp: ANISOTROPY,
                 ..Default::default()
             }),
-            no_water: create_texture(device, queue, wgpu::TextureFormat::R8Unorm, 1, &[0]),
+            no_surroundings: create_texture(
+                device,
+                queue,
+                wgpu::TextureFormat::Rg8Unorm,
+                1,
+                &[0; 2],
+            ),
             no_image: create_texture(
                 device,
                 queue,
@@ -211,13 +236,15 @@ impl TerrainDrawer {
     }
 
     /// `projection_layout` is the group 0 of the shadow maps. `module` holds common.wgsl,
-    /// geometry_buffer.wgsl, ground.wgsl and terrain.wgsl.
+    /// geometry_buffer.wgsl, ground.wgsl, ground_materials.wgsl and terrain.wgsl. `ballast_module`
+    /// holds common.wgsl, geometry_buffer.wgsl, ground_materials.wgsl and ballast.wgsl.
     pub fn create_pipelines(
         &self,
         device: &wgpu::Device,
         frame_layout: &wgpu::BindGroupLayout,
         projection_layout: &wgpu::BindGroupLayout,
         module: &wgpu::ShaderModule,
+        ballast_module: &wgpu::ShaderModule,
     ) -> TerrainPipelines {
         let targets = [
             BASE_COLOR_FORMAT,
@@ -229,7 +256,11 @@ impl TerrainDrawer {
         let create_pipeline = |label, vertex_entry_point, first_layout, cull_mode, fragment| {
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(label),
-                bind_group_layouts: &[Some(first_layout), Some(&self.tile_layout)],
+                bind_group_layouts: &[
+                    Some(first_layout),
+                    Some(&self.tile_layout),
+                    Some(&self.materials.layout),
+                ],
                 immediate_size: 0,
             });
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -279,6 +310,13 @@ impl TerrainDrawer {
                 None,
                 None,
             ),
+            ballast: self.ballast.create_pipelines(
+                device,
+                frame_layout,
+                projection_layout,
+                &self.materials.layout,
+                ballast_module,
+            ),
         }
     }
 
@@ -293,7 +331,12 @@ impl TerrainDrawer {
         self.blocks.clear();
     }
 
-    /// Replaces the previous version of the tile. Up to 34 MB for the most detailed ones, image
+    /// Replaces the ballast and the sleepers of the whole route.
+    pub fn set_ballast(&mut self, device: &wgpu::Device, chunks: &[BedChunk]) {
+        self.ballast.set_chunks(device, chunks);
+    }
+
+    /// Replaces the previous version of the tile. Up to 35 MB for the most detailed ones, image
     /// included: at most one per frame while driving.
     pub fn upload_tile(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, tile: &LoadedTile) {
         let LoadedTile {
@@ -331,15 +374,15 @@ impl TerrainDrawer {
                 bytemuck::cast_slice(texels),
             );
         }
-        let water_view = if textures.water.is_empty() {
-            self.no_water.clone()
+        let surroundings_view = if textures.surroundings.is_empty() {
+            self.no_surroundings.clone()
         } else {
             create_texture(
                 device,
                 queue,
-                wgpu::TextureFormat::R8Unorm,
+                wgpu::TextureFormat::Rg8Unorm,
                 textures.side,
-                &textures.water,
+                bytemuck::cast_slice(&textures.surroundings),
             )
         };
         let slope_view = create_texture(
@@ -368,7 +411,7 @@ impl TerrainDrawer {
                     height_buffer.as_entire_binding(),
                     uniform_buffer.as_entire_binding(),
                     wgpu::BindingResource::TextureView(&slope_view),
-                    wgpu::BindingResource::TextureView(&water_view),
+                    wgpu::BindingResource::TextureView(&surroundings_view),
                     wgpu::BindingResource::TextureView(&image_view),
                     wgpu::BindingResource::Sampler(&self.sampler),
                 ],
@@ -390,8 +433,12 @@ impl TerrainDrawer {
         content: &FrameContent<'_>,
     ) {
         self.blocks.clear();
+        self.ballast.prepare_frame(queue, content);
         if content.is_material_test {
             return;
+        }
+        if content.is_remembered {
+            self.water_time = (self.first_frame.elapsed().as_secs_f64() % WAVE_PERIOD) as f32;
         }
         let camera = &content.scene.camera;
         let frustum = Frustum::new(
@@ -403,7 +450,10 @@ impl TerrainDrawer {
         let mut instances = Vec::new();
         for (index, tile) in self.tiles.iter().enumerate() {
             view.select_blocks(&tile.shape, |block| {
-                let instance = view.instance(&tile.shape, block, content.is_ground_grid_shown);
+                let instance = BlockInstance {
+                    water_time: self.water_time,
+                    ..view.instance(&tile.shape, block, content.is_ground_grid_shown)
+                };
                 let (sphere_center, sphere_radius) = tile.shape.sphere(block, &instance);
                 self.blocks.push(DrawnBlock {
                     tile: index,
@@ -429,6 +479,9 @@ impl TerrainDrawer {
         render_pass: &mut wgpu::RenderPass<'_>,
         pipelines: &TerrainPipelines,
     ) {
+        render_pass.set_bind_group(2, &self.materials.bind_group, &[]);
+        // First what hides the rest.
+        self.ballast.draw_geometry(render_pass, &pipelines.ballast);
         render_pass.set_pipeline(&pipelines.geometry);
         self.draw(render_pass, |block| block.is_in_view);
     }
@@ -440,6 +493,9 @@ impl TerrainDrawer {
         pipelines: &TerrainPipelines,
         volume: &Frustum,
     ) {
+        render_pass.set_bind_group(2, &self.materials.bind_group, &[]);
+        self.ballast
+            .draw_depth_only(render_pass, &pipelines.ballast, volume);
         render_pass.set_pipeline(&pipelines.shadow);
         self.draw(render_pass, |block| {
             volume.touches_sphere(block.sphere_center, block.sphere_radius)
@@ -555,6 +611,7 @@ impl TerrainView {
             ]
             .map(|value| value as u32),
             is_grid_shown: u32::from(is_grid_shown),
+            water_time: 0.0,
         }
     }
 }

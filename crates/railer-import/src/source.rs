@@ -66,6 +66,9 @@ pub struct Source {
     /// Only used by elevation sources.
     #[serde(default)]
     pub elevation: ElevationContent,
+    /// Features needed as far as the horizon, such as water, and not only around the track.
+    #[serde(default)]
+    pub reaches_horizon: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
@@ -114,6 +117,8 @@ pub enum FeatureContent {
     Signals,
     LevelCrossings,
     Buildings,
+    /// Outlines of canals, lakes, lagoons... The sea comes from the coastlines of Overpass.
+    Water,
     Gradients,
     Curves,
     /// The shape of whole lines, on which kilometre points are placed.
@@ -154,6 +159,10 @@ pub enum Field {
     /// Trains concerned, seen along the kilometre points.
     RunningDirection,
     Side,
+    /// Whether there is always water. When it means `Intermittent`, the feature is left out.
+    Permanence,
+    /// 0 on the ground, above it on a bridge, below it in a pipe. Water is only read on the ground.
+    Layer,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
@@ -168,6 +177,7 @@ pub enum Meaning {
     IncreasingKilometrePoints,
     DecreasingKilometrePoints,
     BothDirections,
+    Intermittent,
 }
 
 pub(crate) enum Location {
@@ -387,6 +397,7 @@ impl FeatureContent {
                 ],
             ),
             Self::Buildings => (&[], &[Identifier, Name, Height, Use]),
+            Self::Water => (&[], &[Identifier, Permanence, Layer]),
             Self::Gradients => (
                 &[Line, KilometrePoint, EndKilometrePoint, Gradient],
                 &[
@@ -478,6 +489,7 @@ mod tests {
             meanings: BTreeMap::new(),
             approximate_megabytes: None,
             elevation: ElevationContent::Ground,
+            reaches_horizon: false,
         };
         for accepted in [
             "https://example.org/tracks?box={south},{west},{north},{east}",

@@ -457,7 +457,14 @@ impl Pipelines {
                     "common.wgsl",
                     "geometry_buffer.wgsl",
                     "ground.wgsl",
+                    "ground_materials.wgsl",
                     "terrain.wgsl",
+                ]),
+                &create_module(&[
+                    "common.wgsl",
+                    "geometry_buffer.wgsl",
+                    "ground_materials.wgsl",
+                    "ballast.wgsl",
                 ]),
             ),
             clamp_tone_mapping: create_fullscreen(

@@ -10,6 +10,7 @@ mod loader;
 mod natural;
 mod source;
 mod textures;
+mod water;
 
 use std::collections::BTreeMap;
 use std::thread;
@@ -25,9 +26,9 @@ pub use displayed::{DisplayedTile, LevelLayout, finest_level, levels};
 pub use files::TerrainFolder;
 pub use ground_track::{EarthworkSlopes, GroundTrack};
 pub use loader::TerrainLoader;
-pub use natural::NaturalTile;
 pub use source::{LoadedTile, TerrainSource};
 pub use textures::texture_level_count;
+pub use water::WaterShapes;
 
 use crate::track_mesh::BALLAST_FOOT;
 use ground_track::lowest_foot_height;

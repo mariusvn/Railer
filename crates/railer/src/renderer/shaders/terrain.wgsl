@@ -4,7 +4,7 @@
 // apart as those of the previous one, and slowly takes the shape of the next level before being
 // replaced by it: continuous levels of detail, after Strugar, 2010.
 //
-// To be used after common.wgsl, geometry_buffer.wgsl and ground.wgsl.
+// To be used after common.wgsl, geometry_buffer.wgsl, ground.wgsl and ground_materials.wgsl.
 
 const TILE_SIZE: f32 = 1000.0;
 // Metres between two samples of the finest level: 1000 / 1024.
@@ -18,14 +18,24 @@ const MORPH_START: f32 = 0.7;
 const MORPH_END: f32 = 0.98;
 const MOST_OPENINGS: u32 = 8u;
 
-const GRASS_COLOR = vec3<f32>(0.125, 0.135, 0.065);
-const SOIL_COLOR = vec3<f32>(0.235, 0.195, 0.14);
 const SHALLOW_WATER_COLOR = vec3<f32>(0.045, 0.07, 0.06);
 const DEEP_WATER_COLOR = vec3<f32>(0.008, 0.022, 0.028);
-const WATER_ROUGHNESS: f32 = 0.08;
 // Metres from the camera between which the aerial image replaces the materials.
 const IMAGE_START: f32 = 120.0;
 const IMAGE_END: f32 = 500.0;
+// From the colours of the aerial image to those of the ground, without its blue haze. Measured on the
+// line: brings an old road, which is about as grey as (0.12, 0.12, 0.12), to its true colour.
+const IMAGE_GAIN = vec3<f32>(0.68, 0.60, 0.52);
+// Estimated for a flight around noon in July. Unit vector.
+const SUN_OF_IMAGE = vec3<f32>(0.10, 0.87, 0.48);
+// Metres of aerial image averaged to colour the materials: hides trees, cars and their shadows.
+const TINT_SIZE: f32 = 6.0;
+// Metres around a point where water makes a shore of it.
+const SHORE_SIZE: f32 = 45.0;
+// Must match TRACK_REACH in terrain/textures.rs, in metres.
+const TRACK_REACH: f32 = 16.0;
+// Metres from the middle of the track to which its platform is covered with gravel.
+const GRAVEL_REACH: f32 = 4.6;
 
 // All lengths are in metres. Heights are above the base of the tile.
 struct TunnelOpening {
@@ -51,7 +61,8 @@ struct TerrainTile {
 @group(1) @binding(0) var<storage, read> terrain_heights: array<f32>;
 @group(1) @binding(1) var<uniform> terrain_tile: TerrainTile;
 @group(1) @binding(2) var slope_texture: texture_2d<f32>;
-@group(1) @binding(3) var water_texture: texture_2d<f32>;
+// See `TileTextures::surroundings`.
+@group(1) @binding(3) var surroundings_texture: texture_2d<f32>;
 @group(1) @binding(4) var aerial_texture: texture_2d<f32>;
 @group(1) @binding(5) var terrain_sampler: sampler;
 
@@ -67,6 +78,8 @@ struct TerrainBlock {
     // Level, index of the first height of this level and of the next one, samples per row.
     @location(3) level: vec4<u32>,
     @location(4) is_grid_shown: u32,
+    // Seconds, from 0 to 1000.
+    @location(5) water_time: f32,
 }
 
 struct PlacedVertex {
@@ -138,6 +151,7 @@ struct TerrainFragment {
     // Metres between the samples of the block.
     @location(3) @interpolate(flat) spacing: f32,
     @location(4) @interpolate(flat) is_grid_shown: u32,
+    @location(5) @interpolate(flat) water_time: f32,
 }
 
 @vertex
@@ -155,33 +169,13 @@ fn vertex_terrain(
     fragment.previous_position = (frame.previous_view_projection * position).xyw;
     fragment.spacing = SAMPLE_SPACING * f32(1u << block.level.x);
     fragment.is_grid_shown = block.is_grid_shown;
+    fragment.water_time = block.water_time;
     return fragment;
 }
 
-fn random_value(cell: vec2<u32>) -> f32 {
-    var bits = (cell.x * 1597334677u) ^ (cell.y * 3812015801u);
-    bits = (bits ^ (bits >> 15u)) * 2246822519u;
-    bits = bits ^ (bits >> 13u);
-    return f32(bits >> 8u) / 16777215.0;
-}
-
 // Smooth noise from 0 to 1. `cell_size` divides the tile, so that the pattern goes on in the next one.
-fn repeated_noise(tile_position: vec2<f32>, cell_size: f32) -> f32 {
-    let cell_count = u32(round(TILE_SIZE / cell_size));
-    let position = max(tile_position, vec2<f32>(0.0)) / cell_size;
-    let cell = vec2<u32>(position);
-    let progress = smoothstep(vec2<f32>(0.0), vec2<f32>(1.0), fract(position));
-    let north = mix(
-        random_value(cell % cell_count),
-        random_value((cell + vec2<u32>(1u, 0u)) % cell_count),
-        progress.x,
-    );
-    let south = mix(
-        random_value((cell + vec2<u32>(0u, 1u)) % cell_count),
-        random_value((cell + vec2<u32>(1u, 1u)) % cell_count),
-        progress.x,
-    );
-    return mix(north, south, progress.y);
+fn tile_noise(tile_position: vec2<f32>, cell_size: f32) -> f32 {
+    return repeated_noise(tile_position, cell_size, u32(round(TILE_SIZE / cell_size)));
 }
 
 // In the shape of a box around the start of the tunnel. The terrain climbs from the platform to the
@@ -203,34 +197,202 @@ fn is_in_tunnel_opening(tile_position: vec3<f32>, spacing: f32) -> bool {
     return false;
 }
 
+// What the aerial image shows was lit by the sun of that day.
+fn color_from_image(image_color: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
+    let light = 0.25 + 0.75 * max(dot(normal, SUN_OF_IMAGE), 0.0) / SUN_OF_IMAGE.y;
+    return image_color * IMAGE_GAIN / clamp(light, 0.5, 1.6);
+}
+
+struct GroundCover {
+    first: u32,
+    second: u32,
+    second_share: f32,
+}
+
+// The two strongest materials. The third one is subtracted from both, so that nothing jumps when it
+// takes the place of the second.
+fn strongest_materials(weights: array<f32, MATERIAL_COUNT>) -> GroundCover {
+    var strengths = weights;
+    var first = DRY_GRASS;
+    var second = DRY_GRASS;
+    var first_weight = -1.0;
+    var second_weight = -1.0;
+    var third_weight = 0.0;
+    for (var material = DRY_GRASS; material <= ASPHALT; material++) {
+        let weight = strengths[material];
+        if weight > first_weight {
+            third_weight = max(second_weight, 0.0);
+            second = first;
+            second_weight = first_weight;
+            first = material;
+            first_weight = weight;
+        } else if weight > second_weight {
+            third_weight = max(second_weight, 0.0);
+            second = material;
+            second_weight = weight;
+        } else {
+            third_weight = max(third_weight, weight);
+        }
+    }
+    let first_part = first_weight - third_weight;
+    let second_part = max(second_weight, 0.0) - third_weight;
+    return GroundCover(first, second, second_part / max(first_part + second_part, 0.0001));
+}
+
+struct Surroundings {
+    steepness: f32,
+    altitude: f32,
+    track_distance: f32,
+    // Share of water within a few dozen metres.
+    near_water: f32,
+    // Corrected colour of the aerial image, and how much there is of it.
+    image: vec4<f32>,
+    // Slow noise from -0.5 to 0.5.
+    patches: f32,
+}
+
+fn choose_cover(place: Surroundings) -> GroundCover {
+    let brightest = max(place.image.r, max(place.image.g, place.image.b));
+    let darkest = min(place.image.r, min(place.image.g, place.image.b));
+    let saturation = (brightest - darkest) / max(brightest, 0.001);
+    let greenness = place.image.g / max(max(place.image.r, place.image.b), 0.001);
+    // Limits measured on the aerial image of the line: grass and trees are above 1.2, dry fields and
+    // sand below 0.9, roads at 1.0 and hardly coloured.
+    let seen_plants = smoothstep(0.92, 1.12, greenness);
+    let plants = mix(0.75 - place.patches * 1.2, seen_plants, place.image.a);
+    let paved = (1.0 - smoothstep(0.12, 0.2, saturation)) * smoothstep(0.07, 0.10, brightest)
+        * (1.0 - smoothstep(1.05, 1.15, greenness)) * place.image.a;
+    let bare = saturate(1.0 - plants);
+
+    let hills = smoothstep(12.0, 28.0, place.altitude + place.patches * 12.0);
+    let low = 1.0 - smoothstep(0.9, 1.9, place.altitude + place.patches);
+    let shore = low * smoothstep(0.02, 0.2, place.near_water + place.patches * 0.05);
+    let bright = smoothstep(0.17, 0.28, brightest) * place.image.a;
+    let cliff = smoothstep(0.75, 1.1, place.steepness + place.patches * 0.3)
+        * smoothstep(0.7, 1.0, place.track_distance / TRACK_REACH);
+    let platform =
+        1.0 - smoothstep(GRAVEL_REACH - 0.7, GRAVEL_REACH + 0.7, place.track_distance + place.patches);
+
+    var weights: array<f32, MATERIAL_COUNT>;
+    weights[DRY_GRASS] = 0.1 + plants * (1.0 - shore) * (1.0 - 0.4 * hills);
+    weights[GARRIGUE_SOIL] = hills * (0.45 * plants + 0.8 * bare);
+    weights[LIMESTONE] = cliff * 3.0 + hills * bare * bright * 1.2;
+    weights[SAND] = shore * bare * bright * 1.6;
+    weights[SALT_MARSH] = shore * (plants + bare * (1.0 - bright));
+    weights[FIELD_SOIL] = bare * (1.0 - hills) * (1.0 - shore);
+    weights[GRAVEL_PATH] = platform * 4.0;
+    weights[ASPHALT] = paved * 1.6 * (1.0 - cliff);
+    return strongest_materials(weights);
+}
+
+// Slopes of two layers of waves that move in different directions. After 1000 s, each one moved by a
+// whole number of its periods.
+fn water_surface(place: SurfacePlace, time: f32) -> MaterialSample {
+    let period = material_sizes[WATER_RIPPLES].x;
+    let small = sample_copy(WATER_RIPPLES, place, vec2<f32>(0.1, 0.35) * time / period);
+    let wide_scale = 0.4;
+    let wide_place = SurfacePlace(
+        place.position.yx * wide_scale,
+        place.change_x.yx * wide_scale,
+        place.change_y.yx * wide_scale,
+    );
+    let wide = sample_copy(WATER_RIPPLES, wide_place, vec2<f32>(0.05, 0.2) * time / period);
+    var surface = mix_samples(small, wide, 0.5);
+    surface.slope = small.slope * 0.5 + wide.slope.yx * 0.5;
+    return surface;
+}
+
 @fragment
 fn fragment_terrain(fragment: TerrainFragment) -> GeometryOutput {
     let horizontal_position = fragment.tile_position.xz;
     let texture_position = horizontal_position / TILE_SIZE;
     let slope = textureSample(slope_texture, terrain_sampler, texture_position).xy;
-    let water = textureSample(water_texture, terrain_sampler, texture_position).r;
-    let aerial_color = textureSample(aerial_texture, terrain_sampler, texture_position);
-    let pixel_size = max(fwidth(horizontal_position), vec2<f32>(0.0001));
+    let surroundings = textureSample(surroundings_texture, terrain_sampler, texture_position).rg;
+    let seen_image = textureSample(aerial_texture, terrain_sampler, texture_position);
+    let place = SurfacePlace(
+        horizontal_position,
+        dpdx(horizontal_position),
+        dpdy(horizontal_position),
+    );
+    let pixel_size = max(abs(place.change_x) + abs(place.change_y), vec2<f32>(0.0001));
     if is_in_tunnel_opening(fragment.tile_position, fragment.spacing) {
         discard;
     }
 
-    // Each noise disappears before its cells get smaller than a pixel.
-    let largest_pixel_size = max(pixel_size.x, pixel_size.y);
-    let patches = repeated_noise(horizontal_position, 20.0) - 0.5;
-    let details = (repeated_noise(horizontal_position, 0.5) - 0.5)
-        * (1.0 - smoothstep(0.1, 0.3, largest_pixel_size));
-    let steepness = length(slope) + patches * 0.3 + details * 0.2;
-    let material_color = mix(GRASS_COLOR, SOIL_COLOR, smoothstep(0.3, 0.6, steepness))
-        * (1.0 + patches * 0.25 + details * 0.35);
-    let view_distance = length(fragment.camera_relative_position);
-    let image_share = smoothstep(IMAGE_START, IMAGE_END, view_distance) * aerial_color.a;
-    let dry_color = mix(material_color, aerial_color.rgb, image_share);
-
-    // See `TileTextures::water`.
-    let wetness = smoothstep(0.2, 0.3, water);
-    let water_color = mix(SHALLOW_WATER_COLOR, DEEP_WATER_COLOR, saturate(water * 2.0 - 1.0));
     let normal = normalize(vec3<f32>(-slope.x, 1.0, -slope.y));
+    let view_distance = length(fragment.camera_relative_position);
+    let track_distance = (1.0 - surroundings.g) * TRACK_REACH;
+    let image_color = color_from_image(seen_image.rgb, normal);
+    let image_share = smoothstep(IMAGE_START, IMAGE_END, view_distance) * seen_image.a;
+
+    var color = image_color;
+    var detail_slope = vec2<f32>(0.0);
+    var roughness = 0.95;
+    if image_share < 1.0 {
+        let image_side = f32(textureDimensions(aerial_texture).x);
+        let tint_level = max(log2(TINT_SIZE * image_side / TILE_SIZE), 0.0);
+        let blurred_image =
+            textureSampleLevel(aerial_texture, terrain_sampler, texture_position, tint_level);
+        let tint_color = color_from_image(blurred_image.rgb, normal);
+        let surroundings_side = f32(textureDimensions(surroundings_texture).x);
+        let shore_level = max(log2(SHORE_SIZE * surroundings_side / TILE_SIZE), 0.0);
+        let near_water = textureSampleLevel(
+            surroundings_texture,
+            terrain_sampler,
+            texture_position,
+            shore_level,
+        ).r;
+        let patches = tile_noise(horizontal_position, 20.0) * 0.65
+            + tile_noise(horizontal_position, 4.0) * 0.35 - 0.5;
+        // Near the track, the image shows the real track, which is not exactly where ours is.
+        let is_away_from_track = smoothstep(0.35, 0.7, track_distance / TRACK_REACH);
+        let cover = choose_cover(Surroundings(
+            length(slope),
+            fragment.camera_relative_position.y + frame.camera_height_metres,
+            track_distance,
+            near_water,
+            vec4<f32>(tint_color, blurred_image.a * is_away_from_track),
+            patches,
+        ));
+
+        let variation = variation_from(tile_noise(horizontal_position, 7.8125));
+        var soil = sample_material(cover.first, place, variation);
+        var average = average_color(cover.first);
+        if cover.second_share > 0.01 {
+            let second = sample_material(cover.second, place, variation);
+            let share = share_by_height(soil.height, second.height, cover.second_share);
+            soil = mix_samples(soil, second, share);
+            average = mix(average, average_color(cover.second), cover.second_share);
+        }
+        // The materials take the average colour of the image, fully before it replaces them.
+        let tint_strength =
+            mix(0.6, 1.0, smoothstep(40.0, IMAGE_START, view_distance)) * blurred_image.a
+            * is_away_from_track;
+        let tint = clamp(tint_color / average, vec3<f32>(0.4), vec3<f32>(2.0));
+        let material_color =
+            soil.color * mix(vec3<f32>(1.0), tint, tint_strength) * (1.0 + patches * 0.25);
+        color = mix(material_color, image_color, image_share);
+        detail_slope = soil.slope * (1.0 - image_share);
+        roughness = mix(soil.roughness, 0.95, image_share);
+    }
+
+    // Damp sand and mud along the shore, then the water itself.
+    let wetness = smoothstep(0.2, 0.3, surroundings.r);
+    let dampness = smoothstep(0.02, 0.18, surroundings.r);
+    color *= mix(1.0, 0.55, dampness);
+    roughness = mix(roughness, 0.55, dampness);
+    if wetness > 0.0 {
+        let ripples = water_surface(place, fragment.water_time);
+        let depth = saturate(surroundings.r * 2.0 - 1.0);
+        let clear_color = mix(SHALLOW_WATER_COLOR, DEEP_WATER_COLOR, depth);
+        // Algae and mud colour the lagoons. The reflections of the image are left out.
+        let water_color =
+            mix(clear_color, min(image_color * 0.8, vec3<f32>(0.08)), 0.5 * seen_image.a);
+        color = mix(color, water_color, wetness);
+        detail_slope = mix(detail_slope, ripples.slope * mix(0.35, 1.0, depth), wetness);
+        roughness = mix(roughness, ripples.roughness, wetness);
+    }
+    let seen_slope = slope * (1.0 - wetness) + detail_slope;
 
     let lines = max(
         grid_coverage(horizontal_position, pixel_size, 1.0, 0.03) * 0.4,
@@ -238,9 +400,9 @@ fn fragment_terrain(fragment: TerrainFragment) -> GeometryOutput {
     ) * f32(fragment.is_grid_shown);
 
     var output: GeometryOutput;
-    output.base_color = vec4<f32>(mix(mix(dry_color, water_color, wetness), GRID_COLOR, lines), 0.0);
-    output.normal = encode_normal(normalize(mix(normal, vec3<f32>(0.0, 1.0, 0.0), wetness)));
-    output.material = vec4<f32>(mix(0.95, WATER_ROUGHNESS, wetness), 0.0, 0.0, 0.0);
+    output.base_color = vec4<f32>(mix(color, GRID_COLOR, lines), 0.0);
+    output.normal = encode_normal(normalize(vec3<f32>(-seen_slope.x, 1.0, -seen_slope.y)));
+    output.material = vec4<f32>(roughness, 0.0, 0.0, 0.0);
     output.motion = motion_from(fragment.position.xy, fragment.previous_position);
     return output;
 }

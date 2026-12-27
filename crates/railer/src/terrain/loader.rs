@@ -31,6 +31,7 @@ impl Drop for Job {
 pub struct TerrainLoader {
     directory: PathBuf,
     track: Arc<GroundTrack>,
+    source: Arc<TerrainSource>,
     /// Tiles asked for and not received yet. A change of the track may ask for them again.
     missing: BTreeSet<TileCoordinates>,
     job: Option<Job>,
@@ -39,22 +40,16 @@ pub struct TerrainLoader {
 impl TerrainLoader {
     /// Starts loading the whole terrain.
     pub fn new(directory: PathBuf, track: GroundTrack, viewer: DVec2) -> anyhow::Result<Self> {
+        let source = TerrainSource::open(directory.clone(), &track)?;
         let mut loader = Self {
             directory,
             track: Arc::new(track),
-            missing: BTreeSet::new(),
+            missing: source.tiles().collect(),
+            source: Arc::new(source),
             job: None,
         };
-        loader.reload(viewer)?;
+        loader.start(viewer);
         Ok(loader)
-    }
-
-    /// After a change of the natural terrain.
-    pub fn reload(&mut self, viewer: DVec2) -> anyhow::Result<()> {
-        let source = TerrainSource::open(self.directory.clone(), &self.track)?;
-        self.missing = source.tiles().collect();
-        self.start(source, viewer);
-        Ok(())
     }
 
     /// Only computes again the tiles that the change touches.
@@ -64,15 +59,19 @@ impl TerrainLoader {
         if changed.is_empty() {
             return Ok(());
         }
-        let source = TerrainSource::open(self.directory.clone(), &self.track)?;
+        // Reading the list of tiles again takes too long during a drag.
+        if self.source.is_flat() {
+            let source = TerrainSource::open(self.directory.clone(), &self.track)?;
+            self.source = Arc::new(source);
+        }
         self.missing.extend(changed);
-        let existing: BTreeSet<TileCoordinates> = source.tiles().collect();
+        let existing: BTreeSet<TileCoordinates> = self.source.tiles().collect();
         self.missing.retain(|tile| existing.contains(tile));
-        self.start(source, viewer);
+        self.start(viewer);
         Ok(())
     }
 
-    fn start(&mut self, source: TerrainSource, viewer: DVec2) {
+    fn start(&mut self, viewer: DVec2) {
         let mut tiles: Vec<TileCoordinates> = self.missing.iter().copied().collect();
         tiles.sort_by(|first, second| {
             let distance =
@@ -81,7 +80,6 @@ impl TerrainLoader {
         });
         let expected_count = tiles.len();
         let queue = Arc::new(Mutex::new(VecDeque::from(tiles)));
-        let source = Arc::new(source);
         let (sender, receiver) = mpsc::channel();
         let thread_count = thread::available_parallelism()
             .map_or(1, |count| count.get().saturating_sub(SPARE_THREADS).max(1))
@@ -89,7 +87,7 @@ impl TerrainLoader {
         for _ in 0..thread_count {
             let (queue, source, track, sender) = (
                 Arc::clone(&queue),
-                Arc::clone(&source),
+                Arc::clone(&self.source),
                 Arc::clone(&self.track),
                 sender.clone(),
             );

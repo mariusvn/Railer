@@ -1,6 +1,7 @@
 //! Imports real data on a background thread. Nothing is contacted before `ImportJob::start`, which
 //! only takes a plan the author has seen.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,8 +12,9 @@ use std::thread;
 use anyhow::{Context, ensure};
 use glam::{DVec2, dvec2};
 use railer_import::{
-    Area, Converter, Downloader, ElevationContent, ElevationGrid, Source, SourceFile, SourceKind,
-    import_elevation, import_features, import_image,
+    Area, Converter, Downloader, ElevationContent, ElevationGrid, FeatureContent, Source,
+    SourceFile, SourceKind, import_elevation, import_features, import_image, is_downloaded,
+    raster_addresses,
 };
 use railer_sim::format::read_file;
 use railer_sim::format::route::Projection;
@@ -23,33 +25,43 @@ use super::layers::{Layer, LayerData, found_text, short_reason};
 use super::workspace::ImportRequest;
 use crate::simulation::ensure_content_name;
 use crate::terrain::{
-    Elevation, FINEST_INTERVALS, NaturalTile, TILE_SIZE, TerrainFolder, TileCoordinates,
+    Elevation, FINEST_INTERVALS, TILE_SIZE, TerrainFolder, TileCoordinates, WaterShapes,
     build_natural_tiles,
 };
 
 const SOURCE_FOLDER: &str = "content/sources";
 const DOWNLOAD_FOLDER: &str = "content-packs/editor/downloads";
 const WGS84: u16 = 4326;
-/// Square kilometres. The first section, from Vic-Mireval to Sète, takes 130.
+/// Square kilometres. The first section, from Vic-Mireval to Sète, takes 120.
 const LARGEST_AREA: f64 = 200.0;
 const SMALLEST_MARGIN: f64 = 100.0;
-/// Detailed sources are only read this far from the track, in metres.
-const CORRIDOR: f64 = 300.0;
-const CORRIDOR_STEP: f64 = 50.0;
-/// Sources with larger pixels, in metres, are read over the whole area.
+const LARGEST_CORRIDOR: f64 = 3000.0;
+const LARGEST_HORIZON: f64 = 30_000.0;
+/// Each one takes up to 35 MB on the graphics card. The first section has 61.
+const MOST_DETAILED_TILES: usize = 150;
+
+/// Metres from the track. The best photos, and what stands on the ground, are only read there.
+const TRACKSIDE: f64 = 300.0;
+/// Metres from the track, up to which distant tiles have more details.
+const NEAR_DISTANCE: f64 = 5000.0;
+/// Between two places from which the distance of the tiles is measured, in metres.
+const TRACK_STEP: f64 = 50.0;
+/// Elevations with larger pixels, in metres, are read as far as the horizon.
 const LARGEST_DETAILED_PIXEL: f64 = 0.9;
-const DISTANT_INTERVALS: usize = 128;
-const IMAGE_PIXELS: usize = 2048;
+/// Tiles along one side of the squares in which distant data is read together.
+const BLOCK_SIDE: i32 = 8;
 
 /// Measured around Frontignan, only to announce a size. Megabytes per square kilometre.
 const BUILDINGS_SIZE: f64 = 0.22;
+const WATER_SIZE: f64 = 0.004;
 const TRACKS_SIZE: f64 = 0.02;
+const COASTLINE_SIZE: f64 = 0.0002;
 const OTHER_FEATURES_SIZE: f64 = 0.01;
 /// Bytes per pixel.
 const ELEVATION_SIZE: f64 = 4.0;
-const IMAGE_SIZE: f64 = 0.35;
-/// Servers send whole tiles, which go beyond the corridor.
-const TILE_EXCESS: f64 = 1.3;
+const IMAGE_SIZE: f64 = 0.22;
+/// Before the track is laid, tiles are counted along a straight line, which is shorter.
+const STRAIGHT_LINE_EXCESS: f64 = 1.2;
 
 /// What an import would do, to be shown before anything is sent.
 pub struct ImportPlan {
@@ -59,9 +71,12 @@ pub struct ImportPlan {
     pub area: Area,
     pub projection: Projection,
     pub sources: Vec<PlannedSource>,
-    /// Tracks around which detailed sources are read, unless the import finds better.
-    corridor: Vec<Vec<DVec2>>,
-    is_corridor_laid: bool,
+    /// The terrain tiles, with the distance from each one to the track, in metres.
+    tiles: BTreeMap<TileCoordinates, f64>,
+    /// Places along the tracks of the route, `TRACK_STEP` apart at most.
+    laid_places: Vec<DVec2>,
+    /// Otherwise, the import looks for the tracks of the sources.
+    is_track_laid: bool,
 }
 
 pub struct PlannedSource {
@@ -110,7 +125,7 @@ pub struct Skipped {
 
 enum JobEvent {
     State(usize, SourceState),
-    Layer(Box<Layer>),
+    Layer(Arc<Layer>),
     /// Something that belongs to no source went wrong.
     Error(String),
 }
@@ -154,6 +169,17 @@ pub fn check_request(request: &ImportRequest) -> anyhow::Result<()> {
         "margin_metres: expected at least {SMALLEST_MARGIN}, got {}",
         request.margin_metres
     );
+    ensure!(
+        (TRACKSIDE..=LARGEST_CORRIDOR).contains(&request.corridor_metres),
+        "corridor_metres: expected {TRACKSIDE} to {LARGEST_CORRIDOR}, got {}",
+        request.corridor_metres
+    );
+    ensure!(
+        (request.corridor_metres..=LARGEST_HORIZON).contains(&request.horizon_metres),
+        "horizon_metres: expected {} to {LARGEST_HORIZON}, got {}",
+        request.corridor_metres,
+        request.horizon_metres
+    );
     Ok(())
 }
 
@@ -190,13 +216,23 @@ impl ImportPlan {
             "the area is {size:.0} km², the largest is {LARGEST_AREA} km²"
         );
 
-        let is_corridor_laid = !laid_tracks.is_empty();
-        let corridor = if is_corridor_laid {
-            laid_tracks
+        let laid_places: Vec<DVec2> = laid_tracks.iter().flat_map(|track| places(track)).collect();
+        let is_track_laid = [first, second].iter().all(|point| {
+            laid_places
+                .iter()
+                .any(|place| place.distance(*point) <= request.corridor_metres)
+        });
+        let straight_line = if is_track_laid {
+            Vec::new()
         } else {
-            vec![vec![first, second]]
+            places(&[first, second])
         };
-        let detailed_tile_count = corridor_tiles(&corridor, &area).len();
+        let tiles = surrounding_tiles(&[&laid_places, &straight_line], &area, &request);
+        let detailed_count = tiles_within(&tiles, request.corridor_metres).len();
+        ensure!(
+            detailed_count <= MOST_DETAILED_TILES,
+            "{detailed_count} km² around the track would be detailed, the most is {MOST_DETAILED_TILES}: choose a smaller corridor_metres, or points closer to each other"
+        );
         let downloaded_names = downloaded_sources(Path::new(DOWNLOAD_FOLDER));
 
         if let Some(chosen) = &request.sources {
@@ -219,19 +255,28 @@ impl ImportPlan {
             })
             .map(|source| {
                 let is_whole_file = !source.address.contains('{');
-                let is_on_disk = is_whole_file && downloaded_names.contains(&source.name);
-                PlannedSource {
-                    host: host(&source.address),
-                    estimated_megabytes: if is_on_disk {
+                let reads = raster_reads(&source, &tiles, request.corridor_metres);
+                let estimated_megabytes =
+                    if is_whole_file && downloaded_names.contains(&source.name) {
                         Some(0.0)
+                    } else if is_wms(&source) {
+                        let excess = if is_track_laid {
+                            1.0
+                        } else {
+                            STRAIGHT_LINE_EXCESS
+                        };
+                        Some(raster_megabytes(&source, &projection, &reads)? * excess)
                     } else {
-                        estimated_megabytes(&source, size, detailed_tile_count)
-                    },
-                    is_on_disk,
+                        features_megabytes(&source, &feature_area(&source, &area, &request))
+                    };
+                Ok(PlannedSource {
+                    host: host(&source.address),
+                    is_on_disk: estimated_megabytes == Some(0.0) && host(&source.address).is_some(),
+                    estimated_megabytes,
                     source,
-                }
+                })
             })
-            .collect();
+            .collect::<anyhow::Result<_>>()?;
         ensure!(!sources.is_empty(), "sources: expected at least one");
         Ok(Self {
             number,
@@ -239,9 +284,16 @@ impl ImportPlan {
             area,
             projection,
             sources,
-            corridor,
-            is_corridor_laid,
+            tiles,
+            laid_places,
+            is_track_laid,
         })
+    }
+
+    /// Square kilometres of terrain, and how many of them are detailed.
+    pub fn terrain_size(&self) -> (usize, usize) {
+        let detailed = tiles_within(&self.tiles, self.request.corridor_metres);
+        (self.tiles.len(), detailed.len())
     }
 
     /// Those that will receive a request, with what each one is expected to send.
@@ -286,92 +338,247 @@ fn downloaded_sources(cache: &Path) -> BTreeSet<String> {
         .collect()
 }
 
-fn is_detailed(source: &Source) -> bool {
-    match source.kind {
-        SourceKind::WmsImage { pixel_size, .. } | SourceKind::WmsElevation { pixel_size, .. } => {
-            pixel_size < LARGEST_DETAILED_PIXEL
-        }
-        SourceKind::GeoTiffImage => true,
-        _ => false,
-    }
+fn is_wms(source: &Source) -> bool {
+    matches!(
+        source.kind,
+        SourceKind::WmsImage { .. } | SourceKind::WmsElevation { .. }
+    )
 }
 
-fn estimated_megabytes(
-    source: &Source,
-    square_kilometres: f64,
-    detailed_tile_count: usize,
-) -> Option<f64> {
+fn is_image(source: &Source) -> bool {
+    matches!(
+        source.kind,
+        SourceKind::WmsImage { .. } | SourceKind::GeoTiffImage
+    )
+}
+
+fn is_raster(source: &Source) -> bool {
+    !matches!(
+        source.kind,
+        SourceKind::Wfs { .. } | SourceKind::Overpass | SourceKind::GeoJson { .. }
+    )
+}
+
+fn is_detailed_elevation(source: &Source) -> bool {
+    matches!(source.kind, SourceKind::WmsElevation { pixel_size, .. } if pixel_size < LARGEST_DETAILED_PIXEL)
+}
+
+/// Of data that is downloaded in one piece or by pages. `None` when nothing tells.
+fn features_megabytes(source: &Source, area: &Area) -> Option<f64> {
     if source.approximate_megabytes.is_some() {
         return source.approximate_megabytes;
     }
-    let raster = |pixel_size: f64, spacing: f64, bytes_per_pixel: f64| {
-        // Services are asked for larger pixels when the details would be skipped.
-        let enlargement = ((spacing / pixel_size).log2() + 0.05)
-            .floor()
-            .max(0.0)
-            .exp2();
-        let covered = if is_detailed(source) {
-            detailed_tile_count as f64 * TILE_SIZE * TILE_SIZE / 1e6
-        } else {
-            square_kilometres
-        };
-        covered * bytes_per_pixel / (pixel_size * enlargement).powi(2) * TILE_EXCESS
+    if host(&source.address).is_none() {
+        return Some(0.0);
+    }
+    let size = match source.kind {
+        SourceKind::Overpass if source.reaches_horizon => COASTLINE_SIZE,
+        SourceKind::Overpass => TRACKS_SIZE,
+        SourceKind::Wfs {
+            content: FeatureContent::Water,
+            ..
+        } => WATER_SIZE,
+        SourceKind::Wfs { .. } => BUILDINGS_SIZE,
+        SourceKind::GeoJson { .. } if source.address.contains('{') => OTHER_FEATURES_SIZE,
+        _ => return None,
     };
-    match source.kind {
-        SourceKind::WmsImage { pixel_size, .. } => Some(raster(
-            pixel_size,
-            TILE_SIZE / IMAGE_PIXELS as f64,
-            IMAGE_SIZE,
-        )),
-        SourceKind::WmsElevation { pixel_size, .. } => Some(raster(
-            pixel_size,
-            elevation_spacing(source),
-            ELEVATION_SIZE,
-        )),
-        SourceKind::Overpass => Some(TRACKS_SIZE * square_kilometres),
-        SourceKind::Wfs { .. } => Some(BUILDINGS_SIZE * square_kilometres),
-        SourceKind::GeoJson { .. } if source.address.contains('{') => {
-            Some(OTHER_FEATURES_SIZE * square_kilometres)
-        }
-        _ if host(&source.address).is_none() => Some(0.0),
-        _ => None,
+    Some(size * square_kilometres(area))
+}
+
+/// Counts the requests that are not in the download cache.
+fn raster_megabytes(
+    source: &Source,
+    projection: &Projection,
+    reads: &[RasterRead],
+) -> anyhow::Result<f64> {
+    let (SourceKind::WmsImage { tile_pixels, .. } | SourceKind::WmsElevation { tile_pixels, .. }) =
+        source.kind
+    else {
+        return Ok(0.0);
+    };
+    let mut addresses = BTreeSet::new();
+    for read in reads {
+        addresses.extend(raster_addresses(
+            source,
+            projection,
+            &enclosing_area(&read.tiles),
+            read.spacing(),
+        )?);
+    }
+    let cache = Path::new(DOWNLOAD_FOLDER);
+    addresses.retain(|address| !is_downloaded(cache, address));
+    let bytes_per_pixel = if is_image(source) {
+        IMAGE_SIZE
+    } else {
+        ELEVATION_SIZE
+    };
+    Ok(addresses.len() as f64 * f64::from(tile_pixels).powi(2) * bytes_per_pixel / 1e6)
+}
+
+/// Where the features of a source are asked for. It only depends on the request, so that the answer
+/// is found again in the cache once the track is laid.
+fn feature_area(source: &Source, area: &Area, request: &ImportRequest) -> Area {
+    let margin = if source.reaches_horizon {
+        request.horizon_metres + TILE_SIZE
+    } else {
+        0.0
+    };
+    Area {
+        west: area.west - margin,
+        south: area.south - margin,
+        east: area.east + margin,
+        north: area.north + margin,
     }
 }
 
-fn elevation_spacing(source: &Source) -> f64 {
-    let intervals = if is_detailed(source) {
-        FINEST_INTERVALS
-    } else {
-        DISTANT_INTERVALS
-    };
-    TILE_SIZE / intervals as f64
-}
-
-/// The terrain tiles that touch the area.
-fn area_tiles(area: &Area) -> BTreeSet<TileCoordinates> {
-    let first = TileCoordinates::containing(dvec2(area.west, -area.north));
-    let last = TileCoordinates::containing(dvec2(area.east, -area.south));
-    (first.south..=last.south)
-        .flat_map(|south| (first.east..=last.east).map(move |east| TileCoordinates { east, south }))
+/// Along a line, `TRACK_STEP` apart at most.
+fn places(line: &[DVec2]) -> Vec<DVec2> {
+    line.windows(2)
+        .flat_map(|pair| {
+            let step_count = (pair[0].distance(pair[1]) / TRACK_STEP).ceil().max(1.0);
+            (0..=step_count as usize)
+                .map(move |step| pair[0].lerp(pair[1], step as f64 / step_count))
+        })
         .collect()
 }
 
-/// Those of the area that are close to a track.
-fn corridor_tiles(tracks: &[Vec<DVec2>], area: &Area) -> BTreeSet<TileCoordinates> {
-    let mut tiles = BTreeSet::new();
-    for pair in tracks.iter().flat_map(|track| track.windows(2)) {
-        let step_count = (pair[0].distance(pair[1]) / CORRIDOR_STEP).ceil().max(1.0);
-        for step in 0..=step_count as usize {
-            let place = pair[0].lerp(pair[1], step as f64 / step_count);
-            for (east, north) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
-                let corner = place + CORRIDOR * dvec2(east, north);
-                tiles.insert(TileCoordinates::containing(dvec2(corner.x, -corner.y)));
+/// The terrain tiles up to the horizon of the tracks inside the area, with the distance from each
+/// one to the nearest track. Those outside the area count too: what another import detailed around
+/// them must not be replaced by distant data.
+fn surrounding_tiles(
+    tracks: &[&[DVec2]],
+    area: &Area,
+    request: &ImportRequest,
+) -> BTreeMap<TileCoordinates, f64> {
+    let is_inside = |place: &DVec2| {
+        (area.west..=area.east).contains(&place.x) && (area.south..=area.north).contains(&place.y)
+    };
+    let mut distances: BTreeMap<TileCoordinates, f64> = BTreeMap::new();
+    let (inside, outside): (Vec<DVec2>, Vec<DVec2>) = tracks
+        .iter()
+        .flat_map(|places| places.iter().copied())
+        .partition(is_inside);
+    for place in inside {
+        // From here, positions are east and south, like those of the tiles.
+        let place = DVec2::new(place.x, -place.y);
+        let first = TileCoordinates::containing(place - request.horizon_metres);
+        let last = TileCoordinates::containing(place + request.horizon_metres);
+        for south in first.south..=last.south {
+            for east in first.east..=last.east {
+                let tile = TileCoordinates { east, south };
+                let distance = distance_to_tile(tile, place);
+                if distance <= request.horizon_metres {
+                    let nearest = distances.entry(tile).or_insert(distance);
+                    *nearest = nearest.min(distance);
+                }
             }
         }
     }
-    let area_tiles = area_tiles(area);
-    tiles.retain(|tile| area_tiles.contains(tile));
+    for place in outside {
+        let place = DVec2::new(place.x, -place.y);
+        for (tile, nearest) in &mut distances {
+            *nearest = nearest.min(distance_to_tile(*tile, place));
+        }
+    }
+    distances
+}
+
+fn distance_to_tile(tile: TileCoordinates, place: DVec2) -> f64 {
+    let corner = tile.corner();
+    place.distance(place.clamp(corner, corner + TILE_SIZE))
+}
+
+fn tiles_within(
+    tiles: &BTreeMap<TileCoordinates, f64>,
+    largest_distance: f64,
+) -> Vec<TileCoordinates> {
     tiles
+        .iter()
+        .filter(|(_, distance)| **distance <= largest_distance)
+        .map(|(tile, _)| *tile)
+        .collect()
+}
+
+/// Tiles whose data is read together, with the same details.
+struct RasterRead {
+    tiles: Vec<TileCoordinates>,
+    /// Along one side of a tile.
+    steps_per_tile: usize,
+}
+
+impl RasterRead {
+    fn spacing(&self) -> f64 {
+        TILE_SIZE / self.steps_per_tile as f64
+    }
+}
+
+/// Everything the terrain needs from an image or an elevation, the most detailed first.
+fn raster_reads(
+    source: &Source,
+    tiles: &BTreeMap<TileCoordinates, f64>,
+    corridor: f64,
+) -> Vec<RasterRead> {
+    if !is_raster(source) {
+        return Vec::new();
+    }
+    if is_detailed_elevation(source) {
+        let reach = match source.elevation {
+            ElevationContent::Ground => corridor,
+            ElevationContent::Surface | ElevationContent::HeightAboveGround => TRACKSIDE,
+        };
+        return tiles_within(tiles, reach)
+            .into_iter()
+            .map(|tile| RasterRead {
+                tiles: vec![tile],
+                steps_per_tile: FINEST_INTERVALS,
+            })
+            .collect();
+    }
+    let is_image = is_image(source);
+    let mut blocks: BTreeMap<_, Vec<TileCoordinates>> = BTreeMap::new();
+    for (&tile, &distance) in tiles {
+        let steps_per_tile = if is_image {
+            image_side(distance, corridor)
+        } else {
+            distant_intervals(distance)
+        };
+        let block_side = if is_image && distance <= corridor {
+            1
+        } else {
+            BLOCK_SIDE
+        };
+        let block = (
+            Reverse(steps_per_tile),
+            tile.east.div_euclid(block_side),
+            tile.south.div_euclid(block_side),
+        );
+        blocks.entry(block).or_default().push(tile);
+    }
+    blocks
+        .into_iter()
+        .map(|((Reverse(steps_per_tile), ..), tiles)| RasterRead {
+            tiles,
+            steps_per_tile,
+        })
+        .collect()
+}
+
+/// What the levels of detail of the terrain still show at this distance.
+fn distant_intervals(distance: f64) -> usize {
+    if distance <= NEAR_DISTANCE { 128 } else { 64 }
+}
+
+/// In pixels.
+fn image_side(distance: f64, corridor: f64) -> usize {
+    if distance <= TRACKSIDE {
+        2048
+    } else if distance <= corridor {
+        1024
+    } else if distance <= NEAR_DISTANCE {
+        256
+    } else {
+        128
+    }
 }
 
 fn tile_area(tile: TileCoordinates) -> Area {
@@ -438,12 +645,12 @@ impl ImportJob {
     }
 
     /// The layers that arrived since the last call.
-    pub fn take_layers(&mut self) -> Vec<Layer> {
+    pub fn take_layers(&mut self) -> Vec<Arc<Layer>> {
         let mut layers = Vec::new();
         loop {
             match self.events.try_recv() {
                 Ok(JobEvent::State(index, state)) => self.sources[index].state = state,
-                Ok(JobEvent::Layer(layer)) => layers.push(*layer),
+                Ok(JobEvent::Layer(layer)) => layers.push(layer),
                 Ok(JobEvent::Error(error)) => self.errors.push(error),
                 Err(mpsc::TryRecvError::Empty) => return layers,
                 // The worker is done, or it panicked.
@@ -475,26 +682,23 @@ struct Worker {
 impl Worker {
     /// Tracks come first: the detailed sources are read around them.
     fn run(mut self) {
-        let is_raster = |source: &Source| {
-            !matches!(
-                source.kind,
-                SourceKind::Wfs { .. } | SourceKind::Overpass | SourceKind::GeoJson { .. }
-            )
-        };
         let mut order: Vec<usize> = (0..self.plan.sources.len()).collect();
         order.sort_by_key(|&index| is_raster(&self.plan.sources[index].source));
 
-        let mut found_tracks = Vec::new();
-        let mut distant_ground = None;
-        let mut detailed_ground = Vec::new();
+        let mut found_tracks: Vec<Vec<DVec2>> = Vec::new();
+        let mut water = WaterShapes::default();
+        let mut grounds = Vec::new();
         for index in order {
             if self.cancelled.load(Ordering::Relaxed) {
                 return;
             }
             let source = self.plan.sources[index].source.clone();
-            if is_raster(&source) && !self.plan.is_corridor_laid && !found_tracks.is_empty() {
-                self.plan.corridor = std::mem::take(&mut found_tracks);
-                self.plan.is_corridor_laid = true;
+            if is_raster(&source) && !self.plan.is_track_laid && !found_tracks.is_empty() {
+                let found_places: Vec<DVec2> = found_tracks
+                    .drain(..)
+                    .flat_map(|track| places(&track))
+                    .collect();
+                self.follow_tracks(&found_places);
             }
             self.send(JobEvent::State(
                 index,
@@ -516,52 +720,57 @@ impl Worker {
                 }
             };
             let mut skipped = Vec::new();
-            match &data {
-                LayerData::Features(features) => {
-                    if source.kind == SourceKind::Overpass {
-                        found_tracks.extend(
-                            features
-                                .tracks
-                                .iter()
-                                .filter(|track| track.service.is_none())
-                                .map(|track| track.shape.clone()),
-                        );
-                    }
-                    skipped.extend(features.skipped.iter().map(|feature| Skipped {
-                        identifier: feature.identifier.clone(),
-                        reason: short_reason(&feature.reason),
-                        detail: feature.reason.clone(),
-                    }));
+            if let LayerData::Features(features) = &data {
+                let main_tracks = features
+                    .tracks
+                    .iter()
+                    .filter(|track| source.kind == SourceKind::Overpass && track.service.is_none());
+                found_tracks.extend(main_tracks.map(|track| track.shape.clone()));
+                for body in &features.water {
+                    let rings: Vec<Vec<DVec2>> = std::iter::once(&body.outline)
+                        .chain(&body.holes)
+                        .cloned()
+                        .collect();
+                    water.add_body(&rings);
                 }
-                LayerData::Elevation(grids)
-                    if self.terrain_folder.is_some()
-                        && source.elevation == ElevationContent::Ground =>
-                {
-                    if is_detailed(&source) {
-                        detailed_ground.clone_from(grids);
-                    } else {
-                        distant_ground = grids.first().cloned();
-                    }
+                for coastline in &features.coastlines {
+                    water.add_coastline(coastline);
                 }
-                _ => {}
+                skipped.extend(features.skipped.iter().map(|feature| Skipped {
+                    identifier: feature.identifier.clone(),
+                    reason: short_reason(&feature.reason),
+                    detail: feature.reason.clone(),
+                }));
             }
             let found = found_text(&data);
-            self.send(JobEvent::Layer(Box::new(Layer { source, data })));
+            let is_ground = matches!(data, LayerData::Elevation(_))
+                && source.elevation == ElevationContent::Ground;
+            let layer = Arc::new(Layer { source, data });
+            if is_ground {
+                grounds.push(Arc::clone(&layer));
+            }
+            self.send(JobEvent::Layer(layer));
             self.send(JobEvent::State(index, SourceState::Done { found, skipped }));
         }
 
         if let Some(folder) = &self.terrain_folder
-            && (distant_ground.is_some() || !detailed_ground.is_empty())
+            && !grounds.is_empty()
+            && let Err(error) = write_natural_terrain(folder, &self.plan.tiles, &grounds, &water)
         {
-            let write = || {
-                for (coordinates, tile) in natural_tiles(distant_ground, &detailed_ground)? {
-                    folder.write_natural(coordinates, &tile)?;
-                }
-                anyhow::Ok(())
-            };
-            if let Err(error) = write() {
-                self.send(JobEvent::Error(format!("natural terrain: {error:#}")));
-            }
+            self.send(JobEvent::Error(format!("natural terrain: {error:#}")));
+        }
+    }
+
+    /// Around the tracks of the sources, now that they are known, and those already laid.
+    fn follow_tracks(&mut self, found_places: &[DVec2]) {
+        let plan = &mut self.plan;
+        let tiles = surrounding_tiles(
+            &[&plan.laid_places, found_places],
+            &plan.area,
+            &plan.request,
+        );
+        if !tiles.is_empty() {
+            plan.tiles = tiles;
         }
     }
 
@@ -572,63 +781,79 @@ impl Worker {
 
     fn read(&self, index: usize, source: &Source) -> anyhow::Result<LayerData> {
         let ImportPlan {
-            projection, area, ..
+            projection,
+            area,
+            tiles,
+            request,
+            ..
         } = &self.plan;
-        let detailed_tiles = || corridor_tiles(&self.plan.corridor, area);
-        match source.kind {
-            SourceKind::WmsElevation { .. } | SourceKind::GeoTiffElevation => {
-                let spacing = elevation_spacing(source);
-                let import = |area: &Area| {
-                    import_elevation(&self.downloader, source, projection, area, spacing)
-                };
-                let grids = if is_detailed(source) {
-                    self.read_tiles(index, &detailed_tiles(), |tile| import(&tile_area(tile)))?
-                } else {
-                    vec![import(&enclosing_area(&area_tiles(area)))?]
-                };
-                Ok(LayerData::Elevation(grids))
-            }
-            SourceKind::WmsImage { .. } | SourceKind::GeoTiffImage => {
-                let tiles = self.read_tiles(index, &detailed_tiles(), |tile| {
-                    // Already in the terrain when nothing has to be written.
-                    if let Some(folder) = &self.terrain_folder {
-                        let image = import_image(
-                            &self.downloader,
-                            source,
-                            projection,
-                            &tile_area(tile),
-                            TILE_SIZE / IMAGE_PIXELS as f64,
-                        )?;
-                        folder.write_image(tile, IMAGE_PIXELS as u32, &image.pixels)?;
-                    }
-                    Ok(tile)
-                })?;
-                Ok(LayerData::Images(tiles))
-            }
-            _ => Ok(LayerData::Features(import_features(
+        if !is_raster(source) {
+            return Ok(LayerData::Features(import_features(
                 &self.downloader,
                 source,
                 projection,
-                area,
-            )?)),
+                &feature_area(source, area, request),
+            )?));
         }
+        let reads = raster_reads(source, tiles, request.corridor_metres);
+        if is_image(source) {
+            self.read_all(index, &reads, |read| self.read_images(source, read))?;
+            return Ok(LayerData::Images(tiles.keys().copied().collect()));
+        }
+        let grids = self.read_all(index, &reads, |read| {
+            import_elevation(
+                &self.downloader,
+                source,
+                projection,
+                &enclosing_area(&read.tiles),
+                read.spacing(),
+            )
+        })?;
+        Ok(LayerData::Elevation(grids))
     }
 
-    fn read_tiles<T>(
+    fn read_images(&self, source: &Source, read: &RasterRead) -> anyhow::Result<()> {
+        // Already in the terrain when nothing has to be written.
+        let Some(folder) = &self.terrain_folder else {
+            return Ok(());
+        };
+        let area = enclosing_area(&read.tiles);
+        let image = import_image(
+            &self.downloader,
+            source,
+            &self.plan.projection,
+            &area,
+            read.spacing(),
+        )?;
+        let side = read.steps_per_tile;
+        for &tile in &read.tiles {
+            let corner = tile_area(tile);
+            let first_column = ((corner.west - area.west) / image.pixel_size).round() as usize;
+            let first_row = ((area.north - corner.north) / image.pixel_size).round() as usize;
+            let pixels: Vec<[u8; 4]> = (first_row..first_row + side)
+                .flat_map(|row| &image.pixels[row * image.columns + first_column..][..side])
+                .copied()
+                .collect();
+            folder.write_image(tile, side as u32, &pixels)?;
+        }
+        Ok(())
+    }
+
+    fn read_all<T>(
         &self,
         index: usize,
-        tiles: &BTreeSet<TileCoordinates>,
-        read: impl Fn(TileCoordinates) -> anyhow::Result<T>,
+        reads: &[RasterRead],
+        read_one: impl Fn(&RasterRead) -> anyhow::Result<T>,
     ) -> anyhow::Result<Vec<T>> {
-        let mut contents = Vec::with_capacity(tiles.len());
-        for &tile in tiles {
-            match read(tile) {
+        let mut contents = Vec::with_capacity(reads.len());
+        for (read_count, read) in (1_u32..).zip(reads) {
+            match read_one(read) {
                 Ok(content) => contents.push(content),
-                // The track moved since the import: this tile was not needed then.
-                Err(error) if self.is_offline => log::info!("tile left out: {error:#}"),
+                // The track moved since the import: this place was not needed then.
+                Err(error) if self.is_offline => log::info!("place left out: {error:#}"),
                 Err(error) => return Err(error),
             }
-            let progress = contents.len() as f64 / tiles.len() as f64;
+            let progress = f64::from(read_count) / reads.len() as f64;
             self.send(JobEvent::State(index, SourceState::Reading { progress }));
         }
         ensure!(
@@ -639,7 +864,7 @@ impl Worker {
     }
 }
 
-fn enclosing_area(tiles: &BTreeSet<TileCoordinates>) -> Area {
+fn enclosing_area(tiles: &[TileCoordinates]) -> Area {
     tiles
         .iter()
         .map(|&tile| tile_area(tile))
@@ -649,80 +874,54 @@ fn enclosing_area(tiles: &BTreeSet<TileCoordinates>) -> Area {
             east: first.east.max(second.east),
             north: first.north.max(second.north),
         })
-        .expect("an area always touches a tile")
+        .expect("data is read for one tile or more")
 }
 
-fn elevation_of(grid: ElevationGrid) -> Elevation {
-    Elevation {
-        west: grid.west,
-        north: grid.north,
-        spacing: grid.spacing,
-        columns: grid.columns,
-        rows: grid.rows,
-        heights: grid.heights,
-    }
-}
-
-/// Detailed tiles near the track, distant ones elsewhere. Bodies of water span several tiles, so
-/// the detailed ones are put together first.
-// shortcut: this takes 8 MB per square kilometre of the box around the detailed tiles. Split the
-// route in pieces when an import covers much more than one section.
-fn natural_tiles(
-    distant: Option<ElevationGrid>,
-    detailed: &[ElevationGrid],
-) -> anyhow::Result<BTreeMap<TileCoordinates, NaturalTile>> {
-    let mut tiles = BTreeMap::new();
-    if !detailed.is_empty() {
-        let coordinates_of =
-            |grid: &ElevationGrid| TileCoordinates::containing(dvec2(grid.west, -grid.north) + 1.0);
-        let known: BTreeSet<TileCoordinates> = detailed.iter().map(coordinates_of).collect();
-        let mosaic = mosaic(&enclosing_area(&known), detailed, distant.as_ref());
-        tiles.extend(
-            build_natural_tiles(mosaic, FINEST_INTERVALS)?
-                .into_iter()
-                .filter(|(coordinates, _)| known.contains(coordinates)),
-        );
-    }
-    if let Some(distant) = distant {
-        for (coordinates, tile) in build_natural_tiles(elevation_of(distant), DISTANT_INTERVALS)? {
-            tiles.entry(coordinates).or_insert(tile);
-        }
-    }
-    Ok(tiles)
-}
-
-/// The holes of the detailed ground stay: they are water. Places outside its tiles come from the
-/// distant one.
-fn mosaic(area: &Area, detailed: &[ElevationGrid], distant: Option<&ElevationGrid>) -> Elevation {
-    let spacing = TILE_SIZE / FINEST_INTERVALS as f64;
-    let columns = (area.width() / spacing).round() as usize + 1;
-    let rows = (area.height() / spacing).round() as usize + 1;
-    let mut heights = vec![f32::NAN; columns * rows];
-    if let Some(distant) = distant {
-        for (index, height) in heights.iter_mut().enumerate() {
-            let east = area.west + (index % columns) as f64 * spacing;
-            let north = area.north - (index / columns) as f64 * spacing;
-            let column = ((east - distant.west) / distant.spacing).round() as usize;
-            let row = ((distant.north - north) / distant.spacing).round() as usize;
-            if column < distant.columns && row < distant.rows {
-                *height = distant.heights[row * distant.columns + column];
-            }
-        }
-    }
-    for grid in detailed {
-        let first_column = ((grid.west - area.west) / spacing).round() as usize;
-        let first_row = ((area.north - grid.north) / spacing).round() as usize;
-        for (row, content) in grid.heights.chunks(grid.columns).enumerate() {
-            let start = (first_row + row) * columns + first_column;
-            heights[start..start + grid.columns].copy_from_slice(content);
-        }
-    }
-    Elevation {
-        west: area.west,
-        north: area.north,
-        spacing,
-        columns,
-        rows,
-        heights,
-    }
+/// Detailed ground where it was read, distant one elsewhere and in its holes.
+fn write_natural_terrain(
+    folder: &TerrainFolder,
+    tiles: &BTreeMap<TileCoordinates, f64>,
+    layers: &[Arc<Layer>],
+    water: &WaterShapes,
+) -> anyhow::Result<()> {
+    let mut grids: Vec<&ElevationGrid> = layers
+        .iter()
+        .filter_map(|layer| match &layer.data {
+            LayerData::Elevation(grids) => Some(grids),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    grids.sort_by(|first, second| first.spacing.total_cmp(&second.spacing));
+    let finest_spacing = TILE_SIZE / FINEST_INTERVALS as f64;
+    let detailed: BTreeSet<TileCoordinates> = grids
+        .iter()
+        .take_while(|grid| grid.spacing <= finest_spacing)
+        .map(|grid| TileCoordinates::containing(dvec2(grid.west, -grid.north) + 1.0))
+        .collect();
+    let wanted = tiles
+        .iter()
+        .map(|(&tile, &distance)| {
+            let intervals = if detailed.contains(&tile) {
+                FINEST_INTERVALS
+            } else {
+                distant_intervals(distance)
+            };
+            (tile, intervals)
+        })
+        .collect();
+    let elevations: Vec<Elevation<'_>> = grids
+        .into_iter()
+        .map(|grid| Elevation {
+            west: grid.west,
+            north: grid.north,
+            spacing: grid.spacing,
+            columns: grid.columns,
+            rows: grid.rows,
+            heights: &grid.heights,
+        })
+        .collect();
+    build_natural_tiles(&elevations, water, &wanted, |tile, content| {
+        folder.write_natural(tile, &content)
+    })
 }

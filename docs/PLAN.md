@@ -149,12 +149,13 @@ curl localhost:4777/quit -X POST
 content/                              in git
   routes/<route>/route.ron            name, projection, sources and their licences
   routes/<route>/track.ron            layout, profile, switches, speeds, signals
-  routes/<route>/scenery.ron          placed objects, buildings, vegetation areas
+  routes/<route>/scenery.ron          placed objects, buildings the author changed, vegetation areas
   vehicles/<vehicle>/vehicle.ron      mass, resistance, traction, brakes, sounds
   consists/<consist>.ron              ordered list of vehicles
   sources/<country>.ron               data sources
 content-packs/                        outside git
   routes/<route>/terrain/             elevation tiles
+  routes/<route>/buildings.bin        imported buildings the author did not change
   vehicles/<vehicle>/                 model.glb, cab.glb, liveries, sounds
   structures/<building>/model.glb     stations and main buildings
 ```
@@ -191,14 +192,18 @@ Any other format is first converted to GeoTIFF or GeoJSON. A source file sometim
 | Level crossings | SNCF | 13 between Tarascon and Sète |
 | Bare ground | IGN, LiDAR HD MNT, 50 cm | No buildings, vegetation or bridges |
 | Bridges and vegetation | IGN, LiDAR HD MNS and MNH | The MNS contains bridge decks |
-| Distant terrain | IGN, RGE ALTI | 1 m or 5 m |
+| Distant terrain | IGN, RGE ALTI | Asked at 8 m, then at 16 m beyond 5 km |
+| Canals, lagoons, harbours, rivers | IGN, BD TOPO | Permanent or intermittent. Does not contain the open sea |
+| Sea | OpenStreetMap, coastline | Lines with the sea on their right |
 | Ordinary buildings | IGN, BD TOPO | Footprint and height |
 | Base map | IGN, orthophotos | Overlay |
 
 - `carto.tchoo.net` relies on OSM and on this SNCF open data. We take the data from its origin, not from the site.
 - The signals and curves have disappeared from the SNCF portal. The 2018 copies are stated to be under the ODbL. A more recent version of the signals is in circulation, with a different stated licence: to be clarified before using it.
 - **The profile comes from the SNCF gradients, set to the right altitude with the LiDAR.** Raw LiDAR alone gives absurd spikes, up to 670 ‰ in our test. Without official gradients, in another country, the LiDAR is smoothed over 200 m.
-- Downloads go into a cache outside git. 50 cm around the track, coarser further away.
+- Downloads go into a cache outside git. Within 1 km of the track, LiDAR and detailed photos. Coarser as far as the horizon, 15 km by default.
+- Water is burned into the natural terrain: one level per connected body, taken from the ground along its shore, and a bed below. Under bridges the water continues.
+- `scenery.ron` always wins over `buildings.bin`. Without that file, a route opens without its imported buildings, and says so.
 
 ### What the editor can do
 

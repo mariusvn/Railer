@@ -53,8 +53,8 @@ use ground::{EditorGround, FollowedTrack};
 use import::{ImportJob, ImportPlan};
 use layers::Layers;
 use problems::{Problem, ProblemFinder, ProblemKey};
-pub use storage::finish_interrupted_save;
-use storage::{KnownFiles, RouteFolders, RouteTexts};
+use storage::{KnownFiles, LoadedFiles, RouteFiles};
+pub use storage::{RouteFolders, finish_interrupted_save};
 use survey::{Survey, plan};
 use test_drive::{TestDrive, TestDriveRequest};
 use workspace::{ImportRequest, LayerDisplay, Workspace};
@@ -101,6 +101,8 @@ pub struct Editor {
     /// An import is worth saving. The display of the layers is only saved with the rest.
     is_import_saved: bool,
     known_files: KnownFiles,
+    /// Why the imported buildings are missing, until they are imported again.
+    buildings_warning: Option<String>,
     layers: Layers,
     layers_revision: u64,
     survey: Arc<Survey>,
@@ -146,7 +148,7 @@ impl Editor {
     pub fn open(folder: &str, new_route: Option<NewRoute>) -> anyhow::Result<Self> {
         ensure_content_name(folder).context("route")?;
         let folders = RouteFolders::new(folder);
-        storage::finish_interrupted_save(&folders.route)?;
+        storage::finish_interrupted_save(&folders)?;
         Self::open_in(folder, folders, new_route)
     }
 
@@ -157,7 +159,7 @@ impl Editor {
     ) -> anyhow::Result<Self> {
         let is_on_disk = folders.route.join("route.ron").exists();
         let mut recovery = storage::autosave_time(&folders);
-        let (content, workspace, known_files) = if let Some(new_route) = new_route {
+        let loaded = if let Some(new_route) = new_route {
             ensure!(!is_on_disk, "route: {folder} already exists");
             ensure!(
                 recovery.is_none(),
@@ -165,15 +167,24 @@ impl Editor {
             );
             let content = new_route.content();
             content.validate()?;
-            (content, Workspace::default(), KnownFiles::none())
+            LoadedFiles {
+                content,
+                workspace: Workspace::default(),
+                known_files: KnownFiles::none(),
+                warning: None,
+            }
         } else if !is_on_disk && recovery.take().is_some() {
             // Created, then never saved.
-            let (content, workspace) = storage::load_autosave(&folders)?;
-            (content, workspace, KnownFiles::none())
+            storage::load_autosave(&folders)?
         } else {
-            let loaded = storage::load(&folders)?;
-            (loaded.content, loaded.workspace, loaded.known_files)
+            storage::load(&folders)?
         };
+        let LoadedFiles {
+            content,
+            workspace,
+            known_files,
+            warning,
+        } = loaded;
 
         let survey = Arc::new(Survey::new(&content.track)?);
         let document = Document::new(content, is_on_disk);
@@ -189,6 +200,7 @@ impl Editor {
             workspace,
             is_import_saved: true,
             known_files,
+            buildings_warning: warning,
             layers: Layers::default(),
             layers_revision: 0,
             survey,
@@ -275,7 +287,7 @@ impl Editor {
             last_time: Instant::now(),
             writer: Some(thread::spawn(move || {
                 let write =
-                    || storage::write_autosave(&folders, &RouteTexts::new(&content, &workspace)?);
+                    || storage::write_autosave(&folders, &RouteFiles::new(&content, &workspace)?);
                 if let Err(error) = write() {
                     log::error!("autosave: {error:#}");
                 }
@@ -289,6 +301,12 @@ impl Editor {
 
     pub fn is_saved(&self) -> bool {
         self.document.is_saved() && self.is_import_saved
+    }
+
+    /// Why buildings are missing. Nothing once they were imported again.
+    pub fn buildings_warning(&self) -> Option<&str> {
+        let is_missing = self.content().scenery.imported_buildings.is_some();
+        self.buildings_warning.as_deref().filter(|_| is_missing)
     }
 
     /// The only way to change the route.
@@ -356,8 +374,8 @@ impl Editor {
             "work of an earlier session was not saved: recover it or drop it first"
         );
         self.autosave.wait();
-        let texts = RouteTexts::new(self.document.content(), &self.workspace)?;
-        storage::save(&self.folders, &texts, &mut self.known_files, overwrite)?;
+        let files = RouteFiles::new(self.document.content(), &self.workspace)?;
+        storage::save(&self.folders, &files, &mut self.known_files, overwrite)?;
         self.document.mark_saved();
         self.is_import_saved = true;
         Ok(())
@@ -367,13 +385,14 @@ impl Editor {
     pub fn recover(&mut self, is_accepted: bool) -> anyhow::Result<()> {
         ensure!(self.recovery.is_some(), "there is no work to recover");
         if is_accepted {
-            let (recovered, workspace) = storage::load_autosave(&self.folders)?;
+            let recovered = storage::load_autosave(&self.folders)?;
             self.document
                 .change("Unsaved work recovered", None, |content| {
-                    *content = recovered;
+                    *content = recovered.content;
                     Ok(())
                 })?;
-            self.workspace = workspace;
+            self.workspace = recovered.workspace;
+            self.buildings_warning = recovered.warning;
             self.follow_document()?;
             self.layers = Layers::default();
             self.layers_revision += 1;
@@ -511,8 +530,15 @@ impl Editor {
         for object in &scenery.objects {
             if !self.models.contains_key(&object.model) {
                 let loaded = renderer.load_model(&object.model, &model_path(&object.model));
-                if let Err(error) = &loaded {
-                    log::warn!("objects without their model {}: {error:#}", object.model);
+                match &loaded {
+                    Ok((_, summary)) => self.problem_finder.set_model_box(
+                        &object.model,
+                        summary.minimum,
+                        summary.maximum,
+                    ),
+                    Err(error) => {
+                        log::warn!("objects without their model {}: {error:#}", object.model);
+                    }
                 }
                 self.models
                     .insert(object.model.clone(), loaded.ok().map(|(id, _)| id));
@@ -542,9 +568,7 @@ impl Editor {
         }
         if !is_drawn {
             renderer.clear_static_meshes(StaticMeshGroup::Track);
-            for mesh in build_track_meshes(track, &self.survey.track) {
-                renderer.add_static_mesh(StaticMeshGroup::Track, mesh);
-            }
+            renderer.add_track(build_track_meshes(track, &self.survey.track));
             for mesh in build_platform_meshes(&self.survey.track) {
                 renderer.add_static_mesh(StaticMeshGroup::Track, mesh);
             }

@@ -9,11 +9,14 @@ use serde_json::{Map, Value};
 
 use crate::features::{
     Building, CurveSection, GradientSection, ImportedFeatures, LineSection, LineShape,
-    RailwayPoint, RailwayPointKind, RunningDirection, Side, SkippedFeature, Track, line_code, ring,
+    RailwayPoint, RailwayPointKind, RunningDirection, Side, SkippedFeature, Track, WaterArea,
+    line_code, ring,
 };
 use crate::kilometre_point::parse_kilometre_point;
 use crate::projection::{Area, Converter};
 use crate::source::{FeatureContent, Field, Meaning, Source};
+
+type Polygon = (Vec<DVec2>, Vec<Vec<DVec2>>);
 
 pub(crate) struct Page {
     pub features: ImportedFeatures,
@@ -139,6 +142,7 @@ impl Record<'_> {
                     .extend(self.point(RailwayPointKind::LevelCrossing, geometry)?);
             }
             FeatureContent::Buildings => self.import_buildings(geometry, features)?,
+            FeatureContent::Water => self.import_water(geometry, features)?,
             FeatureContent::Gradients => {
                 if let Some(section) = self.section(geometry)? {
                     let per_mille = self.per_mille()?;
@@ -246,28 +250,57 @@ impl Record<'_> {
         geometry: Option<Geometry>,
         features: &mut ImportedFeatures,
     ) -> anyhow::Result<()> {
+        for (footprint, holes) in self.polygons(geometry)? {
+            features.buildings.push(Building {
+                identifier: self.identifier.clone(),
+                footprint,
+                holes,
+                height: self.number(Field::Height),
+                name: self.text(Field::Name),
+                usage: self.text(Field::Use),
+            });
+        }
+        Ok(())
+    }
+
+    fn import_water(
+        &self,
+        geometry: Option<Geometry>,
+        features: &mut ImportedFeatures,
+    ) -> anyhow::Result<()> {
+        if self.meaning(Field::Permanence) == Some(Meaning::Intermittent)
+            || self.number(Field::Layer).is_some_and(|layer| layer != 0.0)
+        {
+            return Ok(());
+        }
+        for (outline, holes) in self.polygons(geometry)? {
+            features.water.push(WaterArea {
+                identifier: self.identifier.clone(),
+                outline,
+                holes,
+            });
+        }
+        Ok(())
+    }
+
+    /// Outline and holes of those that touch the area.
+    fn polygons(&self, geometry: Option<Geometry>) -> anyhow::Result<Vec<Polygon>> {
         let polygons = match geometry {
             Some(Geometry::Polygon(rings)) => vec![rings],
             Some(Geometry::MultiPolygon(polygons)) => polygons,
             _ => bail!("expected a polygon"),
         };
+        let mut touching: Vec<Polygon> = Vec::new();
         for rings in polygons {
             let mut rings = rings.iter().map(|points| ring(self.line_string(points)?));
-            let footprint = rings
+            let outline = rings
                 .next()
                 .context("expected a polygon with an outline")??;
-            if self.area.touches(&footprint) {
-                features.buildings.push(Building {
-                    identifier: self.identifier.clone(),
-                    footprint,
-                    holes: rings.collect::<anyhow::Result<_>>()?,
-                    height: self.number(Field::Height),
-                    name: self.text(Field::Name),
-                    usage: self.text(Field::Use),
-                });
+            if self.area.touches(&outline) {
+                touching.push((outline, rings.collect::<anyhow::Result<_>>()?));
             }
         }
-        Ok(())
+        Ok(touching)
     }
 
     /// `None` outside the area. A section without any position is kept: its kilometre points are

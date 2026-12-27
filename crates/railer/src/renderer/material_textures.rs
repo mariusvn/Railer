@@ -73,7 +73,10 @@ impl MaterialTextures {
     }
 
     fn add(&mut self, texture: &wgpu::Texture) -> u32 {
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.add_view(texture.create_view(&wgpu::TextureViewDescriptor::default()))
+    }
+
+    pub fn add_view(&mut self, view: wgpu::TextureView) -> u32 {
         let place = match self.free_places.pop() {
             Some(place) => {
                 self.views[place as usize] = view;

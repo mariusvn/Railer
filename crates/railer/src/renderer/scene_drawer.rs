@@ -168,6 +168,7 @@ impl SceneDrawer {
                 queue,
                 &mut geometry_store,
                 build_sphere(),
+                WHITE_TEXTURE,
             ),
             is_material_test: false,
             geometry_store,
@@ -290,12 +291,18 @@ impl SceneDrawer {
         static_meshes.are_draws_outdated = true;
     }
 
+    /// Its place is given to `add_static_mesh`.
+    pub fn add_texture(&mut self, view: wgpu::TextureView) -> u32 {
+        self.library.textures.add_view(view)
+    }
+
     pub fn add_static_mesh(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         group: StaticMeshGroup,
         mesh: StaticMesh,
+        texture: u32,
     ) {
         let static_meshes = &mut self.static_meshes[group as usize];
         static_meshes.meshes.extend(UploadedStaticMesh::new(
@@ -303,6 +310,7 @@ impl SceneDrawer {
             queue,
             &mut self.geometry_store,
             mesh,
+            texture,
         ));
         static_meshes.are_draws_outdated = true;
     }
@@ -510,13 +518,13 @@ impl SceneDrawer {
                         DrawKind::SingleSided
                     },
                     geometry_block: mesh.geometry.block,
-                    texture_bucket: self.library.textures.bucket(WHITE_TEXTURE),
+                    texture_bucket: self.library.textures.bucket(mesh.texture),
                 };
                 let range = &description.index_range;
                 group.push(
                     key,
                     DrawRecord {
-                        texture: WHITE_TEXTURE,
+                        texture: mesh.texture,
                         sphere_center: (origin.offset + mesh.sphere_center).to_array(),
                         sphere_radius: mesh.sphere_radius,
                         first_index: mesh.geometry.indices.start + range.start,

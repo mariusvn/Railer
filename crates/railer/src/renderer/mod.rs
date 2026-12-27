@@ -2,6 +2,8 @@
 
 mod ambient_occlusion;
 mod atmosphere;
+mod ballast_drawer;
+mod ballast_shapes;
 mod bloom;
 mod cpu_timings;
 mod culling;
@@ -10,6 +12,7 @@ mod exposure;
 mod frame_uniforms;
 mod fullscreen_pass;
 mod geometry_store;
+mod ground_materials;
 mod interface_painter;
 mod material_test;
 mod material_textures;
@@ -38,17 +41,21 @@ use winit::window::Window;
 
 use crate::scene::{ModelId, Scene};
 use crate::terrain::LoadedTile;
+use crate::track_mesh::TrackMeshes;
 use ambient_occlusion::AmbientOcclusionPass;
 use atmosphere::AtmosphereParameters;
 pub use atmosphere::{UniversalTime, direction_to_sun};
+pub use ballast_drawer::{BedChunk, BedVertex, Sleeper};
 pub use cpu_timings::{CpuStep, CpuTimings};
 pub use exposure::MeteringArea;
 use frame_uniforms::{FrameUniforms, JITTER_COUNT, ViewPoint, jitter};
 use fullscreen_pass::{FullscreenPass, clear_attachment, create_bind_group, update_attachment};
+pub use ground_materials::RAIL_PERIOD;
 pub use interface_painter::InterfaceFrame;
 use interface_painter::InterfacePainter;
 use material_textures::{
-    SCREEN_DRAWING_FORMAT, TEXTURE_ARRAY_FEATURES, TEXTURE_ARRAY_LENGTH, encode_mipmaps,
+    SCREEN_DRAWING_FORMAT, TEXTURE_ARRAY_FEATURES, TEXTURE_ARRAY_LENGTH, WHITE_TEXTURE,
+    encode_mipmaps,
 };
 #[cfg(test)]
 pub use model::NodeSummary;
@@ -138,6 +145,8 @@ pub struct Renderer {
     texture_pool: TexturePool,
     timings: Option<PassTimings>,
     scene_drawer: SceneDrawer,
+    /// Among the material textures.
+    rail_texture: u32,
     // What the last frame of the window leaves to the next one.
     window_history: Option<TemporalHistory>,
     window_camera_cut_count: u32,
@@ -177,8 +186,9 @@ impl Renderer {
         );
         let has_texture_array = adapter.features().contains(TEXTURE_ARRAY_FEATURES)
             && adapter.limits().max_binding_array_elements_per_shader_stage >= TEXTURE_ARRAY_LENGTH;
-        let mut optional_features =
-            wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::MULTI_DRAW_INDIRECT_COUNT;
+        let mut optional_features = wgpu::Features::TIMESTAMP_QUERY
+            | wgpu::Features::MULTI_DRAW_INDIRECT_COUNT
+            | wgpu::Features::TEXTURE_COMPRESSION_BC;
         if has_texture_array {
             optional_features |= TEXTURE_ARRAY_FEATURES;
         }
@@ -239,6 +249,8 @@ impl Renderer {
             mapped_at_creation: false,
         });
         let profile = ActiveProfile::load(DEFAULT_PROFILE)?;
+        let mut scene_drawer = SceneDrawer::new(&device, &queue, &layouts);
+        let rail_view = light_passes.terrain.materials.rail_view.clone();
         let mut renderer = Self {
             window_history: None,
             window_camera_cut_count: 0,
@@ -251,7 +263,8 @@ impl Renderer {
             is_material_test_shown: false,
             cpu_timings: CpuTimings::new(),
             are_passes_on: [true; PASS_COUNT],
-            scene_drawer: SceneDrawer::new(&device, &queue, &layouts),
+            rail_texture: scene_drawer.add_texture(rail_view),
+            scene_drawer,
             temporal_anti_aliasing: TemporalAntiAliasing::new(&device),
             frame_bind_group: create_bind_group(
                 &device,
@@ -366,20 +379,44 @@ impl Renderer {
         self.queue.submit([]);
     }
 
-    /// The other groups stay.
+    /// The other groups stay. The ballast goes with the track.
     pub fn clear_static_meshes(&mut self, group: StaticMeshGroup) {
         self.scene_drawer.clear_static_meshes(group);
+        if group == StaticMeshGroup::Track {
+            self.light_passes.terrain.set_ballast(&self.device, &[]);
+        }
+    }
+
+    /// To be called after `clear_static_meshes`: only the ballast is replaced.
+    pub fn add_track(&mut self, track: TrackMeshes) {
+        for (meshes, texture) in [
+            (track.rails, self.rail_texture),
+            (track.equipment, WHITE_TEXTURE),
+        ] {
+            for mesh in meshes {
+                self.scene_drawer.add_static_mesh(
+                    &self.device,
+                    &self.queue,
+                    StaticMeshGroup::Track,
+                    mesh,
+                    texture,
+                );
+            }
+        }
+        self.light_passes
+            .terrain
+            .set_ballast(&self.device, &track.ballast);
     }
 
     pub fn clear_all_static_meshes(&mut self) {
         for group in [StaticMeshGroup::Track, StaticMeshGroup::Buildings] {
-            self.scene_drawer.clear_static_meshes(group);
+            self.clear_static_meshes(group);
         }
     }
 
     pub fn add_static_mesh(&mut self, group: StaticMeshGroup, mesh: StaticMesh) {
         self.scene_drawer
-            .add_static_mesh(&self.device, &self.queue, group, mesh);
+            .add_static_mesh(&self.device, &self.queue, group, mesh, WHITE_TEXTURE);
     }
 
     pub fn window_size(&self) -> (u32, u32) {

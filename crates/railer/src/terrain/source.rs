@@ -69,6 +69,11 @@ impl TerrainSource {
         })
     }
 
+    /// Whether the tiles depend on where the track is.
+    pub fn is_flat(&self) -> bool {
+        self.is_flat
+    }
+
     pub fn tiles(&self) -> impl Iterator<Item = TileCoordinates> {
         self.tiles.keys().copied()
     }
@@ -115,7 +120,8 @@ impl TerrainSource {
         } else {
             large_earthworks(coordinates, &natural, &near_runs)
         };
-        let textures = TileTextures::new(&displayed, self.folder.read_image(coordinates)?);
+        let image = self.folder.read_image(coordinates)?;
+        let textures = TileTextures::new(&displayed, &near_runs, image);
         Ok(LoadedTile {
             displayed,
             textures,

@@ -53,8 +53,8 @@ pub struct KilometrePlace<'a> {
 }
 
 impl Layers {
-    pub fn insert(&mut self, layer: Layer) {
-        self.layers.insert(layer.source.id.clone(), Arc::new(layer));
+    pub fn insert(&mut self, layer: Arc<Layer>) {
+        self.layers.insert(layer.source.id.clone(), layer);
         self.kilometre_lines = Arc::new(kilometre_lines(&self.all_features()));
     }
 
@@ -237,6 +237,8 @@ pub fn found_text(data: &LayerData) -> String {
             (features.tracks.len(), "track"),
             (features.points.len(), "point"),
             (features.buildings.len(), "building"),
+            (features.water.len(), "body of water"),
+            (features.coastlines.len(), "coastline"),
             (features.gradients.len(), "gradient"),
             (features.curves.len(), "curve"),
             (features.line_shapes.len(), "line shape"),
@@ -247,7 +249,11 @@ pub fn found_text(data: &LayerData) -> String {
     let texts: Vec<String> = counts
         .into_iter()
         .filter(|(count, _)| *count > 0)
-        .map(|(count, name)| format!("{count} {name}{}", if count == 1 { "" } else { "s" }))
+        .map(|(count, name)| match name {
+            _ if count == 1 => format!("1 {name}"),
+            "body of water" => format!("{count} bodies of water"),
+            _ => format!("{count} {name}s"),
+        })
         .collect();
     if texts.is_empty() {
         "Nothing in this area".to_owned()

@@ -1,5 +1,6 @@
 //! Elevation and images, resampled to a regular grid of the route.
 
+use std::collections::BTreeSet;
 use std::io::Cursor;
 use std::thread;
 
@@ -12,7 +13,7 @@ use tiff::tags::Tag;
 
 use crate::download::Downloader;
 use crate::projection::{Area, Converter};
-use crate::source::{Source, SourceKind};
+use crate::source::{Location, Source, SourceKind};
 
 /// Kept low out of respect for public servers.
 const PARALLEL_DOWNLOADS: usize = 4;
@@ -342,6 +343,67 @@ impl<S: Sample> GeoTiff<S> {
     }
 }
 
+/// The tiles asked from a WMS, in source coordinates. They are always at the same places, so that
+/// neighbouring areas ask for the same ones and find them in the cache.
+struct TileLattice {
+    /// North-west corner of the first tile.
+    corner: DVec2,
+    pixel_size: f64,
+    tile_pixels: u32,
+    tiles_across: usize,
+    tiles_down: usize,
+}
+
+impl TileLattice {
+    /// `pixel_size` is the smallest one the service has.
+    fn covering(
+        converter: &Converter,
+        area: &Area,
+        spacing: f64,
+        pixel_size: f64,
+        tile_pixels: u32,
+    ) -> anyhow::Result<Self> {
+        let bounds = converter.source_bounds(area)?;
+        let units_per_metre = bounds.width() / area.width();
+        let pixel_size = pixel_size * pixel_size_factor(spacing * units_per_metre / pixel_size);
+        let tile_size = pixel_size * f64::from(tile_pixels);
+        // One more pixel on each side, for the interpolation.
+        let first_column = ((bounds.west - pixel_size) / tile_size).floor();
+        let last_column = ((bounds.east + pixel_size) / tile_size).floor();
+        let first_row = ((bounds.south - pixel_size) / tile_size).floor();
+        let last_row = ((bounds.north + pixel_size) / tile_size).floor();
+        Ok(Self {
+            corner: dvec2(first_column, last_row + 1.0) * tile_size,
+            pixel_size,
+            tile_pixels,
+            tiles_across: (last_column - first_column) as usize + 1,
+            tiles_down: (last_row - first_row) as usize + 1,
+        })
+    }
+
+    /// Rows go from north to south.
+    fn boxes(&self) -> Vec<Area> {
+        let tile_size = self.pixel_size * f64::from(self.tile_pixels);
+        // Counted in tiles from the origin, so that addresses do not depend on the first one.
+        let first_column = (self.corner.x / tile_size).round();
+        let first_row = (self.corner.y / tile_size).round();
+        let mut boxes = Vec::with_capacity(self.tiles_across * self.tiles_down);
+        for row in 0..self.tiles_down {
+            for column in 0..self.tiles_across {
+                let west = (first_column + column as f64) * tile_size;
+                let south = (first_row - row as f64 - 1.0) * tile_size;
+                boxes.push(Area {
+                    west,
+                    south,
+                    east: west + tile_size,
+                    north: south + tile_size,
+                });
+            }
+        }
+        boxes
+    }
+}
+
 /// Tiles of the same size, side by side, in source coordinates. Rows go from north to south.
 struct Mosaic<S> {
     /// North-west corner of the first pixel.
@@ -371,12 +433,9 @@ impl<S: Sample> Mosaic<S> {
                 tile_pixels,
                 ..
             } => {
-                let bounds = converter.source_bounds(area)?;
-                let units_per_metre = bounds.width() / area.width();
-                let pixel_size =
-                    pixel_size * pixel_size_factor(spacing * units_per_metre / pixel_size);
-                let mut mosaic =
-                    Self::download(downloader, source, &bounds, pixel_size, tile_pixels)?;
+                let lattice =
+                    TileLattice::covering(converter, area, spacing, pixel_size, tile_pixels)?;
+                let mut mosaic = Self::download(downloader, source, &lattice)?;
                 if matches!(source.kind, SourceKind::WmsElevation { .. }) {
                     mosaic.widen_holes();
                 }
@@ -396,41 +455,22 @@ impl<S: Sample> Mosaic<S> {
         }
     }
 
-    /// Tiles are on a fixed lattice, so that neighbouring areas ask for the same ones and find them
-    /// in the cache.
     fn download(
         downloader: &Downloader,
         source: &Source,
-        bounds: &Area,
-        pixel_size: f64,
-        tile_pixels: u32,
+        lattice: &TileLattice,
     ) -> anyhow::Result<Self> {
-        let tile_size = pixel_size * f64::from(tile_pixels);
-        // One more pixel on each side, for the interpolation.
-        let first_column = ((bounds.west - pixel_size) / tile_size).floor();
-        let last_column = ((bounds.east + pixel_size) / tile_size).floor();
-        let first_row = ((bounds.south - pixel_size) / tile_size).floor();
-        let last_row = ((bounds.north + pixel_size) / tile_size).floor();
-        let tiles_across = (last_column - first_column) as usize + 1;
-        let tiles_down = (last_row - first_row) as usize + 1;
+        let &TileLattice {
+            tile_pixels,
+            tiles_across,
+            tiles_down,
+            ..
+        } = lattice;
         ensure!(
             tiles_across.saturating_mul(tiles_down) <= MOST_TILES,
             "area: needs {tiles_across} x {tiles_down} downloads, the limit is {MOST_TILES}. Expected a smaller area or a larger spacing"
         );
-
-        let mut boxes = Vec::new();
-        for row in 0..tiles_down {
-            for column in 0..tiles_across {
-                let west = (first_column + column as f64) * tile_size;
-                let south = (last_row - row as f64) * tile_size;
-                boxes.push(Area {
-                    west,
-                    south,
-                    east: west + tile_size,
-                    north: south + tile_size,
-                });
-            }
-        }
+        let boxes = lattice.boxes();
         let mut tiles = Vec::with_capacity(boxes.len());
         for group in boxes.chunks(PARALLEL_DOWNLOADS) {
             let results: Vec<_> = thread::scope(|scope| {
@@ -452,8 +492,8 @@ impl<S: Sample> Mosaic<S> {
             }
         }
         Ok(Self {
-            corner: dvec2(first_column * tile_size, (last_row + 1.0) * tile_size),
-            pixel_size: DVec2::splat(pixel_size),
+            corner: lattice.corner,
+            pixel_size: DVec2::splat(lattice.pixel_size),
             tile_columns: tile_pixels as usize,
             tile_rows: tile_pixels as usize,
             tiles_across,
@@ -545,16 +585,64 @@ fn pixel_size_factor(wanted_ratio: f64) -> f64 {
     2.0_f64.powi((wanted_ratio.log2() + 0.05).max(0.0) as i32)
 }
 
+fn tile_values(tile: &Area, tile_pixels: u32) -> Vec<(&'static str, String)> {
+    let mut values = tile.placeholder_values().to_vec();
+    values.push(("width", tile_pixels.to_string()));
+    values.push(("height", tile_pixels.to_string()));
+    values
+}
+
+/// What an import of this area would ask from a WMS, each one for `tile_pixels` x `tile_pixels`
+/// pixels. Nothing for the other kinds of sources.
+pub fn raster_addresses(
+    source: &Source,
+    route: &Projection,
+    area: &Area,
+    spacing: f64,
+) -> anyhow::Result<BTreeSet<String>> {
+    let (SourceKind::WmsImage {
+        pixel_size,
+        tile_pixels,
+    }
+    | SourceKind::WmsElevation {
+        pixel_size,
+        tile_pixels,
+        ..
+    }) = source.kind
+    else {
+        return Ok(BTreeSet::new());
+    };
+    let converter = Converter::new(source.projection, route)?;
+    let area = with_last_points(area, spacing);
+    let lattice = TileLattice::covering(&converter, &area, spacing, pixel_size, tile_pixels)?;
+    lattice
+        .boxes()
+        .iter()
+        .map(|tile| -> anyhow::Result<String> {
+            match source.request(&tile_values(tile, tile_pixels))? {
+                Location::Network(address) => Ok(address.into()),
+                Location::File(_) => bail!("address: expected an http or https address"),
+            }
+        })
+        .collect()
+}
+
+/// The last points can be up to one step beyond the area.
+fn with_last_points(area: &Area, spacing: f64) -> Area {
+    Area {
+        south: area.south - spacing,
+        east: area.east + spacing,
+        ..*area
+    }
+}
+
 fn download_tile<S: Sample>(
     downloader: &Downloader,
     source: &Source,
     tile: &Area,
     tile_pixels: u32,
 ) -> anyhow::Result<Vec<S>> {
-    let mut values = tile.placeholder_values().to_vec();
-    values.push(("width", tile_pixels.to_string()));
-    values.push(("height", tile_pixels.to_string()));
-    downloader.fetch(source, &values, |bytes| {
+    downloader.fetch(source, &tile_values(tile, tile_pixels), |bytes| {
         let (columns, rows, samples) = S::decode_wms_tile(bytes, source.kind)?;
         ensure!(
             (columns, rows) == (tile_pixels, tile_pixels),
@@ -582,12 +670,7 @@ fn resample<S: Sample>(
         "area: {columns} x {rows} samples is above the limit of {MOST_SAMPLES}"
     );
     let converter = Converter::new(source.projection, route)?;
-    // The last points can be up to one step beyond the area.
-    let area = Area {
-        south: area.south - spacing,
-        east: area.east + spacing,
-        ..*area
-    };
+    let area = with_last_points(area, spacing);
     let mosaic = Mosaic::load(downloader, source, &converter, &area, spacing)?;
 
     let control_columns = columns / CONTROL_STEP + 2;

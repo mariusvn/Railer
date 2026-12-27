@@ -139,6 +139,34 @@ pub fn nearest_on_line(line: &[DVec2], point: DVec2) -> Option<(f64, f64)> {
     nearest
 }
 
+/// The part of an outline where `position.dot(normal)` is at most `limit`. When it is made of several
+/// pieces, they stay linked by edges without any width between them.
+pub fn clip(outline: &[DVec2], normal: DVec2, limit: f64) -> Vec<DVec2> {
+    let excess = |point: DVec2| point.dot(normal) - limit;
+    let mut kept = Vec::with_capacity(outline.len() + 2);
+    for (index, &start) in outline.iter().enumerate() {
+        let end = outline[(index + 1) % outline.len()];
+        let (start_excess, end_excess) = (excess(start), excess(end));
+        if start_excess <= 0.0 {
+            kept.push(start);
+        }
+        if (start_excess < 0.0 && end_excess > 0.0) || (start_excess > 0.0 && end_excess < 0.0) {
+            kept.push(start.lerp(end, start_excess / (start_excess - end_excess)));
+        }
+    }
+    kept
+}
+
+/// Square metres inside an outline.
+pub fn area_of(outline: &[DVec2]) -> f64 {
+    let doubled: f64 = outline
+        .iter()
+        .enumerate()
+        .map(|(index, corner)| corner.perp_dot(outline[(index + 1) % outline.len()]))
+        .sum();
+    doubled.abs() / 2.0
+}
+
 /// Even-odd rule. The outline does not repeat its first point.
 pub fn is_inside(outline: &[[f64; 2]], point: DVec2) -> bool {
     let mut is_inside = false;
