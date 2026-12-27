@@ -95,6 +95,9 @@ impl EditorGround {
                 let is_detailed = coordinates.distance_to(viewer) < DETAIL_DISTANCE;
                 if !is_detailed {
                     tile = tile.distant();
+                } else {
+                    let shares = garden.planter.town_shares(coordinates);
+                    tile.textures.set_town_shares(&shares);
                 }
                 renderer.upload_terrain_tile(&tile);
                 let photo = tile.textures.image.as_ref();
