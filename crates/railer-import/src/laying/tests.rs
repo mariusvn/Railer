@@ -2,7 +2,8 @@ use glam::{DVec2, dvec2};
 use railer_sim::format::parse;
 use railer_sim::format::route::Projection;
 use railer_sim::format::track::{
-    LayoutElement, NodeKind, Platform, PlatformId, ProfileElement, Side,
+    LayoutElement, NodeKind, Platform, PlatformId, ProfileElement, Side, Signal, SignalId,
+    SignalKind, SignalMount, TravelDirection,
 };
 
 use super::alignment::{Alignment, Bend, Curve, Pose};
@@ -159,6 +160,16 @@ fn edits_keep_attached_items_in_place_and_the_ends_fixed() {
         height: 0.55,
         is_furnished: true,
     });
+    track.signals.push(Signal {
+        id: SignalId(1),
+        name: "C1".to_owned(),
+        kind: SignalKind::ProtectedStop,
+        segment: id,
+        distance: 1250.0,
+        direction: TravelDirection::Backward,
+        mount: SignalMount::Left,
+        shows_reduced_speed: None,
+    });
     let whole = curve_of(&track, id);
     let places = |track: &TrackFile| -> Vec<DVec2> {
         let mut places: Vec<DVec2> = track
@@ -169,6 +180,10 @@ fn edits_keep_attached_items_in_place_and_the_ends_fixed() {
                 [platform.start_distance, platform.end_distance]
                     .map(|distance| curve.pose_at(distance).position)
             })
+            .chain(track.signals.iter().map(|signal| {
+                let curve = curve_of(track, signal.segment);
+                curve.pose_at(signal.distance).position
+            }))
             .collect();
         places.sort_by(|first, second| first.y.total_cmp(&second.y));
         places
@@ -196,9 +211,11 @@ fn edits_keep_attached_items_in_place_and_the_ends_fixed() {
     let (cut, second) = edit::cut_segment(&track, id, 1200.0).unwrap();
     assert_eq!(cut.platforms.len(), 2);
     let reversed = edit::reverse_segment(&cut, second).unwrap();
+    assert_eq!(reversed.signals[0].direction, TravelDirection::Forward);
     let joined = edit::join_segments(&reversed, id, second).unwrap();
     assert_eq!(joined.platforms.len(), 1);
     assert_eq!(joined.platforms[0].side, Side::Left);
+    assert_eq!(joined.signals[0].direction, TravelDirection::Backward);
     assert_same_places(&joined, 1e-4);
 
     let arc = track.segments[0]
@@ -250,12 +267,16 @@ fn edits_keep_attached_items_in_place_and_the_ends_fixed() {
     let new_id = SegmentId(5);
     renamed.segments[0].id = new_id;
     renamed.platforms[0].segment = new_id;
+    renamed.signals[0].segment = new_id;
     let laid_again = laid_known_curve(Some(&renamed)).track;
     assert_eq!(laid_again.segments[0].id, new_id);
     assert_same_places(&laid_again, 1e-4);
 
     let trimmed = edit::trim_segment(&track, id, 1200.0, 2000.0).unwrap();
     assert_eq!(trimmed.platforms[0].start_distance, 0.0);
+    assert!((trimmed.signals[0].distance - 50.0).abs() < 1e-6);
+    let trimmed = edit::trim_segment(&track, id, 0.0, 1200.0).unwrap();
+    assert!(trimmed.signals.is_empty());
 }
 
 /// Height of the ground north of the canal of Frontignan, over it and south of it, with a hole for

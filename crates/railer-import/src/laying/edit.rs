@@ -2,14 +2,14 @@
 //! a track that the game accepts or an error to show to the author.
 //!
 //! Unless stated otherwise, the ends of the segment keep their position, direction, height and
-//! gradient, so its neighbours never move. Speed limits, platforms, bridges and tunnels stay at
-//! their place on the ground.
+//! gradient, so its neighbours never move. Speed limits, platforms, bridges, tunnels, signals and
+//! signs stay at their place on the ground.
 
 use anyhow::{Context, bail, ensure};
 use glam::DVec2;
 use railer_sim::format::track::{
     CantPoint, LayoutElement, Node, NodeId, NodeKind, Platform, PlatformId, ProfileElement,
-    Segment, SegmentEnd, SegmentId, Side, SpeedLimit, StructureSection, TrackFile,
+    Segment, SegmentEnd, SegmentId, Side, SpeedLimit, StructureSection, TrackFile, TravelDirection,
 };
 
 use super::alignment::{Alignment, Bend, Curve, Pose};
@@ -95,7 +95,26 @@ impl Section for Platform {
     }
 }
 
-/// Changes every section of a segment. Sections left without length are an error.
+/// Places and directions of the signals and signs.
+fn marks(
+    track: &mut TrackFile,
+) -> impl Iterator<Item = (&mut SegmentId, &mut f64, &mut TravelDirection)> {
+    let signals = track.signals.iter_mut().map(|signal| {
+        (
+            &mut signal.segment,
+            &mut signal.distance,
+            &mut signal.direction,
+        )
+    });
+    let signs = track
+        .signs
+        .iter_mut()
+        .map(|sign| (&mut sign.segment, &mut sign.distance, &mut sign.direction));
+    signals.chain(signs)
+}
+
+/// Changes every section of a segment, and its signals and signs, which are sections without
+/// length. Other sections left without length are an error.
 fn change_sections(
     track: &mut TrackFile,
     segment: SegmentId,
@@ -121,6 +140,13 @@ fn change_sections(
             && apply(&mut track.structures, segment, &change),
         "no space is left for a speed limit, a platform, a bridge or a tunnel of this segment"
     );
+    for (id, distance, _) in marks(track) {
+        if *id == segment {
+            let mut start = *distance;
+            change(id, &mut start, distance);
+            *distance = distance.max(0.0);
+        }
+    }
     Ok(())
 }
 
@@ -388,6 +414,12 @@ pub fn cut_segment(
                 ..platform
             }),
     );
+    for (id, mark_distance, _) in marks(&mut track) {
+        if *id == segment && *mark_distance > distance {
+            *id = second;
+            *mark_distance -= distance;
+        }
+    }
     check(&track)?;
     Ok((track, second))
 }
@@ -471,6 +503,14 @@ pub fn reverse_segment(track: &TrackFile, segment: SegmentId) -> anyhow::Result<
             platform.side = platform.side.opposite();
         }
     }
+    for (id, _, direction) in marks(&mut track) {
+        if *id == segment {
+            *direction = match *direction {
+                TravelDirection::Forward => TravelDirection::Backward,
+                TravelDirection::Backward => TravelDirection::Forward,
+            };
+        }
+    }
     check(&track)?;
     Ok(track)
 }
@@ -521,6 +561,20 @@ pub fn trim_segment(
     trim(&mut track.speed_limits, segment, start, length);
     trim(&mut track.platforms, segment, start, length);
     trim(&mut track.structures, segment, start, length);
+    let is_kept = |id: SegmentId, distance: &mut f64| {
+        if id != segment {
+            return true;
+        }
+        let moved = *distance - start;
+        *distance = moved.clamp(0.0, length);
+        (moved - *distance).abs() < SHORTEST_SECTION
+    };
+    track
+        .signals
+        .retain_mut(|signal| is_kept(signal.segment, &mut signal.distance));
+    track
+        .signs
+        .retain_mut(|sign| is_kept(sign.segment, &mut sign.distance));
     check(&track)?;
     Ok(track)
 }
@@ -1224,7 +1278,7 @@ fn keep_ends(
 
 /// Adds a track beside a whole segment, connected to nothing. `spacing` is between the middles of
 /// the tracks, positive to the right. Speed limits, bridges and tunnels are copied, not the
-/// platforms. Returns the new segment.
+/// platforms, the signals and the signs. Returns the new segment.
 pub fn add_parallel_track(
     track: &TrackFile,
     segment: SegmentId,
