@@ -34,6 +34,8 @@ const CASCADES_WITH_TALL_PLANTS: usize = 3;
 
 // These must match shaders/vegetation.wgsl.
 const FADE_SHARE: f32 = 0.2;
+/// Where the bark ends in the textures of the leaves.
+const BARK_EDGE: f32 = 0.25;
 const IMPOSTOR_SIDE: usize = 1024;
 const LEAVES_SIDE: usize = 1024;
 
@@ -107,6 +109,19 @@ struct VariantUniforms {
     impostor_corner: [f32; 2],
     impostor_size: f32,
     impostor_layer: u32,
+    leaves_middle: f32,
+    leaves_half_height: f32,
+    leaves_radius: f32,
+    padding: f32,
+}
+
+/// Where the leaves of a plant are, without its few longest branches. Metres, for a scale of 1.
+#[derive(Clone, Copy)]
+pub struct Crown {
+    /// Above the foot.
+    pub bottom: f32,
+    pub top: f32,
+    pub radius: f32,
 }
 
 const PLANT_INSTANCE_BUFFER: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
@@ -171,6 +186,8 @@ pub struct PlantedTile {
 #[derive(Clone)]
 pub struct PlantUploader {
     device: wgpu::Device,
+    /// One per variant. Empty until the models are loaded.
+    crowns: Arc<[Crown]>,
     /// Whether each place is taken.
     places: Arc<Mutex<Vec<bool>>>,
 }
@@ -296,6 +313,7 @@ impl VegetationDrawer {
             detail,
             uploader: PlantUploader {
                 device: device.clone(),
+                crowns: Arc::default(),
                 places: Arc::default(),
             },
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
@@ -441,6 +459,7 @@ impl VegetationDrawer {
         let mut indices: Vec<u32> = Vec::new();
         let mut variants = Vec::new();
         let mut uniforms = Vec::new();
+        let mut crowns = Vec::new();
         let mut places = ImpostorPlaces::default();
         let mut impostors: Vec<(ImpostorPlace, &ImpostorImages)> = Vec::new();
         for (leaves_layer, (species, model)) in SPECIES.iter().zip(&library.models).enumerate() {
@@ -461,6 +480,12 @@ impl VegetationDrawer {
                     center_height: size.center_height,
                     frame_radius: size.frame_radius,
                 });
+                let [detailed, _] = levels;
+                let crown = Crown::measure(
+                    &model.vertices,
+                    &model.indices[detailed.start as usize..detailed.end as usize],
+                );
+                crowns.push(crown);
                 let share = |texels: usize| texels as f32 / IMPOSTOR_SIDE as f32;
                 uniforms.push(VariantUniforms {
                     center_height: size.center_height,
@@ -472,9 +497,15 @@ impl VegetationDrawer {
                     impostor_corner: place.corner.map(share),
                     impostor_size: share(images.color.side),
                     impostor_layer: place.layer,
+                    leaves_middle: (crown.bottom + crown.top) * 0.5,
+                    leaves_half_height: (crown.top - crown.bottom) * 0.5,
+                    leaves_radius: crown.radius,
+                    padding: 0.0,
                 });
             }
         }
+
+        self.uploader.crowns = crowns.into();
 
         let create_texture = |label, side: usize, layers: usize, levels: usize, format| {
             device.create_texture(&wgpu::TextureDescriptor {
@@ -939,7 +970,40 @@ impl VegetationDrawer {
     }
 }
 
+impl Crown {
+    fn measure(vertices: &[PlantVertex], indices: &[u32]) -> Self {
+        const LEFT_OUT_SHARE: f32 = 0.05;
+        const SMALLEST_SIZE: f32 = 0.1;
+        let leaves: Vec<Vec3> = indices
+            .iter()
+            .map(|index| &vertices[*index as usize])
+            .filter(|vertex| vertex.texture_coordinates[0] > BARK_EDGE)
+            .map(|vertex| Vec3::from(vertex.position))
+            .collect();
+        let value_above = |share: f32, value: fn(&Vec3) -> f32| {
+            let mut values: Vec<f32> = leaves.iter().map(value).collect();
+            let index = (values.len().saturating_sub(1) as f32 * share) as usize;
+            if values.is_empty() {
+                return 0.0;
+            }
+            *values.select_nth_unstable_by(index, f32::total_cmp).1
+        };
+        let bottom = value_above(LEFT_OUT_SHARE, |leaf| leaf.y);
+        Self {
+            bottom,
+            top: value_above(1.0 - LEFT_OUT_SHARE, |leaf| leaf.y).max(bottom + SMALLEST_SIZE),
+            radius: value_above(1.0 - LEFT_OUT_SHARE, |leaf| leaf.x.hypot(leaf.z))
+                .max(SMALLEST_SIZE),
+        }
+    }
+}
+
 impl PlantUploader {
+    /// Of a variant, as numbered by the instances.
+    pub fn crown(&self, variant: u8) -> Option<Crown> {
+        self.crowns.get(usize::from(variant)).copied()
+    }
+
     /// With a budget, waits for the frames to have room for the plants.
     pub fn upload(&self, plants: TilePlants, budget: Option<&UploadBudget>) -> PlantedTile {
         let TilePlants {

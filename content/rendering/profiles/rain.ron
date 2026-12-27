@@ -18,7 +18,7 @@
     local_exposure_highlights: 0.2,
     // Colour mood. Neutral: 0, 1 and 1.
     warmth: -0.1,
-    contrast: 0.95,
+    contrast: 1.02,
     saturation: 0.9,
     // Used when the atmosphere is off.
     sun_illuminance_lux: 10000.0,

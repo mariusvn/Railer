@@ -6,8 +6,8 @@
 @group(1) @binding(1) var normal_image: texture_2d<f32>;
 
 // Metres.
-const RADIUS: f32 = 1.2;
-const LARGEST_RADIUS_IN_PIXELS: f32 = 160.0;
+const RADIUS: f32 = 2.0;
+const LARGEST_RADIUS_IN_PIXELS: f32 = 240.0;
 // OCCLUSION_SLICE_COUNT and OCCLUSION_STEP_COUNT come from the quality level.
 // Fits in 16 bits.
 const LARGEST_DISTANCE: f32 = 60000.0;

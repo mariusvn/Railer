@@ -1,9 +1,10 @@
 //! How much of the sky is seen from under what hides it: placed models with room below them, such as a
-//! train shed or a bridge, and tunnels. Everywhere else the sky is open, and the ambient occlusion of
-//! the renderer is enough.
+//! train shed or a bridge, tunnels, and trees. Everywhere else the sky is open, and the ambient
+//! occlusion of the renderer is enough.
 //!
-//! One grid per tile. Each cell holds the visibility at two heights, near the floor and near the
-//! underside of what is above. Must match shaders/sky_visibility.wgsl.
+//! Two grids per tile, for the roofs and for the trees. Each cell under or beside a roof holds the
+//! visibility at two heights, near the floor and near the underside of what is above, and the light
+//! that the ground around receives and sends back up. Must match shaders/sky_visibility.wgsl.
 //!
 //! Positions are relative to the corner of the tile, at its base height: x east, y up, z south.
 
@@ -18,7 +19,11 @@ pub const SKY_CELLS_PER_SIDE: usize = 400;
 const CELL_SIZE: f32 = (TILE_SIZE / SKY_CELLS_PER_SIDE as f64) as f32;
 /// Of the heights in the cells.
 const STEPS_PER_METRE: f32 = 100.0;
-const OPEN_CELL: [u16; 4] = [u16::MAX, 0, 0, 0];
+const OPEN_CELL: SkyCell = [u16::MAX, 0, 0, 255 << 8];
+/// Of half of the height between the underside and the top.
+const THICKNESS_STEPS_PER_METRE: f32 = 5.0;
+/// In the last value of a cell: something is right above it, and stops the rain.
+const COVERED: u16 = 128;
 
 /// Metres above the ground. What is lower, such as a platform or a bench, has nothing below it.
 const LEAST_CLEARANCE: f32 = 2.5;
@@ -28,6 +33,18 @@ const DEPTH_BELOW_UNDERSIDE: f32 = 1.0;
 /// Below this visibility, a cell is inside a closed building. Nobody sees it, and it must not darken
 /// the walls seen from outside.
 const CLOSED_VISIBILITY: f32 = 0.05;
+
+/// Cells around the roofs, from which a part of the sky is hidden too.
+const EDGE_REACH: usize = 2;
+/// Metres between two neighbours that belong to the same roof.
+const LARGEST_ROOF_STEP: f32 = 2.0;
+/// In cells: a ceiling or a trunk receives the light of the ground from about as far as its height.
+const BLUR_REACH: usize = 4;
+
+/// How fast leaves hide the sky, per metre of crown. The crowns are taken as ellipsoids.
+const LEAF_DENSITY: f32 = 0.3;
+/// Of the thickness in the cells, which is an optical depth.
+const THICKNESS_STEPS: f32 = 1000.0;
 
 /// Rays spread so that each one brings as much light to a level surface.
 const RING_COUNT: usize = 8;
@@ -46,15 +63,29 @@ const TUNNEL_FLOOR: f32 = -0.6;
 const PORTAL_RADIUS: f32 = 4.0;
 
 pub type Triangle = [Vec3; 3];
+pub type SkyCell = [u16; 4];
 
 /// Of one tile.
 pub struct SkyGrid {
     /// World height from which those of the cells are counted.
     pub base: f64,
-    /// Rows from north to south. First the visibility near the floor in the low byte, and near the
-    /// underside in the high one. Then the heights of the floor, of the underside and of the top, in
-    /// centimetres.
-    pub cells: Vec<[u16; 4]>,
+    /// Rows from north to south, or empty without any roof. First the visibility near the floor in the
+    /// low byte, and near the underside in the high one. Then the heights of the floor and of the
+    /// underside, in centimetres. Then half of the thickness of what is above in 7 bits, whether it
+    /// covers the cell, and the light of the ground around in the high byte.
+    pub cells: Vec<SkyCell>,
+    /// The same rows, or empty without any tree: thickness of the leaves, then the heights of their top
+    /// and of their bottom, in centimetres.
+    pub canopies: Vec<SkyCell>,
+}
+
+/// The leaves of a tree. `place` is that of its foot, and the heights are above the base of the tile.
+#[derive(Clone, Copy)]
+pub struct Tree {
+    pub place: Vec2,
+    pub bottom: f32,
+    pub top: f32,
+    pub radius: f32,
 }
 
 /// A place along the middle of a tunnel, at the top of the rails.
@@ -70,10 +101,12 @@ impl SkyGrid {
     pub fn openness(&self, place: Vec2, height: f64) -> f64 {
         let cell = place / CELL_SIZE;
         let index = cell.y as usize * SKY_CELLS_PER_SIDE + cell.x as usize;
-        let Some([visibility, _, underside, _]) = self.cells.get(index) else {
+        let Some([visibility, _, underside, details]) = self.cells.get(index) else {
             return 1.0;
         };
-        if height - self.base > f64::from(*underside) / f64::from(STEPS_PER_METRE) {
+        if details & COVERED == 0
+            || height - self.base > f64::from(*underside) / f64::from(STEPS_PER_METRE)
+        {
             1.0
         } else {
             f64::from(visibility & 255) / 255.0
@@ -87,6 +120,15 @@ struct Cover {
     top: f32,
 }
 
+/// A place under a roof, or beside one.
+struct RoofCell {
+    near_floor: f32,
+    near_underside: f32,
+    floor: f32,
+    cover: Cover,
+    is_covered: bool,
+}
+
 /// The first `cover_count` triangles are those under which the sky is looked for. All of them hide it,
 /// like the ground, whose height `ground` gives. Returns nothing when the sky is open everywhere.
 pub fn compute_cells(
@@ -94,30 +136,26 @@ pub fn compute_cells(
     cover_count: usize,
     tunnels: &[TunnelPoint],
     ground: impl Fn(Vec2) -> f32,
-) -> Option<Vec<[u16; 4]>> {
+) -> Option<Vec<SkyCell>> {
     let mut covers: BTreeMap<usize, Cover> = BTreeMap::new();
     for triangle in &triangles[..cover_count] {
         visit_cells_under(triangle, |cell, height| {
             if height > ground(cell_center(cell)) + LEAST_CLEARANCE {
+                let cover = Cover {
+                    underside: height,
+                    top: height,
+                };
                 covers
                     .entry(cell)
-                    .and_modify(|cover| {
-                        cover.underside = cover.underside.min(height);
-                        cover.top = cover.top.max(height);
-                    })
-                    .or_insert(Cover {
-                        underside: height,
-                        top: height,
-                    });
+                    .and_modify(|known| *known = known.with(cover))
+                    .or_insert(cover);
             }
         });
     }
 
-    let mut cells = vec![OPEN_CELL; SKY_CELLS_PER_SIDE * SKY_CELLS_PER_SIDE];
-    let mut is_open = true;
     let tree = ObstacleTree::new(triangles);
     let rays = sky_rays();
-    for (cell, cover) in covers {
+    let look_from = |cell: usize, cover: Cover, is_covered: bool| {
         let center = cell_center(cell);
         let floor = ground(center);
         let visibility_at = |height: f32| {
@@ -129,14 +167,62 @@ pub fn compute_cells(
             visible_count as f32 / rays.len() as f32
         };
         let lowest = floor + HEIGHT_ABOVE_FLOOR;
-        let near_floor = visibility_at(lowest);
-        let near_underside = visibility_at((cover.underside - DEPTH_BELOW_UNDERSIDE).max(lowest));
-        if near_floor.max(near_underside) >= CLOSED_VISIBILITY {
-            cells[cell] = encode_cell(
-                [near_floor, near_underside],
-                [floor, cover.underside, cover.top],
-            );
-            is_open = false;
+        RoofCell {
+            near_floor: visibility_at(lowest),
+            near_underside: visibility_at((cover.underside - DEPTH_BELOW_UNDERSIDE).max(lowest)),
+            floor,
+            cover,
+            is_covered,
+        }
+    };
+    let mut roofs: BTreeMap<usize, RoofCell> = BTreeMap::new();
+    let mut closed = Vec::new();
+    for (&cell, &cover) in &covers {
+        let roof = look_from(cell, cover, true);
+        if roof.is_closed() {
+            closed.push(cell);
+        } else {
+            roofs.insert(cell, roof);
+        }
+    }
+    // A place beside a roof, or under a gap of it, does not see the whole sky either.
+    let mut edges: BTreeMap<usize, Cover> = BTreeMap::new();
+    for (&cell, roof) in &roofs {
+        for (neighbour, _) in neighbours(cell, EDGE_REACH) {
+            if !covers.contains_key(&neighbour) {
+                edges
+                    .entry(neighbour)
+                    .and_modify(|cover| *cover = cover.with(roof.cover))
+                    .or_insert(roof.cover);
+            }
+        }
+    }
+    for (cell, cover) in edges {
+        let roof = look_from(cell, cover, false);
+        if roof.is_closed() {
+            closed.push(cell);
+        } else {
+            roofs.insert(cell, roof);
+        }
+    }
+
+    let mut cells = vec![OPEN_CELL; SKY_CELLS_PER_SIDE * SKY_CELLS_PER_SIDE];
+    let mut is_open = roofs.is_empty();
+    if !is_open {
+        // The light on the ground, then its weight.
+        let mut floors = vec![Vec3::new(1.0, 1.0, 0.0); cells.len()];
+        for (&cell, roof) in &roofs {
+            floors[cell].x = roof.near_floor;
+        }
+        for &cell in &closed {
+            floors[cell] = Vec3::ZERO;
+        }
+        let floors = blur(floors);
+        for &cell in roofs.keys().chain(&closed) {
+            if let Some(roof) = blend_neighbours(&roofs, cell) {
+                let light = floors[cell];
+                cells[cell] = roof.encode(light.x / light.y.max(0.001));
+            }
         }
     }
 
@@ -154,10 +240,17 @@ pub fn compute_cells(
             for column in first.x as usize..end.x.max(0.0) as usize {
                 let cell = row * SKY_CELLS_PER_SIDE + column;
                 if ground(cell_center(cell)) > ceiling {
-                    cells[cell] = encode_cell(
-                        [visibility; 2],
-                        [tunnel.rail.y + TUNNEL_FLOOR, ceiling, ceiling],
-                    );
+                    let roof = RoofCell {
+                        near_floor: visibility,
+                        near_underside: visibility,
+                        floor: tunnel.rail.y + TUNNEL_FLOOR,
+                        cover: Cover {
+                            underside: ceiling,
+                            top: ceiling,
+                        },
+                        is_covered: true,
+                    };
+                    cells[cell] = roof.encode(visibility);
                     is_open = false;
                 }
             }
@@ -166,11 +259,170 @@ pub fn compute_cells(
     (!is_open).then_some(cells)
 }
 
-fn encode_cell(visibility: [f32; 2], heights: [f32; 3]) -> [u16; 4] {
-    let [near_floor, near_underside] =
-        visibility.map(|share| (share.clamp(0.0, 1.0) * 255.0).round() as u16);
-    let [floor, underside, top] = heights.map(|height| (height * STEPS_PER_METRE).round() as u16);
-    [near_floor | (near_underside << 8), floor, underside, top]
+/// How much the trees hide the sky, and between which heights: their leaves, spread around each tree.
+/// Empty without trees.
+// shortcut: the trees of the next tiles are left out, so the shade can change a little along the edge of
+// a tile in the middle of a wood. Plant a margin around the tiles if it is ever seen.
+pub fn compute_canopies(trees: &[Tree]) -> Vec<SkyCell> {
+    if trees.is_empty() {
+        return Vec::new();
+    }
+    // Thickness, then the same times the heights of the top and of the bottom.
+    let mut leaves = vec![Vec3::ZERO; SKY_CELLS_PER_SIDE * SKY_CELLS_PER_SIDE];
+    let last_cell = Vec2::splat((SKY_CELLS_PER_SIDE - 1) as f32);
+    for tree in trees {
+        let volume = TAU / 3.0 * tree.radius * tree.radius * (tree.top - tree.bottom);
+        let thickness = LEAF_DENSITY * volume / (CELL_SIZE * CELL_SIZE);
+        // Shared between the middles of four cells.
+        let position = (tree.place / CELL_SIZE - 0.5).clamp(Vec2::ZERO, last_cell);
+        let first = position.floor().min(last_cell - 1.0);
+        let progress = position - first;
+        let cell = first.y as usize * SKY_CELLS_PER_SIDE + first.x as usize;
+        for (index, share) in [
+            (cell, (1.0 - progress.x) * (1.0 - progress.y)),
+            (cell + 1, progress.x * (1.0 - progress.y)),
+            (cell + SKY_CELLS_PER_SIDE, (1.0 - progress.x) * progress.y),
+            (cell + SKY_CELLS_PER_SIDE + 1, progress.x * progress.y),
+        ] {
+            leaves[index] += Vec3::new(1.0, tree.top, tree.bottom) * (thickness * share);
+        }
+    }
+    blur(leaves)
+        .into_iter()
+        .map(|leaves| {
+            let thickness = leaves.x;
+            if thickness <= 0.0 {
+                return [0; 4];
+            }
+            [
+                (thickness * THICKNESS_STEPS) as u16,
+                (leaves.y / thickness * STEPS_PER_METRE) as u16,
+                (leaves.z / thickness * STEPS_PER_METRE) as u16,
+                0,
+            ]
+        })
+        .collect()
+}
+
+/// Average over about 10 m around each cell, more in its middle.
+fn blur(mut values: Vec<Vec3>) -> Vec<Vec3> {
+    // From west to east, then from north to south.
+    for stride in [1, SKY_CELLS_PER_SIDE] {
+        let source = values.clone();
+        for (index, value) in values.iter_mut().enumerate() {
+            let place = index / stride % SKY_CELLS_PER_SIDE;
+            let line = index - place * stride;
+            let mut sum = Vec3::ZERO;
+            let mut total_weight = 0.0;
+            for other in
+                place.saturating_sub(BLUR_REACH)..(place + BLUR_REACH + 1).min(SKY_CELLS_PER_SIDE)
+            {
+                let weight = (BLUR_REACH + 1 - other.abs_diff(place)) as f32;
+                sum += source[line + other * stride] * weight;
+                total_weight += weight;
+            }
+            *value = sum / total_weight;
+        }
+    }
+    values
+}
+
+/// The cells of a square around one, itself included, and how many steps away they are.
+fn neighbours(cell: usize, reach: usize) -> impl Iterator<Item = (usize, usize)> {
+    let (row, column) = (cell / SKY_CELLS_PER_SIDE, cell % SKY_CELLS_PER_SIDE);
+    let around = move |middle: usize| {
+        middle.saturating_sub(reach)..(middle + reach + 1).min(SKY_CELLS_PER_SIDE)
+    };
+    around(row).flat_map(move |other_row| {
+        around(column).map(move |other_column| {
+            (
+                other_row * SKY_CELLS_PER_SIDE + other_column,
+                other_row.abs_diff(row) + other_column.abs_diff(column),
+            )
+        })
+    })
+}
+
+/// The shader only draws straight lines between the cells, which would show. A closed cell takes the
+/// values of those around it, so that no light comes through the wall. Nothing far from any roof.
+fn blend_neighbours(roofs: &BTreeMap<usize, RoofCell>, cell: usize) -> Option<RoofCell> {
+    let own = roofs.get(&cell);
+    let mut total_weight = 0.0;
+    let mut blended = RoofCell {
+        near_floor: 0.0,
+        near_underside: 0.0,
+        floor: 0.0,
+        cover: Cover {
+            underside: 0.0,
+            top: 0.0,
+        },
+        is_covered: true,
+    };
+    for (neighbour, steps) in neighbours(cell, 1) {
+        let Some(roof) = roofs.get(&neighbour) else {
+            continue;
+        };
+        if own.is_some_and(|own| {
+            (own.cover.underside - roof.cover.underside).abs() > LARGEST_ROOF_STEP
+        }) {
+            continue;
+        }
+        let weight = (4 >> steps) as f32;
+        total_weight += weight;
+        blended.near_floor += roof.near_floor * weight;
+        blended.near_underside += roof.near_underside * weight;
+        blended.floor += roof.floor * weight;
+        blended.cover.underside += roof.cover.underside * weight;
+        blended.cover.top += roof.cover.top * weight;
+    }
+    if total_weight <= 0.0 {
+        return None;
+    }
+    blended.near_floor /= total_weight;
+    blended.near_underside /= total_weight;
+    if let Some(own) = own {
+        blended.floor = own.floor;
+        blended.cover = own.cover;
+        blended.is_covered = own.is_covered;
+    } else {
+        blended.floor /= total_weight;
+        blended.cover.underside /= total_weight;
+        blended.cover.top /= total_weight;
+    }
+    Some(blended)
+}
+
+impl Cover {
+    fn with(self, other: Self) -> Self {
+        Self {
+            underside: self.underside.min(other.underside),
+            top: self.top.max(other.top),
+        }
+    }
+}
+
+impl RoofCell {
+    fn is_closed(&self) -> bool {
+        self.near_floor.max(self.near_underside) < CLOSED_VISIBILITY
+    }
+
+    fn encode(&self, ground_light: f32) -> SkyCell {
+        let [near_floor, near_underside, ground_light] =
+            [self.near_floor, self.near_underside, ground_light]
+                .map(|share| (share.clamp(0.0, 1.0) * 255.0).round() as u16);
+        let Cover { underside, top } = self.cover;
+        let [floor, encoded_underside] =
+            [self.floor, underside].map(|height| (height * STEPS_PER_METRE).round() as u16);
+        let half_thickness =
+            ((top - underside) * 0.5 * THICKNESS_STEPS_PER_METRE).min(127.0) as u16;
+        let covered = if self.is_covered { COVERED } else { 0 };
+        [
+            near_floor | (near_underside << 8),
+            floor,
+            encoded_underside,
+            half_thickness | covered | (ground_light << 8),
+        ]
+    }
 }
 
 fn cell_center(cell: usize) -> Vec2 {
@@ -341,17 +593,15 @@ mod tests {
         [[low, second, third], [low, third, low + across]]
     }
 
-    fn cell_at(cells: &[[u16; 4]], position: Vec2) -> [f32; 5] {
+    fn cell_at(cells: &[SkyCell], position: Vec2) -> SkyCell {
         let place = (position / CELL_SIZE).floor();
-        let [visibility, floor, underside, top] =
-            cells[place.y as usize * SKY_CELLS_PER_SIDE + place.x as usize];
-        [
-            f32::from(visibility & 255) / 255.0,
-            f32::from(visibility >> 8) / 255.0,
-            f32::from(floor) / STEPS_PER_METRE,
-            f32::from(underside) / STEPS_PER_METRE,
-            f32::from(top) / STEPS_PER_METRE,
-        ]
+        cells[place.y as usize * SKY_CELLS_PER_SIDE + place.x as usize]
+    }
+
+    /// Near the floor, near the underside, and of the light of the ground.
+    fn shares_at(cells: &[SkyCell], position: Vec2) -> [f32; 3] {
+        let [visibility, _, _, details] = cell_at(cells, position);
+        [visibility & 255, visibility >> 8, details >> 8].map(|share| f32::from(share) / 255.0)
     }
 
     #[test]
@@ -373,16 +623,50 @@ mod tests {
         let cover_count = triangles.len();
         let cells = compute_cells(triangles, cover_count, &[], |_| 3.0).unwrap();
 
-        let [near_floor, near_underside, floor, underside, top] =
-            cell_at(&cells, Vec2::splat(111.0));
+        let middle = Vec2::splat(111.0);
+        let [near_floor, near_underside, ground_light] = shares_at(&cells, middle);
         // The plate fills 91 % of the light from above at 3.5 m below its middle.
-        assert!((near_floor - 0.09).abs() < 0.06, "{near_floor}");
+        assert!((near_floor - 0.1).abs() < 0.06, "{near_floor}");
         assert!(near_underside < near_floor);
-        assert_eq!([floor, underside, top], [3.0, 8.0, 8.0]);
-        let near_edge = cell_at(&cells, Vec2::new(101.0, 111.0))[0];
+        assert!((near_floor..0.5).contains(&ground_light), "{ground_light}");
+        let [_, floor, underside, details] = cell_at(&cells, middle);
+        assert_eq!([floor, underside, details & 255], [300, 800, COVERED]);
+        let near_edge = shares_at(&cells, Vec2::new(101.0, 111.0))[0];
         assert!((0.3..0.6).contains(&near_edge), "{near_edge}");
-        for open_place in [Vec2::new(97.0, 111.0), Vec2::splat(505.0)] {
-            assert_eq!(cell_at(&cells, open_place)[..2], [1.0, 1.0]);
+        // Beside the plate, a part of the sky is hidden, but the rain falls.
+        let beside = Vec2::new(97.0, 111.0);
+        assert!((0.6..0.95).contains(&shares_at(&cells, beside)[0]));
+        assert_eq!(cell_at(&cells, beside)[3] & COVERED, 0);
+        for open_place in [Vec2::new(90.0, 111.0), Vec2::splat(505.0)] {
+            assert_eq!(cell_at(&cells, open_place), OPEN_CELL);
         }
+    }
+
+    #[test]
+    fn a_wood_is_darker_than_a_lone_tree() {
+        let plane = |east: f32, south: f32| Tree {
+            place: Vec2::new(east, south),
+            bottom: 26.0,
+            top: 34.0,
+            radius: 4.6,
+        };
+        let mut trees: Vec<Tree> = (0..100)
+            .map(|index| {
+                plane(
+                    500.0 + (index % 10) as f32 * 7.0,
+                    500.0 + (index / 10) as f32 * 7.0,
+                )
+            })
+            .collect();
+        trees.push(plane(801.25, 101.25));
+        let cells = compute_canopies(&trees);
+        let light_at = |place| (-f32::from(cell_at(&cells, place)[0]) / THICKNESS_STEPS).exp();
+        let in_wood = light_at(Vec2::splat(531.0));
+        assert!((0.05..0.25).contains(&in_wood), "{in_wood}");
+        let [_, top, bottom, _] = cell_at(&cells, Vec2::splat(531.0));
+        assert!(top.abs_diff(3400) <= 1 && bottom.abs_diff(2600) <= 1);
+        let under_tree = light_at(Vec2::new(801.0, 101.0));
+        assert!((0.4..0.6).contains(&under_tree), "{under_tree}");
+        assert_eq!(cell_at(&cells, Vec2::splat(300.0)), [0; 4]);
     }
 }

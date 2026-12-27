@@ -4,7 +4,7 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec2, DVec3, IVec2, Vec2};
 
-use crate::streaming::{SKY_CELLS_PER_SIDE, SkyGrid};
+use crate::streaming::{SKY_CELLS_PER_SIDE, SkyCell, SkyGrid};
 use crate::terrain::TileCoordinates;
 
 /// Must match the shader. The place of a tile only depends on its coordinates: two tiles closer than
@@ -13,13 +13,16 @@ const TILES_PER_SIDE: i32 = 4;
 const TILE_COUNT: usize = (TILES_PER_SIDE * TILES_PER_SIDE) as usize;
 /// Metres from the camera to the nearest point of the tiles that the shader needs.
 pub const SKY_RANGE: f64 = 1500.0;
+const HAS_ROOFS: u32 = 1;
+const HAS_CANOPIES: u32 = 2;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct SkyTile {
     coordinates: IVec2,
     base: f32,
-    is_filled: u32,
+    /// Never zero for a tile that is shown.
+    content: u32,
 }
 
 #[repr(C)]
@@ -33,26 +36,38 @@ struct SkyWindow {
 pub struct SkyVisibility {
     window: SkyWindow,
     pub uniform_buffer: wgpu::Buffer,
-    texture: wgpu::Texture,
+    cell_texture: wgpu::Texture,
     pub cells: wgpu::TextureView,
+    canopy_texture: wgpu::Texture,
+    pub canopies: wgpu::TextureView,
 }
 
 impl SkyVisibility {
     pub fn new(device: &wgpu::Device) -> Self {
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("sky visibility"),
-            size: wgpu::Extent3d {
-                width: SKY_CELLS_PER_SIDE as u32,
-                height: SKY_CELLS_PER_SIDE as u32,
-                depth_or_array_layers: TILE_COUNT as u32,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba16Uint,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
+        let create_texture = |label| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: SKY_CELLS_PER_SIDE as u32,
+                    height: SKY_CELLS_PER_SIDE as u32,
+                    depth_or_array_layers: TILE_COUNT as u32,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Uint,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            })
+        };
+        let create_view = |texture: &wgpu::Texture| {
+            texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            })
+        };
+        let cell_texture = create_texture("sky visibility");
+        let canopy_texture = create_texture("canopies");
         Self {
             window: SkyWindow::zeroed(),
             uniform_buffer: device.create_buffer(&wgpu::BufferDescriptor {
@@ -61,11 +76,10 @@ impl SkyVisibility {
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
-            cells: texture.create_view(&wgpu::TextureViewDescriptor {
-                dimension: Some(wgpu::TextureViewDimension::D2Array),
-                ..Default::default()
-            }),
-            texture,
+            cells: create_view(&cell_texture),
+            cell_texture,
+            canopies: create_view(&canopy_texture),
+            canopy_texture,
         }
     }
 
@@ -80,37 +94,24 @@ impl SkyVisibility {
             + tile.east.rem_euclid(TILES_PER_SIDE);
         let shown = &mut self.window.tiles[layer as usize];
         let coordinates = IVec2::new(tile.east, tile.south);
-        if shown.is_filled != 0 && shown.coordinates == coordinates {
+        if shown.content != 0 && shown.coordinates == coordinates {
             return;
+        }
+        let mut content = 0;
+        for (texture, cells, flag) in [
+            (&self.cell_texture, &grid.cells, HAS_ROOFS),
+            (&self.canopy_texture, &grid.canopies, HAS_CANOPIES),
+        ] {
+            if !cells.is_empty() {
+                content |= flag;
+                write_layer(queue, texture, layer as u32, cells);
+            }
         }
         *shown = SkyTile {
             coordinates,
             base: grid.base as f32,
-            is_filled: 1,
+            content,
         };
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d {
-                    x: 0,
-                    y: 0,
-                    z: layer as u32,
-                },
-                aspect: wgpu::TextureAspect::All,
-            },
-            bytemuck::cast_slice(&grid.cells),
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some((SKY_CELLS_PER_SIDE * size_of::<[u16; 4]>()) as u32),
-                rows_per_image: None,
-            },
-            wgpu::Extent3d {
-                width: SKY_CELLS_PER_SIDE as u32,
-                height: SKY_CELLS_PER_SIDE as u32,
-                depth_or_array_layers: 1,
-            },
-        );
     }
 
     pub fn prepare_frame(&mut self, queue: &wgpu::Queue, camera: DVec3) {
@@ -120,4 +121,30 @@ impl SkyVisibility {
         self.window.camera_in_tile = (position - tile.corner()).as_vec2();
         queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&self.window));
     }
+}
+
+fn write_layer(queue: &wgpu::Queue, texture: &wgpu::Texture, layer: u32, cells: &[SkyCell]) {
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d {
+                x: 0,
+                y: 0,
+                z: layer,
+            },
+            aspect: wgpu::TextureAspect::All,
+        },
+        bytemuck::cast_slice(cells),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some((SKY_CELLS_PER_SIDE * size_of::<SkyCell>()) as u32),
+            rows_per_image: None,
+        },
+        wgpu::Extent3d {
+            width: SKY_CELLS_PER_SIDE as u32,
+            height: SKY_CELLS_PER_SIDE as u32,
+            depth_or_array_layers: 1,
+        },
+    );
 }

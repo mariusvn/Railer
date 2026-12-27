@@ -13,7 +13,10 @@ use railer_sim::track::Track;
 
 use super::cache::RouteCache;
 use super::plan::horizontal;
-use super::sky_visibility::{SKY_CELLS_PER_SIDE, SkyGrid, Triangle, TunnelPoint, compute_cells};
+use super::sky_visibility::{
+    SKY_CELLS_PER_SIDE, SkyCell, SkyGrid, Tree, Triangle, TunnelPoint, compute_canopies,
+    compute_cells,
+};
 use crate::building_mesh;
 use crate::renderer::{
     PlantUploader, PlantedTile, PreparedMesh, StaticMesh, TileUploader, UploadBudget, UploadedTile,
@@ -22,10 +25,10 @@ use crate::scenery_objects::{LoadedObject, object_instance};
 use crate::terrain::{
     DisplayedTile, GroundTrack, LoadedTile, TILE_SIZE, TerrainSource, TileCoordinates, finest_level,
 };
-use crate::vegetation::{GroundPhoto, Planter, TileGrass, TilePlants};
+use crate::vegetation::{GroundPhoto, HEIGHT_STEPS, Planter, TileGrass, TilePlants};
 
 /// To be increased when the sky visibility is computed or stored in another way.
-const SKY_VERSION: u64 = 1;
+const SKY_VERSION: u64 = 2;
 /// Metres around a tile, or around what hides the sky, where other things can hide it too.
 const SKY_REACH: f64 = 60.0;
 /// Metres around a tile where a building can share a wall with one of the tile.
@@ -164,7 +167,7 @@ impl TileSource {
     ) -> TileVersion {
         let buildings = self.build_buildings(&tile.displayed, is_detailed);
         let sky = if is_detailed {
-            self.find_sky(&tile.displayed, &buildings)
+            self.find_sky(&tile.displayed, &buildings, &plants)
         } else {
             None
         };
@@ -213,8 +216,40 @@ impl TileSource {
         )
     }
 
-    /// Of a detailed tile, from the cache when nothing changed.
-    fn find_sky(&self, ground: &DisplayedTile, buildings: &[StaticMesh]) -> Option<SkyGrid> {
+    /// Of a detailed tile.
+    fn find_sky(
+        &self,
+        ground: &DisplayedTile,
+        buildings: &[StaticMesh],
+        plants: &TilePlants,
+    ) -> Option<SkyGrid> {
+        let trees: Vec<Tree> = plants
+            .cells
+            .iter()
+            .flat_map(|cell| &plants.instances[cell.tall.start as usize..cell.tall.end as usize])
+            .filter_map(|plant| {
+                let crown = self.plant_uploader.crown(plant.variant)?;
+                let scale = plant.scale();
+                let foot = f32::from(plant.height) / HEIGHT_STEPS as f32;
+                Some(Tree {
+                    place: plant.position().as_vec2(),
+                    bottom: foot + crown.bottom * scale,
+                    top: foot + crown.top * scale,
+                    radius: crown.radius * scale,
+                })
+            })
+            .collect();
+        let cells = self.find_roofs(ground, buildings);
+        let canopies = compute_canopies(&trees);
+        (!cells.is_empty() || !canopies.is_empty()).then_some(SkyGrid {
+            base: ground.base,
+            cells,
+            canopies,
+        })
+    }
+
+    /// From the cache when nothing changed. Empty where no roof hides the sky.
+    fn find_roofs(&self, ground: &DisplayedTile, buildings: &[StaticMesh]) -> Vec<SkyCell> {
         let tile = ground.coordinates;
         let corner = DVec3::new(tile.corner().x, ground.base, tile.corner().y);
         let mut triangles = self.object_triangles(ground, corner);
@@ -228,7 +263,7 @@ impl TileSource {
             })
             .collect();
         if triangles.is_empty() && tunnels.is_empty() {
-            return None;
+            return Vec::new();
         }
         let cover_count = triangles.len();
         let corners = || triangles.iter().flatten().map(|corner| corner.xz());
@@ -267,11 +302,11 @@ impl TileSource {
             );
             bytemuck::cast_slice(&cells.unwrap_or_default()).to_vec()
         });
-        let cells: Vec<[u16; 4]> = bytemuck::pod_collect_to_vec(&bytes);
-        (cells.len() == SKY_CELLS_PER_SIDE * SKY_CELLS_PER_SIDE).then_some(SkyGrid {
-            base: ground.base,
-            cells,
-        })
+        let mut cells: Vec<SkyCell> = bytemuck::pod_collect_to_vec(&bytes);
+        if cells.len() != SKY_CELLS_PER_SIDE * SKY_CELLS_PER_SIDE {
+            cells.clear();
+        }
+        cells
     }
 
     /// Of the models that can hide the sky above this tile, from `corner`.

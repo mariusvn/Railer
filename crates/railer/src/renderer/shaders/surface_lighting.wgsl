@@ -42,7 +42,13 @@ fn occlusion_with_bounces(visibility: f32, base_color: vec3<f32>) -> vec3<f32> {
     return clamp(((visibility * a + b) * visibility + c) * visibility, vec3<f32>(visibility), vec3<f32>(1.0));
 }
 
-// `sun_visible` and `sky_visible` go from 0 to 1.
+// Share of what is seen in a reflected direction: of the sky above the horizon, of the lit ground
+// below.
+fn surroundings_towards(direction: vec3<f32>, around: Surroundings) -> f32 {
+    return mix(around.ground, around.sky, smoothstep(-0.25, 0.25, direction.y));
+}
+
+// `sun_visible` and `ambient_occlusion` go from 0 to 1. The second one is what the close surfaces leave.
 fn reflect_light(
     camera_relative_position: vec3<f32>,
     normal: vec3<f32>,
@@ -50,7 +56,8 @@ fn reflect_light(
     metallic: f32,
     material_roughness: f32,
     sun_visible: f32,
-    sky_visible: f32,
+    ambient_occlusion: f32,
+    around: Surroundings,
 ) -> ReflectedLight {
     let roughness = clamp(material_roughness, 0.05, 1.0);
     let diffuse_color = base_color * (1.0 - metallic);
@@ -81,12 +88,18 @@ fn reflect_light(
     let sun_bounces = 1.0 + specular_color * (1.0 / white_reflectance - 1.0);
     let sun_light = sun_color() * normal_dot_sun * sun_visible;
 
-    let reflection_visible = reflection_visibility(normal_dot_camera, sky_visible, roughness);
     let reflected_direction = reflect(-direction_to_camera, normal);
+    let reflection_visible = reflection_visibility(
+        normal_dot_camera,
+        ambient_occlusion * surroundings_towards(reflected_direction, around),
+        roughness,
+    );
 
     var light: ReflectedLight;
     light.diffuse = diffuse_reflectance / PI * (
-        sun_light + sky_irradiance(normal) * occlusion_with_bounces(sky_visible, base_color)
+        sun_light
+            + ambient_irradiance(normal, around.sky, around.ground)
+                * occlusion_with_bounces(ambient_occlusion, base_color)
     );
     light.specular = distribution * shadowing * fresnel * sun_bounces * sun_light
         + specular_reflectance * sky_reflection(reflected_direction, roughness) * reflection_visible;
