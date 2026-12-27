@@ -65,7 +65,7 @@ def wheelset(level, is_motor):
     profile = [(-x, r) for x, r in reversed(axle[1:])] + axle[1:]
     mesh.turned("dirty_steel", "x", (0, 0, 0), [(-661, 0), *profile, (661, 0)], 20)
     for side in SIDES:
-        wheel(mesh, side, 36, TREAD, WHEEL_BODY)
+        wheel(mesh, side, 32, TREAD, WHEEL_BODY)
         wheel_disc(mesh, side, 762, 792)
         wheel_disc(mesh, side, 730, 700)
         journal = [(839, 0), (839, 86), (880, 84), (884, 66), (985, 65), (985, 0)]
@@ -219,8 +219,8 @@ def anti_roll_bar(mesh, side, y, direction, height, link_top):
     length = math.dist(top, bottom)
     spindle(mesh, DUST, bottom, top, [(30, 26), (60, 24), (length - 60, 24), (length - 36, 28)], 12)
     for start in (52, length - 190):
-        ribs = [(start + 12 * index, 32 if index % 2 else 26) for index in range(12)]
-        spindle(mesh, "rubber", bottom, top, ribs, 12)
+        ribs = [(start + 18 * index, 32 if index % 2 else 26) for index in range(8)]
+        spindle(mesh, "rubber", bottom, top, ribs, 10)
     spindle(mesh, CAST, (side * 1154, *top[1:]), (side * 1218, *top[1:]), [(0, 50), (4, 56), (60, 56), (64, 50)], 20)
     spindle(mesh, "rubber", (side * 1150, *top[1:]), (side * 1222, *top[1:]), [(0, 38), (72, 38)], 16)
     bolt(mesh, "galvanised", (side * 1222, *top[1:]), (side, 0, 0), 38, 18)
@@ -232,12 +232,12 @@ def air_spring(mesh, x, y, bottom, top, radius):
     middle = (bottom + top) / 2
     height = top - bottom
     spindle(mesh, FRAME, (x, y, bottom - 2), (x, y, top), [(0, radius * 1.04), (16, radius * 1.04)], 28)
-    spindle(mesh, "rubber", (x, y, bottom), (x, y, top), [(14, radius * 0.72), (height * 0.24, radius * 0.72), (height * 0.27, radius * 0.86)], 28)
+    spindle(mesh, "rubber", (x, y, bottom), (x, y, top), [(14, radius * 0.72), (height * 0.24, radius * 0.72), (height * 0.27, radius * 0.86)], 24)
     bulge = []
     for angle in range(-80, 81, 20):
         turn = math.radians(angle)
         bulge.append((middle - bottom + height * 0.12 + height * 0.3 * math.sin(turn), radius * (0.8 + 0.2 * math.cos(turn))))
-    spindle(mesh, "rubber", (x, y, bottom), (x, y, top), bulge, 32)
+    spindle(mesh, "rubber", (x, y, bottom), (x, y, top), bulge, 24)
     spindle(mesh, FRAME, (x, y, bottom), (x, y, top + 1), [(height - 24, radius * 0.86), (height - 20, radius * 0.92), (height, radius * 0.92)], 28)
 
 

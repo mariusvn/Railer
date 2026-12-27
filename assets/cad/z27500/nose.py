@@ -245,6 +245,8 @@ def recess():
     mesh.polygon("roof_dark", top[::-1])
     mesh.polygon("roof_dark", [(-790, 1000, 1180), (-790, RECESS_END, 1180), (790, RECESS_END, 1180), (790, 1000, 1180)])
     mesh.polygon("roof_dark", [(-1100, RECESS_END, 300), (1100, RECESS_END, 300), (1100, RECESS_END, 1180), (-1100, RECESS_END, 1180)])
+    # Its back, seen from the bogie.
+    mesh.box("roof_dark", (-1100, 1100), (RECESS_END + 4, RECESS_END + 24), (300, 1240))
     for side in (-1, 1):
         points = [(side * 640, 700, 1440), (side * 640, RECESS_END, 1440), (side * 640, RECESS_END, 300), (side * 640, 1000, 300)]
         mesh.polygon("roof_dark", points if side > 0 else points[::-1])

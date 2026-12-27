@@ -7,7 +7,7 @@ from .lettering import stroke, text
 from .train_dimensions import *
 
 
-def door_leaf_details(mesh, first, last, glass, meeting_edge, is_rear, reading):
+def door_leaf_details(mesh, first, last, glass, meeting_edge, is_rear, reading, passenger_class):
     parts = [("window_gasket", 26, 0), ("window_gasket", 24, -5), ("window_gasket", 4, -6), ("window_gasket", -7, -3), ("window_gasket", -9, 13)]
     rounded_moulding(mesh, glass, 60, parts, steps=6)
     low, high = DOOR_HEIGHTS
@@ -42,7 +42,7 @@ def door_leaf_details(mesh, first, last, glass, meeting_edge, is_rear, reading):
     rounded_moulding(mesh, cup, 20, parts, steps=3)
     mesh.patch("body_seam", [place(a, b, -0.6) for a, b in rounded_outline(cup[0] + 5, cup[1] - 5, cup[2] + 5, cup[3] - 5, 16, 3)])
     key_latch(mesh, s, 1255, 17)
-    text(mesh, place, (glass[0] + glass[1]) / 2, 2560, 130, "2", "marking_white", reading, weight=1.1)
+    text(mesh, place, (glass[0] + glass[1]) / 2, 2560, 130, passenger_class, "marking_white", reading, weight=1.1)
     # Top guide of the leaf.
     x = half_width(3098)
     chamfered_box(mesh, "gutter_aluminium", (x - 4, x + 5), (first + 60, last - 60), (3090, 3106), 2)

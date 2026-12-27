@@ -136,9 +136,9 @@ def coil_spring(mesh, material, centre, bottom, top, radius, wire, turns, sides=
 
 
 def bolt(mesh, material, position, direction, size=24, height=14, washer=True):
-    """Hexagonal head standing on a surface, `size` across its corners."""
+    """Hexagonal head standing on a surface, `size` across its corners. Small ones have no washer."""
     direction = unit(direction)
-    if washer:
+    if washer and size > 24:
         spindle(mesh, material, position, shifted(position, direction, 1), [(-2, size * 0.72), (3, size * 0.72)], 8, is_open=True)
     spindle(mesh, material, position, shifted(position, direction, 1), [(-2, size / 2), (height, size / 2)], 6, is_open=True)
 

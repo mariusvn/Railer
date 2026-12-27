@@ -8,7 +8,7 @@ import math
 from ..shared.facets import cross, subtract, unit
 from .body_shape import PANEL_HALF_WIDTH, corner_depth, front_edge, front_panel, nose_half_width
 from .detail_shapes import bolt, chamfered_box, corrugated_hose, rod, rounded_outline, shifted, spindle, tube
-from .exterior import horizontal_seam, rounded_moulding, window_frame
+from .exterior import window_frame
 from .lettering import stroke, text
 from .train_dimensions import *
 
@@ -174,7 +174,7 @@ def half_nose_details(mesh):
     text(mesh, on_nose, 2180, 684, 24, "FREIN", "marking_white")
     nose_screw(mesh, 2180, 592, 13)
     # Cab window: frame, drip rail, and the removable panel below it.
-    window_frame(mesh, CAB_WINDOW, 1, on_nose, (46, 46, 46), has_slots=False)
+    window_frame(mesh, CAB_WINDOW, on_nose, (46, 46, 46), has_slots=False)
     first, last, low, high = CAB_WINDOW
     x = nose_half_width(high + 74)
     mesh.prism("window_frame", "y", [(x - 6, high + 58), (x + 26, high + 54), (x + 28, high + 62), (x + 4, high + 78), (x - 8, high + 80)], (first - 80, last + 80))
@@ -196,8 +196,7 @@ def half_nose_details(mesh):
 
 def panel_details(mesh):
     """On the front panel, both halves."""
-    across_panel = lambda s, z, depth=0: on_panel(s, z, depth)
-    line = lambda points, width: panel_line(mesh, points, width, across_panel)
+    line = lambda points, width: panel_line(mesh, points, width, on_panel)
     line([(-798, 1862), (798, 1862)], 8)
     line([(-798, 2015), (798, 2015)], 15)
     for x in (-250, 250):
@@ -205,9 +204,9 @@ def panel_details(mesh):
     line([(-798, 2342), (798, 2342)], 7)
     for x in (-215, 215, -770, 770, -285, 285):
         for z in (2052, 2310):
-            nose_screw(mesh, x, z, 9, across_panel)
+            nose_screw(mesh, x, z, 9, on_panel)
     for x in (-760, 760, -380, 380):
-        nose_screw(mesh, x, 1500, 9, across_panel)
+        nose_screw(mesh, x, 1500, 9, on_panel)
     # Empty oval badge and a data plate.
     oval = [(112 * math.cos(t), 1936 + 46 * math.sin(t)) for t in (2 * math.pi * k / 28 for k in range(29))]
     stroke(mesh, "gutter_aluminium", lambda s, z, depth: on_panel(s, z, -3), oval, 9)

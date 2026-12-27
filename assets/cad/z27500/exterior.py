@@ -42,9 +42,8 @@ def frame_ring(rectangle, growth, depth, surface=place):
     return [surface(s, z, depth) for s, z in points]
 
 
-def window_frame(mesh, rectangle, reading, surface=place, widths=(78, 100, 74), has_slots=True):
+def window_frame(mesh, rectangle, surface=place, widths=(78, 100, 74), has_slots=True):
     """Bolted metal frame standing out of the body, its rubber, and its drain holes."""
-    none = (0, 0, 0)
     sides, bottom, top = widths
     inner = tuple(width - 5 for width in widths)
     lofted_rings(mesh, "body_seam", [frame_ring(rectangle, tuple(w + 5 for w in widths), -0.8, surface), frame_ring(rectangle, widths, -0.8, surface)])
@@ -310,10 +309,10 @@ def dimension(mesh, s, z, string, reading, height=34):
 
 
 def body_side(mesh, windows, door, displays, reading):
-    for window in windows:
-        window_frame(mesh, window, reading)
+    for index, window in enumerate(windows):
+        window_frame(mesh, window)
         first, last, low, _ = window
-        if last - first > 1000:
+        if last - first > 1000 and index % 2 == 0:
             on_glass = lambda s, z, depth: place(s, z, GLASS_DEPTH - 2)
             s = last - 210 if reading > 0 else first + 210
             text(mesh, on_glass, s, low + 60, 20, "ACCES DE SECOURS", "marking_white", reading)

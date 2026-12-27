@@ -15,12 +15,14 @@ if not __package__:
     __package__ = "assets.cad.z27500"
     importlib.import_module(__package__)
 
-from . import bogies, cars, nose, pantograph, side_layout
+from . import bogies, cars, nose, pantograph, saloon, side_layout
 from .body_shape import front_panel
 from .raw_model import RawModel
 from .train_dimensions import *
 
 RAW_EXPORT = Path(__file__).resolve().parents[3] / "build/cad/z27500.glb"
+FIRST_CLASS_CAR = "m1"
+FIRST_CLASS, SECOND_CLASS = "1", "2"
 OPPOSITE = {"left": "right", "right": "left", "front": "rear", "rear": "front"}
 
 
@@ -28,7 +30,7 @@ def moved(position, offset):
     return tuple(a + b for a, b in zip(position, offset))
 
 
-def add_doors(model, car, car_position, door, is_turned):
+def add_doors(model, car, car_position, door, is_turned, passenger_class):
     """Four leaves. In a car turned by half a turn, left and front become right and rear."""
     for side in ("left", "right"):
         for position in ("front", "rear"):
@@ -36,7 +38,7 @@ def add_doors(model, car, car_position, door, is_turned):
             x = x if side == "left" else -x
 
             def build(level):
-                mesh = cars.left_door_leaves(level, door, is_mirrored=side == "right")[position][0]
+                mesh = cars.left_door_leaves(level, door, is_mirrored=side == "right", passenger_class=passenger_class)[position][0]
                 mesh = mesh if side == "left" else mesh.mirrored()
                 return mesh.half_turned() if is_turned else mesh
 
@@ -45,6 +47,11 @@ def add_doors(model, car, car_position, door, is_turned):
                 x, y = -x, -y
             path = f"car_{car}/door_{car}_{names[0]}_{names[1]}"
             model.moving_part(path, moved(car_position, (x, y, z)), build)
+
+
+def add_saloon(model, name, position, build):
+    """Inside of a car, a node of its own so that the engine chooses its level of detail alone."""
+    model.moving_part(f"car_{name}/saloon_{name}", position, build)
 
 
 def add_motor_car(model, name, position, is_turned):
@@ -64,12 +71,19 @@ def add_motor_car(model, name, position, is_turned):
     model.moving_part(f"car_{name}/wiper_{name}", moved(position, (x, y, z)), blade)
     door = side_layout.MOTOR_DOOR
     shifted_door = (door[0] - MOTOR_CAR_MIDDLE, door[1] - MOTOR_CAR_MIDDLE, *door[2:])
-    add_doors(model, name, position, shifted_door, is_turned)
+    add_doors(model, name, position, shifted_door, is_turned, FIRST_CLASS if name == FIRST_CLASS_CAR else SECOND_CLASS)
+
+    def inside(level):
+        mesh = saloon.motor_saloon(level, first_class=name == FIRST_CLASS_CAR).moved(y=-MOTOR_CAR_MIDDLE)
+        return mesh.half_turned() if is_turned else mesh
+
+    add_saloon(model, name, position, inside)
 
 
 def add_trailer(model, name, position, has_pantograph):
     model.moving_part(f"car_{name}", position, lambda level: cars.trailer(level, has_pantograph))
-    add_doors(model, name, position, side_layout.TRAILER_DOOR, False)
+    add_doors(model, name, position, side_layout.TRAILER_DOOR, False, SECOND_CLASS)
+    add_saloon(model, name, position, saloon.trailer_saloon)
     if has_pantograph:
         path, joint = f"car_{name}", position
         for part, offset, build in (

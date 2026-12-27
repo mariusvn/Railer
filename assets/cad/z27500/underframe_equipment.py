@@ -21,7 +21,7 @@ def sloped_skirt(mesh, start, end, side):
         mesh.prism(CASE, "y", [(side * x, z) for x, z in outline], (first, last))
         for share in (0.12, 0.88):
             y = first + share * (last - first)
-            bolt(mesh, "galvanised", (side * 1296, y, 345), (side * 0.88, 0, -0.47), 20, 6)
+            bolt(mesh, "galvanised", (side * 1296, y, 345), (side * 0.88, 0, -0.47), 20, 6, washer=False)
 
 
 def case(mesh, start, end, x_range, depth, has_louvres=False):
@@ -73,11 +73,6 @@ def under_car(mesh, start, end):
         tube(mesh, "galvanised" if index % 2 else STEEL, [(x, start + 60, LOW + 120), (x, first - 120, LOW - 4), (x, first + 60, LOW - 40), (x, last - 60, LOW - 40), (x, last + 120, LOW - 4), (x, end - 60, LOW + 120)], 15, 6, 1)
     for x in (120, 175, 230):
         tube(mesh, "conduit", [(x, start + 40, LOW + 130), (x, first, LOW - 14), (x, last, LOW - 14), (x, end - 40, LOW + 130)], 20, 6, 1)
-    clamps = round(length / 900)
-    for index in range(clamps):
-        y = first + length * (index + 0.5) / clamps
-        chamfered_box(mesh, "galvanised", (-450, -290), (y - 12, y + 12), (LOW - 62, LOW - 54), 2)
-        chamfered_box(mesh, "galvanised", (90, 260), (y - 12, y + 12), (LOW - 42, LOW - 34), 2)
     # Leads to the bogies.
     for y, direction in ((start, -1), (end, 1)):
         for x in (-560, -500, 520):

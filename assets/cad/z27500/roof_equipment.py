@@ -30,9 +30,9 @@ def fan(mesh, s, top, radius=430):
         corners = ((80, 0, 30), (radius - 40, 0.12, 34), (radius - 40, 0.62, 10), (80, 0.75, 6))
         mesh.patch(STEEL, [(r * math.cos(first + turn), s + r * math.sin(first + turn), top + z) for r, turn, z in corners])
     spindle(mesh, STEEL, (0, s, top), (0, s, top + 40), [(0, 92), (34, 92), (40, 80)], 18, is_open=True)
-    for ring in range(1, 9):
-        r = 60 + ring * (radius - 74) / 8
-        mesh.turned("roof_grille", "z", (0, s, 0), [(top + 50, r - 3), (top + 56, r), (top + 50, r + 3)], 24)
+    for ring in range(1, 8):
+        r = 60 + ring * (radius - 74) / 7
+        mesh.turned("roof_grille", "z", (0, s, 0), [(top + 50, r - 3), (top + 56, r), (top + 50, r + 3)], 20)
     for index in range(8):
         a, b = math.cos(math.pi * index / 4), math.sin(math.pi * index / 4)
         rod(mesh, "roof_grille", (62 * a, s + 62 * b, top + 47), ((radius - 6) * a, s + (radius - 6) * b, top + 47), 4, 4)
@@ -238,7 +238,7 @@ def cable_tray(mesh, start, end, x_positions):
     """Cables laid on the deck, clamped every so often."""
     for index, x in enumerate(x_positions):
         wave = [(x + 9 * math.sin(k * 1.7 + index), start + (end - start) * k / 8, ROOF_DECK + 26) for k in range(9)]
-        tube(mesh, "conduit", wave, 17 + 3 * (index % 3), 6, 1)
+        tube(mesh, "conduit", wave, 17 + 3 * (index % 3), 5, 1)
     low, high = min(x_positions) - 34, max(x_positions) + 34
     for y in range(round(start) + 200, round(end) - 60, 700):
         chamfered_box(mesh, "galvanised", (low, high), (y - 14, y + 14), (ROOF_DECK + 40, ROOF_DECK + 50), 3)

@@ -1,4 +1,4 @@
-"""Parts common to motor cars and trailers: sides, fairings, interior, underframe, gangways, doors."""
+"""Parts common to motor cars and trailers: sides, fairings, underframe, gangways, doors."""
 
 import math
 
@@ -11,8 +11,6 @@ from .walls import edges, inside, opening, pane, wall
 
 WALL_THICKNESS = 90
 GLASS_DEPTH = 14
-# The real floor stays low between the wheels. Here it is raised above the opening of the bogie.
-FLOOR_OVER_BOGIE = JACOBS_CUTOUT_TOP + 20
 SIDE_HEIGHTS = {
     0: [420, 550, 700, 930, 1150, 1250, 1350, 1500, 1700, 1830, 1940, 2100, 2340, 2450, 2750, 2870, 3040, 3120, 3310, 3540],
     1: [420, 700, 930, 1150, 1500, 1830, 2100, 2450, 2750, 3120, 3310, 3540],
@@ -77,38 +75,6 @@ def fairing(level, start, end, slots):
     return mesh
 
 
-def interior_side(start, end, windows, door, floor, cutouts=()):
-    """Inner wall of one side, facing the aisle."""
-    levels = (CEILING, FLOOR_OVER_BOGIE, 1500, 2100, 2450, 2750, *HIGH_GLASS, *LOW_GLASS, *SHORT_GLASS, *DOOR_HEIGHTS)
-    heights = sorted({floor, *(z for z in levels if floor < z <= CEILING)})
-    openings = [*windows, (door[0], door[1], floor - 1, door[3])] if door else windows
-
-    def inner(s, z):
-        return half_width(z) - WALL_THICKNESS, s, z
-
-    sheet = FacetMesh()
-    covered = [(first, last, 0, FLOOR_OVER_BOGIE) for first, last, *_ in cutouts]
-    holes = [*openings, *covered]
-    wall(sheet, inner, heights, edges(holes), fixed(start, end), lambda s, z: None if inside(holes, s, z) else "interior_wall")
-    return sheet.reversed()
-
-
-def bench(mesh, y, floor, facing):
-    """Two seats on the left side. `facing` is -1 towards the front, 1 towards the rear."""
-    back = sorted((y - facing * 60, y - facing * 160))
-    cushion = sorted((y - facing * 60, y + facing * 400))
-    for x_range in ((420, 850), (880, 1310)):
-        mesh.box("interior_seat", x_range, cushion, (floor + 280, floor + 450), without=("bottom",))
-        mesh.box("interior_seat", x_range, back, (floor + 280, floor + 1150), without=("bottom",))
-
-
-def low_floor(mesh, start, end, covered_start, covered_end):
-    """Low floor, a little higher over the Jacobs bogies."""
-    for first, last, z in ((start, covered_start, FLOOR_OVER_BOGIE), (covered_start, covered_end, LOW_FLOOR), (covered_end, end, FLOOR_OVER_BOGIE)):
-        if last > first:
-            flat(mesh, "interior_floor", 1300, first, last, z)
-
-
 def flat(mesh, material, x, start, end, z, up=True):
     points = [(-x, start, z), (x, start, z), (x, end, z), (-x, end, z)]
     mesh.polygon(material, points if up else points[::-1])
@@ -120,6 +86,18 @@ def across(mesh, material, s, low, high, towards_rear, inset=0):
     points = [(half_width(z) - inset, s, z) for z in heights]
     points += [(-x, s, z) for x, _, z in reversed(points)]
     mesh.polygon(material, points[::-1] if towards_rear else points)
+
+
+def end_wall(mesh, level, s, towards_rear, passage):
+    """Outer wall at the end of a body. `passage` is the left half of its opening, from the bottom to the top."""
+    if level == 2:
+        across(mesh, "roof_dark", s, JACOBS_CUTOUT_TOP, FAIRING_BOTTOM, towards_rear)
+        return
+    outer = [(half_width(z), z) for z in (JACOBS_CUTOUT_TOP, *(z for z in SIDE_HEIGHTS[0] if JACOBS_CUTOUT_TOP < z < FAIRING_BOTTOM), FAIRING_BOTTOM)]
+    outline = [(0, JACOBS_CUTOUT_TOP), *outer, (0, FAIRING_BOTTOM), *passage[::-1], (0, passage[0][1])]
+    half = FacetMesh()
+    half.polygon("roof_dark", [(x, s, z) for x, z in (outline[::-1] if towards_rear else outline)])
+    mesh.add(half).add(half.mirrored())
 
 
 def gangway(level, s, direction):
@@ -168,7 +146,7 @@ def underframe(mesh, start, end, slope=350):
     mesh.prism("underframe_grey", "x", outline, (-1250, 1250))
 
 
-def door_leaf(level, first, last, meeting_edge, reading=1):
+def door_leaf(level, first, last, meeting_edge, reading=1, passenger_class="2"):
     """Left side leaf between two positions. `meeting_edge` is the edge that touches the other leaf."""
     mesh = FacetMesh()
     heights = [z for z in SIDE_HEIGHTS[level] if DOOR_HEIGHTS[0] <= z <= 3120]
@@ -197,5 +175,5 @@ def door_leaf(level, first, last, meeting_edge, reading=1):
     rim = FacetMesh()
     opening(rim, place, (first, last, *DOOR_HEIGHTS), heights, 45, "rubber")
     mesh.add(rim.reversed())
-    door_leaf_details(mesh, first, last, glass, meeting_edge, is_rear, reading)
+    door_leaf_details(mesh, first, last, glass, meeting_edge, is_rear, reading, passenger_class)
     return mesh
