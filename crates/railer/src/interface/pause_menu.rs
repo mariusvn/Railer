@@ -1,7 +1,8 @@
 //! Over the driving screen. Mockup: the dialog of docs/ui-mockups/driving.html.
 
 use egui::{
-    Area, Color32, Context, CornerRadius, Id, Order, Rect, Sense, Stroke, StrokeKind, pos2, vec2,
+    Area, Color32, Context, CornerRadius, Id, Order, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
+    pos2, vec2,
 };
 
 use super::style::DARK;
@@ -12,9 +13,16 @@ const WIDTH: f32 = 260.0;
 const CAPTION_HEIGHT: f32 = 31.0;
 const BUTTON_STEP: f32 = 34.0;
 
-pub fn show_pause_menu(context: &Context, can_restart: bool, commands: &mut Vec<PlayerCommand>) {
+/// In the middle of the driving screen, which gets darker. `size` leaves out the caption, but not the
+/// borders on the sides. The contents get the place below the caption.
+pub fn show_dialog(
+    context: &Context,
+    title: &str,
+    size: Vec2,
+    add_contents: impl FnOnce(&mut Ui, Rect),
+) {
     let screen = context.content_rect();
-    Area::new(Id::unique("pause menu"))
+    Area::new(Id::unique("dialog"))
         .order(Order::Foreground)
         .fixed_pos(screen.min)
         .default_size(screen.size())
@@ -25,10 +33,9 @@ pub fn show_pause_menu(context: &Context, can_restart: bool, commands: &mut Vec<
             let shade = Color32::from_rgba_unmultiplied(12, 16, 17, 128);
             ui.painter().rect_filled(screen, CornerRadius::ZERO, shade);
 
-            let height =
-                2.0 + CAPTION_HEIGHT + 2.0 * WINDOW_PADDING + 4.0 * BUTTON_STEP + FIELD_HEIGHT;
-            let top_left = (screen.center() - vec2(WIDTH, height) / 2.0).round();
-            let dialog = Rect::from_min_size(top_left, vec2(WIDTH, height));
+            let size = size + vec2(0.0, 2.0 + CAPTION_HEIGHT);
+            let top_left = (screen.center() - size / 2.0).round();
+            let dialog = Rect::from_min_size(top_left, size);
             ui.painter().rect(
                 dialog,
                 CornerRadius::ZERO,
@@ -38,47 +45,51 @@ pub fn show_pause_menu(context: &Context, can_restart: bool, commands: &mut Vec<
             );
             let inside = dialog.shrink(1.0);
             let caption = Rect::from_min_size(inside.min, vec2(inside.width(), CAPTION_HEIGHT));
-            show_caption(ui, caption, "Paused", &DARK);
-
-            let restart_kind = if can_restart {
-                ButtonKind::Normal
-            } else {
-                ButtonKind::Disabled
-            };
-            for (index, (text, kind, command)) in [
-                (
-                    "Resume",
-                    ButtonKind::Primary,
-                    PlayerCommand::ShowScreen(Screen::Driving),
-                ),
-                (
-                    "Photo mode",
-                    ButtonKind::Normal,
-                    PlayerCommand::ShowScreen(Screen::Photo),
-                ),
-                (
-                    "Options",
-                    ButtonKind::Normal,
-                    PlayerCommand::ShowScreen(Screen::Options),
-                ),
-                ("Restart trip", restart_kind, PlayerCommand::RestartTrip),
-                (
-                    "End trip",
-                    ButtonKind::Normal,
-                    PlayerCommand::ShowScreen(Screen::Launcher),
-                ),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let top = caption.bottom() + WINDOW_PADDING + index as f32 * BUTTON_STEP;
-                let button = Rect::from_min_max(
-                    pos2(inside.left() + WINDOW_PADDING, top),
-                    pos2(inside.right() - WINDOW_PADDING, top + FIELD_HEIGHT),
-                );
-                if show_button(ui, button, text, text, kind, &DARK) {
-                    commands.push(command);
-                }
-            }
+            show_caption(ui, caption, title, &DARK);
+            add_contents(ui, inside.with_min_y(caption.bottom()));
         });
+}
+
+pub fn show_pause_menu(context: &Context, can_restart: bool, commands: &mut Vec<PlayerCommand>) {
+    let restart_kind = if can_restart {
+        ButtonKind::Normal
+    } else {
+        ButtonKind::Disabled
+    };
+    let buttons = [
+        (
+            "Resume",
+            ButtonKind::Primary,
+            PlayerCommand::ShowScreen(Screen::Driving),
+        ),
+        (
+            "Photo mode",
+            ButtonKind::Normal,
+            PlayerCommand::ShowScreen(Screen::Photo),
+        ),
+        (
+            "Options",
+            ButtonKind::Normal,
+            PlayerCommand::ShowScreen(Screen::Options),
+        ),
+        ("Restart trip", restart_kind, PlayerCommand::RestartTrip),
+        (
+            "End trip",
+            ButtonKind::Normal,
+            PlayerCommand::ShowScreen(Screen::Launcher),
+        ),
+    ];
+    let height = 2.0 * WINDOW_PADDING + 4.0 * BUTTON_STEP + FIELD_HEIGHT;
+    show_dialog(context, "Paused", vec2(WIDTH, height), |ui, content| {
+        for (index, (text, kind, command)) in buttons.into_iter().enumerate() {
+            let top = content.top() + WINDOW_PADDING + index as f32 * BUTTON_STEP;
+            let button = Rect::from_min_max(
+                pos2(content.left() + WINDOW_PADDING, top),
+                pos2(content.right() - WINDOW_PADDING, top + FIELD_HEIGHT),
+            );
+            if show_button(ui, button, text, text, kind, &DARK) {
+                commands.push(command);
+            }
+        }
+    });
 }

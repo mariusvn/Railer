@@ -16,6 +16,7 @@ use super::widgets::{
 };
 use crate::catalogue::{Catalogue, find_trip};
 use crate::game::{PlayerCommand, Screen};
+use crate::settings::UserSettings;
 use crate::trip_request::{
     DEFAULT_START_TIME, IntermediateCall, Season, TripRequest, Weather, parse_clock_time,
 };
@@ -29,8 +30,8 @@ const TRAIN_LIST_TOP: f32 = 273.0;
 const DIVIDER_LEFT: f32 = 528.0;
 const TRIP_LEFT: f32 = 541.0;
 const TRIP_WIDTH: f32 = 325.0;
-const STATION_LIST: (f32, f32) = (115.0, 242.0);
-const CONDITIONS_TOP: f32 = 367.0;
+const STATION_LIST: (f32, f32) = (115.0, 206.0);
+const CONDITIONS_TOP: f32 = 331.0;
 const FIELD_STEP: f32 = 36.0;
 
 // Columns of the lists of routes and trains.
@@ -265,7 +266,7 @@ impl Launcher {
         Ok(())
     }
 
-    fn request(&self) -> Option<TripRequest> {
+    fn request(&self, settings: &UserSettings) -> Option<TripRequest> {
         let (origin, others) = self.stations.split_first()?;
         let (destination, between) = others.split_last()?;
         Some(TripRequest {
@@ -289,10 +290,16 @@ impl Launcher {
             season: self.season,
             weather: self.weather,
             weather_conditions: None,
+            safety_systems_isolated: settings.are_safety_systems_isolated,
         })
     }
 
-    pub fn show(&mut self, ui: &mut Ui, commands: &mut Vec<PlayerCommand>) {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        settings: &UserSettings,
+        commands: &mut Vec<PlayerCommand>,
+    ) {
         let content = show_window(ui, WINDOW_SIZE, "Railer", &LIGHT);
         let border = Stroke::new(1.0, LIGHT.border);
         ui.painter().vline(
@@ -302,8 +309,8 @@ impl Launcher {
         );
         self.show_routes(ui, content);
         self.show_trains(ui, content);
-        self.show_trip(ui, content);
-        self.show_footer(ui, content, commands);
+        self.show_trip(ui, content, settings, commands);
+        self.show_footer(ui, content, settings, commands);
     }
 
     fn show_routes(&mut self, ui: &mut Ui, content: Rect) {
@@ -367,7 +374,13 @@ impl Launcher {
         }
     }
 
-    fn show_trip(&mut self, ui: &mut Ui, content: Rect) {
+    fn show_trip(
+        &mut self,
+        ui: &mut Ui,
+        content: Rect,
+        settings: &UserSettings,
+        commands: &mut Vec<PlayerCommand>,
+    ) {
         let left = content.left() + TRIP_LEFT;
         let field = |label_width: f32, top: f32| {
             Rect::from_min_size(
@@ -454,6 +467,18 @@ impl Launcher {
         if let Some(index) = weather {
             self.weather = Weather::ALL[index];
         }
+
+        let safety_field = field(72.0, CONDITIONS_TOP + 3.0 * FIELD_STEP);
+        show_label(ui, safety_field, "Safety");
+        let layout = egui::Layout::left_to_right(egui::Align::Center);
+        let mut safety_ui = child_ui(ui, safety_field.min, safety_field.size(), layout);
+        let mut is_active = !settings.are_safety_systems_isolated;
+        let title = "Speed control and signal repetition";
+        if show_checkbox(&mut safety_ui, &mut is_active, title, &LIGHT).changed() {
+            let mut settings = settings.clone();
+            settings.are_safety_systems_isolated = !is_active;
+            commands.push(PlayerCommand::ChangeSettings(settings));
+        }
         if is_changed {
             self.plan();
         }
@@ -539,7 +564,13 @@ impl Launcher {
         is_changed
     }
 
-    fn show_footer(&self, ui: &Ui, content: Rect, commands: &mut Vec<PlayerCommand>) {
+    fn show_footer(
+        &self,
+        ui: &Ui,
+        content: Rect,
+        settings: &UserSettings,
+        commands: &mut Vec<PlayerCommand>,
+    ) {
         let top = footer_button_top(content);
         let options = Rect::from_min_size(
             pos2(content.left() + WINDOW_PADDING, top),
@@ -567,7 +598,7 @@ impl Launcher {
             show_text_within(ui, message_rect, problem, LIGHT.danger);
             show_button(ui, start, "start", "Start", ButtonKind::Disabled, &LIGHT);
         } else if show_button(ui, start, "start", "Start", ButtonKind::Primary, &LIGHT)
-            && let Some(request) = self.request()
+            && let Some(request) = self.request(settings)
         {
             commands.push(PlayerCommand::StartTrip(request));
         }

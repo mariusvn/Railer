@@ -122,7 +122,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/trip",
         query_parameters: &[],
-        description: "Loads a trip and starts it, whatever the screen. Fields: route (folder of content/routes), train (file of content/consists), origin and destination (platform ids of the route), and if needed between (platforms on the way, in order, which choose the branches; stop is true unless given), start_time (HH:MM), season (spring, summer, autumn, winter), weather (clear, cloudy, rain, fog), weather_conditions (replaces those of weather: cloud_coverage, fog_density and wind, all needed, then rain and wetness, 0 unless given, see /weather).",
+        description: "Loads a trip and starts it, whatever the screen. Fields: route (folder of content/routes), train (file of content/consists), origin and destination (platform ids of the route), and if needed between (platforms on the way, in order, which choose the branches; stop is true unless given), start_time (HH:MM), season (spring, summer, autumn, winter), weather (clear, cloudy, rain, fog), weather_conditions (replaces those of weather: cloud_coverage, fog_density and wind, all needed, then rain and wetness, 0 unless given, see /weather), safety_systems_isolated (true turns off the signal repetition and the speed control).",
         example_arguments: r#"-d '{"route":"test_route","train":"z27500_4_cars","origin":1,"destination":4,"between":[{"platform":3,"stop":true}],"start_time":"08:30"}'"#,
         handler: start_trip,
     },
@@ -178,7 +178,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/screen",
         query_parameters: &[],
-        description: "Chooses the screen. Fields: screen (launcher, which ends the trip, driving, pause_menu, photo, options) and options_page (graphics, sound, controls). The simulation only runs on the driving screen.",
+        description: "Chooses the screen. Fields: screen (launcher, which ends the trip, driving, pause_menu, safety_stop, which also opens by itself once an emergency braking of the safety systems has stopped the train, photo, options) and options_page (graphics, sound, controls). The simulation only runs on the driving screen.",
         example_arguments: r#"-d '{"screen":"pause_menu"}'"#,
         handler: choose_screen,
     },
@@ -428,6 +428,7 @@ fn describe_safety_systems(train: &Train) -> Value {
     let speed_control = train.speed_control().map(|state| {
         json!({
             "permitted_kilometres_per_hour": state.permitted_kilometres_per_hour,
+            "limit_kilometres_per_hour": state.limit_kilometres_per_hour,
             "target": state.target.map(|target| json!({
                 "kilometres_per_hour": target.kilometres_per_hour,
                 "distance": target.distance,

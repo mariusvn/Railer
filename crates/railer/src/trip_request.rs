@@ -34,6 +34,9 @@ pub struct TripRequest {
     /// Replaces the usual conditions of `weather`.
     #[serde(default)]
     pub weather_conditions: Option<WeatherConditions>,
+    /// Turns off the signal repetition and the speed control.
+    #[serde(default)]
+    pub safety_systems_isolated: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]

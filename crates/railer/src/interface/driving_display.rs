@@ -10,18 +10,26 @@ use railer_sim::track::{PathPlatform, PathSection};
 use railer_sim::train::{BrakeHandle, DoorState, Reverser, Train};
 use railer_sim::trip::Trip;
 
+use super::signals::{aspect_order, aspect_title, find_signal, has_signals, show_signal_target};
 use super::style::{DARK, heading_font, text_font};
-use super::widgets::{show_field_frame, show_text, show_text_in, text_width};
+use super::widgets::{
+    show_field_frame, show_paragraph, show_paragraph_in, show_text, show_text_in, text_width,
+};
 use crate::simulation::Simulation;
 
 /// Without the space for the line ahead beside the rest, it goes below.
 const NARROW_WIDTH: f32 = 1240.0;
+const NARROW_WIDTH_WITH_SIGNALS: f32 = 1650.0;
 const WIDE_HEIGHT: f32 = 167.0;
 const NARROW_TOP_HEIGHT: f32 = 141.0;
 
 const SPEED_WIDTH: f32 = 176.0;
+const SIGNAL_WIDTH: f32 = 300.0;
+const SPEED_CONTROL_WIDTH: f32 = 210.0;
 const LEVERS_WIDTH: f32 = 250.0;
 const STATES_WIDTH: f32 = 370.0;
+/// Narrower, its two columns would run into each other.
+const SMALLEST_STATES_WIDTH: f32 = 320.0;
 const PADDING_X: f32 = 14.0;
 const PADDING_Y: f32 = 8.0;
 const LINE_HEIGHT: f32 = 19.6;
@@ -33,6 +41,9 @@ const LIMIT_SIZE: f32 = 18.0;
 /// Three digits: the unit after them never moves.
 const SPEED_VALUE_WIDTH: f32 = 99.0;
 const LEVER_HEIGHT: f32 = 59.2;
+const TARGET_WIDTH: f32 = 68.0;
+const TARGET_STEP: f32 = 18.0;
+const SIGNAL_DISTANCE_SIZE: f32 = 26.0;
 /// Share of the scale of the air brake for a full service braking. The rest is the emergency.
 const FULL_SERVICE_SHARE: f64 = 0.8;
 
@@ -50,9 +61,27 @@ const STOPPING_LANE: (f32, f32) = (68.0, 22.0);
 const GRADIENTS_LANE: (f32, f32) = (90.0, 40.0);
 const TICKS_LANE: (f32, f32) = (130.0, 20.0);
 
-pub fn display_height(screen_width: f32) -> f32 {
-    if screen_width < NARROW_WIDTH {
-        NARROW_TOP_HEIGHT + WIDE_HEIGHT
+pub fn display_height(screen_width: f32, simulation: &Simulation) -> f32 {
+    if is_narrow(screen_width, simulation) {
+        top_height(screen_width, simulation) + WIDE_HEIGHT
+    } else {
+        WIDE_HEIGHT
+    }
+}
+
+fn is_narrow(screen_width: f32, simulation: &Simulation) -> bool {
+    let narrow_width = if has_signals(simulation) {
+        NARROW_WIDTH_WITH_SIGNALS
+    } else {
+        NARROW_WIDTH
+    };
+    screen_width < narrow_width
+}
+
+/// Without the line ahead when it goes below. The highest signals need as much as the line ahead.
+fn top_height(screen_width: f32, simulation: &Simulation) -> f32 {
+    if is_narrow(screen_width, simulation) && !has_signals(simulation) {
+        NARROW_TOP_HEIGHT
     } else {
         WIDE_HEIGHT
     }
@@ -67,33 +96,35 @@ pub fn show_driving_display(ui: &Ui, rect: Rect, simulation: &Simulation) {
         .rect_filled(rect, CornerRadius::ZERO, DARK.window);
     ui.painter().hline(rect.x_range(), rect.top() + 0.5, border);
 
-    let is_narrow = rect.width() < NARROW_WIDTH;
-    let top_height = if is_narrow {
-        NARROW_TOP_HEIGHT
-    } else {
-        WIDE_HEIGHT
-    };
+    let top_height = top_height(rect.width(), simulation);
     let top = Rect::from_min_size(rect.min, vec2(rect.width(), top_height));
-    let column = |left: f32, right: f32| {
-        Rect::from_min_max(
-            pos2(rect.left() + left + PADDING_X, top.top() + 1.0 + PADDING_Y),
-            pos2(rect.left() + right - PADDING_X, top.bottom() - PADDING_Y),
-        )
+    let mut left = rect.left();
+    let mut add_column = |width: f32| {
+        let right = left + width;
+        if right < rect.right() {
+            ui.painter().vline(right - 0.5, top.y_range(), border);
+        }
+        let column = Rect::from_min_max(
+            pos2(left + PADDING_X, top.top() + 1.0 + PADDING_Y),
+            pos2(right - PADDING_X, top.bottom() - PADDING_Y),
+        );
+        left = right;
+        column
     };
-    let levers_right = SPEED_WIDTH + LEVERS_WIDTH;
-    let states_right = if is_narrow {
-        rect.width()
-    } else {
-        levers_right + STATES_WIDTH
-    };
-    show_speed(ui, column(0.0, SPEED_WIDTH), simulation, train, trip);
-    show_levers(ui, column(SPEED_WIDTH, levers_right), train);
-    show_states(ui, column(levers_right, states_right), train);
-    for x in [SPEED_WIDTH, levers_right] {
-        ui.painter()
-            .vline(rect.left() + x - 0.5, top.y_range(), border);
+    let mut free_width = rect.width() - SPEED_WIDTH - LEVERS_WIDTH;
+    show_speed(ui, add_column(SPEED_WIDTH), simulation, train, trip);
+    if has_signals(simulation) {
+        show_next_signal(ui, add_column(SIGNAL_WIDTH), simulation, train);
+        show_speed_control(ui, add_column(SPEED_CONTROL_WIDTH), train);
+        free_width -= SIGNAL_WIDTH + SPEED_CONTROL_WIDTH;
     }
+    show_levers(ui, add_column(LEVERS_WIDTH), train);
 
+    let is_narrow = is_narrow(rect.width(), simulation);
+    let states_width = if is_narrow { free_width } else { STATES_WIDTH };
+    if states_width >= SMALLEST_STATES_WIDTH {
+        show_states(ui, add_column(states_width), train);
+    }
     let line_ahead = if is_narrow {
         ui.painter()
             .hline(rect.x_range(), top.bottom() + 0.5, border);
@@ -102,9 +133,7 @@ pub fn show_driving_display(ui: &Ui, rect: Rect, simulation: &Simulation) {
             pos2(rect.right() - PADDING_X, rect.bottom() - PADDING_Y),
         )
     } else {
-        ui.painter()
-            .vline(rect.left() + states_right - 0.5, top.y_range(), border);
-        column(states_right, rect.width())
+        add_column(free_width - STATES_WIDTH)
     };
     LineAhead::new(line_ahead, simulation, train, trip).show(ui);
 }
@@ -155,6 +184,123 @@ fn show_speed(ui: &Ui, rect: Rect, simulation: &Simulation, train: &Train, trip:
             limit_font,
             DARK.warning,
         );
+    }
+}
+
+fn show_next_signal(ui: &Ui, rect: Rect, simulation: &Simulation, train: &Train) {
+    let text_left = rect.left() + TARGET_WIDTH + 12.0;
+    let title_y = rect.top() + LINE_HEIGHT / 2.0;
+    let title_place = pos2(text_left, title_y);
+    show_text(
+        ui,
+        title_place,
+        Align2::LEFT_CENTER,
+        "Next signal",
+        DARK.muted,
+    );
+    let show_distance = |distance: &str| {
+        show_text_in(
+            ui,
+            pos2(text_left, rect.top() + LINE_HEIGHT + 16.25),
+            Align2::LEFT_CENTER,
+            distance,
+            FontId::new(SIGNAL_DISTANCE_SIZE, heading_font().family),
+            DARK.text,
+        );
+    };
+    let world = &simulation.world;
+    let next_signal = world
+        .signalling
+        .next_signal(&train.path, train.front_distance());
+    let Some((signal, distance)) =
+        next_signal.and_then(|(id, distance)| Some((find_signal(&world.track, id)?, distance)))
+    else {
+        show_distance("-");
+        return;
+    };
+    let aspect = world.signalling.aspect(signal.id);
+    show_signal_target(
+        ui,
+        pos2(rect.left() + TARGET_WIDTH / 2.0, rect.center().y),
+        TARGET_STEP,
+        signal,
+        &aspect.lamps,
+        simulation.displayed_seconds(),
+    );
+    let name_place = pos2(rect.right(), title_y);
+    show_text(
+        ui,
+        name_place,
+        Align2::RIGHT_CENTER,
+        &signal.name,
+        DARK.muted,
+    );
+    show_distance(&format_distance(distance));
+    // Without the rules of the country, the signal is dark and says nothing.
+    if aspect.lamps.is_empty() {
+        return;
+    }
+    let width = rect.right() - text_left;
+    let aspect_bottom = show_paragraph_in(
+        ui,
+        pos2(text_left, rect.top() + 58.5),
+        width,
+        &aspect_title(aspect),
+        heading_font(),
+        DARK.text,
+    );
+    let order_place = pos2(text_left, aspect_bottom + 2.5);
+    show_paragraph(ui, order_place, width, &aspect_order(aspect), DARK.text);
+}
+
+/// What the speed control read at the last balises, not what the line has.
+fn show_speed_control(ui: &Ui, rect: Rect, train: &Train) {
+    let state = train.speed_control();
+    let (title, color) = match state {
+        None if train.are_safety_systems_isolated => ("Isolated", DARK.warning),
+        None => ("None", DARK.text),
+        Some(state) if state.emergency_cause.is_some() => ("Emergency", DARK.danger),
+        Some(state) if state.is_alarm_on => ("Too fast", DARK.danger),
+        Some(state) if state.permitted_kilometres_per_hour.is_none() => {
+            ("No data yet", DARK.warning)
+        }
+        Some(_) => ("Active", DARK.text),
+    };
+    let nothing = || "-".to_owned();
+    let limit = state
+        .and_then(|state| state.limit_kilometres_per_hour)
+        .map_or_else(nothing, |limit| format!("{limit:.0} km/h"));
+    let target = state.and_then(|state| state.target);
+    let (next_limit, next_limit_color) = match target {
+        Some(target) if target.kilometres_per_hour == 0.0 => ("Stop".to_owned(), DARK.warning),
+        Some(target) => (
+            format!("{:.0} km/h", target.kilometres_per_hour),
+            DARK.warning,
+        ),
+        None => (nothing(), DARK.text),
+    };
+    let distance = target.map_or_else(nothing, |target| format_distance(target.distance));
+    show_rows(
+        ui,
+        rect,
+        &[
+            ("Speed control", title.to_owned(), color),
+            ("Limit", limit, DARK.text),
+            ("Next limit", next_limit, next_limit_color),
+            ("Distance", distance, DARK.text),
+        ],
+    );
+}
+
+/// Names and values, spread over the height of the column.
+fn show_rows(ui: &Ui, column: Rect, rows: &[(&str, String, Color32); 4]) {
+    let row_step = (column.height() - LINE_HEIGHT) / 3.0;
+    for (row_index, (name, value, color)) in rows.iter().enumerate() {
+        let y = column.top() + LINE_HEIGHT / 2.0 + row_index as f32 * row_step;
+        let left = pos2(column.left(), y);
+        show_text(ui, left, Align2::LEFT_CENTER, name, DARK.muted);
+        let right = pos2(column.right(), y);
+        show_text(ui, right, Align2::RIGHT_CENTER, value, *color);
     }
 }
 
@@ -290,15 +436,11 @@ fn show_states(ui: &Ui, rect: Rect, train: &Train) {
     ];
     let column_gap = 24.0;
     let column_width = (rect.width() - column_gap) / 2.0;
-    let row_step = (rect.height() - LINE_HEIGHT) / 3.0;
-    for (column_index, rows) in columns.iter().enumerate() {
+    for (column_index, rows) in columns.into_iter().enumerate() {
         let left = rect.left() + column_index as f32 * (column_width + column_gap);
-        for (row_index, (name, value)) in rows.iter().enumerate() {
-            let y = rect.top() + LINE_HEIGHT / 2.0 + row_index as f32 * row_step;
-            show_text(ui, pos2(left, y), Align2::LEFT_CENTER, name, DARK.muted);
-            let right = pos2(left + column_width, y);
-            show_text(ui, right, Align2::RIGHT_CENTER, value, DARK.text);
-        }
+        let column = Rect::from_x_y_ranges(left..=left + column_width, rect.y_range());
+        let rows = rows.map(|(name, value)| (name, value, DARK.text));
+        show_rows(ui, column, &rows);
     }
 }
 

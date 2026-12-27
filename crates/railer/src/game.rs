@@ -60,6 +60,8 @@ pub enum Screen {
     Loading,
     Driving,
     PauseMenu,
+    /// Why the safety systems stopped the train.
+    SafetyStop,
     Photo,
     Options,
     Editor,
@@ -77,6 +79,7 @@ pub enum OptionsPage {
 /// What the player asks for with the mouse.
 pub enum PlayerCommand {
     Press(Action),
+    Hold(Action, bool),
     ShowScreen(Screen),
     ShowOptionsPage(OptionsPage),
     CloseOptions,
@@ -268,6 +271,9 @@ impl GameState {
         }
         if !self.is_paused() {
             self.simulation.advance(frame_time);
+        }
+        if self.screen == Screen::Driving && self.simulation.safety_watch.take_finished_stop() {
+            self.screen = Screen::SafetyStop;
         }
         renderer.cpu_timings.record(CpuStep::Simulation);
         self.update_editor(renderer);
@@ -700,6 +706,10 @@ impl GameState {
                 Ok(())
             }
             PlayerCommand::Press(action) => self.press(action),
+            PlayerCommand::Hold(action, is_held) => {
+                self.input.hold_by_script(action, is_held);
+                Ok(())
+            }
             PlayerCommand::ShowScreen(screen) => self.show_screen(screen),
             PlayerCommand::ShowOptionsPage(page) => {
                 self.options_page = page;
@@ -776,6 +786,15 @@ impl GameState {
                 self.screen != Screen::Loading && self.simulation.player_train().is_some(),
                 "there is no train to drive: start a trip first"
             ),
+            Screen::SafetyStop => ensure!(
+                self.simulation.player_train().is_some()
+                    && self
+                        .simulation
+                        .safety_watch
+                        .last_stop()
+                        .is_some_and(|stop| stop.stopped_distance.is_some()),
+                "the safety systems have not stopped the train"
+            ),
             Screen::Photo => {
                 ensure!(
                     self.screen != Screen::Loading && self.simulation.player_train().is_some(),
@@ -816,7 +835,7 @@ impl GameState {
     pub fn toggle_pause_menu(&mut self) -> anyhow::Result<()> {
         match self.screen {
             Screen::Driving => self.show_screen(Screen::PauseMenu),
-            Screen::PauseMenu => self.show_screen(Screen::Driving),
+            Screen::PauseMenu | Screen::SafetyStop => self.show_screen(Screen::Driving),
             Screen::Loading => self.show_screen(Screen::Launcher),
             Screen::Options => {
                 self.close_options();

@@ -60,9 +60,18 @@ pub fn text_width(ui: &Ui, text: &str) -> f32 {
 
 /// On several lines when needed. Returns the bottom of the text.
 pub fn show_paragraph(ui: &Ui, position: Pos2, width: f32, text: &str, color: Color32) -> f32 {
-    let galley = ui
-        .painter()
-        .layout(text.to_owned(), text_font(), color, width);
+    show_paragraph_in(ui, position, width, text, text_font(), color)
+}
+
+pub fn show_paragraph_in(
+    ui: &Ui,
+    position: Pos2,
+    width: f32,
+    text: &str,
+    font: FontId,
+    color: Color32,
+) -> f32 {
+    let galley = ui.painter().layout(text.to_owned(), font, color, width);
     let bottom = position.y + galley.size().y;
     ui.painter().galley(position, galley, color);
     bottom

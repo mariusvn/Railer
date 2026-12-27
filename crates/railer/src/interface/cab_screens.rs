@@ -3,8 +3,8 @@
 use std::time::{Duration, Instant};
 
 use egui::{
-    Align2, Color32, Context, CornerRadius, FontId, Painter, Pos2, RawInput, Rect, Stroke, pos2,
-    vec2,
+    Align2, Color32, Context, CornerRadius, FontId, Painter, Pos2, RawInput, Rect, Shape, Stroke,
+    Vec2, pos2, vec2,
 };
 
 use super::driving_display::format_distance;
@@ -15,10 +15,47 @@ use crate::game::GameState;
 use crate::renderer::{InterfaceFrame, Renderer};
 
 const REDRAW_INTERVAL: Duration = Duration::from_millis(250);
-/// Lit but blank, until signals exist.
-const KVB_BACKLIGHT: Color32 = Color32::from_rgb(0x26, 0x31, 0x2c);
 /// In hundredths of the height of the screen, like every place and size below.
 const MARGIN: f32 = 6.0;
+
+/// Millimetres, like the sizes below.
+const KVB_SCREEN_SIZE: Vec2 = vec2(79.0, 17.0);
+const KVB_FRAME: Color32 = Color32::from_rgb(0x10, 0x12, 0x13);
+const KVB_WINDOW_MARGIN: f32 = 1.0;
+const KVB_DIGIT_COUNT: usize = 3;
+/// From one digit to the next, as a share of its width.
+const KVB_DIGIT_STEP: f32 = 1.32;
+/// Sideways, as a share of the height.
+const KVB_DIGIT_SLANT: f32 = 0.12;
+const KVB_SEGMENT_GAP: f32 = 0.15;
+const KVB_SEGMENT_THICKNESS_SHARE: f32 = 0.13;
+
+/// A row of digits of the speed control, behind its glass.
+struct DigitWindow {
+    left: f32,
+    width: f32,
+    digit_size: Vec2,
+    glass: Color32,
+    lit: Color32,
+    unlit: Color32,
+}
+
+const AUXILIARY_WINDOW: DigitWindow = DigitWindow {
+    left: 1.5,
+    width: 29.0,
+    digit_size: vec2(6.2, 10.5),
+    glass: Color32::from_rgb(0x2a, 0x24, 0x0c),
+    lit: Color32::from_rgb(0xff, 0xcf, 0x33),
+    unlit: Color32::from_rgb(0x39, 0x31, 0x0f),
+};
+const MAIN_WINDOW: DigitWindow = DigitWindow {
+    left: 40.0,
+    width: 37.5,
+    digit_size: vec2(7.6, 13.0),
+    glass: Color32::from_rgb(0x1a, 0x20, 0x1d),
+    lit: Color32::from_rgb(0x45, 0xef, 0x72),
+    unlit: Color32::from_rgb(0x24, 0x2c, 0x28),
+};
 
 /// Apart from the interface of the window: its texts are drawn on other textures.
 pub struct CabScreens {
@@ -78,8 +115,101 @@ impl CabScreens {
     }
 }
 
-fn draw_kvb(painter: &Painter, rect: Rect, _state: &GameState) {
-    painter.rect_filled(rect, CornerRadius::ZERO, KVB_BACKLIGHT);
+/// Both windows stay dark without data, and when the speed control is isolated.
+fn draw_kvb(painter: &Painter, rect: Rect, state: &GameState) {
+    painter.rect_filled(rect, CornerRadius::ZERO, KVB_FRAME);
+    let speed_control = state
+        .simulation
+        .player_train()
+        .and_then(|train| train.speed_control());
+    let (auxiliary, main) = speed_control.map_or(("", ""), |state| {
+        (state.auxiliary_display, state.main_display)
+    });
+    let unit = (rect.size() / KVB_SCREEN_SIZE).min_elem();
+    let origin = rect.center() - KVB_SCREEN_SIZE * unit / 2.0;
+    for (window, code) in [(AUXILIARY_WINDOW, auxiliary), (MAIN_WINDOW, main)] {
+        let glass = Rect::from_min_size(
+            origin + vec2(window.left, KVB_WINDOW_MARGIN) * unit,
+            vec2(window.width, KVB_SCREEN_SIZE.y - 2.0 * KVB_WINDOW_MARGIN) * unit,
+        );
+        painter.rect_filled(glass, CornerRadius::ZERO, window.glass);
+        let digit_step = window.digit_size.x * KVB_DIGIT_STEP;
+        let code_width = digit_step * (KVB_DIGIT_COUNT - 1) as f32 + window.digit_size.x;
+        let first_digit = glass.center() - vec2(code_width, window.digit_size.y) * unit / 2.0;
+        let characters = code.chars().chain(std::iter::repeat(' '));
+        for (index, character) in characters.take(KVB_DIGIT_COUNT).enumerate() {
+            let top_left = first_digit + vec2(index as f32 * digit_step * unit, 0.0);
+            draw_digit(painter, top_left, unit, &window, character);
+        }
+    }
+}
+
+/// Of seven segments: a at the top, then clockwise to f, and g in the middle.
+fn lit_segments(character: char) -> &'static str {
+    match character {
+        '0' => "abcdef",
+        '8' => "abcdefg",
+        '-' => "g",
+        'b' => "cdefg",
+        'F' => "aefg",
+        'L' => "def",
+        'P' => "abefg",
+        'U' => "bcdef",
+        _ => "",
+    }
+}
+
+fn draw_digit(painter: &Painter, top_left: Pos2, unit: f32, window: &DigitWindow, character: char) {
+    let (width, height) = (window.digit_size.x, window.digit_size.y);
+    let thickness = height * KVB_SEGMENT_THICKNESS_SHARE;
+    let (half_height, half_thickness) = (height / 2.0, thickness / 2.0);
+    let gap = KVB_SEGMENT_GAP;
+    let across = |y: f32| {
+        [
+            (gap + half_thickness, y),
+            (gap + thickness, y - half_thickness),
+            (width - gap - thickness, y - half_thickness),
+            (width - gap - half_thickness, y),
+            (width - gap - thickness, y + half_thickness),
+            (gap + thickness, y + half_thickness),
+        ]
+    };
+    let down = |x: f32, top: f32| {
+        let bottom = top + half_height;
+        [
+            (x, top + gap + half_thickness),
+            (x + half_thickness, top + gap + thickness),
+            (x + half_thickness, bottom - gap - half_thickness),
+            (x, bottom - gap),
+            (x - half_thickness, bottom - gap - half_thickness),
+            (x - half_thickness, top + gap + thickness),
+        ]
+    };
+    let right = width - half_thickness;
+    let lit = lit_segments(character);
+    for (name, corners) in [
+        ('a', across(half_thickness)),
+        ('b', down(right, 0.0)),
+        ('c', down(right, half_height)),
+        ('d', across(height - half_thickness)),
+        ('e', down(half_thickness, half_height)),
+        ('f', down(half_thickness, 0.0)),
+        ('g', across(half_height)),
+    ] {
+        let points = corners
+            .iter()
+            .map(|&(x, y)| {
+                let slant = (half_height - y) * KVB_DIGIT_SLANT;
+                top_left + vec2(x + slant, y) * unit
+            })
+            .collect();
+        let color = if lit.contains(name) {
+            window.lit
+        } else {
+            window.unlit
+        };
+        painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
+    }
 }
 
 fn draw_information(painter: &Painter, rect: Rect, state: &GameState) {

@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::night::{Darkness, SaloonLight, add_headlights, add_tail_lights, add_window_lights};
 use crate::rain::{CabGlass, RailSurface};
 use crate::renderer::{ModelSummary, Renderer};
+use crate::safety_watch::SafetyWatch;
 use crate::scene::{InstanceLight, Lamp, ModelId, ModelInstance};
 use crate::vehicle_animation::{EndLight, VehicleMotion, VehicleRig};
 use crate::weather::WeatherConditions;
@@ -108,6 +109,9 @@ pub struct Simulation {
     pub trip: Option<Trip>,
     /// Of the player's train.
     pub maximum_speed_kilometres_per_hour: Option<f64>,
+    /// That the signal repetition of the player's train gives.
+    pub acknowledge_seconds: Option<f64>,
+    pub safety_watch: SafetyWatch,
     service_braking: ServiceBraking,
     /// One per vehicle of each train.
     vehicle_labels: BTreeMap<TrainId, Vec<VehicleLabel>>,
@@ -134,6 +138,8 @@ impl Simulation {
             is_paused: false,
             trip: None,
             maximum_speed_kilometres_per_hour: None,
+            acknowledge_seconds: None,
+            safety_watch: SafetyWatch::default(),
             service_braking: ServiceBraking {
                 deceleration: 1.0,
                 delay_seconds: 0.0,
@@ -238,6 +244,19 @@ impl Simulation {
         train.controls.headlights_on = true;
         train.settle_moving_parts();
         self.maximum_speed_kilometres_per_hour = maximum_speed(vehicles);
+        self.acknowledge_seconds = vehicles.first().and_then(|leading| {
+            leading
+                .file
+                .equipment
+                .iter()
+                .find_map(|equipment| match equipment {
+                    EquipmentSettings::SignalRepetition(settings) => {
+                        Some(settings.acknowledge_seconds)
+                    }
+                    _ => None,
+                })
+        });
+        self.safety_watch = SafetyWatch::default();
         self.service_braking = ServiceBraking::of(vehicles);
         let labels = self.label_vehicles(vehicles);
         self.hidden_in_cab_view = labels
@@ -310,6 +329,7 @@ impl Simulation {
             self.rails.step();
             self.world.rail_adhesion = self.rails.adhesion();
             self.world.step();
+            self.safety_watch.follow(&self.world, PLAYER_TRAIN);
             self.step_count += 1;
         }
     }
