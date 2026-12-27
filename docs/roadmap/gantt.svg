@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 708" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="12">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 288" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="12">
 <title>Railer: work left to v0.1</title>
-<desc>Gantt chart of 23 tasks. Critical chain: E1, E3, E7, E8, E2, G5, G6, G7.</desc>
-<rect width="1000" height="708" fill="#ffffff"/>
+<desc>Gantt chart of 4 tasks. Critical chain: G6, G7.</desc>
+<rect width="1000" height="288" fill="#ffffff"/>
 <text x="16" y="26" font-size="17" font-weight="600" fill="#191919">Railer: work left to v0.1</text>
 <text x="16" y="45" fill="#666666">Hours of Claude working time from now, 3 agents in parallel. Waiting for the user is not counted.</text>
 <rect x="16" y="56" width="18" height="10" rx="3" fill="#257de0"/>
@@ -12,91 +12,32 @@
 <text x="396" y="65" fill="#191919">How long it can wait</text>
 <path d="M551 55l6 6l-6 6l-6-6z" fill="#f47230"/>
 <text x="566" y="65" fill="#191919">Needed from the user by then</text>
-<path d="M352.0 84V696" stroke="#e4e4e4"/>
+<path d="M352.0 84V276" stroke="#e4e4e4"/>
 <text x="352.0" y="80" text-anchor="middle" font-size="11" fill="#666666">0h</text>
-<path d="M469.0 84V696" stroke="#e4e4e4"/>
-<text x="469.0" y="80" text-anchor="middle" font-size="11" fill="#666666">1h</text>
-<path d="M586.0 84V696" stroke="#e4e4e4"/>
-<text x="586.0" y="80" text-anchor="middle" font-size="11" fill="#666666">2h</text>
-<path d="M703.0 84V696" stroke="#e4e4e4"/>
-<text x="703.0" y="80" text-anchor="middle" font-size="11" fill="#666666">3h</text>
-<path d="M820.0 84V696" stroke="#e4e4e4"/>
-<text x="820.0" y="80" text-anchor="middle" font-size="11" fill="#666666">4h</text>
-<path d="M937.0 84V696" stroke="#e4e4e4"/>
-<text x="937.0" y="80" text-anchor="middle" font-size="11" fill="#666666">5h</text>
+<path d="M515.9 84V276" stroke="#e4e4e4"/>
+<text x="515.9" y="80" text-anchor="middle" font-size="11" fill="#666666">1h</text>
+<path d="M679.8 84V276" stroke="#e4e4e4"/>
+<text x="679.8" y="80" text-anchor="middle" font-size="11" fill="#666666">2h</text>
+<path d="M843.7 84V276" stroke="#e4e4e4"/>
+<text x="843.7" y="80" text-anchor="middle" font-size="11" fill="#666666">3h</text>
 <path d="M16 93.5H980" stroke="#e4e4e4"/>
-<text x="16" y="107" font-weight="600" fill="#191919">5. Route editor</text>
-<text x="16" y="126" fill="#666666">E1</text><text x="52" y="126" fill="#191919">Editor mode: selection, undo, safe saving</text>
-<rect x="352.0" y="116" width="13.1" height="12" rx="3" fill="#257de0"><title>Editor mode: selection, undo, safe saving: 0h00 to 0h07</title></rect>
-<text x="16" y="146" fill="#666666">E3</text><text x="52" y="146" fill="#191919">Track laying with fitted curves</text>
-<rect x="366.1" y="136" width="17.9" height="12" rx="3" fill="#257de0"><title>Track laying with fitted curves: 0h07 to 0h17</title></rect>
-<text x="16" y="166" fill="#666666">E4</text><text x="52" y="166" fill="#191919">Profile editor, bridges, tunnels</text>
-<path d="M375.7 162H392.1" stroke="#b4b4b4" stroke-width="2"/>
-<rect x="367.3" y="156" width="8.4" height="12" rx="3" fill="#b4b4b4"><title>Profile editor, bridges, tunnels: 0h08 to 0h13</title></rect>
-<text x="16" y="186" fill="#666666">E7</text><text x="52" y="186" fill="#191919">Scenery placement</text>
-<rect x="376.7" y="176" width="7.2" height="12" rx="3" fill="#257de0"><title>Scenery placement: 0h13 to 0h17</title></rect>
-<text x="16" y="206" fill="#666666">E8</text><text x="52" y="206" fill="#191919">Test drive from the editor</text>
-<rect x="385.0" y="196" width="3.7" height="12" rx="3" fill="#257de0"><title>Test drive from the editor: 0h17 to 0h19</title></rect>
-<text x="16" y="226" fill="#666666">E2</text><text x="52" y="226" fill="#191919">Overlays for every source</text>
-<rect x="385.0" y="216" width="6.1" height="12" rx="3" fill="#257de0"><title>Overlays for every source: 0h17 to 0h21</title></rect>
-<text x="16" y="246" fill="#666666">G5</text><text x="52" y="246" font-weight="600" fill="#191919">GATE 5: Frontignan - Sète laid out and driven</text>
-<rect x="392.1" y="236" width="138.6" height="12" rx="3" fill="#257de0"><title>GATE 5: Frontignan - Sète laid out and driven: 0h21 to 1h32</title></rect>
-<path d="M16 253.5H980" stroke="#e4e4e4"/>
-<text x="16" y="267" font-weight="600" fill="#191919">6. First section</text>
-<text x="16" y="286" fill="#666666">S1</text><text x="52" y="286" fill="#191919">Route cache and path-based loading</text>
-<path d="M366.3 282H518.7" stroke="#b4b4b4" stroke-width="2"/>
-<rect x="352.0" y="276" width="14.3" height="12" rx="3" fill="#b4b4b4"><title>Route cache and path-based loading: 0h00 to 0h08</title></rect>
-<text x="16" y="306" fill="#666666">S5</text><text x="52" y="306" fill="#191919">Local plant species in Blender</text>
-<path d="M387.4 302H531.6" stroke="#b4b4b4" stroke-width="2"/>
-<rect x="352.0" y="296" width="35.4" height="12" rx="3" fill="#b4b4b4"><title>Local plant species in Blender: 0h00 to 0h19</title></rect>
-<text x="16" y="326" fill="#666666">S4</text><text x="52" y="326" fill="#191919">Grass, trees, impostors, wind</text>
-<path d="M402.7 322H531.6" stroke="#b4b4b4" stroke-width="2"/>
-<rect x="388.4" y="316" width="14.3" height="12" rx="3" fill="#b4b4b4"><title>Grass, trees, impostors, wind: 0h19 to 0h26</title></rect>
-<text x="16" y="346" fill="#666666">S2</text><text x="52" y="346" fill="#191919">Precomputed visibility and sky visibility</text>
-<path d="M401.7 342H531.6" stroke="#b4b4b4" stroke-width="2"/>
-<rect x="389.7" y="336" width="12.0" height="12" rx="3" fill="#b4b4b4"><title>Precomputed visibility and sky visibility: 0h19 to 0h26</title></rect>
-<text x="16" y="366" fill="#666666">G6</text><text x="52" y="366" font-weight="600" fill="#191919">GATE 6: Vic-Mireval - Sète at 400 km/h, batch R3</text>
-<rect x="531.6" y="356" width="239.8" height="12" rx="3" fill="#257de0"><title>GATE 6: Vic-Mireval - Sète at 400 km/h, batch R3: 1h32 to 3h36</title></rect>
-<path d="M16 373.5H980" stroke="#e4e4e4"/>
-<text x="16" y="387" font-weight="600" fill="#191919">7. Rendering polish and v0.1</text>
-<text x="16" y="406" fill="#666666">K1</text><text x="52" y="406" fill="#191919">Content archives, hashes, packaging</text>
-<path d="M396.9 402H772.5" stroke="#b4b4b4" stroke-width="2"/>
-<rect x="392.1" y="396" width="4.9" height="12" rx="3" fill="#b4b4b4"><title>Content archives, hashes, packaging: 0h21 to 0h24</title></rect>
-<text x="16" y="426" fill="#666666">Q1</text><text x="52" y="426" fill="#191919">Motion blur</text>
-<path d="M536.5 422H764.2" stroke="#b4b4b4" stroke-width="2"/>
-<rect x="531.6" y="416" width="4.9" height="12" rx="3" fill="#b4b4b4"><title>Motion blur: 1h32 to 1h35</title></rect>
-<text x="16" y="446" fill="#666666">Q2</text><text x="52" y="446" fill="#191919">Local exposure and colour profiles</text>
-<path d="M537.7 442H764.2" stroke="#b4b4b4" stroke-width="2"/>
-<rect x="531.6" y="436" width="6.1" height="12" rx="3" fill="#b4b4b4"><title>Local exposure and colour profiles: 1h32 to 1h36</title></rect>
-<text x="16" y="466" fill="#666666">Q8</text><text x="52" y="466" fill="#191919">Upscaler</text>
-<path d="M543.6 462H764.2" stroke="#b4b4b4" stroke-width="2"/>
-<rect x="531.6" y="456" width="12.0" height="12" rx="3" fill="#b4b4b4"><title>Upscaler: 1h32 to 1h39</title></rect>
-<text x="16" y="486" fill="#666666">Q5</text><text x="52" y="486" fill="#191919">Rain, wet surfaces, windscreen, wipers</text>
-<path d="M550.7 482H772.5" stroke="#b4b4b4" stroke-width="2"/>
-<rect x="537.5" y="476" width="13.1" height="12" rx="3" fill="#b4b4b4"><title>Rain, wet surfaces, windscreen, wipers: 1h35 to 1h42</title></rect>
-<text x="16" y="506" fill="#666666">Q4</text><text x="52" y="506" fill="#191919">Clouds</text>
-<path d="M547.1 502H772.5" stroke="#b4b4b4" stroke-width="2"/>
-<rect x="538.7" y="496" width="8.4" height="12" rx="3" fill="#b4b4b4"><title>Clouds: 1h36 to 1h41</title></rect>
-<text x="16" y="526" fill="#666666">Q6</text><text x="52" y="526" fill="#191919">Night lighting</text>
-<path d="M553.0 522H772.5" stroke="#b4b4b4" stroke-width="2"/>
-<rect x="544.6" y="516" width="8.4" height="12" rx="3" fill="#b4b4b4"><title>Night lighting: 1h39 to 1h44</title></rect>
-<text x="16" y="546" fill="#666666">Q7</text><text x="52" y="546" fill="#191919">Reflections</text>
-<path d="M556.6 542H772.5" stroke="#b4b4b4" stroke-width="2"/>
-<rect x="548.1" y="536" width="8.4" height="12" rx="3" fill="#b4b4b4"><title>Reflections: 1h41 to 1h45</title></rect>
-<text x="16" y="566" fill="#666666">Q3</text><text x="52" y="566" fill="#191919">Volumetric fog</text>
-<path d="M558.9 562H772.5" stroke="#b4b4b4" stroke-width="2"/>
-<rect x="551.7" y="556" width="7.2" height="12" rx="3" fill="#b4b4b4"><title>Volumetric fog: 1h42 to 1h47</title></rect>
-<text x="16" y="586" fill="#666666">Q9</text><text x="52" y="586" fill="#191919">Quality levels and photo mode</text>
-<path d="M561.3 582H772.5" stroke="#b4b4b4" stroke-width="2"/>
-<rect x="554.0" y="576" width="7.2" height="12" rx="3" fill="#b4b4b4"><title>Quality levels and photo mode: 1h44 to 1h48</title></rect>
-<text x="16" y="606" fill="#666666">G7</text><text x="52" y="606" font-weight="600" fill="#191919">GATE 7: v0.1, polish and performance targets</text>
-<rect x="772.5" y="596" width="206.5" height="12" rx="3" fill="#257de0"><title>GATE 7: v0.1, polish and performance targets: 3h36 to 5h22</title></rect>
-<path d="M16 613.5H980" stroke="#e4e4e4"/>
-<text x="16" y="627" font-weight="600" fill="#191919">Needed from the user</text>
-<text x="16" y="646" fill="#666666">U6</text><text x="52" y="646" fill="#191919">First test drive and feedback</text>
-<path d="M392.1 636l6 6l-6 6l-6-6z" fill="#f47230"><title>First test drive and feedback</title></path>
-<text x="16" y="666" fill="#666666">U7</text><text x="52" y="666" fill="#191919">Test on a mid-range graphics card</text>
-<path d="M772.5 656l6 6l-6 6l-6-6z" fill="#f47230"><title>Test on a mid-range graphics card</title></path>
-<text x="16" y="686" fill="#666666">U8</text><text x="52" y="686" fill="#191919">Answers from SNCF, Region, Alstom, Compagnons</text>
-<path d="M772.5 676l6 6l-6 6l-6-6z" fill="#f47230"><title>Answers from SNCF, Region, Alstom, Compagnons</title></path>
+<text x="16" y="107" font-weight="600" fill="#191919">6. First section</text>
+<text x="16" y="126" fill="#666666">G6</text><text x="52" y="126" font-weight="600" fill="#191919">GATE 6: Vic-Mireval - Sète at 400 km/h, batch R3</text>
+<rect x="352.0" y="116" width="336.3" height="12" rx="3" fill="#257de0"><title>GATE 6: Vic-Mireval - Sète at 400 km/h, batch R3: 0h00 to 2h04</title></rect>
+<path d="M16 133.5H980" stroke="#e4e4e4"/>
+<text x="16" y="147" font-weight="600" fill="#191919">7. Rendering polish and v0.1</text>
+<text x="16" y="166" fill="#666666">Q8</text><text x="52" y="166" fill="#191919">Upscaler</text>
+<path d="M369.2 162H677.8" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="352.0" y="156" width="17.2" height="12" rx="3" fill="#b4b4b4"><title>Upscaler: 0h00 to 0h07</title></rect>
+<text x="16" y="186" fill="#666666">Q9</text><text x="52" y="186" fill="#191919">Quality levels and photo mode</text>
+<path d="M380.7 182H689.3" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="370.2" y="176" width="10.6" height="12" rx="3" fill="#b4b4b4"><title>Quality levels and photo mode: 0h07 to 0h11</title></rect>
+<text x="16" y="206" fill="#666666">G7</text><text x="52" y="206" font-weight="600" fill="#191919">GATE 7: v0.1, polish and performance targets</text>
+<rect x="689.3" y="196" width="289.7" height="12" rx="3" fill="#257de0"><title>GATE 7: v0.1, polish and performance targets: 2h04 to 3h50</title></rect>
+<path d="M16 213.5H980" stroke="#e4e4e4"/>
+<text x="16" y="227" font-weight="600" fill="#191919">Needed from the user</text>
+<text x="16" y="246" fill="#666666">U7</text><text x="52" y="246" fill="#191919">Test on a mid-range graphics card</text>
+<path d="M689.3 236l6 6l-6 6l-6-6z" fill="#f47230"><title>Test on a mid-range graphics card</title></path>
+<text x="16" y="266" fill="#666666">U8</text><text x="52" y="266" fill="#191919">Answers from SNCF, Region, Alstom, Compagnons</text>
+<path d="M689.3 256l6 6l-6 6l-6-6z" fill="#f47230"><title>Answers from SNCF, Region, Alstom, Compagnons</title></path>
 </svg>
