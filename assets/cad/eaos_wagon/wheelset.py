@@ -3,7 +3,7 @@ import math
 import build123d as bd
 from cad import model, paint
 
-from steel_shapes import assembly, origin_marker, steel, turned
+from ..shared.steel_shapes import assembly, origin_marker, steel, turned
 
 # (distance from the middle of the axle, radius): flange inside, 1360 mm between backs,
 # rolling circle of radius 460 at 750 mm.

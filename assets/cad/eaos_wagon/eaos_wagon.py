@@ -5,11 +5,11 @@ from pathlib import Path
 import build123d as bd
 from cad import export, model
 
-from body import body
-from bogie import bogie
-from steel_shapes import assembly, origin_marker
-from wagon_dimensions import BOGIE_WHEELBASE, PIVOT_DISTANCE, WHEEL_RADIUS
-from wheelset import wheelset
+from ..shared.steel_shapes import assembly, origin_marker
+from .body import body
+from .bogie import bogie
+from .wagon_dimensions import BOGIE_WHEELBASE, PIVOT_DISTANCE, WHEEL_RADIUS
+from .wheelset import wheelset
 
 
 RAW_EXPORT = Path(__file__).resolve().parents[3] / "build/cad/eaos_wagon.glb"

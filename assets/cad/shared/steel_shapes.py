@@ -12,13 +12,34 @@ APPEARANCES = {
     "bogie_steel": ("#574C43", 0.2, 0.8),
     "bare_steel": ("#A39E97", 0.9, 0.35),
     "safety_yellow": ("#D6A216", 0.0, 0.6),
+    "livery": ("#FFFFFF", 0.0, 0.35),
+    "window_band": ("#0C0E10", 0.0, 0.12),
+    "dark_panel": ("#2B2E31", 0.0, 0.5),
+    "skirt_paint": ("#5F6468", 0.1, 0.5),
+    "cast_iron": ("#3A3733", 0.4, 0.65),
+    "coupler_steel": ("#45484A", 0.5, 0.5),
+    "rubber": ("#141414", 0.0, 0.9),
+    "roof_equipment": ("#4A4C4C", 0.2, 0.75),
+    "roof_dark": ("#1D1E1E", 0.1, 0.85),
+    "headlight": ("#D5D9DB", 0.1, 0.15),
+    "tail_light": ("#4F0F10", 0.0, 0.2),
+    "carbon": ("#1A1A1A", 0.0, 0.7),
+    "insulator": ("#7A3B26", 0.0, 0.3),
+    "interior_floor": ("#4B4F55", 0.0, 0.85),
+    "interior_wall": ("#C9C7BF", 0.0, 0.7),
+    "interior_ceiling": ("#DEDDD8", 0.0, 0.8),
+    "interior_seat": ("#3C5668", 0.0, 0.9),
+    "glass": ("#1A2226", 0.0, 0.05),
 }
+OPACITIES = {"glass": 0.35}
 
 
 def steel(material_name):
     colour, metallic, roughness = APPEARANCES[material_name]
     material = metals.custom_metal(material_name, density=7850)
     material.pbr = material.pbr.override(color=colour, metalness=metallic, roughness=roughness)
+    if material_name in OPACITIES:
+        material.pbr = material.pbr.override(opacity=OPACITIES[material_name])
     return material
 
 

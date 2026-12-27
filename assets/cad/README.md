@@ -2,6 +2,12 @@
 
 From the project root. The `cad` command comes with text-to-cad (`cad.cmd` in Git Bash).
 
+A group becomes a moving part when it contains `origin_marker()`, placed on its axis. A group named `LOD1` or `LOD2` inside it is a level of detail made by hand; the others are reduced automatically.
+
+`shared/` holds the helpers used by several vehicles. `assets/`, `assets/cad/` and the vehicle folders are Python packages, so that the scripts can import it.
+
+## Eaos wagon
+
 ```powershell
 cad run assets/cad/eaos_wagon/eaos_wagon.py
 
@@ -10,4 +16,17 @@ cad run assets/cad/eaos_wagon/eaos_wagon.py
 
 The first command writes `build/cad/eaos_wagon.glb`, the second the final model. The second fails with a non-zero exit code if a node is missing.
 
-A group becomes a moving part when it contains `origin_marker()`, placed on its axis.
+## Z 27500
+
+```powershell
+cad run assets/cad/z27500/z27500.py
+
+python assets/cad/z27500/livery.py
+
+$doors = foreach ($car in "m1", "r1", "r2", "m2") { foreach ($side in "left", "right") { foreach ($end in "front", "rear") { "door_${car}_${side}_$end" } } }
+$bogies = 1..5 | ForEach-Object { "bogie_$_" }
+$wheelsets = 1..10 | ForEach-Object { "wheelset_$_" }
+& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --factory-startup --python assets/blender/optimize.py -- --input build/cad/z27500.glb --output content-packs/vehicles/z27500/model.glb --max-triangles 100000 --texture livery=livery.png --unwrap assets/cad/z27500/livery_projection.py --expect car_m1 car_r1 car_r2 car_m2 $bogies $wheelsets $doors pantograph_lower_arm pantograph_upper_arm pantograph_head wiper_m1 wiper_m2
+```
+
+`livery.py` needs Pillow. It overwrites `livery.png` and `livery_template.png` in `content-packs/vehicles/z27500/`: skip it to keep a livery made by hand.

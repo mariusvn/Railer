@@ -5,10 +5,19 @@ blender --background --python assets/blender/optimize.py -- --input RAW.glb --ou
 text-to-cad exports a flat list of parts named by their path, such as `bogie_1/wheelset_1/axle`.
 A group that contains a small part called `origin` is a moving part: all its geometry becomes one
 node named after the group, with its origin at the marker. Groups without a marker are merged
-into the moving part that contains them.
+into the moving part that contains them. A group called `LOD1` or `LOD2` inside a moving part is
+that level of detail made by hand, used instead of an automatic reduction.
+
+Options for painted models:
+--texture MATERIAL=FILE     base colour image of a material, a path relative to the output model.
+                            The model only refers to the file, so it can be replaced.
+--unwrap MODULE.py          Python file with `texture_coordinates(node, position, centre, normal)`.
+                            It returns (u, v), v downwards, for a corner of a face of a textured
+                            material. Positions are in the axes and millimetres of text-to-cad.
 """
 
 import argparse
+import importlib.util
 import json
 import math
 import re
@@ -34,7 +43,17 @@ def parse_arguments():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--expect", nargs="+", required=True, help="names of the nodes the model must contain")
     parser.add_argument("--max-triangles", type=int, help="fail above this count at full detail")
+    parser.add_argument("--texture", action="append", default=[], metavar="MATERIAL=FILE")
+    parser.add_argument("--unwrap", type=Path, metavar="MODULE.py")
     return parser.parse_args(sys.argv[sys.argv.index("--") + 1 :])
+
+
+def load_unwrap(path):
+    sys.path.insert(0, str(path.resolve().parent))
+    specification = importlib.util.spec_from_file_location("unwrap", path)
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    return module.texture_coordinates
 
 
 def without_counter(name):
@@ -79,8 +98,16 @@ def plain_material(source, materials):
         shader = material.node_tree.nodes["Principled BSDF"].inputs
         for factor in ("Base Color", "Metallic", "Roughness"):
             shader[factor].default_value = original[factor].default_value
+        opacity = original["Alpha"].default_value
+        if opacity < 1:
+            shader["Alpha"].default_value = opacity
+            material.surface_render_method = "BLENDED"
         materials[name] = material
     return materials[name]
+
+
+def is_open(geometry):
+    return any(edge.is_boundary for edge in geometry.edges)
 
 
 def cleaned_mesh(part, origin, materials):
@@ -94,10 +121,27 @@ def cleaned_mesh(part, origin, materials):
     geometry.from_mesh(mesh)
     bmesh.ops.remove_doubles(geometry, verts=geometry.verts, dist=WELD_DISTANCE)
     bmesh.ops.dissolve_degenerate(geometry, edges=geometry.edges, dist=WELD_DISTANCE)
-    bmesh.ops.recalc_face_normals(geometry, faces=geometry.faces)
+    if not is_open(geometry):
+        bmesh.ops.recalc_face_normals(geometry, faces=geometry.faces)
     geometry.to_mesh(mesh)
     geometry.free()
     return mesh
+
+
+def unwrap(mesh, node, origin, textured, texture_coordinates):
+    """Texture coordinates of the faces of textured materials."""
+    names = {index for index, material in enumerate(mesh.materials) if material in textured}
+    if not names:
+        return
+    layer = mesh.uv_layers.new(name="UVMap")
+    for polygon in mesh.polygons:
+        if polygon.material_index not in names:
+            continue
+        centre, normal = (polygon.center + origin) * 1000, polygon.normal
+        for loop in polygon.loop_indices:
+            position = (mesh.vertices[mesh.loops[loop].vertex_index].co + origin) * 1000
+            u, v = texture_coordinates(node, position, centre, normal)
+            layer.data[loop].uv = (u, 1 - v)
 
 
 def shade_by_angle(mesh):
@@ -171,6 +215,11 @@ def remove_small_pieces(mesh, smallest_share):
     geometry.free()
 
 
+def add_hand_made_level(node, suffix, meshes):
+    level = join_group(node.name + suffix, meshes)
+    level.parent = node
+
+
 def add_detail_level(node, suffix, share, smallest_share):
     target = triangle_count(node.data) * share
     level = bpy.data.objects.new(node.name + suffix, node.data.copy())
@@ -187,22 +236,35 @@ def add_detail_level(node, suffix, share, smallest_share):
     shade_by_angle(level.data)
 
 
-def build_nodes(parts):
+def hand_made_suffix(path, group):
+    """`_LOD1` for a part of the `LOD1` group of a moving part, or an empty text."""
+    first = without_counter(path[len(group) + 1 :].partition("/")[0])
+    return f"_{first}" if any(first == suffix[1:] for suffix, *_ in DETAIL_LEVELS) else ""
+
+
+def build_nodes(parts, textured_names=(), texture_coordinates=None):
     origins, parts = find_moving_parts(parts)
-    meshes, materials = {group: [] for group in origins}, {}
+    meshes, materials = {(group, ""): [] for group in origins}, {}
     for part in parts:
         group = enclosing_group(part.name, origins)
         if group is None:
             raise ValueError(f"part {part.name} is in no group with an '{ORIGIN_MARKER}' marker")
-        meshes[group].append(cleaned_mesh(part, origins[group], materials))
+        mesh = cleaned_mesh(part, origins[group], materials)
+        if texture_coordinates:
+            textured = [materials[name] for name in textured_names if name in materials]
+            unwrap(mesh, group.rpartition("/")[2], origins[group], textured, texture_coordinates)
+        meshes.setdefault((group, hand_made_suffix(part.name, group)), []).append(mesh)
     bpy.data.batch_remove(list(bpy.data.objects))
-    nodes = {group: join_group(group.rpartition("/")[2], pieces) for group, pieces in meshes.items()}
+    nodes = {group: join_group(group.rpartition("/")[2], meshes[group, ""]) for group in origins}
     for group, node in nodes.items():
         parent = enclosing_group(group, origins)
         node.location = origins[group] - (origins[parent] if parent else Vector())
         node.parent = nodes.get(parent)
         for level in DETAIL_LEVELS:
-            add_detail_level(node, *level)
+            if (group, level[0]) in meshes:
+                add_hand_made_level(node, level[0], meshes[group, level[0]])
+            else:
+                add_detail_level(node, *level)
     for material in list(bpy.data.materials):
         if material not in materials.values():
             bpy.data.materials.remove(material)
@@ -214,6 +276,25 @@ def read_gltf_header(path):
     data = path.read_bytes()
     length = struct.unpack_from("<I", data, 12)[0]
     return json.loads(data[20 : 20 + length])
+
+
+def refer_to_textures(path, textures):
+    """Point materials at image files that stay outside the model."""
+    data = path.read_bytes()
+    length = struct.unpack_from("<I", data, 12)[0]
+    gltf, rest = json.loads(data[20 : 20 + length]), data[20 + length :]
+    gltf["samplers"] = [{"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071}]
+    for index, (name, file) in enumerate(textures.items()):
+        gltf.setdefault("images", []).append({"name": name, "uri": file})
+        gltf.setdefault("textures", []).append({"sampler": 0, "source": index})
+        material = next(material for material in gltf["materials"] if material["name"] == name)
+        factors = material["pbrMetallicRoughness"]
+        factors["baseColorTexture"] = {"index": index}
+        factors["baseColorFactor"] = [1, 1, 1, 1]
+    header = json.dumps(gltf, separators=(",", ":")).encode()
+    header += b" " * (-len(header) % 4)
+    chunks = struct.pack("<II", len(header), 0x4E4F534A) + header + rest
+    path.write_bytes(struct.pack("<III", 0x46546C67, 2, 12 + len(chunks)) + chunks)
 
 
 def check_output(path, expected, max_triangles):
@@ -239,15 +320,19 @@ def check_output(path, expected, max_triangles):
 
 def main():
     arguments = parse_arguments()
-    build_nodes(import_parts(arguments.input))
+    textures = dict(item.split("=", 1) for item in arguments.texture)
+    texture_coordinates = load_unwrap(arguments.unwrap) if arguments.unwrap else None
+    build_nodes(import_parts(arguments.input), textures, texture_coordinates)
     arguments.output.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.export_scene.gltf(
         filepath=str(arguments.output.resolve()),
         export_format="GLB",
-        export_texcoords=False,
+        export_texcoords=texture_coordinates is not None,
         export_animations=False,
         export_yup=True,
     )
+    if textures:
+        refer_to_textures(arguments.output, textures)
     check_output(arguments.output, arguments.expect, arguments.max_triangles)
 
 

@@ -6,10 +6,10 @@ In this file +X is the side being modelled and +Y its right-hand end seen from o
 import build123d as bd
 from cad import model, paint
 
-from steel_shapes import (
+from ..shared.steel_shapes import (
     assembly, bar, box, cylinder, finish, half_turn, mirrored, origin_marker, prism, steel, turned,
 )  # fmt: skip
-from wagon_dimensions import (
+from .wagon_dimensions import (
     BUFFER_FACE, BUFFER_HEIGHT, BUFFER_SPACING, CHORD_BOTTOM, CHORD_END, DOOR_CENTRE, DOOR_HALF_WIDTH,
     DOOR_HEIGHTS, DOOR_JAMBS, DRAW_HOOK_HEIGHT, FLOOR_HEIGHT, HALF_LOADING_WIDTH, HALF_WIDTH_OVER_CHORD,
     PIVOT_DISTANCE, RIB_FACE, SHEET_THICKNESS, SIDE_RIBS, SILL_FACE, SILL_HEIGHTS, TOP_HEIGHT, UNDERFRAME_END,

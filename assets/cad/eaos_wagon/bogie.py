@@ -4,8 +4,8 @@ import math
 
 from cad import model
 
-from steel_shapes import assembly, bar, box, cylinder, mirrored, prism, turned
-from wagon_dimensions import BOGIE_WHEELBASE, JOURNAL_CENTRE, WHEEL_RADIUS
+from ..shared.steel_shapes import assembly, bar, box, cylinder, mirrored, prism, turned
+from .wagon_dimensions import BOGIE_WHEELBASE, JOURNAL_CENTRE, WHEEL_RADIUS
 
 STEEL = "bogie_steel"
 AXLE_POSITION = BOGIE_WHEELBASE / 2
