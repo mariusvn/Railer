@@ -1,6 +1,7 @@
 mod actions;
 mod app;
 mod audio;
+mod building_mesh;
 mod cab;
 mod cameras;
 mod catalogue;
@@ -12,6 +13,7 @@ mod game;
 mod input;
 mod interface;
 mod loading;
+mod platform_mesh;
 mod renderer;
 mod scene;
 mod scenery_objects;

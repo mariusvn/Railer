@@ -59,11 +59,11 @@ const MAST_TOP: f64 = 7.4;
 /// A mast needs this much room from the middle of any other track.
 const MAST_CLEARANCE: f64 = 2.6;
 
-struct Material {
-    base_color: [f32; 3],
-    metallic: f32,
-    roughness: f32,
-    casts_shadow: bool,
+pub struct Material {
+    pub base_color: [f32; 3],
+    pub metallic: f32,
+    pub roughness: f32,
+    pub casts_shadow: bool,
 }
 
 const POLISHED_STEEL: Material = Material {
@@ -424,7 +424,7 @@ struct ProfileEdge {
 
 const QUAD_INDICES: [u32; 6] = [0, 1, 2, 0, 2, 3];
 
-fn vertex(position: DVec3, normal: DVec3, axis_offset: DVec3, half_width: f64) -> Vertex {
+pub fn vertex(position: DVec3, normal: DVec3, axis_offset: DVec3, half_width: f64) -> Vertex {
     Vertex {
         position: position.as_vec3().to_array(),
         normal: normal.as_vec3().normalize_or(Vec3::Y).to_array(),
@@ -434,15 +434,15 @@ fn vertex(position: DVec3, normal: DVec3, axis_offset: DVec3, half_width: f64) -
     }
 }
 
-struct MeshBuilder {
-    origin: DVec3,
+pub struct MeshBuilder {
+    pub origin: DVec3,
     vertices: Vec<Vertex>,
     /// Triangles of each material, in the order in which materials were first used.
     parts: Vec<(&'static Material, Vec<u32>)>,
 }
 
 impl MeshBuilder {
-    fn new(origin: DVec3) -> Self {
+    pub fn new(origin: DVec3) -> Self {
         Self {
             origin,
             vertices: Vec::new(),
@@ -451,7 +451,7 @@ impl MeshBuilder {
     }
 
     /// Counter-clockwise seen from the visible side.
-    fn add_triangles(
+    pub fn add_triangles(
         &mut self,
         material: &'static Material,
         vertices: impl IntoIterator<Item = Vertex>,
@@ -473,7 +473,7 @@ impl MeshBuilder {
     }
 
     /// Corners are in world space, counter-clockwise seen from the visible side.
-    fn add_quad(&mut self, material: &'static Material, corners: [DVec3; 4]) {
+    pub fn add_quad(&mut self, material: &'static Material, corners: [DVec3; 4]) {
         let normal = (corners[2] - corners[0])
             .cross(corners[3] - corners[1])
             .normalize_or(DVec3::Y);
@@ -597,7 +597,7 @@ impl MeshBuilder {
         self.add_triangles(material, vertices, indices);
     }
 
-    fn finish(self) -> StaticMesh {
+    pub fn finish(self) -> StaticMesh {
         let mut indices = Vec::new();
         let parts = self
             .parts

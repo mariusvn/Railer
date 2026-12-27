@@ -531,6 +531,7 @@ impl EditCommand {
                     height: *height,
                     source: None,
                     is_edited: false,
+                    usage: None,
                 }));
             }
             Self::AddVegetation {
@@ -1011,6 +1012,7 @@ fn import_buildings(
                     .unwrap_or(USUAL_BUILDING_HEIGHT),
                 source: Some(reference),
                 is_edited: false,
+                usage: feature.usage.clone(),
             }));
         }
     }

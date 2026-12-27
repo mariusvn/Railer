@@ -37,6 +37,7 @@ use crate::cameras::View;
 use crate::driving::LeverMemory;
 use crate::game::{GameState, LoadedRoute, Screen};
 use crate::loading::track_points;
+use crate::platform_mesh::build_platform_meshes;
 use crate::renderer::Renderer;
 use crate::scene::{Camera, ModelId, ModelInstance};
 use crate::scenery_objects::object_instance;
@@ -537,6 +538,9 @@ impl Editor {
         }
         renderer.clear_static_meshes();
         for mesh in build_track_meshes(track, &self.survey.track) {
+            renderer.add_static_mesh(mesh);
+        }
+        for mesh in build_platform_meshes(&self.survey.track) {
             renderer.add_static_mesh(mesh);
         }
         self.drawn_track = Some(Arc::clone(track));

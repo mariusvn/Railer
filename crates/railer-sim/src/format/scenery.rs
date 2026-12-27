@@ -88,6 +88,9 @@ pub struct GeneratedBuilding {
     /// Changed by the author since it was imported: a new import leaves it alone.
     #[serde(default)]
     pub is_edited: bool,
+    /// As written in the source, such as `Résidentiel`.
+    #[serde(default)]
+    pub usage: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]

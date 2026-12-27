@@ -14,9 +14,11 @@ use railer_sim::track::Track;
 use railer_sim::trip::Trip;
 use railer_sim::world::World;
 
+use crate::building_mesh::build_building_meshes;
 use crate::catalogue::load_consist;
 use crate::editor::finish_interrupted_save;
 use crate::game::{CurrentTrip, GameState, LoadedRoute};
+use crate::platform_mesh::build_platform_meshes;
 use crate::renderer::Renderer;
 use crate::scenery_objects::place_objects;
 use crate::simulation::{LoadedVehicle, ensure_content_name, load_track, load_vehicles};
@@ -306,6 +308,15 @@ fn load_surroundings(
     }
     for mesh in build_track_meshes(&content.track_file, &content.track) {
         renderer.add_static_mesh(mesh);
+    }
+    for mesh in build_platform_meshes(&content.track) {
+        renderer.add_static_mesh(mesh);
+    }
+    if let Some(scenery) = &content.scenery {
+        let ground_height = |east, north| terrain.ground_height(east, north);
+        for mesh in build_building_meshes(&scenery.buildings, &content.track, ground_height) {
+            renderer.add_static_mesh(mesh);
+        }
     }
     let track_points = track_points(&content.track);
     state.loaded_route = Some(LoadedRoute {
