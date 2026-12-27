@@ -665,8 +665,9 @@ impl Layout {
         let front = gantry.front;
         let feet = [left, right].map(|offset| place_at(offset) + ground);
         let start = Place::facing(feet[0] + DVec3::Y * beam_offset.y, front);
-        for foot in feet {
-            self.add_part("gantry_post", Place::facing(foot, front), None);
+        // The bracket and the ladder of a post are on the side of the tracks.
+        for (foot, post_front) in feet.into_iter().zip([front, -front]) {
+            self.add_part("gantry_post", Place::facing(foot, post_front), None);
             self.placement.feet.push(foot);
         }
         // The pieces are shortened a little to fill the whole width.
