@@ -22,6 +22,7 @@ mod platform_mesh;
 mod processor_cores;
 mod rain;
 mod renderer;
+mod safety_watch;
 mod scene;
 mod scenery_objects;
 mod settings;

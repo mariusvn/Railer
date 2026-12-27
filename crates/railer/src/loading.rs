@@ -255,6 +255,9 @@ impl Loading {
         let trip = Trip::find(&content.track, &self.request.calls(), train_length)?;
         state.simulation.world = World::new(content.track);
         state.simulation.start_trip(trip, &content.vehicles)?;
+        if let Some(train) = state.simulation.player_train_mut() {
+            train.are_safety_systems_isolated = self.request.safety_systems_isolated;
+        }
         state.current_trip = Some(CurrentTrip {
             request: self.request.clone(),
             train_name: self.train_name.clone(),

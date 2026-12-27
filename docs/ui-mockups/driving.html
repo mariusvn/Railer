@@ -84,11 +84,12 @@
   dialog .actions { display: flex; flex-direction: column; gap: 6px; padding: 12px; }
 
   @media (max-width: 1650px) {
-    .display { grid-template-columns: 176px 300px 210px 250px minmax(0, 1fr); }
+    /* Always high enough for the highest signal, so that nothing moves from one signal to the next. */
+    .display { grid-template-columns: 176px 300px 210px 250px minmax(0, 1fr); grid-template-rows: 166px auto; }
     .line-ahead { grid-column: 1 / -1; border-top: 1px solid var(--border); }
   }
   @media (max-width: 760px) {
-    .display { grid-template-columns: 1fr; overflow: auto; max-height: 55vh; }
+    .display { grid-template-columns: 1fr; grid-template-rows: none; overflow: auto; max-height: 55vh; }
   }
 </style>
 </head>
@@ -281,6 +282,8 @@ const states = {
   siding: ["Siding", 12, "Cv 747", "95 m", "shuntingStop", ["Active", 30, "Stop", "95 m"]],
   alarm: ["Alarm: too fast", 97, "C721", "390 m", "stop", ["Too fast", 150, "Stop", "390 m"], ["danger", `<strong>Too fast</strong><span>97 km/h, 88 allowed here</span>`]],
   emergency: ["Emergency braking", 64, "C721", "160 m", "stop", ["Emergency", 150, "Stop", "160 m"], ["danger", `<strong>Emergency braking</strong><span>Too fast before a closed signal</span>`]],
+  notAcknowledged: ["Emergency braking: signal not acknowledged", 88, "C721", "1.1 km", "stop", ["Active", 150, "Stop", "1.1 km"],
+    ["danger", `<strong>Emergency braking</strong><span>Signal not acknowledged</span><button>Acknowledge<span class="key">Enter</span></button>`]],
   noData: ["No data yet", 34, "S 91,4", "740 m", "clear", ["No data yet"]],
   isolated: ["Speed control isolated", 137, "S 93,7", "1.4 km", "clear", ["Isolated"]],
 };

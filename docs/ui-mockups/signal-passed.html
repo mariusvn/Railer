@@ -52,7 +52,9 @@ const states = {
   fast: ["Too fast before a closed signal", "Train stopped by the speed control", ["C", ["red_1", "red_2"]], "Too fast before a closed signal",
     [["Speed", "99 km/h, 88 allowed"], ["Next signal", "C771, carré (absolute stop)"], ["Stopped", "160 m before it"]], [powerOff, release, ["Stop before the signal, wait until it opens", ""]]],
   limit: ["Above the speed limit", "Train stopped by the speed control", null, "Above the speed limit",
-    [["Speed", "104 km/h, 90 allowed"], ["Limit", "From KP 103.916"], ["Stopped", "KP 104.012"]], [powerOff, release, ["90 km/h at most", ""]]],
+    [["Speed", "104 km/h, 90 allowed"], ["Stopped", "480 m farther"]], [powerOff, release, ["90 km/h at most", ""]]],
+  lowerLimit: ["Too fast before a lower limit", "Train stopped by the speed control", null, "Too fast before a lower limit",
+    [["Speed", "142 km/h, 131 allowed"], ["Next limit", "90 km/h"], ["Stopped", "420 m before it"]], [powerOff, release, ["90 km/h at most from the next limit", ""]]],
   acknowledge: ["Signal not acknowledged", "Train stopped by the signal repetition", ["A", ["yellow_1"]], "Signal not acknowledged",
     [["Signal", "S 99,2, avertissement (caution)"], ["Time to answer", "4 s"], ["Stopped", "740 m past it"]], [["Acknowledge: press, then release", "Enter"], ["Be able to stop at the next signal", ""]]],
 };

@@ -197,6 +197,13 @@ fn a_driver_who_respects_the_speeds_hears_nothing() {
     acknowledge(&mut world);
     let target = train(&world).speed_control().unwrap().target.unwrap();
     let distance_left = ZONE_START - train(&world).front_distance();
+    let limit_here = |world: &World| {
+        train(world)
+            .speed_control()
+            .unwrap()
+            .limit_kilometres_per_hour
+    };
+    assert_eq!(limit_here(&world), Some(160.0));
     assert_eq!(target.kilometres_per_hour, 90.0);
     assert!((target.distance - distance_left).abs() < 1.0);
 
@@ -213,6 +220,7 @@ fn a_driver_who_respects_the_speeds_hears_nothing() {
         {
             permitted_in_zone = state.permitted_kilometres_per_hour;
             assert_eq!(permitted_in_zone, Some(90.0));
+            assert_eq!(limit_here(&world), Some(90.0));
         }
     }
     assert!(permitted_in_zone.is_some());

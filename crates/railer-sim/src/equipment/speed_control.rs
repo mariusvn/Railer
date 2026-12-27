@@ -12,7 +12,7 @@ use crate::format::{ensure_not_negative, ensure_positive};
 use crate::world::STEP_SECONDS;
 
 /// Kilometres per hour, after a closed signal that may be passed.
-const ON_SIGHT_SPEED: f64 = 30.0;
+pub const ON_SIGHT_SPEED: f64 = 30.0;
 /// Metres left to pass a closed signal, once the driver has pressed the button.
 const PASS_ALLOWANCE_LENGTH: f64 = 100.0;
 /// Metres per second.
@@ -36,8 +36,10 @@ pub struct SpeedControlSettings {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SpeedControlState {
-    /// Missing until the first balises.
+    /// Now, to respect all that the balises have announced. Missing until the first ones.
     pub permitted_kilometres_per_hour: Option<f64>,
+    /// The limit that holds here, whatever comes next.
+    pub limit_kilometres_per_hour: Option<f64>,
     /// The next lower speed, or closed signal, that the balises have announced.
     pub target: Option<SpeedTarget>,
     /// Up to three characters, yellow, on the left.
@@ -235,6 +237,14 @@ impl SpeedControl {
         };
         let excess = kilometres_per_hour - permitted;
         self.state.permitted_kilometres_per_hour = Some(permitted);
+        let limits_here = self
+            .limits
+            .iter()
+            .filter(|limit| limit.start <= self.odometer);
+        let limit_here = limits_here
+            .map(|limit| limit.kilometres_per_hour)
+            .fold(maximum_speed, f64::min);
+        self.state.limit_kilometres_per_hour = Some(limit_here);
         self.state.is_alarm_on = excess > self.settings.alarm_margin_kilometres_per_hour;
         if self.state.emergency_cause.is_none()
             && excess > self.settings.emergency_margin_kilometres_per_hour

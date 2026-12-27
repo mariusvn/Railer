@@ -106,6 +106,18 @@ pub const ACTIONS: [ActionDescription; 23] = [
         Some(GamepadInput::East),
     ),
     describe(
+        Action::Acknowledge,
+        "Acknowledge signal",
+        KeyCode::Enter,
+        Some(GamepadInput::RightShoulder),
+    ),
+    describe(
+        Action::PassClosedSignal,
+        "Pass closed signal",
+        KeyCode::KeyC,
+        None,
+    ),
+    describe(
         Action::DirectionForward,
         "Direction forward",
         KeyCode::KeyR,
@@ -148,18 +160,6 @@ pub const ACTIONS: [ActionDescription; 23] = [
         "Wipers",
         KeyCode::KeyV,
         Some(GamepadInput::West),
-    ),
-    describe(
-        Action::Acknowledge,
-        "Acknowledge signal",
-        KeyCode::Enter,
-        Some(GamepadInput::RightShoulder),
-    ),
-    describe(
-        Action::PassClosedSignal,
-        "Pass closed signal",
-        KeyCode::KeyC,
-        None,
     ),
     describe(
         Action::CabView,

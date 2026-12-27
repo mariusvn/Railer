@@ -27,6 +27,9 @@ pub struct UserSettings {
     /// Blurs what is out of focus in the external views.
     #[serde(default)]
     pub external_depth_of_field: bool,
+    /// Of the next trip: the signal repetition and the speed control then leave the train alone.
+    #[serde(default)]
+    pub are_safety_systems_isolated: bool,
     pub sound: SoundSettings,
     /// Physical keys, named after the US layout.
     keyboard: BTreeMap<Action, KeyCode>,
@@ -65,6 +68,7 @@ impl Default for UserSettings {
             quality: Quality::default(),
             upscaling: Upscaling::default(),
             external_depth_of_field: false,
+            are_safety_systems_isolated: false,
             sound: SoundSettings {
                 master_volume: 80,
                 own_train_volume: 100,

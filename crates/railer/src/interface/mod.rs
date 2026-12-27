@@ -10,6 +10,9 @@ mod loading_screen;
 mod options;
 mod pause_menu;
 mod photo_mode;
+mod safety_alert;
+mod safety_message;
+mod signals;
 mod status_bar;
 mod style;
 mod tool_panel;
@@ -38,6 +41,8 @@ use loading_screen::show_loading_screen;
 use options::Options;
 use pause_menu::show_pause_menu;
 use photo_mode::show_photo_mode;
+use safety_alert::show_safety_alert;
+use safety_message::show_safety_message;
 use status_bar::{STATUS_BAR_HEIGHT, show_status_bar};
 use tool_panel::PANEL_WIDTH;
 use train_forces::show_train_forces;
@@ -56,6 +61,9 @@ pub struct Interface {
     debug_panel: DebugPanel,
     /// Only while a route is edited.
     editor: Option<editor::EditorInterface>,
+    /// The mouse holds the acknowledge button down: now, and as the game knows it.
+    is_acknowledge_held: bool,
+    was_acknowledge_held: bool,
     pub cab_screens: CabScreens,
 }
 
@@ -78,6 +86,8 @@ impl Interface {
             options: None,
             debug_panel: DebugPanel::default(),
             editor: None,
+            is_acknowledge_held: false,
+            was_acknowledge_held: false,
             cab_screens: CabScreens::new(),
         }
     }
@@ -110,10 +120,11 @@ impl Interface {
             let _ = self.window_state.on_window_event(window, event);
             return true;
         }
-        // While driving, keys never move from button to button nor press one: they drive.
+        // While driving, keys never move from button to button nor press one: they drive. The driver
+        // may still hold the one that acknowledges when the message of the safety systems opens.
         let is_key = matches!(event, WindowEvent::KeyboardInput { .. });
         if is_key
-            && matches!(screen, Screen::Driving | Screen::Photo)
+            && matches!(screen, Screen::Driving | Screen::SafetyStop | Screen::Photo)
             && !self.context.text_edit_focused()
         {
             return false;
@@ -135,7 +146,12 @@ impl Interface {
     ) -> (InterfaceFrame, Vec<PlayerCommand>) {
         self.cab_screens.refresh(state, renderer);
         let input = self.window_state.take_egui_input(window);
-        let (mut output, commands) = self.run(input, state, renderer);
+        let (mut output, mut commands) = self.run(input, state, renderer);
+        if self.is_acknowledge_held != self.was_acknowledge_held {
+            self.was_acknowledge_held = self.is_acknowledge_held;
+            let command = PlayerCommand::Hold(Action::Acknowledge, self.is_acknowledge_held);
+            commands.push(command);
+        }
         let platform_output = std::mem::take(&mut output.platform_output);
         self.window_state
             .handle_platform_output(window, platform_output);
@@ -176,14 +192,19 @@ impl Interface {
         if state.editor.is_none() {
             self.editor = None;
         }
+        self.is_acknowledge_held = false;
         let mut commands = Vec::new();
         let context = self.context.clone();
         context.set_theme(match state.screen {
-            Screen::Driving | Screen::PauseMenu | Screen::Photo | Screen::Editor => Theme::Dark,
+            Screen::Driving
+            | Screen::PauseMenu
+            | Screen::SafetyStop
+            | Screen::Photo
+            | Screen::Editor => Theme::Dark,
             Screen::Launcher | Screen::Loading | Screen::Options => Theme::Light,
         });
         let output = context.run_ui(input, |ui| match state.screen {
-            Screen::Launcher => self.launcher.show(ui, &mut commands),
+            Screen::Launcher => self.launcher.show(ui, &state.settings, &mut commands),
             Screen::Editor => {
                 if let Some(edited) = &state.editor {
                     self.editor
@@ -203,10 +224,14 @@ impl Interface {
             Screen::Photo => {
                 show_photo_mode(ui.ctx(), state, renderer.window_image_size(), &mut commands);
             }
-            Screen::Driving | Screen::PauseMenu => {
+            Screen::Driving | Screen::PauseMenu | Screen::SafetyStop => {
                 self.show_driving_screen(ui.ctx(), state, renderer, &mut commands);
-                if state.screen == Screen::PauseMenu {
-                    show_pause_menu(ui.ctx(), state.current_trip.is_some(), &mut commands);
+                match state.screen {
+                    Screen::PauseMenu => {
+                        show_pause_menu(ui.ctx(), state.current_trip.is_some(), &mut commands);
+                    }
+                    Screen::SafetyStop => show_safety_message(ui.ctx(), state, &mut commands),
+                    _ => {}
                 }
             }
         });
@@ -227,7 +252,7 @@ impl Interface {
         let screen = context.content_rect();
         let status_top = screen.bottom() - STATUS_BAR_HEIGHT;
         let display_top = if state.is_driving_display_open() {
-            status_top - display_height(screen.width())
+            status_top - display_height(screen.width(), &state.simulation)
         } else {
             status_top
         };
@@ -247,6 +272,11 @@ impl Interface {
             show_fixed_area(context, "driving display", display_rect, |ui| {
                 show_driving_display(ui, display_rect, &state.simulation);
             });
+        }
+
+        // The message says the same, and more.
+        if state.screen != Screen::SafetyStop {
+            self.is_acknowledge_held = show_safety_alert(context, display_top, state);
         }
 
         let mut view_top = screen.top();
