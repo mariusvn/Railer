@@ -116,6 +116,9 @@ fn equivalent_distance(climb: f32, distance: f32, scale_height: f32) -> f32 {
 // all along the ray: within 2% of the full computation up to 10 km with a high sun, 5% with a sun
 // 5 degrees high.
 fn aerial_perspective(color: vec3<f32>, camera_relative_position: vec3<f32>) -> vec3<f32> {
+    if frame.has_haze == 0u {
+        return color;
+    }
     let metres = length(camera_relative_position);
     if atmosphere.is_enabled == 0u {
         let fade = smoothstep(SIMPLE_FADE_START, SIMPLE_FADE_END, metres);

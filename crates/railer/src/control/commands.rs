@@ -790,7 +790,7 @@ fn take_screenshot(input: &CommandInput, game: &mut RunningGame) -> CommandResul
     {
         state.scene.camera = camera;
     }
-    state.update_vegetation(renderer);
+    state.prepare_image(renderer);
     renderer
         .take_screenshot(&state.scene, width, height, interface)
         .map(CommandOutput::Image)
