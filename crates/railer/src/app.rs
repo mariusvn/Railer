@@ -17,6 +17,7 @@ use crate::input::InputState;
 use crate::interface::Interface;
 use crate::renderer::{CpuStep, Renderer};
 use crate::settings::{FrameRateLimit, SoundSettings, UserSettings, WindowMode};
+use crate::vegetation::PlantLibrary;
 
 const CONTROL_PORT: u16 = 4777;
 /// Without a displayed frame, nothing waits for the screen and the loop would use a whole core.
@@ -83,7 +84,11 @@ impl RunningGame {
             // The status bar and the launcher need this much.
             .with_min_inner_size(LogicalSize::new(1100.0, 600.0));
         let window = Arc::new(event_loop.create_window(window_attributes)?);
-        let renderer = Renderer::new(window.clone()).context("cannot start the renderer")?;
+        let mut renderer = Renderer::new(window.clone()).context("cannot start the renderer")?;
+        match PlantLibrary::read(Path::new("content-packs/plants")) {
+            Ok(library) => renderer.load_plants(&library),
+            Err(error) => log::error!("no plants but the grass: {error:#}"),
+        }
         let settings = UserSettings::load();
         let mut game = Self {
             window_mode: WindowMode::Windowed,
@@ -123,6 +128,7 @@ impl RunningGame {
                 log::warn!("{error:#}");
             }
         }
+        self.state.update_vegetation(&mut self.renderer);
         if self
             .renderer
             .render_to_window(&self.state.scene, interface_frame)?

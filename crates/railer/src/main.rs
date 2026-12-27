@@ -23,6 +23,7 @@ mod sound_state;
 mod terrain;
 mod track_mesh;
 mod trip_request;
+mod vegetation;
 mod vehicle_animation;
 
 use anyhow::Context;

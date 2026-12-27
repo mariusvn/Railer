@@ -26,6 +26,7 @@ use crate::simulation::{LoadedVehicle, ensure_content_name, load_track, load_veh
 use crate::terrain::{EarthworkSlopes, GroundTrack, Terrain, TerrainLoader, terrain_directory};
 use crate::track_mesh::build_track_meshes;
 use crate::trip_request::{TripRequest, parse_clock_time};
+use crate::vegetation::{GrassField, Obstacles, Planter};
 
 /// Metres between two points of the track kept to place the trackside camera.
 const TRACK_POINT_SPACING: f64 = 5.0;
@@ -284,6 +285,13 @@ fn load_surroundings(
     let mut loader =
         TerrainLoader::new(terrain_directory(folder), ground_track.clone(), DVec2::ZERO)?;
     let mut terrain = Terrain::default();
+    let empty_scenery = SceneryFile::empty();
+    let scenery = content.scenery.as_ref().unwrap_or(&empty_scenery);
+    let planter = Planter::new(
+        &scenery.vegetation,
+        Obstacles::new(&content.track_file, &content.track, scenery),
+    );
+    let mut grass_field = GrassField::new(&planter);
     while loader.is_loading() {
         let tiles = loader.take_ready(usize::MAX);
         if tiles.is_empty() {
@@ -300,6 +308,9 @@ fn load_surroundings(
                 );
             }
             renderer.upload_terrain_tile(&tile);
+            let plants = planter.plant(&tile.displayed);
+            renderer.upload_tile_plants(&plants);
+            grass_field.insert(plants);
             terrain.insert(tile.displayed);
         }
     }
@@ -318,22 +329,17 @@ fn load_surroundings(
     for mesh in build_platform_meshes(&content.track) {
         renderer.add_static_mesh(StaticMeshGroup::Track, mesh);
     }
-    if let Some(scenery) = &content.scenery {
-        let ground_height = |east, north| terrain.ground_height(east, north);
-        for mesh in build_building_meshes(&scenery.buildings, &content.track, ground_height) {
-            renderer.add_static_mesh(StaticMeshGroup::Buildings, mesh);
-        }
+    let ground_height = |east, north| terrain.ground_height(east, north);
+    for mesh in build_building_meshes(&scenery.buildings, &content.track, ground_height) {
+        renderer.add_static_mesh(StaticMeshGroup::Buildings, mesh);
     }
     let track_points = track_points(&content.track);
     state.loaded_route = Some(LoadedRoute {
         folder: folder.to_owned(),
         track_points,
-        objects: content
-            .scenery
-            .as_ref()
-            .map(|scenery| place_objects(scenery, &terrain, renderer))
-            .unwrap_or_default(),
+        objects: place_objects(scenery, &terrain, renderer),
         terrain,
+        grass_field: Some(grass_field),
     });
     Ok(())
 }

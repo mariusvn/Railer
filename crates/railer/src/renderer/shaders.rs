@@ -61,6 +61,7 @@ impl ShaderSources {
                 "fullscreen.wgsl",
                 "geometry.wgsl",
                 "geometry_buffer.wgsl",
+                "grass.wgsl",
                 "ground.wgsl",
                 "ground_materials.wgsl",
                 "lighting.wgsl",
@@ -77,6 +78,9 @@ impl ShaderSources {
                 "tone_mapping.wgsl",
                 "transparent.wgsl",
                 "uniform_sky.wgsl",
+                "vegetation.wgsl",
+                "vegetation_air.wgsl",
+                "vegetation_light.wgsl",
             ],
         }
     }

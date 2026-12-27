@@ -1,0 +1,57 @@
+//! The plants of a route: where they stand, their models, and the air that moves them.
+//!
+//! Everything here runs on the CPU, on any thread. `renderer/vegetation_drawer.rs` draws the result.
+
+mod grass;
+mod models;
+mod noise;
+mod obstacles;
+mod placement;
+mod species;
+
+use glam::{DVec2, DVec3};
+
+pub use grass::{
+    GRASS_CLUMPS_PER_PATCH, GRASS_PATCH_SIZE, GrassClump, GrassField, PatchCoordinates,
+};
+pub use models::{ImpostorImages, PlantLibrary, PlantVertex, TextureLevels};
+pub use obstacles::Obstacles;
+pub use placement::{
+    HEIGHT_STEPS, PLANT_CELL_SIZE, PLANT_CELLS_PER_SIDE, PlantCell, PlantInstance, Planter,
+    TilePlants,
+};
+pub use species::SPECIES;
+
+/// What moves the plants. The same for the whole scene.
+#[derive(Clone, Debug)]
+pub struct Air {
+    /// Time in the game: it stops when the game is paused.
+    pub seconds: f64,
+    /// Where the wind goes, as x and z in the world, in metres per second.
+    pub wind: DVec2,
+    pub vehicles: Vec<MovingVehicle>,
+}
+
+/// A vehicle that pushes the air around it.
+#[derive(Clone, Copy, Debug)]
+pub struct MovingVehicle {
+    /// In the middle of each end.
+    pub rear: DVec3,
+    pub front: DVec3,
+    /// Metres per second, positive towards the front.
+    pub speed: f64,
+}
+
+impl Default for Air {
+    /// A light breeze from the north-west, the usual direction there.
+    fn default() -> Self {
+        Self {
+            seconds: 0.0,
+            wind: DVec2::new(3.5, 3.5),
+            vehicles: Vec::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

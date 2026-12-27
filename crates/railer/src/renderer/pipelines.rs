@@ -15,6 +15,7 @@ use super::passes::{
 use super::shaders::ShaderSources;
 use super::shadows::{ShadowPipelines, Shadows};
 use super::terrain_drawer::{TerrainDrawer, TerrainPipelines};
+use super::vegetation_drawer::{VegetationDrawer, VegetationPipelines};
 
 /// Visibility of the sky, and distance along the camera axis.
 pub const HORIZON_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
@@ -162,6 +163,7 @@ pub struct LightPasses {
     pub exposure: Exposure,
     pub bloom: Bloom,
     pub terrain: TerrainDrawer,
+    pub vegetation: VegetationDrawer,
 }
 
 impl LightPasses {
@@ -172,6 +174,7 @@ impl LightPasses {
             exposure: Exposure::new(device),
             bloom: Bloom::new(device),
             terrain: TerrainDrawer::new(device, queue),
+            vegetation: VegetationDrawer::new(device),
         }
     }
 }
@@ -209,6 +212,7 @@ pub struct Pipelines {
     pub agx_tone_mapping: wgpu::RenderPipeline,
     pub clamp_tone_mapping: wgpu::RenderPipeline,
     pub terrain: TerrainPipelines,
+    pub vegetation: VegetationPipelines,
 }
 
 impl Pipelines {
@@ -246,6 +250,7 @@ impl Pipelines {
             exposure,
             bloom,
             terrain,
+            vegetation,
         } = light_passes;
         let create_module = |file_names: &[&'static str]| sources.create_module(device, file_names);
         let create_sparse_layout =
@@ -380,6 +385,7 @@ impl Pipelines {
                     "shadows.wgsl",
                     "geometry_buffer.wgsl",
                     "surface_lighting.wgsl",
+                    "vegetation_light.wgsl",
                     "lighting.wgsl",
                 ],
                 "fragment_lighting",
@@ -394,6 +400,7 @@ impl Pipelines {
                     "shadows.wgsl",
                     "geometry_buffer.wgsl",
                     "surface_lighting.wgsl",
+                    "vegetation_light.wgsl",
                     "lighting.wgsl",
                 ],
                 "fragment_lighting",
@@ -465,6 +472,23 @@ impl Pipelines {
                     "geometry_buffer.wgsl",
                     "ground_materials.wgsl",
                     "ballast.wgsl",
+                ]),
+            ),
+            vegetation: vegetation.create_pipelines(
+                device,
+                &layouts.frame,
+                shadows.projection_layout(),
+                &create_module(&[
+                    "common.wgsl",
+                    "geometry_buffer.wgsl",
+                    "vegetation_air.wgsl",
+                    "vegetation.wgsl",
+                ]),
+                &create_module(&[
+                    "common.wgsl",
+                    "geometry_buffer.wgsl",
+                    "vegetation_air.wgsl",
+                    "grass.wgsl",
                 ]),
             ),
             clamp_tone_mapping: create_fullscreen(

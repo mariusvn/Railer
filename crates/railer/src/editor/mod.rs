@@ -48,6 +48,7 @@ use crate::simulation::{ensure_content_name, model_path};
 use crate::sound_state::SoundState;
 use crate::terrain::{Terrain, terrain_directory};
 use crate::track_mesh::build_track_meshes;
+use crate::vegetation::GrassField;
 use commands::{EditCommand, EditOutcome};
 use document::{Document, RouteContent};
 use elements::{ElementId, Hit, Picker, Pointer};
@@ -122,6 +123,7 @@ pub struct Editor {
     /// The same for its buildings.
     drawn_scenery: Option<Arc<SceneryFile>>,
     ground: EditorGround,
+    opened_at: Instant,
     last_drawing: Instant,
     /// Of the placed objects. Nothing for those that cannot be read: their objects stay invisible.
     models: BTreeMap<String, Option<ModelId>>,
@@ -217,6 +219,7 @@ impl Editor {
             drawn_track: None,
             drawn_scenery: None,
             ground: EditorGround::default(),
+            opened_at: Instant::now(),
             last_drawing: Instant::now(),
             models: BTreeMap::new(),
             camera_before_test: None,
@@ -561,6 +564,7 @@ impl Editor {
                     file: track,
                     track: &self.survey.track,
                     slope_degrees: scenery.earthworks.slope_degrees,
+                    scenery,
                 },
                 self.import.as_ref().is_some_and(|job| !job.is_finished),
                 viewer,
@@ -601,6 +605,15 @@ impl Editor {
             }
             self.drawn_scenery = Some(Arc::clone(scenery));
         }
+    }
+
+    pub fn grass(&self) -> Option<(&Terrain, &GrassField)> {
+        self.ground.grass()
+    }
+
+    /// The clock of the wind: no trip gives the time here.
+    pub fn seconds_open(&self) -> f64 {
+        self.opened_at.elapsed().as_secs_f64()
     }
 
     /// The placed objects, to be drawn with the trains.
@@ -645,11 +658,14 @@ impl NewRoute {
 
 /// Buildings are shared by the versions of a scenery until they are edited.
 fn are_same_buildings(first: &SceneryFile, second: &SceneryFile) -> bool {
-    first.buildings.len() == second.buildings.len()
+    are_same(&first.buildings, &second.buildings)
+}
+
+fn are_same<T>(first: &[Arc<T>], second: &[Arc<T>]) -> bool {
+    first.len() == second.len()
         && first
-            .buildings
             .iter()
-            .zip(&second.buildings)
+            .zip(second)
             .all(|(first, second)| Arc::ptr_eq(first, second))
 }
 
@@ -755,6 +771,7 @@ impl GameState {
             folder,
             track_points: points,
             terrain: Terrain::default(),
+            grass_field: None,
             objects: Vec::new(),
         });
         if let Some(editor) = &mut self.editor {

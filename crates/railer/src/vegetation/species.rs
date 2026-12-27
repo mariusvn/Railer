@@ -1,0 +1,167 @@
+//! The plants that exist, and the kinds that vegetation areas can ask for.
+
+/// In the order of `SPECIES` in `assets/plants/species.py`.
+pub struct Species {
+    /// Folder of `content-packs/plants`.
+    pub name: &'static str,
+    pub variant_count: usize,
+    /// Metres, from the trunk, for the widest variant.
+    pub crown_radius: f64,
+    pub smallest_scale: f64,
+    pub largest_scale: f64,
+    /// Metres of water in which it still grows.
+    pub deepest_water: f64,
+    /// Seen from far away. The others disappear little by little with distance.
+    pub is_tall: bool,
+    /// Metres from the camera to which each level of detail is used, with a field of view of 60
+    /// degrees: detailed model, light model, impostor.
+    pub ranges: [f32; 3],
+    /// Metres that its top moves in a strong wind.
+    pub flexibility: f32,
+}
+
+impl Species {
+    const fn tree(name: &'static str, variant_count: usize, crown_radius: f64) -> Self {
+        Self {
+            name,
+            variant_count,
+            crown_radius,
+            smallest_scale: 0.75,
+            largest_scale: 1.2,
+            deepest_water: 0.0,
+            is_tall: true,
+            ranges: [24.0, 90.0, 5000.0],
+            flexibility: 0.3,
+        }
+    }
+
+    const fn shrub(name: &'static str, crown_radius: f64, visible_range: f32) -> Self {
+        Self {
+            name,
+            variant_count: 2,
+            crown_radius,
+            smallest_scale: 0.7,
+            largest_scale: 1.3,
+            deepest_water: 0.0,
+            is_tall: false,
+            ranges: [9.0, 38.0, visible_range],
+            flexibility: 0.05,
+        }
+    }
+}
+
+pub static SPECIES: [Species; 11] = [
+    Species::tree("stone_pine", 3, 5.8),
+    Species::tree("aleppo_pine", 3, 4.3),
+    Species {
+        flexibility: 0.35,
+        ..Species::tree("cypress", 2, 2.2)
+    },
+    Species::tree("plane", 2, 5.8),
+    Species {
+        ranges: [16.0, 60.0, 2500.0],
+        ..Species::tree("tamarisk", 2, 2.3)
+    },
+    Species {
+        ranges: [16.0, 60.0, 2500.0],
+        flexibility: 0.12,
+        ..Species::tree("olive", 2, 2.7)
+    },
+    Species::shrub("kermes_oak", 1.0, 600.0),
+    Species {
+        ranges: [11.0, 45.0, 800.0],
+        ..Species::shrub("mastic", 1.6, 800.0)
+    },
+    Species {
+        smallest_scale: 0.95,
+        largest_scale: 1.05,
+        ..Species::shrub("vine", 1.0, 900.0)
+    },
+    Species {
+        smallest_scale: 0.8,
+        largest_scale: 1.15,
+        deepest_water: 0.6,
+        ranges: [14.0, 45.0, 900.0],
+        flexibility: 0.45,
+        ..Species::shrub("reed", 1.2, 900.0)
+    },
+    Species {
+        deepest_water: 0.05,
+        ranges: [7.0, 22.0, 350.0],
+        flexibility: 0.03,
+        ..Species::shrub("glasswort", 0.65, 350.0)
+    },
+];
+
+/// What an area can ask for, in addition to the names of the species.
+pub struct PlantKind {
+    pub name: &'static str,
+    /// Species, and their share of the plants.
+    pub mix: &'static [(&'static str, f64)],
+    /// Metres between two rows, for what is planted by people.
+    pub row_spacing: Option<f64>,
+    /// Share of the ground that grass covers between the plants.
+    pub grass_share: f64,
+}
+
+pub static KINDS: [PlantKind; 7] = [
+    PlantKind {
+        name: "pine_wood",
+        mix: &[("aleppo_pine", 0.6), ("stone_pine", 0.22), ("mastic", 0.18)],
+        row_spacing: None,
+        grass_share: 0.35,
+    },
+    PlantKind {
+        name: "garrigue",
+        mix: &[
+            ("kermes_oak", 0.62),
+            ("mastic", 0.35),
+            ("aleppo_pine", 0.03),
+        ],
+        row_spacing: None,
+        grass_share: 0.6,
+    },
+    PlantKind {
+        name: "salt_marsh",
+        mix: &[("glasswort", 0.95), ("reed", 0.045), ("tamarisk", 0.005)],
+        row_spacing: None,
+        grass_share: 0.0,
+    },
+    PlantKind {
+        name: "reed_bed",
+        mix: &[("reed", 1.0)],
+        row_spacing: None,
+        grass_share: 0.0,
+    },
+    PlantKind {
+        name: "vineyard",
+        mix: &[("vine", 1.0)],
+        row_spacing: Some(2.5),
+        grass_share: 0.12,
+    },
+    PlantKind {
+        name: "olive_grove",
+        mix: &[("olive", 1.0)],
+        row_spacing: Some(6.0),
+        grass_share: 0.7,
+    },
+    // A single line of trees in a narrow area.
+    PlantKind {
+        name: "plane_avenue",
+        mix: &[("plane", 1.0)],
+        row_spacing: Some(10.0),
+        grass_share: 0.7,
+    },
+];
+
+pub fn species_index(name: &str) -> Option<usize> {
+    SPECIES.iter().position(|species| species.name == name)
+}
+
+/// Place of the first variant of a species in the list of all the variants.
+pub fn first_variant(species_index: usize) -> usize {
+    SPECIES[..species_index]
+        .iter()
+        .map(|species| species.variant_count)
+        .sum()
+}

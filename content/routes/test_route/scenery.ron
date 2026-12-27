@@ -1,0 +1,18 @@
+(
+    version: 1,
+    vegetation: [
+        (id: 1, outline: [(-160.0, -60.0), (-10.0, -60.0), (-10.0, 110.0), (-160.0, 110.0)], plants: ["pine_wood"], plants_per_hectare: 320.0),
+        (id: 2, outline: [(12.0, 20.0), (170.0, 20.0), (170.0, 200.0), (12.0, 200.0)], plants: ["vineyard"], plants_per_hectare: 4000.0),
+        (id: 3, outline: [(-19.0, 115.0), (-8.0, 115.0), (-8.0, 290.0), (-19.0, 290.0)], plants: ["plane_avenue"], plants_per_hectare: 100.0),
+        (id: 4, outline: [(172.0, 20.0), (180.0, 20.0), (180.0, 330.0), (172.0, 330.0)], plants: ["cypress"], plants_per_hectare: 500.0),
+        (id: 5, outline: [(-220.0, 120.0), (-30.0, 120.0), (-30.0, 480.0), (-220.0, 480.0)], plants: ["garrigue"], plants_per_hectare: 1400.0),
+        (id: 6, outline: [(14.0, 215.0), (160.0, 215.0), (160.0, 420.0), (14.0, 420.0)], plants: ["olive_grove"], plants_per_hectare: 278.0),
+        (id: 7, outline: [(12.0, 500.0), (180.0, 500.0), (180.0, 690.0), (12.0, 690.0)], plants: ["stone_pine"], plants_per_hectare: 140.0),
+        (id: 8, outline: [(-60.0, 660.0), (-8.0, 660.0), (-8.0, 820.0), (-60.0, 820.0)], plants: ["reed_bed"], plants_per_hectare: 7000.0),
+        (id: 9, outline: [(-300.0, 560.0), (-64.0, 560.0), (-64.0, 900.0), (-300.0, 900.0)], plants: ["salt_marsh"], plants_per_hectare: 6000.0),
+        (id: 10, outline: [(-90.0, 500.0), (-64.0, 500.0), (-64.0, 556.0), (-90.0, 556.0)], plants: ["tamarisk", "reed"], plants_per_hectare: 900.0),
+        (id: 11, outline: [(120.0, 760.0), (420.0, 760.0), (420.0, 1000.0), (120.0, 1000.0)], plants: ["aleppo_pine", "mastic"], plants_per_hectare: 420.0),
+        (id: 12, outline: [(-40.0, 900.0), (60.0, 900.0), (60.0, 1160.0), (-40.0, 1160.0)], plants: ["kermes_oak", "mastic"], plants_per_hectare: 1800.0),
+        (id: 13, outline: [(180.0, 1240.0), (700.0, 1240.0), (700.0, 1700.0), (180.0, 1700.0)], plants: ["garrigue"], plants_per_hectare: 900.0),
+    ],
+)

@@ -29,6 +29,7 @@ mod temporal;
 mod terrain_drawer;
 mod texture_pool;
 mod timings;
+mod vegetation_drawer;
 mod watched_file;
 
 use std::path::Path;
@@ -36,12 +37,13 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
-use glam::{Vec2, Vec3};
+use glam::{DVec3, Vec2, Vec3};
 use winit::window::Window;
 
 use crate::scene::{ModelId, Scene};
-use crate::terrain::LoadedTile;
+use crate::terrain::{LoadedTile, Terrain};
 use crate::track_mesh::TrackMeshes;
+use crate::vegetation::{Air, GrassField, PlantLibrary, TilePlants};
 use ambient_occlusion::AmbientOcclusionPass;
 use atmosphere::AtmosphereParameters;
 pub use atmosphere::{UniversalTime, direction_to_sun};
@@ -369,6 +371,32 @@ impl Renderer {
 
     pub fn clear_terrain(&mut self) {
         self.light_passes.terrain.clear();
+        self.light_passes.vegetation.clear();
+    }
+
+    pub fn load_plants(&mut self, library: &PlantLibrary) {
+        self.light_passes
+            .vegetation
+            .load_plants(&self.device, &self.queue, library);
+    }
+
+    pub fn upload_tile_plants(&mut self, plants: &TilePlants) {
+        self.light_passes
+            .vegetation
+            .upload_tile(&self.device, plants);
+    }
+
+    /// Before each image.
+    pub fn update_vegetation(
+        &mut self,
+        air: Air,
+        camera: DVec3,
+        field: &GrassField,
+        terrain: &Terrain,
+    ) {
+        let vegetation = &mut self.light_passes.vegetation;
+        vegetation.air = air;
+        vegetation.grow_grass(&self.queue, camera, field, terrain);
     }
 
     pub fn upload_terrain_tile(&mut self, tile: &LoadedTile) {
@@ -797,6 +825,9 @@ impl Renderer {
         self.light_passes
             .terrain
             .prepare_frame(&self.device, &self.queue, &content);
+        self.light_passes
+            .vegetation
+            .prepare_frame(&self.device, &self.queue, &content);
         if is_window {
             self.cpu_timings.record(CpuStep::Preparation);
         }
@@ -864,6 +895,8 @@ impl Renderer {
                     &mut self.scene_drawer,
                     &self.light_passes.terrain,
                     &self.pipelines.terrain,
+                    &self.light_passes.vegetation,
+                    &self.pipelines.vegetation,
                     &ShadowView {
                         camera: &scene.camera,
                         direction_to_sun: scene.direction_to_sun,
@@ -904,6 +937,9 @@ impl Renderer {
                     self.light_passes
                         .terrain
                         .draw_geometry(&mut render_pass, &self.pipelines.terrain);
+                    self.light_passes
+                        .vegetation
+                        .draw_geometry(&mut render_pass, &self.pipelines.vegetation);
                 }
                 Pass::AmbientOcclusion if is_on && !self.is_material_test_shown => {
                     AmbientOcclusionPass {

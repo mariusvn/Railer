@@ -337,6 +337,11 @@ impl Simulation {
         self.step_count as f64 * STEP_SECONDS
     }
 
+    /// Smoother than `elapsed_seconds`, which moves one step at a time.
+    pub fn displayed_seconds(&self) -> f64 {
+        self.elapsed_seconds() + self.remaining_seconds
+    }
+
     /// The limit of the line under the train, or that of the train itself.
     pub fn speed_limit(&self) -> Option<f64> {
         let (train, trip) = (self.player_train()?, self.trip.as_ref()?);

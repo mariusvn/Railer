@@ -17,6 +17,7 @@ use super::scene_drawer::SceneDrawer;
 use super::static_mesh::Frustum;
 use super::terrain_drawer::{TerrainDrawer, TerrainPipelines};
 use super::timings::PassTimer;
+use super::vegetation_drawer::{VegetationDrawer, VegetationPipelines};
 use crate::scene::Camera;
 
 // These must match shaders/shadows.wgsl.
@@ -349,6 +350,8 @@ impl Shadows {
         scene_drawer: &mut SceneDrawer,
         terrain: &TerrainDrawer,
         terrain_pipelines: &TerrainPipelines,
+        vegetation: &VegetationDrawer,
+        vegetation_pipelines: &VegetationPipelines,
         view: &ShadowView<'_>,
         timer: Option<PassTimer<'_>>,
     ) {
@@ -446,6 +449,7 @@ impl Shadows {
             render_pass.set_bind_group(0, &self.projection_bind_group, &[projection_offset]);
             scene_drawer.draw_depth_only(&mut render_pass, culled_view.index());
             terrain.draw_depth_only(&mut render_pass, terrain_pipelines, volume);
+            vegetation.draw_depth_only(&mut render_pass, vegetation_pipelines, *index, volume);
         }
     }
 

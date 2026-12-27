@@ -1,7 +1,8 @@
 // What the geometry pass stores for each pixel: 128 bits, plus the depth.
 
 struct GeometryOutput {
-    // Colour of the emitted light for an emissive material. The fourth channel is not used.
+    // Colour of the emitted light for an emissive material. The fourth channel is the
+    // share of light that goes through, 0 for everything but plants.
     @location(0) base_color: vec4<f32>,
     // Octahedral.
     @location(1) normal: vec2<f32>,

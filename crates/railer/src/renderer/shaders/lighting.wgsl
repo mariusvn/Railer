@@ -19,13 +19,19 @@ fn fragment_lighting(@builtin(position) position: vec4<f32>) -> @location(0) vec
 
     let surface_position = camera_relative_position(pixel_uv, depth);
     let normal = decode_normal(textureLoad(normal_image, pixel, 0).xy);
-    let base_color = textureLoad(base_color_image, pixel, 0).rgb;
+    let surface = textureLoad(base_color_image, pixel, 0);
+    let base_color = surface.rgb;
     let material = textureLoad(material_image, pixel, 0);
     let flags = u32(material.w * 255.0 + 0.5);
     let is_emissive = (flags & FLAG_EMISSIVE) != 0u;
 
     let sun_visible = sun_visibility(surface_position, normal, vec2<u32>(position.xy))
         * textureLoad(contact_shadow_image, pixel, 0).r;
+    var ambient_occlusion = textureLoad(ambient_occlusion_image, pixel, 0).r;
+    if surface.a > 0.0 {
+        // The colour of the plants already holds the shade inside them.
+        ambient_occlusion = mix(ambient_occlusion, 1.0, 0.6);
+    }
     let light = reflect_light(
         surface_position,
         normal,
@@ -33,9 +39,12 @@ fn fragment_lighting(@builtin(position) position: vec4<f32>) -> @location(0) vec
         material.y,
         material.x,
         sun_visible,
-        textureLoad(ambient_occlusion_image, pixel, 0).r,
+        ambient_occlusion,
     );
     var color = light.diffuse + light.specular;
+    if surface.a > 0.0 {
+        color += light_through_leaves(surface_position, normal, base_color, surface.a, vec2<u32>(position.xy));
+    }
     if flags != 0u {
         color += base_color * decode_luminance(material.z) * frame.exposure;
     }

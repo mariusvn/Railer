@@ -27,6 +27,8 @@ use crate::simulation::{PlacedVehicle, Simulation, TrainRequest};
 use crate::sound_state::{Listener, SoundState};
 use crate::terrain::Terrain;
 use crate::trip_request::{DEFAULT_START_TIME, TripRequest, format_clock_time, parse_clock_time};
+use crate::vegetation::GrassField;
+use crate::vegetation::{Air, MovingVehicle};
 
 /// A long pause (window dragged, computer asleep) must not throw the camera or a lever far away.
 const MAXIMUM_FRAME_TIME: Duration = Duration::from_millis(100);
@@ -79,6 +81,8 @@ pub struct LoadedRoute {
     /// Along every track, a few metres apart.
     pub track_points: Vec<DVec3>,
     pub terrain: Terrain,
+    /// Missing during a test drive: the editor has it.
+    pub grass_field: Option<GrassField>,
     pub objects: Vec<ModelInstance>,
 }
 
@@ -254,6 +258,47 @@ impl GameState {
             self.show_cab(&placed_vehicles, elapsed);
         }
         placed_vehicles
+    }
+
+    /// Before each image, once the camera and the trains are in place.
+    pub fn update_vegetation(&self, renderer: &mut Renderer) {
+        let editor = self.editor.as_ref();
+        let grown = match &self.loaded_route {
+            Some(LoadedRoute {
+                terrain,
+                grass_field: Some(field),
+                ..
+            }) => Some((terrain, field)),
+            _ => editor.and_then(Editor::grass),
+        };
+        let Some((terrain, field)) = grown else {
+            return;
+        };
+        let seconds = match editor {
+            Some(editor) if self.screen == Screen::Editor => editor.seconds_open(),
+            _ => self.simulation.displayed_seconds(),
+        };
+        let vehicles = self
+            .simulation
+            .place_vehicles()
+            .iter()
+            .filter_map(|placed| {
+                let wheelsets = &placed.placement.wheelsets;
+                Some(MovingVehicle {
+                    rear: wheelsets.last()?.position,
+                    front: wheelsets.first()?.position,
+                    speed: self.simulation.world.trains[&placed.train].vehicles
+                        [placed.vehicle_index]
+                        .speed,
+                })
+            })
+            .collect();
+        let air = Air {
+            seconds,
+            vehicles,
+            ..Air::default()
+        };
+        renderer.update_vegetation(air, self.scene.camera.position, field, terrain);
     }
 
     fn show_cab(&mut self, placed_vehicles: &[PlacedVehicle], elapsed: Duration) {

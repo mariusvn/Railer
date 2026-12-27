@@ -1,0 +1,465 @@
+//! Chooses the place of each plant, one terrain tile at a time.
+//!
+//! Candidates stand on grids fixed to the world, and each one belongs to the tile it falls in: two
+//! neighbours have neither a gap nor the same plant twice along their common edge.
+
+use std::f64::consts::TAU;
+use std::ops::Range;
+use std::sync::Arc;
+
+use bytemuck::{Pod, Zeroable};
+use glam::DVec2;
+use railer_sim::format::scenery::VegetationArea;
+
+use super::grass::{GrassMask, has_grass};
+use super::noise::{RandomValues, hash, smooth_noise};
+use super::obstacles::{Obstacles, bounds, contains, edges, to_world};
+use super::species::{KINDS, PlantKind, SPECIES, first_variant, species_index};
+use crate::terrain::{DisplayedTile, TILE_SIZE, TileCoordinates, finest_level};
+
+/// Along one side of a tile. Cells are what the renderer draws or skips at once.
+pub const PLANT_CELLS_PER_SIDE: usize = 16;
+pub const PLANT_CELL_SIZE: f64 = TILE_SIZE / PLANT_CELLS_PER_SIDE as f64;
+/// Per metre, in the heights of the instances. Must match shaders/vegetation.wgsl.
+pub const HEIGHT_STEPS: f64 = 64.0;
+
+const HECTARE: f64 = 10_000.0;
+/// Beyond, the plants of the area are thinned out.
+const MOST_PLANTS_PER_HECTARE: f64 = 12_000.0;
+/// Share of the candidates that the density noise keeps, on average.
+const KEPT_SHARE: f64 = 0.5;
+const SHORTEST_ROW_STEP: f64 = 0.4;
+/// Between the plants of a species named directly.
+const USUAL_GRASS_SHARE: f64 = 0.7;
+
+/// One plant, as the graphics card reads it. Must match shaders/vegetation.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+pub struct PlantInstance {
+    /// East then south from the corner of the tile, in 1/65536 of its size.
+    pub horizontal: [u16; 2],
+    /// Above the base of the tile, in `HEIGHT_STEPS`.
+    pub height: u16,
+    /// Among those of all the species.
+    pub variant: u8,
+    /// When plants are thinned out with distance, those of the highest rank disappear first.
+    pub rank: u8,
+    /// In 1/256 of a turn, counter-clockwise seen from above.
+    pub heading: u8,
+    /// From 0.5 to 1.5.
+    pub scale: u8,
+    pub tint: u8,
+    pub padding: u8,
+    /// Set by the renderer.
+    pub tile: u32,
+}
+
+/// The plants of a square, sorted by rank.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlantCell {
+    /// In the instances of the tile.
+    pub tall: Range<u32>,
+    pub low: Range<u32>,
+    /// Heights of the ground under them, above the base of the tile. Meaningless without plants.
+    pub lowest: f32,
+    pub highest: f32,
+}
+
+pub struct TilePlants {
+    pub coordinates: TileCoordinates,
+    pub base: f64,
+    /// Tall plants first, cell after cell, then the low ones.
+    pub instances: Vec<PlantInstance>,
+    /// Rows from north to south.
+    pub cells: Vec<PlantCell>,
+    pub(super) grass: Option<GrassMask>,
+}
+
+/// Plants of an area that are laid out together.
+struct PlantGroup {
+    /// Index of the species, and its share.
+    mix: Vec<(usize, f64)>,
+    plants_per_hectare: f64,
+    row_spacing: Option<f64>,
+}
+
+struct PlantedArea {
+    id: i64,
+    outline: Vec<DVec2>,
+    low: DVec2,
+    high: DVec2,
+    groups: Vec<PlantGroup>,
+    grass_share: f64,
+}
+
+/// Knows the areas and the obstacles of a route.
+pub struct Planter {
+    areas: Vec<PlantedArea>,
+    pub(super) obstacles: Arc<Obstacles>,
+}
+
+struct Candidate {
+    position: DVec2,
+    species: usize,
+    /// Radians, when it is not free.
+    heading: Option<f64>,
+    random: RandomValues,
+}
+
+impl Planter {
+    /// Kinds of plants that do not exist are reported and left out.
+    pub fn new(areas: &[Arc<VegetationArea>], obstacles: Obstacles) -> Self {
+        Self {
+            areas: areas
+                .iter()
+                .filter_map(|area| PlantedArea::new(area))
+                .collect(),
+            obstacles: Arc::new(obstacles),
+        }
+    }
+
+    pub fn plant(&self, tile: &DisplayedTile) -> TilePlants {
+        let corner = tile.coordinates.corner();
+        let largest_crown = SPECIES
+            .iter()
+            .map(|species| species.crown_radius * species.largest_scale)
+            .fold(0.0, f64::max);
+        let obstacles = self
+            .obstacles
+            .near(corner, corner + TILE_SIZE, largest_crown);
+        let areas: Vec<&PlantedArea> = self
+            .areas
+            .iter()
+            .filter(|area| {
+                area.high.cmpge(corner).all() && area.low.cmple(corner + TILE_SIZE).all()
+            })
+            .collect();
+
+        let mut plants = Vec::new();
+        for area in &areas {
+            let low = area.low.max(corner);
+            let high = area.high.min(corner + TILE_SIZE);
+            for (group_index, group) in (0..).zip(&area.groups) {
+                area.candidates(group, group_index, low, high, |candidate| {
+                    plants.extend(place(candidate, area, tile, &obstacles));
+                });
+            }
+        }
+        let (instances, cells) = sort_into_cells(plants);
+        let grass = has_grass(tile, &self.obstacles).then(|| {
+            GrassMask::new(tile, |position| {
+                areas
+                    .iter()
+                    .find(|area| area.contains(position))
+                    .map_or(1.0, |area| area.grass_share)
+            })
+        });
+        TilePlants {
+            coordinates: tile.coordinates,
+            base: tile.base,
+            instances,
+            cells,
+            grass,
+        }
+    }
+}
+
+impl TilePlants {
+    pub fn is_empty(&self) -> bool {
+        self.instances.is_empty()
+    }
+}
+
+impl PlantInstance {
+    /// As x and z from the corner of the tile.
+    pub fn position(&self) -> DVec2 {
+        let [east, south] = self
+            .horizontal
+            .map(|steps| (f64::from(steps) + 0.5) / 65536.0 * TILE_SIZE);
+        DVec2::new(east, south)
+    }
+
+    pub fn scale(&self) -> f32 {
+        0.5 + f32::from(self.scale) / 255.0
+    }
+
+    fn cell(&self) -> usize {
+        let [column, row] = self
+            .horizontal
+            .map(|steps| usize::from(steps) * PLANT_CELLS_PER_SIDE / 65536);
+        row * PLANT_CELLS_PER_SIDE + column
+    }
+}
+
+impl PlantedArea {
+    fn new(area: &VegetationArea) -> Option<Self> {
+        let outline: Vec<DVec2> = area.outline.iter().copied().map(to_world).collect();
+        let (low, high) = bounds(&outline);
+        let share = 1.0 / area.plants.len() as f64;
+        let density = area.plants_per_hectare.min(MOST_PLANTS_PER_HECTARE);
+        let mut groups = Vec::new();
+        let mut scattered = Vec::new();
+        let mut grass_share: f64 = 1.0;
+        for name in &area.plants {
+            // A vine alone is still planted in rows.
+            let kind_name = if name == "vine" { "vineyard" } else { name };
+            let kind = KINDS.iter().find(|kind| kind.name == kind_name);
+            if let Some(PlantKind {
+                mix,
+                row_spacing,
+                grass_share: kind_grass_share,
+                ..
+            }) = kind
+            {
+                let species = mix.iter().filter_map(|&(species_name, species_share)| {
+                    Some((species_index(species_name)?, species_share))
+                });
+                grass_share = grass_share.min(*kind_grass_share);
+                if row_spacing.is_some() {
+                    groups.push(PlantGroup {
+                        mix: species.collect(),
+                        plants_per_hectare: density * share,
+                        row_spacing: *row_spacing,
+                    });
+                } else {
+                    scattered.extend(species.map(|(index, part)| (index, part * share)));
+                }
+            } else if let Some(index) = species_index(name) {
+                grass_share = grass_share.min(USUAL_GRASS_SHARE);
+                scattered.push((index, share));
+            } else {
+                log::warn!("vegetation {}: no plant is called {name:?}", area.id.0);
+            }
+        }
+        if !scattered.is_empty() {
+            let total: f64 = scattered.iter().map(|(_, part)| part).sum();
+            groups.push(PlantGroup {
+                mix: scattered,
+                plants_per_hectare: density * total,
+                row_spacing: None,
+            });
+        }
+        (!groups.is_empty()).then_some(Self {
+            id: i64::from(area.id.0),
+            outline,
+            low,
+            high,
+            groups,
+            grass_share,
+        })
+    }
+
+    fn contains(&self, position: DVec2) -> bool {
+        position.cmpge(self.low).all()
+            && position.cmple(self.high).all()
+            && contains(&self.outline, position)
+    }
+
+    /// Those that can fall in the box, and some around it.
+    fn candidates(
+        &self,
+        group: &PlantGroup,
+        group_index: i64,
+        low: DVec2,
+        high: DVec2,
+        mut add: impl FnMut(Candidate),
+    ) {
+        let random_at =
+            |column: i64, row: i64| RandomValues::new(hash([self.id, group_index, column, row]));
+        let Some(row_spacing) = group.row_spacing else {
+            let spacing = (HECTARE * KEPT_SHARE / group.plants_per_hectare).sqrt();
+            let first = (low / spacing).floor();
+            let last = (high / spacing).floor();
+            for row in first.y as i64..=last.y as i64 {
+                for column in first.x as i64..=last.x as i64 {
+                    let mut random = random_at(column, row);
+                    let shift = DVec2::new(random.draw(), random.draw()) * 0.8 + 0.1;
+                    let position = (DVec2::new(column as f64, row as f64) + shift) * spacing;
+                    if random.draw() < clumping(position, self.id) {
+                        add(Candidate {
+                            position,
+                            species: group.pick(random.draw()),
+                            heading: None,
+                            random,
+                        });
+                    }
+                }
+            }
+            return;
+        };
+
+        // Rows follow the longest side of the field.
+        let (origin, along) = edges(&self.outline)
+            .map(|(start, end)| (start, end - start))
+            .max_by(|(_, first), (_, second)| {
+                first.length_squared().total_cmp(&second.length_squared())
+            })
+            .expect("an outline has 3 corners or more");
+        let along = along.normalize_or(DVec2::X);
+        let middle = self.outline.iter().sum::<DVec2>() / self.outline.len() as f64;
+        let across = along.perp() * (middle - origin).dot(along.perp()).signum();
+        let step = (HECTARE / (group.plants_per_hectare * row_spacing)).max(SHORTEST_ROW_STEP);
+        let corners = [
+            low,
+            high,
+            DVec2::new(low.x, high.y),
+            DVec2::new(high.x, low.y),
+        ]
+        .map(|corner| {
+            let offset = corner - origin;
+            DVec2::new(offset.dot(along) / step, offset.dot(across) / row_spacing)
+        });
+        let first = corners
+            .into_iter()
+            .fold(DVec2::INFINITY, DVec2::min)
+            .floor();
+        let last = corners
+            .into_iter()
+            .fold(DVec2::NEG_INFINITY, DVec2::max)
+            .floor();
+        for row in first.y as i64..=last.y as i64 {
+            for column in first.x as i64..=last.x as i64 {
+                let mut random = random_at(column, row);
+                let shift = DVec2::new(random.draw(), random.draw()) * 0.06 + 0.47;
+                let species = group.pick(random.draw());
+                let position = origin
+                    + along * (column as f64 + shift.x) * step
+                    + across * (row as f64 + shift.y) * row_spacing;
+                // The model of a trained plant lies along its X axis.
+                let heading = (!SPECIES[species].is_tall).then(|| (-along.y).atan2(along.x));
+                add(Candidate {
+                    position,
+                    species,
+                    heading,
+                    random,
+                });
+            }
+        }
+    }
+}
+
+impl PlantGroup {
+    /// `value` goes from 0 to 1.
+    fn pick(&self, value: f64) -> usize {
+        let total: f64 = self.mix.iter().map(|(_, share)| share).sum();
+        let mut remaining = value * total;
+        for &(species, share) in &self.mix {
+            remaining -= share;
+            if remaining < 0.0 {
+                return species;
+            }
+        }
+        self.mix[0].0
+    }
+}
+
+/// Chance for a candidate to grow here: wild plants gather and leave clearings.
+fn clumping(position: DVec2, seed: i64) -> f64 {
+    let noise =
+        smooth_noise(position, 45.0, seed) * 0.65 + smooth_noise(position, 13.0, seed) * 0.35;
+    // The same below and above its middle, so that half of the candidates are kept on average.
+    let progress = ((noise - 0.2) / 0.6).clamp(0.0, 1.0);
+    progress * progress * (3.0 - 2.0 * progress)
+}
+
+/// Nothing when it falls in another tile, out of the area, in water or on an obstacle.
+fn place(
+    candidate: Candidate,
+    area: &PlantedArea,
+    tile: &DisplayedTile,
+    obstacles: &Obstacles,
+) -> Option<PlantInstance> {
+    let Candidate {
+        position,
+        species: index,
+        heading,
+        mut random,
+    } = candidate;
+    if TileCoordinates::containing(position) != tile.coordinates || !area.contains(position) {
+        return None;
+    }
+    let species = &SPECIES[index];
+    let scale =
+        species.smallest_scale + (species.largest_scale - species.smallest_scale) * random.draw();
+    if water_depth(tile, position) > species.deepest_water
+        || !obstacles.is_free(position, species.crown_radius * scale)
+    {
+        return None;
+    }
+    let height = tile.height_at(finest_level(tile.intervals), position)? - tile.base;
+    let from_corner = position - tile.coordinates.corner();
+    let to_byte = |share: f64| (share * 256.0) as u8;
+    let variant = first_variant(index) + (random.draw() * species.variant_count as f64) as usize;
+    let rank = to_byte(random.draw());
+    let turn = heading.map_or_else(|| random.draw(), |angle| (angle / TAU).rem_euclid(1.0));
+    Some(PlantInstance {
+        horizontal: (from_corner / TILE_SIZE * 65536.0)
+            .to_array()
+            .map(|steps| steps as u16),
+        height: (height * HEIGHT_STEPS).round() as u16,
+        variant: variant as u8,
+        rank,
+        heading: to_byte(turn),
+        scale: ((scale - 0.5) * 255.0).round() as u8,
+        tint: to_byte(random.draw()),
+        padding: 0,
+        tile: 0,
+    })
+}
+
+/// Above the nearest sample of the ground.
+pub fn water_depth(tile: &DisplayedTile, position: DVec2) -> f64 {
+    if tile.water_depths.is_empty() {
+        return 0.0;
+    }
+    let intervals = tile.intervals as f64;
+    let samples = ((position - tile.coordinates.corner()) / TILE_SIZE * intervals)
+        .round()
+        .clamp(DVec2::ZERO, DVec2::splat(intervals));
+    let index = samples.y as usize * (tile.intervals + 1) + samples.x as usize;
+    f64::from(tile.water_depths[index])
+}
+
+fn is_tall(plant: &PlantInstance) -> bool {
+    let mut variant = usize::from(plant.variant);
+    SPECIES
+        .iter()
+        .find(|species| {
+            let is_found = variant < species.variant_count;
+            variant = variant.wrapping_sub(species.variant_count);
+            is_found
+        })
+        .is_some_and(|species| species.is_tall)
+}
+
+fn sort_into_cells(mut plants: Vec<PlantInstance>) -> (Vec<PlantInstance>, Vec<PlantCell>) {
+    let key = |plant: &PlantInstance| (!is_tall(plant), plant.cell());
+    plants.sort_by_cached_key(|plant| (key(plant), plant.rank, plant.horizontal));
+    let mut cells = vec![
+        PlantCell {
+            tall: 0..0,
+            low: 0..0,
+            lowest: f32::INFINITY,
+            highest: f32::NEG_INFINITY,
+        };
+        PLANT_CELLS_PER_SIDE.pow(2)
+    ];
+    let mut first = 0;
+    for group in plants.chunk_by(|plant, next| key(plant) == key(next)) {
+        let (is_low, cell) = key(&group[0]);
+        let range = first..first + group.len() as u32;
+        first = range.end;
+        let cell = &mut cells[cell];
+        for plant in group {
+            let height = f32::from(plant.height) / HEIGHT_STEPS as f32;
+            cell.lowest = cell.lowest.min(height);
+            cell.highest = cell.highest.max(height);
+        }
+        if is_low {
+            cell.low = range;
+        } else {
+            cell.tall = range;
+        }
+    }
+    (plants, cells)
+}
