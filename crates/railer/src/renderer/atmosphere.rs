@@ -15,7 +15,6 @@ use glam::{Vec2, Vec3, Vec4};
 use super::lamps::Lamps;
 use super::sky_visibility::SkyVisibility;
 use super::timings::PassTimer;
-use super::volumetric_fog::FOG_GRID_SIZE;
 
 // These must match shaders/atmosphere_model.wgsl.
 const PLANET_RADIUS_KILOMETRES: f32 = 6360.0;
@@ -114,7 +113,12 @@ pub struct Atmosphere {
 
 impl Atmosphere {
     /// The sky visibility and the lamps are given to the same shaders.
-    pub fn new(device: &wgpu::Device, sky_visibility: &SkyVisibility, lamps: &Lamps) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        sky_visibility: &SkyVisibility,
+        lamps: &Lamps,
+        fog_grid_size: [u32; 3],
+    ) -> Self {
         let create_buffer = |label, size, usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -141,7 +145,7 @@ impl Atmosphere {
         );
         let sky_view = create_table_view(device, "sky view", SKY_VIEW_TABLE_SIZE);
         let reflection = create_table_view(device, "sky reflection", REFLECTION_TABLE_SIZE);
-        let fog_volume = create_table_view(device, "fog", FOG_GRID_SIZE);
+        let fog_volume = create_table_view(device, "fog", fog_grid_size);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("atmosphere tables"),
             mag_filter: wgpu::FilterMode::Linear,

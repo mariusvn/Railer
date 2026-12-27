@@ -16,6 +16,7 @@ use super::grass_drawer::{GrassDrawer, LEVEL_COUNT, level_values};
 use super::passes::{
     BASE_COLOR_FORMAT, DEPTH_FORMAT, MATERIAL_FORMAT, MOTION_FORMAT, NORMAL_FORMAT,
 };
+use super::quality::VegetationDetail;
 use super::scene_drawer::FrameContent;
 use super::static_mesh::Frustum;
 use super::upload_budget::UploadBudget;
@@ -84,10 +85,10 @@ struct VegetationUniforms {
     previous_gust_travel: Vec2,
     time: f32,
     elapsed: f32,
-    zoom: f32,
+    model_zoom: f32,
     vehicle_count: u32,
     camera_movement: Vec3,
-    padding: f32,
+    visibility_zoom: f32,
     vehicles: [VehicleWake; MOST_VEHICLES],
     grass_levels: [[f32; 4]; LEVEL_COUNT],
 }
@@ -192,8 +193,16 @@ struct PlantRange {
     instances: Range<u32>,
 }
 
+/// From metres to the distances that `Species::ranges` are made for.
+#[derive(Clone, Copy)]
+struct PlantZoom {
+    models: f32,
+    visibility: f32,
+}
+
 pub struct VegetationDrawer {
     pub air: Air,
+    pub detail: VegetationDetail,
     pub uploader: PlantUploader,
     plant_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
@@ -221,7 +230,7 @@ pub struct VegetationDrawer {
 }
 
 impl VegetationDrawer {
-    pub fn new(device: &wgpu::Device) -> Self {
+    pub fn new(device: &wgpu::Device, detail: VegetationDetail) -> Self {
         let create_buffer = |label, size: usize, usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -282,6 +291,7 @@ impl VegetationDrawer {
         );
         Self {
             air: Air::default(),
+            detail,
             uploader: PlantUploader {
                 device: device.clone(),
                 places: Arc::default(),
@@ -611,7 +621,8 @@ impl VegetationDrawer {
         field: &GrassField,
         terrain: &Terrain,
     ) {
-        self.grass.update(queue, camera, field, terrain);
+        self.grass
+            .update(queue, camera, field, terrain, &self.detail);
     }
 
     /// Chooses what the passes of the frame will draw.
@@ -635,8 +646,12 @@ impl VegetationDrawer {
             content.resolution.x / content.resolution.y,
         );
         let usual_half_height = 30_f32.to_radians().tan();
-        let zoom =
+        let view_zoom =
             ((camera.vertical_field_of_view * 0.5).tan() / usual_half_height).max(SMALLEST_ZOOM);
+        let zoom = PlantZoom {
+            models: view_zoom / self.detail.plant_model_range,
+            visibility: view_zoom / self.detail.plant_visible_range,
+        };
         let uniforms = self.uniforms(camera.position, zoom, content.is_remembered);
         queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
 
@@ -648,11 +663,20 @@ impl VegetationDrawer {
         );
         self.write_near_plants(device, queue);
 
-        self.grass
-            .prepare_frame(queue, camera.position, self.viewer_speed, &frustum);
+        self.grass.prepare_frame(
+            queue,
+            camera.position,
+            &level_values(self.viewer_speed, &self.detail),
+            &frustum,
+        );
     }
 
-    fn uniforms(&mut self, camera: DVec3, zoom: f32, is_remembered: bool) -> VegetationUniforms {
+    fn uniforms(
+        &mut self,
+        camera: DVec3,
+        zoom: PlantZoom,
+        is_remembered: bool,
+    ) -> VegetationUniforms {
         let air = &self.air;
         let mut elapsed = 0.0;
         let mut camera_movement = Vec3::ZERO;
@@ -703,16 +727,16 @@ impl VegetationDrawer {
             previous_gust_travel: travel(air.seconds - elapsed),
             time: air.seconds.rem_euclid(TIME_PERIOD) as f32,
             elapsed: elapsed as f32,
-            zoom,
+            model_zoom: zoom.models,
             vehicle_count: vehicles.len() as u32,
             camera_movement,
-            padding: 0.0,
+            visibility_zoom: zoom.visibility,
             vehicles: wakes,
-            grass_levels: level_values(self.viewer_speed),
+            grass_levels: level_values(self.viewer_speed, &self.detail),
         }
     }
 
-    fn list_plants(&mut self, camera: DVec3, zoom: f32, frustum: &Frustum) {
+    fn list_plants(&mut self, camera: DVec3, zoom: PlantZoom, frustum: &Frustum) {
         for list in &mut self.near_lists {
             list.clear();
         }
@@ -729,6 +753,7 @@ impl VegetationDrawer {
                 .fold(0.0, f32::max)
         };
         let (tall_range, low_range) = (visible_range(true), visible_range(false));
+        let density = self.detail.plant_density;
         for (place, tile) in self.tiles.iter().enumerate() {
             let Some(tile) = tile else {
                 self.tile_origins.push(Vec4::ZERO);
@@ -740,14 +765,15 @@ impl VegetationDrawer {
                 let Some((middle, radius)) = cell_sphere(index, cell, origin) else {
                     continue;
                 };
-                let nearest = (middle.length() - radius).max(0.0) * zoom;
-                if nearest < longest_model_range {
-                    for range in [&cell.tall, &cell.low] {
+                let nearest = (middle.length() - radius).max(0.0);
+                let [tall, low] = [&cell.tall, &cell.low].map(|range| tile.thinned(range, density));
+                if nearest * zoom.models < longest_model_range {
+                    for range in [&tall, &low] {
                         for plant in &tile.instances[range.start as usize..range.end as usize] {
                             let variant_index = usize::from(plant.variant);
                             let variant = &plants.variants[variant_index];
                             let [is_detailed, is_light] =
-                                variant.levels_in_view(plant, origin, zoom, frustum);
+                                variant.levels_in_view(plant, origin, zoom.models, frustum);
                             if is_detailed {
                                 self.near_lists[2 * variant_index].push(*plant);
                             }
@@ -760,8 +786,9 @@ impl VegetationDrawer {
                 if !frustum.touches_sphere(middle, radius) {
                     continue;
                 }
-                for (range, visible_range) in [(&cell.tall, tall_range), (&cell.low, low_range)] {
-                    let range = kept_range(tile, range, nearest / visible_range);
+                for (range, visible_range) in [(&tall, tall_range), (&low, low_range)] {
+                    let share_of_range = nearest * zoom.visibility / visible_range;
+                    let range = kept_range(tile, range, share_of_range);
                     add_range(&mut self.far_draws, place, range);
                 }
             }
@@ -846,9 +873,10 @@ impl VegetationDrawer {
                 let is_touched = cell_sphere(index, cell, origin.truncate())
                     .is_some_and(|(middle, radius)| volume.touches_sphere(middle, radius));
                 if is_touched {
-                    add_range(&mut draws, place, cell.tall.clone());
+                    let density = self.detail.plant_density;
+                    add_range(&mut draws, place, tile.thinned(&cell.tall, density));
                     if cascade < CASCADES_WITH_LOW_PLANTS {
-                        add_range(&mut draws, place, cell.low.clone());
+                        add_range(&mut draws, place, tile.thinned(&cell.low, density));
                     }
                 }
             }
@@ -970,6 +998,13 @@ impl UploadedTile {
     fn origin(&self, camera: DVec3) -> Vec3 {
         let corner = self.coordinates.corner();
         (DVec3::new(corner.x, self.base, corner.y) - camera).as_vec3()
+    }
+
+    /// The part of these plants, sorted by rank, that a density leaves.
+    fn thinned(&self, range: &Range<u32>, density: f32) -> Range<u32> {
+        let plants = &self.instances[range.start as usize..range.end as usize];
+        let count = plants.partition_point(|plant| f32::from(plant.rank) <= density * 255.0);
+        range.start..range.start + count as u32
     }
 }
 

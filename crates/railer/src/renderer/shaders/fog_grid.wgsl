@@ -1,8 +1,7 @@
 // The fog in front of the camera, in a grid aligned with the view, after Wronski, "Volumetric Fog",
-// 2014. It only holds the droplets of the fog: the haze is that of atmosphere.wgsl. Must match
-// volumetric_fog.rs.
+// 2014. It only holds the droplets of the fog: the haze is that of atmosphere.wgsl. FOG_GRID_SIZE
+// comes from the quality level.
 
-const FOG_GRID_SIZE = vec3<u32>(160u, 90u, 64u);
 // Metres along the camera axis. Each slice is thicker than the previous one by the same factor.
 const FOG_START: f32 = 0.5;
 const FOG_END: f32 = 1000.0;

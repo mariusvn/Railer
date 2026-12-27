@@ -89,8 +89,8 @@ fn band_offset(band: u32) -> vec2<f32> {
 fn sample_copy(material: u32, place: SurfacePlace, offset: vec2<f32>) -> MaterialSample {
     let scale = 1.0 / material_sizes[material].x;
     let uv = place.position * scale + offset;
-    let change_x = place.change_x * scale;
-    let change_y = place.change_y * scale;
+    let change_x = place.change_x * scale * frame.resolution_share;
+    let change_y = place.change_y * scale * frame.resolution_share;
     let color =
         textureSampleGrad(material_colors, material_sampler, uv, material, change_x, change_y);
     let surface =

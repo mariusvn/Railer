@@ -84,12 +84,13 @@ impl RunningGame {
             // The status bar and the launcher need this much.
             .with_min_inner_size(LogicalSize::new(1100.0, 600.0));
         let window = Arc::new(event_loop.create_window(window_attributes)?);
-        let mut renderer = Renderer::new(window.clone()).context("cannot start the renderer")?;
+        let settings = UserSettings::load();
+        let mut renderer = Renderer::new(window.clone(), settings.quality, settings.upscaling)
+            .context("cannot start the renderer")?;
         match PlantLibrary::read(Path::new("content-packs/plants")) {
             Ok(library) => renderer.load_plants(&library),
             Err(error) => log::error!("no plants but the grass: {error:#}"),
         }
-        let settings = UserSettings::load();
         let mut game = Self {
             window_mode: WindowMode::Windowed,
             last_frame_start: Instant::now(),
@@ -119,6 +120,9 @@ impl RunningGame {
             self.apply_sound_settings();
         }
         self.renderer.cpu_timings.record(CpuStep::Sound);
+        let settings = &self.state.settings;
+        self.renderer
+            .set_quality(settings.quality, settings.upscaling);
         self.renderer.reload_changed_files();
         let (interface_frame, commands) =
             self.interface

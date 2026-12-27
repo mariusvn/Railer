@@ -264,8 +264,8 @@ pub static PASSES: [PassDescription; PASS_COUNT] = [
         name: "rain",
         title: "Rain",
         when_off: WhenOff::Skipped,
-        inputs: &[],
-        updates: &[FrameImage::Color, FrameImage::Depth],
+        inputs: &[FrameImage::Depth],
+        updates: &[FrameImage::Color],
         outputs: &[],
     },
     PassDescription {
@@ -353,6 +353,7 @@ impl FrameImage {
 
 /// The current version of each image while a frame is encoded.
 pub struct FrameImages {
+    /// Of the next images written.
     pub width: u32,
     pub height: u32,
     pooled: [Option<wgpu::TextureView>; POOLED_IMAGE_COUNT],

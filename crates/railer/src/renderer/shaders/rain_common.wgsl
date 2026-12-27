@@ -69,9 +69,9 @@ fn is_in_cab(camera_relative_position: vec3<f32>) -> bool {
         && dot(camera_relative_position - windscreen.corner, outward) < 0.0;
 }
 
-// Height of a pixel one metre away.
+// Height of a pixel of the shown image, one metre away.
 fn pixel_angle() -> f32 {
-    return 2.0 * tan(frame.vertical_field_of_view * 0.5) / frame.resolution.y;
+    return 2.0 * tan(frame.vertical_field_of_view * 0.5) / frame.resolution.y * frame.resolution_share;
 }
 
 // Four numbers from 0 to 1. PCG: Jarzynski and Olano, 2020.

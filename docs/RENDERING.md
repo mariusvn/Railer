@@ -126,7 +126,8 @@ Destruction, general 3D physics, animated crowds, hundreds of moving lights, mou
 
 ### Choices
 - **Anti-aliasing**: our own TAA first, with rejection of old colours (neighbourhood clipping). Same interface for an upscaler.
-- **Upscaler**: FSR 3.1 is the first candidate, with sources under the MIT licence according to AMD. SDK 2.0 no longer lists Vulkan, so aim for the 1.1 series. DLSS as an option through `dlss_wgpu`, licence to be checked.
+- **Upscaler**: our own TAA, which keeps its history at the size shown and weighs each sample by its distance to the pixel. FSR 3.1 (MIT) was the first candidate, but it is a chain of compute shaders to port and maintain, and it would replace the rules that keep masts and wires from leaving trails. To be reconsidered if the image at half resolution is not good enough. The jitter gets longer and textures are read more finely as the scale goes down. Without the TAA pass, the image is drawn at full size. Screenshots are never upscaled. DLSS as an option through `dlss_wgpu`, licence to be checked.
+- **No dynamic resolution**: every image of the frame would have to be allocated again at each change, or every shader would have to work in a part of its images.
 - **Tone mapping**: AgX by default, because it desaturates highlights cleanly. To be compared with Tony McMapface (Apache 2.0) on our reference photos. No ACES, which shifts hues.
 - **No gimmick effects by default**: no chromatic aberration, vignetting or lens dirt. They only exist in photo mode.
 
@@ -164,7 +165,21 @@ When it rains, wet surfaces, falling drops and windows may take 0.5 ms more.
 
 Reference point: Intel's GTAO implementation reports 0.56 ms at 1080p on an RTX 2060.
 
-Three quality levels (low, medium, high) act on every pass. The game suggests one at first launch, based on a short measurement.
+Four quality levels act on every pass, from one table in `renderer/quality.rs`. High is the reference of the budget.
+
+| | Low | Medium | High | Ultra |
+|---|---|---|---|---|
+| Upscaling, can be changed alone | Performance, 1/2 | Quality, 1/1.5 | Off | Off |
+| Shadow maps | 3 of 1024 | 4 of 1536 | 4 of 2048 | 4 of 4096 |
+| Fog grid | 80 x 45 x 32 | 120 x 68 x 48 | 160 x 90 x 64 | 240 x 135 x 96 |
+| Ambient occlusion, slices x steps | 1 x 3 | 2 x 3 | 2 x 4 | 3 x 6 |
+| Steps of a reflected ray | None, sky only | 32 | 48 | 96 |
+| Clouds, octaves and steps to the sun | 4 and 1 | 5 and 2 | 6 and 3 | 7 and 5 |
+| Plants: range of the models, visible range, density | 0.5, 0.5, 0.75 | 0.75, 0.75, 1 | 1, 1, 1 | 1.5, 1, 1 |
+| Grass: range, density | 0.4, 0.5 | 0.7, 0.75 | 1, 1 | 1.25, 1.5 |
+| Memory of the detailed tiles | 512 MB | 1 GB | 1.5 GB | 3 GB |
+
+Still to do: suggest a level at first launch, based on a short measurement.
 
 **Smoothness**: the goal also covers the worst frames, not just the average. Fewer than 1% of frames may exceed twice the target time. Shaders are prepared during loading, and GPU uploads have a per-frame budget.
 

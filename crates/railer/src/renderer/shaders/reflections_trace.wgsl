@@ -6,7 +6,7 @@
 @group(1) @binding(2) var normal_image: texture_2d<f32>;
 @group(1) @binding(3) var material_image: texture_2d<f32>;
 
-const STEP_COUNT: u32 = 48u;
+// REFLECTION_STEP_COUNT comes from the quality level.
 const REFINEMENT_COUNT: u32 = 5u;
 // Metres.
 const LONGEST_RAY: f32 = 5000.0;
@@ -82,9 +82,9 @@ fn fragment_reflection_trace(@builtin(position) position: vec4<f32>) -> @locatio
     let first_progress = min(2.0 / max(pixel_length, 0.001), 1.0);
     var last_progress = first_progress;
     var hit_progress = -1.0;
-    for (var index = 0u; index < STEP_COUNT; index++) {
+    for (var index = 0u; index < REFLECTION_STEP_COUNT; index++) {
         // Shorter steps near the surface, where contacts must be exact.
-        let share = (f32(index) + noise + 0.05) / f32(STEP_COUNT);
+        let share = (f32(index) + noise + 0.05) / f32(REFLECTION_STEP_COUNT);
         let progress = mix(first_progress, 1.0, min(share * (0.3 + 0.7 * share), 1.0));
         if distance_behind(ray, progress) > 0.0 {
             var front = last_progress;

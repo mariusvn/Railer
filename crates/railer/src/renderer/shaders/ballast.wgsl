@@ -196,8 +196,8 @@ fn relief_offset(place: SurfacePlace, variation: Variation, to_camera: vec3<f32>
             material_sampler,
             uv,
             BALLAST,
-            place.change_x * scale,
-            place.change_y * scale,
+            place.change_x * scale * frame.resolution_share,
+            place.change_y * scale * frame.resolution_share,
         ).a;
         let below = height - next_level;
         if below >= 0.0 {

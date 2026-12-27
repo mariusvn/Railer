@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Railer - Photo mode</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body { display: flex; flex-direction: column; background: var(--window); overflow: hidden; }
+
+  .view { flex: 1; min-height: 0; position: relative; overflow: hidden; background: linear-gradient(#a9bcc6 0 46%, #7c8068 46%); cursor: crosshair; }
+  .placeholder { position: absolute; left: 16px; top: 12px; color: #1c2321; }
+  .focus-mark { position: absolute; width: 36px; height: 24px; margin: -12px 0 0 -18px; border: 1px solid #f7fafa; outline: 1px solid #1c2321; pointer-events: none; }
+
+  .tool { position: absolute; top: 12px; right: 12px; width: 400px; max-width: calc(100% - 24px); max-height: calc(100% - 24px); overflow: auto; background: var(--window); border: 1px solid var(--border); cursor: default; }
+  .tool header { display: flex; justify-content: space-between; align-items: center; height: 28px; background: var(--caption); padding-left: 10px; }
+  .tool header button { border: 0; background: none; padding: 2px 10px; }
+  .tool header button:hover { background: var(--hover); }
+  .tool section { padding: 8px 10px; border-top: 1px solid var(--border); }
+
+  .values { display: grid; grid-template-columns: 120px 1fr 80px; grid-auto-rows: minmax(28px, auto); gap: 4px 10px; align-items: center; }
+  .values > select, .values > .check { grid-column: 2 / -1; }
+  .values input[type="range"] { appearance: none; width: 100%; height: 8px; margin: 0; border-radius: 2px; background: linear-gradient(90deg, var(--accent) var(--filled), var(--border) var(--filled)); }
+  .values input[type="range"]::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; border-radius: 50%; background: var(--border); border: 1px solid var(--text); }
+  .values input[type="range"]:hover::-webkit-slider-thumb { background: var(--accent); }
+  .values :disabled { opacity: .45; }
+  .values output { text-align: right; white-space: nowrap; }
+  .check { display: flex; gap: 8px; align-items: center; min-height: 28px; }
+
+  .tool .actions { display: flex; align-items: center; gap: 8px; }
+  .tool .actions .message { flex: 1; min-width: 0; }
+
+  .status { display: flex; align-items: center; gap: 4px 20px; flex-wrap: wrap; min-height: 37px; padding: 4px 14px; background: var(--caption); border-top: 1px solid var(--border); }
+  .status button { margin-left: auto; }
+  .status button + button { margin-left: -16px; }
+  .key { color: var(--muted); margin-left: 6px; }
+  .status .key { margin: 0 6px 0 0; color: var(--text); }
+  .status .hint { color: var(--muted); }
+  .status button .key { margin: 0 0 0 6px; color: var(--muted); }
+
+  body.bare .tool, body.bare .status, body.bare .focus-mark, body.bare .placeholder { display: none; }
+</style>
+</head>
+<body class="dark">
+<main class="view" id="view">
+  <p class="placeholder">3D view: free camera, time stopped</p>
+  <div class="focus-mark" id="focus-mark" style="left:38%;top:52%"></div>
+  <aside class="tool" id="panel" aria-labelledby="heading">
+    <header><h2 id="heading">Photo mode</h2><button id="close" aria-label="Leave photo mode (Esc)" title="Esc">×</button></header>
+    <section>
+      <div class="values">
+        <label for="field-of-view">Field of view</label>
+        <input type="range" id="field-of-view" min="5" max="100" value="45"><output for="field-of-view"></output>
+        <label for="exposure">Exposure</label>
+        <input type="range" id="exposure" min="-3" max="3" step="0.1" value="0"><output for="exposure"></output>
+      </div>
+    </section>
+    <section>
+      <div class="values">
+        <label for="depth-of-field">Depth of field</label>
+        <span class="check"><input type="checkbox" id="depth-of-field" checked> <label for="depth-of-field">Blur what is out of focus</label></span>
+        <label for="focus">Focus distance</label>
+        <input type="range" id="focus" min="0" max="100" value="46"><output for="focus"></output>
+        <label for="aperture">Aperture</label>
+        <input type="range" id="aperture" min="0" max="8" value="2"><output for="aperture"></output>
+      </div>
+    </section>
+    <section>
+      <div class="values">
+        <label for="time">Time of day</label>
+        <input type="range" id="time" min="0" max="1439" value="512"><output for="time"></output>
+        <label for="weather">Weather</label>
+        <select id="weather"><option>Clear</option><option>Cloudy</option><option>Rain</option><option>Fog</option></select>
+      </div>
+    </section>
+    <section>
+      <div class="values">
+        <label for="resolution">Saved image</label>
+        <select id="resolution"><option>1920 x 1080, as the window</option><option>2560 x 1440</option><option>3840 x 2160</option><option>7680 x 4320</option></select>
+      </div>
+    </section>
+    <section class="actions">
+      <p class="message" id="message" role="status"></p>
+      <button type="button" id="reset">Reset</button>
+      <button class="primary" id="save">Save image</button>
+    </section>
+  </aside>
+</main>
+
+<footer class="status" id="status">
+  <span>Paused at 08:32:47</span>
+  <span class="hint"><span class="key">Arrows, PgUp, PgDn</span>Move</span>
+  <span class="hint"><span class="key">Right button</span>Look around</span>
+  <span class="hint"><span class="key">Wheel</span>Speed</span>
+  <span class="hint"><span class="key">Click</span>Focus</span>
+  <button id="hide">Hide interface<span class="key">H</span></button>
+  <button id="leave">Back to the train<span class="key">Esc</span></button>
+</footer>
+
+<script>
+const element = id => document.getElementById(id);
+const apertures = ["f/1.4", "f/2", "f/2.8", "f/4", "f/5.6", "f/8", "f/11", "f/16", "f/22"];
+const sliders = [...document.querySelectorAll("input[type=range]")];
+const defaults = new Map(sliders.map(slider => [slider.id, slider.value]));
+// From 0.5 m to 2 km, each step farther than the previous one by the same factor.
+const focusMetres = value => 0.5 * 4000 ** (value / 100);
+const twoDigits = number => String(number).padStart(2, "0");
+const texts = {
+  "field-of-view": value => `${value}°`,
+  exposure: value => `${value > 0 ? "+" : ""}${Number(value).toFixed(1)} EV`,
+  focus: value => { const metres = focusMetres(value); return `${metres < 10 ? metres.toFixed(1) : Math.round(metres)} m`; },
+  aperture: value => apertures[value],
+  time: value => `${twoDigits(Math.floor(value / 60))}:${twoDigits(value % 60)}`,
+};
+
+function show() {
+  for (const slider of sliders) {
+    slider.style.setProperty("--filled", `${(slider.value - slider.min) / (slider.max - slider.min) * 100}%`);
+    document.querySelector(`output[for=${slider.id}]`).value = texts[slider.id](slider.value);
+  }
+  const isBlurred = element("depth-of-field").checked;
+  element("focus").disabled = element("aperture").disabled = !isBlurred;
+  element("focus-mark").hidden = !isBlurred;
+}
+function hideInterface(isHidden) { document.body.classList.toggle("bare", isHidden); }
+function leave() { location.href = "driving.html"; }
+
+document.oninput = () => { element("message").textContent = ""; show(); };
+element("reset").onclick = () => {
+  for (const slider of sliders) slider.value = defaults.get(slider.id);
+  element("depth-of-field").checked = true;
+  element("weather").selectedIndex = 0;
+  show();
+};
+element("view").onclick = event => {
+  if (document.body.classList.contains("bare")) return hideInterface(false);
+  if (event.target.closest(".tool") || !element("depth-of-field").checked) return;
+  const view = element("view").getBoundingClientRect();
+  const place = [(event.clientX - view.left) / view.width, (event.clientY - view.top) / view.height];
+  element("focus-mark").style.left = `${place[0] * 100}%`;
+  element("focus-mark").style.top = `${place[1] * 100}%`;
+  // The game reads the depth there. Here, the ground gets nearer towards the bottom.
+  element("focus").value = place[1] < 0.48 ? 100 : Math.log(0.9 / (place[1] - 0.46) / 0.5) / Math.log(4000) * 100;
+  show();
+};
+element("save").onclick = () => element("message").textContent = "Saved in Pictures/Railer";
+element("hide").onclick = () => hideInterface(true);
+element("leave").onclick = element("close").onclick = leave;
+addEventListener("keydown", event => {
+  if (event.key.toLowerCase() === "h") hideInterface(!document.body.classList.contains("bare"));
+  if (event.key === "Escape") document.body.classList.contains("bare") ? hideInterface(false) : leave();
+});
+show();
+</script>
+</body>
+</html>
