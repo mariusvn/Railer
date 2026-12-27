@@ -1,6 +1,6 @@
-# Ground and track materials: references
+# Ground, track and surface materials: references
 
-Every texture and stone here is drawn by `generate.py`. No photo or third-party texture is used in them. The photos below were opened on 27 December 2026 and are for looking only.
+Every texture and stone here is drawn by `generate.py`, with `surfaces.py` for the trains and the buildings. No photo or third-party texture is used in them. The photos below were opened on 27 December 2026 and are for looking only.
 
 ## Track
 
@@ -39,6 +39,47 @@ One type of sleeper is modelled, the two-block one. Long sleepers, under switche
 
 **From the orthophoto to an albedo.** An old road measures (0.166, 0.211, 0.240) in linear colour on the image. Old asphalt reflects about 12 % of the light, without colour. Hence the gain (0.68, 0.60, 0.52) used by the terrain shader. The position of the sun during the flight is estimated.
 
+## Forecourts and streets
+
+| Layer | Period | Relief | Seen on | Used for |
+|---|---|---|---|---|
+| `concrete_slabs` | 4 m | Joints 8 mm deep | [Concrete Floor 02](https://polyhaven.com/a/concrete_floor_02), [Cracked Concrete](https://polyhaven.com/a/cracked_concrete) | Four slabs of 2 m, stains, thin cracks |
+| `old_asphalt` | 5 m | Chips 3 mm, cracks 7 mm | [Asphalt 02](https://polyhaven.com/a/asphalt_02), [Asphalt 04](https://polyhaven.com/a/asphalt_04) | Long cracks, pale chips, soft patches |
+| `paving_stones` | 2.5 m | Joints 4.5 mm deep | [Stone Pavers](https://polyhaven.com/a/stone_pavers), [Paving Stones 128](https://ambientcg.com/view?id=PavingStones128) | Rows of 312 mm, stones of 375 to 875 mm |
+
+Their colours are **estimated** from the known reflectance of old concrete, worn asphalt and limestone. No photo of the forecourt of Sète was measured.
+
+## Surfaces of the trains and of the buildings
+
+For `content/surfaces.ron`. The size is what one repetition covers in reality, so it is the recommended `size_metres`. The colour is a neutral grey on average and the engine keeps that of the glTF. Streaks, ribs, planks and tiles run along v, and water flows towards +v.
+
+| Layer | `size_metres` | What it holds at this size | Seen on |
+|---|---|---|---|
+| `grained_plastic` | 0.12 | Pebbles of 0.9 mm, 0.1 mm deep | [Plastic 012 A](https://ambientcg.com/view?id=Plastic012A) |
+| `smooth_plastic` | 0.25 | Waves of 2 to 5 mm, faint scratches | [Plastic 013 A](https://ambientcg.com/view?id=Plastic013A), [Plastic 010](https://ambientcg.com/view?id=Plastic010) |
+| `rubber` | 0.25 | Fine grain, dust, nicks | [Rubber 004](https://ambientcg.com/view?id=Rubber004) |
+| `leather` | 0.20 | Pebbles of 1.7 mm, 0.15 mm deep, creases | [Leather 037](https://ambientcg.com/view?id=Leather037), [Leather Red 02](https://polyhaven.com/a/leather_red_02) |
+| `seat_fabric` | 0.10 | Cut pile in rows of 2 mm, fibres | [Barman moquette](https://commons.wikimedia.org/wiki/File:Barman_moquette.jpg) of the London Underground, [Velour Velvet](https://polyhaven.com/a/velour_velvet) |
+| `floor_vinyl` | 0.30 | Studs of 5.7 mm every 12.5 mm, 0.35 mm high, chips of 1 to 2.5 mm | Speckle: [Altro Transflor](https://www.altro.com/us/products/altro-transflor-tungsten), train floors. The studs are **estimated** |
+| `floor_plate` | 0.24 | Tears of 26 x 7.6 mm every 20 mm, 1.6 mm high | [Diamond plate](https://commons.wikimedia.org/wiki/File:Diamond_Plate.jpg), [Diamond Plate 008 A](https://ambientcg.com/view?id=DiamondPlate008A) |
+| `painted_metal` | 0.50 | Orange peel of 3 to 7 mm, chips under 4 mm, dust | [Orange peel effect](https://commons.wikimedia.org/wiki/File:Orange_Peel_Effect.jpg), [Painted Metal 004](https://ambientcg.com/view?id=PaintedMetal004) |
+| `brushed_metal` | 0.15 | Lines along v, 0.3 to 2.5 mm apart | [Metal 052 C](https://ambientcg.com/view?id=Metal052C) for the wear only: the lines are **estimated** |
+| `cast_metal` | 0.20 | Sand grain of 1 to 4 mm, pits of 0.4 to 2 mm, rubbed bumps | **Estimated**: no close photo found |
+| `dirty_steel` | 1.0 | Brown dust, grease, runs along v, splashes | [Rusty Metal 02](https://polyhaven.com/a/rusty_metal_02), [Rusty Metal Sheet](https://polyhaven.com/a/rusty_metal_sheet) |
+| `galvanised_steel` | 0.40 | Angular crystals of 5 to 30 mm | [Feuerverzinkte Oberfläche](https://commons.wikimedia.org/wiki/File:Feuerverzinkte_Oberfl%C3%A4che.jpg), [Galvanizers Association of Australia](https://www.gaa.com.au/aesthetic-of-hdg/) |
+| `perforated_sheet` | 0.10 | Holes of 2.8 mm every 5 mm | [Sheet Metal 002](https://ambientcg.com/view?id=SheetMetal002). Size **estimated** |
+| `ribbed_sheet` | 1.60 | Ribs 22 mm high every 200 mm. At 0.40, ribs every 50 mm | [Box Profile Metal Sheet](https://polyhaven.com/a/box_profile_metal_sheet), [Corrugated Iron 02](https://polyhaven.com/a/corrugated_iron_02) |
+| `composite_panel` | 1.0 | Long mould waves, faint cloth print every 8 mm, washing marks | **Estimated**: no close photo found |
+| `limestone_blocks` | 2.40 | Courses of 360 to 456 mm, stones of 330 to 870 mm, joints of about 10 mm | [Large Sandstone Blocks](https://polyhaven.com/a/large_sandstone_blocks), [White Sandstone Blocks 02](https://polyhaven.com/a/white_sandstone_blocks_02) |
+| `render_wall` | 2.50 | Floated grain of 1 mm, runs, thin cracks | [Plaster 001](https://ambientcg.com/view?id=Plaster001), [Painted Plaster 017](https://ambientcg.com/view?id=PaintedPlaster017) |
+| `concrete_wall` | 2.40 | Two plywood sheets of 1.2 x 2.4 m, tie holes, air bubbles | [Concrete Wall 008](https://polyhaven.com/a/concrete_wall_008) |
+| `roof_tiles` | 2.0 | Covers every 222 mm, courses of 333 mm | [Clay Roof Tiles 02](https://polyhaven.com/a/clay_roof_tiles_02). An exposed length of 322 mm and 13.5 covers per m² are usual, from a search summary of the Chausson data sheets, not opened |
+| `wood_planks` | 1.20 | Planks of 150 mm along v, gaps of 3 mm | [Weathered Planks](https://polyhaven.com/a/weathered_planks), [Wood Floor 040](https://ambientcg.com/view?id=WoodFloor040) |
+| `brick_wall` | 1.40 | Bricks of 220 x 60 mm, joints of 10 mm | [Brick Wall 10](https://polyhaven.com/a/brick_wall_10), [Brick Wall 005](https://polyhaven.com/a/brick_wall_005) |
+| `painted_wood` | 0.60 | Brush marks and grain along v, a few flakes to the wood | [Wood Peeling Paint Weathered](https://polyhaven.com/a/wood_peeling_paint_weathered), [Painted Wood 007 A](https://ambientcg.com/view?id=PaintedWood007A) |
+
+The Poly Haven and ambientCG scans are CC0. They were only looked at, like the photos. The relief depths are **estimated**.
+
 ## Missing
 
-Close photos of the fastenings, of a switch at Sète and of the salt marsh ground, and one evenly lit photo of each surface with a ruler (see section 5 of the survey).
+Close photos of the fastenings, of a switch at Sète and of the salt marsh ground, the seats, the floor and the desk of the Z 27500, and one evenly lit photo of each surface with a ruler (see section 5 of the survey).
