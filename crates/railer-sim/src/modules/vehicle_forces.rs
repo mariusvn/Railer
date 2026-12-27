@@ -1,7 +1,7 @@
 //! The forces on each vehicle, taken alone: equipment, running resistance, gradient and curves.
 
 use crate::equipment::EquipmentInput;
-use crate::train::{Doors, Train};
+use crate::train::{BrakeHandle, Doors, Train};
 use crate::world::{World, adhesion_at};
 
 const GRAVITY: f64 = 9.81;
@@ -17,11 +17,16 @@ pub fn step(world: &mut World) {
     } = world;
     for train in trains.values_mut() {
         let mut controls = train.controls;
+        if train.is_stopped_by_safety_systems() {
+            controls.brake = BrakeHandle::Emergency;
+        }
         if !train.are_doors_closed() {
             controls.power = controls.power.min(0.0);
         }
+        let train_length = train.length();
+        let reads_signals = !train.are_safety_systems_isolated;
         let Train { path, vehicles, .. } = train;
-        for vehicle in vehicles {
+        for (index, vehicle) in vehicles.iter_mut().enumerate() {
             let weight = vehicle.mass_kilograms * GRAVITY;
             let kilometres_per_hour = vehicle.speed.abs() * 3.6;
             let grip = weight * adhesion_at(*rail_adhesion, vehicle.speed);
@@ -32,6 +37,8 @@ pub fn step(world: &mut World) {
                 motor_axle_grip_newtons: grip * vehicle.motor_axle_mass_share,
                 trailer_axle_grip_newtons: grip * (1.0 - vehicle.motor_axle_mass_share),
                 moving_door_sides: vehicle.doors.as_ref().map_or(0, Doors::moving_sides),
+                train_length,
+                reads_signals: reads_signals && index == 0,
             };
             vehicle.status.wheel_slip = 0.0;
             let mut driving = 0.0;

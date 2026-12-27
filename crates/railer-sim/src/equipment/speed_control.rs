@@ -1,0 +1,345 @@
+//! KVB: watches the speed with what the balises of the track said, and stops a train that runs too
+//! fast or passes a closed signal. Section 10 of docs/vehicles/z27500.md.
+
+use serde::Deserialize;
+
+use super::{
+    CabLamp, Effort, Equipment, EquipmentInput, SignalBalises, SpeedZone, TracksideMessage,
+    VehicleStatus,
+};
+use crate::format::signalling::StopRule;
+use crate::format::{ensure_not_negative, ensure_positive};
+use crate::world::STEP_SECONDS;
+
+/// Kilometres per hour, after a closed signal that may be passed.
+const ON_SIGHT_SPEED: f64 = 30.0;
+/// Metres left to pass a closed signal, once the driver has pressed the button.
+const PASS_ALLOWANCE_LENGTH: f64 = 100.0;
+/// Metres per second.
+const STANDSTILL_SPEED: f64 = 0.05;
+const GRAVITY: f64 = 9.81;
+/// Metres per second squared. Keeps a braking curve on any slope.
+const LOWEST_DECELERATION: f64 = 0.1;
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpeedControlSettings {
+    pub maximum_speed_kilometres_per_hour: f64,
+    /// Expected of the driver on level track, in metres per second squared.
+    pub deceleration: f64,
+    /// Before the brakes act.
+    pub reaction_seconds: f64,
+    /// Above the permitted speed.
+    pub alarm_margin_kilometres_per_hour: f64,
+    pub emergency_margin_kilometres_per_hour: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SpeedControlState {
+    /// Missing until the first balises.
+    pub permitted_kilometres_per_hour: Option<f64>,
+    /// The next lower speed, or closed signal, that the balises have announced.
+    pub target: Option<SpeedTarget>,
+    /// Up to three characters, yellow, on the left.
+    pub auxiliary_display: &'static str,
+    /// Up to three characters, green, on the right.
+    pub main_display: &'static str,
+    /// Lamp V and its sound.
+    pub is_alarm_on: bool,
+    pub emergency_cause: Option<EmergencyCause>,
+    /// Of the button that lets a train pass a closed signal.
+    pub pass_button_lamp: CabLamp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpeedTarget {
+    /// 0 for a signal that may be closed.
+    pub kilometres_per_hour: f64,
+    pub distance: f64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EmergencyCause {
+    TooFast,
+    BrakingTooWeak,
+    ClosedSignalPassed,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum LimitKind {
+    SpeedZone,
+    /// Speed to have at the next signal.
+    NextSignal,
+    /// The next signal may be closed. Its speed is the one kept on the last metres.
+    ClosedSignal,
+    OnSight,
+}
+
+/// Places are in metres on the odometer of the equipment.
+#[derive(Clone, Copy, Debug)]
+struct Limit {
+    kind: LimitKind,
+    kilometres_per_hour: f64,
+    start: f64,
+    /// For the front of the train.
+    end: f64,
+    rise_per_metre: f64,
+}
+
+struct SpeedControl {
+    settings: SpeedControlSettings,
+    odometer: f64,
+    train_length: f64,
+    has_read_balises: bool,
+    limits: Vec<Limit>,
+    /// Where the permission to pass a closed signal ends.
+    pass_allowance_end: Option<f64>,
+    is_emergency_shown: bool,
+    state: SpeedControlState,
+}
+
+impl SpeedControlSettings {
+    pub(super) fn validate(&self) -> anyhow::Result<()> {
+        for (name, value) in [
+            (
+                "maximum_speed_kilometres_per_hour",
+                self.maximum_speed_kilometres_per_hour,
+            ),
+            ("deceleration", self.deceleration),
+            (
+                "alarm_margin_kilometres_per_hour",
+                self.alarm_margin_kilometres_per_hour,
+            ),
+            (
+                "emergency_margin_kilometres_per_hour",
+                self.emergency_margin_kilometres_per_hour,
+            ),
+        ] {
+            ensure_positive(name, value)?;
+        }
+        ensure_not_negative("reaction_seconds", self.reaction_seconds)
+    }
+
+    pub(super) fn build(&self) -> Box<dyn Equipment> {
+        Box::new(SpeedControl::new(self.clone()))
+    }
+
+    /// The highest speed from which the train still respects the limit, in kilometres per hour.
+    fn permitted_speed(&self, limit: &Limit, odometer: f64) -> f64 {
+        let distance = limit.start - odometer;
+        if distance <= 0.0 {
+            return limit.kilometres_per_hour;
+        }
+        let (target_speed, lowest_speed) = match limit.kind {
+            LimitKind::ClosedSignal => (0.0, limit.kilometres_per_hour),
+            _ => (limit.kilometres_per_hour / 3.6, 0.0),
+        };
+        let deceleration =
+            (self.deceleration + GRAVITY * limit.rise_per_metre).max(LOWEST_DECELERATION);
+        // Solves distance = v * reaction + (v² - target²) / (2 * deceleration).
+        let reaction_loss = deceleration * self.reaction_seconds;
+        let speed = (reaction_loss.powi(2) + target_speed.powi(2) + 2.0 * deceleration * distance)
+            .sqrt()
+            - reaction_loss;
+        // The reaction time would otherwise ask for less than the target on the last metres.
+        (speed.max(target_speed) * 3.6).max(lowest_speed)
+    }
+}
+
+impl SpeedControl {
+    fn new(settings: SpeedControlSettings) -> Self {
+        Self {
+            settings,
+            odometer: 0.0,
+            train_length: 0.0,
+            has_read_balises: false,
+            limits: Vec::new(),
+            pass_allowance_end: None,
+            is_emergency_shown: false,
+            state: SpeedControlState::default(),
+        }
+    }
+
+    fn read_zone(&mut self, zone: &SpeedZone) {
+        self.limits.push(Limit {
+            kind: LimitKind::SpeedZone,
+            kilometres_per_hour: zone.kilometres_per_hour,
+            start: self.odometer + zone.start_distance,
+            end: self.odometer + zone.end_distance + self.train_length,
+            rise_per_metre: zone.rise_per_metre,
+        });
+    }
+
+    fn read_signal(&mut self, balises: &SignalBalises) {
+        self.limits
+            .retain(|limit| limit.kind == LimitKind::SpeedZone);
+        let odometer = self.odometer;
+        let until_next_signal = |kind, kilometres_per_hour, distance: f64, rise_per_metre| Limit {
+            kind,
+            kilometres_per_hour,
+            start: odometer + distance,
+            end: f64::INFINITY,
+            rise_per_metre,
+        };
+        if balises.stop == Some(StopRule::Absolute) && self.pass_allowance_end.is_none() {
+            self.brake(EmergencyCause::ClosedSignalPassed);
+            self.state.pass_button_lamp = CabLamp::Flashing;
+        }
+        if balises.stop.is_some() {
+            self.limits.push(until_next_signal(
+                LimitKind::OnSight,
+                ON_SIGHT_SPEED,
+                0.0,
+                0.0,
+            ));
+        }
+        if let Some(zone) = &balises.speed_zone {
+            self.read_zone(zone);
+        }
+        if let Some(next) = &balises.next {
+            let announced = [
+                (LimitKind::NextSignal, next.kilometres_per_hour),
+                (LimitKind::ClosedSignal, next.approach_kilometres_per_hour),
+            ];
+            for (kind, speed) in announced {
+                self.limits.extend(speed.map(|kilometres_per_hour| {
+                    until_next_signal(
+                        kind,
+                        kilometres_per_hour,
+                        next.distance,
+                        next.rise_per_metre,
+                    )
+                }));
+            }
+        }
+    }
+
+    fn brake(&mut self, cause: EmergencyCause) {
+        self.state.emergency_cause = Some(cause);
+        self.is_emergency_shown = true;
+    }
+
+    /// The limit that asks for the lowest speed now, and this speed.
+    fn strictest_limit(&self) -> Option<(&Limit, f64)> {
+        self.limits
+            .iter()
+            .map(|limit| (limit, self.settings.permitted_speed(limit, self.odometer)))
+            .min_by(|(_, first), (_, second)| first.total_cmp(second))
+    }
+
+    fn watch_speed(&mut self, kilometres_per_hour: f64) {
+        let maximum_speed = self.settings.maximum_speed_kilometres_per_hour;
+        let (permitted, is_ahead) = match self.strictest_limit() {
+            Some((limit, speed)) if speed < maximum_speed => (speed, limit.start > self.odometer),
+            _ => (maximum_speed, false),
+        };
+        let excess = kilometres_per_hour - permitted;
+        self.state.permitted_kilometres_per_hour = Some(permitted);
+        self.state.is_alarm_on = excess > self.settings.alarm_margin_kilometres_per_hour;
+        if self.state.emergency_cause.is_none()
+            && excess > self.settings.emergency_margin_kilometres_per_hour
+        {
+            self.brake(if is_ahead {
+                EmergencyCause::BrakingTooWeak
+            } else {
+                EmergencyCause::TooFast
+            });
+        }
+    }
+
+    /// The emergency braking lasts until the train stands still. After a closed signal, the driver
+    /// also has to press the button, which gives a few metres to pass one.
+    fn use_pass_button(&mut self, input: &EquipmentInput, is_stopped: bool) {
+        let is_pressed = is_stopped && input.controls.pass_closed_signal;
+        if is_pressed {
+            self.pass_allowance_end = Some(self.odometer + PASS_ALLOWANCE_LENGTH);
+            self.state.pass_button_lamp = CabLamp::Steady;
+        }
+        let needs_button = self.state.emergency_cause == Some(EmergencyCause::ClosedSignalPassed);
+        if is_stopped && input.controls.power <= 0.0 && (is_pressed || !needs_button) {
+            self.state.emergency_cause = None;
+        }
+        if self
+            .pass_allowance_end
+            .is_some_and(|end| self.odometer > end)
+        {
+            self.pass_allowance_end = None;
+            self.state.pass_button_lamp = CabLamp::Off;
+        }
+    }
+
+    fn show(&mut self, is_stopped: bool) {
+        if self.state.emergency_cause.is_none() && !is_stopped {
+            self.is_emergency_shown = false;
+        }
+        let approach_speed = self
+            .limits
+            .iter()
+            .find(|limit| limit.kind == LimitKind::ClosedSignal)
+            .map(|limit| limit.kilometres_per_hour);
+        let is_on_sight = self
+            .limits
+            .iter()
+            .any(|limit| limit.kind == LimitKind::OnSight);
+        (self.state.auxiliary_display, self.state.main_display) = if self.is_emergency_shown {
+            ("", "FU")
+        } else {
+            match (approach_speed, is_on_sight) {
+                (None, false) => ("---", "---"),
+                (None, true) => ("", "00"),
+                (Some(speed), _) => (
+                    if speed < ON_SIGHT_SPEED { "000" } else { "00" },
+                    if is_on_sight { "00" } else { "" },
+                ),
+            }
+        };
+        self.state.target = self
+            .limits
+            .iter()
+            .filter(|limit| limit.start > self.odometer)
+            .min_by(|first, second| {
+                self.settings
+                    .permitted_speed(first, self.odometer)
+                    .total_cmp(&self.settings.permitted_speed(second, self.odometer))
+            })
+            .map(|limit| SpeedTarget {
+                kilometres_per_hour: if limit.kind == LimitKind::ClosedSignal {
+                    0.0
+                } else {
+                    limit.kilometres_per_hour
+                },
+                distance: limit.start - self.odometer,
+            });
+    }
+}
+
+impl Equipment for SpeedControl {
+    fn step(&mut self, input: &EquipmentInput, status: &mut VehicleStatus) -> Effort {
+        if !input.reads_signals {
+            *self = Self::new(self.settings.clone());
+            status.speed_control = None;
+            return Effort::default();
+        }
+        self.train_length = input.train_length;
+        self.odometer += input.speed * STEP_SECONDS;
+        let is_stopped = input.speed.abs() < STANDSTILL_SPEED;
+        self.use_pass_button(input, is_stopped);
+        if self.has_read_balises {
+            let odometer = self.odometer;
+            self.limits.retain(|limit| limit.end >= odometer);
+            self.watch_speed(input.speed.abs() * 3.6);
+            self.show(is_stopped);
+        }
+        status.speed_control = Some(self.state);
+        Effort::default()
+    }
+
+    fn receive(&mut self, message: &TracksideMessage) {
+        match message {
+            TracksideMessage::Crocodile { .. } => return,
+            TracksideMessage::SignalBalises(balises) => self.read_signal(balises),
+            TracksideMessage::SpeedBalises(zone) => self.read_zone(zone),
+        }
+        self.has_read_balises = true;
+    }
+}

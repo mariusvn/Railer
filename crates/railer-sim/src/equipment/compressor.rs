@@ -123,6 +123,8 @@ mod tests {
             motor_axle_grip_newtons: 0.0,
             trailer_axle_grip_newtons: 0.0,
             moving_door_sides: 0,
+            train_length: 72.8,
+            reads_signals: false,
         };
         let mut status = VehicleStatus {
             line_voltage_volts: 1500.0,
