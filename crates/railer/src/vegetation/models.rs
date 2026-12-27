@@ -11,6 +11,7 @@ use bytemuck::{Pod, Zeroable};
 use serde::Deserialize;
 
 use super::species::{SPECIES, Species};
+use crate::background_thread::give_way;
 
 /// Opacity from which a texel is drawn. Must match shaders/vegetation.wgsl.
 const OPACITY_LIMIT: f32 = 127.5;
@@ -87,6 +88,7 @@ impl PlantLibrary {
                 .iter()
                 .map(|species| {
                     scope.spawn(move || {
+                        give_way();
                         read_model(&directory.join(species.name), species)
                             .with_context(|| format!("plant {}", species.name))
                     })

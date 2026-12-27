@@ -1,6 +1,7 @@
 mod actions;
 mod app;
 mod audio;
+mod background_thread;
 mod building_mesh;
 mod cab;
 mod cameras;

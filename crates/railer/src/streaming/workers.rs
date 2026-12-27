@@ -8,6 +8,7 @@ use std::thread;
 use anyhow::anyhow;
 
 use super::tile::{TileRequest, TileSource, TileVersion};
+use crate::background_thread::give_way;
 use crate::terrain::{TileCoordinates, stay_on_one_core};
 
 /// Leaves room for the simulation, the sound and the images.
@@ -91,6 +92,7 @@ impl Workers {
             let (shared, source, sender) =
                 (Arc::clone(&shared), Arc::clone(source), sender.clone());
             thread::spawn(move || {
+                give_way();
                 stay_on_one_core();
                 while let Some(request) = shared.next() {
                     // The game would wait forever for a tile whose thread is gone.

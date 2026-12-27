@@ -8,6 +8,7 @@ use std::thread;
 use glam::DVec2;
 
 use super::{GroundTrack, LoadedTile, TILE_SIZE, TerrainSource, TileCoordinates};
+use crate::background_thread::give_way;
 
 /// Leaves room for the simulation, the sound and the images.
 const SPARE_THREADS: usize = 4;
@@ -98,6 +99,7 @@ impl TerrainLoader {
                 sender.clone(),
             );
             thread::spawn(move || {
+                give_way();
                 loop {
                     let next = queue
                         .lock()

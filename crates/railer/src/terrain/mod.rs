@@ -36,6 +36,7 @@ pub use source::{LoadedTile, TerrainSource};
 pub use textures::{AerialImage, TOWN_SIDE, texture_level_count};
 pub use water::WaterShapes;
 
+use crate::background_thread::give_way;
 use crate::track_mesh::BALLAST_FOOT;
 use ground_track::lowest_foot_height;
 
@@ -224,6 +225,7 @@ fn for_each_row<T: Send>(
     thread::scope(|scope| {
         for (group, group_rows) in rows.chunks_mut(rows_per_thread * row_length).enumerate() {
             scope.spawn(move || {
+                give_way();
                 let first_row = group * rows_per_thread;
                 work(
                     &mut group_rows
