@@ -384,21 +384,35 @@ fn is_hard(material: u32) -> f32 {
     return select(0.0, 1.0, material >= ASPHALT && material <= PAVING_STONES);
 }
 
-// Moving the joints of slabs at random would show.
-fn variation_of(material: u32, variation: Variation) -> Variation {
-    if material == CONCRETE_SLABS || material == PAVING_STONES {
-        return Variation(vec2<f32>(0.0), vec2<f32>(0.0), 0.0);
+// The joints must go on from one slab to the next: each slab shows one of the four of the texture at
+// random, and each row of stones starts anywhere in one of the eight rows.
+fn variation_of(material: u32, position: vec2<f32>, variation: Variation) -> Variation {
+    let place = max(position, vec2<f32>(0.0)) / material_sizes[material].x;
+    if material == CONCRETE_SLABS {
+        let slab = vec2<u32>(place * 2.0);
+        let chosen = vec2<f32>(random_value(slab), random_value(slab + vec2<u32>(7919u, 104729u)));
+        return Variation(floor(chosen * 1.999) * 0.5, vec2<f32>(0.0), 0.0);
+    }
+    if material == PAVING_STONES {
+        let row = u32(place.y * 8.0);
+        let chosen =
+            vec2<f32>(random_value(vec2<u32>(row, 11u)), random_value(vec2<u32>(row, 23u)));
+        return Variation(
+            vec2<f32>(chosen.x, floor(chosen.y * 7.999) / 8.0),
+            vec2<f32>(0.0),
+            0.0,
+        );
     }
     return variation;
 }
 
 fn sample_cover(cover: GroundCover, place: SurfacePlace, variation: Variation) -> CoverSample {
-    let first = sample_material(cover.first, place, variation_of(cover.first, variation));
+    let first = sample_material(cover.first, place, variation_of(cover.first, place.position, variation));
     let first_average = average_color(cover.first);
     if cover.second_share <= 0.01 {
         return CoverSample(first, first_average, is_hard(cover.first));
     }
-    let second = sample_material(cover.second, place, variation_of(cover.second, variation));
+    let second = sample_material(cover.second, place, variation_of(cover.second, place.position, variation));
     let share = share_by_height(first.height, second.height, cover.second_share);
     return CoverSample(
         mix_samples(first, second, share),
@@ -598,11 +612,13 @@ fn fragment_terrain(fragment: TerrainFragment) -> GeometryOutput {
         let crumbling = (tile_noise(horizontal_position, 0.5) - 0.5) * mix(0.35, 0.05, town)
             * (1.0 - smoothstep(30.0, 90.0, view_distance));
         let is_off_platform =
-            smoothstep(GRAVEL_REACH - 0.4, GRAVEL_REACH + 0.4, track_distance + patches);
+            smoothstep(GRAVEL_REACH - 0.4, GRAVEL_REACH + 0.4, track_distance);
         let road_share = edge_share(edge_distances.x + crumbling, edge_changes.x)
             * smoothstep(BALLAST_REACH - 0.2, BALLAST_REACH + 0.2, track_distance);
         let area_share =
-            edge_share(edge_distances.y + crumbling, edge_changes.y) * is_off_platform;
+            edge_share(edge_distances.y + crumbling, edge_changes.y) * is_off_platform
+            // Nobody paves an embankment.
+            * (1.0 - smoothstep(0.45, 0.65, length(slope)));
         let paved_share = max(road_share, area_share);
 
         let variation = variation_from(tile_noise(horizontal_position, 7.8125));
@@ -663,6 +679,14 @@ fn fragment_terrain(fragment: TerrainFragment) -> GeometryOutput {
         tint = mix(tint, vec3<f32>(grey_tint), covered.hardness);
         var material_color =
             covered.soil.color * mix(vec3<f32>(1.0), tint, tint_strength) * (1.0 + patches * 0.25);
+
+        // Stains and repairs over dozens of metres, which hide the repetition of the textures.
+        let wide_stains = tile_noise(horizontal_position, 40.0) - 0.5;
+        let stains = tile_noise(horizontal_position, 15.625) - 0.5;
+        let dirt_noise = tile_noise(horizontal_position, 25.0) * 0.6 + fine_noise * 0.4;
+        let dirt = smoothstep(0.55, 0.85, dirt_noise);
+        material_color *=
+            1.0 + covered.hardness * (wide_stains * 0.24 + stains * 0.18 - dirt * 0.12);
 
         let kerb = is_hard_road * is_off_platform
             * max(area_share, smoothstep(0.5, 0.8, town))

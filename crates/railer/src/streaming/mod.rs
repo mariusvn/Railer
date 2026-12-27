@@ -40,7 +40,9 @@ use crate::terrain::{
 use crate::vegetation::{GrassField, Obstacles, Planter};
 use cache::RouteCache;
 use plan::{horizontal, needed_tiles, tiles_to_forget};
-use tile::{TileRequest, TileSource, TileVersion, list_tunnel_points, share_buildings};
+use tile::{
+    TileRequest, TileSource, TileVersion, list_tunnel_points, paved_outline, share_buildings,
+};
 use workers::Workers;
 
 /// Metres to go. Closer, a needed tile is loaded even over the budget.
@@ -117,7 +119,8 @@ impl Streaming {
         renderer: &Renderer,
     ) -> anyhow::Result<Self> {
         let ground_track = GroundTrack::new(file, track, EarthworkSlopes::default());
-        let terrain = TerrainSource::open(terrain_directory(route), &ground_track)?;
+        let mut terrain = TerrainSource::open(terrain_directory(route), &ground_track)?;
+        terrain.pave_structures(objects.iter().filter_map(paved_outline));
         let tiles = terrain
             .tiles()
             .map(|tile| (tile, StreamedTile::default()))

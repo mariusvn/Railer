@@ -4,13 +4,14 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use glam::DVec2;
 use railer_sim::format::track::SegmentId;
 
 use super::displayed::DisplayedTile;
 use super::files::TerrainFolder;
 use super::ground_track::{GroundTrack, Piece};
 use super::natural::NaturalTile;
-use super::paving::Paving;
+use super::paving::{GroundSurface, PavedArea, Paving};
 use super::shore::{Neighbour, WaterAround};
 use super::textures::TileTextures;
 use super::{BLOCK_QUADS, FINEST_INTERVALS, TILE_SIZE, TileCoordinates};
@@ -77,6 +78,18 @@ impl TerrainSource {
             is_flat,
             paving,
         })
+    }
+
+    /// Paves the ground under structures and around them, from their outlines as x and z in the world.
+    /// The ballast and the imported areas stay over it.
+    pub fn pave_structures(&mut self, outlines: impl IntoIterator<Item = Vec<DVec2>>) {
+        self.paving.structures = outlines
+            .into_iter()
+            .map(|outline| PavedArea {
+                surface: GroundSurface::OldAsphalt,
+                rings: vec![outline],
+            })
+            .collect();
     }
 
     /// Whether the tiles depend on where the track is.

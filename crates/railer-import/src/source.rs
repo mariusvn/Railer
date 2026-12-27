@@ -67,7 +67,8 @@ pub struct Source {
     pub vegetation: BTreeMap<String, Planting>,
     /// What covers the ground for each word of the field `Category`, for roads and paved areas. For
     /// Overpass, which then only gives paved areas, the word is the value of the tag `surface`, or
-    /// without it of the first one present among `area:highway`, `highway`, `amenity` and `place`.
+    /// without it of the first one present among `area:highway`, `highway`, `railway`, `amenity`
+    /// and `place`.
     /// The other words are treated as for `vegetation`.
     #[serde(default)]
     pub paving: BTreeMap<String, Paving>,

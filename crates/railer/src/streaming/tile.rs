@@ -34,6 +34,8 @@ const SKY_REACH: f64 = 60.0;
 /// Metres around a tile where a building can share a wall with one of the tile.
 const NEIGHBOUR_REACH: f64 = 60.0;
 const TUNNEL_POINT_SPACING: f64 = 2.0;
+/// Metres of paved ground around a structure.
+const PAVED_MARGIN: f32 = 5.0;
 
 /// What the tiles of a route are made from.
 pub struct TileSource {
@@ -91,6 +93,30 @@ pub fn share_buildings(
 fn building_place(building: &GeneratedBuilding) -> DVec2 {
     let [east, north] = building.footprint[0];
     DVec2::new(east, -north)
+}
+
+/// The ground that a structure and its surroundings cover, as x and z in the world. Nothing for a
+/// bridge, which goes over the ground.
+// shortcut: bridges are known from the name of their model. Say it in the format of the scenery when
+// another structure must keep its natural ground.
+pub fn paved_outline(LoadedObject { object, shape }: &LoadedObject) -> Option<Vec<DVec2>> {
+    if object.model.ends_with("bridge") {
+        return None;
+    }
+    let instance = object_instance(object, shape, |_| 0.0);
+    let [west, _, north] = shape.minimum;
+    let [east, _, south] = shape.maximum;
+    let (west, east) = (west - PAVED_MARGIN, east + PAVED_MARGIN);
+    let (north, south) = (north - PAVED_MARGIN, south + PAVED_MARGIN);
+    let corners = [(west, north), (east, north), (east, south), (west, south)];
+    Some(
+        corners
+            .map(|(x, z)| {
+                let corner = instance.orientation * Vec3::new(x, 0.0, z);
+                horizontal(instance.position + corner.as_dvec3())
+            })
+            .to_vec(),
+    )
 }
 
 pub fn list_tunnel_points(
