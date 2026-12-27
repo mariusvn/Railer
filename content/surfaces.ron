@@ -252,5 +252,18 @@
 
         // Saloon of the Z 27500
         "interior_shell_painted": (surface: "smooth_plastic", size_metres: 0.25, relief: 0.0, color: 0.1),
+
+        // Signals: targets. The finest grain only, their wear is painted.
+        "signal_black": (surface: "painted_metal", size_metres: 0.5, relief: 0.6, color: 0.4),
+        "signal_white": (surface: "painted_metal", size_metres: 0.5, relief: 0.6, color: 0.3),
+        "signal_visor": (surface: "painted_metal", size_metres: 0.35, relief: 0.6, color: 0.4),
+        "signal_lamp_case": (surface: "cast_metal", size_metres: 0.2, relief: 0.5, color: 0.4),
+        "signal_cable": (surface: "rubber", size_metres: 0.2, relief: 1.0, color: 0.8),
+        "head_a_painted": (surface: "painted_metal", size_metres: 0.5, relief: 0.6, color: 0.2),
+        "head_violet_painted": (surface: "painted_metal", size_metres: 0.5, relief: 0.6, color: 0.2),
+        "head_c_painted": (surface: "painted_metal", size_metres: 0.5, relief: 0.6, color: 0.2),
+        "head_f_painted": (surface: "painted_metal", size_metres: 0.5, relief: 0.6, color: 0.2),
+        "head_h_painted": (surface: "painted_metal", size_metres: 0.5, relief: 0.6, color: 0.2),
+        "head_dwarf_painted": (surface: "painted_metal", size_metres: 0.5, relief: 0.6, color: 0.2),
     },
 )
