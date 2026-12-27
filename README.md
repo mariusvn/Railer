@@ -15,7 +15,7 @@ A train simulator written from scratch in Rust, with its own engine. You drive a
 - **A route editor.** Imports real data, lays track with fitted curves, edits the profile and the scenery, and lets you test drive at once.
 - **A photo mode**, with focus, aperture, time and weather.
 
-There are no signals and no other trains yet. The [plan](docs/PLAN.md) says what comes next, and the [roadmap](docs/ROADMAP.md) what is done.
+The line has its real signals, with block sections, routes, signal repetition and the KVB speed control. There are no other trains yet. The [plan](docs/PLAN.md) says what comes next, and the [roadmap](docs/ROADMAP.md) what is done.
 
 | | |
 |---|---|

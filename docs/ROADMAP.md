@@ -256,12 +256,12 @@ Not estimated yet: these are split into tasks once v0.1 is done, with real figur
 |---|---|---|
 | Sète - Montpellier, then Montpellier - Nîmes, in high detail | v0.1 | Everything below |
 | Nîmes - Avignon and Sète - Port-Bou, in normal detail | v0.1 | Everything below |
-| Stage 8: signals | v0.1 | Lines, rolling stock |
+| Stage 8: signals. Done on Vic-Mireval - Sète, see [SIGNALS.md](SIGNALS.md) | v0.1 | Lines, rolling stock |
 | Stage 9: AI traffic and timetables | Stage 8 | Lines, rolling stock |
 | Stage 10: activities, save and resume | Stage 8, and stage 9 for traffic | Lines, rolling stock |
 | Stage 11: Régio 2N, Régiolis, then diesel, freight, steam | v0.1 | Lines, stages 8 to 10 |
 
-The critical path after v0.1 is signals, then AI traffic, then activities.
+The critical path is now AI traffic, then activities.
 
 ## Updating this roadmap
 
