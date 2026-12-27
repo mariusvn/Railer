@@ -17,7 +17,7 @@ use crate::driving::LeverMemory;
 use crate::editor::Editor;
 use crate::input::InputState;
 use crate::loading::Loading;
-use crate::renderer::{MeteringArea, Renderer, direction_to_sun};
+use crate::renderer::{CpuStep, MeteringArea, Renderer, direction_to_sun};
 use crate::scene::{Camera, ModelInstance, Scene};
 use crate::settings::UserSettings;
 use crate::simulation::{PlacedVehicle, Simulation, TrainRequest};
@@ -82,6 +82,8 @@ pub struct LoadedRoute {
 #[derive(Clone, Copy, Serialize)]
 pub struct Panels {
     pub driving_display: bool,
+    /// Apart from the other views: there it would hide the real desk.
+    pub driving_display_in_cab: bool,
     pub train_forces: bool,
     pub rendering_time: bool,
 }
@@ -127,6 +129,7 @@ impl GameState {
             options_page: OptionsPage::default(),
             panels: Panels {
                 driving_display: true,
+                driving_display_in_cab: false,
                 train_forces: false,
                 rendering_time: false,
             },
@@ -189,8 +192,10 @@ impl GameState {
         if !self.is_paused() {
             self.simulation.advance(frame_time);
         }
+        renderer.cpu_timings.record(CpuStep::Simulation);
         self.update_editor(renderer);
         let placed_vehicles = self.update_view(elapsed);
+        renderer.cpu_timings.record(CpuStep::ViewUpdate);
         self.update_sound(&placed_vehicles);
         self.input.end_frame();
     }
@@ -334,6 +339,28 @@ impl GameState {
                 Ok(())
             }
         }
+    }
+
+    /// The one of the current view. Without a cab model, the cab view shows no gauge of its own.
+    pub fn is_driving_display_open(&self) -> bool {
+        if self.is_desk_visible() {
+            self.panels.driving_display_in_cab
+        } else {
+            self.panels.driving_display
+        }
+    }
+
+    pub fn toggle_driving_display(&mut self) {
+        let is_open = if self.is_desk_visible() {
+            &mut self.panels.driving_display_in_cab
+        } else {
+            &mut self.panels.driving_display
+        };
+        *is_open = !*is_open;
+    }
+
+    fn is_desk_visible(&self) -> bool {
+        self.cameras.view() == View::Cab && self.cab.is_ok()
     }
 
     pub fn show_screen(&mut self, screen: Screen) -> anyhow::Result<()> {

@@ -110,7 +110,7 @@ impl GameState {
                 return Ok(());
             }
             Action::DrivingDisplay => {
-                self.panels.driving_display = !self.panels.driving_display;
+                self.toggle_driving_display();
                 return Ok(());
             }
             Action::TrainForces => {

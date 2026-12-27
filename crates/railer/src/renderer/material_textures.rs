@@ -1,4 +1,5 @@
-//! Base colour textures of the models, on the GPU.
+//! Base colour textures of the models, on the GPU. They are all bound at once when the graphics card
+//! can do it. Otherwise, the draws are sorted by texture.
 
 use anyhow::{bail, ensure};
 use gltf::image::{Data as ImageData, Format as ImageFormat};
@@ -12,16 +13,33 @@ pub const SCREEN_DRAWING_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba
 /// Keeps the sides of a train sharp when they are seen at an angle.
 const ANISOTROPY: u16 = 16;
 
+/// What it takes to bind all the textures at once.
+pub const TEXTURE_ARRAY_FEATURES: wgpu::Features = wgpu::Features::TEXTURE_BINDING_ARRAY
+    .union(wgpu::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING)
+    .union(wgpu::Features::PARTIALLY_BOUND_BINDING_ARRAY);
+/// When they are bound at once.
+pub const TEXTURE_ARRAY_LENGTH: u32 = 1024;
+
+/// Place of the texture of the materials that have none.
+pub const WHITE_TEXTURE: u32 = 0;
+
+/// A texture is known by its place in the list.
 pub struct MaterialTextures {
     sampler: wgpu::Sampler,
-    /// For the materials without a texture.
-    pub white: wgpu::BindGroup,
+    is_array: bool,
+    views: Vec<wgpu::TextureView>,
+    /// Hold the white texture.
+    free_places: Vec<u32>,
+    /// A single one with an array, otherwise one per texture.
+    bind_groups: Vec<wgpu::BindGroup>,
+    are_bind_groups_outdated: bool,
 }
 
 /// The image of a screen of the cab.
 pub struct ScreenTexture {
     pub texture: wgpu::Texture,
-    pub bind_group: wgpu::BindGroup,
+    /// Among the material textures.
+    pub place: u32,
 }
 
 impl ScreenTexture {
@@ -31,7 +49,7 @@ impl ScreenTexture {
 }
 
 impl MaterialTextures {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, layout: &wgpu::BindGroupLayout) -> Self {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("base colour"),
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -44,19 +62,82 @@ impl MaterialTextures {
         });
         let white_texture = create_texture(device, 1, 1, 1);
         write_pixels(queue, &white_texture, &[255; 4]);
-        let white = bind_texture(device, layout, &white_texture, &sampler);
-        Self { sampler, white }
+        Self {
+            sampler,
+            is_array: device.features().contains(TEXTURE_ARRAY_FEATURES),
+            views: vec![white_texture.create_view(&wgpu::TextureViewDescriptor::default())],
+            free_places: Vec::new(),
+            bind_groups: Vec::new(),
+            are_bind_groups_outdated: true,
+        }
+    }
+
+    fn add(&mut self, texture: &wgpu::Texture) -> u32 {
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let place = match self.free_places.pop() {
+            Some(place) => {
+                self.views[place as usize] = view;
+                place
+            }
+            None if self.is_array && self.views.len() >= TEXTURE_ARRAY_LENGTH as usize => {
+                log::error!("a texture stays white: there are already {TEXTURE_ARRAY_LENGTH}");
+                return WHITE_TEXTURE;
+            }
+            None => {
+                self.views.push(view);
+                self.views.len() as u32 - 1
+            }
+        };
+        self.are_bind_groups_outdated = true;
+        place
+    }
+
+    pub fn remove(&mut self, place: u32) {
+        if place != WHITE_TEXTURE {
+            self.views[place as usize] = self.views[WHITE_TEXTURE as usize].clone();
+            self.free_places.push(place);
+            self.are_bind_groups_outdated = true;
+        }
+    }
+
+    /// To be called before the textures are drawn, once those of the frame are known.
+    pub fn update_bind_groups(&mut self, device: &wgpu::Device, layout: &wgpu::BindGroupLayout) {
+        if !std::mem::take(&mut self.are_bind_groups_outdated) {
+            return;
+        }
+        let bind = |texture| {
+            let sampler = wgpu::BindingResource::Sampler(&self.sampler);
+            create_bind_group(device, "base colour", layout, &[texture, sampler])
+        };
+        self.bind_groups = if self.is_array {
+            let views: Vec<&wgpu::TextureView> = self.views.iter().collect();
+            vec![bind(wgpu::BindingResource::TextureViewArray(&views))]
+        } else {
+            self.views
+                .iter()
+                .map(|view| bind(wgpu::BindingResource::TextureView(view)))
+                .collect()
+        };
+    }
+
+    /// Draws with different buckets need different bind groups.
+    pub fn bucket(&self, place: u32) -> usize {
+        if self.is_array { 0 } else { place as usize }
+    }
+
+    pub fn bind_group(&self, bucket: usize) -> &wgpu::BindGroup {
+        &self.bind_groups[bucket]
     }
 
     /// Computes the smaller levels too.
     pub fn upload(
-        &self,
+        &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         layouts: &BindGroupLayouts,
         pipelines: &Pipelines,
         image: &ImageData,
-    ) -> anyhow::Result<wgpu::BindGroup> {
+    ) -> anyhow::Result<u32> {
         let largest_side = image.width.max(image.height);
         let limit = device.limits().max_texture_dimension_2d;
         ensure!(
@@ -74,24 +155,18 @@ impl MaterialTextures {
         });
         encode_mipmaps(device, &mut encoder, layouts, pipelines, &texture);
         queue.submit([encoder.finish()]);
-        Ok(bind_texture(
-            device,
-            &layouts.material,
-            &texture,
-            &self.sampler,
-        ))
+        Ok(self.add(&texture))
     }
 
     /// Black until something is drawn on it.
     pub fn create_screen(
-        &self,
+        &mut self,
         device: &wgpu::Device,
-        layouts: &BindGroupLayouts,
         [width, height]: [u32; 2],
     ) -> ScreenTexture {
         let texture = create_texture(device, width, height, mip_level_count(width, height));
         ScreenTexture {
-            bind_group: bind_texture(device, &layouts.material, &texture, &self.sampler),
+            place: self.add(&texture),
             texture,
         }
     }
@@ -169,24 +244,6 @@ fn write_pixels(queue: &wgpu::Queue, texture: &wgpu::Texture, rgba: &[u8]) {
         },
         texture.size(),
     );
-}
-
-fn bind_texture(
-    device: &wgpu::Device,
-    layout: &wgpu::BindGroupLayout,
-    texture: &wgpu::Texture,
-    sampler: &wgpu::Sampler,
-) -> wgpu::BindGroup {
-    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    create_bind_group(
-        device,
-        "base colour",
-        layout,
-        &[
-            wgpu::BindingResource::TextureView(&view),
-            wgpu::BindingResource::Sampler(sampler),
-        ],
-    )
 }
 
 fn to_rgba(image: &ImageData) -> anyhow::Result<Vec<u8>> {

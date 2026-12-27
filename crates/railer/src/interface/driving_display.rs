@@ -25,6 +25,8 @@ const STATES_WIDTH: f32 = 370.0;
 const PADDING_X: f32 = 14.0;
 const PADDING_Y: f32 = 8.0;
 const LINE_HEIGHT: f32 = 19.6;
+/// On both sides together, for the labels of the line ahead.
+const LABEL_PADDING: f32 = 8.0;
 
 const SPEED_SIZE: f32 = 60.0;
 const LIMIT_SIZE: f32 = 18.0;
@@ -524,10 +526,14 @@ impl<'a> LineAhead<'a> {
 }
 
 fn show_label_if_it_fits(ui: &Ui, section: Rect, centre_y: f32, text: &str, color: Color32) {
+    // Most of the gradients of a real line: too short for any text.
+    if section.width() <= LABEL_PADDING {
+        return;
+    }
     let galley = ui
         .painter()
         .layout_no_wrap(text.to_owned(), text_font(), color);
-    if galley.size().x + 8.0 <= section.width() {
+    if galley.size().x + LABEL_PADDING <= section.width() {
         let position = pos2(section.left() + 6.0, centre_y - galley.size().y / 2.0);
         ui.painter().galley(position, galley, color);
     }

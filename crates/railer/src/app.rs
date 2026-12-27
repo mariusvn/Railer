@@ -15,7 +15,7 @@ use crate::control::{self, ControlRequest, ControlServer};
 use crate::game::GameState;
 use crate::input::InputState;
 use crate::interface::Interface;
-use crate::renderer::Renderer;
+use crate::renderer::{CpuStep, Renderer};
 use crate::settings::{FrameRateLimit, SoundSettings, UserSettings, WindowMode};
 
 const CONTROL_PORT: u16 = 4777;
@@ -104,6 +104,7 @@ impl RunningGame {
         let now = Instant::now();
         let frame_time = now - self.last_frame_start;
         self.last_frame_start = now;
+        self.renderer.cpu_timings.begin_frame();
 
         self.apply_window_mode();
         self.state.update(frame_time, &mut self.renderer);
@@ -112,6 +113,7 @@ impl RunningGame {
             self.sound_settings = self.state.settings.sound;
             self.apply_sound_settings();
         }
+        self.renderer.cpu_timings.record(CpuStep::Sound);
         self.renderer.reload_changed_files();
         let (interface_frame, commands) =
             self.interface
@@ -121,10 +123,12 @@ impl RunningGame {
                 log::warn!("{error:#}");
             }
         }
-        if !self
+        if self
             .renderer
             .render_to_window(&self.state.scene, interface_frame)?
         {
+            self.renderer.cpu_timings.finish_frame();
+        } else {
             thread::sleep(SKIPPED_FRAME_PAUSE);
         }
         if let FrameRateLimit::FramesPerSecond(frame_rate) = self.state.settings.frame_rate_limit {

@@ -261,6 +261,7 @@ fn describe_state(_input: &CommandInput, game: &mut RunningGame) -> CommandResul
         "panels": state.panels,
         "camera": describe_camera(&state.scene.camera),
         "frame_time_ms": state.frame_time.as_secs_f64() * 1000.0,
+        "cpu_times_ms": describe_cpu_times(renderer),
         "window": { "width": window_width, "height": window_height },
         "adapter": renderer.adapter_name(),
         "rendering": describe_rendering(state, renderer),
@@ -268,6 +269,15 @@ fn describe_state(_input: &CommandInput, game: &mut RunningGame) -> CommandResul
         "models": renderer.models().collect::<Vec<_>>(),
         "instances": describe_instances(state, renderer),
     })))
+}
+
+/// In milliseconds, by step of the frame.
+fn describe_cpu_times(renderer: &Renderer) -> Value {
+    renderer
+        .cpu_timings
+        .steps()
+        .map(|(step, milliseconds)| (step.name.to_owned(), json!(milliseconds)))
+        .collect()
 }
 
 fn describe_instances(state: &GameState, renderer: &Renderer) -> Vec<Value> {

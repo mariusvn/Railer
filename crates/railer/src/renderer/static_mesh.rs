@@ -2,10 +2,20 @@
 
 use std::ops::Range;
 
-use glam::{DVec3, Mat3, Quat, Vec3};
-use wgpu::util::{BufferInitDescriptor, DeviceExt};
+use glam::{DVec3, Mat3, Quat, Vec3, Vec4};
 
+use super::geometry_store::{GeometryStore, StoredGeometry};
 use super::model::Vertex;
+
+/// Meshes that are replaced together.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StaticMeshGroup {
+    /// With its platforms and its catenary.
+    Track,
+    Buildings,
+}
+
+pub const STATIC_MESH_GROUP_COUNT: usize = 2;
 
 /// Single-sided, triangles counter-clockwise seen from outside.
 pub struct StaticMesh {
@@ -28,8 +38,7 @@ pub struct StaticMeshPart {
 
 pub struct UploadedStaticMesh {
     pub origin: DVec3,
-    pub vertex_buffer: wgpu::Buffer,
-    pub index_buffer: wgpu::Buffer,
+    pub geometry: StoredGeometry,
     pub parts: Vec<UploadedPart>,
     /// Sphere around the vertices, relative to the origin.
     pub sphere_center: Vec3,
@@ -44,7 +53,12 @@ pub struct UploadedPart {
 
 impl UploadedStaticMesh {
     /// Returns nothing for a mesh without triangles.
-    pub fn new(device: &wgpu::Device, mesh: StaticMesh) -> Option<Self> {
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        geometry_store: &mut GeometryStore,
+        mesh: StaticMesh,
+    ) -> Option<Self> {
         if mesh.vertices.is_empty() || mesh.indices.is_empty() {
             return None;
         }
@@ -61,16 +75,7 @@ impl UploadedStaticMesh {
             .fold(0.0, f32::max);
         Some(Self {
             origin: mesh.origin,
-            vertex_buffer: device.create_buffer_init(&BufferInitDescriptor {
-                label: Some("static mesh"),
-                contents: bytemuck::cast_slice(&mesh.vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            }),
-            index_buffer: device.create_buffer_init(&BufferInitDescriptor {
-                label: Some("static mesh"),
-                contents: bytemuck::cast_slice(&mesh.indices),
-                usage: wgpu::BufferUsages::INDEX,
-            }),
+            geometry: geometry_store.add(device, queue, &mesh.vertices, &mesh.indices),
             parts: mesh
                 .parts
                 .into_iter()
@@ -130,6 +135,12 @@ impl Frustum {
             ]
             .map(|(normal, half_extent)| (normal, half_extent - normal.dot(center))),
         }
+    }
+
+    /// For a shader: the normals, and the distances in the fourth components.
+    pub fn planes(&self) -> [Vec4; 5] {
+        self.planes
+            .map(|(normal, distance)| normal.extend(distance))
     }
 
     pub fn touches_sphere(&self, center: Vec3, radius: f32) -> bool {

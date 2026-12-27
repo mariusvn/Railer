@@ -25,7 +25,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, ensure};
-use glam::DVec3;
+use glam::{DVec2, DVec3};
 use railer_sim::format::ContentFile;
 use railer_sim::format::route::{Projection, RouteFile};
 use railer_sim::format::scenery::SceneryFile;
@@ -33,12 +33,13 @@ use railer_sim::format::track::TrackFile;
 use railer_sim::world::World;
 use serde::Deserialize;
 
+use crate::building_mesh::build_building_meshes;
 use crate::cameras::View;
 use crate::driving::LeverMemory;
 use crate::game::{GameState, LoadedRoute, Screen};
 use crate::loading::track_points;
 use crate::platform_mesh::build_platform_meshes;
-use crate::renderer::Renderer;
+use crate::renderer::{Renderer, StaticMeshGroup};
 use crate::scene::{Camera, ModelId, ModelInstance};
 use crate::scenery_objects::object_instance;
 use crate::simulation::{ensure_content_name, model_path};
@@ -113,6 +114,8 @@ pub struct Editor {
     autosave: Autosave,
     /// Track whose meshes are on the graphics card.
     drawn_track: Option<Arc<TrackFile>>,
+    /// The same for its buildings.
+    drawn_scenery: Option<Arc<SceneryFile>>,
     ground: EditorGround,
     last_drawing: Instant,
     /// Of the placed objects. Nothing for those that cannot be read: their objects stay invisible.
@@ -197,6 +200,7 @@ impl Editor {
             recovery,
             autosave,
             drawn_track: None,
+            drawn_scenery: None,
             ground: EditorGround::default(),
             last_drawing: Instant::now(),
             models: BTreeMap::new(),
@@ -533,18 +537,42 @@ impl Editor {
                 renderer,
             );
         }
-        if is_drawn || must_wait {
+        if must_wait {
             return;
         }
-        renderer.clear_static_meshes();
-        for mesh in build_track_meshes(track, &self.survey.track) {
-            renderer.add_static_mesh(mesh);
+        if !is_drawn {
+            renderer.clear_static_meshes(StaticMeshGroup::Track);
+            for mesh in build_track_meshes(track, &self.survey.track) {
+                renderer.add_static_mesh(StaticMeshGroup::Track, mesh);
+            }
+            for mesh in build_platform_meshes(&self.survey.track) {
+                renderer.add_static_mesh(StaticMeshGroup::Track, mesh);
+            }
+            self.drawn_track = Some(Arc::clone(track));
+            self.last_drawing = Instant::now();
         }
-        for mesh in build_platform_meshes(&self.survey.track) {
-            renderer.add_static_mesh(mesh);
+        let has_new_scenery = self
+            .drawn_scenery
+            .as_ref()
+            .is_none_or(|drawn| !Arc::ptr_eq(drawn, scenery));
+        if has_new_scenery {
+            let has_same_buildings = self
+                .drawn_scenery
+                .as_ref()
+                .is_some_and(|drawn| are_same_buildings(drawn, scenery));
+            if !has_same_buildings {
+                renderer.clear_static_meshes(StaticMeshGroup::Buildings);
+                let ground_height =
+                    |east, north| self.layers.ground_height(DVec2::new(east, north));
+                let meshes =
+                    build_building_meshes(&scenery.buildings, &self.survey.track, ground_height);
+                for mesh in meshes {
+                    renderer.add_static_mesh(StaticMeshGroup::Buildings, mesh);
+                }
+                self.last_drawing = Instant::now();
+            }
+            self.drawn_scenery = Some(Arc::clone(scenery));
         }
-        self.drawn_track = Some(Arc::clone(track));
-        self.last_drawing = Instant::now();
     }
 
     /// The placed objects, to be drawn with the trains.
@@ -585,6 +613,16 @@ impl NewRoute {
             scenery: Arc::new(SceneryFile::empty()),
         }
     }
+}
+
+/// Buildings are shared by the versions of a scenery until they are edited.
+fn are_same_buildings(first: &SceneryFile, second: &SceneryFile) -> bool {
+    first.buildings.len() == second.buildings.len()
+        && first
+            .buildings
+            .iter()
+            .zip(&second.buildings)
+            .all(|(first, second)| Arc::ptr_eq(first, second))
 }
 
 fn is_same_projection(first: &Projection, second: &Projection) -> bool {
@@ -645,7 +683,7 @@ impl GameState {
         }
         self.leave_train();
         self.editor = None;
-        renderer.clear_static_meshes();
+        renderer.clear_all_static_meshes();
         renderer.clear_terrain();
         self.screen = Screen::Launcher;
         Ok(())

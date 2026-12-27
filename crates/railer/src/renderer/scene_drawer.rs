@@ -1,44 +1,33 @@
-//! The scene: models, static meshes and the ground, for the geometry, transparent and shadow
-//! passes.
+//! The scene: models, static meshes and the ground, for the geometry, transparent and shadow passes.
 //!
-//! Interface for the shadows. `prepare_frame` has already run when they are encoded.
+//! Every mesh is in the geometry store, and every drawn primitive has a record in one of the draw
+//! groups, which are only written when something in them changes. For each frame, `prepare_frame`
+//! updates the groups, then a pass that shows a view encodes its culling before drawing it.
 //!
-//! ```ignore
-//! /// Vertex buffers of a depth-only pipeline. Use it without culling: parts can be two-sided.
-//! /// WGSL: @location(0) position: vec3<f32>, @location(1) transform_x: vec4<f32>,
-//! /// @location(2) transform_y: vec4<f32>, @location(3) transform_z: vec4<f32>.
-//! /// camera_relative_position = vec4<f32>(position, 1.0) * mat3x4<f32>(transform_x, transform_y, transform_z)
-//! pub const DEPTH_ONLY_VERTEX_BUFFERS: [Option<wgpu::VertexBufferLayout<'static>>; 2];
-//!
-//! /// The shadow casters inside a volume (glass and wires are left out).
-//! pub fn depth_draws(&self, volume: &Frustum) -> DepthDraws;
-//! /// Sets both vertex buffers and the index buffers. The caller sets the pipeline and bind groups.
-//! pub fn draw_depth_only(&self, render_pass: &mut wgpu::RenderPass<'_>, casters: &DepthDraws);
-//!
-//! // In static_mesh.rs. Camera-relative. `axes` holds right, up and the direction to the sun, as unit
-//! // columns. The volume has no limit towards the sun, so that nothing casting a shadow is missed.
-//! pub fn Frustum::orthographic(axes: glam::Mat3, center: Vec3, half_extents: Vec3) -> Frustum;
-//!
-//! // In timings.rs. What an encode function receives to measure its GPU time, as `Option<PassTimer>`:
-//! // timer.and_then(|timer| timer.render(is_first, is_last)) gives the timestamp_writes of a render
-//! // pass, and timer.compute(is_first, is_last) those of a compute pass.
-//! ```
+//! A drawer of its own, such as the terrain, can draw into the same passes. The bind group 0 of the
+//! geometry pass is the frame, see frame_uniforms.rs, and that of the shadow maps is given by
+//! `Shadows::projection_layout`. `Frustum`, in static_mesh.rs, tells what is in the volume of a
+//! shadow map.
 
 use std::collections::{BTreeMap, HashMap};
-use std::ops::Range;
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Mat4, Quat, Vec2, Vec3};
-use wgpu::util::{BufferInitDescriptor, DeviceExt};
 
+use super::culling::{CAMERA_VIEW, CullView, Culling, CullingPipelines, ViewBatch};
+use super::draw_group::{BucketKey, DrawGroup, DrawKind, DrawRecord};
+use super::frame_uniforms::GridPosition;
 use super::fullscreen_pass::create_bind_group;
+use super::geometry_store::{GeometryStore, StoredGeometry};
 use super::material_test::{build_sphere, place_spheres};
-use super::material_textures::{MaterialTextures, ScreenTexture};
-use super::model::{DrawnNode, Material, ModelData, ModelSummary, Vertex};
+use super::material_textures::{MaterialTextures, ScreenTexture, WHITE_TEXTURE};
+use super::model::{DrawnNode, Material, ModelData, ModelSummary};
 use super::pipelines::{BindGroupLayouts, GeometryPipelines, Pipelines, TransparentPipelines};
-use super::static_mesh::{Frustum, StaticMesh, UploadedStaticMesh};
-use crate::scene::{ModelId, ModelInstance, Scene};
+use super::static_mesh::{
+    Frustum, STATIC_MESH_GROUP_COUNT, StaticMesh, StaticMeshGroup, UploadedStaticMesh,
+};
+use crate::scene::{InstanceLight, ModelId, ModelInstance, Scene};
 
 /// Metres.
 const GROUND_TILE_SIZE: f64 = 1000.0;
@@ -57,66 +46,8 @@ const DETAIL_LEVEL_MARGIN: f32 = 1.2;
 /// Metres in one frame. Beyond, an instance did not move but was placed somewhere else.
 const LARGEST_MOVEMENT: f64 = 30.0;
 
-const INITIAL_DRAW_CAPACITY: u64 = 256;
-
 /// How much a highlighted colour goes towards white.
 const HIGHLIGHT_STRENGTH: f32 = 0.12;
-
-/// One drawn primitive. Read as per-instance vertex data. Transforms go to axes parallel to the
-/// world, centred on the camera, and are stored by rows.
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct DrawInstance {
-    transform: [[f32; 4]; 3],
-    /// Where the object was in the previous image, relative to the current camera.
-    previous_transform: [[f32; 4]; 3],
-    base_color: [f32; 4],
-    metallic: f32,
-    roughness: f32,
-    emitted_luminance: f32,
-    lamp_illuminance: f32,
-}
-
-pub const DEPTH_ONLY_VERTEX_BUFFERS: [Option<wgpu::VertexBufferLayout<'static>>; 2] = [
-    Some(wgpu::VertexBufferLayout {
-        array_stride: size_of::<Vertex>() as wgpu::BufferAddress,
-        step_mode: wgpu::VertexStepMode::Vertex,
-        attributes: &wgpu::vertex_attr_array![0 => Float32x3],
-    }),
-    Some(wgpu::VertexBufferLayout {
-        array_stride: size_of::<DrawInstance>() as wgpu::BufferAddress,
-        step_mode: wgpu::VertexStepMode::Instance,
-        attributes: &wgpu::vertex_attr_array![1 => Float32x4, 2 => Float32x4, 3 => Float32x4],
-    }),
-];
-
-pub const MESH_VERTEX_BUFFERS: [Option<wgpu::VertexBufferLayout<'static>>; 2] = [
-    Some(wgpu::VertexBufferLayout {
-        array_stride: size_of::<Vertex>() as wgpu::BufferAddress,
-        step_mode: wgpu::VertexStepMode::Vertex,
-        attributes: &wgpu::vertex_attr_array![
-            0 => Float32x3,
-            4 => Float32x3,
-            5 => Float32x2,
-            6 => Float32x3,
-            7 => Float32,
-        ],
-    }),
-    Some(wgpu::VertexBufferLayout {
-        array_stride: size_of::<DrawInstance>() as wgpu::BufferAddress,
-        step_mode: wgpu::VertexStepMode::Instance,
-        attributes: &wgpu::vertex_attr_array![
-            1 => Float32x4,
-            2 => Float32x4,
-            3 => Float32x4,
-            8 => Float32x4,
-            9 => Float32x4,
-            10 => Float32x4,
-            11 => Float32x4,
-            12 => Float32x4,
-        ],
-    }),
-];
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -128,54 +59,60 @@ struct GroundUniforms {
     padding: [u32; 2],
 }
 
+// Places in the list of draw groups. Those of the static meshes come after, in the order of
+// `StaticMeshGroup`.
+/// Written at every frame.
+const MOVING_INSTANCES: usize = 0;
+/// Written when one of them starts or stops moving, or changes its level of detail.
+const RESTING_INSTANCES: usize = 1;
+const FIRST_STATIC_MESHES: usize = 2;
+const GROUP_COUNT: usize = FIRST_STATIC_MESHES + STATIC_MESH_GROUP_COUNT;
+
 struct Model {
     summary: Arc<ModelSummary>,
-    vertex_buffer: wgpu::Buffer,
-    index_buffer: wgpu::Buffer,
+    geometry: StoredGeometry,
     drawn_nodes: Vec<DrawnNode>,
     materials: Vec<Material>,
     /// One per material, like the textures.
     surface_colors: Vec<[f32; 4]>,
-    textures: Vec<wgpu::BindGroup>,
+    /// Places in the material textures.
+    textures: Vec<u32>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum DrawKind {
-    Solid,
-    /// Wires and rails: solid where they are at least one pixel wide, blended elsewhere.
-    Thin,
-    Glass,
+/// What the instances are made of.
+struct ModelLibrary {
+    /// `ModelId` is a place in this list.
+    models: Vec<Model>,
+    screens: BTreeMap<usize, ScreenTexture>,
+    textures: MaterialTextures,
 }
 
-struct Draw {
-    kind: DrawKind,
-    double_sided: bool,
-    is_in_view: bool,
-    casts_shadow: bool,
-    vertex_buffer: wgpu::Buffer,
-    index_buffer: wgpu::Buffer,
-    index_range: Range<u32>,
-    base_vertex: i32,
-    texture: wgpu::BindGroup,
-    sphere_center: Vec3,
-    sphere_radius: f32,
-}
-
-/// The draws of one shadow map, as indices in the draws of the frame.
-pub struct DepthDraws {
-    draw_indices: Vec<usize>,
-}
-
-/// Identifier of the instance, and number of the drawn node.
-type DrawnPart = (u64, usize);
-
-/// What a part looked like in the last image shown in the window.
-struct PartHistory {
-    /// Those of the instance.
+#[derive(Clone, Copy, PartialEq)]
+struct Placement {
     position: DVec3,
     orientation: Quat,
     scale: Vec3,
-    detail_level: usize,
+}
+
+/// An instance of the last image shown in the window.
+#[derive(Clone)]
+struct KnownInstance {
+    model: ModelId,
+    node: Option<usize>,
+    placement: Placement,
+    light: InstanceLight,
+    /// One per drawn node. Never empty.
+    detail_levels: Vec<usize>,
+    /// In the group of the resting instances.
+    is_resting: bool,
+    /// To find those that left the scene.
+    last_frame: u32,
+}
+
+#[derive(Default)]
+struct StaticMeshes {
+    meshes: Vec<UploadedStaticMesh>,
+    are_draws_outdated: bool,
 }
 
 pub struct FrameContent<'a> {
@@ -191,20 +128,21 @@ pub struct FrameContent<'a> {
 }
 
 pub struct SceneDrawer {
-    draw_instance_buffer: wgpu::Buffer,
     ground_uniform_buffer: wgpu::Buffer,
     ground_bind_group: wgpu::BindGroup,
-    material_textures: MaterialTextures,
-    /// `ModelId` is a place in this list.
-    models: Vec<Model>,
-    screens: BTreeMap<usize, ScreenTexture>,
-    static_meshes: Vec<UploadedStaticMesh>,
-    material_test_sphere: Option<UploadedStaticMesh>,
-    draws: Vec<Draw>,
     is_ground_drawn: bool,
-    part_history: HashMap<DrawnPart, PartHistory>,
-    /// Emptied, and kept for its memory.
-    spare_part_history: HashMap<DrawnPart, PartHistory>,
+    geometry_store: GeometryStore,
+    library: ModelLibrary,
+    known_instances: HashMap<u64, KnownInstance>,
+    are_resting_draws_outdated: bool,
+    frame_number: u32,
+    static_meshes: [StaticMeshes; STATIC_MESH_GROUP_COUNT],
+    material_test_sphere: Option<UploadedStaticMesh>,
+    is_material_test: bool,
+    groups: [DrawGroup; GROUP_COUNT],
+    culling: Culling,
+    /// Of the frame.
+    camera_view: CullView,
 }
 
 impl SceneDrawer {
@@ -215,11 +153,8 @@ impl SceneDrawer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let mut geometry_store = GeometryStore::default();
         Self {
-            draw_instance_buffer: create_draw_instance_buffer(
-                device,
-                INITIAL_DRAW_CAPACITY * size_of::<DrawInstance>() as wgpu::BufferAddress,
-            ),
             ground_bind_group: create_bind_group(
                 device,
                 "ground",
@@ -227,15 +162,27 @@ impl SceneDrawer {
                 &[ground_uniform_buffer.as_entire_binding()],
             ),
             ground_uniform_buffer,
-            material_textures: MaterialTextures::new(device, queue, &layouts.material),
-            models: Vec::new(),
-            screens: BTreeMap::new(),
-            static_meshes: Vec::new(),
-            material_test_sphere: UploadedStaticMesh::new(device, build_sphere()),
-            draws: Vec::new(),
             is_ground_drawn: false,
-            part_history: HashMap::new(),
-            spare_part_history: HashMap::new(),
+            material_test_sphere: UploadedStaticMesh::new(
+                device,
+                queue,
+                &mut geometry_store,
+                build_sphere(),
+            ),
+            is_material_test: false,
+            geometry_store,
+            library: ModelLibrary {
+                models: Vec::new(),
+                screens: BTreeMap::new(),
+                textures: MaterialTextures::new(device, queue),
+            },
+            known_instances: HashMap::new(),
+            are_resting_draws_outdated: false,
+            frame_number: 0,
+            static_meshes: Default::default(),
+            groups: std::array::from_fn(|_| DrawGroup::new(device, &layouts.draw_group)),
+            culling: Culling::new(device, layouts),
+            camera_view: CullView::zeroed(),
         }
     }
 
@@ -248,29 +195,28 @@ impl SceneDrawer {
         pipelines: &Pipelines,
         model_data: ModelData,
     ) -> anyhow::Result<ModelId> {
-        let identifier = model_data.summary.identifier.as_str();
-        let textures = model_data
-            .materials
-            .iter()
-            .map(|material| match &material.base_color_image {
-                Some(image) => self
-                    .material_textures
+        let library = &mut self.library;
+        let mut textures = Vec::with_capacity(model_data.materials.len());
+        for material in &model_data.materials {
+            let uploaded = match &material.base_color_image {
+                Some(image) => library
+                    .textures
                     .upload(device, queue, layouts, pipelines, image),
-                None => Ok(self.material_textures.white.clone()),
-            })
-            .collect::<anyhow::Result<Vec<wgpu::BindGroup>>>()?;
-        let vertex_buffer = device.create_buffer_init(&BufferInitDescriptor {
-            label: Some(identifier),
-            contents: bytemuck::cast_slice(&model_data.vertices),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-        let index_buffer = device.create_buffer_init(&BufferInitDescriptor {
-            label: Some(identifier),
-            contents: bytemuck::cast_slice(&model_data.indices),
-            usage: wgpu::BufferUsages::INDEX,
-        });
+                None => Ok(WHITE_TEXTURE),
+            };
+            match uploaded {
+                Ok(texture) => textures.push(texture),
+                Err(error) => {
+                    for texture in textures {
+                        library.textures.remove(texture);
+                    }
+                    return Err(error);
+                }
+            }
+        }
         log::info!(
-            "loaded {identifier}: {} triangles, size {:?} m",
+            "loaded {}: {} triangles, size {:?} m",
+            model_data.summary.identifier,
             model_data.summary.triangle_count,
             model_data.summary.size_metres
         );
@@ -279,54 +225,86 @@ impl SceneDrawer {
             materials: materials.iter().map(|data| data.material).collect(),
             surface_colors: materials.iter().map(|data| data.surface_color).collect(),
             summary: model_data.summary,
-            vertex_buffer,
-            index_buffer,
+            geometry: self.geometry_store.add(
+                device,
+                queue,
+                &model_data.vertices,
+                &model_data.indices,
+            ),
             drawn_nodes: model_data.drawn_nodes,
             textures,
         };
-        let known_index = self
+        let known_index = library
             .models
             .iter()
             .position(|known| known.summary.identifier == model.summary.identifier);
-        if let Some(index) = known_index {
-            self.models[index] = model;
-            return Ok(ModelId(index));
+        let Some(index) = known_index else {
+            library.models.push(model);
+            return Ok(ModelId(library.models.len() - 1));
+        };
+        let replaced = std::mem::replace(&mut library.models[index], model);
+        self.geometry_store.remove(replaced.geometry);
+        for texture in replaced.textures {
+            library.textures.remove(texture);
         }
-        self.models.push(model);
-        Ok(ModelId(self.models.len() - 1))
+        // Their levels of detail were those of the previous version.
+        self.known_instances
+            .retain(|_, known| known.model != ModelId(index));
+        self.are_resting_draws_outdated = true;
+        Ok(ModelId(index))
     }
 
     /// In the order of their `ModelId`.
     pub fn models(&self) -> impl Iterator<Item = &ModelSummary> {
-        self.models.iter().map(|model| &*model.summary)
+        self.library.models.iter().map(|model| &*model.summary)
     }
 
     /// The texture to draw on for this screen, which every image then shows.
     pub fn screen_texture(
         &mut self,
         device: &wgpu::Device,
-        layouts: &BindGroupLayouts,
         screen: usize,
         size: [u32; 2],
     ) -> &wgpu::Texture {
-        let is_reusable = self
-            .screens
+        let ModelLibrary {
+            screens, textures, ..
+        } = &mut self.library;
+        let is_reusable = screens
             .get(&screen)
             .is_some_and(|known| known.size() == size);
         if !is_reusable {
-            let texture = self.material_textures.create_screen(device, layouts, size);
-            self.screens.insert(screen, texture);
+            if let Some(previous) = screens.remove(&screen) {
+                textures.remove(previous.place);
+            }
+            screens.insert(screen, textures.create_screen(device, size));
+            self.are_resting_draws_outdated = true;
         }
-        &self.screens[&screen].texture
+        &screens[&screen].texture
     }
 
-    pub fn clear_static_meshes(&mut self) {
-        self.static_meshes.clear();
+    pub fn clear_static_meshes(&mut self, group: StaticMeshGroup) {
+        let static_meshes = &mut self.static_meshes[group as usize];
+        for mesh in static_meshes.meshes.drain(..) {
+            self.geometry_store.remove(mesh.geometry);
+        }
+        static_meshes.are_draws_outdated = true;
     }
 
-    pub fn add_static_mesh(&mut self, device: &wgpu::Device, mesh: StaticMesh) {
-        self.static_meshes
-            .extend(UploadedStaticMesh::new(device, mesh));
+    pub fn add_static_mesh(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        group: StaticMeshGroup,
+        mesh: StaticMesh,
+    ) {
+        let static_meshes = &mut self.static_meshes[group as usize];
+        static_meshes.meshes.extend(UploadedStaticMesh::new(
+            device,
+            queue,
+            &mut self.geometry_store,
+            mesh,
+        ));
+        static_meshes.are_draws_outdated = true;
     }
 
     /// Lists what the passes of the frame will draw. Returns true when no instance continues
@@ -335,6 +313,7 @@ impl SceneDrawer {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        layouts: &BindGroupLayouts,
         content: &FrameContent<'_>,
     ) -> bool {
         let camera = &content.scene.camera;
@@ -343,175 +322,472 @@ impl SceneDrawer {
             camera.vertical_field_of_view,
             content.resolution.x / content.resolution.y,
         );
-        // The draws are taken out while they are filled, because their content comes from `self`.
-        let mut draws = std::mem::take(&mut self.draws);
-        draws.clear();
-        let mut draw_instances = Vec::new();
-        let mut part_history = std::mem::take(&mut self.spare_part_history);
-        part_history.clear();
-        let mut is_any_part_known = false;
-        if content.is_material_test {
-            self.collect_material_test(content, &mut draws, &mut draw_instances);
+        self.camera_view = CullView::camera(
+            &frustum,
+            &GridPosition::new(camera.position),
+            camera.vertical_field_of_view,
+            content.resolution,
+        );
+        self.is_material_test = content.is_material_test;
+        self.groups[MOVING_INSTANCES].clear();
+        let are_instances_new = if content.is_material_test {
+            self.known_instances.clear();
+            self.are_resting_draws_outdated = true;
+            self.collect_material_test(content.scene);
+            false
         } else {
-            for instance in &content.scene.instances {
-                is_any_part_known |= self.collect_instance(
+            // An image that is not remembered must not change what the next one starts from.
+            let remembered_instances =
+                (!content.is_remembered).then(|| self.known_instances.clone());
+            let are_instances_new = self.follow_instances(content);
+            if std::mem::take(&mut self.are_resting_draws_outdated) {
+                self.collect_resting_instances(content.scene);
+                self.groups[RESTING_INSTANCES].upload(device, queue, &layouts.draw_group);
+            }
+            if let Some(known_instances) = remembered_instances {
+                self.known_instances = known_instances;
+                self.are_resting_draws_outdated = true;
+            }
+            for index in 0..STATIC_MESH_GROUP_COUNT {
+                if std::mem::take(&mut self.static_meshes[index].are_draws_outdated) {
+                    self.collect_static_meshes(index);
+                    self.groups[FIRST_STATIC_MESHES + index].upload(
+                        device,
+                        queue,
+                        &layouts.draw_group,
+                    );
+                }
+            }
+            are_instances_new
+        };
+        self.groups[MOVING_INSTANCES].upload(device, queue, &layouts.draw_group);
+        self.library
+            .textures
+            .update_bind_groups(device, &layouts.material);
+
+        self.is_ground_drawn = !content.is_material_test && !content.has_terrain;
+        if self.is_ground_drawn {
+            let ground_uniforms = ground_uniforms(camera.position, content.is_ground_grid_shown);
+            queue.write_buffer(
+                &self.ground_uniform_buffer,
+                0,
+                bytemuck::bytes_of(&ground_uniforms),
+            );
+        }
+        are_instances_new
+    }
+
+    /// Finds which instances moved, and collects their draws. Returns true when there are instances
+    /// and all of them are new.
+    fn follow_instances(&mut self, content: &FrameContent<'_>) -> bool {
+        let camera = &content.scene.camera;
+        let pixels_per_metre_at_one_metre =
+            content.resolution.y / (2.0 * (camera.vertical_field_of_view * 0.5).tan());
+        self.frame_number = self.frame_number.wrapping_add(1);
+        let mut has_instances = false;
+        let mut is_any_continued = false;
+        for instance in &content.scene.instances {
+            let nodes = self.library.drawn_nodes(instance);
+            if nodes.is_empty() {
+                continue;
+            }
+            has_instances = true;
+            let placement = Placement::of(instance);
+            let known = self
+                .known_instances
+                .entry(instance.instance_id)
+                .or_insert_with(|| KnownInstance {
+                    model: instance.model,
+                    node: instance.node,
+                    placement,
+                    light: instance.light.clone(),
+                    detail_levels: Vec::with_capacity(nodes.len()),
+                    is_resting: false,
+                    last_frame: 0,
+                });
+            let is_continued = !known.detail_levels.is_empty()
+                && (known.model, known.node) == (instance.model, instance.node)
+                && known.placement.position.distance(placement.position) < LARGEST_MOVEMENT;
+            is_any_continued |= is_continued;
+            if !is_continued {
+                known.detail_levels.clear();
+            }
+
+            let instance_transform = placement.transform_from(camera.position);
+            let mut has_level_changed = false;
+            for (index, node) in nodes.iter().enumerate() {
+                let transform = instance_transform * node_transform(instance, node);
+                let (sphere_center, sphere_radius) = node_sphere(node, transform);
+                let distance = sphere_center.length().max(sphere_radius);
+                let size_in_pixels = 2.0 * sphere_radius * pixels_per_metre_at_one_metre / distance;
+                let previous_level = known.detail_levels.get(index).copied();
+                let level =
+                    choose_detail_level(previous_level, size_in_pixels, node.detail_levels.len());
+                match known.detail_levels.get_mut(index) {
+                    Some(known_level) => *known_level = level,
+                    None => known.detail_levels.push(level),
+                }
+                has_level_changed |= previous_level != Some(level);
+            }
+
+            let is_resting =
+                is_continued && known.placement == placement && known.light == instance.light;
+            if is_resting != known.is_resting || (is_resting && has_level_changed) {
+                self.are_resting_draws_outdated = true;
+            }
+            if !is_resting {
+                let previous_placement = if is_continued {
+                    known.placement
+                } else {
+                    placement
+                };
+                self.library.collect_instance(
                     instance,
-                    content,
-                    &frustum,
-                    &mut draws,
-                    &mut draw_instances,
-                    &mut part_history,
+                    nodes,
+                    &known.detail_levels,
+                    &previous_placement,
+                    &mut self.groups[MOVING_INSTANCES],
+                );
+                known.model = instance.model;
+                known.node = instance.node;
+                known.placement = placement;
+                if known.light != instance.light {
+                    known.light.clone_from(&instance.light);
+                }
+            }
+            known.is_resting = is_resting;
+            known.last_frame = self.frame_number;
+        }
+        self.known_instances.retain(|_, known| {
+            let is_in_scene = known.last_frame == self.frame_number;
+            self.are_resting_draws_outdated |= !is_in_scene && known.is_resting;
+            is_in_scene
+        });
+        has_instances && !is_any_continued
+    }
+
+    fn collect_resting_instances(&mut self, scene: &Scene) {
+        let group = &mut self.groups[RESTING_INSTANCES];
+        group.clear();
+        for instance in &scene.instances {
+            if let Some(known) = self
+                .known_instances
+                .get(&instance.instance_id)
+                .filter(|known| known.is_resting)
+            {
+                self.library.collect_instance(
+                    instance,
+                    self.library.drawn_nodes(instance),
+                    &known.detail_levels,
+                    &known.placement,
+                    group,
                 );
             }
-            self.collect_static_meshes(content, &frustum, &mut draws, &mut draw_instances);
         }
-        self.draws = draws;
-        self.is_ground_drawn = !content.is_material_test && !content.has_terrain;
+    }
 
-        let draw_instance_bytes: &[u8] = bytemuck::cast_slice(&draw_instances);
-        let required_size = draw_instance_bytes.len() as wgpu::BufferAddress;
-        if required_size > self.draw_instance_buffer.size() {
-            self.draw_instance_buffer =
-                create_draw_instance_buffer(device, required_size.next_power_of_two());
+    fn collect_static_meshes(&mut self, index: usize) {
+        let group = &mut self.groups[FIRST_STATIC_MESHES + index];
+        group.clear();
+        for mesh in &self.static_meshes[index].meshes {
+            let origin = GridPosition::new(mesh.origin);
+            let transform = Mat4::from_translation(origin.offset);
+            for part in &mesh.parts {
+                let description = &part.description;
+                let [red, green, blue] = description.base_color;
+                let material = Material {
+                    base_color: [red, green, blue, 1.0],
+                    metallic: description.metallic,
+                    roughness: description.roughness,
+                    emitted_luminance: 0.0,
+                    double_sided: false,
+                    is_glass: false,
+                };
+                let key = BucketKey {
+                    kind: if part.is_thin {
+                        DrawKind::Thin
+                    } else {
+                        DrawKind::SingleSided
+                    },
+                    geometry_block: mesh.geometry.block,
+                    texture_bucket: self.library.textures.bucket(WHITE_TEXTURE),
+                };
+                let range = &description.index_range;
+                group.push(
+                    key,
+                    DrawRecord {
+                        texture: WHITE_TEXTURE,
+                        sphere_center: (origin.offset + mesh.sphere_center).to_array(),
+                        sphere_radius: mesh.sphere_radius,
+                        first_index: mesh.geometry.indices.start + range.start,
+                        index_count: range.end - range.start,
+                        base_vertex: mesh.geometry.vertices.start as i32,
+                        casts_shadow: u32::from(description.casts_shadow),
+                        ..DrawRecord::new(origin.cell, transform, transform, &material, 0.0)
+                    },
+                );
+            }
         }
-        queue.write_buffer(&self.draw_instance_buffer, 0, draw_instance_bytes);
-        let ground_uniforms = ground_uniforms(camera.position, content.is_ground_grid_shown);
-        queue.write_buffer(
-            &self.ground_uniform_buffer,
-            0,
-            bytemuck::bytes_of(&ground_uniforms),
+    }
+
+    fn collect_material_test(&mut self, scene: &Scene) {
+        let Some(sphere) = &self.material_test_sphere else {
+            return;
+        };
+        let camera = GridPosition::new(scene.camera.position);
+        for (transform, material) in place_spheres(&scene.camera) {
+            let transform = Mat4::from_translation(camera.offset) * transform;
+            let key = BucketKey {
+                kind: DrawKind::SingleSided,
+                geometry_block: sphere.geometry.block,
+                texture_bucket: self.library.textures.bucket(WHITE_TEXTURE),
+            };
+            self.groups[MOVING_INSTANCES].push(
+                key,
+                DrawRecord {
+                    texture: WHITE_TEXTURE,
+                    sphere_center: transform.w_axis.truncate().to_array(),
+                    sphere_radius: sphere.sphere_radius,
+                    first_index: sphere.geometry.indices.start,
+                    index_count: sphere.geometry.indices.len() as u32,
+                    base_vertex: sphere.geometry.vertices.start as i32,
+                    ..DrawRecord::new(camera.cell, transform, transform, &material, 0.0)
+                },
+            );
+        }
+    }
+
+    /// Without the scene during the material test.
+    fn drawn_group_count(&self) -> usize {
+        if self.is_material_test {
+            MOVING_INSTANCES + 1
+        } else {
+            GROUP_COUNT
+        }
+    }
+
+    fn drawn_groups(&self) -> &[DrawGroup] {
+        &self.groups[..self.drawn_group_count()]
+    }
+
+    /// To be encoded before the geometry pass. The transparent pass shows the same view.
+    pub fn cull_camera(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        pipelines: &CullingPipelines,
+        timestamp_writes: Option<wgpu::ComputePassTimestampWrites<'_>>,
+    ) {
+        let group_count = self.drawn_group_count();
+        self.culling.encode(
+            queue,
+            encoder,
+            pipelines,
+            &mut self.groups[..group_count],
+            ViewBatch::Camera,
+            &[self.camera_view],
+            timestamp_writes,
         );
+    }
 
-        let are_parts_new = !part_history.is_empty() && !is_any_part_known;
-        if content.is_remembered {
-            std::mem::swap(&mut self.part_history, &mut part_history);
+    /// To be encoded before the shadow maps of these views.
+    pub fn cull_shadow_maps(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        pipelines: &CullingPipelines,
+        views: &[CullView],
+        timestamp_writes: Option<wgpu::ComputePassTimestampWrites<'_>>,
+    ) {
+        let group_count = self.drawn_group_count();
+        self.culling.encode(
+            queue,
+            encoder,
+            pipelines,
+            &mut self.groups[..group_count],
+            ViewBatch::ShadowMaps,
+            views,
+            timestamp_writes,
+        );
+    }
+
+    /// The caller sets the frame in group 0.
+    pub fn draw_geometry(
+        &self,
+        render_pass: &mut wgpu::RenderPass<'_>,
+        pipelines: &GeometryPipelines,
+    ) {
+        self.draw_buckets(render_pass, CAMERA_VIEW, |render_pass, key| {
+            render_pass.set_pipeline(match key.kind {
+                DrawKind::SingleSided => &pipelines.single_sided_mesh,
+                DrawKind::DoubleSided => &pipelines.double_sided_mesh,
+                DrawKind::Thin => &pipelines.thin_mesh,
+                DrawKind::SingleSidedGlass | DrawKind::DoubleSidedGlass => return false,
+            });
+            render_pass.set_bind_group(
+                3,
+                self.library.textures.bind_group(key.texture_bucket),
+                &[],
+            );
+            true
+        });
+        if self.is_ground_drawn {
+            render_pass.set_pipeline(&pipelines.ground);
+            render_pass.set_bind_group(1, &self.ground_bind_group, &[]);
+            render_pass.draw(0..6, 0..GROUND_TILES_PER_SIDE * GROUND_TILES_PER_SIDE);
         }
-        self.spare_part_history = part_history;
-        are_parts_new
     }
 
-    fn last_seen(&self, part: DrawnPart, position: DVec3) -> Option<&PartHistory> {
-        self.part_history
-            .get(&part)
-            .filter(|history| history.position.distance(position) < LARGEST_MOVEMENT)
+    /// The caller sets the frame, the atmosphere and the shadows in groups 0 to 2.
+    pub fn draw_transparent(
+        &self,
+        render_pass: &mut wgpu::RenderPass<'_>,
+        pipelines: &TransparentPipelines,
+    ) {
+        let textures = &self.library.textures;
+        self.draw_buckets(render_pass, CAMERA_VIEW, |render_pass, key| {
+            if key.kind != DrawKind::Thin {
+                return false;
+            }
+            render_pass.set_pipeline(&pipelines.thin_mesh);
+            render_pass.set_bind_group(3, textures.bind_group(key.texture_bucket), &[]);
+            true
+        });
+
+        // From the farthest to the nearest.
+        let mut glass: Vec<_> = self
+            .drawn_groups()
+            .iter()
+            .flat_map(|group| {
+                group
+                    .visible_glass(&self.camera_view)
+                    .map(move |glass| (group, glass))
+            })
+            .collect();
+        glass.sort_by(|(_, (.., first)), (_, (.., second))| second.total_cmp(first));
+        for (group, (key, slot, _)) in glass {
+            render_pass.set_pipeline(if key.kind == DrawKind::DoubleSidedGlass {
+                &pipelines.double_sided_glass
+            } else {
+                &pipelines.single_sided_glass
+            });
+            render_pass.set_bind_group(3, textures.bind_group(key.texture_bucket), &[]);
+            self.geometry_store.bind(render_pass, key.geometry_block);
+            group.bind_records(render_pass);
+            group.draw_slot(render_pass, slot);
+        }
     }
 
-    /// Returns true when at least one of its parts was in the last remembered frame.
+    /// The caller sets the pipeline and the bind groups. `view` is the index of a culled view.
+    pub fn draw_depth_only(&self, render_pass: &mut wgpu::RenderPass<'_>, view: usize) {
+        self.draw_buckets(render_pass, view, |_, key| !key.kind.is_glass());
+    }
+
+    /// `set_up` sets the pipeline and the bind groups of a bucket, or returns false to skip it.
+    fn draw_buckets(
+        &self,
+        render_pass: &mut wgpu::RenderPass<'_>,
+        view: usize,
+        set_up: impl Fn(&mut wgpu::RenderPass<'_>, &BucketKey) -> bool,
+    ) {
+        for group in self.drawn_groups() {
+            for (index, bucket) in group.buckets() {
+                if set_up(render_pass, &bucket.key) {
+                    self.geometry_store
+                        .bind(render_pass, bucket.key.geometry_block);
+                    group.bind_records(render_pass);
+                    group.draw_bucket(render_pass, view, index, self.culling.is_on_gpu);
+                }
+            }
+        }
+    }
+}
+
+impl ModelLibrary {
+    /// Those that the instance draws, if any.
+    fn drawn_nodes(&self, instance: &ModelInstance) -> &[DrawnNode] {
+        let Some(model) = self.models.get(instance.model.0) else {
+            return &[];
+        };
+        match instance.node {
+            Some(index) => model.drawn_nodes.get(index..=index).unwrap_or_default(),
+            None => &model.drawn_nodes,
+        }
+    }
+
+    /// Adds the draws of an instance at the chosen levels of detail, one per node.
     fn collect_instance(
         &self,
         instance: &ModelInstance,
-        content: &FrameContent<'_>,
-        frustum: &Frustum,
-        draws: &mut Vec<Draw>,
-        draw_instances: &mut Vec<DrawInstance>,
-        part_history: &mut HashMap<DrawnPart, PartHistory>,
-    ) -> bool {
-        let Some(model) = self.models.get(instance.model.0) else {
-            return false;
-        };
-        let camera = &content.scene.camera;
-        let place = |position: DVec3, orientation: Quat, scale: Vec3| {
-            Mat4::from_scale_rotation_translation(
-                scale,
-                orientation,
-                (position - camera.position).as_vec3(),
-            )
-        };
-        let instance_transform = place(instance.position, instance.orientation, instance.scale);
-        let node_indices = match instance.node {
-            Some(node_index) => node_index..node_index + 1,
-            None => 0..model.drawn_nodes.len(),
-        };
-
-        let mut is_any_part_known = false;
-        for node_index in node_indices {
-            let Some(node) = model.drawn_nodes.get(node_index) else {
-                continue;
-            };
-            let part = (instance.instance_id, node_index);
-            let history = self.last_seen(part, instance.position);
-            is_any_part_known |= history.is_some();
-            let previous_instance_transform = history.map_or(instance_transform, |history| {
-                place(history.position, history.orientation, history.scale)
-            });
-            let node_transform = if instance.node.is_some() {
-                Mat4::IDENTITY
-            } else {
-                node.transform
-            };
-            let transform = instance_transform * node_transform;
-            let sphere_center = transform.transform_point3(node.sphere_center);
-            let scale = transform.to_scale_rotation_translation().0.abs();
-            let sphere_radius = node.sphere_radius * scale.max_element();
-
-            let distance = sphere_center.length().max(sphere_radius);
-            let pixels_per_metre = content.resolution.y
-                / (2.0 * (camera.vertical_field_of_view * 0.5).tan() * distance);
-            let detail_level = choose_detail_level(
-                history.map(|history| history.detail_level),
-                2.0 * sphere_radius * pixels_per_metre,
-                node.detail_levels.len(),
-            );
-            part_history.insert(
-                part,
-                PartHistory {
-                    position: instance.position,
-                    orientation: instance.orientation,
-                    scale: instance.scale,
-                    detail_level,
-                },
-            );
-
-            let level = &node.detail_levels[detail_level];
+        nodes: &[DrawnNode],
+        detail_levels: &[usize],
+        previous_placement: &Placement,
+        group: &mut DrawGroup,
+    ) {
+        let model = &self.models[instance.model.0];
+        let cell = GridPosition::new(instance.position).cell;
+        let instance_transform = Placement::of(instance).transform_from(cell.as_dvec3());
+        let previous_instance_transform = previous_placement.transform_from(cell.as_dvec3());
+        for (node, detail_level) in nodes.iter().zip(detail_levels) {
+            let transform = instance_transform * node_transform(instance, node);
+            let (sphere_center, sphere_radius) = node_sphere(node, transform);
+            let level = &node.detail_levels[*detail_level];
             let level_transform = transform * level.transform;
             let previous_level_transform =
-                previous_instance_transform * node_transform * level.transform;
-            let is_in_view = frustum.touches_sphere(sphere_center, sphere_radius);
+                previous_instance_transform * node_transform(instance, node) * level.transform;
             for primitive in &level.primitives {
                 let (material, texture) =
                     self.shining_material(model, primitive.material, instance);
-                draw_instances.push(DrawInstance {
-                    lamp_illuminance: instance.light.lamp_illuminance,
-                    ..DrawInstance::new(level_transform, previous_level_transform, &material)
-                });
-                draws.push(Draw {
-                    kind: if material.is_glass {
-                        DrawKind::Glass
-                    } else {
-                        DrawKind::Solid
+                let key = BucketKey {
+                    kind: match (material.is_glass, material.double_sided) {
+                        (false, false) => DrawKind::SingleSided,
+                        (false, true) => DrawKind::DoubleSided,
+                        (true, false) => DrawKind::SingleSidedGlass,
+                        (true, true) => DrawKind::DoubleSidedGlass,
                     },
-                    double_sided: material.double_sided,
-                    is_in_view,
-                    casts_shadow: !material.is_glass,
-                    vertex_buffer: model.vertex_buffer.clone(),
-                    index_buffer: model.index_buffer.clone(),
-                    index_range: primitive.index_range.clone(),
-                    base_vertex: primitive.base_vertex,
-                    texture: texture.clone(),
-                    sphere_center,
-                    sphere_radius,
-                });
+                    geometry_block: model.geometry.block,
+                    texture_bucket: self.textures.bucket(texture),
+                };
+                let range = &primitive.index_range;
+                group.push(
+                    key,
+                    DrawRecord {
+                        texture,
+                        sphere_center: sphere_center.to_array(),
+                        sphere_radius,
+                        first_index: model.geometry.indices.start + range.start,
+                        index_count: range.end - range.start,
+                        base_vertex: model.geometry.vertices.start as i32 + primitive.base_vertex,
+                        casts_shadow: u32::from(!material.is_glass),
+                        ..DrawRecord::new(
+                            cell,
+                            level_transform,
+                            previous_level_transform,
+                            &material,
+                            instance.light.lamp_illuminance,
+                        )
+                    },
+                );
             }
         }
-        is_any_part_known
     }
 
-    /// A material of the model, with what the light of the instance changes.
-    fn shining_material<'a>(
-        &'a self,
-        model: &'a Model,
+    /// A material of the model and its texture, with what the light of the instance changes.
+    fn shining_material(
+        &self,
+        model: &Model,
         material_index: usize,
         instance: &ModelInstance,
-    ) -> (Material, &'a wgpu::BindGroup) {
+    ) -> (Material, u32) {
         let light = &instance.light;
         let mut material = model.materials[material_index];
-        let mut texture = &model.textures[material_index];
+        let mut texture = model.textures[material_index];
         if let Some((screen, luminance)) = light.screen
             && let Some(image) = self.screens.get(&screen)
         {
             material.base_color = [1.0; 4];
             material.emitted_luminance = luminance;
-            texture = &image.bind_group;
+            texture = image.place;
         }
         let lamp = light
             .lamps
@@ -527,192 +803,43 @@ impl SceneDrawer {
         }
         (material, texture)
     }
-
-    fn collect_static_meshes(
-        &self,
-        content: &FrameContent<'_>,
-        frustum: &Frustum,
-        draws: &mut Vec<Draw>,
-        draw_instances: &mut Vec<DrawInstance>,
-    ) {
-        for mesh in &self.static_meshes {
-            let origin = (mesh.origin - content.scene.camera.position).as_vec3();
-            let transform = Mat4::from_translation(origin);
-            let sphere_center = origin + mesh.sphere_center;
-            let is_in_view = frustum.touches_sphere(sphere_center, mesh.sphere_radius);
-            for part in &mesh.parts {
-                let description = &part.description;
-                let [red, green, blue] = description.base_color;
-                let material = Material {
-                    base_color: [red, green, blue, 1.0],
-                    metallic: description.metallic,
-                    roughness: description.roughness,
-                    emitted_luminance: 0.0,
-                    double_sided: false,
-                    is_glass: false,
-                };
-                draw_instances.push(DrawInstance::new(transform, transform, &material));
-                draws.push(Draw {
-                    kind: if part.is_thin {
-                        DrawKind::Thin
-                    } else {
-                        DrawKind::Solid
-                    },
-                    double_sided: false,
-                    is_in_view,
-                    casts_shadow: description.casts_shadow,
-                    vertex_buffer: mesh.vertex_buffer.clone(),
-                    index_buffer: mesh.index_buffer.clone(),
-                    index_range: description.index_range.clone(),
-                    base_vertex: 0,
-                    texture: self.material_textures.white.clone(),
-                    sphere_center,
-                    sphere_radius: mesh.sphere_radius,
-                });
-            }
-        }
-    }
-
-    fn collect_material_test(
-        &self,
-        content: &FrameContent<'_>,
-        draws: &mut Vec<Draw>,
-        draw_instances: &mut Vec<DrawInstance>,
-    ) {
-        let Some(sphere) = &self.material_test_sphere else {
-            return;
-        };
-        for (transform, material) in place_spheres(&content.scene.camera) {
-            draw_instances.push(DrawInstance::new(transform, transform, &material));
-            draws.push(Draw {
-                kind: DrawKind::Solid,
-                double_sided: false,
-                is_in_view: true,
-                casts_shadow: false,
-                vertex_buffer: sphere.vertex_buffer.clone(),
-                index_buffer: sphere.index_buffer.clone(),
-                index_range: sphere.parts[0].description.index_range.clone(),
-                base_vertex: 0,
-                texture: self.material_textures.white.clone(),
-                sphere_center: transform.w_axis.truncate(),
-                sphere_radius: sphere.sphere_radius,
-            });
-        }
-    }
-
-    /// The caller sets the frame in group 0.
-    pub fn draw_geometry(
-        &self,
-        render_pass: &mut wgpu::RenderPass<'_>,
-        pipelines: &GeometryPipelines,
-    ) {
-        render_pass.set_vertex_buffer(1, self.draw_instance_buffer.slice(..));
-        for (index, draw) in self.draws.iter().enumerate() {
-            if !draw.is_in_view || draw.kind == DrawKind::Glass {
-                continue;
-            }
-            render_pass.set_pipeline(match (draw.kind, draw.double_sided) {
-                (DrawKind::Thin, _) => &pipelines.thin_mesh,
-                (_, false) => &pipelines.single_sided_mesh,
-                (_, true) => &pipelines.double_sided_mesh,
-            });
-            render_pass.set_bind_group(1, &draw.texture, &[]);
-            draw.encode(render_pass, index);
-        }
-        if self.is_ground_drawn {
-            render_pass.set_pipeline(&pipelines.ground);
-            render_pass.set_bind_group(1, &self.ground_bind_group, &[]);
-            render_pass.draw(0..6, 0..GROUND_TILES_PER_SIDE * GROUND_TILES_PER_SIDE);
-        }
-    }
-
-    /// The caller sets the frame, the atmosphere and the shadows in groups 0 to 2.
-    pub fn draw_transparent(
-        &self,
-        render_pass: &mut wgpu::RenderPass<'_>,
-        pipelines: &TransparentPipelines,
-    ) {
-        render_pass.set_vertex_buffer(1, self.draw_instance_buffer.slice(..));
-        let draws_in_view = |kind: DrawKind| {
-            self.draws
-                .iter()
-                .enumerate()
-                .filter(move |(_, draw)| draw.is_in_view && draw.kind == kind)
-        };
-        render_pass.set_pipeline(&pipelines.thin_mesh);
-        for (index, draw) in draws_in_view(DrawKind::Thin) {
-            render_pass.set_bind_group(3, &draw.texture, &[]);
-            draw.encode(render_pass, index);
-        }
-
-        // From the farthest to the nearest.
-        let mut glass: Vec<(usize, &Draw)> = draws_in_view(DrawKind::Glass).collect();
-        glass.sort_by(|(_, first), (_, second)| {
-            let distance = |draw: &Draw| draw.sphere_center.length_squared();
-            distance(second).total_cmp(&distance(first))
-        });
-        for (index, draw) in glass {
-            render_pass.set_pipeline(if draw.double_sided {
-                &pipelines.double_sided_glass
-            } else {
-                &pipelines.single_sided_glass
-            });
-            render_pass.set_bind_group(3, &draw.texture, &[]);
-            draw.encode(render_pass, index);
-        }
-    }
-
-    pub fn depth_draws(&self, volume: &Frustum) -> DepthDraws {
-        let draw_indices = self
-            .draws
-            .iter()
-            .enumerate()
-            .filter(|(_, draw)| {
-                draw.casts_shadow && volume.touches_sphere(draw.sphere_center, draw.sphere_radius)
-            })
-            .map(|(index, _)| index)
-            .collect();
-        DepthDraws { draw_indices }
-    }
-
-    pub fn draw_depth_only(&self, render_pass: &mut wgpu::RenderPass<'_>, casters: &DepthDraws) {
-        render_pass.set_vertex_buffer(1, self.draw_instance_buffer.slice(..));
-        for &index in &casters.draw_indices {
-            self.draws[index].encode(render_pass, index);
-        }
-    }
 }
 
-impl Draw {
-    /// `index` is the place of the draw in the frame, and of its instance in the buffer.
-    fn encode(&self, render_pass: &mut wgpu::RenderPass<'_>, index: usize) {
-        let instance = index as u32;
-        render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-        render_pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-        render_pass.draw_indexed(
-            self.index_range.clone(),
-            self.base_vertex,
-            instance..instance + 1,
-        );
-    }
-}
-
-impl DrawInstance {
-    fn new(transform: Mat4, previous_transform: Mat4, material: &Material) -> Self {
-        let rows = |matrix: Mat4| {
-            let [x, y, z, _] = matrix.transpose().to_cols_array_2d();
-            [x, y, z]
-        };
+impl Placement {
+    fn of(instance: &ModelInstance) -> Self {
         Self {
-            transform: rows(transform),
-            previous_transform: rows(previous_transform),
-            base_color: material.base_color,
-            metallic: material.metallic,
-            roughness: material.roughness,
-            emitted_luminance: material.emitted_luminance,
-            lamp_illuminance: 0.0,
+            position: instance.position,
+            orientation: instance.orientation,
+            scale: instance.scale,
         }
     }
+
+    /// To axes parallel to the world, centred on `origin`.
+    fn transform_from(&self, origin: DVec3) -> Mat4 {
+        Mat4::from_scale_rotation_translation(
+            self.scale,
+            self.orientation,
+            (self.position - origin).as_vec3(),
+        )
+    }
+}
+
+/// From a node to the axes of the instance. An instance of a single node takes its place.
+fn node_transform(instance: &ModelInstance, node: &DrawnNode) -> Mat4 {
+    if instance.node.is_some() {
+        Mat4::IDENTITY
+    } else {
+        node.transform
+    }
+}
+
+/// Center and radius of the sphere around a node, once transformed.
+fn node_sphere(node: &DrawnNode, transform: Mat4) -> (Vec3, f32) {
+    let scale = transform.to_scale_rotation_translation().0.abs();
+    (
+        transform.transform_point3(node.sphere_center),
+        node.sphere_radius * scale.max_element(),
+    )
 }
 
 fn choose_detail_level(
@@ -746,15 +873,6 @@ fn ground_uniforms(camera_position: DVec3, is_grid_shown: bool) -> GroundUniform
         tiles_per_side: GROUND_TILES_PER_SIDE,
         padding: [0; 2],
     }
-}
-
-fn create_draw_instance_buffer(device: &wgpu::Device, size: wgpu::BufferAddress) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("draw instances"),
-        size,
-        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
 }
 
 #[cfg(test)]

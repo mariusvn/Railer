@@ -1,4 +1,4 @@
-// Vertex stage of the models and the static meshes. Must match `Vertex` and `DrawInstance`.
+// Vertex stage of the models and the static meshes. Must match `Vertex` and `DrawRecord`.
 
 struct MeshVertex {
     @location(0) position: vec3<f32>,
@@ -17,6 +17,9 @@ struct MeshVertex {
     @location(11) base_color: vec4<f32>,
     // Metallic, roughness, emitted luminance in cd/m2, light received from lamps in lux.
     @location(12) material: vec4<f32>,
+    // The transforms start from the corner of this cube of the world.
+    @location(13) cell: vec3<i32>,
+    @location(14) texture_index: u32,
 }
 
 struct MeshFragment {
@@ -30,13 +33,34 @@ struct MeshFragment {
     @location(4) width_in_pixels: f32,
     @location(5) @interpolate(flat) base_color: vec4<f32>,
     @location(6) @interpolate(flat) material: vec4<f32>,
+    @location(7) @interpolate(flat) texture_index: u32,
+}
+
+// To positions relative to the camera. Each column of the result holds one row of the transform.
+fn camera_relative_transform(
+    cell: vec3<i32>,
+    row_x: vec4<f32>,
+    row_y: vec4<f32>,
+    row_z: vec4<f32>,
+) -> mat3x4<f32> {
+    let origin = relative_to_camera(cell, vec3<f32>(row_x.w, row_y.w, row_z.w));
+    return mat3x4<f32>(
+        vec4<f32>(row_x.xyz, origin.x),
+        vec4<f32>(row_y.xyz, origin.y),
+        vec4<f32>(row_z.xyz, origin.z),
+    );
 }
 
 @vertex
 fn vertex_mesh(vertex: MeshVertex) -> MeshFragment {
-    // Each column of these matrices holds one row of the transform.
-    let transform = mat3x4<f32>(vertex.transform_x, vertex.transform_y, vertex.transform_z);
-    let previous_transform = mat3x4<f32>(
+    let transform = camera_relative_transform(
+        vertex.cell,
+        vertex.transform_x,
+        vertex.transform_y,
+        vertex.transform_z,
+    );
+    let previous_transform = camera_relative_transform(
+        vertex.cell,
         vertex.previous_transform_x,
         vertex.previous_transform_y,
         vertex.previous_transform_z,
@@ -73,6 +97,7 @@ fn vertex_mesh(vertex: MeshVertex) -> MeshFragment {
     fragment.width_in_pixels = width_in_pixels;
     fragment.base_color = vertex.base_color;
     fragment.material = vertex.material;
+    fragment.texture_index = vertex.texture_index;
     return fragment;
 }
 

@@ -1,11 +1,8 @@
-@group(1) @binding(0) var base_color_texture: texture_2d<f32>;
-@group(1) @binding(1) var base_color_sampler: sampler;
-
 fn mesh_output(fragment: MeshFragment, front_facing: bool) -> GeometryOutput {
     let outward_normal = normalize(fragment.normal);
     let roughness = filtered_roughness(fragment.material.y, outward_normal);
     let texture_color =
-        textureSample(base_color_texture, base_color_sampler, fragment.texture_coordinates).rgb;
+        sample_base_color(fragment.texture_index, fragment.texture_coordinates).rgb;
     let emitted_luminance = fragment.material.z;
     let lamp_illuminance = fragment.material.w;
     var added_luminance = lamp_illuminance / PI;

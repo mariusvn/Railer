@@ -3,9 +3,13 @@
 mod ambient_occlusion;
 mod atmosphere;
 mod bloom;
+mod cpu_timings;
+mod culling;
+mod draw_group;
 mod exposure;
 mod frame_uniforms;
 mod fullscreen_pass;
+mod geometry_store;
 mod interface_painter;
 mod material_test;
 mod material_textures;
@@ -13,6 +17,7 @@ mod model;
 mod passes;
 mod pipelines;
 mod profile;
+mod range_allocator;
 mod scene_drawer;
 mod shaders;
 mod shadows;
@@ -36,12 +41,15 @@ use crate::terrain::LoadedTile;
 use ambient_occlusion::AmbientOcclusionPass;
 use atmosphere::AtmosphereParameters;
 pub use atmosphere::{UniversalTime, direction_to_sun};
+pub use cpu_timings::{CpuStep, CpuTimings};
 pub use exposure::MeteringArea;
 use frame_uniforms::{FrameUniforms, JITTER_COUNT, ViewPoint, jitter};
 use fullscreen_pass::{FullscreenPass, clear_attachment, create_bind_group, update_attachment};
 pub use interface_painter::InterfaceFrame;
 use interface_painter::InterfacePainter;
-use material_textures::{SCREEN_DRAWING_FORMAT, encode_mipmaps};
+use material_textures::{
+    SCREEN_DRAWING_FORMAT, TEXTURE_ARRAY_FEATURES, TEXTURE_ARRAY_LENGTH, encode_mipmaps,
+};
 #[cfg(test)]
 pub use model::NodeSummary;
 pub use model::{ModelData, ModelSummary, Vertex, read_model_file};
@@ -53,7 +61,7 @@ pub use profile::{ActiveProfile, PROFILE_VALUES, list_profiles};
 use scene_drawer::{FrameContent, SceneDrawer};
 use shaders::ShaderSources;
 use shadows::ShadowView;
-pub use static_mesh::{StaticMesh, StaticMeshPart};
+pub use static_mesh::{StaticMesh, StaticMeshGroup, StaticMeshPart};
 use temporal::{TemporalAntiAliasing, TemporalHistory, TemporalPass};
 use texture_pool::{TextureKey, TexturePool};
 use timings::PassTimings;
@@ -110,6 +118,7 @@ pub struct Renderer {
     pub is_ground_grid_shown: bool,
     /// Shows white spheres that must disappear into the background, instead of the scene.
     pub is_material_test_shown: bool,
+    pub cpu_timings: CpuTimings,
     are_passes_on: [bool; PASS_COUNT],
     surface: wgpu::Surface<'static>,
     /// Holds the window size, zero when minimised.
@@ -146,7 +155,9 @@ impl Renderer {
         let window_size = window.inner_size();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::VULKAN,
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
+            // WGPU_VALIDATION=0 removes the Vulkan validation of a development build, which hides the
+            // real cost of each draw.
+            ..wgpu::InstanceDescriptor::new_without_display_handle_from_env()
         });
         let surface = instance
             .create_surface(window)
@@ -164,10 +175,26 @@ impl Renderer {
             adapter_info.driver,
             adapter_info.driver_info
         );
+        let has_texture_array = adapter.features().contains(TEXTURE_ARRAY_FEATURES)
+            && adapter.limits().max_binding_array_elements_per_shader_stage >= TEXTURE_ARRAY_LENGTH;
+        let mut optional_features =
+            wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::MULTI_DRAW_INDIRECT_COUNT;
+        if has_texture_array {
+            optional_features |= TEXTURE_ARRAY_FEATURES;
+        }
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("Railer"),
-            required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
-            required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
+            // Every draw finds its record from its first instance.
+            required_features: wgpu::Features::INDIRECT_FIRST_INSTANCE
+                | (adapter.features() & optional_features),
+            required_limits: wgpu::Limits {
+                max_binding_array_elements_per_shader_stage: if has_texture_array {
+                    TEXTURE_ARRAY_LENGTH
+                } else {
+                    0
+                },
+                ..wgpu::Limits::default().using_resolution(adapter.limits())
+            },
             ..Default::default()
         }))
         .context("cannot open the graphics device")?;
@@ -222,6 +249,7 @@ impl Renderer {
             profile,
             is_ground_grid_shown: false,
             is_material_test_shown: false,
+            cpu_timings: CpuTimings::new(),
             are_passes_on: [true; PASS_COUNT],
             scene_drawer: SceneDrawer::new(&device, &queue, &layouts),
             temporal_anti_aliasing: TemporalAntiAliasing::new(&device),
@@ -292,9 +320,7 @@ impl Renderer {
     pub fn draw_screen(&mut self, screen: usize, size: [u32; 2], mut frame: InterfaceFrame) {
         self.screen_painter
             .update_textures(&self.device, &self.queue, &mut frame.textures);
-        let texture = self
-            .scene_drawer
-            .screen_texture(&self.device, &self.layouts, screen, size);
+        let texture = self.scene_drawer.screen_texture(&self.device, screen, size);
         let drawing_view = texture.create_view(&wgpu::TextureViewDescriptor {
             format: Some(SCREEN_DRAWING_FORMAT),
             mip_level_count: Some(1),
@@ -340,12 +366,20 @@ impl Renderer {
         self.queue.submit([]);
     }
 
-    pub fn clear_static_meshes(&mut self) {
-        self.scene_drawer.clear_static_meshes();
+    /// The other groups stay.
+    pub fn clear_static_meshes(&mut self, group: StaticMeshGroup) {
+        self.scene_drawer.clear_static_meshes(group);
     }
 
-    pub fn add_static_mesh(&mut self, mesh: StaticMesh) {
-        self.scene_drawer.add_static_mesh(&self.device, mesh);
+    pub fn clear_all_static_meshes(&mut self) {
+        for group in [StaticMeshGroup::Track, StaticMeshGroup::Buildings] {
+            self.scene_drawer.clear_static_meshes(group);
+        }
+    }
+
+    pub fn add_static_mesh(&mut self, group: StaticMeshGroup, mesh: StaticMesh) {
+        self.scene_drawer
+            .add_static_mesh(&self.device, &self.queue, group, mesh);
     }
 
     pub fn window_size(&self) -> (u32, u32) {
@@ -441,6 +475,7 @@ impl Renderer {
         if width == 0 || height == 0 {
             return Ok(false);
         }
+        self.cpu_timings.record(CpuStep::Interface);
         let (surface_texture, is_suboptimal) = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(texture) => (texture, false),
             wgpu::CurrentSurfaceTexture::Suboptimal(texture) => (texture, true),
@@ -455,6 +490,7 @@ impl Renderer {
                 bail!("the window surface was used incorrectly")
             }
         };
+        self.cpu_timings.record(CpuStep::DisplayWait);
         let color_view = surface_texture
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -495,7 +531,9 @@ impl Renderer {
         };
         self.window_camera_cut_count = scene.camera_cut_count;
         let (encoder, new_history) = self.encode_frame(request, history);
-        self.queue.submit([encoder.finish()]);
+        let commands = encoder.finish();
+        self.cpu_timings.record(CpuStep::Encoding);
+        self.queue.submit([commands]);
         self.window_history = new_history;
         self.window_view = Some(view);
         self.window_frame_index = self.window_frame_index.wrapping_add(1);
@@ -503,7 +541,9 @@ impl Renderer {
         if let Some(timings) = &mut self.timings {
             timings.request_results();
         }
+        self.cpu_timings.record(CpuStep::Submission);
         self.queue.present(surface_texture);
+        self.cpu_timings.record(CpuStep::DisplayWait);
         if is_suboptimal {
             self.configure_surface();
         }
@@ -716,10 +756,13 @@ impl Renderer {
         };
         let is_scene_replaced =
             self.scene_drawer
-                .prepare_frame(&self.device, &self.queue, &content);
+                .prepare_frame(&self.device, &self.queue, &self.layouts, &content);
         self.light_passes
             .terrain
             .prepare_frame(&self.device, &self.queue, &content);
+        if is_window {
+            self.cpu_timings.record(CpuStep::Preparation);
+        }
         if (!is_temporal || (is_window && is_scene_replaced))
             && let Some(old_history) = history.take()
         {
@@ -780,7 +823,8 @@ impl Renderer {
                     &self.queue,
                     &mut encoder,
                     &self.pipelines.shadows,
-                    &self.scene_drawer,
+                    &self.pipelines.culling,
+                    &mut self.scene_drawer,
                     &self.light_passes.terrain,
                     &self.pipelines.terrain,
                     &ShadowView {
@@ -794,6 +838,12 @@ impl Renderer {
                     timer,
                 ),
                 Pass::Geometry => {
+                    self.scene_drawer.cull_camera(
+                        &self.queue,
+                        &mut encoder,
+                        &self.pipelines.culling,
+                        timer.and_then(|timer| timer.compute(true, false)),
+                    );
                     let (depth, surfaces) = outputs
                         .split_last()
                         .expect("the geometry pass writes several images");
@@ -808,7 +858,7 @@ impl Renderer {
                             depth,
                             wgpu::LoadOp::Clear(0.0),
                         )),
-                        timestamp_writes: whole_pass,
+                        timestamp_writes: timer.and_then(|timer| timer.render(false, true)),
                         ..Default::default()
                     });
                     render_pass.set_bind_group(0, &self.frame_bind_group, &[]);

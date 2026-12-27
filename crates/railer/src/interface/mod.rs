@@ -194,7 +194,7 @@ impl Interface {
     ) {
         let screen = context.content_rect();
         let status_top = screen.bottom() - STATUS_BAR_HEIGHT;
-        let display_top = if state.panels.driving_display {
+        let display_top = if state.is_driving_display_open() {
             status_top - display_height(screen.width())
         } else {
             status_top
@@ -207,7 +207,7 @@ impl Interface {
         show_fixed_area(context, "status bar", status_rect, |ui| {
             show_status_bar(ui, status_rect, state, commands);
         });
-        if state.panels.driving_display {
+        if state.is_driving_display_open() {
             let display_rect = Rect::from_min_max(
                 pos2(screen.left(), display_top),
                 pos2(screen.right(), status_top),

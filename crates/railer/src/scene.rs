@@ -89,7 +89,7 @@ pub struct ModelInstance {
 }
 
 /// How an instance shines, when it is not as its model file says.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct InstanceLight {
     /// Materials used as lamps, by their number in the model, and their luminance in cd/m2. Zero
     /// switches the lamp off.

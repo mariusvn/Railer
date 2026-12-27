@@ -53,7 +53,7 @@ pub fn show_status_bar(ui: &Ui, rect: Rect, state: &GameState, commands: &mut Ve
             button(
                 "Driving display",
                 Action::DrivingDisplay,
-                panels.driving_display,
+                state.is_driving_display_open(),
             ),
         ],
         vec![

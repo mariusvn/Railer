@@ -8,16 +8,19 @@
 use std::num::NonZeroU64;
 
 use bytemuck::{Pod, Zeroable};
-use glam::{DVec3, Mat3, Mat4, Vec2, Vec3, Vec4};
+use glam::{DVec3, IVec3, Mat3, Mat4, Vec2, Vec3, Vec4};
 
-use super::scene_drawer::{DEPTH_ONLY_VERTEX_BUFFERS, SceneDrawer};
+use super::culling::{CullView, CullingPipelines};
+use super::draw_group::DEPTH_ONLY_VERTEX_BUFFERS;
+use super::frame_uniforms::GridPosition;
+use super::scene_drawer::SceneDrawer;
 use super::static_mesh::Frustum;
 use super::terrain_drawer::{TerrainDrawer, TerrainPipelines};
 use super::timings::PassTimer;
 use crate::scene::Camera;
 
 // These must match shaders/shadows.wgsl.
-const CASCADE_COUNT: usize = 4;
+pub const CASCADE_COUNT: usize = 4;
 const SHADOW_MAP_SIZE: u32 = 2048;
 
 const SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -41,7 +44,7 @@ const SUN_MOVEMENT_BEFORE_UPDATE: f32 = 0.0004;
 /// About the radius of the sun: below, all of it has set.
 const LOWEST_SUN_HEIGHT: f32 = -0.005;
 
-/// Room for one matrix, at the alignment required for uniform buffers.
+/// Room for one projection, at the alignment required for uniform buffers.
 const PROJECTION_STRIDE: u64 = 256;
 
 /// A square of the plane facing the sun, and the box behind it.
@@ -52,6 +55,17 @@ struct Cascade {
     /// Right, up, and the direction to the sun.
     axes: Mat3,
     half_size: f32,
+}
+
+/// Must match shaders/shadows_depth.wgsl. The matrix comes first: some shaders only read it.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct CascadeProjection {
+    view_projection: Mat4,
+    camera_cell: IVec3,
+    cell_padding: u32,
+    camera_offset: Vec3,
+    offset_padding: f32,
 }
 
 #[repr(C)]
@@ -155,7 +169,7 @@ impl Shadows {
             ..Default::default()
         });
 
-        let projection_size = NonZeroU64::new(size_of::<Mat4>() as u64);
+        let projection_size = NonZeroU64::new(size_of::<CascadeProjection>() as u64);
         let projection_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("cascade projection"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -331,7 +345,8 @@ impl Shadows {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         pipelines: &ShadowPipelines,
-        scene_drawer: &SceneDrawer,
+        culling_pipelines: &CullingPipelines,
+        scene_drawer: &mut SceneDrawer,
         terrain: &TerrainDrawer,
         terrain_pipelines: &TerrainPipelines,
         view: &ShadowView<'_>,
@@ -373,17 +388,25 @@ impl Shadows {
                 label: Some("no shadows"),
                 timestamp_writes: timer.and_then(|timer| timer.compute(true, true)),
             });
+            return;
         }
-        let last = drawn_cascades.len().saturating_sub(1);
-        for (order, index) in drawn_cascades.into_iter().enumerate() {
+        let camera = GridPosition::new(camera_position);
+        let mut volumes = Vec::new();
+        let mut views = Vec::new();
+        for index in drawn_cascades {
             let Some(cascade) = &self.cascades[index] else {
                 continue;
             };
-            let offset = PROJECTION_STRIDE * index as u64;
-            let projection = cascade.view_projection(camera_position);
+            let projection = CascadeProjection {
+                view_projection: cascade.view_projection(camera_position),
+                camera_cell: camera.cell,
+                cell_padding: 0,
+                camera_offset: camera.offset,
+                offset_padding: 0.0,
+            };
             queue.write_buffer(
                 &self.projection_buffer,
-                offset,
+                PROJECTION_STRIDE * index as u64,
                 bytemuck::bytes_of(&projection),
             );
             let volume = Frustum::orthographic(
@@ -391,26 +414,38 @@ impl Shadows {
                 (cascade.center - camera_position).as_vec3(),
                 Vec3::splat(cascade.half_size),
             );
-            let casters = scene_drawer.depth_draws(&volume);
-
+            let texel_size = cascade.half_size * 2.0 / SHADOW_MAP_SIZE as f32;
+            views.push(CullView::cascade(index, &volume, &camera, texel_size));
+            volumes.push((index, volume));
+        }
+        scene_drawer.cull_shadow_maps(
+            queue,
+            encoder,
+            culling_pipelines,
+            &views,
+            timer.and_then(|timer| timer.compute(true, false)),
+        );
+        let last = volumes.len().saturating_sub(1);
+        for (order, ((index, volume), culled_view)) in volumes.iter().zip(&views).enumerate() {
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadow cascade"),
                 color_attachments: &[],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.layer_views[index],
+                    view: &self.layer_views[*index],
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(0.0),
                         store: wgpu::StoreOp::Store,
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: timer.and_then(|timer| timer.render(order == 0, order == last)),
+                timestamp_writes: timer.and_then(|timer| timer.render(false, order == last)),
                 ..Default::default()
             });
             render_pass.set_pipeline(&pipelines.depth);
-            render_pass.set_bind_group(0, &self.projection_bind_group, &[offset as u32]);
-            scene_drawer.draw_depth_only(&mut render_pass, &casters);
-            terrain.draw_depth_only(&mut render_pass, terrain_pipelines, &volume);
+            let projection_offset = PROJECTION_STRIDE as u32 * *index as u32;
+            render_pass.set_bind_group(0, &self.projection_bind_group, &[projection_offset]);
+            scene_drawer.draw_depth_only(&mut render_pass, culled_view.index());
+            terrain.draw_depth_only(&mut render_pass, terrain_pipelines, volume);
         }
     }
 

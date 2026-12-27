@@ -24,11 +24,19 @@ struct FrameUniforms {
     camera_right: vec4<f32>,
     camera_up: vec4<f32>,
     camera_forward: vec4<f32>,
+    // The position of the camera in the world, see `GridPosition` in frame_uniforms.rs.
+    camera_cell: vec3<i32>,
+    camera_offset: vec3<f32>,
 }
 
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
 
 const PI: f32 = 3.14159265;
+
+// From a world position given as a `GridPosition`.
+fn relative_to_camera(cell: vec3<i32>, offset: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(cell - frame.camera_cell) + (offset - frame.camera_offset);
+}
 
 // Distance along the camera axis, in metres. The depth is reversed: 0 is infinitely far.
 fn linear_depth(depth: f32) -> f32 {

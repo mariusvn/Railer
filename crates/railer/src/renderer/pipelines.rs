@@ -1,14 +1,17 @@
+use std::num::NonZeroU32;
+
 use anyhow::anyhow;
 
 use super::atmosphere::{Atmosphere, AtmospherePipelines};
 use super::bloom::{Bloom, BloomPipelines};
+use super::culling::CullingPipelines;
+use super::draw_group::MESH_VERTEX_BUFFERS;
 use super::exposure::Exposure;
-use super::material_textures::TEXTURE_FORMAT;
+use super::material_textures::{TEXTURE_ARRAY_FEATURES, TEXTURE_ARRAY_LENGTH, TEXTURE_FORMAT};
 use super::passes::{
     AMBIENT_OCCLUSION_FORMAT, BASE_COLOR_FORMAT, COLOR_FORMAT, DEPTH_FORMAT, MATERIAL_FORMAT,
     MOTION_FORMAT, NORMAL_FORMAT,
 };
-use super::scene_drawer::MESH_VERTEX_BUFFERS;
 use super::shaders::ShaderSources;
 use super::shadows::{ShadowPipelines, Shadows};
 use super::terrain_drawer::{TerrainDrawer, TerrainPipelines};
@@ -26,6 +29,17 @@ const UNIFORMS: wgpu::BindingType = wgpu::BindingType::Buffer {
     min_binding_size: None,
 };
 
+const READ_STORAGE: wgpu::BindingType = storage_type(true);
+const WRITTEN_STORAGE: wgpu::BindingType = storage_type(false);
+
+const fn storage_type(read_only: bool) -> wgpu::BindingType {
+    wgpu::BindingType::Buffer {
+        ty: wgpu::BufferBindingType::Storage { read_only },
+        has_dynamic_offset: false,
+        min_binding_size: None,
+    }
+}
+
 const fn image_type(sample_type: wgpu::TextureSampleType) -> wgpu::BindingType {
     wgpu::BindingType::Texture {
         sample_type,
@@ -40,8 +54,13 @@ pub struct BindGroupLayouts {
     /// Group 0 of nearly every shader, see frame_uniforms.rs.
     pub frame: wgpu::BindGroupLayout,
     pub ground: wgpu::BindGroupLayout,
-    /// Base colour texture of a mesh.
+    /// Base colours of the meshes: all of them, or a single one without texture arrays. Group 3 of
+    /// the shaders that draw meshes.
     pub material: wgpu::BindGroupLayout,
+    pub has_texture_array: bool,
+    /// The views culled together, then a draw group: groups 0 and 1 of the culling.
+    pub cull_batch: wgpu::BindGroupLayout,
+    pub draw_group: wgpu::BindGroupLayout,
     /// The input image of a full-screen pass.
     pub input_image: wgpu::BindGroupLayout,
     /// The depth and another image.
@@ -68,11 +87,39 @@ impl BindGroupLayouts {
             })
         };
         let fragment = wgpu::ShaderStages::FRAGMENT;
-        let every_stage = wgpu::ShaderStages::VERTEX_FRAGMENT | wgpu::ShaderStages::COMPUTE;
+        let compute = wgpu::ShaderStages::COMPUTE;
+        let every_stage = wgpu::ShaderStages::VERTEX_FRAGMENT | compute;
+        let has_texture_array = device.features().contains(TEXTURE_ARRAY_FEATURES);
+        let material_entry = |binding, ty, count| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: fragment,
+            ty,
+            count,
+        };
+        let texture_count = NonZeroU32::new(TEXTURE_ARRAY_LENGTH).filter(|_| has_texture_array);
         Self {
             frame: create_layout("frame", every_stage, &[UNIFORMS]),
             ground: create_layout("ground", wgpu::ShaderStages::VERTEX_FRAGMENT, &[UNIFORMS]),
-            material: create_layout("material", fragment, &[COLOR_IMAGE, SAMPLER]),
+            material: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("material"),
+                entries: &[
+                    material_entry(0, COLOR_IMAGE, texture_count),
+                    material_entry(1, SAMPLER, None),
+                ],
+            }),
+            has_texture_array,
+            cull_batch: create_layout("culled views", compute, &[UNIFORMS]),
+            draw_group: create_layout(
+                "draw group",
+                compute,
+                &[
+                    READ_STORAGE,
+                    READ_STORAGE,
+                    WRITTEN_STORAGE,
+                    WRITTEN_STORAGE,
+                    WRITTEN_STORAGE,
+                ],
+            ),
             input_image: create_layout("input image", fragment, &[COLOR_IMAGE]),
             ambient_occlusion: create_layout(
                 "ambient occlusion",
@@ -146,6 +193,7 @@ pub struct Pipelines {
     pub mipmap: wgpu::RenderPipeline,
     pub atmosphere: AtmospherePipelines,
     pub shadows: ShadowPipelines,
+    pub culling: CullingPipelines,
     pub geometry: GeometryPipelines,
     pub horizons: wgpu::RenderPipeline,
     pub ambient_occlusion_filter: wgpu::RenderPipeline,
@@ -200,16 +248,20 @@ impl Pipelines {
             terrain,
         } = light_passes;
         let create_module = |file_names: &[&'static str]| sources.create_module(device, file_names);
+        let create_sparse_layout =
+            |label, bind_group_layouts: &[Option<&wgpu::BindGroupLayout>]| {
+                device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some(label),
+                    bind_group_layouts,
+                    immediate_size: 0,
+                })
+            };
         let create_layout = |label, bind_group_layouts: &[&wgpu::BindGroupLayout]| {
             let bind_group_layouts: Vec<Option<&wgpu::BindGroupLayout>> = bind_group_layouts
                 .iter()
                 .map(|layout| Some(*layout))
                 .collect();
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some(label),
-                bind_group_layouts: &bind_group_layouts,
-                immediate_size: 0,
-            })
+            create_sparse_layout(label, &bind_group_layouts)
         };
         let create_fullscreen = |file_names: &[&'static str],
                                  fragment_entry_point: &str,
@@ -254,6 +306,11 @@ impl Pipelines {
         );
         let tone_mapping_files = ["fullscreen.wgsl", "tone_mapping.wgsl"];
         let temporal_files = ["common.wgsl", "fullscreen.wgsl", "temporal.wgsl"];
+        let texture_file = if layouts.has_texture_array {
+            "texture_array.wgsl"
+        } else {
+            "single_texture.wgsl"
+        };
 
         Self {
             mipmap: create_fullscreen(
@@ -276,11 +333,16 @@ impl Pipelines {
                 &create_module(&["shadows_depth.wgsl"]),
                 &create_module(&["common.wgsl", "fullscreen.wgsl", "contact_shadows.wgsl"]),
             ),
+            culling: CullingPipelines::new(device, layouts, &create_module(&["culling.wgsl"])),
             geometry: create_geometry_pipelines(
                 device,
-                &create_layout("geometry", &[&layouts.frame, &layouts.material]),
+                &create_sparse_layout(
+                    "geometry",
+                    &[Some(&layouts.frame), None, None, Some(&layouts.material)],
+                ),
                 &create_layout("ground", &[&layouts.frame, &layouts.ground]),
                 &create_module(&[
+                    texture_file,
                     "common.wgsl",
                     "geometry_buffer.wgsl",
                     "mesh.wgsl",
@@ -350,6 +412,7 @@ impl Pipelines {
                     ],
                 ),
                 &create_module(&[
+                    texture_file,
                     "common.wgsl",
                     "atmosphere_model.wgsl",
                     "atmosphere.wgsl",

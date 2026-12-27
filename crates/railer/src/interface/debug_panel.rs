@@ -1,4 +1,4 @@
-//! Rendering times and settings, opened with F3 on the driving screen. Mockup: docs/ui-mockups/debug-panel.html.
+//! Times of the frame and rendering settings, opened with F3 on the driving screen. Mockup: docs/ui-mockups/debug-panel.html.
 
 use std::time::Duration;
 
@@ -62,6 +62,7 @@ impl DebugPanel {
 
         show_tool_panel(context, "Rendering", top_right, largest_height, |ui| {
             show_section(ui, |ui| show_passes(ui, frame_milliseconds, renderer));
+            show_section(ui, |ui| show_cpu_steps(ui, renderer));
             show_section(ui, |ui| show_settings(ui, renderer));
             show_problems(ui, renderer);
         })
@@ -141,6 +142,21 @@ fn show_passes(ui: &mut Ui, frame_milliseconds: f64, renderer: &mut Renderer) {
     } else {
         let message = "This graphics card cannot measure the time of each pass.";
         ui.label(RichText::new(message).color(WARNING));
+    }
+}
+
+/// Without bars: only the drawing steps have a goal, and the wait fills the rest of the frame.
+fn show_cpu_steps(ui: &mut Ui, renderer: &Renderer) {
+    let row = allocate_row(ui, TEXT_ROW_HEIGHT);
+    show_text(ui, row.left_center(), Align2::LEFT_CENTER, "Step", MUTED);
+    let time_position = row.left_center() + vec2(TIME_RIGHT, 0.0);
+    show_text(ui, time_position, Align2::RIGHT_CENTER, "CPU, ms", MUTED);
+    for (step, milliseconds) in renderer.cpu_timings.steps() {
+        let row = allocate_row(ui, TEXT_ROW_HEIGHT);
+        show_text(ui, row.left_center(), Align2::LEFT_CENTER, step.title, TEXT);
+        let time_position = row.left_center() + vec2(TIME_RIGHT, 0.0);
+        let time = format!("{milliseconds:.2}");
+        show_text(ui, time_position, Align2::RIGHT_CENTER, &time, TEXT);
     }
 }
 

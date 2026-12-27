@@ -2,7 +2,7 @@
 
 use bytemuck::{Pod, Zeroable};
 use glam::camera::rh::proj::directx::perspective_infinite_reverse;
-use glam::{DVec3, Mat4, Vec2, Vec3, Vec4};
+use glam::{DVec3, IVec3, Mat4, Vec2, Vec3, Vec4};
 
 use super::profile::RenderingProfile;
 use crate::scene::{Camera, Scene};
@@ -31,6 +31,29 @@ pub struct FrameUniforms {
     pub camera_right: Vec4,
     pub camera_up: Vec4,
     pub camera_forward: Vec4,
+    pub camera_cell: IVec3,
+    pub cell_padding: u32,
+    pub camera_offset: Vec3,
+    pub offset_padding: f32,
+}
+
+/// A world position in single precision: the cube of one metre that holds it, and where it is from
+/// the corner of this cube. The difference of two of them is exact enough hundreds of kilometres from
+/// the origin, so what does not move is sent once to the graphics card, whatever the camera does.
+#[derive(Clone, Copy, Debug)]
+pub struct GridPosition {
+    pub cell: IVec3,
+    pub offset: Vec3,
+}
+
+impl GridPosition {
+    pub fn new(position: DVec3) -> Self {
+        let corner = position.floor();
+        Self {
+            cell: corner.as_ivec3(),
+            offset: (position - corner).as_vec3(),
+        }
+    }
 }
 
 /// Where an image was taken from, kept to know where things were in it.
@@ -75,6 +98,7 @@ impl FrameUniforms {
         let camera = &scene.camera;
         let view = ViewPoint::new(camera, resolution);
         let orientation = camera.orientation();
+        let grid_position = GridPosition::new(camera.position);
         let clip_shift = jitter * Vec2::new(2.0, -2.0) / resolution;
         Self {
             view_projection: view.view_projection,
@@ -95,6 +119,10 @@ impl FrameUniforms {
             camera_right: (orientation * Vec3::X).extend(0.0),
             camera_up: (orientation * Vec3::Y).extend(0.0),
             camera_forward: camera.forward().extend(0.0),
+            camera_cell: grid_position.cell,
+            cell_padding: 0,
+            camera_offset: grid_position.offset,
+            offset_padding: 0.0,
         }
     }
 }
@@ -151,6 +179,8 @@ mod tests {
         assert_eq!(std::mem::offset_of!(FrameUniforms, resolution), 288);
         assert_eq!(std::mem::offset_of!(FrameUniforms, jitter), 304);
         assert_eq!(std::mem::offset_of!(FrameUniforms, camera_right), 320);
-        assert_eq!(size_of::<FrameUniforms>(), 368);
+        assert_eq!(std::mem::offset_of!(FrameUniforms, camera_cell), 368);
+        assert_eq!(std::mem::offset_of!(FrameUniforms, camera_offset), 384);
+        assert_eq!(size_of::<FrameUniforms>(), 400);
     }
 }

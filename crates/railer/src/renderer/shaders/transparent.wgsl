@@ -1,9 +1,6 @@
 // Drawn over the lit image: first the wires and rails less than one pixel wide, then glass.
 // Colours are premultiplied by the opacity.
 
-@group(3) @binding(0) var base_color_texture: texture_2d<f32>;
-@group(3) @binding(1) var base_color_sampler: sampler;
-
 struct ThinOutput {
     @location(0) color: vec4<f32>,
     @location(1) motion: vec2<f32>,
@@ -57,7 +54,7 @@ fn fragment_glass(
     let normal = select(-outward_normal, outward_normal, front_facing);
     let roughness = filtered_roughness(fragment.material.y, outward_normal);
     let base_color = fragment.base_color
-        * textureSample(base_color_texture, base_color_sampler, fragment.texture_coordinates);
+        * sample_base_color(fragment.texture_index, fragment.texture_coordinates);
     let light = reflect_light(
         fragment.camera_relative_position,
         normal,

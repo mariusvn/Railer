@@ -19,7 +19,7 @@ use crate::catalogue::load_consist;
 use crate::editor::finish_interrupted_save;
 use crate::game::{CurrentTrip, GameState, LoadedRoute};
 use crate::platform_mesh::build_platform_meshes;
-use crate::renderer::Renderer;
+use crate::renderer::{Renderer, StaticMeshGroup};
 use crate::scenery_objects::place_objects;
 use crate::simulation::{LoadedVehicle, ensure_content_name, load_track, load_vehicles};
 use crate::terrain::{EarthworkSlopes, GroundTrack, Terrain, TerrainLoader, terrain_directory};
@@ -266,7 +266,7 @@ fn load_surroundings(
     {
         return Ok(());
     }
-    renderer.clear_static_meshes();
+    renderer.clear_all_static_meshes();
     renderer.clear_terrain();
     let ground_track = GroundTrack::new(
         &content.track_file,
@@ -307,15 +307,15 @@ fn load_surroundings(
         }
     }
     for mesh in build_track_meshes(&content.track_file, &content.track) {
-        renderer.add_static_mesh(mesh);
+        renderer.add_static_mesh(StaticMeshGroup::Track, mesh);
     }
     for mesh in build_platform_meshes(&content.track) {
-        renderer.add_static_mesh(mesh);
+        renderer.add_static_mesh(StaticMeshGroup::Track, mesh);
     }
     if let Some(scenery) = &content.scenery {
         let ground_height = |east, north| terrain.ground_height(east, north);
         for mesh in build_building_meshes(&scenery.buildings, &content.track, ground_height) {
-            renderer.add_static_mesh(mesh);
+            renderer.add_static_mesh(StaticMeshGroup::Buildings, mesh);
         }
     }
     let track_points = track_points(&content.track);

@@ -50,6 +50,9 @@
     <p class="over" id="unsupported" hidden>This graphics card cannot measure the time of each pass.</p>
   </section>
   <section>
+    <div class="passes" id="steps"></div>
+  </section>
+  <section>
     <div class="values">
       <label for="profile">Profile</label>
       <select id="profile"><option>outside</option></select>
@@ -112,6 +115,20 @@ const passes = [
   { name: "Tone mapping", time: 0.05 },
   { name: "Interface", time: 0.02, fixed: true },
 ];
+// Without bars: only the drawing steps have a goal, and the wait fills the rest of the frame.
+const steps = [
+  { name: "Simulation", time: 0.12 },
+  { name: "View update", time: 0.05 },
+  { name: "Sound", time: 0.04 },
+  { name: "Interface", time: 0.48 },
+  { name: "Drawing, preparation", time: 0.21 },
+  { name: "Drawing, encoding", time: 0.86 },
+  { name: "Drawing, submission", time: 0.17 },
+  { name: "Display wait", time: 14.70 },
+];
+element("steps").innerHTML =
+  `<span class="heading">Step</span><span class="heading number">CPU, ms</span><span></span>` +
+  steps.map(step => `<span>${step.name}</span><span class="number">${step.time.toFixed(2)}</span><span></span>`).join("");
 const bar = time => `<div class="bar ${time > budget ? "over" : ""}"><div style="width:${Math.min(time / budget, 1) * 100}%"></div></div>`;
 
 function show(state) {
