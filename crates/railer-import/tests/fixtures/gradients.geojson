@@ -1,0 +1,93 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3.7616263104055037,
+     43.45267579674074
+    ]
+   },
+   "properties": {
+    "code_ligne": "810000",
+    "nom_voie": "810000-1-V2",
+    "type": "RAMPE",
+    "valeur": 3.1,
+    "rg_troncon": 1,
+    "pkd": "096+808",
+    "pkf": "097+450",
+    "idgaia": "af2007c0-250d-11eb-b9ff-013064e0362d",
+    "x_f_wgs84": 3.759398363188255,
+    "y_f_wgs84": 43.44708849176803
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3.759398363188255,
+     43.44708849176803
+    ]
+   },
+   "properties": {
+    "code_ligne": "810000",
+    "nom_voie": "810000-1-V2",
+    "type": "RAMPE",
+    "valeur": 6.1,
+    "rg_troncon": 1,
+    "pkd": "097+450",
+    "pkf": "097+748",
+    "idgaia": "af200902-250d-11eb-b9ff-013064e0362d",
+    "x_f_wgs84": 3.7588315516745436,
+    "y_f_wgs84": 43.44442059497868
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3.7588315516745436,
+     43.44442059497868
+    ]
+   },
+   "properties": {
+    "code_ligne": "810000",
+    "nom_voie": "810000-1-V2",
+    "type": "ALIGNEMENT",
+    "valeur": 0.0,
+    "rg_troncon": 1,
+    "pkd": "097+748",
+    "pkf": "097+800",
+    "idgaia": "af200aa4-250d-11eb-b9ff-013064e0362d",
+    "x_f_wgs84": 3.7587482740394584,
+    "y_f_wgs84": 43.443954896629556
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3.7587482740394584,
+     43.443954896629556
+    ]
+   },
+   "properties": {
+    "code_ligne": "810000",
+    "nom_voie": "810000-1-V2",
+    "type": "PENTE",
+    "valeur": 6.1,
+    "rg_troncon": 1,
+    "pkd": "097+800",
+    "pkf": "098+050",
+    "idgaia": "af200c10-250d-11eb-b9ff-013064e0362d",
+    "x_f_wgs84": 3.758312741103352,
+    "y_f_wgs84": 43.44172398646103
+   }
+  }
+ ]
+}

@@ -1,0 +1,493 @@
+//! `content/sources/<country>.ron`: where the real data of a country comes from. Adding a country
+//! only takes a new file.
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::path::{Component, Path, PathBuf};
+
+use anyhow::{Context, bail, ensure};
+use proj4rs::Proj;
+use railer_sim::format::ContentFile;
+use ron::extensions::Extensions;
+use serde::Deserialize;
+use url::Url;
+
+const BOUNDING_BOX: [&str; 4] = ["west", "south", "east", "north"];
+const LARGEST_TILE_PIXELS: u32 = 8192;
+const WGS84: u16 = 4326;
+/// Query parameters that carry a secret. A source file is meant to be shared.
+const SECRET_PARAMETERS: [&str; 8] = [
+    "key",
+    "apikey",
+    "api_key",
+    "api-key",
+    "token",
+    "access_token",
+    "password",
+    "secret",
+];
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceFile {
+    pub version: u32,
+    pub country: String,
+    pub sources: Vec<Source>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Source {
+    /// Unique in the file. Stays the same when the name or the address changes.
+    pub id: String,
+    pub name: String,
+    pub kind: SourceKind,
+    /// Address with placeholders in its query, or for the file kinds a path relative to the folder
+    /// of the source file.
+    ///
+    /// `{west}`, `{south}`, `{east}` and `{north}` are in the projection of the source. Their place
+    /// in the address sets the axis order the service expects: WMS 1.3.0 wants south before west
+    /// for EPSG:4326, but west before south for most national projections.
+    /// `{width}` and `{height}` are pixels (WMS). `{start}` and `{count}` are features (WFS).
+    pub address: String,
+    /// EPSG code of the requests and of the data received.
+    pub projection: u16,
+    pub licence: String,
+    /// Text to display wherever the data is used.
+    pub attribution: String,
+    /// Which property of the source holds each field. The other properties are ignored.
+    #[serde(default)]
+    pub fields: BTreeMap<Field, String>,
+    /// What the words used by the source mean, for the fields that hold a direction or a side.
+    #[serde(default)]
+    pub meanings: BTreeMap<String, Meaning>,
+}
+
+/// Pixel sizes are in the units of the projection.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub enum SourceKind {
+    /// Answers in PNG or JPEG.
+    WmsImage {
+        pixel_size: f64,
+        tile_pixels: u32,
+    },
+    /// Answers in GeoTIFF, which states where data is missing. Heights below `lowest_height` are
+    /// missing data too: some services blend their "no data" value with the heights around it.
+    WmsElevation {
+        pixel_size: f64,
+        tile_pixels: u32,
+        lowest_height: f32,
+    },
+    GeoTiffImage,
+    GeoTiffElevation,
+    /// Answers in GeoJSON.
+    Wfs {
+        content: FeatureContent,
+        features_per_request: u32,
+    },
+    /// Answers in JSON with `out body geom`. Reads the usual OpenStreetMap tags.
+    Overpass,
+    GeoJson {
+        content: FeatureContent,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+pub enum FeatureContent {
+    Tracks,
+    /// Signals and lineside signs.
+    Signals,
+    LevelCrossings,
+    Buildings,
+    Gradients,
+    Curves,
+    /// The shape of whole lines, on which kilometre points are placed.
+    LineShapes,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+pub enum Field {
+    Identifier,
+    Name,
+    /// Code of the source for the type of signal, crossing...
+    Category,
+    Line,
+    /// Number of the part, for a line cut in several pieces.
+    LinePart,
+    Track,
+    KilometrePoint,
+    EndKilometrePoint,
+    /// End of a section, in the projection of the source. Its start is the geometry.
+    EndEast,
+    EndNorth,
+    /// In km/h.
+    MaximumSpeed,
+    /// In millimetres.
+    Gauge,
+    /// In volts.
+    Voltage,
+    Service,
+    /// In metres.
+    Height,
+    Use,
+    /// In per mille. Positive uphill, unless `GradientDirection` is given.
+    Gradient,
+    GradientDirection,
+    /// In metres, 0 when straight. Positive to the right, unless `CurveDirection` is given.
+    Radius,
+    CurveDirection,
+    /// Trains concerned, seen along the kilometre points.
+    RunningDirection,
+    Side,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+pub enum Meaning {
+    Uphill,
+    Downhill,
+    Level,
+    Left,
+    Right,
+    Straight,
+    Above,
+    IncreasingKilometrePoints,
+    DecreasingKilometrePoints,
+    BothDirections,
+}
+
+pub(crate) enum Location {
+    Network(Url),
+    File(PathBuf),
+}
+
+impl SourceFile {
+    /// The servers that will be contacted, to be shown before the first download. No other server
+    /// is: a redirect to another one is refused.
+    pub fn hosts(&self) -> BTreeSet<String> {
+        self.sources
+            .iter()
+            .filter_map(|source| Url::parse(&source.address).ok())
+            .filter_map(|address| {
+                let host = address.host_str()?;
+                Some(match address.port() {
+                    Some(port) => format!("{host}:{port}"),
+                    None => host.to_owned(),
+                })
+            })
+            .collect()
+    }
+}
+
+impl ContentFile for SourceFile {
+    const VERSION: u32 = 1;
+
+    fn parse_version(_version: u32, text: &str) -> anyhow::Result<Self> {
+        ron::Options::default()
+            .with_default_extension(Extensions::IMPLICIT_SOME)
+            .from_str(text)
+            .map_err(|error| anyhow::anyhow!("line {}: {}", error.span.start.line, error.code))
+    }
+
+    fn validate(&self) -> anyhow::Result<()> {
+        ensure_text("country", &self.country)?;
+        let mut identifiers = HashSet::new();
+        for source in &self.sources {
+            source
+                .validate()
+                .with_context(|| format!("source `{}`", source.id))?;
+            ensure!(
+                identifiers.insert(&source.id),
+                "source `{}`: id: already used",
+                source.id
+            );
+        }
+        Ok(())
+    }
+}
+
+impl Source {
+    fn validate(&self) -> anyhow::Result<()> {
+        ensure_text("id", &self.id)?;
+        ensure_text("name", &self.name)?;
+        ensure_text("licence", &self.licence)?;
+        ensure_text("attribution", &self.attribution)?;
+        ensure!(
+            Proj::from_epsg_code(self.projection).is_ok(),
+            "projection: EPSG:{} is not supported",
+            self.projection
+        );
+
+        let placeholders = placeholders(&self.address)?;
+        let expected: BTreeSet<&str> = match self.kind {
+            SourceKind::WmsImage {
+                pixel_size,
+                tile_pixels,
+            }
+            | SourceKind::WmsElevation {
+                pixel_size,
+                tile_pixels,
+                ..
+            } => {
+                ensure!(
+                    pixel_size.is_finite() && pixel_size > 0.0,
+                    "kind.pixel_size: expected a number above 0, got {pixel_size}"
+                );
+                ensure!(
+                    (1..=LARGEST_TILE_PIXELS).contains(&tile_pixels),
+                    "kind.tile_pixels: expected 1 to {LARGEST_TILE_PIXELS}, got {tile_pixels}"
+                );
+                BOUNDING_BOX
+                    .into_iter()
+                    .chain(["width", "height"])
+                    .collect()
+            }
+            SourceKind::Wfs {
+                features_per_request,
+                ..
+            } => {
+                ensure!(
+                    features_per_request > 0,
+                    "kind.features_per_request: expected a number above 0"
+                );
+                BOUNDING_BOX.into_iter().chain(["start", "count"]).collect()
+            }
+            SourceKind::Overpass => {
+                ensure!(
+                    self.projection == WGS84,
+                    "projection: Overpass only uses EPSG:{WGS84}"
+                );
+                BOUNDING_BOX.into()
+            }
+            SourceKind::GeoJson { .. } if !placeholders.is_empty() => BOUNDING_BOX.into(),
+            SourceKind::GeoJson { .. }
+            | SourceKind::GeoTiffImage
+            | SourceKind::GeoTiffElevation => BTreeSet::new(),
+        };
+        ensure!(
+            placeholders == expected,
+            "address: expected the placeholders {expected:?}, got {placeholders:?}"
+        );
+        self.location(&self.address)?;
+        self.validate_fields()
+    }
+
+    fn validate_fields(&self) -> anyhow::Result<()> {
+        let nothing: &[Field] = &[];
+        let (required, optional) = match self.kind {
+            SourceKind::Wfs { content, .. } | SourceKind::GeoJson { content } => content.fields(),
+            _ => (nothing, nothing),
+        };
+        for field in required {
+            ensure!(
+                self.fields.contains_key(field),
+                "fields.{field:?}: required for this content"
+            );
+        }
+        for (field, property) in &self.fields {
+            ensure!(
+                required.contains(field) || optional.contains(field),
+                "fields.{field:?}: not used by this kind of source"
+            );
+            ensure!(
+                !property.is_empty(),
+                "fields.{field:?}: expected the name of a property"
+            );
+        }
+        Ok(())
+    }
+
+    /// Replaces the placeholders and checks the result.
+    pub(crate) fn request(&self, values: &[(&str, String)]) -> anyhow::Result<Location> {
+        let mut address = self.address.clone();
+        for (name, value) in values {
+            address = address.replace(&format!("{{{name}}}"), value);
+        }
+        self.location(&address)
+    }
+
+    fn location(&self, address: &str) -> anyhow::Result<Location> {
+        match Url::parse(address) {
+            Ok(url) => {
+                check_address(&url)?;
+                Ok(Location::Network(url))
+            }
+            Err(url::ParseError::RelativeUrlWithoutBase)
+                if matches!(
+                    self.kind,
+                    SourceKind::GeoTiffImage
+                        | SourceKind::GeoTiffElevation
+                        | SourceKind::GeoJson { .. }
+                ) =>
+            {
+                let path = Path::new(address);
+                // Any other path could read a private file or contact a Windows network share.
+                ensure!(
+                    !address.contains(['\\', ':'])
+                        && path
+                            .components()
+                            .all(|component| matches!(component, Component::Normal(_)))
+                        && path.file_name().is_some(),
+                    "address: expected a path below the folder of the source file, written with `/`, got `{address}`"
+                );
+                Ok(Location::File(path.to_owned()))
+            }
+            Err(error) => {
+                bail!("address: expected an http or https address, got `{address}` ({error})")
+            }
+        }
+    }
+}
+
+impl FeatureContent {
+    /// Required, then optional.
+    fn fields(self) -> (&'static [Field], &'static [Field]) {
+        use Field::*;
+        match self {
+            Self::Tracks => (
+                &[],
+                &[
+                    Identifier,
+                    Name,
+                    Line,
+                    LinePart,
+                    Track,
+                    MaximumSpeed,
+                    Gauge,
+                    Voltage,
+                    Service,
+                ],
+            ),
+            Self::Signals | Self::LevelCrossings => (
+                &[],
+                &[
+                    Identifier,
+                    Name,
+                    Category,
+                    Line,
+                    LinePart,
+                    Track,
+                    KilometrePoint,
+                    RunningDirection,
+                    Side,
+                ],
+            ),
+            Self::Buildings => (&[], &[Identifier, Name, Height, Use]),
+            Self::Gradients => (
+                &[Line, KilometrePoint, EndKilometrePoint, Gradient],
+                &[
+                    Identifier,
+                    LinePart,
+                    Track,
+                    EndEast,
+                    EndNorth,
+                    GradientDirection,
+                ],
+            ),
+            Self::Curves => (
+                &[Line, KilometrePoint, EndKilometrePoint, Radius],
+                &[
+                    Identifier,
+                    LinePart,
+                    Track,
+                    EndEast,
+                    EndNorth,
+                    CurveDirection,
+                ],
+            ),
+            Self::LineShapes => (
+                &[Line, KilometrePoint, EndKilometrePoint],
+                &[Identifier, LinePart, Name],
+            ),
+        }
+    }
+}
+
+pub(crate) fn check_address(address: &Url) -> anyhow::Result<()> {
+    ensure!(
+        matches!(address.scheme(), "http" | "https"),
+        "address: expected http or https, got `{}`",
+        address.scheme()
+    );
+    ensure!(
+        address.username().is_empty() && address.password().is_none(),
+        "address: expected no user name and no password"
+    );
+    for (name, _) in address.query_pairs() {
+        ensure!(
+            !SECRET_PARAMETERS.contains(&name.to_lowercase().as_str()),
+            "address: expected no secret, got the parameter `{name}`"
+        );
+    }
+    Ok(())
+}
+
+fn placeholders(address: &str) -> anyhow::Result<BTreeSet<&str>> {
+    let mut names = BTreeSet::new();
+    let (before_query, mut rest) = address.split_once('?').unwrap_or((address, ""));
+    ensure!(
+        !before_query.contains('{'),
+        "address: placeholders are only accepted after `?`"
+    );
+    while let Some((_, after_brace)) = rest.split_once('{') {
+        let (name, after_name) = after_brace
+            .split_once('}')
+            .context("address: `{` without its `}`")?;
+        names.insert(name);
+        rest = after_name;
+    }
+    Ok(names)
+}
+
+fn ensure_text(name: &str, value: &str) -> anyhow::Result<()> {
+    ensure!(!value.trim().is_empty(), "{name}: expected some text");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsafe_addresses_are_refused() {
+        let mut source = Source {
+            id: "test".to_owned(),
+            name: "Test".to_owned(),
+            kind: SourceKind::GeoJson {
+                content: FeatureContent::Tracks,
+            },
+            address: String::new(),
+            projection: 4326,
+            licence: "None".to_owned(),
+            attribution: "Nobody".to_owned(),
+            fields: BTreeMap::new(),
+            meanings: BTreeMap::new(),
+        };
+        for accepted in [
+            "https://example.org/tracks?box={south},{west},{north},{east}",
+            "http://localhost:8080/tracks",
+            "folder/tracks.geojson",
+        ] {
+            source.address = accepted.to_owned();
+            source.validate().unwrap();
+        }
+        for refused in [
+            "",
+            "ftp://example.org/tracks",
+            "file:///C:/tracks.geojson",
+            "https://user:password@example.org/tracks",
+            "https://example.org/tracks?token=1234",
+            "https://example.org/{west}/{south}/{east}/{north}",
+            "https://example.org/tracks?west={west}",
+            "../tracks.geojson",
+            "/tracks.geojson",
+            "C:/tracks.geojson",
+            r"\\server\share\tracks.geojson",
+        ] {
+            source.address = refused.to_owned();
+            assert!(source.validate().is_err(), "{refused}");
+        }
+        source.kind = SourceKind::Overpass;
+        source.address = "tracks.json?{south},{west},{north},{east}".to_owned();
+        assert!(source.validate().is_err(), "Overpass on a local file");
+    }
+}

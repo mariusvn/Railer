@@ -1,0 +1,209 @@
+{
+ "version": 0.6,
+ "osm3s": {
+  "timestamp_osm_base": "2026-12-27T14:26:19Z",
+  "copyright": "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL."
+ },
+ "elements": [
+  {
+   "type": "way",
+   "id": 411381274,
+   "bounds": {
+    "minlat": 43.4440733,
+    "minlon": 3.7588427,
+    "maxlat": 43.4444323,
+    "maxlon": 3.7589109
+   },
+   "geometry": [
+    {
+     "lat": 43.4444323,
+     "lon": 3.7589109
+    },
+    {
+     "lat": 43.4440733,
+     "lon": 3.7588427
+    }
+   ],
+   "tags": {
+    "bridge": "yes",
+    "electrified": "contact_line",
+    "frequency": "0",
+    "gauge": "1435",
+    "layer": "1",
+    "maxspeed": "160",
+    "name": "Ligne de Tarascon à Sète",
+    "railway": "rail",
+    "railway:track_ref": "1",
+    "ref": "810000",
+    "usage": "main",
+    "voltage": "1500"
+   }
+  },
+  {
+   "type": "way",
+   "id": 417921231,
+   "bounds": {
+    "minlat": 43.4399606,
+    "minlon": 3.7580154,
+    "maxlat": 43.4411549,
+    "maxlon": 3.7582017
+   },
+   "geometry": [
+    {
+     "lat": 43.4411549,
+     "lon": 3.7582017
+    },
+    {
+     "lat": 43.4408928,
+     "lon": 3.7581564
+    },
+    {
+     "lat": 43.4406727,
+     "lon": 3.7581208
+    },
+    {
+     "lat": 43.4404069,
+     "lon": 3.758086
+    },
+    {
+     "lat": 43.4401912,
+     "lon": 3.7580511
+    },
+    {
+     "lat": 43.4399606,
+     "lon": 3.7580154
+    }
+   ],
+   "tags": {
+    "electrified": "contact_line",
+    "frequency": "0",
+    "gauge": "1435",
+    "railway": "rail",
+    "railway:track_ref": "J0981",
+    "ref": "810000",
+    "service": "crossover",
+    "voltage": "1500"
+   }
+  },
+  {
+   "type": "node",
+   "id": 4130625189,
+   "lat": 43.4399606,
+   "lon": 3.7580154,
+   "tags": {
+    "railway": "switch",
+    "railway:position:exact": "98.249"
+   }
+  },
+  {
+   "type": "node",
+   "id": 4183910378,
+   "lat": 43.4411549,
+   "lon": 3.7582017,
+   "tags": {
+    "railway": "switch",
+    "railway:position:exact": "98.119"
+   }
+  },
+  {
+   "type": "node",
+   "id": 113297094,
+   "lat": 43.4449302,
+   "lon": 3.7589379,
+   "tags": {
+    "name": "Frontignan",
+    "railway": "station"
+   }
+  },
+  {
+   "type": "relation",
+   "id": 1828465,
+   "bounds": {
+    "minlat": 43.403173,
+    "minlon": 3.692454,
+    "maxlat": 43.403415,
+    "maxlon": 3.692636
+   },
+   "members": [
+    {
+     "type": "way",
+     "ref": 135830346,
+     "role": "outer",
+     "geometry": [
+      {
+       "lat": 43.403243,
+       "lon": 3.69249
+      },
+      {
+       "lat": 43.403173,
+       "lon": 3.692506
+      },
+      {
+       "lat": 43.403181,
+       "lon": 3.692577
+      },
+      {
+       "lat": 43.403189,
+       "lon": 3.692636
+      },
+      {
+       "lat": 43.403231,
+       "lon": 3.692627
+      },
+      {
+       "lat": 43.403275,
+       "lon": 3.692617
+      },
+      {
+       "lat": 43.403289,
+       "lon": 3.692613
+      },
+      {
+       "lat": 43.403415,
+       "lon": 3.692586
+      },
+      {
+       "lat": 43.403401,
+       "lon": 3.692454
+      },
+      {
+       "lat": 43.403243,
+       "lon": 3.69249
+      }
+     ]
+    },
+    {
+     "type": "way",
+     "ref": 135821243,
+     "role": "inner",
+     "geometry": [
+      {
+       "lat": 43.403297,
+       "lon": 3.692508
+      },
+      {
+       "lat": 43.403303,
+       "lon": 3.692576
+      },
+      {
+       "lat": 43.403247,
+       "lon": 3.692588
+      },
+      {
+       "lat": 43.403239,
+       "lon": 3.692521
+      },
+      {
+       "lat": 43.403297,
+       "lon": 3.692508
+      }
+     ]
+    }
+   ],
+   "tags": {
+    "building": "yes",
+    "type": "multipolygon"
+   }
+  }
+ ]
+}

@@ -1,0 +1,125 @@
+[
+ {
+  "datasetid": "courbe-des-voies",
+  "recordid": "be43504ba83d00a7768253806de3ffdfb7cb74e2",
+  "fields": {
+   "rang": 1,
+   "sens_courbe": "Alignement",
+   "x_debut_wgs84": 2.4181823460563043,
+   "x_fin_wgs84": 2.4294163277717993,
+   "y_fin_lambert93": 6866691.691300001,
+   "idgaia": "45bb5338-f745-11e7-83ff-01fc64e0362d",
+   "coordonnees_geo_fin": [
+    48.898869651629454,
+    2.429416327771799
+   ],
+   "nom_voie": "V1",
+   "code_ligne": 1000,
+   "libelle_voie": "Voie 1",
+   "y_debut_wgs84": 48.89853810219871,
+   "pk_debut": "5+761",
+   "y_debut_lambert93": 6866660.8341999985,
+   "pk_fin": "6+588",
+   "x_debut_lambert93": 657344.6084000021,
+   "idreseau": 277838,
+   "coordonnees_geo_debut": [
+    48.89853810217687,
+    2.418182346056304
+   ],
+   "libelle_ligne": "Ligne de Paris-Est à Mulhouse-Ville",
+   "rayon": 0,
+   "y_fin_wgs84": 48.8988696516513,
+   "x_fin_lambert93": 658168.4686999992
+  },
+  "geometry": {
+   "type": "Point",
+   "coordinates": [
+    2.418182346056304,
+    48.89853810217687
+   ]
+  },
+  "record_timestamp": "2018-09-10T08:36:40+00:00"
+ },
+ {
+  "datasetid": "courbe-des-voies",
+  "recordid": "50f7368d524ee8966ccfa308045119351ee04907",
+  "fields": {
+   "rang": 1,
+   "sens_courbe": "Courbe à Gauche",
+   "x_debut_wgs84": 2.419425870946186,
+   "x_fin_wgs84": 2.421182229057717,
+   "y_fin_lambert93": 6866639.159600001,
+   "idgaia": "508f55ce-f745-11e7-acff-01fc64e0362d",
+   "coordonnees_geo_fin": [
+    48.89835771618024,
+    2.4211822290577163
+   ],
+   "nom_voie": "V2EO",
+   "code_ligne": 1000,
+   "libelle_voie": "Voie 2EO de Paris à Noisy-le-Sec",
+   "y_debut_wgs84": 48.898318229921145,
+   "pk_debut": "5+852",
+   "y_debut_lambert93": 6866635.714200001,
+   "pk_fin": "5+985",
+   "x_debut_lambert93": 657435.5948000029,
+   "idreseau": 355763,
+   "coordonnees_geo_debut": [
+    48.89831822989929,
+    2.4194258709461853
+   ],
+   "libelle_ligne": "Ligne de Paris-Est à Mulhouse-Ville",
+   "rayon": 2000,
+   "y_fin_wgs84": 48.89835771620209,
+   "x_fin_lambert93": 657564.3909000009
+  },
+  "geometry": {
+   "type": "Point",
+   "coordinates": [
+    2.4194258709461853,
+    48.89831822989929
+   ]
+  },
+  "record_timestamp": "2018-09-10T08:36:40+00:00"
+ },
+ {
+  "datasetid": "courbe-des-voies",
+  "recordid": "91a845b43cdf0a511d3087c9ee8df911ab891eb9",
+  "fields": {
+   "rang": 1,
+   "sens_courbe": "Courbe à Droite",
+   "x_debut_wgs84": 2.969273741092674,
+   "x_fin_wgs84": 2.979218304491226,
+   "y_fin_lambert93": 6831655.045899998,
+   "idgaia": "47249e6c-f745-11e7-83ff-01fc64e0362d",
+   "coordonnees_geo_fin": [
+    48.5851038572317,
+    2.9792183044912255
+   ],
+   "nom_voie": "V2",
+   "code_ligne": 1000,
+   "libelle_voie": "Voie 2",
+   "y_debut_wgs84": 48.58970783107006,
+   "pk_debut": "64+812",
+   "y_debut_lambert93": 6832167.105799999,
+   "pk_fin": "65+715",
+   "x_debut_lambert93": 697733.9526999965,
+   "idreseau": 278624,
+   "coordonnees_geo_debut": [
+    48.589707831046624,
+    2.969273741092674
+   ],
+   "libelle_ligne": "Ligne de Paris-Est à Mulhouse-Ville",
+   "rayon": 1923,
+   "y_fin_wgs84": 48.585103857255156,
+   "x_fin_lambert93": 698467.2248999998
+  },
+  "geometry": {
+   "type": "Point",
+   "coordinates": [
+    2.969273741092674,
+    48.589707831046624
+   ]
+  },
+  "record_timestamp": "2018-09-10T08:36:40+00:00"
+ }
+]

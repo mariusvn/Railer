@@ -9,3 +9,15 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+anyhow = "1"
+glam = "0.34"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+proj4rs = { version = "0.3", features = ["crs-definitions"] }
+railer-sim = { path = "../railer-sim" }
+ron = "0.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.11"
+tiff = "0.11"
+ureq = "3.6"
+url = "2.5"

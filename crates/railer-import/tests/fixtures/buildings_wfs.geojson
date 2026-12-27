@@ -1,0 +1,105 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "id": "batiment.21766514",
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        760736.29995501,
+        6260245.90473755,
+        5.7
+       ],
+       [
+        760738.59995501,
+        6260236.50473755,
+        5.7
+       ],
+       [
+        760722.79995502,
+        6260232.40473755,
+        5.7
+       ],
+       [
+        760720.29995502,
+        6260241.80473755,
+        5.8
+       ],
+       [
+        760736.29995501,
+        6260245.90473755,
+        5.7
+       ]
+      ]
+     ]
+    ]
+   },
+   "geometry_name": "geometrie",
+   "properties": {
+    "cleabs": "BATIMENT0000000044661760",
+    "usage_1": "Commercial et services",
+    "hauteur": 3.8,
+    "nombre_d_etages": 1
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "batiment.23425321",
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        760699.39995503,
+        6260295.40473756,
+        5.7
+       ],
+       [
+        760694.09995504,
+        6260292.00473756,
+        5.7
+       ],
+       [
+        760694.59995504,
+        6260291.20473756,
+        5.7
+       ],
+       [
+        760699.89995503,
+        6260294.60473757,
+        5.7
+       ],
+       [
+        760699.39995503,
+        6260295.40473756,
+        5.7
+       ]
+      ]
+     ]
+    ]
+   },
+   "geometry_name": "geometrie",
+   "properties": {
+    "cleabs": "BATIMENT0000000207755866",
+    "usage_1": "Indifférencié",
+    "hauteur": 4,
+    "nombre_d_etages": null
+   }
+  }
+ ],
+ "totalFeatures": 88,
+ "numberMatched": 88,
+ "numberReturned": 3,
+ "timeStamp": "2026-12-27T14:24:49.358Z",
+ "crs": {
+  "type": "name",
+  "properties": {
+   "name": "urn:ogc:def:crs:EPSG::2154"
+  }
+ }
+}

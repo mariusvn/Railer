@@ -1,0 +1,79 @@
+[
+ {
+  "datasetid": "signalisation-permanente",
+  "recordid": "b2c89138b5f280fcbaf2cc5908d9425d9d7a0dbc",
+  "fields": {
+   "y_wgs84": 5823594.17967,
+   "position": "Gauche",
+   "type_if": "DIVERS",
+   "coordonnees_geographiques": [
+    46.26920015366441,
+    4.890291836319938
+   ],
+   "rang": 1.0,
+   "nom_voie": "V2",
+   "code_ligne": "883000",
+   "x_lambert_93": 845565.695749,
+   "y_lambert_93": 6576111.25779,
+   "pk": "7+729",
+   "sens": "Décroissant",
+   "x_wgs84": 544384.797049,
+   "ndeg_int_if": 153504.0
+  },
+  "geometry": {
+   "type": "Point",
+   "coordinates": [
+    4.890291836319938,
+    46.26920015366441
+   ]
+  },
+  "record_timestamp": "2017-04-06T17:08:24+00:00"
+ },
+ {
+  "datasetid": "signalisation-permanente",
+  "recordid": "8740a3ad74604941b34e7c0d9164689abbe69910",
+  "fields": {
+   "rang": 1.0,
+   "type_if": "PN",
+   "nom_voie": "VM",
+   "code_ligne": "898606",
+   "libelle_if": "PN 7",
+   "ndeg_int_if": 214883.0,
+   "sens": "Croissant",
+   "position": "Droite",
+   "pk": "2+399"
+  },
+  "record_timestamp": "2017-04-06T17:08:24+00:00"
+ },
+ {
+  "datasetid": "signalisation-permanente",
+  "recordid": "39ac026145895c6c0b64e97804ee4f2c9d80214f",
+  "fields": {
+   "y_wgs84": 5709300.81688,
+   "position": "Gauche",
+   "type_if": "CARRE",
+   "coordonnees_geographiques": [
+    45.55486557207322,
+    6.653403488019501
+   ],
+   "rang": 1.0,
+   "nom_voie": "UNIQUE",
+   "code_ligne": "899000",
+   "x_lambert_93": 984933.113373,
+   "libelle_if": "C766",
+   "y_lambert_93": 6501633.98913,
+   "pk": "66+948",
+   "sens": "Décroissant",
+   "x_wgs84": 740653.488328,
+   "ndeg_int_if": 150838.0
+  },
+  "geometry": {
+   "type": "Point",
+   "coordinates": [
+    6.653403488019501,
+    45.55486557207322
+   ]
+  },
+  "record_timestamp": "2017-04-06T17:08:24+00:00"
+ }
+]

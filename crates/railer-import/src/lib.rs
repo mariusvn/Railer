@@ -1,1 +1,24 @@
 //! Downloads and converts real data for the editor. The game and the simulation never depend on it.
+//!
+//! Everything returned is in route coordinates: metres east (`x`) and north (`y`) of the centre of
+//! the route projection. Calls block until the data is there, so they belong on a background thread.
+
+mod download;
+mod features;
+mod geojson;
+mod kilometre_point;
+mod overpass;
+mod projection;
+mod raster;
+mod source;
+
+pub use download::Downloader;
+pub use features::{
+    Building, CurveSection, GradientSection, ImportedFeatures, LineSection, LineShape,
+    RailwayPoint, RailwayPointKind, RunningDirection, Side, SkippedFeature, Track, TrackStructure,
+    import_features,
+};
+pub use kilometre_point::{KilometreReference, parse_kilometre_point};
+pub use projection::{Area, Converter};
+pub use raster::{ElevationGrid, ImageTile, import_elevation, import_image};
+pub use source::{FeatureContent, Field, Meaning, Source, SourceFile, SourceKind};
