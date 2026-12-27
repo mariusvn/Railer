@@ -9,3 +9,7 @@ First version, being tested.
 - Renderer: atmosphere, clouds, fog, rain, night, reflections, plants moved by the wind, four quality levels and an upscaler.
 - Route editor with import of real data, track laying, profile, scenery and test drives.
 - Photo mode.
+- Detailed Z 27500, about 919,000 triangles outside and in the saloon, and a cab of about 225,000, with textures painted for it.
+- Surfaces of 37 materials (plastic, leather, fabric, metals, stone, tiles...) on trains, stations and buildings.
+- Real roads, car parks and forecourts along the line, from IGN and OpenStreetMap.
+- Light of the cab through its windows, shade under trees and roofs, darker nights with lit dials.

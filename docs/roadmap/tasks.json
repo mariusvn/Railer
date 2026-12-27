@@ -93,7 +93,12 @@
     {"id": "Q8", "stage": "7", "status": "done", "stream": "Rendering", "kind": "agent", "name": "Upscaler", "tokens": 55, "machine_minutes": 0, "after": ["GR2", "G5"]},
     {"id": "Q9", "stage": "7", "status": "done", "stream": "Rendering", "kind": "agent", "name": "Quality levels and photo mode", "tokens": 35, "machine_minutes": 0, "after": ["Q1", "Q2", "Q8"]},
     {"id": "K1", "stage": "7", "status": "done", "stream": "Engine", "kind": "agent", "name": "Content archives, hashes, packaging", "tokens": 25, "machine_minutes": 0, "after": ["G4"]},
-    {"id": "G7", "stage": "7", "status": "in progress", "stream": "Gate", "kind": "gate", "name": "GATE 7: v0.1, polish and performance targets", "tokens": 260, "machine_minutes": 75, "after": ["G6", "Q3", "Q4", "Q5", "Q6", "Q7", "Q9", "K1"]}
+    {"id": "L1", "stage": "7", "status": "done", "stream": "Rendering", "kind": "agent", "name": "Surfaces of 37 materials and painted textures on models", "tokens": 60, "machine_minutes": 0, "after": ["Q7"]},
+    {"id": "L2", "stage": "7", "status": "done", "stream": "Rendering", "kind": "agent", "name": "Shade under trees and roofs, light of the cab windows, night balance", "tokens": 55, "machine_minutes": 0, "after": ["Q7"]},
+    {"id": "L3", "stage": "7", "status": "done", "stream": "Data and editor", "kind": "agent", "name": "Roads, car parks and paved ground from real data", "tokens": 45, "machine_minutes": 0, "after": ["Q7"]},
+    {"id": "L4", "stage": "7", "status": "done", "stream": "3D assets", "kind": "agent", "name": "Detailed Z 27500: cab, outside and saloon", "tokens": 160, "machine_minutes": 0, "after": ["L1"]},
+    {"id": "L5", "stage": "7", "status": "done", "stream": "3D assets", "kind": "agent", "name": "Detailed stations, with corrected normals", "tokens": 50, "machine_minutes": 0, "after": ["L1"]},
+    {"id": "G7", "stage": "7", "status": "in progress", "stream": "Gate", "kind": "gate", "name": "GATE 7: v0.1, polish and performance targets", "tokens": 260, "machine_minutes": 75, "after": ["G6", "Q3", "Q4", "Q5", "Q6", "Q7", "Q9", "K1", "L2", "L3", "L4", "L5"]}
   ],
   "user_inputs": [
     {"id": "U2", "name": "TER series seen on the line, cab photos", "needed_by": "Z1", "without_it": "Built from public documents, with estimated values flagged"},

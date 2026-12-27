@@ -6,6 +6,8 @@ A group becomes a moving part when it contains `origin_marker()`, placed on its 
 
 `shared/` holds the helpers used by several vehicles. `assets/`, `assets/cad/` and the vehicle folders are Python packages, so that the scripts can import it.
 
+Stations, bridges and platform furniture are not built with `cad run`: see "Rebuilding" in the `REFERENCES.md` of each.
+
 ## Eaos wagon
 
 ```powershell

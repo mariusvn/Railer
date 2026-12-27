@@ -13,7 +13,7 @@ How the work of [PLAN.md](PLAN.md) is split, what is done, what blocks what, and
 | 4. Driving and base image | 17 of 17 | - | - | - |
 | 5. Route editor | 13 of 13 | - | - | - |
 | 6. First section | 13 of 13 | - | - | - |
-| 7. Rendering polish and v0.1 | 10 of 11 | - | G7 | - |
+| 7. Rendering polish and v0.1 | 15 of 16 | - | G7 | - |
 <!-- end:progress -->
 
 - **Done**: compiled, tested and checked by the orchestrator, in the game when it can be seen there.
@@ -22,11 +22,11 @@ How the work of [PLAN.md](PLAN.md) is split, what is done, what blocks what, and
 
 What "done" does not cover yet:
 
-- **Keyboard and gamepad** have not been tried by hand: trips were driven through the control API, which uses the same actions.
+- **Keyboard, mouse and gamepad**: the user has played a first time and asked for the look rework (tasks L1 to L5). Everything since was checked through the control API only, clicks on the new cab included.
 - **The editor** lays, edits, saves and test drives, and its interface was compared with the mockups on screen. Every tool was used through the control API, not with a mouse.
 - **Rain, night and reflections** were looked at in the game, but their light levels are estimates.
 - **Sounds** are synthesised. Those of the train were judged good enough for now by the user. Those of the rain and the wipers have only been measured, never listened to.
-- **Frame rate** holds on the RTX 4090. The Low and Medium levels are estimates: nothing has been measured on a mid-range card (U7).
+- **Frame rate** holds on the RTX 4090. The Low and Medium levels are estimates: nothing has been measured on a mid-range card (U7). The game takes about 4 GB of graphics memory, for a target of 8 GB.
 
 ![Gantt chart to v0.1](roadmap/gantt.svg)
 
@@ -35,7 +35,7 @@ What "done" does not cover yet:
 <!-- generated:summary -->
 | Measure | Value |
 |---|---|
-| Tasks done | 82 of 83, gates included |
+| Tasks done | 87 of 88, gates included |
 | Work left, one task after the other | 1h46 |
 | Work left, with 3 agents in parallel | 1h46 |
 | Lower limit, with unlimited agents | 1h46 |
@@ -240,7 +240,12 @@ None of them blocks the work: the last column says what happens in the meantime.
 | **Q8** | Upscaler | done | Rendering | GR2, G5 | - | - | - |
 | **Q9** | Quality levels and photo mode | done | Rendering | Q1, Q2, Q8 | - | - | - |
 | **K1** | Content archives, hashes, packaging | done | Engine | G4 | - | - | - |
-| **G7** | GATE 7: v0.1, polish and performance targets | **in progress** | Gate | G6, Q3, Q4, Q5, Q6, Q7, Q9, K1 | 0h00 | 1h46 | **critical** |
+| **L1** | Surfaces of 37 materials and painted textures on models | done | Rendering | Q7 | - | - | - |
+| **L2** | Shade under trees and roofs, light of the cab windows, night balance | done | Rendering | Q7 | - | - | - |
+| **L3** | Roads, car parks and paved ground from real data | done | Data and editor | Q7 | - | - | - |
+| **L4** | Detailed Z 27500: cab, outside and saloon | done | 3D assets | L1 | - | - | - |
+| **L5** | Detailed stations, with corrected normals | done | 3D assets | L1 | - | - | - |
+| **G7** | GATE 7: v0.1, polish and performance targets | **in progress** | Gate | G6, Q3, Q4, Q5, Q6, Q7, Q9, K1, L2, L3, L4, L5 | 0h00 | 1h46 | **critical** |
 <!-- end:tasks -->
 
 ## After v0.1
