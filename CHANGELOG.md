@@ -14,3 +14,4 @@ First version, being tested.
 - Real roads, car parks and forecourts along the line, from IGN and OpenStreetMap.
 - Light of the cab through its windows, shade under trees and roofs, darker nights with lit dials.
 - Sharper reflections at High and Ultra, without false contacts around thin things.
+- Loading a trip no longer freezes the other programs, and the game keeps to the performance cores of the processor.
