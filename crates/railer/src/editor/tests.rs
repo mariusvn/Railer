@@ -2,7 +2,7 @@ use glam::DVec2;
 use railer_import::{Area, Building, ImportedFeatures, PlantedArea, Source, SourceFile};
 use railer_sim::format::read_file;
 use railer_sim::format::scenery::{GeneratedBuilding, ObjectHeight, SceneryId, VegetationArea};
-use railer_sim::format::track::{SegmentId, StructureKind};
+use railer_sim::format::track::{SegmentId, StructureKind, TravelDirection};
 
 use super::layers::{Layer, LayerData};
 use super::test_support::{TemporaryFolders, sample_content};
@@ -213,13 +213,16 @@ fn a_drag_is_one_step() {
     assert_eq!(text(&editor), before);
 }
 
-/// Both ends of everything attached to the track, in the world.
+/// Both ends of everything attached to the track, in the world. For signals and signs: where they
+/// stand, and one metre further for the trains that obey them.
 fn attached_ends(editor: &Editor) -> Vec<(&'static str, DVec3)> {
     let RouteContent { track, scenery, .. } = editor.content();
     let TrackFile {
         speed_limits,
         platforms,
         structures,
+        signals,
+        signs,
         ..
     } = track.as_ref();
     let limits = speed_limits.iter().map(|limit| {
@@ -250,10 +253,26 @@ fn attached_ends(editor: &Editor) -> Vec<(&'static str, DVec3)> {
             [range.start_distance, range.end_distance],
         )
     });
+    let ahead = |distance: f64, direction: TravelDirection| match direction {
+        TravelDirection::Forward => [distance, distance + 1.0],
+        TravelDirection::Backward => [distance, distance - 1.0],
+    };
+    let signals = signals.iter().map(|signal| {
+        (
+            "signal",
+            signal.segment,
+            ahead(signal.distance, signal.direction),
+        )
+    });
+    let signs = signs
+        .iter()
+        .map(|sign| ("sign", sign.segment, ahead(sign.distance, sign.direction)));
     limits
         .chain(platforms)
         .chain(structures)
         .chain(catenary)
+        .chain(signals)
+        .chain(signs)
         .flat_map(|(kind, segment, distances)| {
             distances.map(|distance| {
                 (
