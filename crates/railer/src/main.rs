@@ -14,6 +14,7 @@ mod interface;
 mod loading;
 mod renderer;
 mod scene;
+mod scenery_objects;
 mod settings;
 mod simulation;
 mod sound_state;

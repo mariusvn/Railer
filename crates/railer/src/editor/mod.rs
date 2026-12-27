@@ -25,10 +25,10 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, ensure};
-use glam::{DVec2, DVec3, Quat, Vec3};
+use glam::DVec3;
 use railer_sim::format::ContentFile;
 use railer_sim::format::route::{Projection, RouteFile};
-use railer_sim::format::scenery::{ObjectHeight, SceneryFile};
+use railer_sim::format::scenery::SceneryFile;
 use railer_sim::format::track::TrackFile;
 use railer_sim::world::World;
 use serde::Deserialize;
@@ -38,7 +38,8 @@ use crate::driving::LeverMemory;
 use crate::game::{GameState, LoadedRoute, Screen};
 use crate::loading::track_points;
 use crate::renderer::Renderer;
-use crate::scene::{Camera, InstanceLight, ModelId, ModelInstance};
+use crate::scene::{Camera, ModelId, ModelInstance};
+use crate::scenery_objects::object_instance;
 use crate::simulation::{ensure_content_name, model_path};
 use crate::sound_state::SoundState;
 use crate::terrain::{Terrain, terrain_directory};
@@ -52,7 +53,7 @@ use layers::Layers;
 use problems::{Problem, ProblemFinder, ProblemKey};
 pub use storage::finish_interrupted_save;
 use storage::{KnownFiles, RouteFolders, RouteTexts};
-use survey::{Survey, plan, world};
+use survey::{Survey, plan};
 use test_drive::{TestDrive, TestDriveRequest};
 use workspace::{ImportRequest, LayerDisplay, Workspace};
 
@@ -61,8 +62,6 @@ const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(60);
 // shortcut: they are all built again. Only build the changed segments when a drag on a long route
 // is not smooth.
 const DRAWING_INTERVAL: Duration = Duration::from_millis(250);
-/// Never those of a train, whose identifiers start with a count of placed trains.
-const OBJECT_INSTANCES: u64 = 0xFFFF << 48;
 
 /// What a new route starts from.
 #[derive(Clone, Debug, Deserialize)]
@@ -549,24 +548,9 @@ impl Editor {
         let content = self.document.content();
         content.scenery.objects.iter().filter_map(move |object| {
             let model = self.models.get(&object.model).copied().flatten()?;
-            let position = DVec2::from_array(object.position);
-            let height = match object.height {
-                ObjectHeight::AboveGround { metres } => {
-                    elements::ground_height(content, &self.layers, position) + metres
-                }
-                ObjectHeight::Absolute { metres } => metres,
-            };
-            // Models look towards Z, which is south.
-            let turn = std::f64::consts::PI - object.heading_degrees.to_radians();
-            Some(ModelInstance {
-                instance_id: OBJECT_INSTANCES | u64::from(object.id.0),
-                model,
-                node: None,
-                position: world(position, height),
-                orientation: Quat::from_rotation_y(turn as f32),
-                scale: Vec3::ONE,
-                light: InstanceLight::default(),
-            })
+            Some(object_instance(object, model, |position| {
+                elements::ground_height(content, &self.layers, position)
+            }))
         })
     }
 }
@@ -701,6 +685,7 @@ impl GameState {
             folder,
             track_points: points,
             terrain: Terrain::default(),
+            objects: Vec::new(),
         });
         if let Some(editor) = &mut self.editor {
             editor.camera_before_test = Some(camera);

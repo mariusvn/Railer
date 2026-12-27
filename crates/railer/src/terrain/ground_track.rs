@@ -94,6 +94,7 @@ impl Default for EarthworkSlopes {
     }
 }
 
+#[derive(Clone)]
 pub struct GroundTrack {
     pub slopes: EarthworkSlopes,
     runs: Vec<GroundRun>,

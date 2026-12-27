@@ -18,7 +18,7 @@ use crate::editor::Editor;
 use crate::input::InputState;
 use crate::loading::Loading;
 use crate::renderer::{MeteringArea, Renderer, direction_to_sun};
-use crate::scene::{Camera, Scene};
+use crate::scene::{Camera, ModelInstance, Scene};
 use crate::settings::UserSettings;
 use crate::simulation::{PlacedVehicle, Simulation, TrainRequest};
 use crate::sound_state::{Listener, SoundState};
@@ -75,6 +75,7 @@ pub struct LoadedRoute {
     /// Along every track, a few metres apart.
     pub track_points: Vec<DVec3>,
     pub terrain: Terrain,
+    pub objects: Vec<ModelInstance>,
 }
 
 /// Those opened with F1 to F3.
@@ -225,6 +226,9 @@ impl GameState {
         instances.clear();
         self.simulation
             .add_instances(&placed_vehicles, is_cab_view, instances);
+        if let Some(route) = &self.loaded_route {
+            instances.extend(route.objects.iter().cloned());
+        }
         if let Some(editor) = &self.editor {
             instances.extend(editor.object_instances());
         }
@@ -386,6 +390,7 @@ impl GameState {
 
     pub fn begin_trip(&mut self, request: TripRequest) {
         self.leave_trip();
+        self.cameras.select(View::Cab);
         self.loading = Some(Loading::new(request));
         self.screen = Screen::Loading;
     }

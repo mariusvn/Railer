@@ -1,4 +1,4 @@
-use railer_sim::format::scenery::SceneryId;
+use railer_sim::format::scenery::{ObjectHeight, SceneryId};
 use railer_sim::format::track::{SegmentId, StructureKind};
 
 use super::test_support::{TemporaryFolders, sample_content};

@@ -2,10 +2,13 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::thread;
+use std::time::Duration;
 
-use glam::DVec3;
+use glam::{DVec2, DVec3};
 use railer_sim::format::read_file;
 use railer_sim::format::route::RouteFile;
+use railer_sim::format::scenery::SceneryFile;
 use railer_sim::format::track::{PlatformId, TrackFile};
 use railer_sim::track::Track;
 use railer_sim::trip::Trip;
@@ -15,8 +18,9 @@ use crate::catalogue::load_consist;
 use crate::editor::finish_interrupted_save;
 use crate::game::{CurrentTrip, GameState, LoadedRoute};
 use crate::renderer::Renderer;
+use crate::scenery_objects::place_objects;
 use crate::simulation::{LoadedVehicle, ensure_content_name, load_track, load_vehicles};
-use crate::terrain::{EarthworkSlopes, GroundTrack, Terrain, TerrainSource, terrain_directory};
+use crate::terrain::{EarthworkSlopes, GroundTrack, Terrain, TerrainLoader, terrain_directory};
 use crate::track_mesh::build_track_meshes;
 use crate::trip_request::{TripRequest, parse_clock_time};
 
@@ -66,6 +70,7 @@ struct TripContent {
     route: RouteFile,
     track_file: TrackFile,
     track: Track,
+    scenery: Option<SceneryFile>,
     vehicles: Vec<LoadedVehicle>,
     models: Vec<String>,
     /// Seconds since midnight.
@@ -143,6 +148,11 @@ impl Loading {
             .collect::<Vec<_>>()
             .join(" ");
         let (track_file, track) = load_track(&directory)?;
+        let scenery_path = directory.join("scenery.ron");
+        let scenery = scenery_path
+            .exists()
+            .then(|| read_file(&scenery_path))
+            .transpose()?;
         let station_name = |platform: PlatformId| {
             track
                 .platform(platform)
@@ -167,6 +177,7 @@ impl Loading {
             route,
             track_file,
             track,
+            scenery,
             vehicles,
             models: models.into_iter().collect(),
             start_time,
@@ -260,21 +271,27 @@ fn load_surroundings(
         &content.track,
         EarthworkSlopes::default(),
     );
-    let source = TerrainSource::open(terrain_directory(folder), &ground_track)?;
+    let mut loader =
+        TerrainLoader::new(terrain_directory(folder), ground_track.clone(), DVec2::ZERO)?;
     let mut terrain = Terrain::default();
-    for coordinates in source.tiles() {
-        let tile = source.load(coordinates, &ground_track)?;
-        for place in &tile.earthworks {
-            log::warn!(
-                "segment {} from {:.0} to {:.0} m: the platform is {:+.1} m from the natural ground",
-                place.segment.0,
-                place.start_distance,
-                place.end_distance,
-                place.height
-            );
+    while loader.is_loading() {
+        let tiles = loader.take_ready(usize::MAX);
+        if tiles.is_empty() {
+            thread::sleep(Duration::from_millis(1));
         }
-        renderer.upload_terrain_tile(&tile);
-        terrain.insert(tile.displayed);
+        for tile in tiles {
+            for place in &tile.earthworks {
+                log::warn!(
+                    "segment {} from {:.0} to {:.0} m: the platform is {:+.1} m from the natural ground",
+                    place.segment.0,
+                    place.start_distance,
+                    place.end_distance,
+                    place.height
+                );
+            }
+            renderer.upload_terrain_tile(&tile);
+            terrain.insert(tile.displayed);
+        }
     }
     if cfg!(debug_assertions) {
         for fault in terrain.platform_faults(&ground_track, &content.track) {
@@ -294,6 +311,11 @@ fn load_surroundings(
     state.loaded_route = Some(LoadedRoute {
         folder: folder.to_owned(),
         track_points,
+        objects: content
+            .scenery
+            .as_ref()
+            .map(|scenery| place_objects(scenery, &terrain, renderer))
+            .unwrap_or_default(),
         terrain,
     });
     Ok(())
