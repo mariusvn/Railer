@@ -1,7 +1,7 @@
 //! The front of a signal and what it asks of the driver, shared by the panels that show one. Mockup:
 //! docs/ui-mockups/signal-target.js.
 
-use egui::{Color32, CornerRadius, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use egui::{Color32, CornerRadius, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
 use railer_sim::equipment::speed_control::ON_SIGHT_SPEED;
 use railer_sim::format::signalling::{Aspect, Lamp, StopRule};
 use railer_sim::format::track::{Signal, SignalId, SignalKind};
