@@ -3,7 +3,7 @@
 use anyhow::{Context, ensure};
 
 use crate::format::track::PlatformId;
-use crate::track::{Direction, Path, PathPlatform, PathSection, Track, TrackPosition};
+use crate::track::{Destination, Direction, Path, PathPlatform, PathSection, Track, TrackPosition};
 
 /// Between the front of the train and the end of the platform, when it starts.
 const START_MARGIN: f64 = 2.0;
@@ -107,6 +107,10 @@ impl Trip {
             "the train is {train_length:.0} m long, and only {:.0} m of track lead to the end of the first platform",
             stops[0].end_distance
         );
+        path.destination = stops.last().map(|last| Destination {
+            start_distance: (last.start_distance + train_length).min(last.end_distance),
+            end_distance: last.end_distance,
+        });
         Ok(Self {
             stops,
             ..Self::along(track, path)

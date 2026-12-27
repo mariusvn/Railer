@@ -26,6 +26,14 @@ pub struct TrackPosition {
     pub distance: f64,
 }
 
+/// The last platform of a trip, for a train that stops there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Destination {
+    /// Along the path: from here on, the whole train stands along the platform.
+    pub start_distance: f64,
+    pub end_distance: f64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct PathStep {
     directed_segment: DirectedSegment,
@@ -41,6 +49,14 @@ pub struct Path {
     /// Between two consecutive steps, so one fewer than the steps.
     nodes: Vec<NodeId>,
     length: f64,
+    /// The stop signal at the end of it stays closed. Missing when the train only follows the path.
+    pub(crate) destination: Option<Destination>,
+}
+
+impl Destination {
+    pub fn contains(&self, distance: f64) -> bool {
+        (self.start_distance..=self.end_distance).contains(&distance)
+    }
 }
 
 impl DirectedSegment {
@@ -140,6 +156,7 @@ impl Path {
             steps,
             nodes,
             length,
+            destination: None,
         })
     }
 

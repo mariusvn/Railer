@@ -110,5 +110,11 @@
             licence: "Open Database License (ODbL)",
             attribution: "SNCF Réseau, open data",
         ),
+        (
+            name: "SNCF Réseau, permanent signalling, copy of September 2018 (75 MB)",
+            address: "https://signal.eu.org/~pb/odbl-sncf/signalisation-permanente.json",
+            licence: "Open Database License (ODbL)",
+            attribution: "SNCF Réseau, open data, 2018 copy republished by signal.eu.org",
+        ),
     ],
 )
