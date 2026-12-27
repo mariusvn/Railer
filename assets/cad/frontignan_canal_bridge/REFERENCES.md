@@ -48,10 +48,9 @@ Not found: the new bridge from the sea side, from below, or its north half.
 
 ## Rebuilding
 
-From the project root. The script uses `../sete_station/structure_shapes.py`.
+From the project root. One command builds a model with its three levels of detail: `optimize_building.py` runs the script inside Blender. `cad run` is not used for buildings, see the top of `sete_station/structure_shapes.py`.
 
 ```powershell
-cad run assets/cad/frontignan_canal_bridge/frontignan_canal_bridge.py
-
-& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --factory-startup --python assets/blender/optimize_building.py -- --input build/cad/frontignan_canal_bridge.glb build/cad/frontignan_canal_bridge_lod1.glb build/cad/frontignan_canal_bridge_lod2.glb --output content-packs/structures/frontignan_canal_bridge/model.glb --max-triangles 20000 --expect frontignan_canal_bridge
+$blender = "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe"
+& $blender --background --factory-startup --python assets/blender/optimize_building.py -- --script assets/cad/frontignan_canal_bridge/frontignan_canal_bridge.py --model frontignan_canal_bridge --output content-packs/structures/frontignan_canal_bridge/model.glb --max-triangles 60000 --expect frontignan_canal_bridge
 ```

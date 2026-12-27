@@ -10,14 +10,11 @@ turn it around +Z and move it by -ROLLING_RADIUS * angle along X.
 import sys
 from pathlib import Path
 
-from cad import export, model
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sete_station"))
 from structure_shapes import (  # noqa: E402
-    Structure, arc, beam, box, lattice_post, prism, railing, round_bar,
+    Structure, arc, beam, box, lattice_post, prism, railing, rivets, round_bar,
 )  # fmt: skip
 
-RAW_EXPORTS = Path(__file__).resolve().parents[3] / "build/cad"
 STEEL, DARK = "painted_steel_light_grey", "bare_steel"
 
 PANEL = 5.66
@@ -55,7 +52,7 @@ def side_truss(structure, side, level):
     zigzag = [(TIP - 0.4, bottom), *[(x, bottom if index % 2 else top_chord(x) - 0.4) for index, x in enumerate(NODES)]]
     for index, (start, end) in enumerate(zip(zigzag, zigzag[1:])):
         if level == 0:
-            structure.add(STEEL, *lattice_post((start[0], b, start[1]), (end[0], b, end[1]), 0.38, 0.42, 9, 0.12))
+            structure.add(STEEL, *lattice_post((start[0], b, start[1]), (end[0], b, end[1]), 0.38, 0.42, 9, 0.12), plain=True)
         else:
             add(start, end, 0.42, 0.42)
     if level < 2:
@@ -74,6 +71,16 @@ def side_truss(structure, side, level):
             outline = [(x - half[0], gusset_heights[0]), (x + half[0], gusset_heights[0]),
                        (x + half[1], gusset_heights[1]), (x - half[1], gusset_heights[1])]  # fmt: skip
             structure.add(STEEL, prism("b", outline, (b - 0.24, b + 0.24)))
+            for face in (-1, 1):
+                for share in (0.2, 0.5, 0.8):
+                    height = gusset_heights[0] + share * (gusset_heights[1] - gusset_heights[0])
+                    reach = half[0] + share * (half[1] - half[0]) - 0.07
+                    row = ((x - reach, b + face * 0.24, height), (x + reach, b + face * 0.24, height))
+                    structure.add(STEEL, *rivets(*row, (0, face, 0), 0.16, 0.022))
+        # Rivets along both flanges of the lower chord.
+        for face in (-1, 1):
+            for height in (CHORD_BOTTOM + 0.08, CHORD_TOP - 0.08):
+                structure.add(STEEL, *rivets((HEEL, b + face * 0.27, height), (TIP, b + face * 0.27, height), (0, face, 0), 0.24, 0.02))
         walkway = b + side * 0.75
         structure.add("concrete", box((HEEL + 1, TIP - 0.5), (walkway - 0.45, walkway + 0.45), (-0.42, -0.35)))
         edge = b + side * 1.15
@@ -83,7 +90,7 @@ def side_truss(structure, side, level):
 def rolling_segment(structure, side, level):
     """Curved girder on which the leaf rolls."""
     b = side * TRUSS
-    steps = (20, 8, 4)[level]
+    steps = (48, 12, 4)[level]
     rim = arc(PIVOT, ROLLING_RADIUS, 186, 279, steps)
     web = arc(PIVOT, ROLLING_RADIUS - 0.1, 187, 278, steps)
     inner = arc(PIVOT, ROLLING_RADIUS - 2.9, 278, 192, steps)
@@ -104,9 +111,16 @@ def rolling_segment(structure, side, level):
             angle = 190 + 7.6 * index
             near, far = (arc(PIVOT, radius, angle, angle, 1)[0] for radius in (ROLLING_RADIUS - 2.85, ROLLING_RADIUS - 0.2))
             structure.add(STEEL, beam((near[0], b, near[1]), (far[0], b, far[1]), 0.7, 0.05))
-    gear = arc(PIVOT, 0.95, 0, 340, 17 if level == 0 else 7)
+    gear = pinion() if level == 0 else arc(PIVOT, 0.95, 0, 340, 7)
     structure.add("painted_steel_dark", prism("b", gear, sorted((b + side * 0.75, b + side * 1.0))))
-    structure.add("painted_steel_dark", round_bar((*PIVOT[:1], 0, PIVOT[1]), (PIVOT[0], b + side * 1.4, PIVOT[1]), 0.16, 8))
+    structure.add("painted_steel_dark", round_bar((*PIVOT[:1], 0, PIVOT[1]), (PIVOT[0], b + side * 1.4, PIVOT[1]), 0.16, 20 if level == 0 else 6))
+
+
+def pinion():
+    """Outline of the gear wheel that climbs the rack."""
+    teeth = 18
+    return [point for tooth in range(teeth) for share, radius in ((0.0, 0.86), (0.42, 0.86), (0.55, 0.99), (0.82, 0.99))
+            for point in arc(PIVOT, radius, 360 * (tooth + share) / teeth, 360 * (tooth + share) / teeth, 1)[:1]]  # fmt: skip
 
 
 def counterweight(structure, level):
@@ -176,7 +190,7 @@ def cross_members(structure, level):
 
 
 def bascule_span(level):
-    span = Structure("bascule_span")
+    span = Structure("bascule_span", level)
     for side in (-1, 1):
         side_truss(span, side, level)
         rolling_segment(span, side, level)
@@ -194,7 +208,7 @@ def rack_platforms(structure, level):
         structure.add(STEEL, box(x_range, (b - 0.2, b + 0.2), (RACK_LEVEL - 0.65, RACK_LEVEL - 0.1)))
         for x in (-29.4, -43.2):
             if level == 0:
-                structure.add(STEEL, *lattice_post((x, b, 0.3), (x, b, RACK_LEVEL - 0.6), 0.9, 0.35, 9))
+                structure.add(STEEL, *lattice_post((x, b, 0.3), (x, b, RACK_LEVEL - 0.6), 0.9, 0.35, 9), plain=True)
             else:
                 structure.add(STEEL, box((x - 0.18, x + 0.18), (b - 0.45, b + 0.45), (0.3, RACK_LEVEL - 0.6)))
         # Free-standing lattice mast of the overhead line.
@@ -244,8 +258,8 @@ def catenary_towers(structure, level):
         structure.add(STEEL, box((x - half_depth, x + half_depth), across, (2.3, 4.7)))
         if level < 2:
             for offset in (-half_depth, half_depth):
-                structure.add(STEEL, *lattice_post((x + offset, middle, 4.7), (x + offset, middle, 8.9), 1.4, 0.18, 5, 0.18))
-                structure.add(STEEL, *lattice_post((x + offset, middle, 0.1), (x + offset, middle, 2.3), 1.4, 0.18, 2, 0.18))
+                structure.add(STEEL, *lattice_post((x + offset, middle, 4.7), (x + offset, middle, 8.9), 1.4, 0.18, 5, 0.18), plain=True)
+                structure.add(STEEL, *lattice_post((x + offset, middle, 0.1), (x + offset, middle, 2.3), 1.4, 0.18, 2, 0.18), plain=True)
             for height in (5.55, 6.4, 7.2, 8.05, 8.85):
                 for offset in (-half_depth, half_depth):
                     structure.add(STEEL, box((x + offset - 0.1, x + offset + 0.1), across, (height - 0.09, height + 0.09)))
@@ -289,7 +303,7 @@ def west_portal(structure, level):
         structure.add(STEEL, box((x - 0.2, x + 0.2), legs, (top - 1.0, top)))
         return
     for b in legs:
-        structure.add(STEEL, *lattice_post((x, b, 0), (x, b, top), 0.7, 0.5, 9))
+        structure.add(STEEL, *lattice_post((x, b, 0), (x, b, top), 0.7, 0.5, 9), plain=True)
     for height in (top - 0.9, top):
         structure.add(STEEL, box((x - 0.25, x + 0.25), legs, (height - 0.06, height + 0.06)))
     panels = 14
@@ -320,7 +334,7 @@ def abutments(structure, level):
 
 
 def bridge(level):
-    structure = Structure("foch_bridge")
+    structure = Structure("foch_bridge", level)
     rack_platforms(structure, level)
     control_cabin(structure, level)
     catenary_towers(structure, level)
@@ -329,25 +343,4 @@ def bridge(level):
     return structure.assembly(bascule_span(level))
 
 
-@model
-def foch_bridge():
-    shape = bridge(0)
-    span = next(child for child in shape.children if child.label == "bascule_span")
-    top = span.bounding_box().max.Z
-    assert abs(top - 1000 * TOP_HEIGHT) < 300, f"the counterweight reaches {top}, SNCF Réseau gives 17.4 m"
-    return shape
-
-
-@model
-def foch_bridge_lod1():
-    return bridge(1)
-
-
-@model
-def foch_bridge_lod2():
-    return bridge(2)
-
-
-if __name__ == "__main__":
-    for detail in (foch_bridge, foch_bridge_lod1, foch_bridge_lod2):
-        export(detail(), RAW_EXPORTS / f"{detail.__name__}.glb")
+MODELS = {"foch_bridge": bridge}

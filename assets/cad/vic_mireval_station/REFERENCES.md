@@ -46,7 +46,7 @@ On Wikimedia Commons, CC BY-SA 4.0.
 | Walls | 5.36 x 3.3 m, eaves 2.9 m above the floor | estimated, photos |
 | Pillars | 0.52 m, joints every 0.31 m | estimated, photo |
 | Way in | 1.36 m wide, next to a 0.6 m wall | estimated, photo |
-| Tiles | 22 columns of half-round tiles | counted, about ±1. Rows simplified to 4 |
+| Tiles | 22 columns of half-round tiles | counted, about ±1. 5 rows, counted on the 2011 photo |
 | Seats | 6 | counted |
 
 Not found: the rear, and anything after 2018. The rear is modelled as a plain wall. The yellow window frames of 2011 are gone in 2017 and are left out.
@@ -81,17 +81,15 @@ Origin on the ground, in the middle of the object. **+Z** is the front, **+X** r
 
 ## Rebuilding
 
-From the project root. The scripts use `../sete_station/structure_shapes.py`.
+From the project root. One command builds a model with its three levels of detail: `optimize_building.py` runs the script inside Blender. `cad run` is not used for buildings, see the top of `sete_station/structure_shapes.py`.
 
 ```powershell
-cad run assets/cad/vic_mireval_station/vic_mireval_shelter.py
-cad run assets/cad/vic_mireval_station/platform_furniture.py
-
 $blender = "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe"
-$models = @(("vic_mireval_shelter", 4000), ("vic_mireval_shelter_left", 4000))
-foreach ($piece in "bench", "lamp_post", "sign_frame", "ticket_machine", "bin", "clock", "fence", "glass_shelter") { $models += , ("platform_furniture_$piece", 1500) }
-foreach ($model in $models) {
-    $name, $budget = $model
-    & $blender --background --factory-startup --python assets/blender/optimize_building.py -- --input build/cad/$name.glb build/cad/${name}_lod1.glb build/cad/${name}_lod2.glb --output content-packs/structures/$name/model.glb --max-triangles $budget --expect $name
+foreach ($name in "vic_mireval_shelter", "vic_mireval_shelter_left") {
+    & $blender --background --factory-startup --python assets/blender/optimize_building.py -- --script assets/cad/vic_mireval_station/vic_mireval_shelter.py --model $name --output content-packs/structures/$name/model.glb --max-triangles 60000 --expect $name
+}
+foreach ($piece in "bench", "lamp_post", "sign_frame", "ticket_machine", "bin", "clock", "fence", "glass_shelter") {
+    $name = "platform_furniture_$piece"
+    & $blender --background --factory-startup --python assets/blender/optimize_building.py -- --script assets/cad/vic_mireval_station/platform_furniture.py --model $name --output content-packs/structures/$name/model.glb --max-triangles 6000 --expect $name
 }
 ```
