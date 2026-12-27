@@ -163,11 +163,23 @@ fn cells_hold_every_plant_and_water_drowns_them() {
     }
     assert!(held.iter().all(|is_held| *is_held));
 
+    let low_species = SPECIES.iter().filter(|species| !species.is_tall);
+    let farthest = low_species.map(|species| f64::from(species.ranges[2]));
+    assert_eq!(farthest.fold(0.0, f64::max), LOW_PLANT_RANGE);
+    let trees = plants.tall_only();
+    let tall_count: usize = plants.cells.iter().map(|cell| cell.tall.len()).sum();
+    assert!(tall_count > 0 && tall_count < plants.instances.len());
+    assert_eq!(trees.instances, plants.instances[..tall_count]);
+    for (cell, tree_cell) in plants.cells.iter().zip(&trees.cells) {
+        assert_eq!(cell.tall, tree_cell.tall);
+        assert!(tree_cell.low.is_empty());
+    }
+
     // Half a metre of water: only the reeds are left.
     tile.water_depths = vec![0.5; (tile.intervals + 1).pow(2)];
     let first_reed = first_variant(species_index("reed").unwrap());
     let drowned = planter.plant(&tile);
-    assert!(!drowned.is_empty());
+    assert!(!drowned.instances.is_empty());
     assert!(
         drowned
             .instances

@@ -80,6 +80,7 @@ impl ShaderSources {
                 "shadows.wgsl",
                 "shadows_depth.wgsl",
                 "single_texture.wgsl",
+                "sky_visibility.wgsl",
                 "surface_lighting.wgsl",
                 "temporal.wgsl",
                 "terrain.wgsl",

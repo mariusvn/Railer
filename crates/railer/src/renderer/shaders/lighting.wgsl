@@ -40,7 +40,7 @@ fn fragment_lighting(@builtin(position) position: vec4<f32>) -> @location(0) vec
         material.y,
         material.x,
         sun_visible,
-        ambient_occlusion,
+        ambient_occlusion * sky_visibility(surface_position, normal),
     );
     var color = light.diffuse + light.specular;
     if surface.a > 0.0 {

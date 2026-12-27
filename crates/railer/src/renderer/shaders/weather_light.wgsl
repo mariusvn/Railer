@@ -87,6 +87,9 @@ fn fog_over_sky(color: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
 
 // Adds the haze and the fog between the camera and a surface.
 fn aerial_perspective(color: vec3<f32>, camera_relative_position: vec3<f32>) -> vec3<f32> {
+    if frame.has_haze == 0u {
+        return color;
+    }
     let metres = length(camera_relative_position);
     let hazy_color = haze_over(color, camera_relative_position);
     return fog_over(hazy_color, camera_relative_position / max(metres, 1e-6), metres);

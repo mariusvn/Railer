@@ -16,6 +16,8 @@ use crate::terrain::TileCoordinates;
 const KILOMETRE_STEP: f64 = 100.0;
 /// Further from the line, a place has no kilometre point.
 const LARGEST_KILOMETRE_OFFSET: f64 = 100.0;
+/// Lines that share a station are this close. The longest one then gives the kilometre points.
+const SAME_PLATFORM_OFFSET: f64 = 40.0;
 
 pub struct Layer {
     pub source: Source,
@@ -133,13 +135,21 @@ impl Layers {
         })
     }
 
-    /// On the nearest line.
+    /// On the nearest line, or on the main one in a station.
     pub fn kilometre_place(&self, position: DVec2) -> Option<KilometrePlace<'_>> {
         self.kilometre_lines
             .iter()
-            .filter_map(|line| line.place(position))
-            .filter(|place| place.offset <= LARGEST_KILOMETRE_OFFSET)
-            .min_by(|first, second| first.offset.total_cmp(&second.offset))
+            .filter_map(|line| Some((line.marks.len(), line.place(position)?)))
+            .filter(|(_, place)| place.offset <= LARGEST_KILOMETRE_OFFSET)
+            .min_by(|(first_length, first), (second_length, second)| {
+                let is_beside = |place: &KilometrePlace| place.offset < SAME_PLATFORM_OFFSET;
+                if is_beside(first) && is_beside(second) {
+                    second_length.cmp(first_length)
+                } else {
+                    first.offset.total_cmp(&second.offset)
+                }
+            })
+            .map(|(_, place)| place)
     }
 
     pub fn credits<'a>(&self, sources: impl IntoIterator<Item = &'a str>) -> Vec<SourceCredit> {

@@ -182,10 +182,18 @@ fn show_route(fields: &mut Fields<'_>, run: &mut EditorRun<'_>) {
 
 /// Such as `810000, KP 96.900 to 105.500`.
 fn line_range(lines: &[SegmentLine], run: &EditorRun<'_>) -> Option<String> {
+    // Another line may start in the last station.
+    let line_of = |line: &SegmentLine| {
+        let middle = line.samples[line.samples.len() / 2].position;
+        Some(run.editor.layers().kilometre_place(plan(middle))?.line)
+    };
     let placed = || lines.iter().filter(|line| line.has_kilometre_points);
-    let places = || placed().flat_map(|line| line.samples.iter().map(|sample| sample.place));
-    let position = plan(placed().next()?.samples[0].position);
-    let line = run.editor.layers().kilometre_place(position)?.line;
+    let line = line_of(placed().next()?)?;
+    let places = || {
+        placed()
+            .filter(|other| line_of(other) == Some(line))
+            .flat_map(|line| line.samples.iter().map(|sample| sample.place))
+    };
     let first = places().fold(f64::INFINITY, f64::min);
     let last = places().fold(f64::NEG_INFINITY, f64::max);
     let (first, last) = (kilometre_text(first), kilometre_text(last));

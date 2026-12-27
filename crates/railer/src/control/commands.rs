@@ -17,6 +17,7 @@ use crate::cab::PartKind;
 use crate::cameras::{View, car_count};
 use crate::driving::ControlChange;
 use crate::editor::control::EDITOR_COMMANDS;
+use crate::fast_run::FastRunRequest;
 use crate::game::{GameState, OptionsPage, Screen};
 use crate::interface::editor::control::EDITOR_VIEW_COMMANDS;
 use crate::renderer::{
@@ -25,6 +26,7 @@ use crate::renderer::{
 };
 use crate::scene::Camera;
 use crate::simulation::{Simulation, TrainRequest};
+use crate::streaming::Streaming;
 use crate::trip_request::TripRequest;
 use crate::weather::WeatherConditions;
 
@@ -84,7 +86,7 @@ pub static COMMANDS: &[Command] = &[
         method: "GET",
         path: "/state",
         query_parameters: &[],
-        description: "Screen, trip (stops, limits, next stop), controls, view, camera, status of each vehicle, frame time, window, graphics adapter, rendering (GPU time of each pass in the window, profile, options, reload errors), loaded models and placed instances.",
+        description: "Screen, trip (stops, limits, next stop), controls, view, camera, status of each vehicle, frame time, window, graphics adapter, streaming (tiles of the surroundings: loaded, waiting, late; megabytes sent and kept; longest time taken from a frame since the last call), graphics_memory_megabytes, rendering (GPU time of each pass in the window, profile, options, reload errors), loaded models and placed instances.",
         example_arguments: "",
         handler: describe_state,
     },
@@ -202,6 +204,22 @@ pub static COMMANDS: &[Command] = &[
     },
     Command {
         method: "POST",
+        path: "/fast_run",
+        query_parameters: &[],
+        description: "For tests: drives the camera along the whole path of the trip, whatever the train does, and measures every frame. Replies at once. Fields: speed_kilometres_per_hour (1 to 1000), and if needed target_frames_per_second (60 unless given).",
+        example_arguments: r#"-d '{"speed_kilometres_per_hour":400}'"#,
+        handler: start_fast_run,
+    },
+    Command {
+        method: "GET",
+        path: "/fast_run/result",
+        query_parameters: &[],
+        description: "Of the last fast run, also before its end (is_over): median, 99th percentile and worst frame times, frames of more than twice the target with their places, late tiles, and memory.",
+        example_arguments: "",
+        handler: describe_fast_run,
+    },
+    Command {
+        method: "POST",
         path: "/passes",
         query_parameters: &[],
         description: "Switches rendering passes on or off. Fields, at least one: the names listed under rendering.passes in /state, except those that cannot be switched off (true or false).",
@@ -277,6 +295,14 @@ fn describe_state(_input: &CommandInput, game: &mut RunningGame) -> CommandResul
         "cpu_times_ms": describe_cpu_times(renderer),
         "window": { "width": window_width, "height": window_height },
         "adapter": renderer.adapter_name(),
+        "streaming": state
+            .loaded_route
+            .as_ref()
+            .and_then(|route| route.streaming.as_ref())
+            .map(Streaming::figures),
+        "graphics_memory_megabytes": renderer
+            .graphics_memory()
+            .map(|bytes| bytes as f64 / f64::from(1 << 20)),
         "rendering": describe_rendering(state, renderer),
         "simulation": describe_simulation(&state.simulation),
         "weather": state.scene.weather,
@@ -677,6 +703,26 @@ fn simulation_reply(state: &mut GameState) -> CommandOutput {
     CommandOutput::Json(json!({ "simulation": describe_simulation(&state.simulation) }))
 }
 
+fn start_fast_run(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let request: FastRunRequest = parse_body(input)?;
+    game.state
+        .start_fast_run(&request, &game.renderer)
+        .map_err(refused)?;
+    Ok(driving_reply(&mut game.state))
+}
+
+fn describe_fast_run(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let state = &game.state;
+    let Some((run, trip)) = state.fast_run.as_ref().zip(state.simulation.trip.as_ref()) else {
+        return Err(ControlError::new(
+            400,
+            "there is no fast run on this trip: start one with /fast_run",
+        ));
+    };
+    let summary = run.summary(&trip.path, &state.simulation.world.track);
+    Ok(CommandOutput::Json(json!({ "fast_run": summary })))
+}
+
 fn describe_rendering(state: &GameState, renderer: &Renderer) -> Value {
     json!({
         "can_measure_passes": renderer.can_measure_passes(),
@@ -743,6 +789,8 @@ fn take_screenshot(input: &CommandInput, game: &mut RunningGame) -> CommandResul
     };
     let width = pixel_count(input, "width")?.unwrap_or(default_width);
     let height = pixel_count(input, "height")?.unwrap_or(default_height);
+    state.update_streaming(renderer);
+    state.update_view(Duration::ZERO);
     game_interface.cab_screens.draw(state, renderer);
     let interface = is_interface_included(input)?
         .then(|| game_interface.run_for_screenshot(width, height, state, renderer));
@@ -753,7 +801,7 @@ fn take_screenshot(input: &CommandInput, game: &mut RunningGame) -> CommandResul
     {
         state.scene.camera = camera;
     }
-    state.update_vegetation(renderer);
+    state.prepare_image(renderer);
     renderer
         .take_screenshot(&state.scene, width, height, interface)
         .map(CommandOutput::Image)

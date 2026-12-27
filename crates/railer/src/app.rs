@@ -128,7 +128,7 @@ impl RunningGame {
                 log::warn!("{error:#}");
             }
         }
-        self.state.update_vegetation(&mut self.renderer);
+        self.state.prepare_image(&mut self.renderer);
         if self
             .renderer
             .render_to_window(&self.state.scene, interface_frame)?

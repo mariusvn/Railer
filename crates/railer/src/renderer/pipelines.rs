@@ -18,6 +18,7 @@ use super::passes::{
 };
 use super::shaders::ShaderSources;
 use super::shadows::{ShadowPipelines, Shadows};
+use super::sky_visibility::SkyVisibility;
 use super::terrain_drawer::{TerrainDrawer, TerrainPipelines};
 use super::vegetation_drawer::{VegetationDrawer, VegetationPipelines};
 use super::volumetric_fog::{FogPipelines, VolumetricFog};
@@ -179,6 +180,7 @@ impl BindGroupLayouts {
 /// The passes that own their textures and buffers.
 pub struct LightPasses {
     pub atmosphere: Atmosphere,
+    pub sky_visibility: SkyVisibility,
     pub shadows: Shadows,
     pub fog: VolumetricFog,
     pub exposure: Exposure,
@@ -192,8 +194,10 @@ pub struct LightPasses {
 
 impl LightPasses {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let sky_visibility = SkyVisibility::new(device);
         Self {
-            atmosphere: Atmosphere::new(device),
+            atmosphere: Atmosphere::new(device, &sky_visibility),
+            sky_visibility,
             shadows: Shadows::new(device),
             fog: VolumetricFog::new(device),
             exposure: Exposure::new(device),
@@ -296,6 +300,7 @@ impl Pipelines {
             color_grading: _,
             terrain,
             vegetation,
+            sky_visibility: _,
         } = light_passes;
         let create_module = |file_names: &[&'static str]| sources.create_module(device, file_names);
         let create_sparse_layout =
@@ -477,6 +482,7 @@ impl Pipelines {
                     "weather_model.wgsl",
                     "fog_grid.wgsl",
                     "weather_light.wgsl",
+                    "sky_visibility.wgsl",
                     "shadows.wgsl",
                     "geometry_buffer.wgsl",
                     "surface_lighting.wgsl",
@@ -522,6 +528,7 @@ impl Pipelines {
                     "weather_model.wgsl",
                     "fog_grid.wgsl",
                     "weather_light.wgsl",
+                    "sky_visibility.wgsl",
                     "shadows.wgsl",
                     "geometry_buffer.wgsl",
                     "surface_lighting.wgsl",

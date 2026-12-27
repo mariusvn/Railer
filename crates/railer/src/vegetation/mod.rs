@@ -12,7 +12,7 @@ mod species;
 use glam::{DVec2, DVec3};
 
 pub use grass::{
-    GRASS_CLUMPS_PER_PATCH, GRASS_PATCH_SIZE, GrassClump, GrassField, PatchCoordinates,
+    GRASS_CLUMPS_PER_PATCH, GRASS_PATCH_SIZE, GrassClump, GrassField, GrassMask, PatchCoordinates,
 };
 pub use models::{ImpostorImages, PlantLibrary, PlantVertex, TextureLevels};
 pub use obstacles::Obstacles;
@@ -20,7 +20,7 @@ pub use placement::{
     HEIGHT_STEPS, PLANT_CELL_SIZE, PLANT_CELLS_PER_SIDE, PlantCell, PlantInstance, Planter,
     TilePlants,
 };
-pub use species::SPECIES;
+pub use species::{LOW_PLANT_RANGE, SPECIES};
 
 /// What moves the plants. The same for the whole scene.
 #[derive(Clone, Debug)]
