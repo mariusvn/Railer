@@ -136,7 +136,7 @@ A material can also have textures of its own, for what is unique to an object: w
 - They replace the colour, the roughness and the metallic share of the glTF file. A file `<material>.png` still wins for the colour, and the painted file gives the rest, occlusion included.
 - The model must have texture coordinates for this material, in its hand-made levels of detail too. The normal map follows OpenGL: green towards the top of the image. No tangent is stored: the shader finds the directions of u and v from one pixel to the next, so mirrored coordinates are right.
 - The surface of `content/surfaces.ron` adds its fine relief on top. Keep its `color` low.
-- The painted occlusion only dims the light that comes from everywhere, not the sun nor the lamps. It takes the five free bits of the flags of the geometry buffer, with a noise that temporal anti-aliasing averages. The lighting keeps the darkest of this one and of the one computed from the image.
+- The painted occlusion only dims the light that comes from everywhere, not the sun nor the lamps. It takes four bits of the flags of the geometry buffer, with a noise that temporal anti-aliasing averages. The lighting keeps the darkest of this one and of the one computed from the image.
 - A broken file leaves the material as it was, with an error that names it. Graphics cards that cannot bind all the textures at once do not show painted textures.
 
 ## Post-processing
