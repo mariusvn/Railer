@@ -292,10 +292,14 @@ impl GameState {
             matches!(kind, PartKind::Lever | PartKind::Button),
             "node: {node_name} only shows something, it cannot be clicked"
         );
-        ensure!(
-            function != PartFunction::Horn,
-            "node: {node_name} has to be held, use horn in /controls"
-        );
+        let held_control = match function {
+            PartFunction::Horn => Some("horn"),
+            PartFunction::Acknowledge => Some("acknowledge"),
+            _ => None,
+        };
+        if let Some(control) = held_control {
+            anyhow::bail!("node: {node_name} has to be held, use {control} in /controls");
+        }
         let part_use = match (kind, notches) {
             (PartKind::Lever, Some(notches)) => function.drag(function.turn(train, notches)),
             (PartKind::Lever, None) => {

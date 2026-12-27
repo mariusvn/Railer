@@ -1,6 +1,7 @@
 //! What the parts of a cab stand for: their position and their state, read from the train, and what
 //! they do when they are used.
 
+use railer_sim::equipment::CabLamp;
 use railer_sim::format::track::Side;
 use railer_sim::train::{BrakeHandle, DoorState, HornTone, Reverser, Train, WiperSpeed};
 use serde::{Deserialize, Serialize};
@@ -42,6 +43,8 @@ pub enum PartFunction {
     LineBreakerLamp,
     EmergencyBrakeLamp,
     WheelSlideLamp,
+    /// Flashes when a closed signal has to be acknowledged, then stays on until an open one.
+    ClosedSignalLamp,
     InformationScreen,
     KvbScreen,
 }
@@ -92,7 +95,8 @@ impl PartFunction {
             Self::DoorsLamp
             | Self::LineBreakerLamp
             | Self::EmergencyBrakeLamp
-            | Self::WheelSlideLamp => PartKind::Lamp,
+            | Self::WheelSlideLamp
+            | Self::ClosedSignalLamp => PartKind::Lamp,
             Self::InformationScreen | Self::KvbScreen => PartKind::Screen,
         }
     }
@@ -122,6 +126,7 @@ impl PartFunction {
             Self::Effort => "Effort",
             Self::DoorsLamp => "Doors",
             Self::WheelSlideLamp => "Wheel slide",
+            Self::ClosedSignalLamp => "Closed signal passed",
             Self::InformationScreen => "Information screen",
             Self::KvbScreen => "Speed control (KVB)",
         }
@@ -157,7 +162,7 @@ impl PartFunction {
                 WiperSpeed::Slow => 0.5,
                 WiperSpeed::Fast => 1.0,
             },
-            Self::Acknowledge => f64::from(is_held),
+            Self::Acknowledge => f64::from(is_held || controls.acknowledge),
             _ => f64::from(self.is_on(train)),
         }
     }
@@ -187,9 +192,18 @@ impl PartFunction {
             // It asks for the breaker to be closed.
             Self::LineBreakerLamp => !controls.line_breaker_closed,
             Self::WheelSlideLamp => train.vehicles[0].status.wheel_slip > LIT_WHEEL_SLIP,
+            Self::ClosedSignalLamp => train
+                .signal_repetition()
+                .is_some_and(|state| state.lamp != CabLamp::Off),
             // The other parts are neither on nor off.
             _ => false,
         }
+    }
+
+    /// Of a lamp that is on: half a period of its flashing, in seconds. Missing when it is steady.
+    pub fn flashing_half_period(self, train: &Train) -> Option<f64> {
+        let state = train.signal_repetition()?;
+        (self == Self::ClosedSignalLamp && state.lamp == CabLamp::Flashing).then_some(1.0 / 12.0)
     }
 
     /// Shown by a gauge: km/h, bar, volts, and kN for the effort, negative with the electric brake.
@@ -278,7 +292,8 @@ impl PartFunction {
             | Self::EmergencyBrakeLamp
             | Self::Headlights
             | Self::CabLight
-            | Self::WheelSlideLamp => on_or_off(self.is_on(train)),
+            | Self::WheelSlideLamp
+            | Self::ClosedSignalLamp => on_or_off(self.is_on(train)),
             Self::Acknowledge | Self::InformationScreen | Self::KvbScreen => "",
         };
         text.to_owned()
@@ -294,6 +309,7 @@ impl PartFunction {
             }),
             Self::EmergencyBrake => PartUse::Press(Action::EmergencyBrake),
             Self::Horn => PartUse::Change(horn_change(HornChange::High)),
+            Self::Acknowledge => PartUse::Change(acknowledge_change(true)),
             Self::LeftDoors => PartUse::Press(Action::LeftDoors),
             Self::RightDoors => PartUse::Press(Action::RightDoors),
             Self::Pantograph => PartUse::Press(Action::Pantograph),
@@ -372,6 +388,7 @@ impl PartFunction {
         let brake = train.controls.brake;
         match self {
             Self::Horn => PartUse::Change(horn_change(HornChange::Off)),
+            Self::Acknowledge => PartUse::Change(acknowledge_change(false)),
             Self::BrakeLever
                 if was_moved && matches!(brake, BrakeHandle::Release | BrakeHandle::Apply) =>
             {
@@ -382,6 +399,13 @@ impl PartFunction {
             }
             _ => PartUse::Nothing,
         }
+    }
+}
+
+fn acknowledge_change(is_held: bool) -> ControlChange {
+    ControlChange {
+        acknowledge: Some(is_held),
+        ..Default::default()
     }
 }
 

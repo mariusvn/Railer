@@ -217,7 +217,11 @@ impl Cab {
                 let part = &self.parts[part_index];
                 match part.function.kind() {
                     PartKind::Lamp => {
-                        let luminance = if part.function.is_on(train) {
+                        let is_dark_now = part
+                            .function
+                            .flashing_half_period(train)
+                            .is_some_and(|half| simulation.displayed_seconds() / half % 2.0 >= 1.0);
+                        let luminance = if part.function.is_on(train) && !is_dark_now {
                             LAMP_LUMINANCE * dimming
                         } else {
                             0.0

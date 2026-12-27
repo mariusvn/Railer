@@ -123,6 +123,9 @@ impl UserSettings {
                     .keyboard
                     .entry(description.action)
                     .or_insert(description.default_key);
+                if let Some(input) = description.default_gamepad_input {
+                    settings.gamepad.entry(description.action).or_insert(input);
+                }
             }
             Ok(settings)
         };

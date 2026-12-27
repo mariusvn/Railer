@@ -5,8 +5,9 @@
 //! steps, like the image.
 
 use glam::{DVec3, Quat};
+use railer_sim::equipment::CabLamp;
 use railer_sim::format::track::Side;
-use railer_sim::train::{DoorState, HornTone, TrainId};
+use railer_sim::train::{DoorState, HornTone, Train, TrainId};
 use serde::Serialize;
 
 use crate::simulation::{AxleCrossing, PlacedVehicle, Simulation};
@@ -39,6 +40,8 @@ pub struct SoundState {
     pub speed_warning: Option<SpeedWarning>,
     #[serde(skip)]
     is_signal_repeated: bool,
+    #[serde(skip)]
+    speed_control_display: (&'static str, &'static str),
     pub rain: RainSound,
     /// What happened since the last frame, in no particular order. Heard once.
     pub events: Vec<SoundEvent>,
@@ -144,7 +147,7 @@ pub enum SoundEvent {
     WipersTurned,
     /// The driver has to acknowledge a signal.
     SignalRepeated,
-    /// The speed control read something new.
+    /// The speed control shows something new.
     SpeedControlBeeped,
 }
 
@@ -226,8 +229,37 @@ impl SoundState {
         {
             self.events.push(SoundEvent::WipersTurned);
         }
+        self.follow_safety_systems(simulation.player_train());
         if is_first_frame {
             self.events.clear();
+        }
+    }
+}
+
+impl SoundState {
+    fn follow_safety_systems(&mut self, train: Option<&Train>) {
+        let is_signal_repeated = train
+            .and_then(Train::signal_repetition)
+            .is_some_and(|state| state.lamp == CabLamp::Flashing);
+        if is_signal_repeated && !self.is_signal_repeated {
+            self.events.push(SoundEvent::SignalRepeated);
+        }
+        self.is_signal_repeated = is_signal_repeated;
+
+        let speed_control = train.and_then(Train::speed_control);
+        self.speed_warning = speed_control.and_then(|state| {
+            if state.emergency_cause.is_some() {
+                Some(SpeedWarning::Braking)
+            } else {
+                state.is_alarm_on.then_some(SpeedWarning::Alarm)
+            }
+        });
+        let speed_control_display = speed_control
+            .map(|state| (state.auxiliary_display, state.main_display))
+            .unwrap_or_default();
+        if speed_control_display != self.speed_control_display {
+            self.speed_control_display = speed_control_display;
+            self.events.push(SoundEvent::SpeedControlBeeped);
         }
     }
 }

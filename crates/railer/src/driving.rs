@@ -25,6 +25,8 @@ pub struct LeverMemory {
     is_power_stopped_at_zero: bool,
     is_air_brake_held: bool,
     is_horn_held: bool,
+    is_acknowledge_held: bool,
+    is_pass_button_held: bool,
 }
 
 /// New positions for some of the controls. Those left out do not move.
@@ -42,6 +44,11 @@ pub struct ControlChange {
     pub headlights_on: Option<bool>,
     pub wipers: Option<WiperSpeed>,
     pub cab_light_on: Option<bool>,
+    /// The button is held until it is changed again, like the next one.
+    pub acknowledge: Option<bool>,
+    pub pass_closed_signal: Option<bool>,
+    /// Not a control of the cab: the signal repetition and the speed control leave the train alone.
+    pub safety_systems_isolated: Option<bool>,
     pub left_doors_open: Option<bool>,
     pub right_doors_open: Option<bool>,
 }
@@ -131,7 +138,9 @@ impl GameState {
             | Action::ApplyAirBrake
             | Action::ReleaseAirBrake
             | Action::HighHorn
-            | Action::LowHorn => {
+            | Action::LowHorn
+            | Action::Acknowledge
+            | Action::PassClosedSignal => {
                 anyhow::bail!("this control has to be held")
             }
         };
@@ -175,6 +184,9 @@ impl GameState {
             }
         }
 
+        if let Some(are_isolated) = change.safety_systems_isolated {
+            train.are_safety_systems_isolated = are_isolated;
+        }
         let controls = &mut train.controls;
         if let Some(brake) = change.air_brake {
             controls.brake = brake;
@@ -211,6 +223,12 @@ impl GameState {
         if let Some(is_on) = change.cab_light_on {
             controls.cab_light_on = is_on;
         }
+        if let Some(is_held) = change.acknowledge {
+            controls.acknowledge = is_held;
+        }
+        if let Some(is_held) = change.pass_closed_signal {
+            controls.pass_closed_signal = is_held;
+        }
         Ok(())
     }
 
@@ -223,6 +241,9 @@ impl GameState {
         let is_releasing = amount(Action::ReleaseAirBrake) >= HELD_AMOUNT;
         let is_high_horn_held = amount(Action::HighHorn) >= HELD_AMOUNT;
         let is_low_horn_held = amount(Action::LowHorn) >= HELD_AMOUNT;
+
+        let is_acknowledge_held = amount(Action::Acknowledge) >= HELD_AMOUNT;
+        let is_pass_button_held = amount(Action::PassClosedSignal) >= HELD_AMOUNT;
 
         let levers = &mut self.levers;
         let Some(train) = self.simulation.player_train_mut() else {
@@ -260,5 +281,23 @@ impl GameState {
             controls.horn = None;
         }
         levers.is_horn_held = is_high_horn_held || is_low_horn_held;
+
+        for (button, was_held, is_held) in [
+            (
+                &mut controls.acknowledge,
+                &mut levers.is_acknowledge_held,
+                is_acknowledge_held,
+            ),
+            (
+                &mut controls.pass_closed_signal,
+                &mut levers.is_pass_button_held,
+                is_pass_button_held,
+            ),
+        ] {
+            if is_held || *was_held {
+                *button = is_held;
+            }
+            *was_held = is_held;
+        }
     }
 }

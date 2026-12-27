@@ -7,7 +7,7 @@ use std::time::Duration;
 use glam::{DVec3, Vec2};
 use railer_sim::format::track::Side;
 use railer_sim::track::PathPlatform;
-use railer_sim::train::Vehicle;
+use railer_sim::train::{Train, Vehicle};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -130,7 +130,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/controls",
         query_parameters: &[],
-        description: "Sets controls of the train, which stay there. Fields: power (-1 full electric brake, to 1 full traction), air_brake (release, hold, apply, emergency), direction (forward, neutral, reverse), horn (off, low, high), wipers (off, slow, fast), and true or false for pantograph_raised, line_breaker_closed, headlights_on, cab_light_on, left_doors_open, right_doors_open.",
+        description: "Sets controls of the train, which stay there. Fields: power (-1 full electric brake, to 1 full traction), air_brake (release, hold, apply, emergency), direction (forward, neutral, reverse), horn (off, low, high), wipers (off, slow, fast), and true or false for pantograph_raised, line_breaker_closed, headlights_on, cab_light_on, left_doors_open, right_doors_open, acknowledge and pass_closed_signal (buttons, held until false), and safety_systems_isolated (true: the signal repetition and the speed control leave the train alone).",
         example_arguments: r#"-d '{"air_brake":"release","power":0.6}'"#,
         handler: change_controls,
     },
@@ -138,7 +138,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/action",
         query_parameters: &[],
-        description: "Does what a key does. Fields: action (increase_traction, increase_electric_brake, apply_air_brake, release_air_brake, emergency_brake, direction_forward, direction_reverse, pantograph, left_doors, right_doors, high_horn, low_horn, headlights, wipers, cab_view, external_view, trackside_view, driving_display, train_forces, rendering_time, pause_menu), and held (true, then false) for the first four and the two horns.",
+        description: "Does what a key does. Fields: action (increase_traction, increase_electric_brake, apply_air_brake, release_air_brake, emergency_brake, direction_forward, direction_reverse, pantograph, left_doors, right_doors, high_horn, low_horn, headlights, wipers, acknowledge, pass_closed_signal, cab_view, external_view, trackside_view, driving_display, train_forces, rendering_time, pause_menu), and held (true, then false) for the first four, the two horns, acknowledge and pass_closed_signal.",
         example_arguments: r#"-d '{"action":"left_doors"}'"#,
         handler: perform_action,
     },
@@ -411,6 +411,37 @@ fn describe_controls(state: &GameState) -> Value {
         "cab_light_on": controls.cab_light_on,
         "left_doors": train.door_state(Side::Left),
         "right_doors": train.door_state(Side::Right),
+        "acknowledge": controls.acknowledge,
+        "pass_closed_signal": controls.pass_closed_signal,
+        "safety_systems": describe_safety_systems(train),
+    })
+}
+
+fn describe_safety_systems(train: &Train) -> Value {
+    let repetition = train.signal_repetition().map(|state| {
+        json!({
+            "lamp": format!("{:?}", state.lamp),
+            "seconds_to_acknowledge": state.seconds_to_acknowledge,
+            "is_emergency_braking": state.is_emergency_braking,
+        })
+    });
+    let speed_control = train.speed_control().map(|state| {
+        json!({
+            "permitted_kilometres_per_hour": state.permitted_kilometres_per_hour,
+            "target": state.target.map(|target| json!({
+                "kilometres_per_hour": target.kilometres_per_hour,
+                "distance": target.distance,
+            })),
+            "display": [state.auxiliary_display, state.main_display],
+            "is_alarm_on": state.is_alarm_on,
+            "emergency_cause": state.emergency_cause.map(|cause| format!("{cause:?}")),
+            "pass_button_lamp": format!("{:?}", state.pass_button_lamp),
+        })
+    });
+    json!({
+        "are_isolated": train.are_safety_systems_isolated,
+        "signal_repetition": repetition,
+        "speed_control": speed_control,
     })
 }
 

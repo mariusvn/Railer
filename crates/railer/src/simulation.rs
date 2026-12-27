@@ -306,7 +306,9 @@ impl Simulation {
 
     fn record_axle_crossings(&mut self) {
         for &event in &self.world.events {
-            let Event::AxleCrossedNode { train, axle, node } = event;
+            let Event::AxleCrossedNode { train, axle, node } = event else {
+                continue;
+            };
             let crossing_train = &self.world.trains[&train];
             let vehicle_of_axle = crossing_train
                 .vehicles

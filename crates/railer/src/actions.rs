@@ -21,6 +21,8 @@ pub enum Action {
     LowHorn,
     Headlights,
     Wipers,
+    Acknowledge,
+    PassClosedSignal,
     CabView,
     ExternalView,
     TracksideView,
@@ -72,7 +74,7 @@ const fn describe(
     }
 }
 
-pub const ACTIONS: [ActionDescription; 21] = [
+pub const ACTIONS: [ActionDescription; 23] = [
     describe(
         Action::IncreaseTraction,
         "Increase traction",
@@ -148,6 +150,18 @@ pub const ACTIONS: [ActionDescription; 21] = [
         Some(GamepadInput::West),
     ),
     describe(
+        Action::Acknowledge,
+        "Acknowledge signal",
+        KeyCode::KeyC,
+        Some(GamepadInput::RightShoulder),
+    ),
+    describe(
+        Action::PassClosedSignal,
+        "Pass closed signal",
+        KeyCode::KeyX,
+        Some(GamepadInput::LeftShoulder),
+    ),
+    describe(
         Action::CabView,
         "Cab view",
         KeyCode::Digit1,
@@ -203,6 +217,8 @@ impl Action {
                 | Self::ReleaseAirBrake
                 | Self::HighHorn
                 | Self::LowHorn
+                | Self::Acknowledge
+                | Self::PassClosedSignal
         )
     }
 }
