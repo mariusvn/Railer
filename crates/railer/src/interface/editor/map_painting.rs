@@ -4,7 +4,9 @@ use egui::{Align2, Color32, CornerRadius, Painter, Pos2, Rect, Stroke, Ui, Vec2,
 use glam::{DVec2, DVec3};
 use railer_import::laying::edit::TURNOUTS;
 use railer_sim::format::scenery::ObjectHeight;
-use railer_sim::format::track::{NodeKind, SegmentId, Side, StructureKind};
+use railer_sim::format::track::{
+    NodeKind, SegmentId, Side, SignId, SignalId, SignalMount, StructureKind, TravelDirection,
+};
 
 use super::EditorRun;
 use super::colours::{
@@ -14,16 +16,19 @@ use super::colours::{
 use super::layers_panel::{attribution_text, layer_colour};
 use super::line_mesh::{Dashes, LineMesh};
 use super::map::{MapDrag, MapState, TRACK_RADIUS, signed, track_handle, visible_part};
+use super::marks::MarkPlace;
 use super::names::label;
 use super::profile_view::ProfileState;
+use super::tool_row::{MOUNTS, SIGNAL_KINDS, sign_kind};
 use crate::editor::commands::EditCommand;
-use crate::editor::elements::{ElementId, SCENERY_LAYER, TRACK_LAYER};
+use crate::editor::elements::{ElementId, SCENERY_LAYER, SIGNS_LAYER, TRACK_LAYER};
 use crate::editor::layers::LayerData;
 use crate::editor::overlay::{
-    ElementShape, Label, LabelKind, Outline, SegmentLine, SourceLook, TrackPlace, height_of_ground,
-    place_labels, source_look,
+    ElementShape, Label, LabelKind, MarkLook, Outline, SegmentLine, SourceLook, TrackMark,
+    TrackPlace, height_of_ground, place_labels, source_look, thousands,
 };
 use crate::editor::problems::{Problem, Severity};
+use crate::editor::signals::BlockEnd;
 use crate::editor::survey::{plan, world};
 use crate::editor::view::{Bounds, Mode, Tool, ViewFrame};
 use crate::interface::style::{DARK, text_font};
@@ -34,6 +39,12 @@ const LABEL_HEIGHT: f32 = 19.0;
 const LABEL_PADDING: f32 = 5.0;
 /// From a place to the edge of its label, in points.
 const LABEL_DISTANCE: f32 = 18.0;
+/// The same for a signal or a sign, which is drawn there.
+const MARK_LABEL_DISTANCE: f32 = 44.0;
+/// Metres per point beyond which signals have no name.
+const LARGEST_NAME_SCALE: f64 = 2.5;
+/// Of the one that is about to be placed.
+const PREVIEW_OPACITY: f32 = 0.8;
 /// Smaller outlines are left out, in points.
 const LEAST_OUTLINE_SIZE: f64 = 4.0;
 /// Metres per point beyond which switches, then the names of the stations, are out of place.
@@ -69,7 +80,9 @@ struct Map<'a> {
     frame: &'a ViewFrame,
     visible: Bounds,
     mesh: LineMesh,
-    /// Centre, radius and colour. Drawn over the lines.
+    /// Signals and signs, whether they are selected, and their opacity. Drawn over the lines.
+    marks: Vec<(MarkPlace, bool, f32)>,
+    /// Centre, radius and colour. Drawn over the rest.
     dots: Vec<(Pos2, f32, Color32)>,
     labels: Vec<Label>,
 }
@@ -92,6 +105,7 @@ pub fn paint_map(
         frame,
         visible: frame.visible_ground(),
         mesh: LineMesh::new(frame.view, ui.pixels_per_point()),
+        marks: Vec::new(),
         dots: Vec::new(),
         labels: Vec::new(),
     };
@@ -100,20 +114,29 @@ pub fn paint_map(
     painting.add_scenery();
     painting.add_track();
     painting.add_source_tracks(ui);
+    painting.add_marks(ui);
     painting.add_selection(ui);
     painting.add_problems(ui);
     painting.add_stations(ui);
     painting.add_kilometre_points(ui, profile);
-    painting.add_preview(map, pointer);
+    painting.add_preview(ui, map, pointer);
     painting.add_pointed_place(profile);
     let Map {
-        mesh, dots, labels, ..
+        mesh,
+        marks,
+        dots,
+        labels,
+        ..
     } = painting;
     mesh.show(&painter);
+    let kept_free: Vec<Rect> = marks.iter().map(|(place, ..)| place.kept_free()).collect();
+    for (place, is_selected, opacity) in marks {
+        place.paint(&painter, is_selected, opacity);
+    }
     for (centre, radius, colour) in dots {
         painter.circle(centre, radius, colour, Stroke::new(1.5, INK));
     }
-    paint_labels(ui, &painter, labels, frame.view);
+    paint_labels(ui, &painter, labels, &kept_free, frame.view);
     paint_scale(ui, frame);
     paint_attribution(ui, run, frame.view);
 }
@@ -518,9 +541,92 @@ impl Map<'_> {
         }
     }
 
+    fn add_marks(&mut self, ui: &Ui) {
+        let run = self.run;
+        let display = run.editor.display(SIGNS_LAYER);
+        if !display.is_visible {
+            return;
+        }
+        let opacity = f32::from(display.opacity_percent) / 100.0;
+        let block_end = run.overlay.block().map(|block| block.end);
+        for mark in &run.overlay.marks {
+            let position = mark.place.position;
+            if !self.visible.contains(plan(position)) {
+                continue;
+            }
+            let Some(place) = MarkPlace::new(self.frame, mark) else {
+                continue;
+            };
+            let is_selected = run.editor.selection().contains(&mark.element);
+            self.marks.push((place, is_selected, opacity));
+            let has_name = !is_selected
+                && !mark.name.is_empty()
+                && self.frame.scale_at(position) < LARGEST_NAME_SCALE;
+            if has_name {
+                let ends_block = matches!(
+                    (&mark.element, block_end),
+                    (ElementId::Signal(id), Some(BlockEnd::Signal(end))) if *id == end
+                );
+                let kind = if ends_block {
+                    LabelKind::Selected
+                } else {
+                    LabelKind::Signal
+                };
+                let (side, name) = (mark.towards_free_side(), mark.name.clone());
+                self.add_label(ui, position, side, name, kind, MARK_LABEL_DISTANCE);
+            }
+        }
+    }
+
+    /// Of the selected signal, up to the next one.
+    fn add_block(&mut self, ui: &Ui) {
+        let overlay = self.run.overlay;
+        let Some(block) = overlay.block() else {
+            return;
+        };
+        let colour = SELECTED.gamma_multiply(0.75);
+        for &(segment, from, to) in &block.stretches {
+            if let Some(line) = overlay.line(segment) {
+                let places = line
+                    .part(from.min(to), from.max(to))
+                    .map(|sample| sample.position);
+                self.mesh.path(self.frame, places, 9.0, colour);
+            }
+        }
+        let first = block
+            .stretches
+            .first()
+            .map(|&(segment, from, _)| (segment, from));
+        let last = block
+            .stretches
+            .last()
+            .map(|&(segment, _, to)| (segment, to));
+        for (segment, distance) in first.into_iter().chain(last) {
+            if let Some(line) = overlay.line(segment) {
+                let reach = 9.0 * self.frame.scale_at(line.at(distance).position);
+                self.add_mark(line, distance, (-reach, reach), 3.0, SELECTED);
+            }
+        }
+        if let Some((segment, distance)) = block.middle()
+            && let Some(line) = overlay.line(segment)
+        {
+            let sample = line.at(distance);
+            let text = format!("Block, {} m", thousands(block.length, 0));
+            self.add_label(
+                ui,
+                sample.position,
+                sample.right,
+                text,
+                LabelKind::Selected,
+                MARK_LABEL_DISTANCE,
+            );
+        }
+    }
+
     fn add_selection(&mut self, ui: &Ui) {
         let run = self.run;
         let selection = run.editor.selection();
+        self.add_block(ui);
         for element in selection {
             self.add_selected(element);
         }
@@ -544,6 +650,10 @@ impl Map<'_> {
 
     fn add_selected(&mut self, element: &ElementId) {
         let run = self.run;
+        // Their own drawing shows it.
+        if matches!(element, ElementId::Signal(_) | ElementId::Sign(_)) {
+            return;
+        }
         match run.overlay.shape(run.editor, element) {
             Some(ElementShape::Track {
                 segment,
@@ -587,6 +697,12 @@ impl Map<'_> {
     fn add_selected_label(&mut self, ui: &Ui, element: &ElementId) {
         let run = self.run;
         let text = label(run.editor, element);
+        if let Some(mark) = run.overlay.mark(element) {
+            let (position, side) = (mark.place.position, mark.towards_free_side());
+            let kind = LabelKind::Selected;
+            self.add_label(ui, position, side, text, kind, MARK_LABEL_DISTANCE);
+            return;
+        }
         let (position, right) = match run.overlay.shape(run.editor, element) {
             Some(ElementShape::Track {
                 segment,
@@ -632,9 +748,12 @@ impl Map<'_> {
                 Severity::Error => LabelKind::Error,
                 Severity::Warning => LabelKind::Warning,
             };
-            let text = short_text(problem).to_owned();
-            let right = self.track_right(problem.position);
-            self.add_label(ui, problem.position, right, text, kind, LABEL_DISTANCE);
+            let text = short_text(problem);
+            let (side, distance) = match run.overlay.mark(&problem.element) {
+                Some(mark) => (mark.towards_free_side(), MARK_LABEL_DISTANCE),
+                None => (self.track_right(problem.position), LABEL_DISTANCE),
+            };
+            self.add_label(ui, problem.position, side, text, kind, distance);
             if problem.severity == Severity::Error
                 && let Some(place) = self.frame.project(problem.position)
             {
@@ -726,7 +845,7 @@ impl Map<'_> {
     }
 
     /// What the tool is about to do.
-    fn add_preview(&mut self, map: &MapState, pointer: Option<Pos2>) {
+    fn add_preview(&mut self, ui: &Ui, map: &MapState, pointer: Option<Pos2>) {
         let run = self.run;
         if let Some(MapDrag::Stretch {
             segment,
@@ -768,6 +887,58 @@ impl Map<'_> {
         {
             self.add_track_preview(map, &place);
         }
+        if matches!(run.view.tool, Tool::Signal | Tool::Sign) {
+            self.add_mark_preview(ui, map, pointer);
+        }
+    }
+
+    /// In the middle of the view while the pointer is on the options.
+    fn add_mark_preview(&mut self, ui: &Ui, map: &MapState, pointer: Option<Pos2>) {
+        let run = self.run;
+        let pointed = pointer.unwrap_or(self.frame.view.center());
+        let Some(target) = map.mark_target(run, self.frame, pointed) else {
+            return;
+        };
+        let Some(line) = run.overlay.line(target.place.segment) else {
+            return;
+        };
+        let options = &map.options;
+        // Its identifier does not exist yet, and nothing reads it.
+        let (element, look) = if run.view.tool == Tool::Signal {
+            let (kind, _) = SIGNAL_KINDS[options.signal_kind];
+            (ElementId::Signal(SignalId(0)), MarkLook::Signal(kind))
+        } else {
+            let kind = sign_kind(options.sign_kind, options.sign_speed, String::new());
+            (ElementId::Sign(SignId(0)), MarkLook::Sign(kind))
+        };
+        let mount = if pointer.is_some() {
+            target.mount
+        } else {
+            MOUNTS[options.mount].0
+        };
+        let free_side = match (mount, target.direction) {
+            (SignalMount::Above, _) => target.place.side,
+            (SignalMount::Left, TravelDirection::Forward)
+            | (SignalMount::Right, TravelDirection::Backward) => Side::Left,
+            _ => Side::Right,
+        };
+        let distance = target.place.distance;
+        let mark = TrackMark {
+            element,
+            look,
+            name: String::new(),
+            place: line.at(distance),
+            direction: target.direction,
+            mount,
+            free_side,
+        };
+        if let Some(place) = MarkPlace::new(self.frame, &mark) {
+            self.marks.push((place, true, PREVIEW_OPACITY));
+        }
+        let text = format!("{} {}", line.place_name(), line.place_text(distance));
+        let (position, side) = (mark.place.position, mark.towards_free_side());
+        let kind = LabelKind::Selected;
+        self.add_label(ui, position, side, text, kind, MARK_LABEL_DISTANCE);
     }
 
     fn add_track_preview(&mut self, map: &MapState, place: &TrackPlace) {
@@ -841,7 +1012,14 @@ fn proposed_structure(run: &EditorRun<'_>) -> Option<(SegmentId, (f64, f64))> {
 }
 
 /// A few words for the map, where the list has a sentence.
-fn short_text(problem: &Problem) -> &'static str {
+fn short_text(problem: &Problem) -> String {
+    if let Some((speed, _)) = problem.text.split_once(" km/h announced") {
+        return format!("{speed} starts nowhere");
+    }
+    short_name(problem).to_owned()
+}
+
+fn short_name(problem: &Problem) -> &'static str {
     if let Some(fix) = &problem.fix {
         match fix.command {
             EditCommand::SetStructure {
@@ -858,8 +1036,12 @@ fn short_text(problem: &Problem) -> &'static str {
     if problem.text.ends_with("where this model is") {
         return "Building twice";
     }
+    if problem.text.ends_with("at the same place") {
+        return "Same place";
+    }
     [
         ("Gap", "Gap"),
+        ("No signal protects", "No signal"),
         ("No official gradient", "No gradient"),
         ("Rail", "Wrong height?"),
         ("Curve", "Too tight"),
@@ -873,16 +1055,18 @@ fn short_text(problem: &Problem) -> &'static str {
     .map_or("Problem", |(_, short)| short)
 }
 
-fn paint_labels(ui: &Ui, painter: &Painter, labels: Vec<Label>, view: Rect) {
+fn paint_labels(ui: &Ui, painter: &Painter, labels: Vec<Label>, kept_free: &[Rect], view: Rect) {
     // The scale and the credits keep their place.
     let area = view.with_max_y(view.bottom() - 26.0);
-    for label in place_labels(labels, area) {
+    for label in place_labels(labels, kept_free, area) {
         painter.rect_filled(label.rect(), CornerRadius::ZERO, DARK.window);
         let colour = match label.kind {
             LabelKind::Selected => SELECTED,
             LabelKind::Error => DARK.danger,
             LabelKind::Warning => DARK.warning,
-            LabelKind::Station | LabelKind::Source | LabelKind::Kilometre => DARK.text,
+            LabelKind::Station | LabelKind::Signal | LabelKind::Source | LabelKind::Kilometre => {
+                DARK.text
+            }
         };
         show_text(ui, label.centre, Align2::CENTER_CENTER, &label.text, colour);
     }

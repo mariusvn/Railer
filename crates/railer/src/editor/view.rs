@@ -343,6 +343,8 @@ pub enum Tool {
     Parallel,
     Switch,
     Cut,
+    Signal,
+    Sign,
     GradientPoint,
     Bridge,
     Tunnel,
@@ -362,6 +364,8 @@ impl Mode {
                 Tool::Parallel,
                 Tool::Switch,
                 Tool::Cut,
+                Tool::Signal,
+                Tool::Sign,
             ],
             Self::Profile => &[
                 Tool::Select,

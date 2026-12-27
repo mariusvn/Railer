@@ -10,11 +10,13 @@ use railer_import::{ElevationContent, FeatureContent, ImportedFeatures, Source, 
 use railer_sim::format::scenery::{ObjectHeight, SceneryFile, SceneryId};
 use railer_sim::format::track::{
     LayoutElement, NodeKind, Platform, PlatformId, ProfileElement, Segment, SegmentId, Side,
+    SignKind, SignalId, SignalKind, SignalMount, TravelDirection,
 };
 
 use super::Editor;
 use super::elements::{ElementId, PLATFORM_EDGES, ground_height};
 use super::layers::Layers;
+use super::signals::{Block, signalling_rules};
 use super::survey::{Survey, plan, world};
 use super::view::{Bounds, ViewFrame};
 use crate::track_mesh::BALLAST_FOOT;
@@ -24,6 +26,11 @@ const SAMPLE_STEP: f64 = 10.0;
 const SAMPLES_PER_PLACE: usize = 10;
 /// Between two labels of kilometre points, in points of the screen.
 const KILOMETRE_LABEL_SPACING: f32 = 60.0;
+/// Metres from the middle of a track to where the next one is looked for, to keep names away from
+/// it.
+const NEIGHBOUR_OFFSET: f64 = 4.0;
+/// Tracks further than this from a signal are not beside it, in metres.
+const NEIGHBOUR_RADIUS: f64 = 50.0;
 
 /// One segment, from its start to its end.
 pub struct SegmentLine {
@@ -165,6 +172,11 @@ impl SegmentLine {
             .unwrap_or((0.0, f64::INFINITY))
     }
 
+    /// Whether places grow towards the end of the segment.
+    pub fn is_increasing_at(&self, distance: f64) -> bool {
+        self.at(distance + 1.0).place > self.at(distance - 1.0).place
+    }
+
     /// Such as `97.747`.
     pub fn place_text(&self, distance: f64) -> String {
         kilometre_text(self.at(distance).place)
@@ -255,6 +267,36 @@ impl Outline {
         Self {
             height,
             ..Self::new(places)
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum MarkLook {
+    Signal(SignalKind),
+    Sign(SignKind),
+}
+
+/// A signal or a sign, drawn beside its track or across it.
+#[derive(Clone)]
+pub struct TrackMark {
+    pub element: ElementId,
+    pub look: MarkLook,
+    /// Empty for signs.
+    pub name: String,
+    pub place: LineSample,
+    pub direction: TravelDirection,
+    pub mount: SignalMount,
+    /// Where names cover no other track.
+    pub free_side: Side,
+}
+
+impl TrackMark {
+    /// Seen from above, unit vector.
+    pub fn towards_free_side(&self) -> DVec2 {
+        match self.free_side {
+            Side::Left => -self.place.right,
+            Side::Right => self.place.right,
         }
     }
 }
@@ -430,6 +472,10 @@ pub struct Overlay {
     pub buildings: Vec<(SceneryId, Outline)>,
     pub vegetation: Vec<(SceneryId, Outline)>,
     pub sources: Vec<SourceShapes>,
+    /// Signs first: signals are drawn over them.
+    pub marks: Vec<TrackMark>,
+    /// Looked for once each time the selection or the track changes.
+    block: Option<(SignalId, Option<Block>)>,
 }
 
 impl Overlay {
@@ -444,10 +490,13 @@ impl Overlay {
             buildings: Vec::new(),
             vegetation: Vec::new(),
             sources: Vec::new(),
+            marks: Vec::new(),
+            block: None,
         };
         overlay.measure_track(editor);
         overlay.measure_scenery(editor);
         overlay.measure_sources(editor);
+        overlay.find_block(editor);
         overlay
     }
 
@@ -474,6 +523,10 @@ impl Overlay {
         if !is_same_import || was_track_empty != self.lines.is_empty() {
             self.measure_sources(editor);
         }
+        if !is_same_track {
+            self.block = None;
+        }
+        self.find_block(editor);
         !is_same_track || !is_same_import
     }
 
@@ -489,6 +542,86 @@ impl Overlay {
             .iter()
             .filter_map(|platform| Some((platform.id, self.platform_outline(platform)?)))
             .collect();
+        let signs = track.signs.iter().map(|sign| {
+            let look = MarkLook::Sign(sign.kind.clone());
+            let place = (sign.segment, sign.distance, sign.direction, sign.mount);
+            (ElementId::Sign(sign.id), look, "", place)
+        });
+        let signals = track.signals.iter().map(|signal| {
+            let look = MarkLook::Signal(signal.kind);
+            let place = (
+                signal.segment,
+                signal.distance,
+                signal.direction,
+                signal.mount,
+            );
+            (
+                ElementId::Signal(signal.id),
+                look,
+                signal.name.as_str(),
+                place,
+            )
+        });
+        self.marks = signs
+            .chain(signals)
+            .filter_map(|(element, look, name, place)| {
+                let (segment, distance, direction, mount) = place;
+                let place = self.line(segment)?.at(distance);
+                Some(TrackMark {
+                    element,
+                    look,
+                    name: name.to_owned(),
+                    place,
+                    direction,
+                    mount,
+                    free_side: self.free_side(segment, &place),
+                })
+            })
+            .collect();
+    }
+
+    /// The one with the most room before another track.
+    fn free_side(&self, segment: SegmentId, place: &LineSample) -> Side {
+        let centre = plan(place.position);
+        let room = |offset: f64| {
+            let position = plan(place.beside(offset));
+            self.lines
+                .iter()
+                .filter(|line| {
+                    line.id != segment && line.bounds.expanded(NEIGHBOUR_RADIUS).contains(centre)
+                })
+                .flat_map(|line| &line.samples)
+                .map(|sample| plan(sample.position).distance_squared(position))
+                .fold(f64::INFINITY, f64::min)
+        };
+        if room(NEIGHBOUR_OFFSET) > room(-NEIGHBOUR_OFFSET) {
+            Side::Right
+        } else {
+            Side::Left
+        }
+    }
+
+    fn find_block(&mut self, editor: &Editor) {
+        let selected = match editor.selection() {
+            [ElementId::Signal(id)] => Some(*id),
+            _ => None,
+        };
+        if self.block.as_ref().map(|(id, _)| *id) != selected {
+            self.block = selected.map(|id| {
+                let track = &editor.content().track;
+                let block = signalling_rules().and_then(|rules| Block::new(track, id, rules));
+                (id, block)
+            });
+        }
+    }
+
+    /// Of the only signal that is selected.
+    pub fn block(&self) -> Option<&Block> {
+        self.block.as_ref()?.1.as_ref()
+    }
+
+    pub fn mark(&self, element: &ElementId) -> Option<&TrackMark> {
+        self.marks.iter().find(|mark| mark.element == *element)
     }
 
     fn platform_outline(&self, platform: &Platform) -> Option<Outline> {
@@ -651,6 +784,9 @@ impl Overlay {
                 let (_, found) = self.platforms.iter().find(|(known, _)| known == id)?;
                 Some(outline(found))
             }
+            ElementId::Signal(_) | ElementId::Sign(_) => {
+                Some(ElementShape::Point(self.mark(element)?.place.position))
+            }
             ElementId::Structure(index) => {
                 let structure = content.track.structures.get(*index)?;
                 Some(on_track(
@@ -692,8 +828,17 @@ impl Overlay {
         Some(ElementShape::Point(world(position, height)))
     }
 
-    /// Places that surround an element.
+    /// Places that surround an element. Those of a signal are its block.
     pub fn places_of(&self, editor: &Editor, element: &ElementId) -> Vec<DVec3> {
+        if let Some(block) = self.block()
+            && *element == ElementId::Signal(block.signal)
+        {
+            let lines = block.stretches.iter().filter_map(|&(segment, from, to)| {
+                let line = self.line(segment)?;
+                Some(line.part(from.min(to), from.max(to)))
+            });
+            return lines.flatten().map(|sample| sample.position).collect();
+        }
         match self.shape(editor, element) {
             Some(ElementShape::Track {
                 segment,
@@ -757,6 +902,7 @@ pub enum LabelKind {
     Error,
     Warning,
     Station,
+    Signal,
     Source,
     Kilometre,
 }
@@ -775,14 +921,18 @@ impl Label {
     }
 }
 
-/// Leaves out the labels that would cover a more important one, or stick out of the view.
-pub fn place_labels(mut labels: Vec<Label>, view: Rect) -> Vec<Label> {
+/// Leaves out the labels that would cover a more important one or a drawing, or stick out of the
+/// view. Only the selection may cover a drawing.
+pub fn place_labels(mut labels: Vec<Label>, drawings: &[Rect], view: Rect) -> Vec<Label> {
     labels.sort_by_key(|label| label.kind);
     let mut placed: Vec<Label> = Vec::new();
     for label in labels {
         // One point between two labels.
         let rect = label.rect().expand2(vec2(1.0, 1.0));
-        let is_free = view.contains_rect(rect)
+        let covers_drawing = label.kind != LabelKind::Selected
+            && drawings.iter().any(|drawing| drawing.intersects(rect));
+        let is_free = !covers_drawing
+            && view.contains_rect(rect)
             && placed.iter().all(|other| {
                 let is_far_enough = label.kind != LabelKind::Kilometre
                     || other.kind != LabelKind::Kilometre
@@ -819,7 +969,12 @@ mod tests {
                 label("Gap", LabelKind::Error, 230.0, 105.0),
                 label("Bridge missing?", LabelKind::Warning, 260.0, 110.0),
                 label("Outside", LabelKind::Selected, 490.0, 200.0),
+                label("C721", LabelKind::Signal, 300.0, 200.0),
             ],
+            &[Rect::from_center_size(
+                pos2(320.0, 200.0),
+                Vec2::splat(26.0),
+            )],
             view,
         );
         let texts: Vec<&str> = placed.iter().map(|label| label.text.as_str()).collect();

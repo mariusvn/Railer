@@ -8,6 +8,7 @@ use super::EditorRun;
 use super::fields::{FieldEdit, Fields, PANEL_HEADER_HEIGHT, show_panel_header};
 use super::names::title;
 use super::scenery_properties::{show_scenery, show_source_feature};
+use super::signal_properties::{show_sign, show_signal};
 use super::test_drive::TestChoice;
 use super::track_properties::{
     show_gradient, show_layout_element, show_node, show_platform, show_segment, show_structure,
@@ -91,6 +92,8 @@ fn show_element(
         }
         ElementId::Node(id) => show_node(fields, run, id),
         ElementId::Platform(id) => show_platform(fields, run, id, test),
+        ElementId::Signal(id) => show_signal(fields, run, id),
+        ElementId::Sign(id) => show_sign(fields, run, id),
         ElementId::Structure(index) => show_structure(fields, run, index),
         ElementId::Scenery(id) => show_scenery(fields, run, id),
         ElementId::SourceFeature {

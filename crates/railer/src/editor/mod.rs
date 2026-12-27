@@ -10,6 +10,7 @@ pub mod import;
 pub mod layers;
 pub mod overlay;
 pub mod problems;
+pub mod signals;
 mod storage;
 pub mod survey;
 pub mod test_drive;

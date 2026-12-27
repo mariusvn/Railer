@@ -3,7 +3,8 @@
 use egui::{Align2, CornerRadius, Shape, Stroke, StrokeKind, Ui, pos2};
 use glam::DVec2;
 use railer_import::{
-    CurveSection, ElevationContent, ElevationGrid, GradientSection, LineSection, RailwayPointKind,
+    CurveSection, ElevationContent, ElevationGrid, GradientSection, LineSection, RailwayPoint,
+    RailwayPointKind, RunningDirection,
 };
 use railer_sim::format::track::SegmentId;
 
@@ -20,6 +21,8 @@ use crate::interface::widgets::{allocate_row, show_text};
 pub const LARGEST_DEVIATION: f64 = 1.5;
 /// Beyond, the nearest track of the source is another one.
 const LARGEST_SOURCE_OFFSET: f64 = 10.0;
+/// Beyond, a signal of the source is another one, in metres.
+const LARGEST_SIGNAL_OFFSET: f64 = 200.0;
 const COMPARED_PLACES: usize = 120;
 const CHART_HEIGHT: f32 = 62.0;
 const CHART_POINTS_PER_METRE: f32 = 9.0;
@@ -195,6 +198,38 @@ pub fn official_gradient<'a>(
     let features = run.editor.layers().features();
     let gradients = features.flat_map(|(_, features)| &features.gradients);
     find_section(run, sample, gradients, |gradient| &gradient.section)
+}
+
+/// Kilometre point, in metres, of the nearest signal or sign of a source for the same trains.
+pub fn official_signal(
+    run: &EditorRun<'_>,
+    sample: &LineSample,
+    is_increasing: bool,
+    is_same: impl Fn(&RailwayPoint) -> bool,
+) -> Option<f64> {
+    let layers = run.editor.layers();
+    let place = layers.kilometre_place(plan(sample.position))?;
+    let direction = if is_increasing {
+        RunningDirection::IncreasingKilometrePoints
+    } else {
+        RunningDirection::DecreasingKilometrePoints
+    };
+    layers
+        .features()
+        .flat_map(|(_, features)| &features.points)
+        .filter(|point| {
+            point.kind == RailwayPointKind::Signal
+                && point.direction == Some(direction)
+                && point.line.as_deref() == Some(place.line)
+                && is_same(point)
+        })
+        .filter_map(|point| {
+            let kilometre_point = point.kilometre_point?;
+            let offset = (kilometre_point - place.kilometre_point).abs();
+            (offset <= LARGEST_SIGNAL_OFFSET).then_some((offset, kilometre_point))
+        })
+        .min_by(|first, second| first.0.total_cmp(&second.0))
+        .map(|(_, kilometre_point)| kilometre_point)
 }
 
 /// Metres to the nearest switch of a source.

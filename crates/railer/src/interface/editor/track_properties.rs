@@ -337,11 +337,20 @@ pub fn show_segment(fields: &mut Fields<'_>, run: &mut EditorRun<'_>, id: Segmen
     let limit_count = limits.filter(|limit| limit.segment == id).count();
     let platforms = track.platforms.iter();
     let platform_count = platforms.filter(|platform| platform.segment == id).count();
-    let attached: Vec<String> = [(limit_count, "speed limit"), (platform_count, "platform")]
-        .into_iter()
-        .filter(|(count, _)| *count > 0)
-        .map(|(count, name)| count_text(count, name))
-        .collect();
+    let signals = track.signals.iter();
+    let signal_count = signals.filter(|signal| signal.segment == id).count();
+    let signs = track.signs.iter();
+    let sign_count = signs.filter(|sign| sign.segment == id).count();
+    let attached: Vec<String> = [
+        (signal_count, "signal"),
+        (sign_count, "sign"),
+        (limit_count, "speed limit"),
+        (platform_count, "platform"),
+    ]
+    .into_iter()
+    .filter(|(count, _)| *count > 0)
+    .map(|(count, name)| count_text(count, name))
+    .collect();
     let attached = if attached.is_empty() {
         "nothing".to_owned()
     } else {
