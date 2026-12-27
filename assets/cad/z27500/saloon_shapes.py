@@ -27,7 +27,8 @@ def rounded(points, radius, steps=3, closed=False):
             result.append(corner)
             continue
         before, after = points[index - 1], points[(index + 1) % count]
-        reach = min(radius, math.dist(before, corner) / 2, math.dist(corner, after) / 2)
+        # A little less than half an edge, so that two arcs never share a point.
+        reach = min(radius, math.dist(before, corner) * 0.49, math.dist(corner, after) * 0.49)
         start, end = (
             tuple(c + (o - c) * reach / math.dist(corner, other) for c, o in zip(corner, other)) for other in (before, after)
         )

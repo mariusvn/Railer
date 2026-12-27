@@ -165,7 +165,7 @@ def bicycle_hooks(mesh, first, last):
 def ceiling(mesh, level, first, last, profile):
     """Left half: curved panel, then the air rail with its two slots."""
     if level:
-        along(mesh, "interior_ceiling", [profile[0], profile[len(profile) // 2], profile[-1], (0, profile[-1][1])], first, last)
+        along(mesh, "interior_ceiling", [profile[0], profile[len(profile) // 2], (0, profile[-1][1])], first, last)
         return
     material = "interior_ceiling_gloss" if profile is VESTIBULE_CEILING else "interior_ceiling"
     along(mesh, material, profile, first, last)
