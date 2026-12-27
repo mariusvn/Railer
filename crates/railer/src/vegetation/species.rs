@@ -14,7 +14,8 @@ pub struct Species {
     /// Seen from far away. The others disappear little by little with distance.
     pub is_tall: bool,
     /// Metres from the camera to which each level of detail is used, with a field of view of 60
-    /// degrees: detailed model, light model, impostor.
+    /// degrees: detailed model, light model, impostor. At 160 km/h, 44 m go by each second: changes
+    /// must happen far enough not to be seen from the cab.
     pub ranges: [f32; 3],
     /// Metres that its top moves in a strong wind.
     pub flexibility: f32,
@@ -33,7 +34,7 @@ impl Species {
             largest_scale: 1.2,
             deepest_water: 0.0,
             is_tall: true,
-            ranges: [24.0, 90.0, 5000.0],
+            ranges: [70.0, 260.0, 5000.0],
             flexibility: 0.3,
         }
     }
@@ -47,7 +48,7 @@ impl Species {
             largest_scale: 1.3,
             deepest_water: 0.0,
             is_tall: false,
-            ranges: [9.0, 38.0, visible_range],
+            ranges: [24.0, 110.0, visible_range],
             flexibility: 0.05,
         }
     }
@@ -62,17 +63,17 @@ pub static SPECIES: [Species; 11] = [
     },
     Species::tree("plane", 2, 5.8),
     Species {
-        ranges: [16.0, 60.0, 2500.0],
+        ranges: [50.0, 190.0, 2500.0],
         ..Species::tree("tamarisk", 2, 2.3)
     },
     Species {
-        ranges: [16.0, 60.0, 2500.0],
+        ranges: [50.0, 190.0, 2500.0],
         flexibility: 0.12,
         ..Species::tree("olive", 2, 2.7)
     },
     Species::shrub("kermes_oak", 1.0, 600.0),
     Species {
-        ranges: [11.0, 45.0, 800.0],
+        ranges: [32.0, 130.0, 800.0],
         ..Species::shrub("mastic", 1.6, 800.0)
     },
     Species {
@@ -84,13 +85,13 @@ pub static SPECIES: [Species; 11] = [
         smallest_scale: 0.8,
         largest_scale: 1.15,
         deepest_water: 0.6,
-        ranges: [14.0, 45.0, 900.0],
+        ranges: [36.0, 120.0, 900.0],
         flexibility: 0.45,
         ..Species::shrub("reed", 1.2, 900.0)
     },
     Species {
         deepest_water: 0.05,
-        ranges: [7.0, 22.0, 350.0],
+        ranges: [16.0, 65.0, 350.0],
         flexibility: 0.03,
         ..Species::shrub("glasswort", 0.65, 350.0)
     },

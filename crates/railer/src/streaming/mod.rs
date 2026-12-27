@@ -125,7 +125,6 @@ impl Streaming {
             .map(|tile| (tile, StreamedTile::default()))
             .collect();
         let planter = Planter::new(&scenery.vegetation, Obstacles::new(file, track, scenery));
-        let grass_field = GrassField::new(&planter);
         let source = Arc::new(TileSource {
             terrain,
             tunnels: list_tunnel_points(file, track, &ground_track),
@@ -144,7 +143,7 @@ impl Streaming {
             source,
             tiles,
             arriving: VecDeque::new(),
-            grass_field,
+            grass_field: GrassField::default(),
             last_plan: None,
             is_hurried: false,
             late_tile_count: 0,

@@ -142,17 +142,35 @@ impl Obstacles {
         }
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.pieces.is_empty()
+    /// Whether a track is within this many metres of a box.
+    pub fn has_track_near(&self, low: DVec2, high: DVec2, reach: f64) -> bool {
+        self.track_pieces().any(|(start, end)| {
+            start.max(end).cmpge(low - reach).all() && start.min(end).cmple(high + reach).all()
+        })
     }
 
-    /// Whether a track is at most this far from a box, along each axis.
-    pub fn has_track_near(&self, low: DVec2, high: DVec2, distance: f64) -> bool {
-        self.pieces.iter().any(|piece| {
-            piece.kind == PathKind::Track
-                && piece.start.max(piece.end).cmpge(low - distance).all()
-                && piece.start.min(piece.end).cmple(high + distance).all()
-        })
+    /// The start and the end of each short piece of track.
+    pub fn track_pieces(&self) -> impl Iterator<Item = (DVec2, DVec2)> {
+        self.pieces
+            .iter()
+            .filter(|piece| piece.kind == PathKind::Track)
+            .map(|piece| (piece.start, piece.end))
+    }
+
+    /// From the axis of the nearest track. Infinite without any.
+    pub fn track_distance(&self, position: DVec2) -> f64 {
+        self.track_pieces()
+            .map(|(start, end)| distance_to_line(position, start, end))
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    /// Those of the buildings.
+    pub fn outlines(&self) -> &[Vec<DVec2>] {
+        &self.outlines
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pieces.is_empty()
     }
 
     /// For the trunk of a plant whose crown has this radius.
@@ -217,7 +235,7 @@ pub fn is_surrounded(edges: impl Iterator<Item = (DVec2, DVec2)>, position: DVec
         == 1
 }
 
-fn distance_to_line(position: DVec2, start: DVec2, end: DVec2) -> f64 {
+pub fn distance_to_line(position: DVec2, start: DVec2, end: DVec2) -> f64 {
     let along = end - start;
     let progress = (position - start).dot(along) / along.length_squared().max(1e-12);
     position.distance(start + along * progress.clamp(0.0, 1.0))

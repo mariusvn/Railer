@@ -6,6 +6,7 @@ const MOST_VEHICLES: u32 = 8u;
 // Metres after which the gusts repeat. The offsets of the uniforms are taken modulo this length.
 const GUST_PERIOD: f32 = 1024.0;
 const FULL_TURN: f32 = 6.2831853;
+const GRASS_LEVEL_COUNT: u32 = 4u;
 
 struct VehicleWake {
     // Relative to the camera.
@@ -28,13 +29,14 @@ struct VegetationUniforms {
     elapsed: f32,
     // Turns distances into those that have the same size on screen with a field of view of 60 degrees.
     zoom: f32,
-    // Share of the grass that is left at this speed.
-    grass_share: f32,
     vehicle_count: u32,
-    padding_0: u32,
-    padding_1: u32,
-    padding_2: u32,
+    // Of the camera, since the previous image.
+    camera_movement: vec3<f32>,
+    padding: f32,
     vehicles: array<VehicleWake, MOST_VEHICLES>,
+    // Metres to which each level is dense, to which it is seen, from which it is seen, and segments of
+    // its blades.
+    grass_levels: array<vec4<f32>, GRASS_LEVEL_COUNT>,
 }
 
 @group(1) @binding(0) var<uniform> vegetation: VegetationUniforms;

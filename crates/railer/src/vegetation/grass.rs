@@ -1,77 +1,173 @@
-//! Dry grass around the camera, in square patches made when the camera comes near them.
+//! Grass around the camera, in square patches of four levels. The coarser levels go on under the
+//! finer ones instead of being replaced by them, and each tuft has its own distance at which it sinks
+//! into the ground: it always looks the same from the same place, whatever the way that led there.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::thread;
+use std::time::Duration;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec2, DVec3};
 
+use super::grass_cover::{GroundPhoto, TileGrass, smooth_step};
+use super::grass_shapes::{MEADOW, OATS, TUSSOCK, WEED};
 use super::noise::{RandomValues, hash, smooth_noise};
-use super::obstacles::Obstacles;
-use super::placement::{Planter, water_depth};
-use crate::terrain::{DisplayedTile, TILE_SIZE, Terrain, TileCoordinates};
+use crate::terrain::{TILE_SIZE, TileCoordinates};
 
-/// Metres, on each side.
-pub const GRASS_PATCH_SIZE: f64 = 16.0;
-const CLUMPS_PER_SIDE: usize = 45;
-pub const GRASS_CLUMPS_PER_PATCH: usize = CLUMPS_PER_SIDE * CLUMPS_PER_SIDE;
-/// Along one side of a tile, in the mask.
-const MASK_CELLS: usize = 250;
-/// Metres from the axis of a track: the foot of the ballast.
-const TRACK_CLEARANCE: f64 = 3.0;
-const WALL_CLEARANCE: f64 = 0.2;
-/// Metres from the tracks within which there is grass.
-const CORRIDOR: f64 = 200.0;
+pub struct GrassLevel {
+    /// Metres from the camera to which it is seen.
+    pub range: f32,
+    /// Metres from the camera within which nothing is left out.
+    pub dense_range: f32,
+    /// Metres from the camera at which it sinks under the finer levels, which are dense there.
+    pub nearest: f32,
+    /// Metres per second at which half of its tufts are left. The range stays the same.
+    pub speed_of_half: f32,
+    /// In one mesh.
+    pub blades: usize,
+    /// Along a blade.
+    pub segments: u16,
+    /// Groups of blades in one mesh, and metres from its middle to them.
+    pub tufts: usize,
+    pub reach: f32,
+    /// Size of each group, as a share of that of a single tuft.
+    pub spread: f32,
+}
 
-/// As the graphics card reads it. Must match shaders/grass.wgsl.
+/// Single tufts, pairs of tufts, then squares of about one and two metres.
+pub const GRASS_LEVELS: [GrassLevel; 4] = [
+    GrassLevel {
+        range: 16.0,
+        dense_range: 5.5,
+        nearest: 0.0,
+        speed_of_half: 35.0,
+        blades: 24,
+        segments: 3,
+        tufts: 1,
+        reach: 0.0,
+        spread: 1.0,
+    },
+    GrassLevel {
+        range: 40.0,
+        dense_range: 11.0,
+        nearest: 0.0,
+        speed_of_half: 90.0,
+        blades: 26,
+        segments: 3,
+        tufts: 2,
+        reach: 0.14,
+        spread: 1.2,
+    },
+    GrassLevel {
+        range: 115.0,
+        dense_range: 30.0,
+        nearest: 0.0,
+        speed_of_half: 250.0,
+        blades: 24,
+        segments: 2,
+        tufts: 6,
+        reach: 0.42,
+        spread: 1.4,
+    },
+    GrassLevel {
+        range: 300.0,
+        dense_range: 85.0,
+        nearest: 26.0,
+        speed_of_half: f32::INFINITY,
+        blades: 12,
+        segments: 2,
+        tufts: 4,
+        reach: 0.9,
+        spread: 2.4,
+    },
+];
+
+/// Metres, on each side, for the finest level. The next ones are 2, 4 and 8 times as large. Always
+/// a whole number of patches in a tile.
+const FINEST_PATCH_SIZE: f64 = TILE_SIZE / 128.0;
+const TUFTS_PER_SIDE: usize = 35;
+/// Whatever the level: 20, 5, 1.25 and 0.3 per square metre. Must match shaders/grass.wgsl.
+pub const TUFTS_PER_PATCH: usize = TUFTS_PER_SIDE * TUFTS_PER_SIDE;
+/// Metres from the tracks within which there is grass: what is seen from a train.
+pub const GRASS_CORRIDOR: f64 = 500.0;
+
+/// Metres from the axis of a track to the foot of the ballast.
+const BALLAST_EDGE: f64 = 2.7;
+/// Metres from the axis of a track to the end of the gravel beside it, where only weeds grow.
+const GRAVEL_EDGE: f64 = 4.8;
+const WALL_CLEARANCE: f64 = 0.3;
+const GROWING_THREADS: usize = 2;
+/// Only to notice that a thread is gone.
+const LONGEST_GROWTH: Duration = Duration::from_secs(2);
+
+/// A tuft or a small square of meadow, as the graphics card reads it. Must match shaders/grass.wgsl.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
-pub struct GrassClump {
-    /// From the origin of its patch.
-    pub position: [f32; 3],
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+pub struct GrassInstance {
+    /// East then south from the corner of the patch, in 1/65536 of its size.
+    pub horizontal: [u16; 2],
+    /// Above the origin of the patch, in 1/256 m.
+    pub height: u16,
+    /// Rise of the ground towards the east and the south, 127 being 2 m per metre.
+    pub slope: [i8; 2],
     /// As shares of the largest height.
-    pub height: u8,
+    pub size: u8,
     /// When grass is thinned out, the highest ranks disappear first.
     pub rank: u8,
     pub dryness: u8,
-    /// Place of the patch, set by the renderer.
-    pub patch: u8,
+    /// The shape in the 2 lower bits, then the heading in 1/64 of a turn.
+    pub shape: u8,
+    /// Square roots of the linear colour of the ground.
+    pub tint: [u8; 3],
+    pub padding: u8,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+/// Counted in patches of its level from the origin of the route.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct PatchCoordinates {
+    pub level: usize,
     pub east: i32,
     pub south: i32,
 }
 
 pub struct GrassPatch {
-    /// World position its clumps are relative to.
+    pub coordinates: PatchCoordinates,
+    /// Where it grew.
+    pub ground: Arc<TileGrass>,
+    /// World position of its corner, at its lowest tuft.
     pub origin: DVec3,
+    /// Metres from its lowest to its highest tuft.
+    pub height_range: f32,
     /// Sorted by rank.
-    pub clumps: Vec<GrassClump>,
+    pub instances: Vec<GrassInstance>,
 }
 
-/// How much grass grows in each square of a tile, from 0 to 255.
-pub struct GrassMask(Vec<u8>);
-
-/// Where grass grows on the loaded tiles.
+/// Where grass grows, on the loaded tiles.
+#[derive(Default)]
 pub struct GrassField {
-    obstacles: Arc<Obstacles>,
-    masks: BTreeMap<TileCoordinates, GrassMask>,
+    tiles: BTreeMap<TileCoordinates, Arc<TileGrass>>,
 }
 
-pub fn has_grass(tile: &DisplayedTile, obstacles: &Obstacles) -> bool {
-    let corner = tile.coordinates.corner();
-    !obstacles
-        .near(corner, corner + TILE_SIZE, CORRIDOR)
-        .is_empty()
+type GrassOrder = (PatchCoordinates, Arc<TileGrass>);
+
+/// The threads that make the patches. They stop when this is dropped.
+pub struct GrassGrower {
+    orders: mpsc::Sender<GrassOrder>,
+    grown: mpsc::Receiver<GrassPatch>,
 }
 
 impl PatchCoordinates {
+    /// Metres, on each side.
+    pub fn size(level: usize) -> f64 {
+        FINEST_PATCH_SIZE * f64::from(1_u32 << level)
+    }
+
     /// `position` is x and z in the world.
-    pub fn containing(position: DVec2) -> Self {
-        let patch = (position / GRASS_PATCH_SIZE).floor();
+    pub fn containing(level: usize, position: DVec2) -> Self {
+        let patch = (position / Self::size(level)).floor();
         Self {
+            level,
             east: patch.x as i32,
             south: patch.y as i32,
         }
@@ -79,135 +175,190 @@ impl PatchCoordinates {
 
     /// The north-west corner, as x and z in the world.
     pub fn corner(self) -> DVec2 {
-        DVec2::new(f64::from(self.east), f64::from(self.south)) * GRASS_PATCH_SIZE
-    }
-}
-
-impl GrassMask {
-    /// `share_at` tells how much the plants of a place leave to the grass, from 0 to 1.
-    pub fn new(tile: &DisplayedTile, share_at: impl Fn(DVec2) -> f64) -> Self {
-        let corner = tile.coordinates.corner();
-        let cell_size = TILE_SIZE / MASK_CELLS as f64;
-        let mut shares = Vec::with_capacity(MASK_CELLS * MASK_CELLS);
-        for row in 0..MASK_CELLS {
-            for column in 0..MASK_CELLS {
-                let start = corner + DVec2::new(column as f64, row as f64) * cell_size;
-                let middle = start + cell_size / 2.0;
-                let is_wet = [DVec2::ZERO, DVec2::X, DVec2::Y, DVec2::ONE]
-                    .into_iter()
-                    .map(|offset| start + offset * cell_size)
-                    .chain([middle])
-                    .any(|position| water_depth(tile, position) > 0.0);
-                let share = if is_wet {
-                    0.0
-                } else {
-                    let noise =
-                        smooth_noise(middle, 24.0, 1) * 0.6 + smooth_noise(middle, 7.0, 2) * 0.4;
-                    share_at(middle) * ((noise - 0.15) * 2.2).clamp(0.12, 1.0)
-                };
-                shares.push((share * 255.0).round() as u8);
-            }
-        }
-        Self(shares)
+        DVec2::new(f64::from(self.east), f64::from(self.south)) * Self::size(self.level)
     }
 
-    /// `position` is relative to the corner of the tile.
-    fn share_at(&self, position: DVec2) -> f64 {
-        let place = position / TILE_SIZE * MASK_CELLS as f64 - 0.5;
-        let first = place.floor();
-        let progress = place - first;
-        let last = MASK_CELLS as i32 - 1;
-        let share = |east: i32, south: i32| {
-            let column = (first.x as i32 + east).clamp(0, last) as usize;
-            let row = (first.y as i32 + south).clamp(0, last) as usize;
-            f64::from(self.0[row * MASK_CELLS + column]) / 255.0
-        };
-        let mix = |start: f64, end: f64, share: f64| start + (end - start) * share;
-        mix(
-            mix(share(0, 0), share(1, 0), progress.x),
-            mix(share(0, 1), share(1, 1), progress.x),
-            progress.y,
-        )
+    pub fn tile(self) -> TileCoordinates {
+        TileCoordinates::containing(self.corner() + Self::size(self.level) / 2.0)
+    }
+
+    /// Horizontal, zero inside the patch.
+    pub fn distance_to(self, position: DVec2) -> f64 {
+        let corner = self.corner();
+        position.distance(position.clamp(corner, corner + Self::size(self.level)))
     }
 }
 
 impl GrassField {
-    pub fn new(planter: &Planter) -> Self {
-        Self {
-            obstacles: Arc::clone(&planter.obstacles),
-            masks: BTreeMap::new(),
-        }
-    }
-
-    /// After a change of the track or of the buildings. The tiles keep their grass until they are
-    /// planted again.
-    pub fn change_planter(&mut self, planter: &Planter) {
-        self.obstacles = Arc::clone(&planter.obstacles);
-    }
-
     /// Replaces the grass of a tile. Nothing removes it.
-    pub fn insert(&mut self, tile: TileCoordinates, mask: Option<GrassMask>) {
-        match mask {
-            Some(mask) => self.masks.insert(tile, mask),
-            None => self.masks.remove(&tile),
+    pub fn insert(&mut self, tile: TileCoordinates, grass: Option<Arc<TileGrass>>) {
+        match grass {
+            Some(grass) => self.tiles.insert(tile, grass),
+            None => self.tiles.remove(&tile),
         };
     }
 
-    /// Nothing when the ground of the patch is not loaded.
-    pub fn grow(&self, patch: PatchCoordinates, terrain: &Terrain) -> Option<GrassPatch> {
-        let corner = patch.corner();
-        let ground_height = |position: DVec2| terrain.ground_height(position.x, -position.y);
-        let middle_height = ground_height(corner + GRASS_PATCH_SIZE / 2.0)?;
-        let obstacles = self
-            .obstacles
-            .near(corner, corner + GRASS_PATCH_SIZE, TRACK_CLEARANCE);
-        let spacing = GRASS_PATCH_SIZE / CLUMPS_PER_SIDE as f64;
-        let mut clumps = Vec::new();
-        for index in 0..GRASS_CLUMPS_PER_PATCH {
-            let seed = hash([
-                i64::from(patch.east),
-                i64::from(patch.south),
-                index as i64,
-                3,
-            ]);
-            let mut random = RandomValues::new(seed);
-            let cell = DVec2::new(
-                (index % CLUMPS_PER_SIDE) as f64,
-                (index / CLUMPS_PER_SIDE) as f64,
-            );
-            let offset = (cell + DVec2::new(random.draw(), random.draw())) * spacing;
-            let position = corner + offset;
-            let tile = TileCoordinates::containing(position);
-            let share = self
-                .masks
-                .get(&tile)
-                .map_or(0.0, |mask| mask.share_at(position - tile.corner()));
-            if random.draw() >= share
-                || !obstacles.is_clear(position, TRACK_CLEARANCE, WALL_CLEARANCE)
-            {
-                continue;
-            }
-            let Some(height) = ground_height(position) else {
-                continue;
-            };
-            // Taller where it is dense.
-            let size = 0.35 + 0.35 * share + 0.3 * random.draw();
-            let dryness = 0.25 + 0.6 * smooth_noise(position, 11.0, 4) + 0.15 * random.draw();
-            let to_byte = |value: f64| (value * 255.0).round() as u8;
-            clumps.push(GrassClump {
-                position: DVec3::new(offset.x, height - middle_height, offset.y)
-                    .as_vec3()
-                    .to_array(),
-                height: to_byte(size),
-                rank: to_byte(random.draw()),
-                dryness: to_byte(dryness),
-                patch: 0,
+    pub fn tile(&self, tile: TileCoordinates) -> Option<&Arc<TileGrass>> {
+        self.tiles.get(&tile)
+    }
+
+    /// Kept from the first time the tile was planted.
+    pub fn photo(&self, tile: TileCoordinates) -> Option<Arc<GroundPhoto>> {
+        self.tiles.get(&tile)?.photo.clone()
+    }
+}
+
+impl GrassGrower {
+    pub fn start() -> Self {
+        let (orders, waiting_orders) = mpsc::channel::<GrassOrder>();
+        let (sender, grown) = mpsc::channel();
+        let waiting_orders = Arc::new(Mutex::new(waiting_orders));
+        for _ in 0..GROWING_THREADS {
+            let (waiting_orders, sender) = (Arc::clone(&waiting_orders), sender.clone());
+            thread::spawn(move || {
+                loop {
+                    let order = waiting_orders
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .recv();
+                    let Ok((patch, ground)) = order else { break };
+                    if sender.send(grow_patch(patch, &ground)).is_err() {
+                        break;
+                    }
+                }
             });
         }
-        clumps.sort_by_key(|clump| clump.rank);
-        Some(GrassPatch {
-            origin: DVec3::new(corner.x, middle_height, corner.y),
-            clumps,
+        Self { orders, grown }
+    }
+
+    pub fn order(&self, patch: PatchCoordinates, ground: &Arc<TileGrass>) {
+        if self.orders.send((patch, Arc::clone(ground))).is_err() {
+            log::error!("nothing makes the grass any more");
+        }
+    }
+
+    /// Without waiting.
+    pub fn take_grown(&self) -> Option<GrassPatch> {
+        self.grown.try_recv().ok()
+    }
+
+    /// Nothing when no patch comes any more.
+    pub fn wait_for_grown(&self) -> Option<GrassPatch> {
+        self.grown.recv_timeout(LONGEST_GROWTH).ok()
+    }
+}
+
+/// Chance for a tuft to grow, from the density around: grass gathers in clusters of one to three
+/// metres, with bare ground between them where it is sparse.
+fn clustered(density: f32, position: DVec2) -> f32 {
+    let noise = smooth_noise(position, 2.6, 5) * 0.65 + smooth_noise(position, 1.0, 6) * 0.35;
+    smooth_step(0.0, 0.25, noise as f32 - (1.0 - density) * 0.75)
+}
+
+/// The first shape whose limit is above `value`.
+fn shape_among(shapes: [(u8, f64); 2], last: u8, value: f64) -> u8 {
+    shapes
+        .into_iter()
+        .find(|(_, limit)| value < *limit)
+        .map_or(last, |(shape, _)| shape)
+}
+
+pub fn grow_patch(patch: PatchCoordinates, ground: &Arc<TileGrass>) -> GrassPatch {
+    let corner = patch.corner();
+    let size = PatchCoordinates::size(patch.level);
+    let tile_corner = patch.tile().corner();
+    let reach = f64::from(GRASS_LEVELS[patch.level].reach);
+    let obstacles = ground
+        .obstacles
+        .near(corner, corner + size, GRAVEL_EDGE + reach);
+    let spacing = size / TUFTS_PER_SIDE as f64;
+    let mut tufts: Vec<(f64, GrassInstance)> = Vec::new();
+    for index in 0..TUFTS_PER_PATCH {
+        let mut random = RandomValues::new(hash([
+            i64::from(patch.east),
+            i64::from(patch.south),
+            index as i64,
+            10 + patch.level as i64,
+        ]));
+        let cell = DVec2::new(
+            (index % TUFTS_PER_SIDE) as f64,
+            (index / TUFTS_PER_SIDE) as f64,
+        );
+        let offset = (cell + DVec2::new(random.draw(), random.draw())) * spacing;
+        let position = corner + offset;
+        let in_tile = position - tile_corner;
+
+        let track_distance = obstacles.track_distance(position);
+        if track_distance < BALLAST_EDGE + reach * 0.8
+            || !obstacles.is_clear(position, 0.0, WALL_CLEARANCE + reach * 0.6)
+        {
+            continue;
+        }
+        let cover = ground.cover_at(in_tile);
+        let is_weed = track_distance < GRAVEL_EDGE;
+        let chance = if is_weed {
+            // A few groups of weeds at the edge of the ballast.
+            0.3 * smooth_step(0.55, 0.75, smooth_noise(position, 3.5, 7) as f32)
+        } else {
+            let from_gravel = smooth_step(GRAVEL_EDGE as f32, 7.0, track_distance as f32);
+            clustered(cover.density, position) * (0.45 + 0.55 * from_gravel)
+        };
+        if random.draw() as f32 >= chance {
+            continue;
+        }
+
+        let dryness = cover.dryness + (random.draw() as f32 - 0.5) * 0.25;
+        let kind = random.draw();
+        let shape = if is_weed {
+            shape_among([(WEED, 0.7), (OATS, 0.85)], MEADOW, kind)
+        } else if dryness < 0.45 {
+            shape_among([(TUSSOCK, 0.5), (MEADOW, 0.9)], WEED, kind)
+        } else {
+            shape_among([(MEADOW, 0.45), (OATS, 0.82)], TUSSOCK, kind)
+        };
+        // Taller in the middle of the clusters.
+        let height = if is_weed { 0.35 } else { cover.height };
+        let tuft_size = height * (0.6 + 0.4 * chance) * (0.75 + 0.5 * random.draw() as f32);
+        let slope = ground.slope_at(in_tile);
+        let to_byte = |share: f32| (share.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let tint = ground.tint_at(in_tile);
+        tufts.push((
+            ground.height_at(in_tile),
+            GrassInstance {
+                horizontal: (offset / size * 65536.0)
+                    .to_array()
+                    .map(|steps| steps as u16),
+                height: 0,
+                slope: slope
+                    .to_array()
+                    .map(|rise| (rise / 2.0 * 127.0).clamp(-127.0, 127.0).round() as i8),
+                size: to_byte(tuft_size),
+                rank: to_byte(random.draw() as f32),
+                dryness: to_byte(dryness),
+                shape: shape | (((random.draw() * 64.0) as u8) << 2),
+                tint: tint
+                    .to_array()
+                    .map(|channel| to_byte(channel.max(0.0).sqrt())),
+                padding: 0,
+            },
+        ));
+    }
+    let heights = || tufts.iter().map(|(height, _)| *height);
+    let lowest = heights().reduce(f64::min).unwrap_or_default();
+    let highest = heights().reduce(f64::max).unwrap_or_default();
+    let mut instances: Vec<GrassInstance> = tufts
+        .into_iter()
+        .map(|(height, instance)| GrassInstance {
+            height: ((height - lowest) * 256.0).round() as u16,
+            ..instance
         })
+        .collect();
+    instances.sort_by_key(|instance| instance.rank);
+    GrassPatch {
+        coordinates: patch,
+        ground: Arc::clone(ground),
+        origin: DVec3::new(corner.x, lowest, corner.y),
+        height_range: (highest - lowest) as f32,
+        instances,
     }
 }

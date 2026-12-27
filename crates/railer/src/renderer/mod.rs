@@ -14,6 +14,7 @@ mod exposure;
 mod frame_uniforms;
 mod fullscreen_pass;
 mod geometry_store;
+mod grass_drawer;
 mod ground_materials;
 mod interface_painter;
 mod lamps;
@@ -411,7 +412,7 @@ impl Renderer {
             .load_plants(&self.device, &self.queue, library);
     }
 
-    /// Replaces the plants of the tile, and lets its grass grow again.
+    /// Replaces the plants of the tile.
     pub fn upload_tile_plants(&mut self, plants: TilePlants) {
         let plants = self.plant_uploader().upload(plants, None);
         self.replace_tile_plants(plants);

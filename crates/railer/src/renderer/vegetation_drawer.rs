@@ -12,6 +12,7 @@ use glam::{DVec2, DVec3, Vec2, Vec3, Vec4};
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 
 use super::fullscreen_pass::create_bind_group;
+use super::grass_drawer::{GrassDrawer, LEVEL_COUNT, level_values};
 use super::passes::{
     BASE_COLOR_FORMAT, DEPTH_FORMAT, MATERIAL_FORMAT, MOTION_FORMAT, NORMAL_FORMAT,
 };
@@ -20,9 +21,9 @@ use super::static_mesh::Frustum;
 use super::upload_budget::UploadBudget;
 use crate::terrain::{Terrain, TileCoordinates};
 use crate::vegetation::{
-    Air, GRASS_CLUMPS_PER_PATCH, GRASS_PATCH_SIZE, GrassClump, GrassField, HEIGHT_STEPS,
-    ImpostorImages, MovingVehicle, PLANT_CELL_SIZE, PLANT_CELLS_PER_SIDE, PatchCoordinates,
-    PlantCell, PlantInstance, PlantLibrary, PlantVertex, SPECIES, TextureLevels, TilePlants,
+    Air, GrassField, HEIGHT_STEPS, ImpostorImages, MovingVehicle, PLANT_CELL_SIZE,
+    PLANT_CELLS_PER_SIDE, PlantCell, PlantInstance, PlantLibrary, PlantVertex, SPECIES,
+    TextureLevels, TilePlants,
 };
 
 /// Low plants only cast shadows in the first cascades, and no plant does in the last one.
@@ -48,20 +49,10 @@ const WAKE_RANGE: f64 = 150.0;
 /// Seconds. After a longer pause, plants start again from where they are.
 const LONGEST_FRAME: f64 = 0.25;
 
-// These must match shaders/grass.wgsl.
-const VERTICES_PER_BLADE: u16 = 7;
-const BLADES_PER_TUFT: u16 = 14;
-const GRASS_RANGE: f64 = 60.0;
-const DENSE_RANGE: f32 = 10.0;
-/// Metres before a patch is seen, to have the time to make it.
-const PATCH_MARGIN: f64 = 8.0;
-const MOST_PATCHES: usize = 128;
-/// While driving. Three times what is needed at 400 km/h and 60 images per second.
-const NEW_PATCHES_PER_FRAME: usize = 3;
-/// Metres per second at which half of the grass is left.
-const SPEED_OF_HALF_GRASS: f32 = 45.0;
-/// Metres per second. Beyond, the camera did not move but jumped somewhere else.
-const FASTEST_CAMERA: f64 = 200.0;
+/// Metres in one frame. Beyond, the camera did not move but jumped somewhere else.
+const LARGEST_CAMERA_MOVEMENT: f64 = 30.0;
+/// Per second, how fast the density of the grass follows the speed.
+const SPEED_SMOOTHING: f64 = 1.5;
 
 /// A telephoto lens shows impostors from closer than their images allow, rather than thousands of
 /// models.
@@ -94,10 +85,11 @@ struct VegetationUniforms {
     time: f32,
     elapsed: f32,
     zoom: f32,
-    grass_share: f32,
     vehicle_count: u32,
-    padding: [u32; 3],
+    camera_movement: Vec3,
+    padding: f32,
     vehicles: [VehicleWake; MOST_VEHICLES],
+    grass_levels: [[f32; 4]; LEVEL_COUNT],
 }
 
 #[repr(C)]
@@ -129,12 +121,6 @@ const PLANT_VERTEX_BUFFER: wgpu::VertexBufferLayout<'static> = wgpu::VertexBuffe
         2 => Float32x2,
         3 => Unorm8x4,
     ],
-};
-
-const GRASS_CLUMP_BUFFER: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
-    array_stride: size_of::<GrassClump>() as wgpu::BufferAddress,
-    step_mode: wgpu::VertexStepMode::Instance,
-    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Uint32],
 };
 
 /// To be created again when the shaders change.
@@ -192,13 +178,6 @@ struct TilePlace {
     places: Arc<Mutex<Vec<bool>>>,
 }
 
-struct UploadedPatch {
-    coordinates: PatchCoordinates,
-    origin: DVec3,
-    /// Sorted.
-    ranks: Vec<u8>,
-}
-
 /// Plants of the same variant and level of detail.
 struct NearDraw {
     variant: usize,
@@ -217,33 +196,26 @@ pub struct VegetationDrawer {
     pub air: Air,
     pub uploader: PlantUploader,
     plant_layout: wgpu::BindGroupLayout,
-    grass_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     uniform_buffer: wgpu::Buffer,
     tile_origin_buffer: wgpu::Buffer,
-    patch_origin_buffer: wgpu::Buffer,
     /// Two triangles between four corners.
     square_index_buffer: wgpu::Buffer,
-    tuft_index_buffer: wgpu::Buffer,
-    clump_buffer: wgpu::Buffer,
     near_buffer: wgpu::Buffer,
-    grass_bind_group: wgpu::BindGroup,
     /// Missing until the models are loaded. The grass does not need them.
     plants: Option<UploadedPlants>,
     /// Each one at its place.
     tiles: Vec<Option<UploadedTile>>,
-    patches: Vec<Option<UploadedPatch>>,
+    grass: GrassDrawer,
     /// Two lists per variant, kept for their memory.
     near_lists: Vec<Vec<PlantInstance>>,
     near_draws: Vec<NearDraw>,
     far_draws: Vec<PlantRange>,
-    grass_draws: Vec<Range<u32>>,
     /// Of the last frame, for the shadows.
     tile_origins: Vec<Vec4>,
     /// Of the last remembered frame.
     previous_seconds: Option<f64>,
-    /// When the grass was last updated.
-    grass_viewer: Option<(f64, DVec3)>,
+    previous_camera: Option<DVec3>,
     /// Of the camera, in metres per second. Smoothed.
     viewer_speed: f32,
 }
@@ -303,22 +275,10 @@ impl VegetationDrawer {
                 },
             ],
         });
-        let grass_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("grass"),
-            entries: &[
-                vertex_entry(0, wgpu::BufferBindingType::Uniform),
-                vertex_entry(1, read_only),
-            ],
-        });
         let uniform_buffer = create_buffer(
             "vegetation",
             size_of::<VegetationUniforms>(),
             wgpu::BufferUsages::UNIFORM,
-        );
-        let patch_origin_buffer = create_buffer(
-            "grass patches",
-            MOST_PATCHES * size_of::<Vec4>(),
-            wgpu::BufferUsages::STORAGE,
         );
         Self {
             air: Air::default(),
@@ -342,39 +302,21 @@ impl VegetationDrawer {
                 wgpu::BufferUsages::STORAGE,
             ),
             square_index_buffer: create_index_buffer("impostor", &[0, 1, 3, 0, 3, 2]),
-            tuft_index_buffer: create_index_buffer("tuft of grass", &tuft_indices()),
-            clump_buffer: create_buffer(
-                "tufts of grass",
-                MOST_PATCHES * GRASS_CLUMPS_PER_PATCH * size_of::<GrassClump>(),
-                wgpu::BufferUsages::VERTEX,
-            ),
             near_buffer: create_near_buffer(
                 device,
                 INITIAL_NEAR_CAPACITY * size_of::<PlantInstance>() as wgpu::BufferAddress,
             ),
-            grass_bind_group: create_bind_group(
-                device,
-                "grass",
-                &grass_layout,
-                &[
-                    uniform_buffer.as_entire_binding(),
-                    patch_origin_buffer.as_entire_binding(),
-                ],
-            ),
+            grass: GrassDrawer::new(device, &uniform_buffer),
             plant_layout,
-            grass_layout,
             uniform_buffer,
-            patch_origin_buffer,
             plants: None,
             tiles: Vec::new(),
-            patches: Vec::new(),
             near_lists: Vec::new(),
             near_draws: Vec::new(),
             far_draws: Vec::new(),
-            grass_draws: Vec::new(),
             tile_origins: Vec::new(),
             previous_seconds: None,
-            grass_viewer: None,
+            previous_camera: None,
             viewer_speed: 0.0,
         }
     }
@@ -470,13 +412,9 @@ impl VegetationDrawer {
                 &far_buffers,
                 &[],
             ),
-            grass: create_pipeline(
-                grass_module,
-                [frame_layout, &self.grass_layout],
-                ["vertex_grass", "fragment_grass"],
-                &[Some(GRASS_CLUMP_BUFFER)],
-                &targets,
-            ),
+            grass: self
+                .grass
+                .create_pipeline(device, frame_layout, grass_module),
         }
     }
 
@@ -637,13 +575,12 @@ impl VegetationDrawer {
     /// For a change of route. The models stay.
     pub fn clear(&mut self) {
         self.tiles.clear();
-        self.patches.clear();
         self.near_draws.clear();
         self.far_draws.clear();
-        self.grass_draws.clear();
+        self.grass.clear();
     }
 
-    /// Replaces the plants of the tile, and lets its grass grow again. Returns the previous ones.
+    /// Replaces the plants of the tile. Returns the previous ones.
     pub fn replace_tile(&mut self, planted: PlantedTile) -> PlantedTile {
         let PlantedTile {
             coordinates,
@@ -653,12 +590,6 @@ impl VegetationDrawer {
             .tiles
             .iter_mut()
             .find_map(|tile| tile.take_if(|known| known.coordinates == coordinates));
-        for patch in &mut self.patches {
-            patch.take_if(|known| {
-                let middle = known.coordinates.corner() + GRASS_PATCH_SIZE / 2.0;
-                TileCoordinates::containing(middle) == coordinates
-            });
-        }
         if let Some(tile) = content {
             let place = tile.place.index;
             if self.tiles.len() <= place {
@@ -672,8 +603,7 @@ impl VegetationDrawer {
         }
     }
 
-    /// Makes the grass around the camera, a few patches at a time. To be called once per frame, after
-    /// `air` is updated.
+    /// Orders the grass around the camera, and shows what is ready. Once per frame.
     pub fn grow_grass(
         &mut self,
         queue: &wgpu::Queue,
@@ -681,78 +611,7 @@ impl VegetationDrawer {
         field: &GrassField,
         terrain: &Terrain,
     ) {
-        let seconds = self.air.seconds;
-        if let Some((previous_seconds, previous_camera)) =
-            self.grass_viewer.replace((seconds, camera))
-        {
-            let elapsed = seconds - previous_seconds;
-            let speed = camera.distance(previous_camera) / elapsed;
-            if elapsed > 0.0 && speed < FASTEST_CAMERA {
-                let progress = (elapsed as f32 * 1.5).min(1.0);
-                self.viewer_speed += (speed as f32 - self.viewer_speed) * progress;
-            }
-        }
-
-        let viewer = DVec2::new(camera.x, camera.z);
-        let ground_height = terrain.ground_height(camera.x, -camera.z);
-        let is_near_ground =
-            ground_height.is_some_and(|height| (camera.y - height).abs() < GRASS_RANGE);
-        let farthest = GRASS_RANGE + PATCH_MARGIN;
-        for patch in &mut self.patches {
-            patch.take_if(|known| {
-                !is_near_ground
-                    || distance_to_patch(viewer, known.coordinates) > farthest + PATCH_MARGIN
-            });
-        }
-        if !is_near_ground {
-            return;
-        }
-        let first = PatchCoordinates::containing(viewer - farthest);
-        let last = PatchCoordinates::containing(viewer + farthest);
-        let mut missing: Vec<(f64, PatchCoordinates)> = (first.south..=last.south)
-            .flat_map(|south| {
-                (first.east..=last.east).map(move |east| PatchCoordinates { east, south })
-            })
-            .map(|patch| (distance_to_patch(viewer, patch), patch))
-            .filter(|(distance, patch)| {
-                *distance <= farthest
-                    && !self
-                        .patches
-                        .iter()
-                        .flatten()
-                        .any(|known| known.coordinates == *patch)
-            })
-            .collect();
-        missing.sort_by(|(first, _), (second, _)| first.total_cmp(second));
-        // After a jump, everything is needed at once.
-        let is_arriving = self.patches.iter().all(Option::is_none);
-        let most_patches = if is_arriving {
-            MOST_PATCHES
-        } else {
-            NEW_PATCHES_PER_FRAME
-        };
-        for (_, coordinates) in missing.into_iter().take(most_patches) {
-            let Some(mut patch) = field.grow(coordinates, terrain) else {
-                continue;
-            };
-            let Some(place) = free_place(&mut self.patches, MOST_PATCHES) else {
-                return;
-            };
-            for clump in &mut patch.clumps {
-                clump.patch = place as u8;
-            }
-            let offset = place * GRASS_CLUMPS_PER_PATCH * size_of::<GrassClump>();
-            queue.write_buffer(
-                &self.clump_buffer,
-                offset as wgpu::BufferAddress,
-                bytemuck::cast_slice(&patch.clumps),
-            );
-            self.patches[place] = Some(UploadedPatch {
-                coordinates,
-                origin: patch.origin,
-                ranks: patch.clumps.iter().map(|clump| clump.rank).collect(),
-            });
-        }
+        self.grass.update(queue, camera, field, terrain);
     }
 
     /// Chooses what the passes of the frame will draw.
@@ -764,7 +623,7 @@ impl VegetationDrawer {
     ) {
         self.near_draws.clear();
         self.far_draws.clear();
-        self.grass_draws.clear();
+        self.grass.forget_draws();
         self.tile_origins.clear();
         if content.is_material_test {
             return;
@@ -789,35 +648,14 @@ impl VegetationDrawer {
         );
         self.write_near_plants(device, queue);
 
-        let mut patch_origins = vec![Vec4::ZERO; self.patches.len()];
-        for (place, patch) in self.patches.iter().enumerate() {
-            let Some(patch) = patch else { continue };
-            let origin = (patch.origin - camera.position).as_vec3();
-            patch_origins[place] = origin.extend(0.0);
-            let half_side = GRASS_PATCH_SIZE as f32 / 2.0;
-            let middle = origin + Vec3::new(half_side, 0.0, half_side);
-            if !frustum.touches_sphere(middle, half_side * 2.0) {
-                continue;
-            }
-            let viewer = DVec2::new(camera.position.x, camera.position.z);
-            let distance = distance_to_patch(viewer, patch.coordinates) as f32;
-            let share = uniforms.grass_share * grass_share(distance);
-            let count = drawn_count(&patch.ranks, |rank| *rank, share);
-            if count > 0 {
-                let first = (place * GRASS_CLUMPS_PER_PATCH) as u32;
-                self.grass_draws.push(first..first + count);
-            }
-        }
-        queue.write_buffer(
-            &self.patch_origin_buffer,
-            0,
-            bytemuck::cast_slice(&patch_origins),
-        );
+        self.grass
+            .prepare_frame(queue, camera.position, self.viewer_speed, &frustum);
     }
 
     fn uniforms(&mut self, camera: DVec3, zoom: f32, is_remembered: bool) -> VegetationUniforms {
         let air = &self.air;
         let mut elapsed = 0.0;
+        let mut camera_movement = Vec3::ZERO;
         // The images of a screenshot all show the same instant.
         if is_remembered {
             let since_last = air.seconds - self.previous_seconds.unwrap_or(air.seconds);
@@ -825,6 +663,15 @@ impl VegetationDrawer {
                 elapsed = since_last;
             }
             self.previous_seconds = Some(air.seconds);
+            let movement = camera - self.previous_camera.replace(camera).unwrap_or(camera);
+            if movement.length() < LARGEST_CAMERA_MOVEMENT {
+                camera_movement = movement.as_vec3();
+                if elapsed > 0.0 {
+                    let speed = (movement.length() / elapsed) as f32;
+                    let progress = (elapsed * SPEED_SMOOTHING).min(1.0) as f32;
+                    self.viewer_speed += (speed - self.viewer_speed) * progress;
+                }
+            }
         }
         let repeated = |position: DVec2| position.rem_euclid(DVec2::splat(GUST_PERIOD)).as_vec2();
         let travel = |seconds: f64| repeated(air.wind * GUST_SPEED * seconds);
@@ -857,10 +704,11 @@ impl VegetationDrawer {
             time: air.seconds.rem_euclid(TIME_PERIOD) as f32,
             elapsed: elapsed as f32,
             zoom,
-            grass_share: 1.0 / (1.0 + self.viewer_speed / SPEED_OF_HALF_GRASS),
             vehicle_count: vehicles.len() as u32,
-            padding: [0; 3],
+            camera_movement,
+            padding: 0.0,
             vehicles: wakes,
+            grass_levels: level_values(self.viewer_speed),
         }
     }
 
@@ -973,17 +821,7 @@ impl VegetationDrawer {
                 }
             }
         }
-        if !self.grass_draws.is_empty() {
-            render_pass.set_pipeline(&pipelines.grass);
-            render_pass.set_bind_group(1, &self.grass_bind_group, &[]);
-            render_pass
-                .set_index_buffer(self.tuft_index_buffer.slice(..), wgpu::IndexFormat::Uint16);
-            render_pass.set_vertex_buffer(0, self.clump_buffer.slice(..));
-            let index_count = u32::from(BLADES_PER_TUFT) * 15;
-            for instances in &self.grass_draws {
-                render_pass.draw_indexed(0..index_count, 0, instances.clone());
-            }
-        }
+        self.grass.draw(render_pass, &pipelines.grass);
         // Last, because they write their own depth: the graphics card cannot skip those hidden by
         // what comes later.
         self.draw_impostors(render_pass, &pipelines.impostors, &self.far_draws);
@@ -1241,18 +1079,6 @@ fn write_levels(
     }
 }
 
-/// The first empty place, or a new one. Nothing when there are already `most_places`.
-fn free_place<T>(places: &mut Vec<Option<T>>, most_places: usize) -> Option<usize> {
-    if let Some(place) = places.iter().position(Option::is_none) {
-        return Some(place);
-    }
-    if places.len() == most_places {
-        return None;
-    }
-    places.push(None);
-    Some(places.len() - 1)
-}
-
 /// Around the plants of a square, relative to the camera. Nothing when there are none.
 fn cell_sphere(index: usize, cell: &PlantCell, tile_origin: Vec3) -> Option<(Vec3, f32)> {
     if cell.tall.is_empty() && cell.low.is_empty() {
@@ -1284,11 +1110,6 @@ fn drawn_count<T>(sorted: &[T], rank: impl Fn(&T) -> u8, share: f32) -> u32 {
     sorted.partition_point(|item| f32::from(rank(item)) / 255.0 < share * 1.125) as u32
 }
 
-/// Same as in shaders/grass.wgsl, at a standstill.
-fn grass_share(distance: f32) -> f32 {
-    (DENSE_RANGE / distance.max(0.1)).min(1.0).powf(1.2)
-}
-
 fn add_range(draws: &mut Vec<PlantRange>, tile: usize, instances: Range<u32>) {
     if instances.is_empty() {
         return;
@@ -1303,22 +1124,6 @@ fn add_range(draws: &mut Vec<PlantRange>, tile: usize, instances: Range<u32>) {
     draws.push(PlantRange { tile, instances });
 }
 
-/// Horizontal, zero inside the patch.
-fn distance_to_patch(position: DVec2, patch: PatchCoordinates) -> f64 {
-    let corner = patch.corner();
-    position.distance(position.clamp(corner, corner + GRASS_PATCH_SIZE))
-}
-
-/// Of all the blades of a tuft. Each one has two corners at three heights, then its tip.
-fn tuft_indices() -> Vec<u16> {
-    (0..BLADES_PER_TUFT)
-        .flat_map(|blade| {
-            [0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4, 4, 5, 6]
-                .map(|corner| blade * VERTICES_PER_BLADE + corner)
-        })
-        .collect()
-}
-
 fn create_near_buffer(device: &wgpu::Device, size: wgpu::BufferAddress) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("near plants"),
@@ -1331,6 +1136,7 @@ fn create_near_buffer(device: &wgpu::Device, size: wgpu::BufferAddress) -> wgpu:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vegetation::{GrassBlade, GrassInstance};
 
     #[test]
     fn ranges_that_follow_one_another_are_drawn_together() {
@@ -1351,7 +1157,13 @@ mod tests {
         assert_eq!(std::mem::offset_of!(VariantUniforms, impostor_corner), 32);
         assert_eq!(size_of::<VariantUniforms>(), 48);
         assert_eq!(size_of::<PlantInstance>(), 16);
-        assert_eq!(size_of::<GrassClump>(), 16);
+        assert_eq!(
+            std::mem::offset_of!(VegetationUniforms, camera_movement),
+            48
+        );
+        assert_eq!(std::mem::offset_of!(VegetationUniforms, grass_levels), 320);
+        assert_eq!(size_of::<GrassInstance>(), 16);
+        assert_eq!(size_of::<GrassBlade>(), 32);
     }
 
     #[test]
