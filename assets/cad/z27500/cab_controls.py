@@ -4,82 +4,107 @@ import math
 
 from ..shared.facets import FacetMesh
 from .cab_dials import DIALS
-from .cab_shapes import along_panel, cap, collar, disc, knob, pointer, sphere
+from .cab_shapes import along_panel, body, cap, collar, disc, knob, pointer, sphere, turned_to
 
 
 def power():
     mesh = FacetMesh()
     # Hub that sticks out of the side of the document rest.
-    mesh.turned("black_plastic", "x", (0, 0, 0), [(28, 0), (28, 17), (-24, 17), (-27, 14), (-27, 0)], 20)
+    hub = [(28, 0), (28, 17.5), (-22, 17.5), (-25.4, 16.4), (-27, 14), (-27, 5), (-25.6, 4), (-25.6, 0)]
+    mesh.turned("satin_plastic", "x", (0, 0, 0), hub, 40)
     lean = math.radians(10)
-    top = (-6, 106 * math.sin(lean), 106 * math.cos(lean))
-    mesh.bar("bare_steel", [(-6, 0, 0), top], 11, 10)
-    sphere(mesh, "black_gloss", top, 24.5, 24, 12)
+    along = lambda length: (-6, length * math.sin(lean), length * math.cos(lean))
+    mesh.bar("brushed_steel", [along(0), along(106)], 11, 20)
+    mesh.bar("satin_plastic", [along(16.4), along(20)], 17, 24)
+    mesh.bar("satin_plastic", [along(78), along(88)], 15, 24)
+    sphere(mesh, "gloss_plastic", along(106), 24.5, 40, 20)
     return mesh
 
 
 def brake():
+    """Handle that swings in its slot: a flat foot, then a tapered rod with a small ball."""
     mesh = FacetMesh()
-    mesh.bar("black_gloss", [(0, 0, 60), (0, 0, 135), (0, 0, 172)], 12, 10)
-    sphere(mesh, "black_gloss", (0, 0, 176), 9, 14, 8)
-    mesh.box("black_plastic", (-9, 9), (-9, 9), (70, 96), without=("bottom",))
+    stations = [(60, 6, 11), (88, 6, 11), (98, 5.6, 9), (104, 5.4, 6), (108, 5.4, 5.4)]
+    body(mesh, "gloss_plastic", [((0, 0, z), (0, b, 0), (a, 0, 0)) for z, a, b in stations], 20, 0.8)
+    rod = [(106, 0), (106, 5.6), (120, 5), (150, 5.6), (162, 6.4), (166, 6), (168, 4.6), (170, 0)]
+    mesh.turned("gloss_plastic", "z", (0, 0, 0), rod, 24)
+    sphere(mesh, "gloss_plastic", (0, 0, 176), 9, 24, 14)
     return mesh
 
 
 def reverser():
+    """Paddle on a round axis."""
     mesh = FacetMesh()
-    mesh.turned("black_plastic", "x", (0, 0, 0), [(22, 0), (22, 14), (-14, 14), (-14, 0)], 16)
-    outline = [(-10, 0), (10, 0), (8, 34), (15, 58), (14, 72), (6, 80), (-6, 80), (-14, 72), (-15, 58), (-8, 34)]
-    mesh.prism("black_gloss", "y", [(x - 4, z) for x, z in outline], (-6, 6))
+    mesh.turned("satin_plastic", "x", (0, 0, 0), [(22, 0), (22, 14), (-12, 14), (-14, 12.4), (-14, 0)], 32)
+    stations = [(4, 9, 6), (16, 8, 6), (34, 8.4, 6), (48, 12, 6.4), (60, 15.4, 6.6), (72, 15, 6.2), (79, 11, 5), (82, 5, 3)]
+    body(mesh, "gloss_plastic", [((-4, 0, z), (a, 0, 0), (0, b, 0)) for z, a, b in stations], 24, 0.62)
     return mesh
 
 
 def emergency():
     mesh = FacetMesh()
-    profile = [(9, 0), (9, 21), (15, 26), (21, 27), (27, 23), (31, 24), (37, 30), (43, 31), (48, 28), (51, 20), (52, 0)]
-    mesh.turned("button_red", "z", (0, 0, 0), profile, 28)
-    disc(mesh, "button_white", 0, 0, 52.4, 9, 16)
+    profile = [
+        (9, 0), (9, 21), (13, 24.6), (17, 26.6), (21, 27), (24, 26), (26.6, 23.4), (28.6, 22.6), (30.6, 23.6), (33, 27), (36, 29.6),
+        (39.6, 31), (43, 31), (46, 30), (48.6, 27.4), (50.6, 23), (51.8, 16), (52, 9.6), (51.4, 9), (51.4, 0),
+    ]  # fmt: skip
+    mesh.turned("button_red", "z", (0, 0, 0), profile, 56)
+    disc(mesh, "button_white", 0, 0, 51.9, 8.8, 32)
     return mesh
 
 
 def horn():
     mesh = FacetMesh()
-    bellows = [(-8, 0), (-8, 21), (0, 21), (3, 16), (6, 20), (9, 15), (12, 19), (15, 14), (18, 18), (21, 13), (24, 0)]
-    mesh.turned("rubber", "z", (0, 0, 0), bellows, 20)
-    mesh.turned("black_gloss", "z", (0, 0, 0), [(20, 0), (20, 9), (45, 11.5), (62, 14), (70, 13), (76, 9), (79, 0)], 20)
+    # Down the middle, then a bellows of four folds and the shaft.
+    bellows = [(-8, 0), (-8, 21), (0, 21)]
+    for fold in range(4):
+        z, radius = 1.6 + fold * 5.6, 20.4 - fold * 1.7
+        bellows += [(z, radius - 5), (z + 1.2, radius - 5), (z + 2.6, radius - 0.6), (z + 3.6, radius), (z + 4.6, radius - 0.6)]
+    mesh.turned("bellows_rubber", "z", (0, 0, 0), [*bellows, (25, 11), (25, 0)], 32)
+    grip = [(20, 0), (20, 9.4), (30, 9.4), (40, 10.6), (52, 12.6), (62, 14), (68, 13.8), (73, 12), (77, 8.4), (78.6, 4.4), (79, 0)]
+    mesh.turned("gloss_plastic", "z", (0, 0, 0), grip, 32)
     return mesh
 
 
 def pantograph():
-    """Knob with a red top; the white mark points to O."""
+    """Milled knob with a red top; the white mark points to O."""
     mesh = FacetMesh()
-    mesh.turned("black_gloss", "z", (0, 0, 0), [(0, 0), (0, 34), (4, 34), (8, 29), (40, 24), (42, 0)], 28)
-    mesh.turned("button_red", "z", (0, 0, 0), [(41, 0), (41, 23.5), (48, 23.5), (50, 21), (50, 0)], 28)
+    mesh.turned("gloss_plastic", "z", (0, 0, 0), [(0, 0), (0, 34), (3, 34), (4.6, 32.6), (6, 29.6), (38, 25), (41, 23.6), (41, 0)], 48)
+    mesh.turned("button_red", "z", (0, 0, 0), [(40, 0), (40, 22.6), (46.6, 22.6), (48.6, 21.6), (49.8, 19), (50, 12), (50, 0)], 48)
+    for index in range(12):
+        angle = math.tau * index / 12
+        reach = lambda radius, side: (radius * math.cos(angle) - side * math.sin(angle), radius * math.sin(angle) + side * math.cos(angle))
+        low, high = [(*reach(a, b), 7) for a, b in ((28, -2.4), (31, -1.6), (31, 1.6), (28, 2.4))], [(*reach(a, b), 37) for a, b in ((23, -2), (26, -1.3), (26, 1.3), (23, 2))]
+        sides = [[low[k], low[(k + 1) % 4], high[(k + 1) % 4], high[k]] for k in range(4)]
+        mesh.closed("gloss_plastic", [low[::-1], high, *([a, b, c] for a, b, c, _ in sides), *([a, c, d] for a, _, c, d in sides)])
     turn = math.radians(83)
     along, across = (math.sin(turn), -math.cos(turn)), (math.cos(turn), math.sin(turn))
-    corners = [(a * along[0] + b * across[0], a * along[1] + b * across[1]) for a, b in ((22, -3), (36, -3), (36, 3), (22, 3))]
-    mesh.prism("needle_white", "z", corners, (0.5, 5))
+    corners = [(a * along[0] + b * across[0], a * along[1] + b * across[1]) for a, b in ((25, -2.4), (36, -2.4), (36, 2.4), (25, 2.4))]
+    mesh.prism("needle_white", "z", corners, (0.5, 4.6))
     return mesh
 
 
 def breaker():
     """Flip switch, straight out of the panel in its middle position."""
     mesh = FacetMesh()
-    mesh.prism("grey_plastic", "x", [(-6, 0), (6, 0), (4, 20), (3, 24), (-3, 24), (-4, 20)], (-7, 7))
+    outline = [(-7, -1), (7, -1), (5, 10), (5.4, 19), (4.4, 24), (1.6, 26), (-1.6, 26), (-4.4, 24), (-5.4, 19), (-5, 10)]
+    mesh.prism("switch_plastic", "x", outline, (-6.8, 6.8))
+    for side in (-1, 1):
+        for z in (15, 18.4):
+            mesh.box("switch_plastic", (-6.8, 6.8), (side * 4.6, side * 6), (z, z + 1.5))
     return along_panel("outer_left", mesh)
 
 
 def rocker():
     """Seen from the driver, a shallow V: one half sticks out in each position."""
     mesh = FacetMesh()
-    outline = [(-13, 0), (13, 0), (13, 5), (0, 3.6), (-13, 5)]
-    mesh.prism("black_plastic", "y", outline, (-9, 9))
+    outline = [(-13, 0), (13, 0), (13, 4.4), (12.4, 5), (0, 3.6), (-12.4, 5), (-13, 4.4)]
+    mesh.prism("satin_plastic", "y", outline, (-9, 9))
     face = lambda u, v: (u, v, 3.6 + 1.4 * abs(u) / 13 + 0.25)
     u = 6.6
     mesh.polygon("needle_white", [face(u, -3), face(u + 0.7, -3), face(u + 0.7, 3), face(u, 3)])
-    ring = [(math.cos(math.tau * k / 10), math.sin(math.tau * k / 10)) for k in range(10)]
-    for k in range(10):
-        (a, b), (c, d) = ring[k], ring[(k + 1) % 10]
+    ring = [(math.cos(math.tau * k / 20), math.sin(math.tau * k / 20)) for k in range(20)]
+    for k in range(20):
+        (a, b), (c, d) = ring[k], ring[(k + 1) % 20]
         mesh.patch("needle_white", [face(-7 + 2 * a, 2.6 * b), face(-7 + 2.8 * a, 3.4 * b), face(-7 + 2.8 * c, 3.4 * d), face(-7 + 2 * c, 2.6 * d)])
     return along_panel("rest_front", mesh)
 
@@ -92,7 +117,7 @@ def bar(material):
 
 
 def ring(mesh, material, radius, width):
-    collar(mesh, material, 0, 0, [(0, radius), (0, radius - width)], 18)
+    collar(mesh, material, 0, 0, [(0, radius), (0, radius - width)], 32)
 
 
 def glyph(name):
@@ -134,8 +159,8 @@ GLYPH_MATERIALS = {
 
 def lens(panel, material, radius, height):
     mesh = FacetMesh()
-    collar(mesh, material, 0, 0, [(-4, radius), (height * 0.5, radius), (height, radius * 0.6)], 20)
-    disc(mesh, material, 0, 0, height, radius * 0.6, 20)
+    collar(mesh, material, 0, 0, [(-4, radius), (height * 0.4, radius), (height * 0.75, radius * 0.86), (height, radius * 0.5)], 32)
+    disc(mesh, material, 0, 0, height, radius * 0.5, 32)
     return along_panel(panel, mesh)
 
 
@@ -148,7 +173,7 @@ def screen(panel, width, height):
 def needles():
     start = {name: dial.zero_angle for name, dial in DIALS.items()}
     return {
-        "needle_speed": along_panel("centre", pointer("needle_white", 45, 10, 3.2, 1.6, start["speed"], 7)),
+        "needle_speed": along_panel("centre", pointer("needle_white", 45, 5, 3.2, 1.6, start["speed"], 7)),
         "needle_set_speed": along_panel("right", pointer("needle_yellow", 33, 0, 3.4, 2.4, start["set_speed"], 9)),
         "needle_main_reservoir": along_panel("left", pointer("needle_white", 34, 9, 2.4, 1, start["main_reservoir"], 4)),
         "needle_brake_pipe": along_panel("left", pointer("needle_white", 43, 11, 2.8, 1.2, start["brake_pipe"], 5)),
@@ -162,8 +187,7 @@ def equalising(angle):
     mesh = FacetMesh()
     mesh.prism("needle_yellow", "z", [(-5, 36), (5, 36), (0, 46)], (0, 1))
     mesh.prism("needle_yellow", "z", [(-0.6, 6), (0.6, 6), (0.6, 36), (-0.6, 36)], (0, 0.8))
-    turn = math.radians(-angle)
-    return mesh.mapped(lambda p: (p[0] * math.cos(turn) - p[1] * math.sin(turn), p[0] * math.sin(turn) + p[1] * math.cos(turn), p[2]))
+    return turned_to(mesh, angle)
 
 
 def controls():

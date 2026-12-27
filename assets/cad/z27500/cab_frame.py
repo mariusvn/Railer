@@ -116,6 +116,7 @@ PANELS = {
     "keyboard": Panel((-608, 375, 26), (0.203, 0.084, 0.976), (-0.904, -0.375, 0.206)),
     "cabinet": Panel((-1095, 820, -120), (1, 0, 1)),
     "breakers": Panel((-1000, 820, -560), (1, 0, 0)),
+    "bulkhead": Panel((0, BULKHEAD, 0), (0, -1, 0)),
 }
 for name in ("left", "outer_left", "overhead_left"):
     PANELS[name.replace("left", "right")] = PANELS[name].mirrored()
