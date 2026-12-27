@@ -56,6 +56,10 @@ All on Wikimedia Commons, CC BY-SA 4.0 unless noted.
 | [Gare 2023 04](https://commons.wikimedia.org/wiki/File:Gare_de_Sète_2023_04.jpg) | 360° view from the central island |
 | [Gare 2023 13](https://commons.wikimedia.org/wiki/File:Gare_de_Sète_2023_13.jpg), [SNCF 03](https://commons.wikimedia.org/wiki/File:Sete_Gare_SNCF_03.JPG) (CC0), [marquises, voie C](https://commons.wikimedia.org/wiki/File:Gare_de_Sète_sous_les_marquises_depuis_la_voie_C_(2018).JPG) | Inside the shed: count of the arches and columns |
 | [TER TGV 2026 28](https://commons.wikimedia.org/wiki/File:Sète_TER_TGV_2026_28.jpg) | Column up close, joinery in 2026 |
+| [Station 2025 4](https://commons.wikimedia.org/wiki/File:Sète_station_2025_4.jpg) in full size | Mouldings of the frames, panels of the doors, carved attic, numerals of the clock |
+| [TER en gare de Sète](https://commons.wikimedia.org/wiki/File:TER_EN_GARE_DE_SETE_(17085009151).jpg) in full size (CC BY 2.0) | Rivets, slots, fins with their holes, scalloped red board |
+| [Gare 2023 12](https://commons.wikimedia.org/wiki/File:Gare_de_Sète_2023_12.jpg), [2023 13](https://commons.wikimedia.org/wiki/File:Gare_de_Sète_2023_13.jpg) in full size | 12 slots per half bay, struts and nodes of the trusses, wall posts with collars, ribs of the roof, corrugated rooflights |
+| [TER TGV 2026 28](https://commons.wikimedia.org/wiki/File:Sète_TER_TGV_2026_28.jpg) in full size | Column with eight sides, its fluted band and pedestal, straps, loudspeaker |
 | [TER TGV 2026 21](https://commons.wikimedia.org/wiki/File:Sète_TER_TGV_2026_21.jpg), [22](https://commons.wikimedia.org/wiki/File:Sète_TER_TGV_2026_22.jpg), [23](https://commons.wikimedia.org/wiki/File:Sète_TER_TGV_2026_23.jpg), [35](https://commons.wikimedia.org/wiki/File:Sète_TER_TGV_2026_35.jpg), [36](https://commons.wikimedia.org/wiki/File:Sète_TER_TGV_2026_36.jpg) | Footbridge: position of the stairs and lifts, heights only |
 
 No good photo was found of the outside of the arcade wall, the east end wall of the building without its fence, or the roofs from close up.
@@ -93,6 +97,9 @@ No good photo was found of the outside of the arcade wall, the east end wall of 
 | Gable beam above rail | 6.75 to 7.5 m | estimated, photo |
 | Rooflights | 78.6 x 5.9 m each | estimated, orthophoto |
 | Trusses, purlins, tie rods, brackets, mouldings | see the scripts | estimated from photos |
+| Slots of the beam over the columns | 24 per bay, every 0.148 m | counted, pitch measured on the photo |
+| Columns | 0.23 m across the flats, pedestal 0.38 m | measured on photos, about ±5 % |
+| Ribs of the roof | every 0.22 m | estimated, reduced from about 0.2 m for the triangle budget |
 | Footbridge, span and width | 71 m and 4 m | confirmed, town and contractor |
 | Footbridge, deck above rail | 8.4 m | confirmed to about 0.5 m, BD TOPO altitude 12.0 m |
 | Footbridge, top of the arches above rail | 14.6 m | estimated, shadow on the orthophoto |
@@ -103,23 +110,17 @@ No good photo was found of the outside of the arcade wall, the east end wall of 
 - **Footbridge**: the 2024 one is protected by the rights of its architect. The model is a plain arch footbridge of the same position, span, width and heights. The shape of the arches, their feet, the cross tubes, the screens, the railings and the lift towers are ours on purpose. Do not make it closer to the photos.
 - No SNCF logo, brand or shop sign. "GARE DE SETE" is kept, without the logo that follows it.
 - The murals in the arcade are recent art: the arches are left open.
-- The carved scrolls, garlands, coat of arms and rustication are simplified.
-- Platform furniture, lamps, screens and the fence and shelter at the east end are left out.
+- The carved scrolls, leaves, garlands, children beside the clock and coat of arms are simplified shapes.
+- The entrance is modelled closed. The clock is stopped.
+- Signs, screens, cameras and the fence and shelter at the east end are left out. Floodlights and loudspeakers are in the shed model: their type is on the photos, their exact number and places are estimated.
 
 ## Rebuilding
 
-From the project root:
+From the project root. One command builds a model with its three levels of detail: `optimize_building.py` runs the script inside Blender. `cad run` is not used for buildings, see the top of `sete_station/structure_shapes.py`.
 
 ```powershell
-cad run assets/cad/sete_station/sete_station.py
-cad run assets/cad/sete_station/sete_train_shed.py
-cad run assets/cad/sete_station/sete_footbridge.py
-
 $blender = "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe"
-foreach ($model in @(("sete_station", 60000), ("sete_train_shed", 40000), ("sete_footbridge", 15000))) {
-    $name, $budget = $model
-    & $blender --background --factory-startup --python assets/blender/optimize_building.py -- --input build/cad/$name.glb build/cad/${name}_lod1.glb build/cad/${name}_lod2.glb --output content-packs/structures/$name/model.glb --max-triangles $budget --expect $name
-}
+& $blender --background --factory-startup --python assets/blender/optimize_building.py -- --script assets/cad/sete_station/sete_station.py --model sete_station --output content-packs/structures/sete_station/model.glb --max-triangles 200000 --expect sete_station
+& $blender --background --factory-startup --python assets/blender/optimize_building.py -- --script assets/cad/sete_station/sete_train_shed.py --model sete_train_shed --output content-packs/structures/sete_train_shed/model.glb --max-triangles 350000 --expect sete_train_shed
+& $blender --background --factory-startup --python assets/blender/optimize_building.py -- --script assets/cad/sete_station/sete_footbridge.py --model sete_footbridge --output content-packs/structures/sete_footbridge/model.glb --max-triangles 60000 --expect sete_footbridge
 ```
-
-Each script exports three levels of detail. `optimize_building.py` puts them in one file, because the decimation of `optimize.py` ruins walls and trusses.

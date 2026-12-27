@@ -60,16 +60,15 @@ No close photo of the racks, of the south platform or of the west bank from the 
 
 ## Simplifications
 
-- Rivets, the lacing of small members, the toothed racks, cables, ladders and the rigid supports of the overhead line are left out.
+- Rivets are only on the gussets and the lower chords. The lacing of small members, the toothed racks, cables, ladders and the rigid supports of the overhead line are left out.
 - The machinery is a plain platform with a housing, and one gear wheel on each side.
 - The west lattice portal is simplified, from one distant photo.
 
 ## Rebuilding
 
-From the project root. The script uses `../sete_station/structure_shapes.py`.
+From the project root. One command builds a model with its three levels of detail: `optimize_building.py` runs the script inside Blender. `cad run` is not used for buildings, see the top of `sete_station/structure_shapes.py`.
 
 ```powershell
-cad run assets/cad/foch_bridge/foch_bridge.py
-
-& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --factory-startup --python assets/blender/optimize_building.py -- --input build/cad/foch_bridge.glb build/cad/foch_bridge_lod1.glb build/cad/foch_bridge_lod2.glb --output content-packs/structures/foch_bridge/model.glb --max-triangles 40000 --expect foch_bridge bascule_span
+$blender = "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe"
+& $blender --background --factory-startup --python assets/blender/optimize_building.py -- --script assets/cad/foch_bridge/foch_bridge.py --model foch_bridge --output content-packs/structures/foch_bridge/model.glb --max-triangles 60000 --expect foch_bridge bascule_span
 ```

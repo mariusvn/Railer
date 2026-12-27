@@ -8,17 +8,15 @@ import math
 import sys
 from pathlib import Path
 
-from cad import export, model
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sete_station"))
+from lettering import LETTER_STROKES, LETTER_WIDTHS, ribbon  # noqa: E402
 from structure_shapes import (  # noqa: E402
-    APPEARANCES, Structure, arc, box, polyhedron, prism, round_bar, swept,
+    APPEARANCES, ARRISES, Solid, Structure, arc, beam, box, dome, moulding, pipe, polyhedron, prism, rivet, round_bar, swept,
+    tile_ends, tile_row, turned, upright,
 )  # fmt: skip
 
-RAW_EXPORTS = Path(__file__).resolve().parents[3] / "build/cad"
 APPEARANCES.update({
     "render_pale_cream": ("#D9CDB2", 0.0, 0.92),
-    "weathered_stone": ("#A39A8A", 0.0, 0.95),
     "rubble_stone": ("#857C70", 0.0, 0.95),
     "pink_limestone": ("#C2A78E", 0.0, 0.92),
     "painted_iron_ochre": ("#B0934A", 0.0, 0.7),
@@ -29,7 +27,11 @@ APPEARANCES.update({
     "clock_dark": ("#1C2433", 0.0, 0.3),
     "clock_yellow": ("#D8CC52", 0.0, 0.5),
 })  # fmt: skip
-CREAM, STONE, JOINERY, GLAZING = "render_pale_cream", "weathered_stone", "joinery_brown", "glazing_dark"
+ARRISES.update({
+    "render_pale_cream": 0.01, "rubble_stone": 0.02, "pink_limestone": 0.012, "painted_iron_ochre": 0.004, "joinery_brown": 0.006,
+})  # fmt: skip
+CREAM, STONE, MASONRY = "render_pale_cream", "carved_weathered_stone", "weathered_stone"
+JOINERY, GLAZING = "joinery_brown", "glazing_dark"
 
 # PLATFORM is the paving at the foot of the wall, a little lower than the edge of the platform.
 STREET, PLATFORM, FLAT_ROOF = -4.55, 0.12, -0.2
@@ -50,19 +52,6 @@ STREET_ARCHES = (-1.9, 2.2, 6.3, 10.4)
 
 GARDEN_WALL, CLOCK_X = 5.3, -22.0
 GARDEN_WALL_START = -29.6
-
-LETTER_STROKES = {
-    "F": [(0.1, 0, 0.1, 1), (0.1, 1, 0.75, 1), (0.1, 0.52, 0.65, 0.52)],
-    "R": [(0.1, 0, 0.1, 1), (0.1, 1, 0.75, 0.95), (0.75, 0.95, 0.75, 0.5), (0.75, 0.5, 0.1, 0.48), (0.4, 0.48, 0.85, 0)],
-    "O": [(0.5, 1, 0.1, 0.7), (0.1, 0.7, 0.1, 0.3), (0.1, 0.3, 0.5, 0), (0.5, 0, 0.9, 0.3), (0.9, 0.3, 0.9, 0.7),
-          (0.9, 0.7, 0.5, 1)],
-    "N": [(0.1, 0, 0.1, 1), (0.1, 1, 0.85, 0), (0.85, 0, 0.85, 1)],
-    "T": [(0.45, 0, 0.45, 1), (0.05, 1, 0.85, 1)],
-    "I": [(0.4, 0, 0.4, 1)],
-    "G": [(0.9, 0.85, 0.5, 1), (0.5, 1, 0.1, 0.7), (0.1, 0.7, 0.1, 0.3), (0.1, 0.3, 0.5, 0), (0.5, 0, 0.9, 0.15),
-          (0.9, 0.15, 0.9, 0.48), (0.9, 0.48, 0.55, 0.48)],
-    "A": [(0, 0, 0.5, 1), (0.5, 1, 1, 0), (0.2, 0.35, 0.8, 0.35)],
-}  # fmt: skip
 
 
 class Plane:
@@ -87,18 +76,13 @@ class Plane:
         self.plate(material, [(left, low), (right, low), (right, high), (left, high)], proud, inwards)
 
     def word(self, material, text, centre, base, height, width, proud, thickness=0.025, depth=0.03):
-        advance = width / len(text)
+        gap = 0.3
+        squeeze = width / (height * (sum(LETTER_WIDTHS[letter] + gap for letter in text) - gap))
         left = centre - width / 2
-        for index, letter in enumerate(text):
-            for x0, h0, x1, h1 in LETTER_STROKES[letter]:
-                run, climb = (x1 - x0) * advance * 0.78, (h1 - h0) * height
-                length = math.hypot(run, climb)
-                side = (-climb / length * thickness, run / length * thickness)
-                start = (left + advance * index + (x0 + 0.1) * advance * 0.78, base + h0 * height)
-                end = (start[0] + run, start[1] + climb)
-                outline = [(point[0] + sign * side[0], point[1] + sign * side[1])
-                           for point, sign in ((start, 1), (end, 1), (end, -1), (start, -1))]  # fmt: skip
-                self.plate(material, outline, proud + depth, -proud)
+        for letter in text:
+            place = lambda across, up, left=left: self.point(left + across * height * squeeze, base + up * height, proud)
+            self.structure.add(material, *ribbon(LETTER_STROKES[letter], place, (*self.outside, 0), thickness, depth))
+            left += (LETTER_WIDTHS[letter] + gap) * height * squeeze
 
 
 def basket_arch(centre, half_width, sill, crown, rise, steps):
@@ -140,7 +124,7 @@ class StreetFront:
         """Wall or moulding that follows the front. Openings: outlines of `basket_arch`, standing on the bottom."""
         low, high = heights
         first, last = extent or (0, self.end)
-        steps = (14, 7, 4)[self.level]
+        steps = (32, 10, 4)[self.level]
         curve = [self.curve * step / steps for step in range(steps + 1)]
         free = lambda along: all(not outline[0][0] - 0.15 < along < outline[-1][0] + 0.15 for outline in openings)
         samples = [(along, low) for along in {first, last, *(c for c in curve if first < c < last)} if free(along)]
@@ -170,7 +154,7 @@ class StreetFront:
 
 def joinery(plane, half_width, sill, crown, rise, level, transom=2.35):
     """Glazed timber doors that fill an opening. The middle of the opening is at 0 on the plane."""
-    steps = (12, 6, 4)[level]
+    steps = (20, 8, 4)[level]
     outline = basket_arch(0, half_width, sill, crown, rise, steps)
     plane.plate(GLAZING, outline, 0, 0.02)
     if level == 2:
@@ -191,11 +175,30 @@ def joinery(plane, half_width, sill, crown, rise, level, transom=2.35):
     for share in (0.33, 0.67):
         height = sill + 0.55 + share * (top - sill - 0.55)
         bar((-half_width, half_width), (height - 0.018, height + 0.018), 0.03)
+    # Rails and raised panels at the foot of the doors, hinges and handles.
+    for side in (-1, 1):
+        for share in (0.28, 0.72):
+            middle = side * half_width * share
+            reach = half_width * 0.16
+            bar((middle - reach, middle + reach), (sill + 0.12, sill + 0.45), 0.07)
+        bar(sorted((side * half_width, side * 0.07)), (sill + 0.5, sill + 0.58), 0.075)
+        for height in (sill + 0.25, sill + 1.2, top - 0.25):
+            plane.slab("bare_steel", sorted((side * (half_width - 0.1), side * (half_width - 0.13))), (height, height + 0.1), 0.08, 0)
+        handle = [plane.point(side * 0.1, sill + rise, proud) for rise, proud in ((1.0, 0.06), (1.02, 0.11), (1.2, 0.11), (1.22, 0.06))]
+        plane.structure.add("bare_steel", pipe(handle, 0.01, 6))
+
+
+def wall_lamp(structure, foot, ahead):
+    """Small street lamp on a bracket. `ahead` is one metre in front of `foot`."""
+    out = tuple(b - a for a, b in zip(foot, ahead))
+    at = lambda reach, rise: (foot[0] + out[0] * reach, foot[1] + out[1] * reach, foot[2] + rise)
+    structure.add("lamp_housing", pipe([at(0, 0), at(0.25, 0.08), at(0.5, 0.1)], 0.02, 8), turned(at(0.42, 0.08), at(0.78, 0.13), [(0, 0.03), (0.2, 0.08), (0.7, 0.09), (1, 0.04)], 12))
+    structure.add("lamp_glass", dome(at(0.62, 0.05), (0, 0, -1), 0.07, 0.05, 12, 2))
 
 
 def lower_building(structure, level):
     front = StreetFront(structure, level)
-    steps = (12, 6, 4)[level]
+    steps = (20, 8, 4)[level]
     # (middle, half width, crown above the street): side door, main door and first bay on the curve, then the bays.
     openings = [(1.75, 0.65, 2.75), (4.75, 1.25, 3.0), (front.curve - 2.1, 1.45, 3.2)]
     openings += [(front.at_x(x), 1.45, 3.2) for x in STREET_ARCHES]
@@ -210,7 +213,14 @@ def lower_building(structure, level):
         plane.origin = plane.point(0, 0, recess)[:2]
         joinery(plane, half, STREET + 0.2, STREET + crown, half * 0.72, level, 2.2)
         plane.slab("concrete", (-half - 0.1, half + 0.1), (STREET - 0.05, STREET + 0.2), 0.32 if level < 2 else 0, 0.05)
-    for heights, proud in (((FLAT_ROOF - 0.25, FLAT_ROOF - 0.12), 0.12), ((FLAT_ROOF - 0.12, FLAT_ROOF + 0.02), 0.25)):
+    courses = (((FLAT_ROOF - 0.25, FLAT_ROOF - 0.12), 0.12), ((FLAT_ROOF - 0.12, FLAT_ROOF + 0.02), 0.25))
+    if level == 0:
+        courses = (((FLAT_ROOF - 0.34, FLAT_ROOF - 0.25), 0.04), ((FLAT_ROOF - 0.25, FLAT_ROOF - 0.19), 0.09), ((FLAT_ROOF - 0.19, FLAT_ROOF - 0.12), 0.15),
+                   ((FLAT_ROOF - 0.12, FLAT_ROOF - 0.02), 0.25), ((FLAT_ROOF - 0.02, FLAT_ROOF + 0.02), 0.28))  # fmt: skip
+        edges = [0, *(outline[end][0] for outline in outlines for end in (0, -1)), front.end]
+        for start, end in zip(edges[::2], edges[1::2]):
+            front.strip(CREAM, (STREET, STREET + 0.4), 0.035, 0.1, extent=(start, end))
+    for heights, proud in courses:
         front.strip(CREAM, heights, proud if level < 2 else 0.2, 0.45)
     front.strip(CREAM, (FLAT_ROOF + 0.02, PARAPET - 0.1), 0, 0.25)
     front.strip(CREAM, (PARAPET - 0.1, PARAPET), 0.05 if level < 2 else 0, 0.3)
@@ -218,7 +228,12 @@ def lower_building(structure, level):
         for start, end in ((6.2, 9.3), (9.6, 12.6), (12.9, 16.6), (17.0, 20.6), (21.0, 24.6), (25.0, front.end - 0.3)):
             front.strip(CREAM, (FLAT_ROOF + 0.18, PARAPET - 0.22), 0.03, 0.05, extent=(start, end))
         for x in (-3.95, 8.35):
-            structure.add(CREAM, round_bar((x, 12.5, STREET), (x, 12.5, FLAT_ROOF - 0.2), 0.06))
+            line = [(x, 12.62, FLAT_ROOF - 0.12), (x, 12.6, FLAT_ROOF - 0.35), (x, 12.48, FLAT_ROOF - 0.6), (x, 12.48, STREET)]
+            structure.add("zinc", pipe(line, 0.055, 10))
+            for height in (STREET + 0.3, STREET + 1.8, STREET + 3.2):
+                structure.add("galvanised_steel", upright(x, 12.48, [(height, 0.062), (height + 0.03, 0.062)], 10))
+        for along in (front.curve - 4.1, front.at_x(0.2), front.at_x(8.0)):
+            wall_lamp(structure, front.point(along, FLAT_ROOF - 0.75), front.point(along, FLAT_ROOF - 0.75, 1))
     # Flat roof, south wall and the back of the parapet.
     count = (14, 7, 4)[level]
     edge = [front.point(front.curve * step / count, FLAT_ROOF - 0.2, -0.2) for step in range(count + 1)]
@@ -235,19 +250,16 @@ def gable_roof(structure, x_range, half_depth, eave, ridge, middle=0.0, material
     top = [(left, eave), (middle, ridge), (right, eave)]
     structure.add(material, prism("x", top + [(b, height - 0.1) for b, height in reversed(top)], x_range))
     if ribs:
-        # Rolls of the mechanical tiles.
-        count = round((x_range[1] - x_range[0]) / 0.26)
-        for index in range(count):
-            x = x_range[0] + 0.13 + 0.26 * index
-            for foot in (left, right):
-                profile = [(x - 0.055, foot, eave), (x + 0.055, foot, eave), (x, foot, eave + 0.045)]
-                structure.add(material, swept(profile, (0, middle - foot, ridge - eave)))
+        slope = (ridge - eave) / half_depth
+        for side in (-1, 1):
+            structure.add("ridge_tiles", *tile_ends(x_range, (middle + side * (half_depth + 0.03), eave - 0.02), slope, side))
+        structure.add("ridge_tiles", *tile_row((x_range[0], middle, ridge + 0.01), (x_range[1], middle, ridge + 0.01), 0.12))
 
 
 def bay(plane, centre, kind, level):
     """Bay of the platform side: flattened arch in a raised surround."""
     half, crown = 0.7, PLATFORM + 2.4
-    steps = (8, 4, 3)[level]
+    steps = (14, 6, 3)[level]
     outline = basket_arch(centre, half, PLATFORM - 0.05, crown, 0.17, steps)
     if level == 2:
         plane.plate(GLAZING if kind == "glass" else "sheet_pale", outline, 0.03, 0)
@@ -270,6 +282,14 @@ def bay(plane, centre, kind, level):
         plane.slab(CREAM, (centre - 0.03, centre + 0.03), (PLATFORM, crown - 0.02), -0.15, 0.2)
         for height in (PLATFORM + 0.75, PLATFORM + 1.95):
             plane.slab(CREAM, (centre - half, centre + half), (height, height + 0.09), -0.15, 0.2)
+        for side in (-1, 1):
+            for low, high in ((PLATFORM + 0.12, PLATFORM + 0.66), (PLATFORM + 0.94, PLATFORM + 1.86)):
+                plane.slab("sheet_pale", sorted((centre + side * 0.12, centre + side * 0.58)), (low, high), -0.165, 0.2)
+        grip = [plane.point(centre + 0.07, height, proud) for height, proud in ((1.12, -0.16), (1.14, -0.1), (1.32, -0.1), (1.34, -0.16))]
+        plane.structure.add("bare_steel", pipe(grip, 0.01, 6))
+    if level == 0:
+        # Stone step and drip moulding.
+        plane.slab("concrete", (centre - half - 0.2, centre + half + 0.2), (PLATFORM - 0.12, PLATFORM + 0.02), 0.3, 0.3)
 
 
 def upper_building(structure, level):
@@ -278,7 +298,7 @@ def upper_building(structure, level):
     north = Plane(structure, (-HALF_LENGTH, 0), (0, 1))
     south = Plane(structure, (HALF_LENGTH, 0), (0, -1))
     outline = [(-HALF_LENGTH, -0.4), (HALF_LENGTH, -0.4), (HALF_LENGTH, EAVE - 0.05), (-HALF_LENGTH, EAVE - 0.05)]
-    holes = [basket_arch(-x, 0.8, PLATFORM - 0.05, PLATFORM + 2.5, 0.2, (8, 4, 3)[level]) for x in BAYS]
+    holes = [basket_arch(-x, 0.8, PLATFORM - 0.05, PLATFORM + 2.5, 0.2, (14, 6, 3)[level]) for x in BAYS]
     platform.plate(CREAM, outline, 0, 0.4, holes if level < 2 else ())
     town.plate(CREAM, outline, 0, 0.4)
     reach = HALF_DEPTH + 0.35
@@ -309,8 +329,12 @@ def upper_building(structure, level):
         structure.add("concrete", box((6.42, 7.18), (-1.38, -0.72), (5.65, 5.75)))
     if level:
         return
-    structure.add("roof_tiles", round_bar((-11.2, 0, RIDGE + 0.02), (HALF_LENGTH + 0.2, 0, RIDGE + 0.02), 0.11))
-    structure.add("roof_tiles", *(round_bar((-11.2, side * 4.5, EAVE + 0.06), (-11.2, 0, RIDGE + 0.05), 0.09) for side in (-1, 1)))
+    for side in (-1, 1):
+        structure.add("ridge_tiles", *tile_row((-11.2, side * 4.5, EAVE + 0.06), (-11.2, 0, RIDGE + 0.05), 0.09))
+        structure.add("ridge_tiles", *tile_row((HALF_LENGTH + 0.2, side * 4.5, EAVE + 0.06), (HALF_LENGTH + 0.2, 0, RIDGE + 0.05), 0.09))
+    structure.add("zinc", box((6.36, 7.24), (-1.44, -0.66), (4.75, 5.05)))
+    for x in (6.65, 6.95):
+        structure.add("ridge_tiles", upright(x, -1.05, [(5.75, 0.12), (5.8, 0.11), (6.05, 0.09), (6.07, 0.115), (6.12, 0.115), (6.12, 0.08), (5.95, 0.075)], 12))
     for x, b in ((-11.75, -2.3), (-4.4, -1.5), (2.6, -1.6)):
         top = RIDGE + slope * b + 0.28
         structure.add("brick", box((x - 0.11, x + 0.11), (b - 0.11, b + 0.11), (top - 0.5, top)))
@@ -346,28 +370,41 @@ def platform_canopy(structure, level):
     iron = "painted_iron_ochre"
     wall, edge = -HALF_DEPTH, -6.72
     top = lambda b: 3.0 + 0.07 * (b - wall) / (wall - edge)
-    structure.add("sheet_pale", prism("x", [(wall, top(wall)), (edge, top(edge)), (edge, top(edge) - 0.035), (wall, top(wall) - 0.035)], CANOPY))
+    if level:
+        structure.add("sheet_pale", prism("x", [(wall, top(wall)), (edge, top(edge)), (edge, top(edge) - 0.035), (wall, top(wall) - 0.035)], CANOPY))
     if level < 2:
         structure.add(iron, box(CANOPY, (edge + 0.08, edge + 0.14), (2.77, 2.9)))
     if level == 0:
-        for index in range(51):
-            x = CANOPY[0] + 0.2 + 0.392 * index
-            ridge = lambda b: [(x - 0.07, b, top(b)), (x + 0.07, b, top(b)), (x + 0.035, b, top(b) + 0.055), (x - 0.035, b, top(b) + 0.055)]
-            structure.add("sheet_pale", swept(ridge(edge), (0, wall - edge, top(wall) - top(edge))))
+        # Ribbed sheet, as from above and from below.
+        count = 50
+        pitch = (CANOPY[1] - CANOPY[0]) / count
+        line = [(CANOPY[0] + pitch * (index + share), rise) for index in range(count) for share, rise in ((0, 0), (0.62, 0), (0.7, 0.05), (0.92, 0.05))]
+        line.append((CANOPY[1], 0))
+        outline = [(x, edge, top(edge) + rise) for x, rise in line] + [(x, edge, top(edge) + rise - 0.012) for x, rise in reversed(line)]
+        structure.add("sheet_pale", swept(outline, (0, wall - edge, top(wall) - top(edge))))
+        # Gutter along the front edge, with its pipe at the end.
+        centre = (edge - 0.05, top(edge) - 0.06)
+        structure.add("zinc", prism("x", arc(centre, 0.07, 180, 360, 8) + arc(centre, 0.06, 360, 180, 8), CANOPY))
+        structure.add("zinc", pipe([(CANOPY[1] - 0.1, edge - 0.05, centre[1] - 0.06), (CANOPY[1] - 0.1, edge + 0.1, 2.75), (CANOPY[1] - 0.1, wall - 0.1, 2.5), (CANOPY[1] - 0.1, wall - 0.08, 0.2)], 0.04, 10))
+        for b in (-4.75, -6.1):
+            structure.add(iron, box(CANOPY, (b - 0.03, b + 0.03), (2.88, 2.97)))
         structure.add(iron, box(CANOPY, (-5.5, -5.42), (2.82, 2.93)))
     for x in BRACKETS:
         across = (x - 0.035, x + 0.035)
         plate = lambda outline, holes=(), across=across: structure.add(iron, prism("x", outline, across, holes))
-        steps = (10, 4, 3)[level]
+        steps = (18, 6, 3)[level]
         quarter = [(wall - 1.98 * (1 - math.sin(angle)), 1.05 + 1.5 * math.cos(angle) ** 0.9)
                    for angle in (math.pi / 2 * step / steps for step in range(steps + 1))]  # fmt: skip
         quarter[-1] = (wall - 0.03, 1.05)
-        below = [(b + 0.1, height - 0.06) if index else (b, height - 0.07) for index, (b, height) in enumerate(quarter)]
-        below[-1] = (wall, 0.95)
         if level == 2:
             plate([(wall, 1.0), (wall, 2.8), (edge + 0.2, 2.8), (edge + 0.4, 2.6), quarter[1]])
             continue
-        plate([*quarter, *reversed(below)])
+        if level == 0:
+            tee = [(-0.01, -0.035), (0.005, -0.035), (0.005, -0.008), (0.05, -0.008), (0.05, 0.008), (0.005, 0.008), (0.005, 0.035), (-0.01, 0.035)]
+            structure.add(iron, moulding([(x, *point) for point in reversed(quarter)], tee, (-1, 0, 0)))
+        else:
+            for start, end in zip(quarter, quarter[1:]):
+                structure.add(iron, beam((x, *start), (x, *end), 0.07, 0.05))
         plate([(wall, 1.0), (wall - 0.1, 1.0), (wall - 0.1, 2.9), (wall, 2.9)])
         plate([(wall, 2.55), (edge + 0.45, 2.55), (edge + 0.45, 2.61), (wall, 2.61)])
         plate([(wall, 2.8), (edge + 0.12, 2.8), (edge + 0.12, 2.88), (wall, 2.88)])
@@ -377,19 +414,23 @@ def platform_canopy(structure, level):
             b = wall - 0.2 - 0.215 * index
             plate([(b, 2.61), (b - 0.06, 2.61), (b - 0.06, 2.8), (b, 2.8)])
         for b, height, radius in ((-0.4, 2.22, 0.3), (-0.86, 2.4, 0.14), (-0.25, 1.77, 0.14), (-0.18, 1.5, 0.08)):
-            count = 14 if radius > 0.2 else 8
+            count = 20 if radius > 0.2 else 12
             circle = lambda size: arc((wall + b, height), size, 0, 360 * (1 - 1 / count), count - 1)
             plate(circle(radius), [circle(radius - 0.045)])
+        for side in (-1, 1):
+            face = x + side * 0.035
+            for b, height in ((-0.05, 1.15), (-0.05, 1.6), (-0.05, 2.05), (-0.05, 2.5), (-0.05, 2.84), (-0.6, 2.58), (-1.2, 2.58), (-1.8, 2.58), (-0.6, 2.84), (-1.2, 2.84), (-1.8, 2.84), (-2.3, 2.84)):
+                structure.add(iron, rivet((face, wall + b, height), (side, 0, 0), 0.016))
 
 
 def garden_wall(structure, level):
     wall = Plane(structure, (CLOCK_X, GARDEN_WALL), (1, 0))
     across = (GARDEN_WALL_START - CLOCK_X, -11.9 - CLOCK_X)
-    steps = (12, 6, 3)[level]
+    steps = (20, 8, 3)[level]
     arches = [basket_arch(centre, half, STREET - 0.05, ARCH_CROWN + 0.1, rise, steps)
               for centre, half, rise in ((-3.35, 1.6, 0.85), (0, 0.72, 0.68), (3.2, 1.6, 0.85), (7.2, 1.6, 0.85))]  # fmt: skip
     outline = [(across[0], FOUNDATION), (across[1], FOUNDATION), (across[1], FLAT_ROOF - 0.25), (across[0], FLAT_ROOF - 0.25)]
-    wall.plate(STONE, outline, 0, 0.55, arches if level < 2 else ())
+    wall.plate(MASONRY, outline, 0, 0.55, arches if level < 2 else ())
     if level < 2:
         wall.slab("rubble_stone", (-5.2, 9.0), (FOUNDATION, ARCH_CROWN + 0.15), -0.25, 0.6)
     else:
@@ -401,6 +442,32 @@ def garden_wall(structure, level):
     if level == 0:
         for start, end in ((-7.4, -4.6), (-4.3, -1.7), (1.7, 5.0), (5.3, 8.9)):
             wall.slab(STONE, (start, end), (FLAT_ROOF + 0.15, GARDEN_PARAPET - 0.22), 0.03, 0)
+        wall.slab(STONE, across, (FLAT_ROOF - 0.32, FLAT_ROOF - 0.25), 0.07, 0.3)
+        wall.slab(STONE, across, (FLAT_ROOF - 0.05, FLAT_ROOF), 0.24, 0.3)
+        paving(structure, wall, arches)
+        for x in (-5.9, 5.2):
+            centre = [wall.point(x, 0.3, proud) for proud in (0, 0.1, 0.112)]
+            structure.add("loudspeaker", turned(centre[0], centre[1], [(0, 0.15), (0.7, 0.17), (1, 0.16)], 20))
+            structure.add("loudspeaker_mesh", dome(centre[1], (0, 1, 0), 0.14, 0.02, 20, 2))
+
+
+def paving(structure, wall, arches):
+    """Six-sided rough stones that fill the arches."""
+    size = 0.27
+    for arch in arches:
+        left, right, crown = arch[0][0], arch[-1][0], max(height for _, height in arch)
+        for row in range(math.ceil((crown - STREET) / (1.5 * size)) + 1):
+            for column in range(math.ceil((right - left) / (3**0.5 * size)) + 1):
+                x, height = left + (column + 0.5 * (row % 2)) * 3**0.5 * size, STREET + 1.5 * size * row
+                if height > crown + size:
+                    continue
+                corners = [math.pi / 3 * step for step in range(6)]
+                ring = lambda radius, proud: [wall.point(x + radius * math.sin(angle), height + radius * math.cos(angle), proud) for angle in corners]
+                proud = -0.24 + 0.012 * ((3 * row + 5 * column) % 4)
+                front, rear = ring(size * 0.88, proud), ring(size * 0.97, proud - 0.05)
+                # Only the front shows: the stones are set in the wall.
+                sides = [[[rear[step - 1], rear[step], front[step], front[step - 1]]] for step in range(6)]
+                structure.add("rubble_stone", Solid([[front], *sides]))
 
 
 def clock_turret(structure, level):
@@ -409,7 +476,7 @@ def clock_turret(structure, level):
     rear = Plane(structure, (CLOCK_X, GARDEN_WALL - 0.75), (-1, 0))
     front.slab(material, (-1.32, 1.32), (FLAT_ROOF - 0.05, 0.85), 0.2, 0.9)
     front.plate(material, [(-1.18, 0.85), (1.18, 0.85), (1.18, 2.8), (-1.18, 2.8)], 0, 0.9)
-    steps = (14, 8, 4)[level]
+    steps = (24, 10, 4)[level]
     pediment = arc((0, 2.6), 0.98, 20, 160, steps)
     front.plate(material, [(1.05, 2.6), *pediment, (-1.05, 2.6)], 0.02, 0.92)
     # Hood: two short horizontal ends and the curve between them.
@@ -417,7 +484,7 @@ def clock_turret(structure, level):
     hood = [(1.4, 2.68), (1.4, 2.95), (1.12, 3.03), *outer, (-1.12, 3.03), (-1.4, 2.95), (-1.4, 2.68), *inner]
     front.plate(STONE, hood, 0.2, 1.1)
     front.plate(STONE, [(-0.24, 3.2), (0.24, 3.2), (0.27, 3.76), (-0.27, 3.76)], 0.26, 1.16)
-    sides = (20, 10, 8)[level]
+    sides = (40, 14, 8)[level]
     circle = lambda radius: arc((0, 2.53), radius, 0, 360 * (1 - 1 / sides), sides - 1)
     front.plate("clock_dark", circle(0.44), 0.06, 0)
     if level == 2:
@@ -425,8 +492,8 @@ def clock_turret(structure, level):
     front.slab(STONE, (-1.42, 1.42), (0.75, 0.87), 0.26, 1.05)
     front.slab(STONE, (-1.45, 1.45), (FLAT_ROOF - 0.2, FLAT_ROOF - 0.02), 0.32, 0.85)
     front.plate(material, circle(0.64), 0.04, 0, [circle(0.44)])
-    front.plate("limestone", [(-0.68, 0.98), (0.68, 0.98), (0.68, 1.95), (0.45, 1.86), (0, 1.8), (-0.45, 1.86), (-0.68, 1.95)], 0.03, 0)
-    rear.plate("limestone", basket_arch(0, 0.6, 0.98, 2.95, 0.6, 8), 0.03, 0)
+    front.plate("carved_limestone", [(-0.68, 0.98), (0.68, 0.98), (0.68, 1.95), (0.45, 1.86), (0, 1.8), (-0.45, 1.86), (-0.68, 1.95)], 0.03, 0)
+    rear.plate("carved_limestone", basket_arch(0, 0.6, 0.98, 2.95, 0.6, 8), 0.03, 0)
     if level:
         return
     for plane in (front, rear):
@@ -441,6 +508,8 @@ def clock_turret(structure, level):
         bracket = [(CLOCK_X + side * 0.95 - 0.16, GARDEN_WALL + b, height) for b, height in across]
         structure.add(STONE, swept(bracket, (0.32, 0, 0)))
     front.plate("joinery_brown", circle(0.5), 0.09, 0, [circle(0.43)])
+    ring = [front.point(*point, 0.04) for point in arc((0, 2.53), 0.57, 0, 360, 40)]
+    structure.add(material, moulding(ring, [(-0.05, -0.02), (-0.05, 0.03), (0.0, 0.05), (0.05, 0.03), (0.05, -0.02)], (0, 1, 0)))
     for hour in range(12):
         near, far = (arc((0, 2.53), radius, 30 * hour, 30 * hour, 1)[0] for radius in (0.31, 0.4))
         structure.add("clock_yellow", round_bar(front.point(*near, 0.065), front.point(*far, 0.065), 0.012, 4))
@@ -468,8 +537,8 @@ def second_building(structure, level):
             for height in (0.95, 2.45):
                 structure.add("painted_iron_ochre", round_bar(track.point(across - 0.33, height, 0.07), track.point(across + 0.33, height, 0.07), 0.013, 4))
     if level == 0:
-        structure.add("sheet_pale", round_bar((start - 0.1, rear - 0.36, eave - 0.02), (end + 0.1, rear - 0.36, eave - 0.02), 0.07))
-        structure.add("sheet_pale", round_bar((end - 0.12, rear - 0.07, 0.2), (end - 0.12, rear - 0.07, eave - 0.1), 0.05))
+        structure.add("sheet_pale", round_bar((start - 0.1, rear - 0.36, eave - 0.02), (end + 0.1, rear - 0.36, eave - 0.02), 0.07, 12))
+        structure.add("sheet_pale", round_bar((end - 0.12, rear - 0.07, 0.2), (end - 0.12, rear - 0.07, eave - 0.1), 0.05, 12))
         gable = Plane(structure, (end, middle), (0, -1))
         slope = (ridge - eave) / (middle - rear)
         reach = middle - rear + 0.2
@@ -479,27 +548,10 @@ def second_building(structure, level):
 
 
 def station(level):
-    structure = Structure("frontignan_station")
+    structure = Structure("frontignan_station", level)
     for part in (lower_building, upper_building, platform_canopy, garden_wall, clock_turret, second_building):
         part(structure, level)
     return structure.assembly()
 
 
-@model
-def frontignan_station():
-    return station(0)
-
-
-@model
-def frontignan_station_lod1():
-    return station(1)
-
-
-@model
-def frontignan_station_lod2():
-    return station(2)
-
-
-if __name__ == "__main__":
-    for detail in (frontignan_station, frontignan_station_lod1, frontignan_station_lod2):
-        export(detail(), RAW_EXPORTS / f"{detail.__name__}.glb")
+MODELS = {"frontignan_station": station}

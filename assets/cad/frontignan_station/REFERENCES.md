@@ -68,15 +68,16 @@ Not found: the south gable, bays 2 to 6 of the platform side up close, the left 
 
 - No logo or brand. The station name is kept on the gable and on the turret. Both clocks and the letters are plain geometry, and the clock is stopped.
 - The end walls are really about 5° off square with the long walls. The model is square, which moves the corners by up to 0.4 m.
-- Bays 2 to 6 of the platform side are plain closed doors. Notices, loudspeakers, aerials, and the hexagonal rubble of the arches are left out.
+- Bays 2 to 6 of the platform side are plain closed doors. Notices and aerials are left out.
+- The six-sided stones of the arches follow the 2024 photo of the turret. Their size is estimated.
+- The lamps of the street front and the downpipes are placed from the 2008 photo, about ±0.5 m.
 - The tiled shelter of the left platform (10.9 x 3.2 m, BD TOPO) is not modelled: only one corner is visible on the photos.
 
 ## Rebuilding
 
-From the project root. The script uses `../sete_station/structure_shapes.py`.
+From the project root. One command builds a model with its three levels of detail: `optimize_building.py` runs the script inside Blender. `cad run` is not used for buildings, see the top of `sete_station/structure_shapes.py`.
 
 ```powershell
-cad run assets/cad/frontignan_station/frontignan_station.py
-
-& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --factory-startup --python assets/blender/optimize_building.py -- --input build/cad/frontignan_station.glb build/cad/frontignan_station_lod1.glb build/cad/frontignan_station_lod2.glb --output content-packs/structures/frontignan_station/model.glb --max-triangles 30000 --expect frontignan_station
+$blender = "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe"
+& $blender --background --factory-startup --python assets/blender/optimize_building.py -- --script assets/cad/frontignan_station/frontignan_station.py --model frontignan_station --output content-packs/structures/frontignan_station/model.glb --max-triangles 60000 --expect frontignan_station
 ```
