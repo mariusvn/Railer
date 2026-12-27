@@ -90,7 +90,8 @@ def panel_sheets(level):
     mesh.add(on_panel("left", sheet))
     right = [(-u, v) for u, v in left][::-1]
     first, last, bottom, high = BAR_WINDOW
-    middle = (first + last) / 2
+    # Cut at a corner of the curve: a new corner beside one would spoil the bevel there.
+    middle = min((u for u, v in right if v > high), key=lambda u: abs(u - (first + last) / 2))
     pieces = around_hole(right, middle, [(middle, bottom), (first, bottom), (first, high), (middle, high)], [(middle, high), (last, high), (last, bottom), (middle, bottom)])
     sheet = FacetMesh()
     panel_plate(sheet, right, level, pieces=pieces)

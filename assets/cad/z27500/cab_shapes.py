@@ -178,16 +178,16 @@ def round_corners(outline, radii, steps=5):
     return result
 
 
-def panel_plate(mesh, outline, level, material="panel_laminate", gap=1.3, pieces=None):
+def panel_plate(mesh, outline, level, material="panel_laminate", gap=1.3, pieces=None, joint=3):
     """Sheet of a panel, 4 mm thick, with a dark joint around it. Counter-clockwise (u, v).
 
-    `pieces` replaces the face when it has holes.
+    `pieces` replaces the face when it has holes. `joint` is how far the dark strip goes past the outline.
     """
     if level:
         for piece in pieces or [outline]:
             mesh.polygon(material, at_height(piece, 0))
         return
-    edge, outer = inset(outline, gap), inset(outline, -3)
+    edge, outer = inset(outline, gap), inset(outline, -joint)
     stack(mesh, material, [at_height(edge, -4), at_height(edge, 0)])
     stack(mesh, "joint_shadow", [at_height(outer, -4), at_height(edge, -4)])
     if pieces is None:

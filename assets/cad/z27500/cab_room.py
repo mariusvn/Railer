@@ -272,7 +272,7 @@ def overhead_panels(level):
     mesh = FacetMesh()
     outline = overhead_outline(level)
     sheet = FacetMesh()
-    panel_plate(sheet, outline, level)
+    panel_plate(sheet, outline, level, joint=9)
     sheet = on_panel("overhead_left", sheet)
     mesh.add(sheet).add(sheet.mirrored())
     left = camera_screens(level)
@@ -330,11 +330,11 @@ def panel_housing(level):
     screen(mesh, "panel_laminate", [start, low, head, inner])
     screen(mesh, "desk_skin", [low, (wall_x(low[2]) + 4, low[1], low[2]), (sill[0] + 4, *sill[1:]), head])
     # Strip behind the foot of the overhead panel, for an eye below its edge.
-    lip = [overhead.place(u + 14, v + 26, -6) for u, v in (OVERHEAD_OUTER_EDGE[0], (0, OVERHEAD_INNER_FOOT[1]))]
+    lip = [overhead.place(u, v + 26, -6) for u, v in ((OVERHEAD_OUTER_EDGE[0][0] + 14, OVERHEAD_OUTER_EDGE[0][1]), OVERHEAD_INNER_FOOT)]
     screen(mesh, "joint_shadow", [low, start, lip[1], lip[0]])
     # Behind the corner where the lining, the end of the dash and the overhead panel meet.
     screen(mesh, "cab_lining_paint", [(706, -430, 280), (706, -430, 640), (706, -92, 640), (706, -92, 400)][::-1])
-    screen(mesh, "dash_skin", [(716, -78, 640), (716, -78, 430), (762, 10, 430), (762, 10, 500)])
+    screen(mesh, "dash_skin", [(716, -100, 640), (716, -100, 430), (762, 10, 430), (762, 10, 500)])
     # From the outer edge of the overhead panel to the wall.
     heights = [low[2], 660, 740, 930, 1015, CEILING]
     for z0, z1 in zip(heights, heights[1:]):
