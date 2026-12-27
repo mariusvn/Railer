@@ -28,7 +28,7 @@ def motor_car_roof(level):
     deck(mesh, level, CAB_SEAM, end)
     if level:
         for start, stop in BRAKE_RESISTORS:
-            mesh.prism("roof_equipment", "x", [(start, 3560), (stop, 3560), (stop - 130, TOP_HEIGHT), (start + 130, TOP_HEIGHT)], (-880, 880))
+            mesh.prism("roof_dark", "x", [(start, 3560), (stop, 3560), (stop - 130, TOP_HEIGHT), (start + 130, TOP_HEIGHT)], (-880, 880))
         simple_hood(mesh, 11500, 15700, 3950)
         simple_hood(mesh, 16000, 19900, 3950)
         return mesh

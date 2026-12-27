@@ -4,6 +4,7 @@ import math
 
 from ..shared.facets import FacetMesh
 from .body_shape import half_width
+from .detail_shapes import coarse
 from .door_details import door_leaf_details
 from .side_layout import DOOR_GLASS, DOOR_HALF_WIDTH, LOW_SLOTS, HIGH_SLOTS
 from .train_dimensions import *
@@ -158,11 +159,8 @@ def door_leaf(level, first, last, meeting_edge, reading=1, passenger_class="2"):
     middle = meeting_edge + (390 if is_rear else -390)
     glass = (middle - 130, middle + 130, *DOOR_GLASS)
     hole = [glass] if level < 2 else []
-    wall(
-        mesh, place, heights, edges(hole), fixed(first, last),
-        lambda s, z: ("window_band" if level else None) if inside(hole, s, z) else "livery",
-    )  # fmt: skip
-    if level:
+    wall(mesh, place, heights, edges(hole), fixed(first, last), lambda s, z: None if inside(hole, s, z) else "livery")
+    if level == 2:
         return mesh
     opening(mesh, place, glass, heights, 45, "window_gasket")
     pane(mesh, place, glass, heights, GLASS_DEPTH)
@@ -175,5 +173,6 @@ def door_leaf(level, first, last, meeting_edge, reading=1, passenger_class="2"):
     rim = FacetMesh()
     opening(rim, place, (first, last, *DOOR_HEIGHTS), heights, 45, "rubber")
     mesh.add(rim.reversed())
-    door_leaf_details(mesh, first, last, glass, meeting_edge, is_rear, reading, passenger_class)
+    with coarse(level == 1):
+        door_leaf_details(mesh, first, last, glass, meeting_edge, is_rear, reading, passenger_class)
     return mesh

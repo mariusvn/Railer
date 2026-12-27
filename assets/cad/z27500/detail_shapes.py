@@ -1,12 +1,31 @@
 """Small mechanical shapes made of facets: hoses, springs, bolts, dampers, louvres.
 
 They complete the primitives of FacetMesh. Lengths in millimetres, Z up. Every function adds to the
-mesh it is given.
+mesh it is given. Inside `with coarse():` the same calls give the first reduced level of detail:
+fewer sides, square edges, no bolts. Reducing thin parts automatically would break them.
 """
 
 import math
+from contextlib import contextmanager
 
 from ..shared.facets import cross, dot, subtract, unit
+
+
+is_coarse = False
+
+
+@contextmanager
+def coarse(wanted=True):
+    global is_coarse
+    before, is_coarse = is_coarse, wanted
+    try:
+        yield
+    finally:
+        is_coarse = before
+
+
+def roundness(sides, least=5):
+    return max(least, round(sides * 0.55)) if is_coarse else sides
 
 
 def across(side, inner, outer):
@@ -55,6 +74,7 @@ def spindle(mesh, material, start, end, profile, sides=12, is_open=False):
     """Turned part around any axis. The profile lists (distance from `start`, radius)."""
     direction = unit(subtract(end, start))
     first, second = perpendiculars(direction)
+    sides = roundness(sides)
     loft(mesh, material, [circle(shifted(start, direction, along), first, second, radius, sides) for along, radius in profile], is_open)
 
 
@@ -94,8 +114,8 @@ def swept(mesh, material, path, radii, sides):
 
 
 def tube(mesh, material, points, radius, sides=8, steps=4):
-    path = smooth_path(points, steps)
-    swept(mesh, material, path, [radius] * len(path), sides)
+    path = smooth_path(points, math.ceil(steps / 2) if is_coarse else steps)
+    swept(mesh, material, path, [radius] * len(path), roundness(sides, 4))
 
 
 def resampled(path, spacing):
@@ -115,6 +135,9 @@ def resampled(path, spacing):
 
 def corrugated_hose(mesh, material, points, radius, pitch=20, sides=6, depth=0.14):
     """Ribbed conduit: every other ring is deeper."""
+    if is_coarse:
+        tube(mesh, material, points, radius, sides, 4)
+        return
     path = resampled(smooth_path(points, 8), pitch / 2)
     radii = [radius if index % 2 else radius * (1 - depth) for index in range(len(path))]
     swept(mesh, material, path, radii, sides)
@@ -123,6 +146,8 @@ def corrugated_hose(mesh, material, points, radius, pitch=20, sides=6, depth=0.1
 def coil_spring(mesh, material, centre, bottom, top, radius, wire, turns, sides=5, steps=12):
     """Helical spring with a vertical axis."""
     x, y = centre
+    if is_coarse:
+        sides, steps = 3, 6
     count = round(turns * steps)
     path = [
         (
@@ -137,6 +162,8 @@ def coil_spring(mesh, material, centre, bottom, top, radius, wire, turns, sides=
 
 def bolt(mesh, material, position, direction, size=24, height=14, washer=True):
     """Hexagonal head standing on a surface, `size` across its corners. Small ones have no washer."""
+    if is_coarse:
+        return
     direction = unit(direction)
     if washer and size > 24:
         spindle(mesh, material, position, shifted(position, direction, 1), [(-2, size * 0.72), (3, size * 0.72)], 8, is_open=True)
@@ -155,6 +182,9 @@ def bolt_circle(centre, axis, radius, count, start=0.0):
 
 def chamfered_box(mesh, material, x_range, y_range, z_range, chamfer=8):
     """Box whose twelve edges catch the light."""
+    if is_coarse:
+        mesh.box(material, x_range, y_range, z_range)
+        return
     limits = [sorted(axis) for axis in (x_range, y_range, z_range)]
     chamfer = min(chamfer, *((high - low) * 0.45 for low, high in limits))
 

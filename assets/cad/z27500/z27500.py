@@ -6,7 +6,7 @@ hand; assets/blender/optimize.py makes the others.
 
 import importlib
 import sys
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 
 if not __package__:
@@ -17,6 +17,7 @@ if not __package__:
 
 from . import bogies, cars, nose, pantograph, saloon, side_layout
 from .body_shape import front_panel
+from .detail_shapes import coarse
 from .raw_model import RawModel
 from .train_dimensions import *
 
@@ -28,6 +29,11 @@ OPPOSITE = {"left": "right", "right": "left", "front": "rear", "rear": "front"}
 
 def moved(position, offset):
     return tuple(a + b for a, b in zip(position, offset))
+
+
+def with_level(build, level):
+    with coarse(level == 1):
+        return build(level)
 
 
 def add_doors(model, car, car_position, door, is_turned, passenger_class):
@@ -92,16 +98,15 @@ def add_trailer(model, name, position, has_pantograph):
             ("pantograph_head", pantograph.head_offset(), pantograph.head),
         ):
             path, joint = f"{path}/{part}", moved(joint, (0, *offset))
-            model.moving_part(path, joint, build)
+            model.moving_part(path, joint, partial(with_level, build))
 
 
 @lru_cache(maxsize=None)
 def bogie_frame(level, is_motor, is_turned):
-    if level == 1:
-        return None
     if level == 2:
         return bogies.simple_bogie(is_motor)
-    mesh = bogies.motor_bogie() if is_motor else bogies.jacobs_bogie()
+    with coarse(level == 1):
+        mesh = bogies.motor_bogie() if is_motor else bogies.jacobs_bogie()
     return mesh.half_turned() if is_turned else mesh
 
 

@@ -184,11 +184,11 @@ def motor_saloon(level, first_class):
     gangway_lining(mesh, level, end, MOTOR_END + GANGWAY_REACH)
     if first_class:
         luggage_tower(mesh, level, -240, 4300, HIGH_FLOOR)
+    downlights(mesh, level, CAB_BULKHEAD, HIGH_WALL, HIGH_CEILING[-1][1] + 13)
+    downlights(mesh, level, STAIR_WALL, 13500, VESTIBULE_CEILING[-1][1])
+    downlights(mesh, level, 13500, end - 100, LOW_CEILING[-1][1] + 13)
     if level:
         return mesh
-    downlights(mesh, CAB_BULKHEAD, HIGH_WALL, HIGH_CEILING[-1][1] + 13)
-    downlights(mesh, STAIR_WALL, 13500, VESTIBULE_CEILING[-1][1])
-    downlights(mesh, 13500, end - 100, LOW_CEILING[-1][1] + 13)
     toilet_signs(mesh, -250, 14330, 1450)
     return inside_the_shell(mesh)
 
@@ -254,9 +254,8 @@ def trailer_saloon(level):
         part = FacetMesh().add(half)
         end_partition(part, level, end, is_open=is_front)
         gangway_lining(part, level, end, TRAILER_END + GANGWAY_REACH)
-        if not level:
-            downlights(part, 1000, end - 100, LOW_CEILING[-1][1] + 13)
-            downlights(part, 0, 1000, VESTIBULE_CEILING[-1][1], 1000)
+        downlights(part, level, 1000, end - 100, LOW_CEILING[-1][1] + 13)
+        downlights(part, level, 0, 1000, VESTIBULE_CEILING[-1][1], 1000)
         mesh.add(part.half_turned() if is_front else part)
     door = door_middle(level)
     return inside_the_shell(mesh.add(door).add(door.mirrored()))
