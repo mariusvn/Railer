@@ -3,6 +3,7 @@
 import math
 
 from ..shared.facets import FacetMesh
+from .body_shape import smooth
 from .cab_dials import PRINTS
 from .cab_frame import CENTRE_JOINT, DESK_EDGE, FLOOR, HUMP, OUTER_JOINT, OVERHEAD_EDGE, PANELS, RIDGE, Panel, hump_height, hump_stations, on_front
 from .cab_shapes import (
@@ -414,8 +415,10 @@ def outer_right_instruments(level):
 
 def desk_top(level):
     mesh = FacetMesh()
-    edge = DESK_EDGE if level else curve(DESK_EDGE, 5)
-    edge = mirror_line(edge if not level else edge[::2])
+    if level:
+        edge = mirror_line(DESK_EDGE[::2])
+    else:
+        edge = mirror_line([(x, smooth(DESK_EDGE, x)) for x in (0, 90, *range(150, 331, 9), *range(340, 560, 14), *range(560, 771, 30))])
     foot, outer = CENTRE_JOINT[0], OUTER_JOINT[0]
     end = PANELS["outer_left"].place(*OUTER_FOOT)
     back = [(-end[0], end[1]), (-outer[0], outer[1]), (-foot[0], foot[1]), (foot[0], foot[1]), (outer[0], outer[1]), (end[0], end[1])]

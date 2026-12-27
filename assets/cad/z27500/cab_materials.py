@@ -8,7 +8,7 @@ MATERIALS = {
     # The name is that of the image beside the model.
     "cab_dials": ("#FFFFFF", 0.0, 0.42),
     # Large surfaces.
-    "panel_laminate": ("#454443", 0.0, 0.6),
+    "panel_laminate": ("#393B3E", 0.0, 0.6),
     "desk_skin": ("#73828D", 0.0, 0.72),
     "dash_skin": ("#7E8C96", 0.0, 0.8),
     "joint_shadow": ("#0B0B0C", 0.0, 0.95),
@@ -137,7 +137,7 @@ SURFACES = {
     # Cloth.
     "blind_cloth": ("coated_fabric", 0.075, 0.9, 0.6),
     "seat_cloth": ("seat_fabric", 0.14, 1.8, 0.7),
-    "seat_side_leather": ("leather", 0.2, 2.0, 0.6),
+    "seat_side_leather": ("leather", 0.2, 0.9, 0.6),
     "armrest_dark": ("seat_fabric", 0.12, 2.0, 0.7),
     "armrest_light": ("seat_fabric", 0.12, 2.0, 0.7),
     # Buttons, light.

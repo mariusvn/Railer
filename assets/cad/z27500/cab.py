@@ -7,6 +7,7 @@ cab_build.py runs every step.
 
 from pathlib import Path
 
+import build123d as bd
 from cad import export, model
 
 from ..shared.facets import FacetMesh
@@ -16,9 +17,14 @@ from .cab_desk import desk
 from .cab_frame import world
 from .cab_parts import PARTS
 from .cab_room import room
-from .z27500 import placed
 
 RAW_EXPORT = Path(__file__).resolve().parents[3] / "build/cad/z27500_cab.glb"
+
+
+def placed(shape, label, x, y, z):
+    part = shape.moved(bd.Location((x, y, z)))
+    part.label = label
+    return part
 
 
 def fixed_part(level):
