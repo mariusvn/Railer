@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from cab_materials import BEVEL, BEVELS, EMISSIVE, surface_rows
+from cab_materials import BEVEL, BEVELS, EMISSIVE, PAINTED, surface_rows
 from cab_parts import PARTS
 
 PROJECT = Path(__file__).resolve().parents[3]
@@ -38,6 +38,7 @@ def main():
         "--texture", "cab_dials=cab_dials.png", "--unwrap", HERE / "cab_dials.py", "--emissive", *EMISSIVE,
         "--detail-levels", 1, "--keep-detail", *nodes,
         "--bevel", BEVEL, "--bevel-width", *(f"{name}={width}" for name, width in BEVELS.items()),
+        "--paint", *(f"{name}={pixels}" for name, pixels in PAINTED.items()),
         "--expect", "cab", *nodes,
     )  # fmt: skip
     rows = PROJECT / "build/look/surfaces_cabin.ron"

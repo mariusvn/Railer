@@ -4,7 +4,7 @@ import math
 
 from ..shared.facets import FacetMesh
 from .cab_dials import PRINTS
-from .cab_frame import CENTRE_JOINT, FLOOR, HUMP, OUTER_JOINT, OVERHEAD_EDGE, PANELS, RIDGE, Panel, hump_height, hump_stations, on_front
+from .cab_frame import CENTRE_JOINT, DESK_EDGE, FLOOR, HUMP, OUTER_JOINT, OVERHEAD_EDGE, PANELS, RIDGE, Panel, hump_height, hump_stations, on_front
 from .cab_shapes import (
     along_panel, at_height, bezel, body, cap, collar, curve, disc, facing, fixed_button, frame, gauge, knob, louvres, on_panel, pane, panel_plate, plate,
     prints, quad, rounded, screw, slab, socket_screw, sphere, square_frame, stack, tilted,
@@ -13,8 +13,6 @@ from .cab_shapes import (
 BY_NAME = {item.name: item for item in PRINTS}
 # Windows of the two bar indicators, open through the right panel: (left, right, bottom, top).
 BAR_WINDOW = (-129.5, -90.5, 56, 136)
-# Edge of the desk top on the left half, from the middle to the end behind the outer panel.
-DESK_EDGE = [(0, 379), (180, 379), (205, 374), (262, 364), (290, 367), (312, 380), (350, 430), (415, 510), (468, 560), (510, 584), (560, 590), (620, 580), (700, 556), (770, 540)]
 DESK_ROLL = [(0, 0), (7, -1.5), (14, -6), (19, -14), (20, -24), (20, -56), (15, -62), (-40, -62)]
 UNDERSIDE = -62
 

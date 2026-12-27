@@ -15,6 +15,11 @@ Options for painted models:
                             It returns (u, v), v downwards, for a corner of a face of a textured
                             material. Positions are in the axes and millimetres of text-to-cad.
 
+--paint MATERIAL=PIXELS [...]
+                            unwraps the faces of a material without overlaps, each material on its own
+                            square, for a painted texture of this side. All its faces get the same
+                            density. Levels made by hand get a plain copy of it, `<material>_far`.
+
 Options for cabs:
 --emissive MATERIAL [...]   materials that give light, in their own hue at full strength. The engine
                             sets how much.
@@ -54,6 +59,9 @@ LARGEST_BEVEL_SHARE = 0.3
 # Metres. Finer cuts would not show.
 SMALLEST_BEVEL = 0.00012
 BEVEL_LAYER = "bevel"
+# Pixels between two islands of a painted texture, and the largest angle between the faces of an island.
+PAINT_MARGIN = 8
+PAINT_ANGLE = math.radians(60)
 
 
 def parse_arguments():
@@ -67,6 +75,7 @@ def parse_arguments():
     parser.add_argument("--emissive", nargs="+", default=[], metavar="MATERIAL")
     parser.add_argument("--detail-levels", type=int, default=len(DETAIL_LEVELS), choices=range(1, len(DETAIL_LEVELS) + 1))
     parser.add_argument("--keep-detail", nargs="+", default=[], metavar="NODE")
+    parser.add_argument("--paint", nargs="+", default=[], metavar="MATERIAL=PIXELS")
     parser.add_argument("--bevel", type=float, default=0, metavar="MILLIMETRES")
     parser.add_argument("--bevel-width", nargs="+", default=[], metavar="MATERIAL=MILLIMETRES")
     return parser.parse_args(sys.argv[sys.argv.index("--") + 1 :])
@@ -296,9 +305,33 @@ def remove_small_pieces(mesh, smallest_share):
     geometry.free()
 
 
-def add_hand_made_level(node, suffix, meshes):
+def unwrap_for_painting(node, material, pixels):
+    """Islands of nearly flat faces, packed with some pixels between them."""
+    mesh = node.data
+    if material not in mesh.materials[:]:
+        return
+    if not mesh.uv_layers:
+        mesh.uv_layers.new(name="UVMap")
+    select_only([node])
+    node.active_material_index = mesh.materials.find(material.name)
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="FACE")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bpy.ops.object.material_slot_select()
+    margin = PAINT_MARGIN / pixels
+    bpy.ops.uv.smart_project(angle_limit=PAINT_ANGLE, island_margin=margin, area_weight=1, correct_aspect=True)
+    bpy.ops.uv.pack_islands(rotate=True, rotate_method="AXIS_ALIGNED", margin_method="FRACTION", margin=margin, shape_method="AABB")
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def add_hand_made_level(node, suffix, meshes, painted):
     level = join_group(node.name + suffix, meshes)
     level.parent = node
+    for slot, material in enumerate(level.data.materials):
+        if material in painted:
+            if painted[material] is None:
+                painted[material] = material.copy()
+            level.data.materials[slot] = painted[material]
 
 
 def add_detail_level(node, suffix, share, smallest_share):
@@ -325,8 +358,8 @@ def hand_made_suffix(path, group):
     return f"_{first}" if any(first == suffix[1:] for suffix, *_ in DETAIL_LEVELS) else ""
 
 
-def build_nodes(parts, textured_names=(), texture_coordinates=None, bevel_widths=None, kept_nodes=()):
-    """`bevel_widths`: metres by name of material, and under None for the others."""
+def build_nodes(parts, textured_names=(), texture_coordinates=None, bevel_widths=None, kept_nodes=(), painted_sides=None):
+    """`bevel_widths`: metres by name of material, and under None for the others. `painted_sides`: pixels by name."""
     origins, parts = find_moving_parts(parts)
     meshes, materials = {(group, ""): [] for group in origins}, {}
     for part in parts:
@@ -345,15 +378,23 @@ def build_nodes(parts, textured_names=(), texture_coordinates=None, bevel_widths
         width_of_material = lambda material: bevel_widths.get(names[material], bevel_widths[None])
         for node in nodes.values():
             bevel_hard_edges(node, width_of_material)
+    # The plain copy of each painted material, once a level needs it.
+    painted = {materials[name]: None for name in painted_sides or {}}
+    for name, pixels in (painted_sides or {}).items():
+        users = [node for node in nodes.values() if materials[name] in node.data.materials[:]]
+        if len(users) != 1:
+            raise ValueError(f"{name} is on {len(users)} nodes: a painted material belongs to one")
+        unwrap_for_painting(users[0], materials[name], pixels)
     for group, node in nodes.items():
         parent = enclosing_group(group, origins)
         node.location = origins[group] - (origins[parent] if parent else Vector())
         node.parent = nodes.get(parent)
         for level in DETAIL_LEVELS:
             if (group, level[0]) in meshes:
-                add_hand_made_level(node, level[0], meshes[group, level[0]])
+                add_hand_made_level(node, level[0], meshes[group, level[0]], painted)
             elif node.name not in kept_nodes:
                 add_detail_level(node, *level)
+    materials.update({f"{name}_far": painted[materials[name]] for name in painted_sides or {} if painted[materials[name]]})
     for material in list(bpy.data.materials):
         if material not in materials.values():
             bpy.data.materials.remove(material)
@@ -427,14 +468,15 @@ def main():
         widths = {None: arguments.bevel, **dict(item.split("=", 1) for item in arguments.bevel_width)}
         bevel_widths = {name: float(width) / 1000 for name, width in widths.items()}
         bevel_widths.update(dict.fromkeys(textures, 0))
-    build_nodes(import_parts(arguments.input), textures, texture_coordinates, bevel_widths, arguments.keep_detail)
+    painted_sides = {name: int(pixels) for name, pixels in (item.split("=", 1) for item in arguments.paint)}
+    build_nodes(import_parts(arguments.input), textures, texture_coordinates, bevel_widths, arguments.keep_detail, painted_sides)
     for name in arguments.emissive:
         light_up(name)
     arguments.output.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.export_scene.gltf(
         filepath=str(arguments.output.resolve()),
         export_format="GLB",
-        export_texcoords=texture_coordinates is not None,
+        export_texcoords=texture_coordinates is not None or bool(painted_sides),
         export_animations=False,
         export_yup=True,
     )

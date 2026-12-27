@@ -30,6 +30,8 @@ OVERHEAD_FOOT = (271, 612, 59)
 # Upper edge of the left panel: (x, z). The same curve bounds the humps on both sides of the windscreen.
 HUMP = [(256, 290), (268, 302), (283, 315), (303, 338), (325, 364), (357, 389), (395, 409), (446, 425), (504, 440), (592, 455), (661, 460), (748, 466)]
 RIDGE = -230
+# Edge of the desk top on the left half, from the middle to the end behind the outer panel: (x, s).
+DESK_EDGE = [(0, 379), (180, 379), (205, 374), (262, 364), (290, 367), (312, 380), (350, 430), (415, 510), (468, 560), (510, 584), (560, 590), (620, 580), (700, 556), (770, 540)]
 
 
 def subtract(a, b):

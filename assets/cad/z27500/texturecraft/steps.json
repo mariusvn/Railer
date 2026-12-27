@@ -1,0 +1,3148 @@
+{
+ "open": "build/look/texturecraft/cab.tcraft",
+ "steps": [
+  {
+   "id": "textureSet.select",
+   "params": {
+    "ts": 0
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/desk_skin_clouds.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/desk_skin_touched.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/desk_skin_kicked.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/desk_skin_scratched.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Finish",
+    "color": "#73828D",
+    "roughness": 0.72,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Uneven tone",
+    "color": "#637079",
+    "roughness": 0.8,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "desk_skin_clouds.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.35
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dirt in the corners",
+    "color": "#4B463E",
+    "roughness": 0.92,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "dirt",
+    "level": 0.42,
+    "softness": 0.35,
+    "noise": 0.45
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.45
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dust",
+    "color": "#A39C90",
+    "roughness": 0.97,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "direction",
+    "level": 0.35,
+    "softness": 0.3,
+    "noise": 0.5
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.1
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Hands",
+    "color": "#65727C",
+    "roughness": 0.396,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "desk_skin_touched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.75
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Worn edges",
+    "color": "#96A9B7",
+    "roughness": 0.468,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "edgeWear",
+    "level": 0.45,
+    "softness": 0.2,
+    "noise": 0.6
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.55
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Scratches",
+    "color": "#9BB0BE",
+    "roughness": 0.576,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "desk_skin_scratched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.45
+   }
+  },
+  {
+   "id": "textureSet.select",
+   "params": {
+    "ts": 1
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/panel_laminate_clouds.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/panel_laminate_touched.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/panel_laminate_kicked.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/panel_laminate_scratched.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Finish",
+    "color": "#454443",
+    "roughness": 0.6,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Uneven tone",
+    "color": "#3B3A3A",
+    "roughness": 0.68,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "panel_laminate_clouds.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.3
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dirt in the corners",
+    "color": "#4B463E",
+    "roughness": 0.92,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "dirt",
+    "level": 0.42,
+    "softness": 0.35,
+    "noise": 0.45
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.4
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dust",
+    "color": "#A39C90",
+    "roughness": 0.97,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "direction",
+    "level": 0.35,
+    "softness": 0.3,
+    "noise": 0.5
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.1
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Hands",
+    "color": "#3D3C3B",
+    "roughness": 0.33,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "panel_laminate_touched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.7
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Worn edges",
+    "color": "#5A5857",
+    "roughness": 0.39,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "edgeWear",
+    "level": 0.45,
+    "softness": 0.2,
+    "noise": 0.6
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.5
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Scratches",
+    "color": "#5D5C5A",
+    "roughness": 0.48,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "panel_laminate_scratched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.25
+   }
+  },
+  {
+   "id": "textureSet.select",
+   "params": {
+    "ts": 3
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/moulded_plastic_clouds.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/moulded_plastic_touched.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/moulded_plastic_kicked.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/moulded_plastic_scratched.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Finish",
+    "color": "#202224",
+    "roughness": 0.62,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Uneven tone",
+    "color": "#1C1D1F",
+    "roughness": 0.7,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "moulded_plastic_clouds.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.25
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dirt in the corners",
+    "color": "#4B463E",
+    "roughness": 0.92,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "dirt",
+    "level": 0.42,
+    "softness": 0.35,
+    "noise": 0.45
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.45
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dust",
+    "color": "#A39C90",
+    "roughness": 0.97,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "direction",
+    "level": 0.35,
+    "softness": 0.3,
+    "noise": 0.5
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.15
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Hands",
+    "color": "#1C1E20",
+    "roughness": 0.341,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "moulded_plastic_touched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.75
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Shoes and bags",
+    "color": "#262422",
+    "roughness": 0.7,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "moulded_plastic_kicked.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.6
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Worn edges",
+    "color": "#2A2C2F",
+    "roughness": 0.403,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "edgeWear",
+    "level": 0.45,
+    "softness": 0.2,
+    "noise": 0.6
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.45
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Scratches",
+    "color": "#2B2E31",
+    "roughness": 0.496,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "moulded_plastic_scratched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.2
+   }
+  },
+  {
+   "id": "textureSet.select",
+   "params": {
+    "ts": 4
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/dash_skin_clouds.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/dash_skin_touched.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/dash_skin_kicked.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/dash_skin_scratched.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Finish",
+    "color": "#7E8C96",
+    "roughness": 0.8,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Uneven tone",
+    "color": "#6C7881",
+    "roughness": 0.88,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "dash_skin_clouds.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.35
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dirt in the corners",
+    "color": "#4B463E",
+    "roughness": 0.92,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "dirt",
+    "level": 0.42,
+    "softness": 0.35,
+    "noise": 0.45
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.45
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dust",
+    "color": "#A39C90",
+    "roughness": 0.97,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "direction",
+    "level": 0.35,
+    "softness": 0.3,
+    "noise": 0.5
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.4
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Hands",
+    "color": "#6F7B84",
+    "roughness": 0.44,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "dash_skin_touched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.45
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Worn edges",
+    "color": "#A4B6C3",
+    "roughness": 0.52,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "edgeWear",
+    "level": 0.45,
+    "softness": 0.2,
+    "noise": 0.6
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.35
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Scratches",
+    "color": "#AABDCA",
+    "roughness": 0.64,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "dash_skin_scratched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.2
+   }
+  },
+  {
+   "id": "textureSet.select",
+   "params": {
+    "ts": 5
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cupboard_paint_clouds.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cupboard_paint_touched.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cupboard_paint_kicked.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cupboard_paint_scratched.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Finish",
+    "color": "#D8D3C1",
+    "roughness": 0.4,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Uneven tone",
+    "color": "#BAB5A6",
+    "roughness": 0.48,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "cupboard_paint_clouds.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.35
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dirt in the corners",
+    "color": "#4B463E",
+    "roughness": 0.92,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "dirt",
+    "level": 0.42,
+    "softness": 0.35,
+    "noise": 0.45
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.5
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dust",
+    "color": "#A39C90",
+    "roughness": 0.97,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "direction",
+    "level": 0.35,
+    "softness": 0.3,
+    "noise": 0.5
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.25
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Hands",
+    "color": "#A09C8F",
+    "roughness": 0.22,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "cupboard_paint_touched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.65
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Shoes and bags",
+    "color": "#262422",
+    "roughness": 0.7,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "cupboard_paint_kicked.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.8
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Worn edges",
+    "color": "#D8D3C1",
+    "roughness": 0.26,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "edgeWear",
+    "level": 0.45,
+    "softness": 0.2,
+    "noise": 0.6
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.45
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Scratches",
+    "color": "#ADA99A",
+    "roughness": 0.32,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "cupboard_paint_scratched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.25
+   }
+  },
+  {
+   "id": "textureSet.select",
+   "params": {
+    "ts": 6
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cab_floor_plate_clouds.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cab_floor_plate_touched.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cab_floor_plate_kicked.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cab_floor_plate_scratched.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Finish",
+    "color": "#A5A39B",
+    "roughness": 0.42,
+    "metallic": 0.9
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Uneven tone",
+    "color": "#8E8C85",
+    "roughness": 0.5,
+    "metallic": 0.9
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "cab_floor_plate_clouds.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.4
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dirt in the corners",
+    "color": "#4B463E",
+    "roughness": 0.92,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "dirt",
+    "level": 0.42,
+    "softness": 0.35,
+    "noise": 0.45
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.6
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dust",
+    "color": "#A39C90",
+    "roughness": 0.97,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "direction",
+    "level": 0.35,
+    "softness": 0.3,
+    "noise": 0.5
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.25
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Hands",
+    "color": "#7A7973",
+    "roughness": 0.231,
+    "metallic": 0.9
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "cab_floor_plate_touched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.7
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Shoes and bags",
+    "color": "#262422",
+    "roughness": 0.7,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "cab_floor_plate_kicked.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.5
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Worn edges",
+    "color": "#A5A39B",
+    "roughness": 0.273,
+    "metallic": 0.9
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "edgeWear",
+    "level": 0.45,
+    "softness": 0.2,
+    "noise": 0.6
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.6
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Scratches",
+    "color": "#84827C",
+    "roughness": 0.336,
+    "metallic": 0.9
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "cab_floor_plate_scratched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.5
+   }
+  },
+  {
+   "id": "textureSet.select",
+   "params": {
+    "ts": 7
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/pedal_steel_clouds.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/pedal_steel_touched.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/pedal_steel_kicked.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/pedal_steel_scratched.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Finish",
+    "color": "#A19F98",
+    "roughness": 0.4,
+    "metallic": 1.0
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Uneven tone",
+    "color": "#8A8983",
+    "roughness": 0.48,
+    "metallic": 1.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "pedal_steel_clouds.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.3
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dirt in the corners",
+    "color": "#4B463E",
+    "roughness": 0.92,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "dirt",
+    "level": 0.42,
+    "softness": 0.35,
+    "noise": 0.45
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.55
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dust",
+    "color": "#A39C90",
+    "roughness": 0.97,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "direction",
+    "level": 0.35,
+    "softness": 0.3,
+    "noise": 0.5
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.1
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Hands",
+    "color": "#777670",
+    "roughness": 0.22,
+    "metallic": 1.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "pedal_steel_touched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.7
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Worn edges",
+    "color": "#A19F98",
+    "roughness": 0.26,
+    "metallic": 1.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "edgeWear",
+    "level": 0.45,
+    "softness": 0.2,
+    "noise": 0.6
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.6
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Scratches",
+    "color": "#817F7A",
+    "roughness": 0.32,
+    "metallic": 1.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "pedal_steel_scratched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.6
+   }
+  },
+  {
+   "id": "textureSet.select",
+   "params": {
+    "ts": 8
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cab_lining_paint_clouds.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cab_lining_paint_touched.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cab_lining_paint_kicked.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cab_lining_paint_scratched.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Finish",
+    "color": "#E4E4DE",
+    "roughness": 0.42,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Uneven tone",
+    "color": "#C4C4BF",
+    "roughness": 0.5,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "cab_lining_paint_clouds.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.35
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dirt in the corners",
+    "color": "#4B463E",
+    "roughness": 0.92,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "dirt",
+    "level": 0.42,
+    "softness": 0.35,
+    "noise": 0.45
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.5
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dust",
+    "color": "#A39C90",
+    "roughness": 0.97,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "direction",
+    "level": 0.35,
+    "softness": 0.3,
+    "noise": 0.5
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.15
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Hands",
+    "color": "#A9A9A4",
+    "roughness": 0.231,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "cab_lining_paint_touched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.6
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Shoes and bags",
+    "color": "#262422",
+    "roughness": 0.7,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "cab_lining_paint_kicked.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.8
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Worn edges",
+    "color": "#E4E4DE",
+    "roughness": 0.273,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "edgeWear",
+    "level": 0.45,
+    "softness": 0.2,
+    "noise": 0.6
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.2
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Scratches",
+    "color": "#B6B6B2",
+    "roughness": 0.336,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "cab_lining_paint_scratched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.15
+   }
+  },
+  {
+   "id": "textureSet.select",
+   "params": {
+    "ts": 9
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cab_ceiling_paint_clouds.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cab_ceiling_paint_touched.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cab_ceiling_paint_kicked.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cab_ceiling_paint_scratched.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Finish",
+    "color": "#D7D7D2",
+    "roughness": 0.75,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Uneven tone",
+    "color": "#B9B9B5",
+    "roughness": 0.83,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "cab_ceiling_paint_clouds.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.45
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dirt in the corners",
+    "color": "#4B463E",
+    "roughness": 0.92,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "dirt",
+    "level": 0.42,
+    "softness": 0.35,
+    "noise": 0.45
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.5
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Worn edges",
+    "color": "#D7D7D2",
+    "roughness": 0.488,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "edgeWear",
+    "level": 0.45,
+    "softness": 0.2,
+    "noise": 0.6
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.1
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Scratches",
+    "color": "#ACACA8",
+    "roughness": 0.6,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "cab_ceiling_paint_scratched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.05
+   }
+  },
+  {
+   "id": "textureSet.select",
+   "params": {
+    "ts": 10
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/window_frame_paint_clouds.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/window_frame_paint_touched.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/window_frame_paint_kicked.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/window_frame_paint_scratched.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Finish",
+    "color": "#232C62",
+    "roughness": 0.32,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Uneven tone",
+    "color": "#1E2654",
+    "roughness": 0.4,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "window_frame_paint_clouds.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.25
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dirt in the corners",
+    "color": "#4B463E",
+    "roughness": 0.92,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "dirt",
+    "level": 0.42,
+    "softness": 0.35,
+    "noise": 0.45
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.45
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dust",
+    "color": "#A39C90",
+    "roughness": 0.97,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "direction",
+    "level": 0.35,
+    "softness": 0.3,
+    "noise": 0.5
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.2
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Hands",
+    "color": "#1F2756",
+    "roughness": 0.176,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "window_frame_paint_touched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.7
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Worn edges",
+    "color": "#2E397F",
+    "roughness": 0.208,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "edgeWear",
+    "level": 0.45,
+    "softness": 0.2,
+    "noise": 0.6
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.5
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Scratches",
+    "color": "#2F3B84",
+    "roughness": 0.256,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "window_frame_paint_scratched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.25
+   }
+  },
+  {
+   "id": "textureSet.select",
+   "params": {
+    "ts": 11
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cab_door_paint_clouds.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cab_door_paint_touched.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cab_door_paint_kicked.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cab_door_paint_scratched.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Finish",
+    "color": "#C9CCC9",
+    "roughness": 0.36,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Uneven tone",
+    "color": "#ADAFAD",
+    "roughness": 0.44,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "cab_door_paint_clouds.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.3
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dirt in the corners",
+    "color": "#4B463E",
+    "roughness": 0.92,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "dirt",
+    "level": 0.42,
+    "softness": 0.35,
+    "noise": 0.45
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.45
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dust",
+    "color": "#A39C90",
+    "roughness": 0.97,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "direction",
+    "level": 0.35,
+    "softness": 0.3,
+    "noise": 0.5
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.1
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Hands",
+    "color": "#959795",
+    "roughness": 0.198,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "cab_door_paint_touched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.7
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Shoes and bags",
+    "color": "#262422",
+    "roughness": 0.7,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "cab_door_paint_kicked.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.9
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Worn edges",
+    "color": "#C9CCC9",
+    "roughness": 0.234,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "edgeWear",
+    "level": 0.45,
+    "softness": 0.2,
+    "noise": 0.6
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.4
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Scratches",
+    "color": "#A1A3A1",
+    "roughness": 0.288,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "cab_door_paint_scratched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.25
+   }
+  },
+  {
+   "id": "textureSet.select",
+   "params": {
+    "ts": 12
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cab_floor_vinyl_clouds.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cab_floor_vinyl_touched.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cab_floor_vinyl_kicked.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cab_floor_vinyl_scratched.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Finish",
+    "color": "#585B5D",
+    "roughness": 0.78,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Uneven tone",
+    "color": "#4C4E50",
+    "roughness": 0.86,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "cab_floor_vinyl_clouds.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.45
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dirt in the corners",
+    "color": "#4B463E",
+    "roughness": 0.92,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "dirt",
+    "level": 0.42,
+    "softness": 0.35,
+    "noise": 0.45
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.6
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dust",
+    "color": "#A39C90",
+    "roughness": 0.97,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "direction",
+    "level": 0.35,
+    "softness": 0.3,
+    "noise": 0.5
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.2
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Hands",
+    "color": "#4D5052",
+    "roughness": 0.429,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "cab_floor_vinyl_touched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.75
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Shoes and bags",
+    "color": "#262422",
+    "roughness": 0.7,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "cab_floor_vinyl_kicked.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.8
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Scratches",
+    "color": "#777B7E",
+    "roughness": 0.624,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "cab_floor_vinyl_scratched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.35
+   }
+  },
+  {
+   "id": "textureSet.select",
+   "params": {
+    "ts": 13
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/seat_side_leather_clouds.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/seat_side_leather_touched.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/seat_side_leather_kicked.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/seat_side_leather_scratched.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Finish",
+    "color": "#17181B",
+    "roughness": 0.55,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Uneven tone",
+    "color": "#141517",
+    "roughness": 0.63,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "seat_side_leather_clouds.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.3
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dirt in the corners",
+    "color": "#4B463E",
+    "roughness": 0.92,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "dirt",
+    "level": 0.42,
+    "softness": 0.35,
+    "noise": 0.45
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.45
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dust",
+    "color": "#A39C90",
+    "roughness": 0.97,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "direction",
+    "level": 0.35,
+    "softness": 0.3,
+    "noise": 0.5
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.1
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Hands",
+    "color": "#141518",
+    "roughness": 0.303,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "seat_side_leather_touched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.8
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Worn edges",
+    "color": "#1E1F23",
+    "roughness": 0.358,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "edgeWear",
+    "level": 0.45,
+    "softness": 0.2,
+    "noise": 0.6
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.4
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Scratches",
+    "color": "#1F2024",
+    "roughness": 0.44,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "seat_side_leather_scratched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.25
+   }
+  },
+  {
+   "id": "textureSet.select",
+   "params": {
+    "ts": 14
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/seat_cloth_clouds.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/seat_cloth_touched.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/seat_cloth_kicked.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/seat_cloth_scratched.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Finish",
+    "color": "#262B33",
+    "roughness": 0.95,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Uneven tone",
+    "color": "#21252C",
+    "roughness": 1,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "seat_cloth_clouds.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.35
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dirt in the corners",
+    "color": "#4B463E",
+    "roughness": 0.92,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "dirt",
+    "level": 0.42,
+    "softness": 0.35,
+    "noise": 0.45
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.4
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dust",
+    "color": "#A39C90",
+    "roughness": 0.97,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "direction",
+    "level": 0.35,
+    "softness": 0.3,
+    "noise": 0.5
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.15
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Hands",
+    "color": "#21262D",
+    "roughness": 0.522,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "seat_cloth_touched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.55
+   }
+  },
+  {
+   "id": "textureSet.select",
+   "params": {
+    "ts": 15
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/armrest_dark_clouds.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/armrest_dark_touched.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/armrest_dark_kicked.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/armrest_dark_scratched.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Finish",
+    "color": "#14182A",
+    "roughness": 0.95,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Uneven tone",
+    "color": "#111524",
+    "roughness": 1,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "armrest_dark_clouds.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.25
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dirt in the corners",
+    "color": "#4B463E",
+    "roughness": 0.92,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "dirt",
+    "level": 0.42,
+    "softness": 0.35,
+    "noise": 0.45
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.3
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dust",
+    "color": "#A39C90",
+    "roughness": 0.97,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "direction",
+    "level": 0.35,
+    "softness": 0.3,
+    "noise": 0.5
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.1
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Hands",
+    "color": "#121525",
+    "roughness": 0.522,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "armrest_dark_touched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.65
+   }
+  },
+  {
+   "id": "textureSet.select",
+   "params": {
+    "ts": 16
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/armrest_light_clouds.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/armrest_light_touched.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/armrest_light_kicked.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/armrest_light_scratched.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Finish",
+    "color": "#C7CACC",
+    "roughness": 0.95,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Uneven tone",
+    "color": "#ABAEAF",
+    "roughness": 1,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "armrest_light_clouds.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.35
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dirt in the corners",
+    "color": "#4B463E",
+    "roughness": 0.92,
+    "metallic": 0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "dirt",
+    "level": 0.42,
+    "softness": 0.35,
+    "noise": 0.45
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.4
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Hands",
+    "color": "#939597",
+    "roughness": 0.522,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "armrest_light_touched.png"
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.75
+   }
+  }
+ ],
+ "save": "build/look/texturecraft/cab.tcraft"
+}

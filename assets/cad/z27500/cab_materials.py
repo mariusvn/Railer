@@ -73,8 +73,15 @@ MATERIALS = {
     "lamp_unused": ("#3A3331", 0.0, 0.3),
 }  # fmt: skip
 
-OPACITIES = {"dial_glass": 0.05, "clear_cover": 0.16}
+OPACITIES = {"dial_glass": 0.02, "clear_cover": 0.16}
 EMISSIVE = ("lamp_red", "lamp_amber", "lamp_scarlet", "lamp_white")
+
+# Finishes with a painted texture of their own, and its side in pixels. See cab_paint.py.
+PAINTED = {
+    "desk_skin": 4096, "panel_laminate": 4096, "dash_skin": 4096, "cab_lining_paint": 4096, "cupboard_paint": 2048, "cab_floor_vinyl": 2048,
+    "seat_side_leather": 2048, "moulded_plastic": 2048, "cab_ceiling_paint": 2048, "cab_door_paint": 2048, "cab_floor_plate": 2048,
+    "seat_cloth": 1024, "window_frame_paint": 1024, "pedal_steel": 1024, "armrest_dark": 1024, "armrest_light": 1024,
+}  # fmt: skip
 
 # Width of the cut edges, in millimetres.
 BEVEL = 0.6
@@ -91,7 +98,7 @@ BEVELS = {
 # name: (layer of the engine, metres of one repetition, relief, colour). See content/surfaces.ron.
 SURFACES = {
     # Large surfaces.
-    "desk_skin": ("textured_paint", 0.15, 1.5, 0.5),
+    "desk_skin": ("textured_paint", 0.15, 1.5, 0.3),
     "dash_skin": ("textured_paint", 0.17, 1.5, 0.5),
     "panel_laminate": ("textured_paint", 0.15, 1.3, 0.35),
     "cab_lining_paint": ("smooth_plastic", 0.4, 1.8, 1.0),
