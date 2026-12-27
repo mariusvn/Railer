@@ -40,8 +40,8 @@ WEAR = {
     "moulded_plastic": (0.25, 0.45, 0.15, 0.75, 0.6, 0.45, 0.20),
     "window_frame_paint": (0.25, 0.45, 0.20, 0.70, 0.0, 0.50, 0.25),
     "seat_side_leather": (0.30, 0.45, 0.10, 0.80, 0.0, 0.40, 0.25),
-    "seat_cloth": (0.35, 0.40, 0.15, 0.55, 0.0, 0.00, 0.00),
-    "armrest_dark": (0.25, 0.30, 0.10, 0.65, 0.0, 0.00, 0.00),
+    "seat_cloth": (0.30, 0.35, 0.05, 0.45, 0.0, 0.00, 0.00),
+    "armrest_dark": (0.25, 0.30, 0.05, 0.65, 0.0, 0.00, 0.00),
     "armrest_light": (0.35, 0.40, 0.00, 0.75, 0.0, 0.00, 0.00),
 }  # fmt: skip
 
@@ -83,9 +83,14 @@ def painting(name):
     generator = lambda kind, **settings: ("effect.add.generator", {"generator": kind, **settings})
     clouds, corners, dust, hands, shoes, edges, scratches = WEAR[name]
     is_pale = int(color[1:3], 16) > 150
+    letters = []
+    if name == "panel_laminate":
+        letters = [("resource.import", {"path": (WORK / "masks/stencil.png").as_posix()}), *layer("Speed limit", "#C8301F", 0.35, 0, 1, ("mask.add.bitmap", {"image": "stencil.png"}))]
     return [
-        *(("resource.import", {"path": str((WORK / "masks" / f"{name}_{kind}.png").as_posix())}) for kind in ("clouds", "touched", "kicked", "scratched")),
+        *(("resource.import", {"path": str((WORK / "masks" / f"{name}_{kind}.png").as_posix())}) for kind in ("clouds", "touched", "kicked", "scratched", "normal")),
         ("layer.add.fill", {"name": "Finish", "color": color, "roughness": roughness, "metallic": metallic}),
+        ("layer.fill.set", {"channel": "normal", "image": f"{name}_normal.png", "normalFormat": "openGl"}),
+        *letters,
         *layer("Uneven tone", tinted(color, 0.86), roughness + 0.08, metallic, clouds, image("clouds")),
         *layer("Dirt in the corners", DIRT, 0.92, 0, corners, generator("dirt", level=0.42, softness=0.35, noise=0.45)),
         *layer("Dust", DUST, 0.97, 0, dust, generator("direction", level=0.35, softness=0.3, noise=0.5)),
@@ -126,6 +131,9 @@ def main():
     write_steps(names, project)
     texturecraft("batch", STEPS, "--in-place")
     texturecraft("export", project, WORK / "textures", "--preset", "glTF PBR Metal Roughness", "--padding", "infinite")
+    for name in PAINTED:
+        color, normal, others = (WORK / "textures" / f"mesh_{name}_{kind}.png" for kind in ("BaseColor", "Normal", "OcclusionRoughnessMetallic"))
+        run(sys.executable, PROJECT / "assets/materials/pack_painted.py", "--color", color, "--normal", normal, "--orm", others, "--output", directory / f"{name}.painted")
 
 
 if __name__ == "__main__":

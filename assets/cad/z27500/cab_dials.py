@@ -23,8 +23,6 @@ OVERSAMPLING = 2
 GAP = 4
 PLATE = (214, 214, 207)
 INK = (30, 30, 32)
-# Colour of the panel laminate, for the letters stuck on it.
-PANEL = (69, 68, 67)
 PAPER = (238, 237, 230)
 BLACK = (22, 23, 24)
 WHITE = (226, 228, 226)
@@ -479,12 +477,6 @@ def draw_notice(canvas):
     canvas.text(0, -15, "PERSONNES ADMISES : 4", 14, WHITE, bold=0.05)
 
 
-def draw_speed_limit(canvas):
-    canvas.box(0, 0, 140, 64, PANEL)
-    canvas.text(0, 15, "Vitesse limite", 11, (214, 48, 34), bold=0.04)
-    canvas.text(0, -13, "160 km/h", 15, (214, 48, 34), bold=0.05)
-
-
 def breaker_places(width=390, height=500):
     """Circuit breakers behind the window of the cabinet, from the middle of their board: (x, y, row, index)."""
     missing = {(0, 0), (0, 1), (0, 2), (0, 12), (0, 13), (0, 14), (1, 14)}
@@ -635,7 +627,6 @@ PRINTS = [
     Print("icon_cab_light", "rest_front", -104, 45, 30, 18, 0.8, draw_icon, "light", scale=10),
     Print("icon_headlights", "rest_front", 96, 45, 30, 18, 0.8, draw_icon, "headlights", scale=10),
     Print("notice", "overhead_right", 442, 170, 267, 73, 2, draw_notice, angle=6, scale=3.5, outline="corners"),
-    Print("speed_limit", "overhead_right", 130, 124, 140, 64, 0.8, draw_speed_limit, angle=6, scale=4),
     Print("test_lamp", "overhead_left", -166, 92, 54, 74, 1.5, draw_rotary, "Z-ES|0|I", angle=-4, scale=7, outline="arch"),
     label("label_overhead_red", "overhead_left", -163, 140, "BP(ES)", angle=-4),
     label("label_key", "overhead_right", 217, 195, "Z(CO)RAD", 44, 13, 6),

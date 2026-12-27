@@ -95,25 +95,26 @@ BEVELS = {
     "lamp_red": 0, "lamp_amber": 0, "lamp_scarlet": 0, "lamp_white": 0, "lamp_unused": 0, "cab_paper": 0, "perforated_steel": 0,
 }  # fmt: skip
 
-# name: (layer of the engine, metres of one repetition, relief, colour). See content/surfaces.ron.
+# name: (layer of the engine, metres of one repetition, relief, colour). See content/surfaces.ron. The colour of the
+# painted finishes mostly comes from their own texture.
 SURFACES = {
     # Large surfaces.
     "desk_skin": ("textured_paint", 0.15, 1.5, 0.3),
-    "dash_skin": ("textured_paint", 0.17, 1.5, 0.5),
-    "panel_laminate": ("textured_paint", 0.15, 1.3, 0.35),
-    "cab_lining_paint": ("smooth_plastic", 0.4, 1.8, 1.0),
-    "cab_ceiling_paint": ("textured_paint", 0.5, 1.0, 0.4),
-    "cupboard_paint": ("painted_metal", 0.5, 1.5, 0.45),
-    "cab_door_paint": ("painted_metal", 0.5, 1.4, 0.45),
-    "window_frame_paint": ("painted_metal", 0.4, 1.6, 0.8),
-    "cab_floor_vinyl": ("floor_vinyl", 0.3, 1.8, 1.0),
-    "cab_floor_plate": ("floor_plate", 0.24, 1.5, 1.0),
+    "dash_skin": ("textured_paint", 0.17, 1.5, 0.3),
+    "panel_laminate": ("textured_paint", 0.15, 1.3, 0.25),
+    "cab_lining_paint": ("smooth_plastic", 0.4, 1.8, 0.4),
+    "cab_ceiling_paint": ("textured_paint", 0.5, 1.0, 0.25),
+    "cupboard_paint": ("painted_metal", 0.5, 1.5, 0.3),
+    "cab_door_paint": ("painted_metal", 0.5, 1.4, 0.3),
+    "window_frame_paint": ("painted_metal", 0.4, 1.6, 0.4),
+    "cab_floor_vinyl": ("floor_vinyl", 0.3, 1.8, 0.7),
+    "cab_floor_plate": ("floor_plate", 0.24, 1.5, 0.7),
     "extinguisher_paint": ("painted_metal", 0.5, 1.0, 0.8),
     "ladder_paint": ("painted_metal", 0.4, 1.8, 1.0),
     # Plastic and rubber.
     "satin_plastic": ("smooth_plastic", 0.2, 1.8, 1.0),
     "instrument_black": ("painted_metal", 0.3, 1.8, 1.0),
-    "moulded_plastic": ("grained_plastic", 0.14, 1.8, 1.0),
+    "moulded_plastic": ("grained_plastic", 0.14, 1.8, 0.5),
     "gloss_plastic": ("smooth_plastic", 0.25, 0.8, 0.8),
     "switch_plastic": ("smooth_plastic", 0.15, 1.6, 1.0),
     "keyboard_shell": ("smooth_plastic", 0.2, 1.8, 1.0),
@@ -125,7 +126,7 @@ SURFACES = {
     "cable_sheath": ("rubber", 0.2, 1.2, 1.0),
     # Metal.
     "brushed_steel": ("brushed_metal", 0.15, 1.6, 1.0),
-    "pedal_steel": ("worn_steel", 0.2, 1.2, 1.0),
+    "pedal_steel": ("worn_steel", 0.2, 1.2, 0.6),
     "satin_aluminium": ("anodised_aluminium", 0.15, 1.0, 1.0),
     "chrome": ("smooth_plastic", 0.25, 0.5, 0.4),
     "screw_steel": ("brushed_metal", 0.08, 1.2, 1.0),
@@ -135,10 +136,10 @@ SURFACES = {
     "perforated_steel": ("painted_metal", 0.3, 1.4, 1.0),
     # Cloth.
     "blind_cloth": ("coated_fabric", 0.075, 0.9, 0.6),
-    "seat_cloth": ("seat_fabric", 0.14, 1.8, 1.0),
-    "seat_side_leather": ("leather", 0.2, 2.0, 1.0),
-    "armrest_dark": ("seat_fabric", 0.12, 2.0, 1.0),
-    "armrest_light": ("seat_fabric", 0.12, 2.0, 1.0),
+    "seat_cloth": ("seat_fabric", 0.14, 1.8, 0.7),
+    "seat_side_leather": ("leather", 0.2, 2.0, 0.6),
+    "armrest_dark": ("seat_fabric", 0.12, 2.0, 0.7),
+    "armrest_light": ("seat_fabric", 0.12, 2.0, 0.7),
     # Buttons, light.
     "button_white": ("smooth_plastic", 0.2, 1.2, 0.8),
     "button_red": ("smooth_plastic", 0.2, 1.2, 0.8),

@@ -32,12 +32,26 @@
    }
   },
   {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/desk_skin_normal.png"
+   }
+  },
+  {
    "id": "layer.add.fill",
    "params": {
     "name": "Finish",
     "color": "#73828D",
     "roughness": 0.72,
     "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "normal",
+    "image": "desk_skin_normal.png",
+    "normalFormat": "openGl"
    }
   },
   {
@@ -236,12 +250,26 @@
    }
   },
   {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/panel_laminate_normal.png"
+   }
+  },
+  {
    "id": "layer.add.fill",
    "params": {
     "name": "Finish",
     "color": "#454443",
     "roughness": 0.6,
     "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "normal",
+    "image": "panel_laminate_normal.png",
+    "normalFormat": "openGl"
    }
   },
   {
@@ -440,12 +468,26 @@
    }
   },
   {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/moulded_plastic_normal.png"
+   }
+  },
+  {
    "id": "layer.add.fill",
    "params": {
     "name": "Finish",
     "color": "#202224",
     "roughness": 0.62,
     "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "normal",
+    "image": "moulded_plastic_normal.png",
+    "normalFormat": "openGl"
    }
   },
   {
@@ -670,12 +712,26 @@
    }
   },
   {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/dash_skin_normal.png"
+   }
+  },
+  {
    "id": "layer.add.fill",
    "params": {
     "name": "Finish",
     "color": "#7E8C96",
     "roughness": 0.8,
     "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "normal",
+    "image": "dash_skin_normal.png",
+    "normalFormat": "openGl"
    }
   },
   {
@@ -874,12 +930,26 @@
    }
   },
   {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cupboard_paint_normal.png"
+   }
+  },
+  {
    "id": "layer.add.fill",
    "params": {
     "name": "Finish",
     "color": "#D8D3C1",
     "roughness": 0.4,
     "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "normal",
+    "image": "cupboard_paint_normal.png",
+    "normalFormat": "openGl"
    }
   },
   {
@@ -1104,12 +1174,26 @@
    }
   },
   {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cab_floor_plate_normal.png"
+   }
+  },
+  {
    "id": "layer.add.fill",
    "params": {
     "name": "Finish",
     "color": "#A5A39B",
     "roughness": 0.42,
     "metallic": 0.9
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "normal",
+    "image": "cab_floor_plate_normal.png",
+    "normalFormat": "openGl"
    }
   },
   {
@@ -1334,12 +1418,26 @@
    }
   },
   {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/pedal_steel_normal.png"
+   }
+  },
+  {
    "id": "layer.add.fill",
    "params": {
     "name": "Finish",
     "color": "#A19F98",
     "roughness": 0.4,
     "metallic": 1.0
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "normal",
+    "image": "pedal_steel_normal.png",
+    "normalFormat": "openGl"
    }
   },
   {
@@ -1538,12 +1636,26 @@
    }
   },
   {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cab_lining_paint_normal.png"
+   }
+  },
+  {
    "id": "layer.add.fill",
    "params": {
     "name": "Finish",
     "color": "#E4E4DE",
     "roughness": 0.42,
     "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "normal",
+    "image": "cab_lining_paint_normal.png",
+    "normalFormat": "openGl"
    }
   },
   {
@@ -1768,12 +1880,26 @@
    }
   },
   {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cab_ceiling_paint_normal.png"
+   }
+  },
+  {
    "id": "layer.add.fill",
    "params": {
     "name": "Finish",
     "color": "#D7D7D2",
     "roughness": 0.75,
     "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "normal",
+    "image": "cab_ceiling_paint_normal.png",
+    "normalFormat": "openGl"
    }
   },
   {
@@ -1917,12 +2043,26 @@
    }
   },
   {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/window_frame_paint_normal.png"
+   }
+  },
+  {
    "id": "layer.add.fill",
    "params": {
     "name": "Finish",
     "color": "#232C62",
     "roughness": 0.32,
     "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "normal",
+    "image": "window_frame_paint_normal.png",
+    "normalFormat": "openGl"
    }
   },
   {
@@ -2121,12 +2261,26 @@
    }
   },
   {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cab_door_paint_normal.png"
+   }
+  },
+  {
    "id": "layer.add.fill",
    "params": {
     "name": "Finish",
     "color": "#C9CCC9",
     "roughness": 0.36,
     "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "normal",
+    "image": "cab_door_paint_normal.png",
+    "normalFormat": "openGl"
    }
   },
   {
@@ -2351,12 +2505,26 @@
    }
   },
   {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/cab_floor_vinyl_normal.png"
+   }
+  },
+  {
    "id": "layer.add.fill",
    "params": {
     "name": "Finish",
     "color": "#585B5D",
     "roughness": 0.78,
     "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "normal",
+    "image": "cab_floor_vinyl_normal.png",
+    "normalFormat": "openGl"
    }
   },
   {
@@ -2552,12 +2720,26 @@
    }
   },
   {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/seat_side_leather_normal.png"
+   }
+  },
+  {
    "id": "layer.add.fill",
    "params": {
     "name": "Finish",
     "color": "#17181B",
     "roughness": 0.55,
     "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "normal",
+    "image": "seat_side_leather_normal.png",
+    "normalFormat": "openGl"
    }
   },
   {
@@ -2756,12 +2938,26 @@
    }
   },
   {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/seat_cloth_normal.png"
+   }
+  },
+  {
    "id": "layer.add.fill",
    "params": {
     "name": "Finish",
     "color": "#262B33",
     "roughness": 0.95,
     "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "normal",
+    "image": "seat_cloth_normal.png",
+    "normalFormat": "openGl"
    }
   },
   {
@@ -2787,7 +2983,7 @@
    "id": "layer.blend",
    "params": {
     "channel": "all",
-    "opacity": 0.35
+    "opacity": 0.3
    }
   },
   {
@@ -2816,7 +3012,7 @@
    "id": "layer.blend",
    "params": {
     "channel": "all",
-    "opacity": 0.4
+    "opacity": 0.35
    }
   },
   {
@@ -2845,7 +3041,7 @@
    "id": "layer.blend",
    "params": {
     "channel": "all",
-    "opacity": 0.15
+    "opacity": 0.05
    }
   },
   {
@@ -2871,7 +3067,7 @@
    "id": "layer.blend",
    "params": {
     "channel": "all",
-    "opacity": 0.55
+    "opacity": 0.45
    }
   },
   {
@@ -2905,12 +3101,26 @@
    }
   },
   {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/armrest_dark_normal.png"
+   }
+  },
+  {
    "id": "layer.add.fill",
    "params": {
     "name": "Finish",
     "color": "#14182A",
     "roughness": 0.95,
     "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "normal",
+    "image": "armrest_dark_normal.png",
+    "normalFormat": "openGl"
    }
   },
   {
@@ -2994,7 +3204,7 @@
    "id": "layer.blend",
    "params": {
     "channel": "all",
-    "opacity": 0.1
+    "opacity": 0.05
    }
   },
   {
@@ -3054,12 +3264,26 @@
    }
   },
   {
+   "id": "resource.import",
+   "params": {
+    "path": "build/look/texturecraft/masks/armrest_light_normal.png"
+   }
+  },
+  {
    "id": "layer.add.fill",
    "params": {
     "name": "Finish",
     "color": "#C7CACC",
     "roughness": 0.95,
     "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "normal",
+    "image": "armrest_light_normal.png",
+    "normalFormat": "openGl"
    }
   },
   {

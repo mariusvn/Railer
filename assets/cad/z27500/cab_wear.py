@@ -7,7 +7,7 @@ import json
 import struct
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 from scipy.ndimage import distance_transform_edt, map_coordinates
 
 from cab_frame import BULKHEAD, DESK_EDGE, DESK_FOOT, DESK_HEIGHT, FLOOR, PANELS
@@ -197,6 +197,40 @@ def scratches(name, side, touched_places):
     return image
 
 
+# Millimetres.
+SCRATCH_DEPTH = 0.09
+
+
+def normals(places, scratched):
+    """Of the scratches, in tangent space, green upwards on the image. The grain comes from the tiling surfaces."""
+    texel = float(np.median(np.linalg.norm(np.diff(places, axis=1), axis=-1)[::4, ::4])) * places.shape[1] / scratched.width
+    by_row, by_column = np.gradient(np.asarray(scratched, np.float32) / -255 * SCRATCH_DEPTH / max(texel, 1e-3))
+    normal = np.stack([-by_column, by_row, np.ones_like(by_row)], -1)
+    normal /= np.linalg.norm(normal, axis=-1, keepdims=True)
+    return Image.fromarray(np.round(normal * 127 + 128).astype(np.uint8))
+
+
+# Red letters stuck on the right overhead panel: (panel, u, v, degrees, width, height, lines of (v, size, text)).
+STENCIL = ("overhead_right", 130, 124, 6, 150, 70, ((15, 11, "Vitesse limite"), (-13, 15, "160 km/h")))
+
+
+def stencil(places):
+    name, u, v, degrees, width, height, lines = STENCIL
+    scale = 6
+    image = Image.new("L", (width * scale, height * scale))
+    for y, size, text in lines:
+        font = ImageFont.load_default(size=size * scale * 1.4)
+        ImageDraw.Draw(image).text((width * scale / 2, (height / 2 - y) * scale), text, fill=255, font=font, anchor="mm", stroke_width=round(size * scale * 0.05))
+    panel, turn = PANELS[name], np.radians(degrees)
+    offset = places - np.asarray(panel.origin, np.float32)
+    x, y, lift = (offset @ np.asarray(axis, np.float32) for axis in (panel.u, panel.v, panel.w))
+    x, y = x - u, y - v
+    column = ((x * np.cos(turn) + y * np.sin(turn)) + width / 2) * scale
+    row = (height / 2 - (y * np.cos(turn) - x * np.sin(turn))) * scale
+    letters = map_coordinates(np.asarray(image, np.float32), [row, column], order=1, cval=0)
+    return Image.fromarray(np.where(np.abs(lift) < 0.5, letters, 0).astype(np.uint8))
+
+
 def write_masks(model, sides, directory):
     """`<material>_<kind>.png`, at half the side of the texture, and the scratches at its full side."""
     directory.mkdir(parents=True, exist_ok=True)
@@ -209,4 +243,8 @@ def write_masks(model, sides, directory):
         masks = {"touched": hands, "kicked": kicked(name, places), "clouds": clouds(name, places)}
         for kind, mask in masks.items():
             Image.fromarray(np.round(mask * 255).astype(np.uint8)).save(directory / f"{name}_{kind}.png")
-        scratches(name, sides[name], hands).save(directory / f"{name}_scratched.png")
+        scratched = scratches(name, sides[name], hands)
+        scratched.save(directory / f"{name}_scratched.png")
+        normals(places, scratched).save(directory / f"{name}_normal.png")
+        if name == "panel_laminate":
+            stencil(places_of_texels(corners, coordinates, sides[name])).save(directory / "stencil.png")

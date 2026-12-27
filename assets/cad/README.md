@@ -35,14 +35,14 @@ $saloons = "m1", "r1", "r2", "m2" | ForEach-Object { "saloon_$_" }
 ### Cab
 
 ```powershell
-python assets/cad/z27500/cab_dials.py
+python assets/cad/z27500/cab_build.py content-packs/vehicles/z27500
 
-python assets/cad/z27500/cab_parts.py
-
-cad run assets/cad/z27500/cab.py
-
-$parts = python -c "import sys; sys.path.insert(0, 'assets/cad/z27500'); from cab_parts import PARTS; print(*(part.node for part in PARTS))"
-& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --factory-startup --python assets/blender/optimize.py -- --input build/cad/z27500_cab.glb --output content-packs/vehicles/z27500/cab.glb --max-triangles 80000 --texture cab_dials=cab_dials.png --unwrap assets/cad/z27500/cab_dials.py --emissive lamp_red lamp_amber lamp_scarlet lamp_white --detail-levels 1 --expect cab $parts.Split(" ")
+python assets/cad/z27500/cab_paint.py content-packs/vehicles/z27500
 ```
 
-`cab_dials.py` draws `cab_dials.png` and needs Pillow. `cab_parts.py` writes `cab.ron` and prints the table of `REFERENCES.md`. Run all four after a change: the places on the image depend on the list of prints.
+Without a directory, both write in `build/look/vehicles/z27500/`.
+
+- `cab_build.py` takes about 2 minutes. It draws `cab_dials.png`, writes `cab.ron` and builds `cab.glb`. The rows for `content/surfaces.ron` go to `build/look/surfaces_cabin.ron`. Needs Pillow.
+- `cab_paint.py` takes about 6 minutes. It paints the wear of the large finishes with TextureCraft and writes one `<material>.painted` for each. Run it after **every** `cab_build.py`: the textures follow the unwrapping of the model. Needs TextureCraft, numpy, scipy and Pillow.
+- The strength of each kind of wear is the table `WEAR` of `cab_paint.py`; the places that are touched or kicked are in `cab_wear.py`. To look at the layers, open `build/look/texturecraft/cab.tcraft` in TextureCraft. The script it was made with is `texturecraft/steps.json`.
+- `cab_parts.py` alone also prints the table of `REFERENCES.md`.
