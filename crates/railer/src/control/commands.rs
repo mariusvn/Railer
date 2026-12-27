@@ -1,17 +1,28 @@
 //! The commands of the control API. To add one, write its handler and add a line to `COMMANDS`.
 
 use std::ops::RangeInclusive;
+use std::time::Duration;
 
 use glam::DVec3;
+use railer_sim::format::track::Side;
+use railer_sim::track::PathPlatform;
+use railer_sim::train::Vehicle;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
-use crate::app::GameState;
+use crate::actions::Action;
+use crate::app::RunningGame;
+use crate::cameras::{View, car_count};
+use crate::driving::ControlChange;
+use crate::game::{GameState, OptionsPage, Screen};
 use crate::renderer::{
     ActiveProfile, GPU_BUDGET_MILLISECONDS, PASSES, PROFILE_VALUES, Renderer, Screenshot, WhenOff,
     list_profiles,
 };
 use crate::scene::Camera;
 use crate::simulation::{Simulation, TrainRequest};
+use crate::trip_request::TripRequest;
 
 const FIELD_OF_VIEW_DEGREES: RangeInclusive<f64> = 5.0..=120.0;
 const MAXIMUM_STEP_COUNT: u64 = 100_000;
@@ -25,7 +36,7 @@ pub struct Command {
     /// What follows the address in the curl example.
     pub example_arguments: &'static str,
     /// Runs on the main thread, between two frames.
-    pub handler: fn(&CommandInput, &mut GameState, &mut Renderer) -> CommandResult,
+    pub handler: fn(&CommandInput, &mut RunningGame) -> CommandResult,
 }
 
 pub struct CommandInput {
@@ -69,7 +80,7 @@ pub static COMMANDS: &[Command] = &[
         method: "GET",
         path: "/state",
         query_parameters: &[],
-        description: "Camera, frame time, window, graphics adapter, rendering (GPU time of each pass in the window, profile, options, reload errors), loaded models and placed instances.",
+        description: "Screen, trip (stops, limits, next stop), controls, view, camera, status of each vehicle, frame time, window, graphics adapter, rendering (GPU time of each pass in the window, profile, options, reload errors), loaded models and placed instances.",
         example_arguments: "",
         handler: describe_state,
     },
@@ -85,15 +96,63 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/camera",
         query_parameters: &[],
-        description: "Moves the camera. Fields, at least one: position and target ([x, y, z] in metres: X east, Y up, Z south), vertical_field_of_view_degrees. Without a target, the direction is kept.",
+        description: "Switches to the free view and moves the camera. Fields, at least one: position and target ([x, y, z] in metres: X east, Y up, Z south), vertical_field_of_view_degrees. Without a target, the direction is kept.",
         example_arguments: r#"-d '{"position":[0,3,20],"target":[0,1,0]}'"#,
         handler: move_camera,
+    },
+    Command {
+        method: "GET",
+        path: "/sound",
+        query_parameters: &[],
+        description: "What can be heard: listener, state of each vehicle, and the events of the last frame.",
+        example_arguments: "",
+        handler: describe_sound,
+    },
+    Command {
+        method: "POST",
+        path: "/trip",
+        query_parameters: &[],
+        description: "Loads a trip and starts it, whatever the screen. Fields: route (folder of content/routes), train (file of content/consists), origin and destination (platform ids of the route), and if needed between (platforms on the way, in order, which choose the branches; stop is true unless given), start_time (HH:MM), season (spring, summer, autumn, winter), weather (clear, cloudy, rain, fog).",
+        example_arguments: r#"-d '{"route":"test_route","train":"z27500_4_cars","origin":1,"destination":4,"between":[{"platform":3,"stop":true}],"start_time":"08:30"}'"#,
+        handler: start_trip,
+    },
+    Command {
+        method: "POST",
+        path: "/controls",
+        query_parameters: &[],
+        description: "Sets controls of the train, which stay there. Fields: power (-1 full electric brake, to 1 full traction), air_brake (release, hold, apply, emergency), direction (forward, neutral, reverse), horn (off, low, high), and true or false for pantograph_raised, line_breaker_closed, headlights_on, wipers_on, left_doors_open, right_doors_open.",
+        example_arguments: r#"-d '{"air_brake":"release","power":0.6}'"#,
+        handler: change_controls,
+    },
+    Command {
+        method: "POST",
+        path: "/action",
+        query_parameters: &[],
+        description: "Does what a key does. Fields: action (increase_traction, increase_electric_brake, apply_air_brake, release_air_brake, emergency_brake, direction_forward, direction_reverse, pantograph, left_doors, right_doors, high_horn, low_horn, headlights, wipers, cab_view, external_view, trackside_view, driving_display, train_forces, rendering_time, pause_menu), and held (true, then false) for the first four and the two horns.",
+        example_arguments: r#"-d '{"action":"left_doors"}'"#,
+        handler: perform_action,
+    },
+    Command {
+        method: "POST",
+        path: "/view",
+        query_parameters: &[],
+        description: "Chooses the view of the train. Fields: view (cab, external, trackside, free) and car (for the external view, counted from 1 at the front).",
+        example_arguments: r#"-d '{"view":"external","car":1}'"#,
+        handler: choose_view,
+    },
+    Command {
+        method: "POST",
+        path: "/screen",
+        query_parameters: &[],
+        description: "Chooses the screen. Fields: screen (launcher, which ends the trip, driving, pause_menu, options) and options_page (graphics, sound, controls). The simulation only runs on the driving screen.",
+        example_arguments: r#"-d '{"screen":"pause_menu"}'"#,
+        handler: choose_screen,
     },
     Command {
         method: "POST",
         path: "/train",
         query_parameters: &[],
-        description: "Replaces the train. Fields, all needed: vehicles (names, from the front), segments (numbers it goes through, in order), front_distance (metres from the entrance of the first segment), speed_kilometres_per_hour.",
+        description: "For tests: replaces the train by one placed anywhere on the loaded route, without a trip. Fields, all needed: vehicles (names, from the front), segments (numbers it goes through, in order), front_distance (metres from the entrance of the first segment), speed_kilometres_per_hour.",
         example_arguments: r#"-d '{"vehicles":["eaos_wagon"],"segments":[1,2,4],"front_distance":100,"speed_kilometres_per_hour":50}'"#,
         handler: place_train,
     },
@@ -117,7 +176,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/profile",
         query_parameters: &[],
-        description: "Changes the rendering profile. Fields, at least one: name (loads this profile again from its file), then exposure_ev100, sun_illuminance_lux and sky_illuminance_lux (numbers, not saved).",
+        description: "Changes the rendering profile. Fields, at least one: name (loads this profile again from its file), then {profile_values} (numbers, not saved).",
         example_arguments: r#"-d '{"name":"outside","exposure_ev100":13}'"#,
         handler: change_profile,
     },
@@ -125,7 +184,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/display",
         query_parameters: &[],
-        description: "Shows or hides debugging aids. Fields, at least one: ground_grid, debug_panel and material_test (true or false; the test is a row of white spheres that must be invisible).",
+        description: "Shows or hides debugging aids. Fields, at least one: ground_grid, debug_panel (on the driving screen only) and material_test (true or false; the test is a row of white spheres that must be invisible).",
         example_arguments: r#"-d '{"ground_grid":true}'"#,
         handler: change_display,
     },
@@ -139,11 +198,9 @@ pub static COMMANDS: &[Command] = &[
     },
 ];
 
-fn list_commands(
-    input: &CommandInput,
-    _state: &mut GameState,
-    _renderer: &mut Renderer,
-) -> CommandResult {
+fn list_commands(input: &CommandInput, _game: &mut RunningGame) -> CommandResult {
+    let profile_values: Vec<&str> = PROFILE_VALUES.iter().map(|value| value.name).collect();
+    let profile_values = profile_values.join(", ");
     let commands: Vec<Value> = COMMANDS
         .iter()
         .map(|command| {
@@ -154,7 +211,7 @@ fn list_commands(
             json!({
                 "method": command.method,
                 "path": command.path,
-                "description": command.description,
+                "description": command.description.replace("{profile_values}", &profile_values),
                 "example": example.trim_end(),
             })
         })
@@ -162,13 +219,17 @@ fn list_commands(
     Ok(CommandOutput::Json(json!({ "commands": commands })))
 }
 
-fn describe_state(
-    _input: &CommandInput,
-    state: &mut GameState,
-    renderer: &mut Renderer,
-) -> CommandResult {
+fn describe_state(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let RunningGame {
+        state, renderer, ..
+    } = game;
     let (window_width, window_height) = renderer.window_size();
     Ok(CommandOutput::Json(json!({
+        "screen": state.screen,
+        "trip": describe_trip(state),
+        "controls": describe_controls(state),
+        "view": describe_view(state),
+        "panels": state.panels,
         "camera": describe_camera(&state.scene.camera),
         "frame_time_ms": state.frame_time.as_secs_f64() * 1000.0,
         "window": { "width": window_width, "height": window_height },
@@ -178,6 +239,82 @@ fn describe_state(
         "models": renderer.models().collect::<Vec<_>>(),
         "instances": state.scene.instances,
     })))
+}
+
+fn describe_view(state: &GameState) -> Value {
+    json!({
+        "view": state.cameras.view(),
+        "car": state.cameras.car_index() + 1,
+        "camera_cut_count": state.scene.camera_cut_count,
+    })
+}
+
+fn describe_controls(state: &GameState) -> Value {
+    let Some(train) = state.simulation.player_train() else {
+        return Value::Null;
+    };
+    let controls = &train.controls;
+    json!({
+        "power": controls.power,
+        "air_brake": controls.brake,
+        "direction": controls.reverser,
+        "pantograph_raised": controls.pantograph_raised,
+        "line_breaker_closed": controls.line_breaker_closed,
+        "horn": controls.horn,
+        "headlights_on": controls.headlights_on,
+        "wipers_on": controls.wipers_on,
+        "left_doors": train.door_state(Side::Left),
+        "right_doors": train.door_state(Side::Right),
+    })
+}
+
+/// Distances are in metres, from the front of the train.
+fn describe_trip(state: &GameState) -> Value {
+    let simulation = &state.simulation;
+    let Some((trip, train)) = simulation.trip.as_ref().zip(simulation.player_train()) else {
+        return Value::Null;
+    };
+    let front = train.front_distance();
+    let describe_stop = |stop: &PathPlatform| {
+        let platform = simulation.world.track.platform(stop.platform);
+        json!({
+            "platform": stop.platform,
+            "station": platform.map(|platform| &platform.station),
+            "track": platform.map(|platform| &platform.track),
+            "side": stop.side,
+            "distance_to_end": stop.end_distance - front,
+        })
+    };
+    let assessment = simulation.assess_stop().map(|assessment| {
+        json!({
+            "stop_index": assessment.stop_index,
+            "distance_to_end": assessment.distance_to_end,
+            "is_whole_train_at_platform": assessment.is_whole_train_at_platform,
+        })
+    });
+    let speed_limit = simulation.speed_limit();
+    let lower_limit = trip
+        .lower_limit_ahead(front, speed_limit.unwrap_or(f64::INFINITY))
+        .map(|limit| {
+            json!({
+                "kilometres_per_hour": limit.kilometres_per_hour,
+                "distance": limit.start_distance - front,
+            })
+        });
+    let current_trip = state.current_trip.as_ref();
+    json!({
+        "clock": state.clock_text(),
+        "route": state.loaded_route.as_ref().map(|route| &route.folder),
+        "train": current_trip.map(|trip| &trip.train_name),
+        "conditions": current_trip.map(|trip| trip.request.conditions()),
+        "train_length": train.length(),
+        "stops": trip.stops.iter().map(describe_stop).collect::<Vec<_>>(),
+        "next_stop": trip.next_stop(front).map(describe_stop),
+        "standing_at_stop": assessment,
+        "speed_limit_kilometres_per_hour": speed_limit,
+        "next_lower_limit": lower_limit,
+        "stopping_distance": simulation.stopping_distance(),
+    })
 }
 
 fn describe_simulation(simulation: &Simulation) -> Value {
@@ -197,31 +334,156 @@ fn describe_simulation(simulation: &Simulation) -> Value {
                 "path_length": train.path.length(),
                 "segment": position.segment.0,
                 "segment_distance": position.distance,
+                "vehicles": train.vehicles.iter().map(describe_vehicle).collect::<Vec<_>>(),
             })
         })
         .collect();
     json!({ "paused": simulation.is_paused, "trains": trains })
 }
 
-fn place_train(
-    input: &CommandInput,
-    state: &mut GameState,
-    renderer: &mut Renderer,
-) -> CommandResult {
-    let request: TrainRequest = serde_json::from_slice(&input.body)
-        .map_err(|error| ControlError::new(400, format!("body: {error}")))?;
-    state
-        .simulation
-        .place_train(&request, renderer)
-        .map_err(|error| ControlError::new(400, format!("{error:#}")))?;
-    Ok(simulation_reply(state))
+fn describe_vehicle(vehicle: &Vehicle) -> Value {
+    let status = &vehicle.status;
+    json!({
+        "model": vehicle.shape.model,
+        "line_voltage_volts": status.line_voltage_volts,
+        "line_current_amperes": status.line_current_amperes,
+        "traction_effort_newtons": status.traction_effort_newtons,
+        "electric_brake_effort_newtons": status.electric_brake_effort_newtons,
+        "brake_pipe_bar": vehicle.brake_pipe_bar,
+        "motor_cylinder_bar": status.motor_cylinder_bar,
+        "trailer_cylinder_bar": status.trailer_cylinder_bar,
+        "rear_coupler_force_newtons": vehicle.rear_coupler_force,
+    })
 }
 
-fn control_time(
-    input: &CommandInput,
-    state: &mut GameState,
-    _renderer: &mut Renderer,
-) -> CommandResult {
+fn describe_sound(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    Ok(CommandOutput::Json(json!({ "sound": game.state.sound })))
+}
+
+fn parse_body<T: DeserializeOwned>(input: &CommandInput) -> Result<T, ControlError> {
+    serde_json::from_slice(&input.body)
+        .map_err(|error| ControlError::new(400, format!("body: {error}")))
+}
+
+fn refused(error: anyhow::Error) -> ControlError {
+    ControlError::new(400, format!("{error:#}"))
+}
+
+/// Loads everything before it replies.
+fn start_trip(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let request: TripRequest = parse_body(input)?;
+    game.state.begin_trip(request);
+    while game.state.advance_loading(&mut game.renderer) {}
+    let error = game.state.loading.as_ref().and_then(|loading| {
+        let error = loading.error.as_ref()?;
+        Some(format!("{}: {}", error.title, error.causes.join(": ")))
+    });
+    if let Some(error) = error {
+        game.state.show_screen(Screen::Launcher).map_err(refused)?;
+        return Err(ControlError::new(400, error));
+    }
+    Ok(driving_reply(&mut game.state))
+}
+
+fn change_controls(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let change: ControlChange = parse_body(input)?;
+    game.state.change_controls(change).map_err(refused)?;
+    Ok(driving_reply(&mut game.state))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ActionRequest {
+    action: Action,
+    #[serde(default)]
+    held: Option<bool>,
+}
+
+fn perform_action(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let ActionRequest { action, held } = parse_body(input)?;
+    match held {
+        Some(is_held) if action.is_held() => game.state.input.hold_by_script(action, is_held),
+        None if !action.is_held() => game.state.press(action).map_err(refused)?,
+        Some(_) => {
+            return Err(ControlError::new(
+                400,
+                "held: this action works once per press, leave this field out",
+            ));
+        }
+        None => {
+            return Err(ControlError::new(
+                400,
+                "held: expected true to hold this action, then false to release it",
+            ));
+        }
+    }
+    Ok(driving_reply(&mut game.state))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ViewRequest {
+    view: View,
+    /// Counted from 1, at the front of the train.
+    #[serde(default)]
+    car: Option<usize>,
+}
+
+fn choose_view(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let state = &mut game.state;
+    let request: ViewRequest = parse_body(input)?;
+    if let Some(car) = request.car {
+        let car_count = state.simulation.player_train().map_or(0, car_count);
+        if !(1..=car_count).contains(&car) {
+            return Err(ControlError::new(
+                400,
+                format!("car: expected a number from 1 to {car_count}, got {car}"),
+            ));
+        }
+        state.cameras.choose_car(car - 1);
+    }
+    state.cameras.select(request.view);
+    Ok(driving_reply(state))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScreenRequest {
+    screen: Screen,
+    #[serde(default)]
+    options_page: Option<OptionsPage>,
+}
+
+fn choose_screen(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let request: ScreenRequest = parse_body(input)?;
+    game.state.show_screen(request.screen).map_err(refused)?;
+    if let Some(page) = request.options_page {
+        game.state.options_page = page;
+    }
+    Ok(driving_reply(&mut game.state))
+}
+
+/// The scene is updated too, so that a screenshot shows the result even without a new frame.
+fn driving_reply(state: &mut GameState) -> CommandOutput {
+    state.update_view(Duration::ZERO);
+    CommandOutput::Json(json!({
+        "screen": state.screen,
+        "trip": describe_trip(state),
+        "controls": describe_controls(state),
+        "view": describe_view(state),
+        "panels": state.panels,
+    }))
+}
+
+fn place_train(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let request: TrainRequest = parse_body(input)?;
+    game.state
+        .place_train(&request, &mut game.renderer)
+        .map_err(refused)?;
+    Ok(simulation_reply(&mut game.state))
+}
+
+fn control_time(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
     let fields = parse_fields(&input.body, &["paused", "steps"])?;
     let is_paused = fields
         .get("paused")
@@ -243,6 +505,7 @@ fn control_time(
                 })
         })
         .transpose()?;
+    let state = &mut game.state;
     if let Some(is_paused) = is_paused {
         state.simulation.is_paused = is_paused;
     }
@@ -252,7 +515,7 @@ fn control_time(
 
 /// The scene is updated too, so that a screenshot shows the result even without a new frame.
 fn simulation_reply(state: &mut GameState) -> CommandOutput {
-    state.scene.instances = state.simulation.model_instances();
+    state.update_view(Duration::ZERO);
     CommandOutput::Json(json!({ "simulation": describe_simulation(&state.simulation) }))
 }
 
@@ -294,7 +557,7 @@ fn describe_profile(renderer: &Renderer) -> Value {
 fn describe_display(state: &GameState, renderer: &Renderer) -> Value {
     json!({
         "ground_grid": renderer.is_ground_grid_shown,
-        "debug_panel": state.interface.is_debug_panel_open,
+        "debug_panel": state.panels.rendering_time,
         "material_test": renderer.is_material_test_shown,
     })
 }
@@ -309,22 +572,21 @@ fn describe_camera(camera: &Camera) -> Value {
     })
 }
 
-fn take_screenshot(
-    input: &CommandInput,
-    state: &mut GameState,
-    renderer: &mut Renderer,
-) -> CommandResult {
+fn take_screenshot(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let RunningGame {
+        state,
+        renderer,
+        interface: game_interface,
+        ..
+    } = game;
     let (default_width, default_height) = match renderer.window_size() {
         (0, _) | (_, 0) => MINIMISED_WINDOW_SCREENSHOT_SIZE,
         window_size => window_size,
     };
     let width = pixel_count(input, "width")?.unwrap_or(default_width);
     let height = pixel_count(input, "height")?.unwrap_or(default_height);
-    let interface = is_interface_included(input)?.then(|| {
-        state
-            .interface
-            .run_for_screenshot(width, height, state.frame_time, renderer)
-    });
+    let interface = is_interface_included(input)?
+        .then(|| game_interface.run_for_screenshot(width, height, state, renderer));
     renderer
         .take_screenshot(&state.scene, width, height, interface)
         .map(CommandOutput::Image)
@@ -367,12 +629,12 @@ fn is_interface_included(input: &CommandInput) -> Result<bool, ControlError> {
     }
 }
 
-fn move_camera(
-    input: &CommandInput,
-    state: &mut GameState,
-    _renderer: &mut Renderer,
-) -> CommandResult {
+fn move_camera(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let state = &mut game.state;
     state.scene.camera = changed_camera(state.scene.camera, &input.body)?;
+    state.cameras.select(View::Free);
+    state.cameras.cut();
+    state.update_view(Duration::ZERO);
     Ok(CommandOutput::Json(
         json!({ "camera": describe_camera(&state.scene.camera) }),
     ))
@@ -410,11 +672,7 @@ fn parse_boolean(name: &str, value: &Value) -> Result<bool, ControlError> {
     })
 }
 
-fn switch_passes(
-    input: &CommandInput,
-    _state: &mut GameState,
-    renderer: &mut Renderer,
-) -> CommandResult {
+fn switch_passes(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
     let switchable_passes: Vec<_> = PASSES
         .iter()
         .filter(|pass| pass.when_off != WhenOff::Unavailable)
@@ -428,23 +686,19 @@ fn switch_passes(
         }
     }
     for (pass, is_on) in changes {
-        renderer.switch_pass(pass, is_on);
+        game.renderer.switch_pass(pass, is_on);
     }
     Ok(CommandOutput::Json(
-        json!({ "passes": describe_passes(renderer) }),
+        json!({ "passes": describe_passes(&game.renderer) }),
     ))
 }
 
-fn change_profile(
-    input: &CommandInput,
-    _state: &mut GameState,
-    renderer: &mut Renderer,
-) -> CommandResult {
+fn change_profile(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
     let mut names = vec!["name"];
     names.extend(PROFILE_VALUES.iter().map(|value| value.name));
     let fields = parse_fields(&input.body, &names)?;
 
-    let refused = |error: anyhow::Error| ControlError::new(400, format!("{error:#}"));
+    let renderer = &mut game.renderer;
     let mut profile = match fields.get("name") {
         None => renderer.profile.clone(),
         Some(Value::String(name)) => ActiveProfile::load(name).map_err(refused)?,
@@ -473,11 +727,7 @@ fn change_profile(
     ))
 }
 
-fn change_display(
-    input: &CommandInput,
-    state: &mut GameState,
-    renderer: &mut Renderer,
-) -> CommandResult {
+fn change_display(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
     let fields = parse_fields(
         &input.body,
         &["ground_grid", "debug_panel", "material_test"],
@@ -490,14 +740,18 @@ fn change_display(
     };
     let ground_grid = read_field("ground_grid")?;
     let debug_panel = read_field("debug_panel")?;
+    let material_test = read_field("material_test")?;
+    let RunningGame {
+        state, renderer, ..
+    } = game;
     if let Some(is_shown) = ground_grid {
         renderer.is_ground_grid_shown = is_shown;
     }
-    if let Some(is_shown) = read_field("material_test")? {
-        renderer.is_material_test_shown = is_shown;
-    }
     if let Some(is_open) = debug_panel {
-        state.interface.is_debug_panel_open = is_open;
+        state.panels.rendering_time = is_open;
+    }
+    if let Some(is_shown) = material_test {
+        renderer.is_material_test_shown = is_shown;
     }
     Ok(CommandOutput::Json(
         json!({ "display": describe_display(state, renderer) }),
@@ -574,8 +828,8 @@ fn parse_field_of_view(name: &str, value: &Value) -> Result<f32, ControlError> {
         })
 }
 
-fn quit(_input: &CommandInput, state: &mut GameState, _renderer: &mut Renderer) -> CommandResult {
-    state.quit_requested = true;
+fn quit(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    game.state.quit_requested = true;
     Ok(CommandOutput::Json(json!({ "quitting": true })))
 }
 

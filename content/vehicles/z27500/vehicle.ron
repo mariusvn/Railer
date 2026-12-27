@@ -14,6 +14,9 @@
     running_resistance: (constant_per_tonne: 15, linear_per_tonne: 0.1, quadratic: 0.45),
     // Estimated: an automatic coupler has no slack.
     coupler: (slack_metres: 0, buffer_stiffness: 3e7, draw_stiffness: 3e7),
+    maximum_speed_kilometres_per_hour: 160,
+    // Estimated: usual for double-leaf plug doors.
+    doors: (opening_seconds: 3, closing_seconds: 4),
     equipment: [
         Pantograph(line_voltage_volts: 1500),
         ElectricTraction(

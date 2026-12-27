@@ -59,6 +59,8 @@ pub struct ModelInstance {
 #[derive(Clone, Debug)]
 pub struct Scene {
     pub camera: Camera,
+    /// Changes when the view jumps elsewhere: nothing of the previous image can be reused.
+    pub camera_cut_count: u32,
     /// Unit vector pointing from the ground to the sun.
     pub direction_to_sun: Vec3,
     pub instances: Vec<ModelInstance>,

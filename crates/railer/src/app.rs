@@ -4,26 +4,21 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use glam::DVec3;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{DeviceEvent, DeviceId, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
-use winit::window::{Window, WindowId};
+use winit::window::{Fullscreen, Window, WindowId};
 
+use crate::audio::{Audio, Volumes};
 use crate::control::{self, ControlRequest, ControlServer};
-use crate::free_camera::FreeCamera;
+use crate::game::GameState;
 use crate::input::InputState;
 use crate::interface::Interface;
 use crate::renderer::Renderer;
-use crate::scene::{Camera, Scene};
-use crate::simulation::{self, Simulation, TrainRequest};
-use crate::track_mesh::build_track_meshes;
+use crate::settings::{FrameRateLimit, SoundSettings, UserSettings, WindowMode};
 
 const CONTROL_PORT: u16 = 4777;
-const ROUTE: &str = "test_route";
-/// A long pause (window dragged, computer asleep) must not throw the camera far away.
-const MAXIMUM_FRAME_TIME: Duration = Duration::from_millis(100);
 /// Without a displayed frame, nothing waits for the screen and the loop would use a whole core.
 const SKIPPED_FRAME_PAUSE: Duration = Duration::from_millis(10);
 
@@ -31,22 +26,17 @@ pub enum AppEvent {
     Control(ControlRequest),
 }
 
-/// Everything the control API and the interface can read or change.
-pub struct GameState {
-    pub scene: Scene,
-    pub simulation: Simulation,
-    pub interface: Interface,
-    pub frame_time: Duration,
-    pub quit_requested: bool,
-}
-
-struct RunningGame {
+pub struct RunningGame {
     window: Arc<Window>,
-    renderer: Renderer,
-    state: GameState,
-    input: InputState,
-    free_camera: FreeCamera,
+    window_mode: WindowMode,
     last_frame_start: Instant,
+    audio: Audio,
+    /// Those given to the audio engine.
+    sound_settings: SoundSettings,
+    is_window_focused: bool,
+    pub renderer: Renderer,
+    pub interface: Interface,
+    pub state: GameState,
 }
 
 pub struct App {
@@ -82,90 +72,83 @@ impl RunningGame {
     fn start(event_loop: &ActiveEventLoop) -> anyhow::Result<Self> {
         let window_attributes = Window::default_attributes()
             .with_title("Railer")
-            .with_inner_size(LogicalSize::new(1280.0, 720.0));
+            .with_inner_size(LogicalSize::new(1280.0, 720.0))
+            // The status bar and the launcher need this much.
+            .with_min_inner_size(LogicalSize::new(1100.0, 600.0));
         let window = Arc::new(event_loop.create_window(window_attributes)?);
-        let mut renderer = Renderer::new(window.clone()).context("cannot start the renderer")?;
-
-        let mut camera = Camera {
-            position: DVec3::new(14.0, 4.0, -120.0),
-            yaw: 0.0,
-            pitch: 0.0,
-            vertical_field_of_view: 60_f32.to_radians(),
-        };
-        camera.look_at(DVec3::new(0.0, 1.5, -150.0));
-        let scene = Scene {
-            camera,
-            direction_to_sun: crate::renderer::direction_to_sun(
-                43.4,
-                3.7,
-                &crate::renderer::UniversalTime {
-                    year: 2026,
-                    month: 6,
-                    day: 21,
-                    hours: 9.0,
-                },
-            ),
-            instances: Vec::new(),
-        };
-
-        let (track_file, track) = simulation::load_track(&Path::new("content/routes").join(ROUTE))?;
-        for mesh in build_track_meshes(&track_file, &track) {
-            renderer.add_static_mesh(mesh);
-        }
-        let mut simulation = Simulation::new(track);
-        simulation.place_train(
-            &TrainRequest {
-                vehicles: vec!["articulated_test".to_owned(), "eaos_wagon".to_owned()],
-                segments: vec![1, 3, 4, 5],
-                front_distance: 160.0,
-                speed_kilometres_per_hour: 0.0,
-            },
-            &mut renderer,
-        )?;
-
-        let interface = Interface::new(&window);
-        Ok(Self {
-            window,
-            renderer,
-            state: GameState {
-                scene,
-                simulation,
-                interface,
-                frame_time: Duration::ZERO,
-                quit_requested: false,
-            },
-            input: InputState::default(),
-            free_camera: FreeCamera::default(),
+        let renderer = Renderer::new(window.clone()).context("cannot start the renderer")?;
+        let settings = UserSettings::load();
+        let mut game = Self {
+            window_mode: WindowMode::Windowed,
             last_frame_start: Instant::now(),
-        })
+            audio: Audio::new(Path::new("content-packs")),
+            sound_settings: settings.sound,
+            is_window_focused: true,
+            renderer,
+            interface: Interface::new(&window),
+            state: GameState::new(settings, InputState::new())?,
+            window,
+        };
+        game.apply_sound_settings();
+        Ok(game)
     }
 
     fn draw_frame(&mut self) -> anyhow::Result<()> {
         let now = Instant::now();
-        self.state.frame_time = now - self.last_frame_start;
+        let frame_time = now - self.last_frame_start;
         self.last_frame_start = now;
 
-        self.free_camera.update(
-            &mut self.state.scene.camera,
-            &self.input,
-            self.state.frame_time.min(MAXIMUM_FRAME_TIME),
-        );
-        self.input.end_frame();
-        self.state.simulation.advance(self.state.frame_time);
-        self.state.scene.instances = self.state.simulation.model_instances();
+        self.apply_window_mode();
+        self.state.update(frame_time, &mut self.renderer);
+        self.audio.update(&self.state.sound, frame_time);
+        if self.sound_settings != self.state.settings.sound {
+            self.sound_settings = self.state.settings.sound;
+            self.apply_sound_settings();
+        }
         self.renderer.reload_changed_files();
-        let interface_frame = self.state.interface.run_for_window(
-            &self.window,
-            self.state.frame_time,
-            &mut self.renderer,
-        );
+        let (interface_frame, commands) =
+            self.interface
+                .run_for_window(&self.window, &self.state, &mut self.renderer);
+        for command in commands {
+            if let Err(error) = self.state.execute(command) {
+                log::warn!("{error:#}");
+            }
+        }
         if !self
             .renderer
             .render_to_window(&self.state.scene, interface_frame)?
         {
             thread::sleep(SKIPPED_FRAME_PAUSE);
         }
+        if let FrameRateLimit::FramesPerSecond(frame_rate) = self.state.settings.frame_rate_limit {
+            let shortest_frame = Duration::from_secs(1) / frame_rate.max(1);
+            thread::sleep(shortest_frame.saturating_sub(now.elapsed()));
+        }
         Ok(())
+    }
+
+    fn apply_sound_settings(&mut self) {
+        let settings = self.sound_settings;
+        let volume = |percentage: u8| f64::from(percentage) / 100.0;
+        self.audio.set_volumes(Volumes {
+            master: volume(settings.master_volume),
+            own_train: volume(settings.own_train_volume),
+            cab_equipment: volume(settings.cab_equipment_volume),
+            surroundings: volume(settings.surroundings_volume),
+        });
+        let is_active = self.is_window_focused || !settings.is_muted_in_background;
+        self.audio.set_window_active(is_active);
+    }
+
+    fn apply_window_mode(&mut self) {
+        let window_mode = self.state.settings.window_mode;
+        if window_mode != self.window_mode {
+            self.window_mode = window_mode;
+            self.window.set_fullscreen(match window_mode {
+                WindowMode::BorderlessFullScreen => Some(Fullscreen::Borderless(None)),
+                WindowMode::Windowed => None,
+            });
+        }
     }
 }
 
@@ -193,7 +176,7 @@ impl ApplicationHandler<AppEvent> for App {
         let Some(game) = &mut self.game else { return };
         match event {
             AppEvent::Control(request) => {
-                control::execute(request, &mut game.state, &mut game.renderer);
+                control::execute(request, game);
             }
         }
         if game.state.quit_requested {
@@ -208,14 +191,19 @@ impl ApplicationHandler<AppEvent> for App {
         event: WindowEvent,
     ) {
         let Some(game) = &mut self.game else { return };
-        let is_for_interface = game
-            .state
-            .interface
-            .handle_window_event(&game.window, &event);
-        game.input.handle_window_event(&event, is_for_interface);
+        let is_for_interface =
+            game.interface
+                .handle_window_event(&game.window, &event, game.state.screen);
+        game.state
+            .input
+            .handle_window_event(&event, is_for_interface);
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => game.renderer.resize(size.width, size.height),
+            WindowEvent::Focused(is_focused) => {
+                game.is_window_focused = is_focused;
+                game.apply_sound_settings();
+            }
             WindowEvent::RedrawRequested => {
                 if let Err(error) = game.draw_frame() {
                     return self.fail(event_loop, error);
@@ -233,7 +221,7 @@ impl ApplicationHandler<AppEvent> for App {
         event: DeviceEvent,
     ) {
         if let Some(game) = &mut self.game {
-            game.input.handle_device_event(&event);
+            game.state.input.handle_device_event(&event);
         }
     }
 }

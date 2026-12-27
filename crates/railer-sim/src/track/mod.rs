@@ -1,14 +1,19 @@
 //! The track in memory: segment geometry, connections and paths.
 
 mod geometry;
+mod line;
 mod path;
 
 use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{Context, ensure};
+use glam::DVec3;
 
-use crate::format::track::{NodeId, NodeKind, SegmentEnd, SegmentId, SpeedLimit, TrackFile};
+use crate::format::track::{
+    NodeId, NodeKind, Platform, PlatformId, SegmentEnd, SegmentId, SpeedLimit, TrackFile,
+};
 pub use geometry::{SegmentGeometry, TrackPose};
+pub use line::{PathPlatform, PathSection};
 pub use path::{DirectedSegment, Direction, Path, TrackPosition};
 
 /// Largest gap accepted between two connected segments, in metres.
@@ -16,12 +21,22 @@ const JOINT_POSITION_TOLERANCE: f64 = 0.001;
 /// Largest angle accepted between two connected segments, in radians. Includes gradient and cant.
 const JOINT_ANGLE_TOLERANCE: f64 = 0.0001;
 
+/// Where segments meet, or where the track stops.
+#[derive(Clone, Copy, Debug)]
+pub struct NodePlace {
+    /// Middle of the track, at the top of the rails.
+    pub position: DVec3,
+    pub is_switch: bool,
+}
+
 pub struct Track {
     segments: BTreeMap<SegmentId, SegmentGeometry>,
     /// Where a train leaving by one end can enter. A switch stem leads to two ends.
     connections: HashMap<SegmentEnd, Vec<SegmentEnd>>,
     nodes: HashMap<SegmentEnd, NodeId>,
+    node_places: HashMap<NodeId, NodePlace>,
     speed_limits: Vec<SpeedLimit>,
+    platforms: Vec<Platform>,
 }
 
 impl Track {
@@ -45,9 +60,18 @@ impl Track {
                         .map(|end| (end, node.id))
                 })
                 .collect(),
+            node_places: HashMap::new(),
             speed_limits: file.speed_limits.clone(),
+            platforms: file.platforms.clone(),
         };
         for node in &file.nodes {
+            for end in node.kind.segment_ends() {
+                let place = NodePlace {
+                    position: track.pose_leaving_by(end)?.position,
+                    is_switch: matches!(node.kind, NodeKind::Switch { .. }),
+                };
+                track.node_places.insert(node.id, place);
+            }
             let pairs = match node.kind {
                 NodeKind::TrackEnd(_) => vec![],
                 NodeKind::Joint(first, second) => vec![(first, second)],
@@ -76,8 +100,21 @@ impl Track {
         self.segments.iter().map(|(&id, segment)| (id, segment))
     }
 
+    pub fn node(&self, id: NodeId) -> Option<&NodePlace> {
+        self.node_places.get(&id)
+    }
+
     pub fn speed_limits(&self) -> &[SpeedLimit] {
         &self.speed_limits
+    }
+
+    /// In the order of the file.
+    pub fn platforms(&self) -> &[Platform] {
+        &self.platforms
+    }
+
+    pub fn platform(&self, id: PlatformId) -> Option<&Platform> {
+        self.platforms.iter().find(|platform| platform.id == id)
     }
 
     fn connected_ends(&self, end: SegmentEnd) -> &[SegmentEnd] {

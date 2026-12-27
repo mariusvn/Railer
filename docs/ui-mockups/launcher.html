@@ -27,6 +27,9 @@
   .station > :last-child { padding-left: 8px; }
   .station .stop { display: flex; gap: 5px; align-items: center; }
   .station.header { color: var(--muted); border-bottom: 1px solid var(--border); }
+  .station select { min-height: 24px; width: 84px; padding: 0 4px; float: right; }
+  .note { color: var(--muted); padding-left: 14px; }
+  label.row:has(:checked) .note { color: var(--on-accent); }
   .track { align-self: stretch; position: relative; }
   .track::before { content: ""; position: absolute; left: 6px; width: 4px; top: 0; bottom: 0; background: var(--accent); }
   .track::after { content: ""; position: absolute; left: 2px; top: 9px; width: 12px; height: 12px; border: 3px solid var(--accent); border-radius: 50%; background: var(--field); }
@@ -79,13 +82,13 @@ const routes = [
   { name: "Vic-Mireval - Sète", content: "Installed", stations: [["Vic-Mireval", 0], ["Frontignan", 7.6], ["Sète", 13.6]] },
   { name: "Montpellier - Sète", content: "Not installed", folder: "content-packs/routes/montpellier-sete",
     stations: [["Montpellier Saint-Roch", 0], ["Villeneuve-lès-Maguelone", 8.1], ["Vic-Mireval", 14.2], ["Frontignan", 21.8], ["Sète", 27.8]] },
-  { name: "Switch test track", content: "Installed", stations: [["West end", 0], ["Loop", 1.4], ["East end", 3.2]] },
+  { name: "Switch test track", content: "Installed", stations: [["West end", 0], ["Loop", 1.4, ["1", "2"]], ["East end", 3.2]] },
 ];
 const trains = [
   { name: "Z 27500, 3 cars", length: 57, speed: 160 },
   { name: "Z 27500, 4 cars", length: 73, speed: 160 },
   { name: "2 × Z 27500, 3 cars", length: 115, speed: 160 },
-  { name: "Freight, 40 wagons", length: 618, speed: 100 },
+  { name: "Freight, 40 wagons", length: 618, speed: 100, isModelMissing: true },
 ];
 const element = id => document.getElementById(id);
 let selectedRoute = routes[0];
@@ -93,7 +96,7 @@ let selectedTrain = trains[0];
 
 function fillList(id, headers, items, columns, onSelect) {
   element(id).innerHTML = `<div class="row header">${headers.map(header => `<span>${header}</span>`).join("")}</div>` +
-    items.map((item, index) => `<label class="row"><span><input type="radio" name="${id}" value="${index}" ${index ? "" : "checked"}>${item.name}</span>` +
+    items.map((item, index) => `<label class="row"><span><input type="radio" name="${id}" value="${index}" ${index ? "" : "checked"}>${item.name}${item.isModelMissing ? `<span class="note">no 3D model</span>` : ""}</span>` +
       columns(item).map(value => `<span>${value}</span>`).join("") + "</label>").join("");
   element(id).addEventListener("change", event => onSelect(items[event.target.value]));
 }
@@ -111,9 +114,9 @@ function showPath() {
   const path = selectedRoute.stations.slice(Math.min(origin, destination), Math.max(origin, destination) + 1);
   if (origin > destination) path.reverse();
   element("stations").innerHTML = `<li class="station header"><span></span><span>Station</span><span class="distance">km</span><span>Stop</span></li>` +
-    (origin === destination ? "" : path.map(([name, position], index) => {
+    (origin === destination ? "" : path.map(([name, position, tracks], index) => {
       const isEnd = index === 0 || index === path.length - 1;
-      return `<li class="station stopping"><span class="track"></span><span>${name}</span>` +
+      return `<li class="station stopping"><span class="track"></span><span>${name}${tracks ? `<select aria-label="Track at ${name}">${tracks.map(track => `<option>Track ${track}</option>`).join("")}</select>` : ""}</span>` +
         `<span class="distance">${Math.abs(position - path[0][1]).toFixed(1)}</span>` +
         `<span class="stop">${isEnd ? (index ? "End" : "Start") : `<input type="checkbox" checked aria-label="Stop at ${name}">`}</span></li>`;
     }).join(""));
@@ -135,7 +138,7 @@ fillList("trains", ["Name", "Length", "Max. speed"], trains,
 showRoute();
 
 element("origin").onchange = element("destination").onchange = showPath;
-element("stations").onchange = event => event.target.closest(".station").classList.toggle("stopping", event.target.checked);
+element("stations").onchange = event => event.target.type === "checkbox" && event.target.closest(".station").classList.toggle("stopping", event.target.checked);
 element("options").onclick = () => location.href = "options.html";
 element("launcher").onsubmit = event => {
   event.preventDefault();

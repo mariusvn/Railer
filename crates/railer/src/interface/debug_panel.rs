@@ -1,24 +1,26 @@
-//! Rendering times and settings, opened with F3. Mockup: docs/ui-mockups/debug-panel.html.
+//! Rendering times and settings, opened with F3 on the driving screen. Mockup: docs/ui-mockups/debug-panel.html.
 
 use std::time::Duration;
 
 use egui::{
-    Align, Align2, Area, Button, Checkbox, Color32, ComboBox, Context, CornerRadius, Direction,
-    DragValue, Frame, Id, Label, Layout, Margin, Pos2, Rect, Response, RichText, ScrollArea, Sense,
-    Slider, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2,
+    Align, Align2, Checkbox, Color32, ComboBox, Context, CornerRadius, DragValue, Frame, Label,
+    Layout, Margin, Pos2, Rect, RichText, ScrollArea, Slider, Stroke, StrokeKind, Ui, Vec2, pos2,
+    vec2,
 };
 
-use super::style::{
-    ACCENT, ACCENT_HOVER, BORDER, CAPTION, DANGER, FIELD, MUTED, TEXT, WARNING, WINDOW,
-    heading_font, text_font,
-};
+use super::style::{DARK, heading_font};
+use super::tool_panel::show_tool_panel;
+use super::widgets::{allocate_row, child_ui, show_checkbox, show_slider, show_text};
 use crate::renderer::{
     ActiveProfile, GPU_BUDGET_MILLISECONDS, PROFILE_VALUES, Renderer, WhenOff, list_profiles,
 };
 
-const PANEL_WIDTH: f32 = 400.0;
-const SCREEN_MARGIN: f32 = 12.0;
-const HEADER_HEIGHT: f32 = 28.0;
+const BORDER: Color32 = DARK.border;
+const FIELD: Color32 = DARK.field;
+const MUTED: Color32 = DARK.muted;
+const TEXT: Color32 = DARK.text;
+const WARNING: Color32 = DARK.warning;
+
 const TEXT_ROW_HEIGHT: f32 = 24.0;
 const FIELD_ROW_HEIGHT: f32 = 28.0;
 const FIELD_SPACING: f32 = 6.0;
@@ -48,6 +50,8 @@ impl DebugPanel {
     pub fn show(
         &mut self,
         context: &Context,
+        top_right: Pos2,
+        largest_height: f32,
         frame_time: Duration,
         renderer: &mut Renderer,
     ) -> bool {
@@ -56,48 +60,12 @@ impl DebugPanel {
         let frame_milliseconds = previous + (last_frame - previous) * SMOOTHING;
         self.frame_milliseconds = Some(frame_milliseconds);
 
-        let screen_height = context.content_rect().height();
-        let content_height = (screen_height - 2.0 * SCREEN_MARGIN - HEADER_HEIGHT - 2.0).max(0.0);
-        let mut is_open = true;
-        Area::new(Id::unique("debug panel"))
-            .anchor(Align2::RIGHT_TOP, vec2(-SCREEN_MARGIN, SCREEN_MARGIN))
-            .default_width(PANEL_WIDTH)
-            .fade_in(false)
-            .show(context, |ui| {
-                let border = Stroke::new(1.0, BORDER);
-                Frame::new().fill(WINDOW).stroke(border).show(ui, |ui| {
-                    ui.set_width(PANEL_WIDTH - 2.0);
-                    ui.spacing_mut().item_spacing = Vec2::ZERO;
-                    is_open = !show_header(ui);
-                    ScrollArea::vertical()
-                        .max_height(content_height)
-                        .show(ui, |ui| {
-                            show_section(ui, |ui| show_passes(ui, frame_milliseconds, renderer));
-                            show_section(ui, |ui| show_settings(ui, renderer));
-                            show_problems(ui, renderer);
-                        });
-                });
-            });
-        is_open
+        show_tool_panel(context, "Rendering", top_right, largest_height, |ui| {
+            show_section(ui, |ui| show_passes(ui, frame_milliseconds, renderer));
+            show_section(ui, |ui| show_settings(ui, renderer));
+            show_problems(ui, renderer);
+        })
     }
-}
-
-/// Returns true when the close button is clicked.
-fn show_header(ui: &mut Ui) -> bool {
-    let row = allocate_row(ui, HEADER_HEIGHT);
-    ui.painter().rect_filled(row, CornerRadius::ZERO, CAPTION);
-    ui.painter().text(
-        row.left_center() + vec2(10.0, 0.0),
-        Align2::LEFT_CENTER,
-        "Rendering",
-        heading_font(),
-        TEXT,
-    );
-    let button_position = pos2(row.right() - HEADER_HEIGHT, row.top());
-    let layout = Layout::centered_and_justified(Direction::TopDown);
-    child_ui(ui, button_position, Vec2::splat(HEADER_HEIGHT), layout)
-        .add(Button::new("×").frame(false))
-        .clicked()
 }
 
 fn show_section(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
@@ -145,7 +113,7 @@ fn show_passes(ui: &mut Ui, frame_milliseconds: f64, renderer: &mut Renderer) {
             name_ui.label(title);
         } else {
             let mut is_on = pass.is_on;
-            if show_checkbox(&mut name_ui, &mut is_on, title).changed() {
+            if show_checkbox(&mut name_ui, &mut is_on, title, &DARK).changed() {
                 renderer.switch_pass(pass.description, is_on);
             }
         }
@@ -217,21 +185,14 @@ fn show_settings(ui: &mut Ui, renderer: &mut Renderer) {
         );
         let mut number = value.get(renderer.profile.values);
 
-        let slider_position = pos2(row.left() + FIELD_LEFT, row.top());
-        let slider_size = vec2(SLIDER_WIDTH, FIELD_ROW_HEIGHT);
-        let layout = Layout::left_to_right(Align::Center);
-        let mut slider_ui = child_ui(ui, slider_position, slider_size, layout);
-        slider_ui.spacing_mut().slider_width = SLIDER_WIDTH;
-        slider_ui.spacing_mut().interact_size.y = 20.0;
-        let widgets = &mut slider_ui.visuals_mut().widgets;
-        widgets.inactive.bg_fill = BORDER;
-        widgets.hovered.bg_fill = ACCENT;
-        widgets.active.bg_fill = ACCENT_HOVER;
+        let slider_rect = Rect::from_min_size(
+            pos2(row.left() + FIELD_LEFT, row.top()),
+            vec2(SLIDER_WIDTH, FIELD_ROW_HEIGHT),
+        );
         let slider = Slider::new(&mut number, value.range.clone())
-            .show_value(false)
             .step_by(value.step)
             .max_decimals(value.decimals);
-        let is_slider_changed = slider_ui.add(slider).changed();
+        let is_slider_changed = show_slider(ui, slider_rect, slider, true, &DARK);
 
         let number_position = pos2(row.right() - NUMBER_WIDTH, row.top());
         let number_size = vec2(NUMBER_WIDTH, FIELD_ROW_HEIGHT);
@@ -265,7 +226,7 @@ fn show_settings(ui: &mut Ui, renderer: &mut Renderer) {
         let row = allocate_row(ui, FIELD_ROW_HEIGHT);
         let layout = Layout::left_to_right(Align::Center);
         let mut option_ui = child_ui(ui, row.min, row.size(), layout);
-        show_checkbox(&mut option_ui, is_shown, title);
+        show_checkbox(&mut option_ui, is_shown, title, &DARK);
     }
 }
 
@@ -305,7 +266,7 @@ fn show_problems(ui: &mut Ui, renderer: &Renderer) {
     }
     show_section(ui, |ui| {
         let title = "Reload failed, previous version kept";
-        ui.label(RichText::new(title).font(heading_font()).color(DANGER));
+        ui.label(RichText::new(title).font(heading_font()).color(DARK.danger));
         ui.add_space(FIELD_SPACING);
         Frame::new()
             .fill(FIELD)
@@ -321,34 +282,4 @@ fn show_problems(ui: &mut Ui, renderer: &Renderer) {
                     });
             });
     });
-}
-
-fn show_checkbox(ui: &mut Ui, is_checked: &mut bool, title: &str) -> Response {
-    if *is_checked {
-        let widgets = &mut ui.visuals_mut().widgets;
-        for visuals in [
-            &mut widgets.inactive,
-            &mut widgets.hovered,
-            &mut widgets.active,
-        ] {
-            visuals.bg_fill = ACCENT;
-        }
-    }
-    ui.checkbox(is_checked, title)
-}
-
-fn allocate_row(ui: &mut Ui, height: f32) -> Rect {
-    let size = vec2(ui.available_width(), height);
-    ui.allocate_exact_size(size, Sense::hover()).0
-}
-
-/// For widgets placed inside a row that is already allocated.
-fn child_ui(ui: &mut Ui, position: Pos2, size: Vec2, layout: Layout) -> Ui {
-    let max_rect = Rect::from_min_size(position, size);
-    ui.new_child(UiBuilder::new().max_rect(max_rect).layout(layout))
-}
-
-fn show_text(ui: &Ui, position: Pos2, anchor: Align2, text: &str, color: Color32) {
-    ui.painter()
-        .text(position, anchor, text, text_font(), color);
 }

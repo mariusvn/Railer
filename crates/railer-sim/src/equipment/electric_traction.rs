@@ -132,6 +132,11 @@ impl Equipment for ElectricTraction {
 
         status.traction_effort_newtons = self.effort_newtons.max(0.0);
         status.electric_brake_effort_newtons = (-self.effort_newtons).max(0.0);
+        status.traction_share = status.traction_effort_newtons / settings.starting_effort_newtons;
+        status.electric_brake_effort_share =
+            settings.electric_brake.as_ref().map_or(0.0, |brake| {
+                status.electric_brake_effort_newtons / brake.effort_newtons
+            });
         status.line_current_amperes = if is_supplied {
             (status.traction_effort_newtons * speed / settings.efficiency
                 + settings.auxiliary_power_watts)

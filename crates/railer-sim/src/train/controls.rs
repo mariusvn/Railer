@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+
 /// What the driver does, applied to every vehicle of the train.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DriverControls {
@@ -7,10 +9,22 @@ pub struct DriverControls {
     pub reverser: Reverser,
     pub pantograph_raised: bool,
     pub line_breaker_closed: bool,
+    /// For as long as it sounds.
+    pub horn: Option<HornTone>,
+    pub headlights_on: bool,
+    pub wipers_on: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HornTone {
+    Low,
+    High,
 }
 
 /// Raises or lowers the pressure of the brake pipe for as long as it is held in a position.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum BrakeHandle {
     #[default]
     Release,
@@ -19,7 +33,8 @@ pub enum BrakeHandle {
     Emergency,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Reverser {
     /// Along the path.
     Forward,

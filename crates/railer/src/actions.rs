@@ -1,0 +1,286 @@
+//! Everything the player can do with a key or a gamepad. The mockup of the controls page of the
+//! options, docs/ui-mockups/options.html, lists them in the same order.
+
+use serde::{Deserialize, Serialize};
+use winit::keyboard::KeyCode;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    IncreaseTraction,
+    IncreaseElectricBrake,
+    ApplyAirBrake,
+    ReleaseAirBrake,
+    EmergencyBrake,
+    DirectionForward,
+    DirectionReverse,
+    Pantograph,
+    LeftDoors,
+    RightDoors,
+    HighHorn,
+    LowHorn,
+    Headlights,
+    Wipers,
+    CabView,
+    ExternalView,
+    TracksideView,
+    DrivingDisplay,
+    TrainForces,
+    RenderingTime,
+    PauseMenu,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GamepadInput {
+    LeftTrigger,
+    RightTrigger,
+    LeftStickUp,
+    LeftStickDown,
+    PadUp,
+    PadDown,
+    PadLeft,
+    PadRight,
+    South,
+    East,
+    West,
+    North,
+    LeftShoulder,
+    RightShoulder,
+    View,
+    Menu,
+}
+
+pub struct ActionDescription {
+    pub action: Action,
+    pub title: &'static str,
+    pub default_key: KeyCode,
+    pub default_gamepad_input: Option<GamepadInput>,
+}
+
+const fn describe(
+    action: Action,
+    title: &'static str,
+    default_key: KeyCode,
+    default_gamepad_input: Option<GamepadInput>,
+) -> ActionDescription {
+    ActionDescription {
+        action,
+        title,
+        default_key,
+        default_gamepad_input,
+    }
+}
+
+pub const ACTIONS: [ActionDescription; 21] = [
+    describe(
+        Action::IncreaseTraction,
+        "Increase traction",
+        KeyCode::KeyD,
+        Some(GamepadInput::RightTrigger),
+    ),
+    describe(
+        Action::IncreaseElectricBrake,
+        "Increase electric brake",
+        KeyCode::KeyA,
+        Some(GamepadInput::LeftTrigger),
+    ),
+    describe(
+        Action::ApplyAirBrake,
+        "Apply air brake",
+        KeyCode::KeyS,
+        Some(GamepadInput::LeftStickDown),
+    ),
+    describe(
+        Action::ReleaseAirBrake,
+        "Release air brake",
+        KeyCode::KeyW,
+        Some(GamepadInput::LeftStickUp),
+    ),
+    describe(
+        Action::EmergencyBrake,
+        "Emergency brake",
+        KeyCode::Backspace,
+        Some(GamepadInput::East),
+    ),
+    describe(
+        Action::DirectionForward,
+        "Direction forward",
+        KeyCode::KeyR,
+        None,
+    ),
+    describe(
+        Action::DirectionReverse,
+        "Direction reverse",
+        KeyCode::KeyF,
+        None,
+    ),
+    describe(Action::Pantograph, "Pantograph", KeyCode::KeyP, None),
+    describe(
+        Action::LeftDoors,
+        "Doors, left side",
+        KeyCode::KeyQ,
+        Some(GamepadInput::PadLeft),
+    ),
+    describe(
+        Action::RightDoors,
+        "Doors, right side",
+        KeyCode::KeyE,
+        Some(GamepadInput::PadRight),
+    ),
+    describe(
+        Action::HighHorn,
+        "Horn, high tone",
+        KeyCode::Space,
+        Some(GamepadInput::South),
+    ),
+    describe(Action::LowHorn, "Horn, low tone", KeyCode::KeyB, None),
+    describe(
+        Action::Headlights,
+        "Headlights",
+        KeyCode::KeyL,
+        Some(GamepadInput::North),
+    ),
+    describe(
+        Action::Wipers,
+        "Wipers",
+        KeyCode::KeyV,
+        Some(GamepadInput::West),
+    ),
+    describe(
+        Action::CabView,
+        "Cab view",
+        KeyCode::Digit1,
+        Some(GamepadInput::PadUp),
+    ),
+    describe(
+        Action::ExternalView,
+        "External view",
+        KeyCode::Digit2,
+        Some(GamepadInput::PadDown),
+    ),
+    describe(
+        Action::TracksideView,
+        "Trackside view",
+        KeyCode::Digit3,
+        None,
+    ),
+    describe(Action::DrivingDisplay, "Driving display", KeyCode::F1, None),
+    describe(Action::TrainForces, "Train forces", KeyCode::F2, None),
+    describe(Action::RenderingTime, "Rendering time", KeyCode::F3, None),
+    describe(
+        Action::PauseMenu,
+        "Pause menu",
+        KeyCode::Escape,
+        Some(GamepadInput::Menu),
+    ),
+];
+
+/// Not in the table of the options, so that the free camera never takes a driving key.
+pub const FREE_CAMERA_KEY: KeyCode = KeyCode::Digit4;
+/// Move the free camera. Left and right also choose the car of the external view.
+pub const CAMERA_KEYS: [KeyCode; 8] = [
+    KeyCode::ArrowUp,
+    KeyCode::ArrowDown,
+    KeyCode::ArrowLeft,
+    KeyCode::ArrowRight,
+    KeyCode::PageUp,
+    KeyCode::PageDown,
+    KeyCode::ShiftLeft,
+    KeyCode::ShiftRight,
+];
+
+impl Action {
+    /// Works for as long as its key is held, instead of once per press.
+    pub fn is_held(self) -> bool {
+        matches!(
+            self,
+            Self::IncreaseTraction
+                | Self::IncreaseElectricBrake
+                | Self::ApplyAirBrake
+                | Self::ReleaseAirBrake
+                | Self::HighHorn
+                | Self::LowHorn
+        )
+    }
+}
+
+impl GamepadInput {
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::LeftTrigger => "Left trigger",
+            Self::RightTrigger => "Right trigger",
+            Self::LeftStickUp => "Left stick up",
+            Self::LeftStickDown => "Left stick down",
+            Self::PadUp => "D-pad up",
+            Self::PadDown => "D-pad down",
+            Self::PadLeft => "D-pad left",
+            Self::PadRight => "D-pad right",
+            Self::South => "A",
+            Self::East => "B",
+            Self::West => "X",
+            Self::North => "Y",
+            Self::LeftShoulder => "Left shoulder",
+            Self::RightShoulder => "Right shoulder",
+            Self::View => "View",
+            Self::Menu => "Menu",
+        }
+    }
+}
+
+/// What is written on the key in the keyboard layout of the player.
+pub fn key_label(key: KeyCode) -> String {
+    let name = format!("{key:?}");
+    if let Some(digit) = name.strip_prefix("Digit") {
+        return digit.to_owned();
+    }
+    if let Some(character) = character_in_layout(key) {
+        return character.to_uppercase().to_string();
+    }
+    match name.strip_prefix("Key") {
+        Some(letter) => letter.to_owned(),
+        None => separate_words(&name),
+    }
+}
+
+/// `ShiftLeft` becomes `Shift left`.
+fn separate_words(name: &str) -> String {
+    let mut words = String::new();
+    for (index, character) in name.char_indices() {
+        if index > 0 && character.is_ascii_uppercase() {
+            words.push(' ');
+            words.push(character.to_ascii_lowercase());
+        } else {
+            words.push(character);
+        }
+    }
+    words
+}
+
+#[cfg(windows)]
+fn character_in_layout(key: KeyCode) -> Option<char> {
+    use winit::platform::scancode::PhysicalKeyExtScancode;
+
+    const SCANCODE_TO_VIRTUAL_KEY: u32 = 1;
+    const VIRTUAL_KEY_TO_CHARACTER: u32 = 2;
+    /// Set on dead keys, such as the circumflex of the French layout.
+    const DEAD_KEY_BIT: u32 = 1 << 31;
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        safe fn MapVirtualKeyW(code: u32, conversion: u32) -> u32;
+    }
+
+    // Extended scancodes are keys without a character, which share the number of another key.
+    let scancode = key.to_scancode().filter(|scancode| *scancode < 0x100)?;
+    let virtual_key = MapVirtualKeyW(scancode, SCANCODE_TO_VIRTUAL_KEY);
+    let character = MapVirtualKeyW(virtual_key, VIRTUAL_KEY_TO_CHARACTER) & !DEAD_KEY_BIT;
+    char::from_u32(character).filter(|character| !character.is_control() && *character != ' ')
+}
+
+// shortcut: other systems show the names of the US layout, until winit can translate a physical key
+// everywhere.
+#[cfg(not(windows))]
+fn character_in_layout(_key: KeyCode) -> Option<char> {
+    None
+}

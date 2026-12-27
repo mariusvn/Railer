@@ -51,6 +51,26 @@ impl DirectedSegment {
         }
     }
 
+    fn entrance(self) -> SegmentEnd {
+        match self.direction {
+            Direction::Forward => SegmentEnd::Start(self.segment),
+            Direction::Backward => SegmentEnd::End(self.segment),
+        }
+    }
+
+    fn leaving_by(end: SegmentEnd) -> Self {
+        match end {
+            SegmentEnd::Start(segment) => Self {
+                segment,
+                direction: Direction::Backward,
+            },
+            SegmentEnd::End(segment) => Self {
+                segment,
+                direction: Direction::Forward,
+            },
+        }
+    }
+
     fn entering_by(end: SegmentEnd) -> Self {
         match end {
             SegmentEnd::Start(segment) => Self {
@@ -121,6 +141,53 @@ impl Path {
             nodes,
             length,
         })
+    }
+
+    /// Goes on past the end by the through branch of each switch, for at least this many metres
+    /// unless the track stops before.
+    pub fn extend_ahead(&mut self, track: &Track, metres: f64) {
+        let wanted_length = self.length + metres;
+        while self.length < wanted_length {
+            let exit = self.steps[self.steps.len() - 1].directed_segment.exit();
+            let Some(&end) = track.connected_ends(exit).first() else {
+                break;
+            };
+            let next = DirectedSegment::entering_by(end);
+            self.nodes.push(track.nodes[&exit]);
+            self.steps.push(PathStep {
+                directed_segment: next,
+                start_distance: self.length,
+            });
+            self.length += track.segments[&next.segment].length();
+        }
+    }
+
+    /// The same behind the start. Returns the length added there, which shifts every distance along
+    /// the path.
+    pub fn extend_behind(&mut self, track: &Track, metres: f64) -> f64 {
+        let mut added_length = 0.0;
+        while added_length < metres {
+            let entrance = self.steps[0].directed_segment.entrance();
+            let Some(&end) = track.connected_ends(entrance).first() else {
+                break;
+            };
+            let previous = DirectedSegment::leaving_by(end);
+            let segment_length = track.segments[&previous.segment].length();
+            for step in &mut self.steps {
+                step.start_distance += segment_length;
+            }
+            self.nodes.insert(0, track.nodes[&entrance]);
+            self.steps.insert(
+                0,
+                PathStep {
+                    directed_segment: previous,
+                    start_distance: 0.0,
+                },
+            );
+            self.length += segment_length;
+            added_length += segment_length;
+        }
+        added_length
     }
 
     pub fn length(&self) -> f64 {

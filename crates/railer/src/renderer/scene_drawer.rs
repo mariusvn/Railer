@@ -282,6 +282,10 @@ impl SceneDrawer {
         self.models.values().map(|model| &model.summary)
     }
 
+    pub fn clear_static_meshes(&mut self) {
+        self.static_meshes.clear();
+    }
+
     pub fn add_static_mesh(&mut self, device: &wgpu::Device, mesh: StaticMesh) {
         self.static_meshes
             .extend(UploadedStaticMesh::new(device, mesh));

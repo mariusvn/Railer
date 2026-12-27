@@ -15,8 +15,11 @@ egui = { version = "0.38.1", default-features = false, features = ["default_font
 egui-wgpu = { version = "0.38.1", default-features = false }
 egui-winit = { version = "0.38.1", default-features = false }
 env_logger = "0.11"
+# The game creates it after the window: both initialise COM on Windows.
+gilrs = "0.11.2"
 glam = { version = "0.34", features = ["bytemuck", "serde"] }
 gltf = { version = "1.4", default-features = false, features = ["import", "names", "utils", "KHR_materials_emissive_strength"] }
+kira = { version = "0.12.6", default-features = false, features = ["cpal", "cpal-realtime", "ogg", "vorbis", "wav", "pcm"] }
 log = "0.4"
 png = "0.18"
 pollster = "1"
@@ -27,4 +30,4 @@ serde_json = "1"
 tiny_http = "0.12"
 # wgpu and winit are pinned to the versions required by egui-wgpu 0.38.
 wgpu = { version = "30", default-features = false, features = ["std", "vulkan", "wgsl", "parking_lot"] }
-winit = "0.30"
+winit = { version = "0.30", features = ["serde"] }

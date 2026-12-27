@@ -71,4 +71,48 @@
         (segment: 3, start_distance: 0, end_distance: 400, kilometres_per_hour: 40),
         (segment: 4, start_distance: 0, end_distance: 460, kilometres_per_hour: 100),
     ],
+    // The platforms of the loop stand outside its two tracks, which are too close to have one between
+    // them.
+    platforms: [
+        (
+            id: 1,
+            station: "West end",
+            track: "1",
+            segment: 1,
+            start_distance: 120,
+            end_distance: 280,
+            side: Left,
+            height: 0.55,
+        ),
+        (
+            id: 2,
+            station: "Loop",
+            track: "1",
+            segment: 2,
+            start_distance: 200,
+            end_distance: 340,
+            side: Left,
+            height: 0.55,
+        ),
+        (
+            id: 3,
+            station: "Loop",
+            track: "2",
+            segment: 3,
+            start_distance: 150,
+            end_distance: 290,
+            side: Right,
+            height: 0.55,
+        ),
+        (
+            id: 4,
+            station: "East end",
+            track: "1",
+            segment: 5,
+            start_distance: 15,
+            end_distance: 105,
+            side: Left,
+            height: 0.55,
+        ),
+    ],
 )

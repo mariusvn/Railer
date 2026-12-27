@@ -1,12 +1,22 @@
+mod actions;
 mod app;
+mod audio;
+mod cameras;
+mod catalogue;
 mod control;
+mod driving;
 mod free_camera;
+mod game;
 mod input;
 mod interface;
+mod loading;
 mod renderer;
 mod scene;
+mod settings;
 mod simulation;
+mod sound_state;
 mod track_mesh;
+mod trip_request;
 
 use app::{App, AppEvent};
 use winit::event_loop::EventLoop;

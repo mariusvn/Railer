@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 use super::{ContentFile, ensure_not_negative, ensure_positive, from_ron};
 use crate::equipment::EquipmentSettings;
-use crate::train::VehicleShape;
+use crate::train::{DoorSettings, VehicleShape};
 use crate::world::STEP_SECONDS;
 
 /// Stiffness of a coupler times the square of the step, divided by the mass of the vehicle. The
@@ -26,6 +26,12 @@ pub struct VehicleFile {
     pub motor_axle_mass_share: f64,
     pub running_resistance: RunningResistance,
     pub coupler: CouplerSettings,
+    /// Missing when the vehicle sets no limit of its own.
+    #[serde(default)]
+    pub maximum_speed_kilometres_per_hour: Option<f64>,
+    /// Missing on a vehicle without passenger doors.
+    #[serde(default)]
+    pub doors: Option<DoorSettings>,
     /// Runs in this order.
     pub equipment: Vec<EquipmentSettings>,
     pub shape: VehicleShape,
@@ -81,6 +87,12 @@ impl ContentFile for VehicleFile {
         self.coupler
             .validate(self.empty_mass_kilograms)
             .context("coupler")?;
+        if let Some(maximum_speed) = self.maximum_speed_kilometres_per_hour {
+            ensure_positive("maximum_speed_kilometres_per_hour", maximum_speed)?;
+        }
+        if let Some(doors) = &self.doors {
+            doors.validate().context("doors")?;
+        }
         for (index, equipment) in self.equipment.iter().enumerate() {
             equipment
                 .validate()

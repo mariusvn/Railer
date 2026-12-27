@@ -7,6 +7,7 @@
     motor_axle_mass_share: 0,
     running_resistance: (constant_per_tonne: 15, linear_per_tonne: 0.1, quadratic: 0.2),
     coupler: (slack_metres: 0.01, buffer_stiffness: 1e7, draw_stiffness: 1.5e7),
+    maximum_speed_kilometres_per_hour: 100,
     equipment: [
         // UIC position G, for freight trains: the brakes fill and release slowly.
         AirBrake(

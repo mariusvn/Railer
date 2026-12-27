@@ -1,0 +1,296 @@
+//! The views of a trip. They follow the interpolated position of the train, like the image.
+
+use std::time::Duration;
+
+use glam::{DQuat, DVec3, EulerRot};
+use railer_sim::track::{Path, Track, TrackPose};
+use railer_sim::train::Train;
+use serde::{Deserialize, Serialize};
+use winit::keyboard::KeyCode;
+
+use crate::free_camera::FreeCamera;
+use crate::input::InputState;
+use crate::scene::Camera;
+use crate::simulation::{PlacedVehicle, Simulation};
+
+// shortcut: one eye point for every train, just behind the windscreen and in the middle, until
+// cab.glb gives the seat of the driver. The leading body is hidden meanwhile.
+const EYE_BEHIND_FRONT: f64 = 2.2;
+/// High floor of the Z 27500, 1.26 m, and the eyes of a seated driver.
+const EYE_HEIGHT: f64 = 2.5;
+/// How far the driver can turn the head.
+const LARGEST_CAB_YAW: f32 = 140_f32.to_radians();
+const LARGEST_CAB_PITCH: f32 = 60_f32.to_radians();
+
+const BODY_CENTRE_HEIGHT: f64 = 2.0;
+const DEFAULT_ORBIT_DISTANCE: f32 = 35.0;
+const ORBIT_DISTANCES: std::ops::RangeInclusive<f32> = 6.0..=400.0;
+const DISTANCE_FACTOR_PER_WHEEL_STEP: f32 = 1.15;
+/// The lowest one keeps the camera above the ballast.
+const ORBIT_PITCHES: std::ops::RangeInclusive<f32> = -0.02..=1.5;
+
+const TRACKSIDE_HEIGHT: f64 = 2.3;
+/// Beside the track, tried in this order on both sides. The masts stand at 3.1 m.
+const TRACKSIDE_OFFSETS: [f64; 5] = [5.0, 7.0, 10.0, 15.0, 25.0];
+/// From the middle of any track to the camera.
+const TRACKSIDE_CLEARANCE: f64 = 4.0;
+/// Between two placements, the train comes for this long, but never from closer than this.
+const TRACKSIDE_SECONDS_AHEAD: f64 = 7.0;
+const TRACKSIDE_SHORTEST_LEAD: f64 = 70.0;
+/// The camera watches the rear of the train go away up to there.
+const TRACKSIDE_DISTANCE_BEHIND: f64 = 60.0;
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum View {
+    #[default]
+    Cab,
+    External,
+    Trackside,
+    Free,
+}
+
+#[derive(Default)]
+pub struct Cameras {
+    view: View,
+    cab: CabCamera,
+    external: ExternalCamera,
+    trackside: Option<TracksideCamera>,
+    free: FreeCamera,
+    is_cut_pending: bool,
+}
+
+/// Turned from the axis of the car, in radians.
+#[derive(Default)]
+struct CabCamera {
+    yaw: f32,
+    pitch: f32,
+}
+
+struct ExternalCamera {
+    /// Around the car, in radians. Zero looks at it from behind.
+    yaw: f32,
+    pitch: f32,
+    distance: f32,
+    /// Counted in bodies from the front of the train.
+    car_index: usize,
+}
+
+struct TracksideCamera {
+    position: DVec3,
+    /// Along the path of the train.
+    path_distance: f64,
+}
+
+/// What the cameras look at.
+pub struct CameraTargets<'a> {
+    pub simulation: &'a Simulation,
+    pub placed_vehicles: &'a [PlacedVehicle],
+    /// Points of every track of the route, a few metres apart.
+    pub track_points: &'a [DVec3],
+}
+
+impl Default for ExternalCamera {
+    fn default() -> Self {
+        Self {
+            yaw: 2.6,
+            pitch: 0.2,
+            distance: DEFAULT_ORBIT_DISTANCE,
+            car_index: 0,
+        }
+    }
+}
+
+impl Cameras {
+    pub fn view(&self) -> View {
+        self.view
+    }
+
+    pub fn select(&mut self, view: View) {
+        if self.view != view {
+            self.is_cut_pending = true;
+        }
+        self.view = view;
+        self.trackside = None;
+    }
+
+    /// The train or the camera jumped somewhere else.
+    pub fn cut(&mut self) {
+        self.trackside = None;
+        self.is_cut_pending = true;
+    }
+
+    pub fn car_index(&self) -> usize {
+        self.external.car_index
+    }
+
+    pub fn choose_car(&mut self, car_index: usize) {
+        if self.external.car_index != car_index {
+            self.external.car_index = car_index;
+            self.is_cut_pending = true;
+        }
+    }
+
+    /// Returns true when the image does not follow the previous one.
+    pub fn update(
+        &mut self,
+        camera: &mut Camera,
+        input: &InputState,
+        targets: &CameraTargets,
+        elapsed: Duration,
+    ) -> bool {
+        match self.view {
+            View::Cab => self.update_cab(camera, input, targets),
+            View::External => self.update_external(camera, input, targets),
+            View::Trackside => self.update_trackside(camera, targets),
+            View::Free => self.free.update(camera, input, elapsed),
+        }
+        std::mem::take(&mut self.is_cut_pending)
+    }
+
+    fn update_cab(&mut self, camera: &mut Camera, input: &InputState, targets: &CameraTargets) {
+        let motion = input.look_motion();
+        self.cab.yaw = (self.cab.yaw - motion.x).clamp(-LARGEST_CAB_YAW, LARGEST_CAB_YAW);
+        self.cab.pitch = (self.cab.pitch - motion.y).clamp(-LARGEST_CAB_PITCH, LARGEST_CAB_PITCH);
+
+        let Some(train) = targets.simulation.player_train() else {
+            return;
+        };
+        let Some(leading) = targets.placed_vehicles.first() else {
+            return;
+        };
+        let shape = &train.vehicles[0].shape;
+        let leading_body = &shape.bodies[0];
+        let body_centre = (shape.bogies[leading_body.front_bogie].pivot_distance
+            + shape.bogies[leading_body.rear_bogie].pivot_distance)
+            / 2.0;
+        let body = leading.placement.bodies[0];
+        // Track axes: X left, Y up, Z forward.
+        let eye = DVec3::new(0.0, EYE_HEIGHT, body_centre - EYE_BEHIND_FRONT);
+        camera.position = body.position + body.orientation * eye;
+        look_along(camera, body.forward(), self.cab.yaw, self.cab.pitch);
+    }
+
+    fn update_external(
+        &mut self,
+        camera: &mut Camera,
+        input: &InputState,
+        targets: &CameraTargets,
+    ) {
+        let cars: Vec<TrackPose> = targets
+            .placed_vehicles
+            .iter()
+            .flat_map(|placed| placed.placement.bodies.iter().copied())
+            .collect();
+        let Some(last_car) = cars.len().checked_sub(1) else {
+            return;
+        };
+        let car_index = self.external.car_index.min(last_car);
+        if input.is_key_just_pressed(KeyCode::ArrowRight) {
+            self.choose_car((car_index + 1).min(last_car));
+        } else if input.is_key_just_pressed(KeyCode::ArrowLeft) {
+            self.choose_car(car_index.saturating_sub(1));
+        } else {
+            self.external.car_index = car_index;
+        }
+
+        let orbit = &mut self.external;
+        let motion = input.look_motion();
+        orbit.yaw -= motion.x;
+        orbit.pitch = (orbit.pitch + motion.y).clamp(*ORBIT_PITCHES.start(), *ORBIT_PITCHES.end());
+        orbit.distance = (orbit.distance
+            * DISTANCE_FACTOR_PER_WHEEL_STEP.powf(-input.wheel_steps()))
+        .clamp(*ORBIT_DISTANCES.start(), *ORBIT_DISTANCES.end());
+
+        let car = cars[orbit.car_index];
+        let centre = car.position + DVec3::Y * BODY_CENTRE_HEIGHT;
+        let heading = heading_of(car.forward()) + f64::from(orbit.yaw);
+        // Zero looks towards -Z, so the camera stands on the +Z side of the car.
+        let direction =
+            DQuat::from_euler(EulerRot::YXZ, heading, -f64::from(orbit.pitch), 0.0) * DVec3::Z;
+        camera.position = centre + direction * f64::from(orbit.distance);
+        camera.look_at(centre);
+    }
+
+    fn update_trackside(&mut self, camera: &mut Camera, targets: &CameraTargets) {
+        let Some(train) = targets.simulation.player_train() else {
+            return;
+        };
+        let Some(leading) = targets.placed_vehicles.first() else {
+            return;
+        };
+        let track = &targets.simulation.world.track;
+        let front = leading.front_distance;
+        let rear = front - train.length();
+        let lead = (train.speed().abs() * TRACKSIDE_SECONDS_AHEAD).max(TRACKSIDE_SHORTEST_LEAD);
+
+        let has_passed = |trackside: &TracksideCamera| {
+            rear > trackside.path_distance + TRACKSIDE_DISTANCE_BEHIND
+                || front < trackside.path_distance - 3.0 * lead
+        };
+        let trackside = match self.trackside.take().filter(|camera| !has_passed(camera)) {
+            Some(trackside) => trackside,
+            None => {
+                self.is_cut_pending = true;
+                place_trackside(track, &train.path, front, lead, targets.track_points)
+            }
+        };
+        camera.position = trackside.position;
+        let nearest_point = trackside.path_distance.clamp(rear, front);
+        let watched = train.path.pose_at(track, nearest_point).position;
+        camera.look_at(watched + DVec3::Y * BODY_CENTRE_HEIGHT);
+        self.trackside = Some(trackside);
+    }
+}
+
+/// Beside the path, away from every track. Closer to the train when there is no better place.
+fn place_trackside(
+    track: &Track,
+    path: &Path,
+    front: f64,
+    lead: f64,
+    track_points: &[DVec3],
+) -> TracksideCamera {
+    let clearance = |position: DVec3| {
+        track_points
+            .iter()
+            .map(|point| (point.x - position.x).hypot(point.z - position.z))
+            .fold(f64::INFINITY, f64::min)
+    };
+    let path_distance = (front + lead).min(path.length());
+    let pose = path.pose_at(track, path_distance);
+    let left = pose.orientation * DVec3::X;
+    let level_left = DVec3::new(left.x, 0.0, left.z).normalize();
+    let candidates = TRACKSIDE_OFFSETS
+        .into_iter()
+        .flat_map(|offset| [-offset, offset])
+        .map(|offset| pose.position + level_left * offset + DVec3::Y * TRACKSIDE_HEIGHT);
+    let position = candidates
+        .clone()
+        .find(|&position| clearance(position) >= TRACKSIDE_CLEARANCE)
+        .or_else(|| candidates.max_by(|a, b| clearance(*a).total_cmp(&clearance(*b))))
+        .unwrap_or(pose.position + DVec3::Y * TRACKSIDE_HEIGHT);
+    TracksideCamera {
+        position,
+        path_distance,
+    }
+}
+
+/// Angle of `Camera::yaw` for a direction.
+fn heading_of(direction: DVec3) -> f64 {
+    (-direction.x).atan2(-direction.z)
+}
+
+fn look_along(camera: &mut Camera, forward: DVec3, yaw: f32, pitch: f32) {
+    camera.yaw = heading_of(forward) as f32 + yaw;
+    camera.set_pitch(forward.y.clamp(-1.0, 1.0).asin() as f32 + pitch);
+}
+
+/// The external view looks at one of them.
+pub fn car_count(train: &Train) -> usize {
+    train
+        .vehicles
+        .iter()
+        .map(|vehicle| vehicle.shape.bodies.len())
+        .sum()
+}

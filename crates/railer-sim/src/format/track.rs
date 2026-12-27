@@ -1,4 +1,4 @@
-//! `track.ron`: layout, profile, cant, connections and speeds.
+//! `track.ron`: layout, profile, cant, connections, speeds and platforms.
 //!
 //! Distances run along a segment from its start, in metres, measured on the horizontal plane.
 //! Curves and cant share one sign: positive turns right (clockwise seen from above) and raises
@@ -7,24 +7,28 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-use super::{ContentFile, ensure_finite, ensure_positive, from_ron};
+use super::{ContentFile, ensure_finite, ensure_not_negative, ensure_positive, from_ron};
 
 /// Largest difference accepted between the length of the layout and that of the profile.
 const LENGTH_TOLERANCE: f64 = 0.001;
 /// Two gradients closer than this meet without a visible break.
 const GRADIENT_TOLERANCE_PER_MILLE: f64 = 0.001;
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(transparent)]
 pub struct SegmentId(pub u32);
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(transparent)]
 pub struct NodeId(pub u32);
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct PlatformId(pub u32);
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TrackFile {
     pub version: u32,
@@ -33,9 +37,14 @@ pub struct TrackFile {
     pub nodes: Vec<Node>,
     #[serde(default)]
     pub speed_limits: Vec<SpeedLimit>,
+    #[serde(default)]
+    pub platforms: Vec<Platform>,
+    /// Outside these sections, the track is on the ground.
+    #[serde(default)]
+    pub structures: Vec<StructureSection>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Segment {
     pub id: SegmentId,
@@ -47,7 +56,7 @@ pub struct Segment {
     pub cant: Vec<CantPoint>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct StartPose {
     pub east: f64,
@@ -59,7 +68,7 @@ pub struct StartPose {
 }
 
 /// Radii are in metres, never zero, positive to the right.
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub enum LayoutElement {
     Straight {
@@ -80,7 +89,7 @@ pub enum LayoutElement {
 }
 
 /// Gradients are positive uphill, going from the start of the segment to its end.
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub enum ProfileElement {
     Gradient {
@@ -95,7 +104,7 @@ pub enum ProfileElement {
     },
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CantPoint {
     pub distance: f64,
@@ -103,20 +112,20 @@ pub struct CantPoint {
     pub millimetres: f64,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub enum SegmentEnd {
     Start(SegmentId),
     End(SegmentId),
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Node {
     pub id: NodeId,
     pub kind: NodeKind,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub enum NodeKind {
     /// The track stops here.
@@ -130,13 +139,61 @@ pub enum NodeKind {
     },
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpeedLimit {
     pub segment: SegmentId,
     pub start_distance: f64,
     pub end_distance: f64,
     pub kilometres_per_hour: f64,
+}
+
+/// Where trains stop along one track. Platforms of the same station share its name.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Platform {
+    pub id: PlatformId,
+    pub station: String,
+    /// As written on the signs, such as "1" or "B".
+    pub track: String,
+    pub segment: SegmentId,
+    pub start_distance: f64,
+    pub end_distance: f64,
+    pub side: Side,
+    /// Above the top of the rails.
+    pub height: f64,
+}
+
+/// Seen going from the start of a segment to its end, or towards the front of a train.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum Side {
+    Left,
+    Right,
+}
+
+impl Side {
+    pub fn opposite(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+        }
+    }
+}
+
+/// Where the terrain does not follow the track.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StructureSection {
+    pub segment: SegmentId,
+    pub start_distance: f64,
+    pub end_distance: f64,
+    pub kind: StructureKind,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum StructureKind {
+    Bridge,
+    Tunnel,
 }
 
 impl LayoutElement {
@@ -275,6 +332,24 @@ fn ensure_distance(name: &str, distance: f64, segment_length: f64) -> anyhow::Re
     Ok(())
 }
 
+fn ensure_section(
+    segment_lengths: &HashMap<SegmentId, f64>,
+    segment: SegmentId,
+    start_distance: f64,
+    end_distance: f64,
+) -> anyhow::Result<()> {
+    let segment_length = *segment_lengths
+        .get(&segment)
+        .with_context(|| format!("segment {} does not exist", segment.0))?;
+    ensure_distance("start_distance", start_distance, segment_length)?;
+    ensure_distance("end_distance", end_distance, segment_length)?;
+    ensure!(
+        start_distance < end_distance,
+        "end_distance: expected a number above start_distance"
+    );
+    Ok(())
+}
+
 impl ContentFile for TrackFile {
     const VERSION: u32 = 1;
 
@@ -326,19 +401,45 @@ impl ContentFile for TrackFile {
         }
 
         for (index, limit) in self.speed_limits.iter().enumerate() {
-            let validate_limit = || {
-                let segment_length = *segment_lengths
-                    .get(&limit.segment)
-                    .with_context(|| format!("segment {} does not exist", limit.segment.0))?;
-                ensure_distance("start_distance", limit.start_distance, segment_length)?;
-                ensure_distance("end_distance", limit.end_distance, segment_length)?;
-                ensure!(
-                    limit.start_distance < limit.end_distance,
-                    "end_distance: expected a number above start_distance"
-                );
-                ensure_positive("kilometres_per_hour", limit.kilometres_per_hour)
-            };
-            validate_limit().with_context(|| format!("speed limit {}", index + 1))?;
+            ensure_section(
+                &segment_lengths,
+                limit.segment,
+                limit.start_distance,
+                limit.end_distance,
+            )
+            .and_then(|()| ensure_positive("kilometres_per_hour", limit.kilometres_per_hour))
+            .with_context(|| format!("speed limit {}", index + 1))?;
+        }
+
+        for (index, structure) in self.structures.iter().enumerate() {
+            ensure_section(
+                &segment_lengths,
+                structure.segment,
+                structure.start_distance,
+                structure.end_distance,
+            )
+            .with_context(|| format!("structure {}", index + 1))?;
+        }
+
+        let mut platform_ids = HashSet::new();
+        for platform in &self.platforms {
+            let PlatformId(id) = platform.id;
+            ensure!(
+                platform_ids.insert(platform.id),
+                "platform {id}: this id is used twice"
+            );
+            ensure_section(
+                &segment_lengths,
+                platform.segment,
+                platform.start_distance,
+                platform.end_distance,
+            )
+            .and_then(|()| ensure_not_negative("height", platform.height))
+            .with_context(|| format!("platform {id}"))?;
+            ensure!(
+                !platform.station.trim().is_empty() && !platform.track.trim().is_empty(),
+                "platform {id}: station and track: expected some text"
+            );
         }
         Ok(())
     }
@@ -349,7 +450,7 @@ mod tests {
     use super::*;
     use crate::format::parse;
 
-    const VALID_TRACK: &str = "(
+    const VALID_TRACK: &str = r#"(
         version: 1,
         segments: [
             (
@@ -372,7 +473,19 @@ mod tests {
             (id: 2, kind: TrackEnd(End(1))),
         ],
         speed_limits: [(segment: 1, start_distance: 0, end_distance: 200, kilometres_per_hour: 80)],
-    )";
+        platforms: [
+            (
+                id: 1,
+                station: "Somewhere",
+                track: "1",
+                segment: 1,
+                start_distance: 10,
+                end_distance: 90,
+                side: Left,
+                height: 0.55,
+            ),
+        ],
+    )"#;
 
     #[test]
     fn faulty_tracks_are_refused_with_the_faulty_field() {
@@ -395,6 +508,11 @@ mod tests {
                 "end_distance: 200",
                 "end_distance: 300",
                 "speed limit 1: end_distance",
+            ),
+            (
+                "end_distance: 90",
+                "end_distance: 9",
+                "platform 1: end_distance",
             ),
         ] {
             assert!(VALID_TRACK.contains(valid_text), "{valid_text}");

@@ -1,0 +1,266 @@
+//! Prepares a trip a little at a time, one piece per frame, so that the loading screen stays alive.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use railer_sim::format::read_file;
+use railer_sim::format::route::RouteFile;
+use railer_sim::format::track::{PlatformId, TrackFile};
+use railer_sim::track::Track;
+use railer_sim::trip::Trip;
+use railer_sim::world::World;
+
+use crate::catalogue::load_consist;
+use crate::game::{CurrentTrip, GameState, LoadedRoute};
+use crate::renderer::Renderer;
+use crate::simulation::{LoadedVehicle, ensure_content_name, load_track, load_vehicles};
+use crate::track_mesh::build_track_meshes;
+use crate::trip_request::{TripRequest, parse_clock_time};
+
+/// Metres between two points of the track kept to place the trackside camera.
+const TRACK_POINT_SPACING: f64 = 5.0;
+
+const ROUTE_ERROR: &str = "The route could not be loaded";
+
+pub struct Loading {
+    pub request: TripRequest,
+    pub route_name: String,
+    pub train_name: String,
+    /// Such as `Vic-Mireval to Sète`.
+    pub trip_name: String,
+    /// The sources of the route, as their licences require.
+    pub credits: String,
+    pub track_step: LoadingStep,
+    pub train_step: LoadingStep,
+    /// Why the trip cannot start. Loading then stops until the player leaves.
+    pub error: Option<LoadingError>,
+    content: Option<TripContent>,
+}
+
+pub struct LoadingStep {
+    pub name: &'static str,
+    pub unit: &'static str,
+    pub loaded_count: usize,
+    pub total_count: usize,
+    pub state: LoadingStepState,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LoadingStepState {
+    Waiting,
+    Loading,
+    Loaded,
+    Failed,
+}
+
+pub struct LoadingError {
+    pub title: &'static str,
+    /// From the file to the faulty field.
+    pub causes: Vec<String>,
+}
+
+struct TripContent {
+    route: RouteFile,
+    track_file: TrackFile,
+    track: Track,
+    vehicles: Vec<LoadedVehicle>,
+    models: Vec<String>,
+    /// Seconds since midnight.
+    start_time: f64,
+}
+
+impl LoadingStep {
+    fn new(name: &'static str, unit: &'static str) -> Self {
+        Self {
+            name,
+            unit,
+            loaded_count: 0,
+            total_count: 0,
+            state: LoadingStepState::Waiting,
+        }
+    }
+
+    pub fn progress(&self) -> f32 {
+        match self.state {
+            LoadingStepState::Loaded => 1.0,
+            _ if self.total_count == 0 => 0.0,
+            _ => self.loaded_count as f32 / self.total_count as f32,
+        }
+    }
+}
+
+impl Loading {
+    /// Reads the files of the trip. The slower work is left to `advance`.
+    pub fn new(request: TripRequest) -> Self {
+        let mut loading = Self {
+            route_name: request.route.clone(),
+            train_name: request.train.clone(),
+            trip_name: String::new(),
+            credits: String::new(),
+            track_step: LoadingStep::new("Track", "segments"),
+            train_step: LoadingStep::new("Train", "models"),
+            error: None,
+            content: None,
+            request,
+        };
+        match loading.read_files() {
+            Ok(content) => {
+                loading.track_step.state = LoadingStepState::Loading;
+                loading.content = Some(content);
+            }
+            Err(error) => {
+                let (step, title) = if loading.track_step.total_count == 0 {
+                    (&mut loading.track_step, ROUTE_ERROR)
+                } else {
+                    (&mut loading.train_step, "The train could not be loaded")
+                };
+                step.state = LoadingStepState::Failed;
+                loading.error = Some(LoadingError::new(title, &error));
+            }
+        }
+        loading
+    }
+
+    fn read_files(&mut self) -> anyhow::Result<TripContent> {
+        let start_time = parse_clock_time(&self.request.start_time)?;
+        ensure_content_name(&self.request.route)?;
+        let directory = Path::new("content/routes").join(&self.request.route);
+        let route: RouteFile = read_file(&directory.join("route.ron"))?;
+        self.route_name.clone_from(&route.name);
+        self.credits = route
+            .sources
+            .iter()
+            .map(|source| {
+                format!(
+                    "{}: {}, {}.",
+                    source.name, source.attribution, source.licence
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        let (track_file, track) = load_track(&directory)?;
+        let station_name = |platform: PlatformId| {
+            track
+                .platform(platform)
+                .map_or("?", |platform| platform.station.as_str())
+        };
+        self.trip_name = format!(
+            "{} to {}",
+            station_name(self.request.origin),
+            station_name(self.request.destination)
+        );
+        self.track_step.total_count = track_file.segments.len();
+
+        let consist = load_consist(&self.request.train)?;
+        self.train_name.clone_from(&consist.name);
+        let vehicles = load_vehicles(consist.vehicle_names())?;
+        let models: BTreeSet<String> = vehicles
+            .iter()
+            .map(|vehicle| vehicle.file.shape.model.clone())
+            .collect();
+        self.train_step.total_count = models.len();
+        Ok(TripContent {
+            route,
+            track_file,
+            track,
+            vehicles,
+            models: models.into_iter().collect(),
+            start_time,
+        })
+    }
+
+    /// Returns true once the train stands at its platform.
+    pub fn advance(&mut self, state: &mut GameState, renderer: &mut Renderer) -> bool {
+        if self.error.is_some() {
+            return false;
+        }
+        let Some(content) = &self.content else {
+            return false;
+        };
+        if self.track_step.state != LoadingStepState::Loaded {
+            load_track_meshes(&self.request.route, content, state, renderer);
+            self.track_step.loaded_count = self.track_step.total_count;
+            self.track_step.state = LoadingStepState::Loaded;
+            self.train_step.state = LoadingStepState::Loading;
+            return false;
+        }
+        if let Some(model) = content.models.get(self.train_step.loaded_count) {
+            // A missing model is reported in the log and in the list of trains.
+            state.simulation.load_model(model, renderer);
+            self.train_step.loaded_count += 1;
+            return false;
+        }
+        self.train_step.state = LoadingStepState::Loaded;
+        match self.start_trip(state) {
+            Ok(()) => true,
+            Err(error) => {
+                self.error = Some(LoadingError::new("The trip could not start", &error));
+                false
+            }
+        }
+    }
+
+    fn start_trip(&mut self, state: &mut GameState) -> anyhow::Result<()> {
+        let Some(content) = self.content.take() else {
+            return Ok(());
+        };
+        let train_length = content
+            .vehicles
+            .iter()
+            .map(|vehicle| vehicle.file.shape.length)
+            .sum();
+        let trip = Trip::find(&content.track, &self.request.calls(), train_length)?;
+        state.simulation.world = World::new(content.track);
+        state.simulation.start_trip(trip, &content.vehicles)?;
+        state.current_trip = Some(CurrentTrip {
+            request: self.request.clone(),
+            train_name: self.train_name.clone(),
+            start_time: content.start_time,
+            route: content.route,
+        });
+        Ok(())
+    }
+}
+
+impl LoadingError {
+    fn new(title: &'static str, error: &anyhow::Error) -> Self {
+        Self {
+            title,
+            causes: error.chain().map(ToString::to_string).collect(),
+        }
+    }
+}
+
+fn load_track_meshes(
+    folder: &str,
+    content: &TripContent,
+    state: &mut GameState,
+    renderer: &mut Renderer,
+) {
+    if state
+        .loaded_route
+        .as_ref()
+        .is_some_and(|loaded_route| loaded_route.folder == folder)
+    {
+        return;
+    }
+    renderer.clear_static_meshes();
+    for mesh in build_track_meshes(&content.track_file, &content.track) {
+        renderer.add_static_mesh(mesh);
+    }
+    let track_points = content
+        .track
+        .segments()
+        .flat_map(|(_, segment)| {
+            let interval_count = (segment.length() / TRACK_POINT_SPACING).ceil() as usize;
+            (0..=interval_count).map(move |index| {
+                let distance = (index as f64 * TRACK_POINT_SPACING).min(segment.length());
+                segment.pose_at(distance).position
+            })
+        })
+        .collect();
+    state.loaded_route = Some(LoadedRoute {
+        folder: folder.to_owned(),
+        track_points,
+    });
+}

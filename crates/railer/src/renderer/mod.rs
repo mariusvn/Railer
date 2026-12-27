@@ -126,6 +126,7 @@ pub struct Renderer {
     scene_drawer: SceneDrawer,
     // What the last frame of the window leaves to the next one.
     window_history: Option<TemporalHistory>,
+    window_camera_cut_count: u32,
     window_view: Option<ViewPoint>,
     window_ev100: f64,
     window_frame_index: u32,
@@ -206,6 +207,7 @@ impl Renderer {
         let profile = ActiveProfile::load(DEFAULT_PROFILE)?;
         let mut renderer = Self {
             window_history: None,
+            window_camera_cut_count: 0,
             window_view: None,
             window_ev100: profile.values.exposure_ev100(),
             window_frame_index: 0,
@@ -272,6 +274,10 @@ impl Renderer {
     /// Sorted by identifier.
     pub fn models(&self) -> impl Iterator<Item = &ModelSummary> {
         self.scene_drawer.models()
+    }
+
+    pub fn clear_static_meshes(&mut self) {
+        self.scene_drawer.clear_static_meshes();
     }
 
     pub fn add_static_mesh(&mut self, mesh: StaticMesh) {
@@ -393,7 +399,8 @@ impl Renderer {
         let elapsed = self.window_frame_start.elapsed();
         self.window_frame_start = Instant::now();
         if let Some(previous_view) = self.window_view
-            && previous_view.position.distance(view.position) > CAMERA_CUT_DISTANCE
+            && (previous_view.position.distance(view.position) > CAMERA_CUT_DISTANCE
+                || self.window_camera_cut_count != scene.camera_cut_count)
         {
             self.window_view = None;
             self.light_passes.exposure.restart();
@@ -422,6 +429,7 @@ impl Renderer {
             display: Some(color_view),
             interface: Some(&interface),
         };
+        self.window_camera_cut_count = scene.camera_cut_count;
         let (encoder, new_history) = self.encode_frame(request, history);
         self.queue.submit([encoder.finish()]);
         self.window_history = new_history;

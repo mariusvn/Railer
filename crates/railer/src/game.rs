@@ -1,0 +1,363 @@
+//! The state of the game, and everything that can be asked of it: by the interface, by a key or by
+//! the control API, always through the same functions.
+
+use std::time::Duration;
+
+use anyhow::{Context, ensure};
+use glam::{DVec3, Vec3};
+use railer_sim::format::route::RouteFile;
+use railer_sim::format::track::TrackFile;
+use railer_sim::track::Track;
+use serde::{Deserialize, Serialize};
+
+use crate::actions::{Action, FREE_CAMERA_KEY};
+use crate::cameras::{CameraTargets, Cameras, View};
+use crate::driving::LeverMemory;
+use crate::input::InputState;
+use crate::loading::Loading;
+use crate::renderer::{Renderer, direction_to_sun};
+use crate::scene::{Camera, Scene};
+use crate::settings::UserSettings;
+use crate::simulation::{PlacedVehicle, Simulation, TrainRequest};
+use crate::sound_state::{Listener, SoundState};
+use crate::trip_request::{DEFAULT_START_TIME, TripRequest, format_clock_time, parse_clock_time};
+
+/// A long pause (window dragged, computer asleep) must not throw the camera or a lever far away.
+const MAXIMUM_FRAME_TIME: Duration = Duration::from_millis(100);
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Screen {
+    Launcher,
+    Loading,
+    Driving,
+    PauseMenu,
+    Options,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OptionsPage {
+    #[default]
+    Graphics,
+    Sound,
+    Controls,
+}
+
+/// What the player asks for with the mouse.
+pub enum PlayerCommand {
+    Press(Action),
+    ShowScreen(Screen),
+    ShowOptionsPage(OptionsPage),
+    CloseOptions,
+    ChangeSettings(UserSettings),
+    StartTrip(TripRequest),
+    RestartTrip,
+}
+
+pub struct CurrentTrip {
+    pub request: TripRequest,
+    pub train_name: String,
+    /// Seconds since midnight.
+    pub start_time: f64,
+    pub route: RouteFile,
+}
+
+/// The route whose track is on the graphics card.
+pub struct LoadedRoute {
+    pub folder: String,
+    /// Along every track, a few metres apart.
+    pub track_points: Vec<DVec3>,
+}
+
+/// Those opened with F1 to F3.
+#[derive(Clone, Copy, Serialize)]
+pub struct Panels {
+    pub driving_display: bool,
+    pub train_forces: bool,
+    pub rendering_time: bool,
+}
+
+/// Everything the control API and the interface can read or change.
+pub struct GameState {
+    pub screen: Screen,
+    /// Where the options go back to.
+    screen_behind_options: Screen,
+    pub options_page: OptionsPage,
+    pub panels: Panels,
+    pub settings: UserSettings,
+    pub input: InputState,
+    pub levers: LeverMemory,
+    pub simulation: Simulation,
+    pub loaded_route: Option<LoadedRoute>,
+    pub loading: Option<Loading>,
+    /// Missing on the launcher, and for a train placed through the control API.
+    pub current_trip: Option<CurrentTrip>,
+    pub cameras: Cameras,
+    pub scene: Scene,
+    pub sound: SoundState,
+    pub frame_time: Duration,
+    pub quit_requested: bool,
+}
+
+impl GameState {
+    pub fn new(settings: UserSettings, input: InputState) -> anyhow::Result<Self> {
+        let no_track = Track::new(&TrackFile {
+            version: 1,
+            segments: Vec::new(),
+            nodes: Vec::new(),
+            speed_limits: Vec::new(),
+            platforms: Vec::new(),
+            structures: Vec::new(),
+        })?;
+        Ok(Self {
+            screen: Screen::Launcher,
+            screen_behind_options: Screen::Launcher,
+            options_page: OptionsPage::default(),
+            panels: Panels {
+                driving_display: true,
+                train_forces: false,
+                rendering_time: false,
+            },
+            settings,
+            input,
+            levers: LeverMemory::default(),
+            simulation: Simulation::new(no_track),
+            loaded_route: None,
+            loading: None,
+            current_trip: None,
+            cameras: Cameras::default(),
+            scene: Scene {
+                camera: Camera {
+                    position: DVec3::new(0.0, 2.0, 0.0),
+                    yaw: 0.0,
+                    pitch: 0.0,
+                    vertical_field_of_view: 60_f32.to_radians(),
+                },
+                camera_cut_count: 0,
+                direction_to_sun: Vec3::new(0.5, 0.7, 0.4).normalize(),
+                instances: Vec::new(),
+            },
+            sound: SoundState::default(),
+            frame_time: Duration::ZERO,
+            quit_requested: false,
+        })
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.simulation.is_paused || self.screen != Screen::Driving
+    }
+
+    /// Runs once per frame.
+    pub fn update(&mut self, frame_time: Duration, renderer: &mut Renderer) {
+        self.frame_time = frame_time;
+        let elapsed = frame_time.min(MAXIMUM_FRAME_TIME);
+        self.input.read_gamepads(elapsed);
+        for action in self.input.triggered_actions(&self.settings) {
+            // Behind a menu, the keys of the train do nothing.
+            if (self.screen == Screen::Driving || action == Action::PauseMenu)
+                && let Err(error) = self.press(action)
+            {
+                log::info!("{error:#}");
+            }
+        }
+        if self.screen == Screen::Driving && self.input.is_key_just_pressed(FREE_CAMERA_KEY) {
+            self.cameras.select(View::Free);
+        }
+
+        if self.screen == Screen::Loading {
+            self.advance_loading(renderer);
+        }
+        if self.screen == Screen::Driving {
+            self.move_held_controls(elapsed);
+        }
+        if !self.is_paused() {
+            self.simulation.advance(frame_time);
+        }
+        let placed_vehicles = self.update_view(elapsed);
+        self.update_sound(&placed_vehicles);
+        self.input.end_frame();
+    }
+
+    /// Everything drawn follows the simulation. Also run by the control API, so that a screenshot
+    /// shows the result of a command without waiting for a new frame.
+    pub fn update_view(&mut self, elapsed: Duration) -> Vec<PlacedVehicle> {
+        let placed_vehicles = self.simulation.place_vehicles();
+        let targets = CameraTargets {
+            simulation: &self.simulation,
+            placed_vehicles: &placed_vehicles,
+            track_points: self
+                .loaded_route
+                .as_ref()
+                .map_or(&[], |route| route.track_points.as_slice()),
+        };
+        let camera = &mut self.scene.camera;
+        if self.cameras.update(camera, &self.input, &targets, elapsed) {
+            self.scene.camera_cut_count = self.scene.camera_cut_count.wrapping_add(1);
+        }
+        self.scene.instances = self
+            .simulation
+            .model_instances(&placed_vehicles, self.cameras.view() == View::Cab);
+        if let Some(trip) = &self.current_trip {
+            let local_time = trip.start_time + self.simulation.elapsed_seconds();
+            self.scene.direction_to_sun = direction_to_sun(
+                trip.route.projection.central_latitude_degrees,
+                trip.route.projection.central_longitude_degrees,
+                &trip.request.season.universal_time(local_time, &trip.route),
+            );
+        }
+        placed_vehicles
+    }
+
+    fn update_sound(&mut self, placed_vehicles: &[PlacedVehicle]) {
+        let is_paused = self.is_paused();
+        let listener = Listener {
+            position: self.scene.camera.position,
+            orientation: self.scene.camera.orientation(),
+            is_in_cab: self.cameras.view() == View::Cab,
+            camera_cut_count: self.scene.camera_cut_count,
+        };
+        let axle_crossings = self.simulation.take_axle_crossings();
+        self.sound.update(
+            &self.simulation,
+            placed_vehicles,
+            axle_crossings,
+            listener,
+            is_paused,
+        );
+    }
+
+    /// Such as `08:32:47`.
+    pub fn clock_text(&self) -> String {
+        let start_time = match &self.current_trip {
+            Some(trip) => trip.start_time,
+            None => parse_clock_time(DEFAULT_START_TIME).unwrap_or(0.0),
+        };
+        format_clock_time(start_time + self.simulation.elapsed_seconds())
+    }
+
+    pub fn execute(&mut self, command: PlayerCommand) -> anyhow::Result<()> {
+        match command {
+            PlayerCommand::Press(action) => self.press(action),
+            PlayerCommand::ShowScreen(screen) => self.show_screen(screen),
+            PlayerCommand::ShowOptionsPage(page) => {
+                self.options_page = page;
+                Ok(())
+            }
+            PlayerCommand::CloseOptions => {
+                self.close_options();
+                Ok(())
+            }
+            PlayerCommand::ChangeSettings(settings) => {
+                self.settings = settings;
+                self.close_options();
+                self.settings.save()
+            }
+            PlayerCommand::StartTrip(request) => {
+                self.begin_trip(request);
+                Ok(())
+            }
+            PlayerCommand::RestartTrip => {
+                let trip = self
+                    .current_trip
+                    .as_ref()
+                    .context("no trip to restart: this train was placed by hand")?;
+                self.begin_trip(trip.request.clone());
+                Ok(())
+            }
+        }
+    }
+
+    pub fn show_screen(&mut self, screen: Screen) -> anyhow::Result<()> {
+        match screen {
+            Screen::Launcher => {
+                self.leave_trip();
+                self.loading = None;
+            }
+            Screen::Loading => anyhow::bail!("the loading screen only opens when a trip starts"),
+            Screen::Driving | Screen::PauseMenu => ensure!(
+                self.screen != Screen::Loading && self.simulation.player_train().is_some(),
+                "there is no train to drive: start a trip first"
+            ),
+            Screen::Options => {
+                ensure!(
+                    self.screen != Screen::Loading,
+                    "the options do not open while a trip is loading"
+                );
+                if self.screen != Screen::Options {
+                    self.screen_behind_options = self.screen;
+                }
+            }
+        }
+        self.screen = screen;
+        Ok(())
+    }
+
+    fn close_options(&mut self) {
+        if self.screen == Screen::Options {
+            self.screen = self.screen_behind_options;
+        }
+    }
+
+    /// Of the pause menu, which is also the way out of the other screens.
+    pub fn toggle_pause_menu(&mut self) -> anyhow::Result<()> {
+        match self.screen {
+            Screen::Driving => self.show_screen(Screen::PauseMenu),
+            Screen::PauseMenu => self.show_screen(Screen::Driving),
+            Screen::Loading => self.show_screen(Screen::Launcher),
+            Screen::Options => {
+                self.close_options();
+                Ok(())
+            }
+            Screen::Launcher => Ok(()),
+        }
+    }
+
+    pub fn begin_trip(&mut self, request: TripRequest) {
+        self.leave_trip();
+        self.loading = Some(Loading::new(request));
+        self.screen = Screen::Loading;
+    }
+
+    /// One more piece. Returns false when nothing is left to do, or when an error stopped it.
+    pub fn advance_loading(&mut self, renderer: &mut Renderer) -> bool {
+        let Some(mut loading) = self.loading.take() else {
+            return false;
+        };
+        if loading.advance(self, renderer) {
+            self.screen = Screen::Driving;
+            self.cameras.cut();
+            return false;
+        }
+        let is_working = loading.error.is_none();
+        self.loading = Some(loading);
+        is_working
+    }
+
+    /// For tests: a train anywhere on the loaded route, without a trip.
+    pub fn place_train(
+        &mut self,
+        request: &TrainRequest,
+        renderer: &mut Renderer,
+    ) -> anyhow::Result<()> {
+        ensure!(
+            self.loaded_route.is_some() && self.screen != Screen::Loading,
+            "no route is loaded: start a trip first"
+        );
+        self.simulation.place_train(request, renderer)?;
+        self.current_trip = None;
+        self.levers = LeverMemory::default();
+        self.sound = SoundState::default();
+        self.cameras.cut();
+        self.screen = Screen::Driving;
+        Ok(())
+    }
+
+    fn leave_trip(&mut self) {
+        self.simulation.remove_player_train();
+        self.current_trip = None;
+        self.levers = LeverMemory::default();
+        self.input.release_scripts();
+        self.sound = SoundState::default();
+    }
+}

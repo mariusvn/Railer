@@ -16,19 +16,18 @@ pub fn step(world: &mut World) {
         ..
     } = world;
     for train in trains.values_mut() {
-        let Train {
-            path,
-            vehicles,
-            controls,
-            ..
-        } = train;
+        let mut controls = train.controls;
+        if !train.are_doors_closed() {
+            controls.power = controls.power.min(0.0);
+        }
+        let Train { path, vehicles, .. } = train;
         for vehicle in vehicles {
             let weight = vehicle.mass_kilograms * GRAVITY;
             let kilometres_per_hour = vehicle.speed.abs() * 3.6;
             let grip = weight * *rail_adhesion * (8.0 + 0.1 * kilometres_per_hour)
                 / (8.0 + 0.2 * kilometres_per_hour);
             let input = EquipmentInput {
-                controls: *controls,
+                controls,
                 speed: vehicle.speed,
                 brake_pipe_bar: vehicle.brake_pipe_bar,
                 motor_axle_grip_newtons: grip * vehicle.motor_axle_mass_share,

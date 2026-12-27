@@ -1,0 +1,5 @@
+(
+    version: 1,
+    name: "Articulated test set",
+    vehicles: [(vehicle: "articulated_test")],
+)

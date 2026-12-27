@@ -1,0 +1,6 @@
+// A Z 27500 stands in for a locomotive until there is one.
+(
+    version: 1,
+    name: "Freight, 40 wagons",
+    vehicles: [(vehicle: "z27500"), (vehicle: "eaos_wagon", count: 40)],
+)

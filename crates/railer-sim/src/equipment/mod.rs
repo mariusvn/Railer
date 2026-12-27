@@ -45,6 +45,10 @@ pub struct VehicleStatus {
     pub line_current_amperes: f64,
     pub traction_effort_newtons: f64,
     pub electric_brake_effort_newtons: f64,
+    /// Of the starting effort, from 0 to 1.
+    pub traction_share: f64,
+    /// Of the full electric brake, from 0 to 1.
+    pub electric_brake_effort_share: f64,
     pub motor_cylinder_bar: f64,
     pub trailer_cylinder_bar: f64,
     /// Braking asked for through the brake pipe, from 0 to 1.

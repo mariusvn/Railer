@@ -11,6 +11,12 @@ pub struct RouteFile {
     pub version: u32,
     pub name: String,
     pub projection: Projection,
+    /// Of the standard time, in winter: 1 in France.
+    #[serde(default)]
+    pub utc_offset_hours: f64,
+    /// Clocks go forward one hour in summer.
+    #[serde(default)]
+    pub has_summer_time: bool,
     #[serde(default)]
     pub sources: Vec<SourceCredit>,
 }
@@ -52,6 +58,11 @@ impl ContentFile for RouteFile {
         ensure!(
             central_longitude_degrees.abs() <= 180.0,
             "projection.central_longitude_degrees: expected a number from -180 to 180, got {central_longitude_degrees}"
+        );
+        ensure!(
+            (-12.0..=14.0).contains(&self.utc_offset_hours),
+            "utc_offset_hours: expected a number from -12 to 14, got {}",
+            self.utc_offset_hours
         );
         Ok(())
     }

@@ -1,30 +1,54 @@
 //! What is drawn over the 3D view. Every screen follows its mockup in docs/ui-mockups.
 
 mod debug_panel;
+mod driving_display;
+mod launcher;
+mod loading_screen;
+mod options;
+mod pause_menu;
+mod status_bar;
 mod style;
+mod tool_panel;
+mod train_forces;
+mod widgets;
 
-use std::time::Duration;
-
-use egui::{FullOutput, Pos2, RawInput, Rect, ViewportId, vec2};
+use egui::{
+    Area, Context, FullOutput, Id, Pos2, RawInput, Rect, Sense, Theme, Ui, ViewportId, pos2, vec2,
+};
 use winit::event::{KeyEvent, WindowEvent};
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::PhysicalKey;
 use winit::window::Window;
 
+use crate::actions::Action;
+use crate::game::{GameState, PlayerCommand, Screen};
 use crate::renderer::{InterfaceFrame, Renderer};
 use debug_panel::DebugPanel;
+use driving_display::{display_height, show_driving_display};
+use launcher::Launcher;
+use loading_screen::show_loading_screen;
+use options::Options;
+use pause_menu::show_pause_menu;
+use status_bar::{STATUS_BAR_HEIGHT, show_status_bar};
+use tool_panel::PANEL_WIDTH;
+use train_forces::show_train_forces;
 
-const DEBUG_PANEL_KEY: KeyCode = KeyCode::F3;
+/// Around the panels opened over the 3D view.
+const VIEW_MARGIN: f32 = 12.0;
+const PANEL_SPACING: f32 = 10.0;
 
 pub struct Interface {
-    pub is_debug_panel_open: bool,
-    context: egui::Context,
+    context: Context,
     window_state: egui_winit::State,
+    /// Kept from one trip to the next, with what was chosen.
+    launcher: Launcher,
+    /// Only while the options are open.
+    options: Option<Options>,
     debug_panel: DebugPanel,
 }
 
 impl Interface {
     pub fn new(window: &Window) -> Self {
-        let context = egui::Context::default();
+        let context = Context::default();
         style::apply(&context);
         let window_state = egui_winit::State::new(
             context.clone(),
@@ -35,47 +59,59 @@ impl Interface {
             None,
         );
         Self {
-            is_debug_panel_open: false,
             context,
             window_state,
+            launcher: Launcher::new(),
+            options: None,
             debug_panel: DebugPanel::default(),
         }
     }
 
     /// Returns true when the event is for the interface, and not for the game behind it.
-    pub fn handle_window_event(&mut self, window: &Window, event: &WindowEvent) -> bool {
+    pub fn handle_window_event(
+        &mut self,
+        window: &Window,
+        event: &WindowEvent,
+        screen: Screen,
+    ) -> bool {
         if let WindowEvent::KeyboardInput {
             event:
                 KeyEvent {
-                    physical_key: PhysicalKey::Code(DEBUG_PANEL_KEY),
+                    physical_key: PhysicalKey::Code(key),
                     state,
-                    repeat,
+                    repeat: false,
                     ..
                 },
             ..
         } = event
+            && state.is_pressed()
+            && let Some(options) = &mut self.options
+            && options.take_key(*key)
         {
-            if state.is_pressed() && !repeat {
-                self.is_debug_panel_open = !self.is_debug_panel_open;
-            }
             return true;
+        }
+        // While driving, keys never move from button to button nor press one: they drive.
+        let is_key = matches!(event, WindowEvent::KeyboardInput { .. });
+        if is_key && screen == Screen::Driving && !self.context.text_edit_focused() {
+            return false;
         }
         self.window_state.on_window_event(window, event).consumed
     }
 
-    /// Runs even when nothing is open, so that egui always knows what it covers.
+    /// Runs even when nothing is open, so that egui always knows what it covers. Also returns what
+    /// the player asked for.
     pub fn run_for_window(
         &mut self,
         window: &Window,
-        frame_time: Duration,
+        state: &GameState,
         renderer: &mut Renderer,
-    ) -> InterfaceFrame {
+    ) -> (InterfaceFrame, Vec<PlayerCommand>) {
         let input = self.window_state.take_egui_input(window);
-        let mut output = self.run(input, frame_time, renderer);
+        let (mut output, commands) = self.run(input, state, renderer);
         let platform_output = std::mem::take(&mut output.platform_output);
         self.window_state
             .handle_platform_output(window, platform_output);
-        self.build_frame(output)
+        (self.build_frame(output), commands)
     }
 
     /// For a screenshot of another size than the window, with the same text size.
@@ -83,7 +119,7 @@ impl Interface {
         &mut self,
         width: u32,
         height: u32,
-        frame_time: Duration,
+        state: &GameState,
         renderer: &mut Renderer,
     ) -> InterfaceFrame {
         let size = vec2(width as f32, height as f32) / self.context.pixels_per_point();
@@ -93,23 +129,96 @@ impl Interface {
         };
         let viewport = input.viewports.entry(ViewportId::ROOT).or_default();
         viewport.native_pixels_per_point = self.context.native_pixels_per_point();
-        // A panel that just opened is only measured by the first run, and drawn by the second.
-        let mut output = self.run(input.clone(), frame_time, renderer);
-        output.append(self.run(input, frame_time, renderer));
+        // A panel that just opened is only measured by the first run, and drawn by the second. This
+        // input holds no click, so the player asks for nothing.
+        let (mut output, _) = self.run(input.clone(), state, renderer);
+        output.append(self.run(input, state, renderer).0);
         self.build_frame(output)
     }
 
     fn run(
         &mut self,
         input: RawInput,
-        frame_time: Duration,
+        state: &GameState,
         renderer: &mut Renderer,
-    ) -> FullOutput {
-        self.context.run_ui(input, |ui| {
-            if self.is_debug_panel_open {
-                self.is_debug_panel_open = self.debug_panel.show(ui.ctx(), frame_time, renderer);
+    ) -> (FullOutput, Vec<PlayerCommand>) {
+        if state.screen != Screen::Options {
+            self.options = None;
+        }
+        let mut commands = Vec::new();
+        let context = self.context.clone();
+        context.set_theme(match state.screen {
+            Screen::Driving | Screen::PauseMenu => Theme::Dark,
+            Screen::Launcher | Screen::Loading | Screen::Options => Theme::Light,
+        });
+        let output = context.run_ui(input, |ui| match state.screen {
+            Screen::Launcher => self.launcher.show(ui, &mut commands),
+            Screen::Loading => {
+                if let Some(loading) = &state.loading {
+                    show_loading_screen(ui, loading, &mut commands);
+                }
             }
-        })
+            Screen::Options => self
+                .options
+                .get_or_insert_with(|| Options::new(&state.settings))
+                .show(ui, state.options_page, &mut commands),
+            Screen::Driving | Screen::PauseMenu => {
+                self.show_driving_screen(ui.ctx(), state, renderer, &mut commands);
+                if state.screen == Screen::PauseMenu {
+                    show_pause_menu(ui.ctx(), state.current_trip.is_some(), &mut commands);
+                }
+            }
+        });
+        (output, commands)
+    }
+
+    fn show_driving_screen(
+        &mut self,
+        context: &Context,
+        state: &GameState,
+        renderer: &mut Renderer,
+        commands: &mut Vec<PlayerCommand>,
+    ) {
+        let screen = context.content_rect();
+        let status_top = screen.bottom() - STATUS_BAR_HEIGHT;
+        let display_top = if state.panels.driving_display {
+            status_top - display_height(screen.width())
+        } else {
+            status_top
+        };
+        let status_rect = Rect::from_min_max(pos2(screen.left(), status_top), screen.max);
+        show_fixed_area(context, "status bar", status_rect, |ui| {
+            show_status_bar(ui, status_rect, state, commands);
+        });
+        if state.panels.driving_display {
+            let display_rect = Rect::from_min_max(
+                pos2(screen.left(), display_top),
+                pos2(screen.right(), status_top),
+            );
+            show_fixed_area(context, "driving display", display_rect, |ui| {
+                show_driving_display(ui, display_rect, &state.simulation);
+            });
+        }
+
+        let mut top_right = pos2(screen.right() - VIEW_MARGIN, screen.top() + VIEW_MARGIN);
+        let largest_height = display_top - screen.top() - 2.0 * VIEW_MARGIN;
+        if state.panels.train_forces {
+            if !show_train_forces(context, top_right, largest_height, &state.simulation) {
+                commands.push(PlayerCommand::Press(Action::TrainForces));
+            }
+            top_right.x -= PANEL_WIDTH + PANEL_SPACING;
+        }
+        if state.panels.rendering_time
+            && !self.debug_panel.show(
+                context,
+                top_right,
+                largest_height,
+                state.frame_time,
+                renderer,
+            )
+        {
+            commands.push(PlayerCommand::Press(Action::RenderingTime));
+        }
     }
 
     fn build_frame(&self, output: FullOutput) -> InterfaceFrame {
@@ -121,4 +230,16 @@ impl Interface {
             pixels_per_point: output.pixels_per_point,
         }
     }
+}
+
+/// A part of the screen that belongs to the interface: the mouse no longer reaches the game there.
+fn show_fixed_area(context: &Context, name: &str, rect: Rect, add_contents: impl FnOnce(&mut Ui)) {
+    Area::new(Id::unique(name))
+        .fixed_pos(rect.min)
+        .default_size(rect.size())
+        .fade_in(false)
+        .show(context, |ui| {
+            ui.allocate_rect(rect, Sense::hover());
+            add_contents(ui);
+        });
 }

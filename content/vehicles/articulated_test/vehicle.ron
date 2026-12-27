@@ -8,6 +8,7 @@
     motor_axle_mass_share: 0,
     running_resistance: (constant_per_tonne: 15, linear_per_tonne: 0.1, quadratic: 0.3),
     coupler: (slack_metres: 0, buffer_stiffness: 2e7, draw_stiffness: 2e7),
+    maximum_speed_kilometres_per_hour: 100,
     equipment: [
         AirBrake(
             motor_axle_force_newtons: 0,

@@ -179,6 +179,20 @@ impl SegmentGeometry {
         piece.gradient.rate_at(offset)
     }
 
+    /// Stretches of constant gradient, from the start to the end: start and end distances, then rise
+    /// per metre. Each half of a rounding goes with the gradient it joins, which keeps the heights.
+    pub(super) fn gradient_stretches(&self) -> impl Iterator<Item = (f64, f64, f64)> {
+        self.profile.iter().flat_map(|piece| {
+            let gradient = piece.gradient;
+            let middle = gradient.start_distance + gradient.length / 2.0;
+            let end = gradient.start_distance + gradient.length;
+            [
+                (gradient.start_distance, middle, gradient.start_rate),
+                (middle, end, gradient.end_rate),
+            ]
+        })
+    }
+
     /// In metres, positive when the left rail is higher.
     pub fn cant_at(&self, distance: f64) -> f64 {
         let next_index = self

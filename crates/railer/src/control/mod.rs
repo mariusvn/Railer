@@ -13,8 +13,8 @@ use serde_json::json;
 use tiny_http::{Header, Request, Response, Server};
 use winit::event_loop::EventLoopProxy;
 
-use crate::app::{AppEvent, GameState};
-use crate::renderer::{Renderer, Screenshot};
+use crate::app::{AppEvent, RunningGame};
+use crate::renderer::Screenshot;
 use commands::{COMMANDS, Command, CommandInput, CommandOutput, CommandResult, ControlError};
 
 const MAXIMUM_BODY_LENGTH: usize = 64 * 1024;
@@ -29,8 +29,8 @@ pub struct ControlRequest {
     reply_sender: mpsc::Sender<CommandResult>,
 }
 
-pub fn execute(request: ControlRequest, state: &mut GameState, renderer: &mut Renderer) {
-    let result = (request.command.handler)(&request.input, state, renderer);
+pub fn execute(request: ControlRequest, game: &mut RunningGame) {
+    let result = (request.command.handler)(&request.input, game);
     // Fails only when the worker is gone, and then nobody is waiting for the reply.
     let _ = request.reply_sender.send(result);
 }

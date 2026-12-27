@@ -5,4 +5,5 @@ pub mod format;
 mod modules;
 pub mod track;
 pub mod train;
+pub mod trip;
 pub mod world;

@@ -1,19 +1,26 @@
 //! Trains: vehicles in a row, all following the same path.
 
 mod controls;
+mod doors;
 mod shape;
 
-pub use controls::{BrakeHandle, DriverControls, Reverser};
+pub use controls::{BrakeHandle, DriverControls, HornTone, Reverser};
+pub use doors::{DoorSettings, DoorState, Doors};
 pub use shape::{BodyShape, BogieShape, VehiclePlacement, VehicleShape};
 
 use anyhow::ensure;
+use serde::Serialize;
 
-use crate::equipment::air_brake::RELEASED_PIPE_BAR;
+use crate::equipment::air_brake::{FULL_SERVICE_PIPE_BAR, RELEASED_PIPE_BAR};
 use crate::equipment::{Equipment, EquipmentSettings, VehicleStatus};
+use crate::format::track::Side;
 use crate::format::vehicle::{CouplerSettings, RunningResistance, VehicleFile};
 use crate::track::Path;
 
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+/// Metres per second. Doors stay shut above this speed.
+const FASTEST_DOOR_OPENING: f64 = 5.0 / 3.6;
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct TrainId(pub u32);
 
 pub struct Train {
@@ -42,6 +49,8 @@ pub struct Vehicle {
     pub coupler: CouplerSettings,
     pub equipment: Vec<Box<dyn Equipment>>,
     pub status: VehicleStatus,
+    /// Missing on a vehicle without passenger doors.
+    pub doors: Option<Doors>,
     pub brake_pipe_bar: f64,
     /// Newtons, positive along the path: traction and gradient.
     pub driving_force: f64,
@@ -80,6 +89,78 @@ impl Train {
             equalising_reservoir_bar: RELEASED_PIPE_BAR,
         })
     }
+
+    pub fn length(&self) -> f64 {
+        self.vehicles
+            .iter()
+            .map(|vehicle| vehicle.shape.length)
+            .sum()
+    }
+
+    /// Along the path.
+    pub fn front_distance(&self) -> f64 {
+        self.vehicles[0].front_distance
+    }
+
+    pub fn rear_distance(&self) -> f64 {
+        let last_vehicle = &self.vehicles[self.vehicles.len() - 1];
+        last_vehicle.front_distance - last_vehicle.shape.length
+    }
+
+    /// Metres per second, positive along the path.
+    pub fn speed(&self) -> f64 {
+        self.vehicles[0].speed
+    }
+
+    /// As if the driver had held a full service braking for a while. The cylinders still have to
+    /// fill.
+    pub fn apply_service_brake(&mut self) {
+        self.controls.brake = BrakeHandle::Hold;
+        self.equalising_reservoir_bar = FULL_SERVICE_PIPE_BAR;
+        for vehicle in &mut self.vehicles {
+            vehicle.brake_pipe_bar = FULL_SERVICE_PIPE_BAR;
+        }
+    }
+
+    /// Of the whole train: its doors move together. Missing when it has none.
+    pub fn door_state(&self, side: Side) -> Option<DoorState> {
+        self.vehicles
+            .iter()
+            .find_map(|vehicle| vehicle.doors.as_ref())
+            .map(|doors| doors.state(side))
+    }
+
+    pub fn are_doors_closed(&self) -> bool {
+        self.vehicles
+            .iter()
+            .filter_map(|vehicle| vehicle.doors.as_ref())
+            .all(|doors| {
+                [Side::Left, Side::Right]
+                    .into_iter()
+                    .all(|side| doors.state(side) == DoorState::Closed)
+            })
+    }
+
+    pub fn set_doors(&mut self, side: Side, is_open: bool) -> anyhow::Result<()> {
+        ensure!(
+            self.door_state(side).is_some(),
+            "this train has no passenger doors"
+        );
+        ensure!(
+            !is_open || self.speed().abs() <= FASTEST_DOOR_OPENING,
+            "the doors only open below {:.0} km/h, and the train runs at {:.0} km/h",
+            FASTEST_DOOR_OPENING * 3.6,
+            self.speed().abs() * 3.6
+        );
+        for doors in self
+            .vehicles
+            .iter_mut()
+            .filter_map(|vehicle| vehicle.doors.as_mut())
+        {
+            doors.ask(side, is_open);
+        }
+        Ok(())
+    }
 }
 
 impl Vehicle {
@@ -100,6 +181,7 @@ impl Vehicle {
                 .map(EquipmentSettings::build)
                 .collect(),
             status: VehicleStatus::default(),
+            doors: file.doors.map(Doors::new),
             brake_pipe_bar: RELEASED_PIPE_BAR,
             driving_force: 0.0,
             braking_force: 0.0,
