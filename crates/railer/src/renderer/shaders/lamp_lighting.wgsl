@@ -17,6 +17,7 @@ fn fragment_lamp_lighting(@builtin(position) position: vec4<f32>) -> @location(0
         surface.metallic,
         surface.roughness,
         surface.transmission,
+        surface.is_in_saloon,
         image_place,
     ) * mix(1.0, surface.ambient_occlusion, 0.5);
     return vec4<f32>(light * air_transmittance(surface.position), 0.0);

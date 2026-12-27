@@ -6,8 +6,8 @@
 
 // Metres to the end of the fog, for the sky.
 const SKY_FOG_DISTANCE: f32 = 100000.0;
-// In cd/m2. The stars, the glow of the air and that of the towns around: about 0.02 lux on the ground.
-const NIGHT_SKY_LUMINANCE = vec3<f32>(0.0045, 0.0055, 0.0075);
+// In cd/m2. A part of the moon, and the glow of the towns around: about 0.07 lux on the ground.
+const NIGHT_SKY_LUMINANCE = vec3<f32>(0.018, 0.022, 0.03);
 // Of the night sky, sent back by the ground.
 const NIGHT_GROUND_SHARE: f32 = 0.2;
 const EVEN_PHASE: f32 = 0.07957747;

@@ -22,7 +22,7 @@ const SHORTEST_SHUTTER_SECONDS: f64 = 1.0 / 250.0;
 /// For the places where the wiper never went.
 const LONGEST_SECONDS_SINCE_WIPED: f64 = 1e6;
 
-/// Must match `WindowPane` in shaders/rain_common.wgsl and `CabWindow` in shaders/cab_light.wgsl.
+/// Must match `WindowPane` in shaders/rain_common.wgsl and `CabWindow` in shaders/cab_space.wgsl.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct PaneUniforms {

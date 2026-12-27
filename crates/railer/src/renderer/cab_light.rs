@@ -1,4 +1,4 @@
-//! The windows of the driving cab, for the light that comes through them. See shaders/cab_light.wgsl.
+//! The windows of the driving cab, for the light that comes through them. See shaders/cab_space.wgsl and shaders/cab_light.wgsl.
 
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Vec2, Vec4};
@@ -9,7 +9,7 @@ use crate::rain::WetCab;
 /// Metres, in the axes of the body: a desk so low that it hides nothing.
 const NO_DESK: Vec2 = Vec2::new(-100.0, 0.0);
 
-/// Must match shaders/cab_light.wgsl.
+/// Must match shaders/cab_space.wgsl and shaders/cab_light.wgsl.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct CabUniforms {

@@ -98,7 +98,8 @@ Destruction, general 3D physics, animated crowds, hundreds of moving lights, mou
 - **Saloon**: a material whose name starts with `interior_`, and has a row in `content/surfaces.ron`, gets 25 % of the light of the outside. It does not know where the windows are.
 - **Trees** hide the sky too, in a second grid made from the plants of the tile: the thickness of the leaves spread over 10 m, their top and their bottom. At least 25 % of the light and 65 % of the rain get through. In a wood, the ground gets 10 to 15 times less light than in the sun.
 - **Reflections**: local probes for the cab and stations, plus screen-space reflections on wet ground.
-- **Night**: lamps grouped by screen area, headlights, signals, platforms, windows. The nearest 64 lamps light the scene, from a list for each of 32 by 16 tiles. They cast no shadows.
+- **Night**: lamps grouped by screen area, headlights, signals, platforms, windows. The nearest 64 lamps light the scene, from a list for each of 32 by 16 tiles. They cast no shadows, but they only reach the inside of the driving cab through its windows, and what is in a saloon gets 15 % of those outside.
+- **Night exposure**: the lowest exposure of the `night` profile, EV 1.5, is the one of nearly every night image. The lamps are chosen for it, weaker than real ones where one image has to show both the lamp and what it lights: 15 lux in a saloon, about 10 under a lamp post, 10 in the cab with its light on. At dusk they are stronger (`Darkness::dimmed`). Without its light, the cab only has a small lamp over each dial, its screens and its indicator lamps.
 
 ### Sky and weather
 - Hillaire's physical atmosphere, the one used in Unreal Engine: sky, low sun and distant haze consistent with one another.

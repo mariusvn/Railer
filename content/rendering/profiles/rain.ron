@@ -14,7 +14,7 @@
     // At full intensity, the shutter stays open for 1/60 s.
     motion_blur_intensity: 0.8,
     // How strongly dark and bright parts are brought closer to each other. 0 changes nothing.
-    local_exposure_shadows: 0.3,
+    local_exposure_shadows: 0.45,
     local_exposure_highlights: 0.2,
     // Colour mood. Neutral: 0, 1 and 1.
     warmth: -0.1,

@@ -58,6 +58,7 @@ impl ShaderSources {
                 "ballast.wgsl",
                 "bloom.wgsl",
                 "cab_light.wgsl",
+                "cab_space.wgsl",
                 "clouds.wgsl",
                 "color_grading.wgsl",
                 "common.wgsl",

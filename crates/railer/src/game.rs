@@ -607,8 +607,9 @@ impl GameState {
         cab.add_instances(
             &self.simulation,
             train,
-            self.scene.night_share,
+            Darkness::under(self.scene.direction_to_sun),
             &mut self.scene.instances,
+            &mut self.scene.lamps,
         );
         // With the cab lit at night, the eyes get used to it instead.
         if !(is_night && train.controls.cab_light_on) {

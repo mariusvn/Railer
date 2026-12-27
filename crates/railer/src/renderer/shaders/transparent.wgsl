@@ -52,6 +52,7 @@ fn fragment_thin_mesh(fragment: MeshFragment) -> ThinOutput {
         fragment.material.x,
         roughness,
         0.0,
+        (fragment.surface.x & SURFACE_IS_IN_SALOON) != 0u,
         fragment.position.xy / frame.resolution,
     );
     var output: ThinOutput;
