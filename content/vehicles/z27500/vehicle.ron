@@ -57,6 +57,15 @@
             brake_pipe_consumption: 0.2,
             door_bar_per_second: 0.03,
         ),
+        SignalRepetition(acknowledge_seconds: 4),
+        SpeedControl(
+            maximum_speed_kilometres_per_hour: 160,
+            // Estimated: together they stop the train from 160 km/h in 1,370 m on level track.
+            deceleration: 0.8,
+            reaction_seconds: 3,
+            alarm_margin_kilometres_per_hour: 5,
+            emergency_margin_kilometres_per_hour: 10,
+        ),
     ],
     shape: (
         model: "vehicles/z27500",
