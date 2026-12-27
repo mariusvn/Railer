@@ -24,7 +24,7 @@
         "label_plate": (surface: "smooth_plastic", size_metres: 0.2, relief: 1.0, color: 0.8),
         "button_white": (surface: "smooth_plastic", size_metres: 0.2, relief: 1.2, color: 0.8),
         "button_red": (surface: "smooth_plastic", size_metres: 0.2, relief: 1.2, color: 0.8),
-        "button_green": (surface: "smooth_plastic", size_metres: 0.2, relief: 1.2, color: 0.8),
+        "button_green": (surface: "smooth_plastic", size_metres: 0.15, relief: 1.0, color: 0.6),
         "button_blue": (surface: "smooth_plastic", size_metres: 0.2, relief: 1.2, color: 0.8),
         "button_yellow": (surface: "smooth_plastic", size_metres: 0.2, relief: 1.2, color: 0.8),
 
@@ -146,7 +146,7 @@
         "satin_aluminium": (surface: "anodised_aluminium", size_metres: 0.15, relief: 1.0, color: 1.0),
         "chrome": (surface: "smooth_plastic", size_metres: 0.25, relief: 0.5, color: 0.4),
         "screw_steel": (surface: "brushed_metal", size_metres: 0.08, relief: 1.2, color: 1.0),
-        "brass": (surface: "brushed_metal", size_metres: 0.1, relief: 1.2, color: 1.0),
+        "brass": (surface: "brushed_metal", size_metres: 0.15, relief: 1.0, color: 0.9),
         "black_steel": (surface: "painted_metal", size_metres: 0.35, relief: 1.8, color: 1.0),
         "pipe_steel": (surface: "galvanised_steel", size_metres: 0.25, relief: 1.2, color: 1.0),
         "perforated_steel": (surface: "painted_metal", size_metres: 0.3, relief: 1.4, color: 1.0),
@@ -241,5 +241,12 @@
         "interior_display_text": (surface: "smooth_plastic", size_metres: 0.25, relief: 0.0, color: 0.0),
         "saloon_glass": (surface: "smooth_plastic", size_metres: 0.25, relief: 0.2, color: 0.0),
         "saloon_light": (surface: "smooth_plastic", size_metres: 0.25, relief: 0.0, color: 0.0),
+
+        // Outside of the Z 27500, painted
+        "bogie_painted": (surface: "dusty_paint", size_metres: 0.80, relief: 1.0, color: 0.5),
+        "wheelset_painted": (surface: "dirty_steel", size_metres: 1.0, relief: 0.4, color: 0.2),
+        "coupler_painted": (surface: "cast_metal", size_metres: 0.20, relief: 0.7, color: 0.25),
+        "roof_painted": (surface: "dirty_steel", size_metres: 1.0, relief: 0.7, color: 0.4),
+        "interior_seat_painted": (surface: "patterned_velour", size_metres: 0.2, relief: 1.0, color: 1.0),
     },
 )
