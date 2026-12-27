@@ -1646,6 +1646,7 @@
             end_distance: 1116.15,
             side: Right,
             height: 0.55,
+            is_furnished: true,
         ),
         (
             id: 2,
@@ -1656,6 +1657,7 @@
             end_distance: 1119.82,
             side: Left,
             height: 0.55,
+            is_furnished: true,
         ),
         (
             id: 3,
@@ -1666,6 +1668,7 @@
             end_distance: 8075.35,
             side: Left,
             height: 0.35,
+            is_furnished: true,
         ),
         (
             id: 4,
@@ -1676,6 +1679,7 @@
             end_distance: 8079.85,
             side: Right,
             height: 0.35,
+            is_furnished: true,
         ),
         (
             id: 5,
@@ -1686,6 +1690,7 @@
             end_distance: 661.28,
             side: Left,
             height: 0.55,
+            is_furnished: true,
         ),
         (
             id: 6,
@@ -1696,6 +1701,7 @@
             end_distance: 657.79,
             side: Right,
             height: 0.55,
+            is_furnished: true,
         ),
         (
             id: 7,
@@ -1706,6 +1712,7 @@
             end_distance: 660.79,
             side: Left,
             height: 0.55,
+            is_furnished: true,
         ),
         (
             id: 8,
@@ -1716,6 +1723,7 @@
             end_distance: 612.67,
             side: Left,
             height: 0.55,
+            is_furnished: true,
         ),
     ],
     structures: [
