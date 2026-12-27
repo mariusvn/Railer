@@ -1,4 +1,4 @@
-"""Draws the ground materials and the ballast stones into content-packs/materials/.
+"""Draws the ground materials, the surfaces and the ballast stones into content-packs/materials/.
 
     uv run --with numpy --with scipy --with pillow assets/materials/generate.py
 
@@ -9,7 +9,8 @@ Each `<name>.material` holds, in little-endian: `RLMT`, the version and the side
 each, then two BC7 textures with all their levels, from the largest to 1 texel:
 - colour in sRGB, and the height from 0 to 1 in the alpha;
 - normal towards +u and +v from 0 to 1, then the roughness.
-Materials are periodic by construction. Their real size is in shaders/ground_materials.wgsl.
+Materials are periodic by construction. Their real size is in ground_materials.rs for the ground, and
+in content/surfaces.ron for the surfaces, which go in a folder of that name.
 """
 
 import argparse
@@ -23,150 +24,37 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
-from scipy.spatial import ConvexHull, cKDTree
+from scipy.spatial import ConvexHull
 
-SIDE = 1024
+import surfaces  # noqa: F401  It adds its own to the materials.
+from drawing import (
+    SIDE,
+    blocks,
+    blurred,
+    cells,
+    cracks,
+    draw_strokes,
+    hollows,
+    images_of,
+    material,
+    materials,
+    mix,
+    mix_tone,
+    noise,
+    random_spots,
+    running_joints,
+    scatter_stones,
+    smooth_step,
+    spread,
+    stone_colors,
+    uneven,
+    with_average,
+)
+from preview import lit_preview
+
 VERSION = 1
 DDS_HEADER_SIZE = 148
 OUTPUT_DIRECTORY = Path(__file__).resolve().parents[2] / "content-packs" / "materials"
-
-materials = {}
-
-
-def material(period_metres, relief_metres):
-    """`relief_metres` is the difference between the heights 0 and 1."""
-
-    def register(draw):
-        materials[draw.__name__] = (draw, period_metres, relief_metres)
-        return draw
-
-    return register
-
-
-def smooth_step(start, end, value):
-    progress = np.clip((value - start) / (end - start), 0.0, 1.0)
-    return progress * progress * (3.0 - 2.0 * progress)
-
-
-def mix(first, second, share):
-    share = np.asarray(share)
-    if share.ndim == 2:
-        share = share[..., None]
-    return np.asarray(first) * (1.0 - share) + np.asarray(second) * share
-
-
-def noise(random, coarsest, finest, falloff=1.0):
-    """Periodic noise from 0 to 1, mostly between 0.2 and 0.8. Sizes are in cells per side."""
-    frequency_u = np.fft.rfftfreq(SIDE, 1.0 / SIDE)
-    frequency_v = np.fft.fftfreq(SIDE, 1.0 / SIDE)[:, None]
-    frequency = np.maximum(np.hypot(frequency_u, frequency_v), 0.5)
-    band = 1.0 / (1.0 + (coarsest / frequency) ** 8) / (1.0 + (frequency / finest) ** 8)
-    spectrum = np.fft.rfft2(random.standard_normal((SIDE, SIDE))) * band / frequency**falloff
-    spectrum[0, 0] = 0.0
-    values = np.fft.irfft2(spectrum, (SIDE, SIDE))
-    return np.clip(0.5 + 0.18 * values / values.std(), 0.0, 1.0)
-
-
-def cells(random, count, distortion=0.0):
-    """Distance to the edge between the two nearest points, in periods, and the nearest point."""
-    points = random.random((count, 2))
-    axis = (np.arange(SIDE) + 0.5) / SIDE
-    u, v = np.meshgrid(axis, axis)
-    if distortion > 0.0:
-        u = u + (noise(random, 6, 60) - 0.5) * distortion
-        v = v + (noise(random, 6, 60) - 0.5) * distortion
-    places = np.stack([u, v], axis=-1).reshape(-1, 2) % 1.0
-    distances, nearest = cKDTree(points, boxsize=1.0).query(places, k=2, workers=-1)
-    shape = (SIDE, SIDE)
-    return ((distances[:, 1] - distances[:, 0]) * 0.5).reshape(shape), nearest[:, 0].reshape(shape)
-
-
-def scatter_stones(random, count, sizes, height, flatness=0.7, bury=0.35):
-    """Lays angular stones on `height`, all in periods. Returns the new height, and the number of the
-    stone seen at each texel, or -1."""
-    height = height.copy()
-    owner = np.full((SIDE, SIDE), -1)
-    for stone in range(count):
-        radius = 0.5 * random.uniform(*sizes)
-        reach = int(np.ceil(radius * 1.5 * SIDE))
-        column, row = random.integers(0, SIDE, 2)
-        offsets = np.arange(-reach, reach + 1)
-        x, y = np.meshgrid(offsets / SIDE / radius, offsets / SIDE / radius)
-        angle = random.uniform(0.0, np.pi)
-        x, y = x * np.cos(angle) + y * np.sin(angle), y * np.cos(angle) - x * np.sin(angle)
-        y = y * random.uniform(1.0, 1.5)
-        # Broken rock is the inside of a few planes around a ball.
-        facet_angles = np.arange(7) * 2.0 * np.pi / 7.0 + random.uniform(-0.4, 0.4, 7)
-        steepness = random.uniform(1.2, 3.5, 7)
-        distances = random.uniform(0.75, 1.05, 7)
-        top = 0.75 + random.uniform(-0.25, 0.25) * x + random.uniform(-0.25, 0.25) * y
-        for facet in range(7):
-            across = x * np.cos(facet_angles[facet]) + y * np.sin(facet_angles[facet])
-            top = np.minimum(top, (distances[facet] - across) * steepness[facet])
-        rows = ((row + offsets) % SIDE)[:, None]
-        columns = ((column + offsets) % SIDE)[None, :]
-        base = np.median(height[rows, columns]) - bury * radius * flatness
-        top = np.where(top > 0.0, base + top * radius * flatness, -np.inf)
-        seen = top > height[rows, columns]
-        height[rows, columns] = np.where(seen, top, height[rows, columns])
-        owner[rows, columns] = np.where(seen, stone, owner[rows, columns])
-    return height, owner
-
-
-def draw_strokes(random, count, length, width, curl):
-    """Thin blades lying on one another. Returns their height from 0 to 1 and their number, or -1."""
-    steps = max(int(length * SIDE * 1.4), 2)
-    order = np.linspace(0.0, 1.0, count)
-    heading = random.uniform(0.0, 2.0 * np.pi, count)
-    turn = random.normal(0.0, curl, count)
-    lengths = length * random.uniform(0.5, 1.0, count)
-    height = np.zeros((SIDE, SIDE))
-    owner = np.full((SIDE, SIDE), -1)
-    u, v = random.random((2, count))
-    for step in range(steps):
-        progress = step / steps
-        angle = heading + turn * progress
-        u += np.cos(angle) * lengths / steps
-        v += np.sin(angle) * lengths / steps
-        half_width = width * (1.0 - 0.8 * progress)
-        for side in (-1, 0, 1):
-            column = ((u - np.sin(angle) * half_width * side) * SIDE).astype(int) % SIDE
-            row = ((v + np.cos(angle) * half_width * side) * SIDE).astype(int) % SIDE
-            top = 0.25 + 0.75 * order - 0.05 * abs(side)
-            higher = top > height[row, column]
-            # The strokes are sorted, so that the highest one is written last.
-            height[row[higher], column[higher]] = top[higher]
-            owner[row[higher], column[higher]] = np.flatnonzero(higher)
-    return height, owner
-
-
-def blurred(values, texels):
-    frequency_u = np.fft.rfftfreq(SIDE)
-    frequency_v = np.fft.fftfreq(SIDE)[:, None]
-    falloff = np.exp(-2.0 * (np.pi * texels) ** 2 * (frequency_u**2 + frequency_v**2))
-    return np.fft.irfft2(np.fft.rfft2(values) * falloff, (SIDE, SIDE))
-
-
-def spread(height):
-    """From 0 to 1, and the difference between both in periods."""
-    return (height - height.min()) / np.ptp(height)
-
-
-def hollows(height, texels, strength):
-    """How much of the sky a hollow sees. The renderer has no occlusion for details this small."""
-    return np.clip(1.0 + (height - blurred(height, texels)) * strength, 0.3, 1.15)[..., None]
-
-
-def with_average(color, average):
-    """Only the ratio between texels is drawn, the average is the one measured or published."""
-    return np.clip(color * np.asarray(average) / color.mean(axis=(0, 1)), 0.0, 1.0)
-
-
-def stone_colors(random, owner, palette, variation):
-    count = owner.max() + 2
-    chosen = np.asarray(palette)[random.integers(0, len(palette), count)]
-    shades = random.lognormal(0.0, variation, (count, 1))
-    return (chosen * shades)[owner]
 
 
 # Linear colours. Averages are measured on the orthophoto of the line once corrected, or estimated
@@ -334,6 +222,93 @@ def asphalt(random):
     return with_average(color, (0.125, 0.122, 0.118)), height, 0.78 + 0.1 * chips
 
 
+# The heights of the three next ones are drawn in metres.
+
+
+@material(4.0)
+def concrete_slabs(random):
+    """Four slabs of 2 m with sawn joints, for car parks and forecourts."""
+    u, v = uneven(random, 0.0008, 4, 60)
+    to_edge, slab, _ = blocks(np.asarray([0.0, 0.5]), [[0.0, 0.5], [0.0, 0.5]], 0.004, u, v)
+    joint = 1.0 - smooth_step(0.0008, 0.0022, to_edge)
+    edge_dirt = 1.0 - smooth_step(0.001, 0.004, to_edge)
+    grain = noise(random, 160, 500, 0.1)
+    broom = noise(random, 90, 420, 0.3, 0.06)
+    clouds = noise(random, 4, 120, 1.2)
+    stones, _ = random_spots(random, 9000, (0.0005, 0.0017), 0.001)
+    stones = smooth_step(0.0, 0.5, stones) * smooth_step(0.45, 0.70, noise(random, 5, 60))
+    crack = cracks(random, 7, 0.0012) * smooth_step(0.56, 0.62, noise(random, 2, 6))
+    oil, _ = random_spots(random, 60, (0.003, 0.022), 0.02, 3.0)
+    oil = smooth_step(0.0, 0.7, oil) * random.uniform(0.75, 1.0)
+    gum, _ = random_spots(random, 160, (0.0014, 0.0032), 0.001)
+    gum = smooth_step(0.0, 0.4, gum)
+    tyres = smooth_step(0.55, 0.85, noise(random, 5, 60, 1.0, 5.0))
+    tone = np.asarray([1.0, 0.95, 0.97, 1.05])[slab] * (0.88 + 0.24 * clouds) * (0.84 + 0.32 * grain)
+    tone = tone * (1.0 + 0.10 * (broom - 0.5)) * (1.0 - 0.10 * tyres) * (1.0 - 0.36 * oil) * (1.0 - 0.28 * gum)
+    tone = tone * (1.0 - 0.12 * edge_dirt) * (1.0 - 0.62 * np.maximum(joint, 0.8 * crack))
+    color = mix(np.ones(3), (0.92, 0.86, 0.80), 0.8 * stones) * tone[..., None]
+    height = 0.0011 * grain + 0.0009 * broom + 0.004 * noise(random, 2, 8) + 0.0005 * stones
+    height = height - 0.008 * joint - 0.005 * crack + np.asarray([0.0, 0.0015, 0.001, 0.0])[slab]
+    return with_average(color, (0.345, 0.325, 0.29)), height, 0.86 + 0.08 * (grain - 0.5) - 0.22 * oil
+
+
+@material(5.0)
+def old_asphalt(random):
+    """Macadam greyed by the sun and the tyres: pale chips, sealed cracks and darker repairs."""
+    to_edge, chip = cells(random, 90000)
+    shades = random.lognormal(0.0, 0.22, 90000)[chip]
+    chips = smooth_step(0.0, 0.0010, to_edge)
+    worn = noise(random, 2, 40, 1.2)
+    lost = smooth_step(0.60, 0.78, noise(random, 8, 200, 0.8))
+    tired = smooth_step(0.56, 0.66, noise(random, 3, 12))
+    crack = cracks(random, 14, 0.0019) * smooth_step(0.42, 0.50, noise(random, 2, 9))
+    fine_crack = cracks(random, 420, 0.0013) * tired
+    broken = np.maximum(crack, 0.75 * fine_crack)
+    u, v = uneven(random, 0.010, 6, 200)
+    repair = np.zeros((SIDE, SIDE))
+    for left, top, width, length in ((0.10, 0.55, 0.34, 0.15), (0.60, 0.12, 0.14, 0.31), (0.70, 0.74, 0.21, 0.09)):
+        inside = np.minimum(np.minimum(u - left, left + width - u), np.minimum(v - top, top + length - v))
+        repair = np.maximum(repair, smooth_step(0.0, 0.0025, inside))
+    seam = repair * (1.0 - repair) * 4.0
+    oil, _ = random_spots(random, 40, (0.002, 0.014), 0.014, 3.0)
+    oil = smooth_step(0.0, 0.8, oil)
+    tone = mix_tone(0.62, 1.0, chips * (1.0 - 0.6 * lost)) * shades**(1.0 - 0.35 * repair)
+    tone = tone * (0.80 + 0.40 * worn) * (1.0 - 0.11 * repair) * (1.0 - 0.30 * oil) * (1.0 - 0.16 * seam)
+    tone = tone * (1.0 - 0.66 * broken)
+    color = mix((1.0, 0.985, 0.95), (1.0, 1.0, 1.0), repair) * tone[..., None]
+    height = 0.0030 * chips * random.uniform(0.6, 1.0, 90000)[chip] * (1.0 - 0.5 * lost)
+    height = height - 0.0020 * lost - 0.007 * broken + 0.003 * repair + 0.006 * noise(random, 2, 10)
+    return with_average(color, (0.205, 0.200, 0.188)), blurred(height, 0.5), 0.86 + 0.06 * chips - 0.14 * oil
+
+
+@material(2.5)
+def paving_stones(random):
+    """Sawn limestone in rows of 312 mm, with stones of 375 to 875 mm and sand joints."""
+    joints = running_joints(random, 8, 4, 0.40, random.uniform(0.35, 0.65))
+    u, v = uneven(random, 0.0016, 8, 160)
+    to_edge, stone, _ = blocks(np.arange(8) / 8.0, joints, 0.005, u, v)
+    face = smooth_step(0.0010, 0.0030, to_edge)
+    worn_edge = face * (1.0 - smooth_step(0.0025, 0.0060, to_edge))
+    grain = noise(random, 120, 500, 0.25)
+    hammered = noise(random, 90, 260, 0.2)
+    pits, _ = random_spots(random, 2200, (0.0005, 0.0026), 0.004, 3.0)
+    pits = smooth_step(0.0, 0.5, pits) * face
+    shades = random.uniform(0.86, 1.10, (32, 1)) * np.asarray([(1.0, 1.0, 1.0), (1.03, 1.0, 0.94), (0.97, 1.0, 1.02)])[
+        random.integers(0, 3, 32)
+    ]
+    veins = smooth_step(0.55, 0.85, noise(random, 6, 110, 1.0, 0.4))
+    dirt = noise(random, 3, 90, 1.2)
+    gum, _ = random_spots(random, 70, (0.0022, 0.0050), 0.002)
+    gum = smooth_step(0.0, 0.4, gum) * face
+    tone = (0.86 + 0.28 * grain) * (0.88 + 0.24 * dirt) * (1.0 - 0.10 * veins) * (1.0 - 0.30 * pits)
+    tone = tone * (1.0 - 0.10 * worn_edge) * (1.0 - 0.26 * gum)
+    color = mix((0.56, 0.52, 0.45), shades[stone], face) * tone[..., None]
+    tilt = random.uniform(-1.0, 1.0, 32)[stone]
+    height = face * (0.0045 + 0.0007 * tilt) + 0.0006 * hammered + 0.0003 * grain - 0.0010 * pits - 0.0010 * worn_edge
+    roughness = 0.82 + 0.08 * (grain - 0.5) + 0.08 * (1.0 - face) - 0.06 * smooth_step(0.4, 0.8, noise(random, 2, 12))
+    return with_average(color, (0.43, 0.395, 0.335)), blurred(height, 0.5), roughness
+
+
 @material(5.0, 0.12)
 def water_ripples(random):
     """Only its normal is used: waves in every direction, most of them along v."""
@@ -346,42 +321,6 @@ def water_ripples(random):
         phase = random.uniform(0.0, 2.0 * np.pi)
         height += np.sin(round(waves * np.cos(heading)) * u + round(waves * np.sin(heading)) * v + phase) / waves
     return np.full((SIDE, SIDE, 3), 0.02), spread(height), np.full((SIDE, SIDE), 0.05)
-
-
-def surface_normals(height, period_metres, relief_metres):
-    to_slope = relief_metres * SIDE / (2.0 * period_metres)
-    slope_u = (np.roll(height, -1, 1) - np.roll(height, 1, 1)) * to_slope
-    slope_v = (np.roll(height, -1, 0) - np.roll(height, 1, 0)) * to_slope
-    normal = np.stack([-slope_u, -slope_v, np.ones_like(height)], axis=-1)
-    return normal / np.linalg.norm(normal, axis=-1, keepdims=True)
-
-
-def halved(values):
-    return 0.25 * (values[::2, ::2] + values[1::2, ::2] + values[::2, 1::2] + values[1::2, 1::2])
-
-
-def to_srgb(linear):
-    return np.where(linear <= 0.0031308, linear * 12.92, 1.055 * np.maximum(linear, 1e-9) ** (1 / 2.4) - 0.055)
-
-
-def images_of(name):
-    """The colour and the surface images of each level, on 8 bits."""
-    draw, period_metres, relief_metres = materials[name]
-    color, height, roughness = draw(np.random.default_rng(zlib.crc32(name.encode())))
-    normal = surface_normals(height, period_metres, relief_metres)
-    color_images, surface_images = [], []
-    while True:
-        length = np.linalg.norm(normal, axis=-1, keepdims=True)
-        # A smaller level hides normals that differ: the surface looks rougher instead.
-        variance = np.minimum((1.0 - length[..., 0]) / length[..., 0], 0.5)
-        seen_roughness = np.minimum(np.clip(roughness, 0.0, 1.0) ** 4 + variance, 1.0) ** 0.25
-        surface = np.concatenate([normal[..., :2] / length * 0.5 + 0.5, seen_roughness[..., None]], axis=-1)
-        color_image = np.concatenate([to_srgb(np.clip(color, 0.0, 1.0)), height[..., None]], axis=-1)
-        color_images.append(np.round(color_image * 255.0).astype(np.uint8))
-        surface_images.append(np.round(surface * 255.0).astype(np.uint8))
-        if len(color) == 1:
-            return color_images, surface_images
-        color, height, normal, roughness = map(halved, (color, height, normal, roughness))
 
 
 def compress(images, directory):
@@ -428,20 +367,25 @@ def write_stones(path):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("names", nargs="*", help="materials to draw, all of them by default")
-    parser.add_argument("--preview", type=Path)
+    parser.add_argument("--output", type=Path, default=OUTPUT_DIRECTORY)
+    parser.add_argument("--preview", type=Path, help="also writes PNG images in this folder")
     arguments = parser.parse_args()
-    OUTPUT_DIRECTORY.mkdir(parents=True, exist_ok=True)
-    write_stones(OUTPUT_DIRECTORY / "ballast_stones.ron")
+    arguments.output.mkdir(parents=True, exist_ok=True)
+    if not arguments.names:
+        write_stones(arguments.output / "ballast_stones.ron")
     for name in arguments.names or materials:
         color_images, surface_images = images_of(name)
         if arguments.preview:
             arguments.preview.mkdir(parents=True, exist_ok=True)
             Image.fromarray(color_images[0][..., :3]).save(arguments.preview / f"{name}_color.png")
             Image.fromarray(surface_images[0]).save(arguments.preview / f"{name}_surface.png")
+            lit_preview(name, color_images[0], surface_images[0]).save(arguments.preview / f"{name}_lit.png")
         with tempfile.TemporaryDirectory() as directory:
             blocks = compress(color_images, Path(directory)) + compress(surface_images, Path(directory))
         header = struct.pack("<4sII", b"RLMT", VERSION, SIDE)
-        (OUTPUT_DIRECTORY / f"{name}.material").write_bytes(header + blocks)
+        path = arguments.output / materials[name][3] / f"{name}.material"
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(header + blocks)
         average = color_images[-1][0, 0]
         print(f"{name}: average colour {tuple(int(value) for value in average[:3])}, height {average[3] / 255:.2f}")
 
