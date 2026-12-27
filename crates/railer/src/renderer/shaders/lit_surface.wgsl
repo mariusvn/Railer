@@ -17,12 +17,9 @@ struct LitSurface {
     metallic: f32,
     roughness: f32,
     ambient_occlusion: f32,
-<<<<<<< HEAD
     is_in_saloon: bool,
-=======
     // With the occlusion painted on the material, which only dims the light coming from everywhere.
     ambient_visibility: f32,
->>>>>>> look_surfaces
 }
 
 // Not for the sky, whose depth is zero.
@@ -41,11 +38,8 @@ fn read_surface(pixel: vec2<i32>, depth: f32) -> LitSurface {
     surface.metallic = select(material.y, 0.0, base_color.a > 0.0);
     surface.roughness = material.x;
     surface.ambient_occlusion = textureLoad(ambient_occlusion_image, pixel, 0).r;
-<<<<<<< HEAD
     surface.is_in_saloon = (flags & FLAG_IN_SALOON) != 0u;
-=======
     surface.ambient_visibility = min(surface.ambient_occlusion, painted_visibility(flags));
->>>>>>> look_surfaces
     return surface;
 }
 

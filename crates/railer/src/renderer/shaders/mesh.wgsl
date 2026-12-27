@@ -29,13 +29,10 @@ struct MeshVertex {
 
 // The texture coordinates are metres on the surface, to the right and upwards.
 const SURFACE_IS_MAPPED: u32 = 256u;
-<<<<<<< HEAD
 const SURFACE_IS_IN_SALOON: u32 = 512u;
-=======
-const SURFACE_IS_HIGHLIGHTED: u32 = 512u;
+const SURFACE_IS_HIGHLIGHTED: u32 = 1024u;
 const TEXTURE_PLACE_BITS: u32 = 10u;
 const TEXTURE_PLACE_MASK: u32 = 1023u;
->>>>>>> look_surfaces
 
 struct MeshFragment {
     @builtin(position) position: vec4<f32>,

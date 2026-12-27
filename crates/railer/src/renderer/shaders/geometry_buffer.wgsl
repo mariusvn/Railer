@@ -20,9 +20,9 @@ const FLAG_LIT_BY_LAMPS: u32 = 2u;
 const FLAG_IN_SALOON: u32 = 4u;
 // Water runs through it, or off it. Only read when it rains.
 const FLAG_NO_PUDDLE: u32 = 128u;
-// The five bits between these flags hold the ambient occlusion painted on a material, from 0 for none.
-const OCCLUSION_SHIFT: u32 = 2u;
-const LARGEST_OCCLUSION: u32 = 31u;
+// The four bits before the last flag hold the ambient occlusion painted on a material, from 0 for none.
+const OCCLUSION_SHIFT: u32 = 3u;
+const LARGEST_OCCLUSION: u32 = 15u;
 const LUMINANCE_STOPS: f32 = 20.0;
 
 fn encode_normal(normal: vec3<f32>) -> vec2<f32> {

@@ -48,7 +48,6 @@ fn fragment_reflections(@builtin(position) position: vec4<f32>) -> @location(0) 
     let specular_color = mix(vec3<f32>(0.04), surface.base_color, surface.metallic);
     let reflectance =
         environment_reflectance(specular_color, environment_terms(roughness, normal_dot_camera));
-<<<<<<< HEAD
     let around =
         surroundings_of_surface(surface.position, surface.normal, surface.is_in_saloon);
     let sky = reflected_surroundings(
@@ -56,17 +55,10 @@ fn fragment_reflections(@builtin(position) position: vec4<f32>) -> @location(0) 
         reflect(direction, surface.normal),
         normal_dot_camera,
         roughness,
-        surface.ambient_occlusion,
+        surface.ambient_visibility,
         around,
         walls_light(surface.position, around),
     );
-=======
-    let reflected_direction = reflect(direction, surface.normal);
-    let sky_visible = surface.ambient_visibility
-        * surroundings_towards(reflected_direction, surroundings(surface.position, surface.normal));
-    let sky = sky_reflection(reflected_direction, roughness)
-        * reflection_visibility(normal_dot_camera, sky_visible, roughness);
->>>>>>> look_surfaces
     let change = reflectance * (found.rgb - sky * found.a);
     return vec4<f32>(change * air_transmittance(surface.position), 0.0);
 }
