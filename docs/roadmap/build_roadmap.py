@@ -7,18 +7,27 @@ FOLDER = Path(__file__).resolve().parent
 ROADMAP_FILE = FOLDER.parent / "ROADMAP.md"
 
 data = json.loads((FOLDER / "tasks.json").read_text(encoding="utf-8"))
-tasks = {task["id"]: task for task in data["tasks"]}
-assert len(tasks) == len(data["tasks"]), "duplicate task id"
-for task in tasks.values():
-    unknown = [other for other in task["after"] if other not in tasks]
+all_tasks = {task["id"]: task for task in data["tasks"]}
+assert len(all_tasks) == len(data["tasks"]), "duplicate task id"
+STATUSES = ("done", "to check", "in progress", "to do")
+for task in all_tasks.values():
+    task.setdefault("status", "to do")
+    assert task["status"] in STATUSES, f"{task['id']} has an unknown status {task['status']}"
+    unknown = [other for other in task["after"] if other not in all_tasks]
     assert not unknown, f"{task['id']} depends on unknown tasks {unknown}"
     task["minutes"] = task["tokens"] * data["seconds_per_thousand_tokens"] / 60 + task["machine_minutes"]
+
+# Only what is left is scheduled. The gate of its stage counts the time to check a written task.
+tasks = {i: task for i, task in all_tasks.items() if task["status"] in ("in progress", "to do")}
+assert tasks, "nothing is left to schedule"
+for task in tasks.values():
+    task["after_left"] = [other for other in task["after"] if other in tasks]
 
 
 def topological_order():
     order, placed = [], set()
     while len(order) < len(tasks):
-        ready = [i for i, t in tasks.items() if i not in placed and all(d in placed for d in t["after"])]
+        ready = [i for i, t in tasks.items() if i not in placed and all(d in placed for d in t["after_left"])]
         assert ready, "dependency cycle"
         order += ready
         placed.update(ready)
@@ -43,7 +52,7 @@ def longest_tail(predecessors):
     return tail
 
 
-DEPENDENCIES = {i: list(t["after"]) for i, t in tasks.items()}
+DEPENDENCIES = {i: list(t["after_left"]) for i, t in tasks.items()}
 PRIORITY = longest_tail(DEPENDENCIES)
 
 
@@ -77,6 +86,7 @@ total = max(finish.values())
 tail = longest_tail(linked)
 slack = {i: max(0.0, total - start[i] - tail[i]) for i in tasks}
 CRITICAL_MARGIN_MINUTES = 5
+INPUTS_LEFT = sorted((u for u in data["user_inputs"] if u["needed_by"] in tasks), key=lambda u: start[u["needed_by"]])
 critical = [i for i in sorted(tasks, key=lambda i: (start[i], finish[i])) if slack[i] < CRITICAL_MARGIN_MINUTES]
 serial = sum(t["minutes"] for t in tasks.values())
 for i in tasks:
@@ -93,19 +103,21 @@ def build_svg():
     width, left, right, row, top = 1000, 352, 980, 20, 92
     rows = []
     for stage in data["stages"]:
+        if not any(task["stage"] == stage["id"] for task in tasks.values()):
+            continue
         rows.append(("stage", stage))
         rows += [("task", tasks[i]) for i in sorted((i for i in tasks if tasks[i]["stage"] == stage["id"]), key=lambda i: (start[i], finish[i]))]
     rows.append(("stage", {"id": "", "name": "Needed from the user"}))
-    rows += [("input", entry) for entry in sorted(data["user_inputs"], key=lambda u: start[u["needed_by"]])]
+    rows += [("input", entry) for entry in INPUTS_LEFT]
     height = top + row * len(rows) + 16
     x = lambda minutes: left + (right - left) * minutes / total
     out = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="12">',
-        "<title>Railer roadmap to v0.1</title>",
+        "<title>Railer: work left to v0.1</title>",
         f"<desc>Gantt chart of {len(tasks)} tasks. Critical chain: {', '.join(critical)}.</desc>",
         f'<rect width="{width}" height="{height}" fill="#ffffff"/>',
-        f'<text x="16" y="26" font-size="17" font-weight="600" fill="{ink}">Railer roadmap to v0.1</text>',
-        f'<text x="16" y="45" fill="{muted}">Hours of Claude working time, {data["parallel_agents"]} agents in parallel. Waiting for the user is not counted.</text>',
+        f'<text x="16" y="26" font-size="17" font-weight="600" fill="{ink}">Railer: work left to v0.1</text>',
+        f'<text x="16" y="45" fill="{muted}">Hours of Claude working time from now, {data["parallel_agents"]} agents in parallel. Waiting for the user is not counted.</text>',
     ]
     legend_x = 16
     for shape, label, advance in (
@@ -154,23 +166,36 @@ def generated_blocks():
         comparison.append([str(count), clock(duration), f"{100 * (1 - duration / serial):.0f}%"])
     blocks = {
         "summary": table(["Measure", "Value"], [
-            ["Tasks", f"{sum(t['kind'] == 'agent' for t in tasks.values())}, plus {sum(t['kind'] == 'gate' for t in tasks.values())} gates"],
-            ["Everything one after the other", clock(serial)],
-            [f"With {data['parallel_agents']} agents in parallel", clock(total)],
+            ["Tasks done", f"{sum(t['status'] == 'done' for t in all_tasks.values())} of {len(all_tasks)}, gates included"],
+            ["Work left, one task after the other", clock(serial)],
+            [f"Work left, with {data['parallel_agents']} agents in parallel", clock(total)],
             ["Lower limit, with unlimited agents", clock(max(PRIORITY.values()))],
         ]),
         "agents": table(["Agents", "Duration", "Saved"], comparison),
         "critical": table(["Task", "What", "Starts", "Lasts"], [[f"**{i}**", tasks[i]["name"], clock(start[i]), clock(tasks[i]["minutes"])] for i in critical]),
         "inputs": table(["Input", "What", "Needed by", "Without it"], [
-            [f"**{u['id']}**", u["name"], f"{u['needed_by']}, at {clock(start[u['needed_by']])}", u["without_it"]] for u in sorted(data["user_inputs"], key=lambda u: start[u["needed_by"]])]),
+            [f"**{u['id']}**", u["name"], f"{u['needed_by']}, at {clock(start[u['needed_by']])}" if u["needed_by"] in tasks else f"{u['needed_by']}, passed: still welcome", u["without_it"]]
+            for u in sorted(data["user_inputs"], key=lambda u: start.get(u["needed_by"], -1))]),
     }
+    progress = []
+    for stage in data["stages"]:
+        stage_tasks = [t for t in all_tasks.values() if t["stage"] == stage["id"]]
+        named = lambda status: ", ".join(t["id"] for t in stage_tasks if t["status"] == status) or "-"
+        done_count = sum(t["status"] == "done" for t in stage_tasks)
+        progress.append([f"{stage['id']}. {stage['name']}", f"{done_count} of {len(stage_tasks)}", named("to check"), named("in progress"), named("to do")])
+    blocks["progress"] = table(["Stage", "Done", "To check", "In progress", "To do"], progress)
     sections = []
     for stage in data["stages"]:
         lines = []
-        for i in sorted((i for i in tasks if tasks[i]["stage"] == stage["id"]), key=lambda i: (start[i], finish[i])):
-            t = tasks[i]
-            lines.append([f"**{i}**", t["name"], t["stream"], ", ".join(t["after"]) or "nothing", clock(start[i]), clock(t["minutes"]), "**critical**" if i in critical else clock(slack[i])])
-        sections.append(f"### Stage {stage['id']}: {stage['name']}\n\n" + table(["Task", "What", "Stream", "After", "Starts", "Lasts", "Can wait"], lines))
+        stage_ids = [i for i in all_tasks if all_tasks[i]["stage"] == stage["id"]]
+        for i in sorted(stage_ids, key=lambda i: start.get(i, -1)):
+            t = all_tasks[i]
+            schedule_cells = ["-", "-", "-"]
+            if i in tasks:
+                schedule_cells = [clock(start[i]), clock(t["minutes"]), "**critical**" if i in critical else clock(slack[i])]
+            status = t["status"] if t["status"] == "done" else f"**{t['status']}**"
+            lines.append([f"**{i}**", t["name"], status, t["stream"], ", ".join(t["after"]) or "nothing", *schedule_cells])
+        sections.append(f"### Stage {stage['id']}: {stage['name']}\n\n" + table(["Task", "What", "Status", "Stream", "After", "Starts", "Lasts", "Can wait"], lines))
     blocks["tasks"] = "\n\n".join(sections)
     return blocks
 

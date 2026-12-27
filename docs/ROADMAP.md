@@ -1,6 +1,32 @@
 # Railer: roadmap to v0.1
 
-How the work of [PLAN.md](PLAN.md) is split, what blocks what, and what can run in parallel.
+How the work of [PLAN.md](PLAN.md) is split, what is done, what blocks what, and what can run in parallel.
+
+## Where we are
+
+<!-- generated:progress -->
+| Stage | Done | To check | In progress | To do |
+|---|---|---|---|---|
+| 1. Foundation | 8 of 8 | - | - | - |
+| 2. Track and rendering foundations | 14 of 14 | - | - | - |
+| 3. Physics | 7 of 7 | - | - | - |
+| 4. Driving and base image | 17 of 17 | - | - | - |
+| 5. Route editor | 6 of 13 | - | E1, E2, E3, E4, E7, E8, G5 | - |
+| 6. First section | 4 of 13 | S6, S8, S9, B3 | S1, S2, S4, S5 | G6 |
+| 7. Rendering polish and v0.1 | 0 of 11 | - | - | Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, K1, G7 |
+<!-- end:progress -->
+
+- **Done**: compiled, tested and checked by the orchestrator, in the game when it can be seen there.
+- **To check**: written, compiled and tested, but not yet looked at in the game.
+- **In progress**: an agent is on it, or a part is missing.
+
+What "done" does not cover yet:
+
+- **Keyboard and gamepad** have not been tried by hand: trips were driven through the control API, which uses the same actions.
+- **The editor** imports, lays, edits, saves and test drives through the control API (test drives only by automated tests so far). Its interface (E1 to E4, E7, E8) is written and being connected.
+- **Sounds** are synthesised, and judged good enough for now by the user.
+- **Frame rate** holds on the RTX 4090. Nothing has been measured on a mid-range card (U7).
+- **Licence file**: the copyright line still has a placeholder name (U1).
 
 ![Gantt chart to v0.1](roadmap/gantt.svg)
 
@@ -9,10 +35,10 @@ How the work of [PLAN.md](PLAN.md) is split, what blocks what, and what can run 
 <!-- generated:summary -->
 | Measure | Value |
 |---|---|
-| Tasks | 74, plus 8 gates |
-| Everything one after the other | 16h27 |
-| With 3 agents in parallel | 9h08 |
-| Lower limit, with unlimited agents | 8h37 |
+| Tasks done | 56 of 83, gates included |
+| Work left, one task after the other | 7h01 |
+| Work left, with 3 agents in parallel | 5h22 |
+| Lower limit, with unlimited agents | 5h18 |
 <!-- end:summary -->
 
 - **Validation is the bottleneck, not writing code.** Only the orchestrator compiles and launches the game, and almost every gate needs the previous one.
@@ -28,45 +54,37 @@ How the work of [PLAN.md](PLAN.md) is split, what blocks what, and what can run 
 
 ## Critical path
 
-These tasks have less than 5 minutes of margin: a delay on any of them delays v0.1.
+These remaining tasks have less than 5 minutes of margin: a delay on any of them delays v0.1.
 
 <!-- generated:critical -->
 | Task | What | Starts | Lasts |
 |---|---|---|---|
-| **F6** | Freight wagon in text-to-cad | 0h00 | 0h12 |
-| **F7** | Scripted Blender pass and export | 0h12 | 0h08 |
-| **G1** | GATE 1: wagon on screen, checked through the API | 0h20 | 0h11 |
-| **R1A** | HDR image, pass list, texture pool | 0h32 | 0h05 |
-| **T6** | Generated rails, sleepers, ballast, catenary | 0h33 | 0h07 |
-| **R1B** | GPU timings and debug panel | 0h37 | 0h04 |
-| **R1C** | Shader and profile hot reload | 0h38 | 0h02 |
-| **R1D** | Safety net and tone mapping | 0h40 | 0h02 |
-| **G2** | GATE 2: trainset on the test route, batch R1 | 0h42 | 0h48 |
-| **G3** | GATE 3: measured physics matches the table | 1h30 | 0h43 |
-| **GR2** | GATE R2: base image and first timings | 2h13 | 0h57 |
-| **G4** | GATE 4: first drive, cab to station stop | 3h10 | 0h57 |
-| **G5** | GATE 5: Frontignan - Sète laid out and driven | 4h07 | 1h12 |
-| **G6** | GATE 6: Vic-Mireval - Sète at 400 km/h, batch R3 | 5h19 | 2h04 |
-| **G7** | GATE 7: v0.1, polish and performance targets | 7h22 | 1h46 |
+| **E1** | Editor mode: selection, undo, safe saving | 0h00 | 0h07 |
+| **E3** | Track laying with fitted curves | 0h07 | 0h10 |
+| **E7** | Scenery placement | 0h13 | 0h04 |
+| **E8** | Test drive from the editor | 0h17 | 0h02 |
+| **E2** | Overlays for every source | 0h17 | 0h04 |
+| **G5** | GATE 5: Frontignan - Sète laid out and driven | 0h21 | 1h12 |
+| **G6** | GATE 6: Vic-Mireval - Sète at 400 km/h, batch R3 | 1h32 | 2h04 |
+| **G7** | GATE 7: v0.1, polish and performance targets | 3h36 | 1h46 |
 <!-- end:critical -->
 
 What this means in practice:
 
-- **The wagon comes first in stage 1.** The text-to-cad and Blender pipeline takes longer than the engine foundation, so start it at once.
-- **Batch R1 is short but critical**: the pass list blocks everything else in rendering.
-- **Gates 4 to 7 follow one another.** Between them, agents prepare the next stages, so each gate finds its work ready.
+- **Gates 5 to 7 follow one another.** Between them, agents prepare the next stages, so each gate finds its work ready.
+- **Polish waits for gate 5**, so that nothing is polished on an editor that still changes.
 
 ## What can run in parallel
 
 <!-- generated:agents -->
 | Agents | Duration | Saved |
 |---|---|---|
-| 1 | 10h52 | 34% |
-| 2 | 9h14 | 44% |
-| 3 | 9h08 | 44% |
-| 4 | 9h07 | 45% |
-| 6 | 9h06 | 45% |
-| 8 | 9h06 | 45% |
+| 1 | 5h34 | 21% |
+| 2 | 5h27 | 22% |
+| 3 | 5h22 | 24% |
+| 4 | 5h18 | 24% |
+| 6 | 5h18 | 24% |
+| 8 | 5h18 | 24% |
 <!-- end:agents -->
 
 Three agents are planned: beyond that, the gain is negligible and the risk of conflicts grows.
@@ -92,19 +110,19 @@ Each stream owns its files. Two agents never edit the same stream's files at the
 
 ## What we need from the user
 
-These have no duration in the chart because the wait does not depend on us. **Start the slow ones now**: photos, sounds and permission requests.
+These have no duration in the chart because the wait does not depend on us. None has been received yet. **The slow ones are photos, sounds and permission requests.**
 
 <!-- generated:inputs -->
 | Input | What | Needed by | Without it |
 |---|---|---|---|
-| **U1** | Name or pseudonym for the copyright line | G1, at 0h20 | The licence file keeps a placeholder |
-| **U2** | TER series seen on the line, cab photos | Z1, at 0h42 | Built from public documents, with estimated values flagged |
-| **U3** | Photos of the three stations | B1, at 1h44 | Façades rely on public images and are less accurate |
-| **U4** | Reference photos (place, time, weather, lens) | GR2, at 2h13 | Realism can only be judged by eye |
-| **U5** | Train sounds: recordings or permission | G4, at 3h10 | Temporary freely licensed or synthesised sounds |
-| **U6** | First test drive and feedback | G5, at 4h07 | Handling is tuned on numbers only |
-| **U7** | Test on a mid-range graphics card | G7, at 7h22 | The 60 fps target stays an estimate |
-| **U8** | Answers from SNCF, Region, Alstom, Compagnons | G7, at 7h22 | Neutral livery, and no public release of the trainset before advice |
+| **U1** | Name or pseudonym for the copyright line | G1, passed: still welcome | The licence file keeps a placeholder |
+| **U2** | TER series seen on the line, cab photos | Z1, passed: still welcome | Built from public documents, with estimated values flagged |
+| **U3** | Photos of the three stations | B1, passed: still welcome | Façades rely on public images and are less accurate |
+| **U4** | Reference photos (place, time, weather, lens) | GR2, passed: still welcome | Realism can only be judged by eye |
+| **U5** | Train sounds: recordings or permission | G4, passed: still welcome | Temporary freely licensed or synthesised sounds |
+| **U6** | First test drive and feedback | G5, at 0h21 | Handling is tuned on numbers only |
+| **U7** | Test on a mid-range graphics card | G7, at 3h36 | The 60 fps target stays an estimate |
+| **U8** | Answers from SNCF, Region, Alstom, Compagnons | G7, at 3h36 | Neutral livery, and no public release of the trainset before advice |
 <!-- end:inputs -->
 
 None of them blocks the work: the last column says what happens in the meantime.
@@ -116,120 +134,121 @@ None of them blocks the work: the last column says what happens in the meantime.
 <!-- generated:tasks -->
 ### Stage 1: Foundation
 
-| Task | What | Stream | After | Starts | Lasts | Can wait |
-|---|---|---|---|---|---|---|
-| **F1** | Workspace, licences, crate skeletons | Engine | nothing | 0h00 | 0h02 | 0h16 |
-| **F6** | Freight wagon in text-to-cad | 3D assets | nothing | 0h00 | 0h12 | **critical** |
-| **F2** | Window, wgpu setup, camera-relative drawing | Rendering | F1 | 0h02 | 0h04 | 0h16 |
-| **F4** | Local control API | Engine | F1 | 0h07 | 0h04 | 0h12 |
-| **F3** | glTF loading and drawing | Rendering | F1 | 0h10 | 0h03 | 0h10 |
-| **F5** | Free camera and input | Engine | F1 | 0h11 | 0h01 | 0h10 |
-| **F7** | Scripted Blender pass and export | 3D assets | F6 | 0h12 | 0h08 | **critical** |
-| **G1** | GATE 1: wagon on screen, checked through the API | Gate | F2, F3, F4, F5, F7 | 0h20 | 0h11 | **critical** |
+| Task | What | Status | Stream | After | Starts | Lasts | Can wait |
+|---|---|---|---|---|---|---|---|
+| **F1** | Workspace, licences, crate skeletons | done | Engine | nothing | - | - | - |
+| **F2** | Window, wgpu setup, camera-relative drawing | done | Rendering | F1 | - | - | - |
+| **F3** | glTF loading and drawing | done | Rendering | F1 | - | - | - |
+| **F4** | Local control API | done | Engine | F1 | - | - | - |
+| **F5** | Free camera and input | done | Engine | F1 | - | - | - |
+| **F6** | Freight wagon in text-to-cad | done | 3D assets | nothing | - | - | - |
+| **F7** | Scripted Blender pass and export | done | 3D assets | F6 | - | - | - |
+| **G1** | GATE 1: wagon on screen, checked through the API | done | Gate | F2, F3, F4, F5, F7 | - | - | - |
 
 ### Stage 2: Track and rendering foundations
 
-| Task | What | Stream | After | Starts | Lasts | Can wait |
-|---|---|---|---|---|---|---|
-| **D1** | Z 27500 data sheet and expected values | Research | nothing | 0h00 | 0h10 | 1h14 |
-| **T1** | File formats, versions, validation | Simulation | F1 | 0h12 | 0h05 | 0h12 |
-| **D2** | Survey of the three stations and landmarks | Research | nothing | 0h12 | 0h06 | 4h34 |
-| **T2** | Track geometry: layout, profile, cant | Simulation | T1 | 0h17 | 0h07 | 0h12 |
-| **T3** | Track graph, switches, paths | Simulation | T1 | 0h18 | 0h05 | 0h15 |
-| **T5** | Module interface, World, crossing events | Simulation | T3 | 0h23 | 0h04 | 0h15 |
-| **T4** | Articulated vehicles following a path | Simulation | T2, T3 | 0h23 | 0h04 | 0h15 |
-| **T7** | Hand-written test route | Simulation | T3 | 0h26 | 0h01 | 0h15 |
-| **R1A** | HDR image, pass list, texture pool | Rendering | G1 | 0h32 | 0h05 | **critical** |
-| **T6** | Generated rails, sleepers, ballast, catenary | Rendering | T2, G1 | 0h33 | 0h07 | **critical** |
-| **R1B** | GPU timings and debug panel | Rendering | R1A | 0h37 | 0h04 | **critical** |
-| **R1C** | Shader and profile hot reload | Rendering | R1A | 0h38 | 0h02 | **critical** |
-| **R1D** | Safety net and tone mapping | Rendering | R1A | 0h40 | 0h02 | **critical** |
-| **G2** | GATE 2: trainset on the test route, batch R1 | Gate | T4, T5, T6, T7, R1B, R1C, R1D | 0h42 | 0h48 | **critical** |
+| Task | What | Status | Stream | After | Starts | Lasts | Can wait |
+|---|---|---|---|---|---|---|---|
+| **D1** | Z 27500 data sheet and expected values | done | Research | nothing | - | - | - |
+| **D2** | Survey of the three stations and landmarks | done | Research | nothing | - | - | - |
+| **T1** | File formats, versions, validation | done | Simulation | F1 | - | - | - |
+| **T2** | Track geometry: layout, profile, cant | done | Simulation | T1 | - | - | - |
+| **T3** | Track graph, switches, paths | done | Simulation | T1 | - | - | - |
+| **T4** | Articulated vehicles following a path | done | Simulation | T2, T3 | - | - | - |
+| **T5** | Module interface, World, crossing events | done | Simulation | T3 | - | - | - |
+| **T6** | Generated rails, sleepers, ballast, catenary | done | Rendering | T2, G1 | - | - | - |
+| **T7** | Hand-written test route | done | Simulation | T3 | - | - | - |
+| **R1A** | HDR image, pass list, texture pool | done | Rendering | G1 | - | - | - |
+| **R1B** | GPU timings and debug panel | done | Rendering | R1A | - | - | - |
+| **R1C** | Shader and profile hot reload | done | Rendering | R1A | - | - | - |
+| **R1D** | Safety net and tone mapping | done | Rendering | R1A | - | - | - |
+| **G2** | GATE 2: trainset on the test route, batch R1 | done | Gate | T4, T5, T6, T7, R1B, R1C, R1D | - | - | - |
 
 ### Stage 3: Physics
 
-| Task | What | Stream | After | Starts | Lasts | Can wait |
-|---|---|---|---|---|---|---|
-| **P1** | Vehicle equipment and vehicle files | Simulation | T5 | 0h27 | 0h04 | 0h53 |
-| **P6** | Exact time control in the API | Engine | F4, T5 | 0h28 | 0h02 | 1h01 |
-| **P5** | Air brake, propagation, electric brake blending | Simulation | P1, D1 | 0h31 | 0h07 | 0h53 |
-| **P2** | Electric traction and adhesion | Simulation | P1, D1 | 0h40 | 0h05 | 0h45 |
-| **P4** | Couplers and long-train stability | Simulation | P1, T4 | 0h41 | 0h05 | 0h45 |
-| **P3** | Running, gradient and curve resistance | Simulation | P1, D1 | 0h45 | 0h02 | 0h43 |
-| **G3** | GATE 3: measured physics matches the table | Gate | G2, P2, P3, P4, P5, P6 | 1h30 | 0h43 | **critical** |
+| Task | What | Status | Stream | After | Starts | Lasts | Can wait |
+|---|---|---|---|---|---|---|---|
+| **P1** | Vehicle equipment and vehicle files | done | Simulation | T5 | - | - | - |
+| **P2** | Electric traction and adhesion | done | Simulation | P1, D1 | - | - | - |
+| **P3** | Running, gradient and curve resistance | done | Simulation | P1, D1 | - | - | - |
+| **P4** | Couplers and long-train stability | done | Simulation | P1, T4 | - | - | - |
+| **P5** | Air brake, propagation, electric brake blending | done | Simulation | P1, D1 | - | - | - |
+| **P6** | Exact time control in the API | done | Engine | F4, T5 | - | - | - |
+| **G3** | GATE 3: measured physics matches the table | done | Gate | G2, P2, P3, P4, P5, P6 | - | - | - |
 
 ### Stage 4: Driving and base image
 
-| Task | What | Stream | After | Starts | Lasts | Can wait |
-|---|---|---|---|---|---|---|
-| **Z1** | Z 27500 exterior and bogies in text-to-cad | 3D assets | G1, D1 | 0h42 | 0h28 | 1h42 |
-| **Z2** | Z 27500 cab in text-to-cad | 3D assets | G1, D1 | 0h46 | 0h26 | 1h40 |
-| **V1** | Clickable cab controls and displays | Engine | P1, D1 | 0h47 | 0h07 | 2h16 |
-| **V4** | Audio engine and train sounds | Engine | P1 | 0h54 | 0h06 | 2h10 |
-| **V5** | Path choice menu and driving display | Engine | P1, R1B | 1h00 | 0h04 | 2h06 |
-| **V3** | Keyboard and gamepad actions | Engine | P1 | 1h04 | 0h02 | 2h03 |
-| **Z3** | Z 27500 Blender pass and neutral livery | 3D assets | Z1, Z2 | 1h12 | 0h18 | 1h40 |
-| **R2B** | Atmosphere and sky light | Rendering | G2 | 1h30 | 0h05 | 0h38 |
-| **R2C** | Shadow cascades and contact shadows | Rendering | G2 | 1h30 | 0h06 | 0h37 |
-| **R2A** | Deferred rendering and PBR lighting | Rendering | G2 | 1h30 | 0h08 | 0h29 |
-| **R2E** | Automatic exposure and bloom | Rendering | G2 | 1h35 | 0h03 | 0h35 |
-| **V2** | Cab, external and trackside cameras | Engine | G2 | 1h36 | 0h03 | 1h31 |
-| **R2G** | Stable rails and wires, filtered reflections | Rendering | R2A | 1h38 | 0h04 | 0h32 |
-| **R2F** | Motion vectors and temporal anti-aliasing | Rendering | R2A | 1h38 | 0h06 | 0h29 |
-| **R2D** | Ambient occlusion | Rendering | R2A | 1h39 | 0h03 | 0h31 |
-| **GR2** | GATE R2: base image and first timings | Gate | R2B, R2C, R2D, R2E, R2F, R2G | 2h13 | 0h57 | **critical** |
-| **G4** | GATE 4: first drive, cab to station stop | Gate | G3, GR2, Z3, V1, V2, V3, V4, V5 | 3h10 | 0h57 | **critical** |
+| Task | What | Status | Stream | After | Starts | Lasts | Can wait |
+|---|---|---|---|---|---|---|---|
+| **R2A** | Deferred rendering and PBR lighting | done | Rendering | G2 | - | - | - |
+| **R2B** | Atmosphere and sky light | done | Rendering | G2 | - | - | - |
+| **R2C** | Shadow cascades and contact shadows | done | Rendering | G2 | - | - | - |
+| **R2D** | Ambient occlusion | done | Rendering | R2A | - | - | - |
+| **R2E** | Automatic exposure and bloom | done | Rendering | G2 | - | - | - |
+| **R2F** | Motion vectors and temporal anti-aliasing | done | Rendering | R2A | - | - | - |
+| **R2G** | Stable rails and wires, filtered reflections | done | Rendering | R2A | - | - | - |
+| **GR2** | GATE R2: base image and first timings | done | Gate | R2B, R2C, R2D, R2E, R2F, R2G | - | - | - |
+| **Z1** | Z 27500 exterior and bogies in text-to-cad | done | 3D assets | G1, D1 | - | - | - |
+| **Z2** | Z 27500 cab in text-to-cad | done | 3D assets | G1, D1 | - | - | - |
+| **Z3** | Z 27500 Blender pass and neutral livery | done | 3D assets | Z1, Z2 | - | - | - |
+| **V1** | Clickable cab controls and displays | done | Engine | P1, D1 | - | - | - |
+| **V2** | Cab, external and trackside cameras | done | Engine | G2 | - | - | - |
+| **V3** | Keyboard and gamepad actions | done | Engine | P1 | - | - | - |
+| **V4** | Audio engine and train sounds | done | Engine | P1 | - | - | - |
+| **V5** | Path choice menu and driving display | done | Engine | P1, R1B | - | - | - |
+| **G4** | GATE 4: first drive, cab to station stop | done | Gate | G3, GR2, Z3, V1, V2, V3, V4, V5 | - | - | - |
 
 ### Stage 5: Route editor
 
-| Task | What | Stream | After | Starts | Lasts | Can wait |
-|---|---|---|---|---|---|---|
-| **I1** | Data source files, projection, download cache | Data and editor | T1 | 0h20 | 0h06 | 3h23 |
-| **I3** | Track, building and signal import | Data and editor | I1 | 0h27 | 0h05 | 3h21 |
-| **I2** | Elevation and image import | Data and editor | I1 | 0h29 | 0h04 | 3h21 |
-| **I4** | France sources: OSM, SNCF, IGN | Data and editor | I2, I3 | 1h07 | 0h04 | 2h47 |
-| **E1** | Editor mode: selection, undo, safe saving | Data and editor | G2 | 1h42 | 0h07 | 2h08 |
-| **E5** | Tiled terrain with levels of detail | Rendering | G2, I2 | 1h42 | 0h07 | 2h12 |
-| **E6** | Terrain that follows the rails | Rendering | E5 | 1h49 | 0h06 | 2h12 |
-| **E3** | Track laying with fitted curves | Data and editor | E1, I4 | 1h49 | 0h10 | 2h08 |
-| **E4** | Profile editor, bridges, tunnels | Data and editor | E1, I4 | 1h55 | 0h05 | 2h07 |
-| **E7** | Scenery placement | Data and editor | E1 | 1h59 | 0h04 | 2h04 |
-| **E2** | Overlays for every source | Data and editor | E1, I2, I3 | 2h00 | 0h04 | 2h03 |
-| **E8** | Test drive from the editor | Data and editor | E1, V5 | 2h03 | 0h02 | 2h02 |
-| **G5** | GATE 5: Frontignan - Sète laid out and driven | Gate | G4, E2, E3, E4, E6, E7, E8 | 4h07 | 1h12 | **critical** |
+| Task | What | Status | Stream | After | Starts | Lasts | Can wait |
+|---|---|---|---|---|---|---|---|
+| **I1** | Data source files, projection, download cache | done | Data and editor | T1 | - | - | - |
+| **I2** | Elevation and image import | done | Data and editor | I1 | - | - | - |
+| **I3** | Track, building and signal import | done | Data and editor | I1 | - | - | - |
+| **I4** | France sources: OSM, SNCF, IGN | done | Data and editor | I2, I3 | - | - | - |
+| **E5** | Tiled terrain with levels of detail | done | Rendering | G2, I2 | - | - | - |
+| **E6** | Terrain that follows the rails | done | Rendering | E5 | - | - | - |
+| **E1** | Editor mode: selection, undo, safe saving | **in progress** | Data and editor | G2 | 0h00 | 0h07 | **critical** |
+| **E3** | Track laying with fitted curves | **in progress** | Data and editor | E1, I4 | 0h07 | 0h10 | **critical** |
+| **E4** | Profile editor, bridges, tunnels | **in progress** | Data and editor | E1, I4 | 0h08 | 0h05 | 0h08 |
+| **E7** | Scenery placement | **in progress** | Data and editor | E1 | 0h13 | 0h04 | **critical** |
+| **E2** | Overlays for every source | **in progress** | Data and editor | E1, I2, I3 | 0h17 | 0h04 | **critical** |
+| **E8** | Test drive from the editor | **in progress** | Data and editor | E1, V5 | 0h17 | 0h02 | **critical** |
+| **G5** | GATE 5: Frontignan - Sète laid out and driven | **in progress** | Gate | G4, E2, E3, E4, E6, E7, E8 | 0h21 | 1h12 | **critical** |
 
 ### Stage 6: First section
 
-| Task | What | Stream | After | Starts | Lasts | Can wait |
-|---|---|---|---|---|---|---|
-| **B1** | Sète station and landmarks | 3D assets | G2, D2 | 1h44 | 0h26 | 3h08 |
-| **B2** | Frontignan station | 3D assets | G2, D2 | 2h04 | 0h16 | 2h59 |
-| **S1** | Route cache and path-based loading | Rendering | E5 | 2h05 | 0h08 | 2h59 |
-| **B3** | Vic-Mireval shelters (building demolished) | 3D assets | G2, D2 | 2h11 | 0h06 | 3h01 |
-| **S2** | Precomputed visibility and sky visibility | Rendering | S1, E6 | 2h13 | 0h07 | 2h59 |
-| **S7** | Generated ordinary buildings | Data and editor | I3, GR2 | 3h10 | 0h05 | 2h03 |
-| **S3** | GPU-driven drawing | Rendering | GR2 | 3h10 | 0h07 | 1h53 |
-| **S5** | Local plant species in Blender | 3D assets | GR2 | 3h10 | 0h19 | 1h50 |
-| **S8** | Terrain materials | Rendering | E5, GR2 | 3h15 | 0h04 | 1h59 |
-| **S4** | Grass, trees, impostors, wind | Rendering | S3 | 3h17 | 0h08 | 1h53 |
-| **S6** | Ballast at three distances | Rendering | GR2 | 3h19 | 0h04 | 1h56 |
-| **G6** | GATE 6: Vic-Mireval - Sète at 400 km/h, batch R3 | Gate | G5, S2, S4, S5, S6, S7, S8, B1, B2, B3 | 5h19 | 2h04 | **critical** |
+| Task | What | Status | Stream | After | Starts | Lasts | Can wait |
+|---|---|---|---|---|---|---|---|
+| **S3** | GPU-driven drawing | done | Rendering | GR2 | - | - | - |
+| **S6** | Ballast at three distances | **to check** | Rendering | GR2 | - | - | - |
+| **S7** | Generated ordinary buildings | done | Data and editor | I3, GR2 | - | - | - |
+| **S8** | Terrain materials | **to check** | Rendering | E5, GR2 | - | - | - |
+| **S9** | Water, horizon, buildings kept out of git | **to check** | Data and editor | I4, E5 | - | - | - |
+| **B1** | Sète station and landmarks | done | 3D assets | G2, D2 | - | - | - |
+| **B2** | Frontignan station | done | 3D assets | G2, D2 | - | - | - |
+| **B3** | Vic-Mireval shelters (building demolished) | **to check** | 3D assets | G2, D2 | - | - | - |
+| **S1** | Route cache and path-based loading | **in progress** | Rendering | E5 | 0h00 | 0h08 | 1h18 |
+| **S5** | Local plant species in Blender | **in progress** | 3D assets | GR2 | 0h00 | 0h19 | 1h13 |
+| **S4** | Grass, trees, impostors, wind | **in progress** | Rendering | S3 | 0h19 | 0h08 | 1h06 |
+| **S2** | Precomputed visibility and sky visibility | **in progress** | Rendering | S1, E6 | 0h19 | 0h07 | 1h06 |
+| **G6** | GATE 6: Vic-Mireval - Sète at 400 km/h, batch R3 | **to do** | Gate | G5, S2, S4, S5, S6, S7, S8, B1, B2, B3, S9 | 1h32 | 2h04 | **critical** |
 
 ### Stage 7: Rendering polish and v0.1
 
-| Task | What | Stream | After | Starts | Lasts | Can wait |
-|---|---|---|---|---|---|---|
-| **K1** | Content archives, hashes, packaging | Engine | G4 | 4h07 | 0h03 | 3h12 |
-| **Q1** | Motion blur | Rendering | GR2, G5 | 5h19 | 0h03 | 1h56 |
-| **Q2** | Local exposure and colour profiles | Rendering | GR2, G5 | 5h19 | 0h04 | 1h56 |
-| **Q8** | Upscaler | Rendering | GR2, G5 | 5h19 | 0h07 | 1h53 |
-| **Q5** | Rain, wet surfaces, windscreen, wipers | Rendering | GR2, Z2, G5 | 5h22 | 0h07 | 1h53 |
-| **Q4** | Clouds | Rendering | GR2, G5 | 5h22 | 0h05 | 1h55 |
-| **Q6** | Night lighting | Rendering | GR2, G5 | 5h25 | 0h05 | 1h52 |
-| **Q7** | Reflections | Rendering | GR2, G5 | 5h27 | 0h05 | 1h50 |
-| **Q3** | Volumetric fog | Rendering | GR2, G5 | 5h29 | 0h04 | 1h49 |
-| **Q9** | Quality levels and photo mode | Rendering | Q1, Q2, Q8 | 5h30 | 0h04 | 1h48 |
-| **G7** | GATE 7: v0.1, polish and performance targets | Gate | G6, Q3, Q4, Q5, Q6, Q7, Q9, K1 | 7h22 | 1h46 | **critical** |
+| Task | What | Status | Stream | After | Starts | Lasts | Can wait |
+|---|---|---|---|---|---|---|---|
+| **K1** | Content archives, hashes, packaging | **to do** | Engine | G4 | 0h21 | 0h03 | 3h12 |
+| **Q1** | Motion blur | **to do** | Rendering | GR2, G5 | 1h32 | 0h03 | 1h56 |
+| **Q2** | Local exposure and colour profiles | **to do** | Rendering | GR2, G5 | 1h32 | 0h04 | 1h56 |
+| **Q8** | Upscaler | **to do** | Rendering | GR2, G5 | 1h32 | 0h07 | 1h53 |
+| **Q5** | Rain, wet surfaces, windscreen, wipers | **to do** | Rendering | GR2, Z2, G5 | 1h35 | 0h07 | 1h53 |
+| **Q4** | Clouds | **to do** | Rendering | GR2, G5 | 1h36 | 0h05 | 1h55 |
+| **Q6** | Night lighting | **to do** | Rendering | GR2, G5 | 1h39 | 0h05 | 1h52 |
+| **Q7** | Reflections | **to do** | Rendering | GR2, G5 | 1h41 | 0h05 | 1h50 |
+| **Q3** | Volumetric fog | **to do** | Rendering | GR2, G5 | 1h42 | 0h04 | 1h49 |
+| **Q9** | Quality levels and photo mode | **to do** | Rendering | Q1, Q2, Q8 | 1h44 | 0h04 | 1h48 |
+| **G7** | GATE 7: v0.1, polish and performance targets | **to do** | Gate | G6, Q3, Q4, Q5, Q6, Q7, Q9, K1 | 3h36 | 1h46 | **critical** |
 <!-- end:tasks -->
 
 ## After v0.1
@@ -249,7 +268,7 @@ The critical path after v0.1 is signals, then AI traffic, then activities.
 
 ## Updating this roadmap
 
-Edit [roadmap/tasks.json](roadmap/tasks.json), then run:
+Edit [roadmap/tasks.json](roadmap/tasks.json), the `status` of a task included (`done`, `to check`, `in progress`, or nothing when it is still to do), then run:
 
 ```
 python docs/roadmap/build_roadmap.py
