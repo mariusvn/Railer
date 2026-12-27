@@ -16,7 +16,7 @@ const TEXTURE_DIRECTORY: &str = "content-packs/materials/surfaces";
 const TABLE_PATH: &str = "content/surfaces.ron";
 
 /// Names of the files of the textures. The place of roof_tiles must match shaders/model_surfaces.wgsl.
-const LAYERS: [&str; 22] = [
+const LAYERS: [&str; 37] = [
     "grained_plastic",
     "smooth_plastic",
     "rubber",
@@ -39,6 +39,21 @@ const LAYERS: [&str; 22] = [
     "wood_planks",
     "brick_wall",
     "painted_wood",
+    "carved_stone",
+    "terracotta",
+    "old_paint",
+    "dirty_skylight",
+    "patterned_velour",
+    "speckled_laminate",
+    "grooved_aluminium",
+    "textured_paint",
+    "coated_fabric",
+    "bristles",
+    "anodised_aluminium",
+    "smudged_glass",
+    "dusty_paint",
+    "worn_steel",
+    "wire_braid",
 ];
 
 const LARGEST_RELIEF: f32 = 2.0;

@@ -77,6 +77,21 @@ For `content/surfaces.ron`. The size is what one repetition covers in reality, s
 | `wood_planks` | 1.20 | Planks of 150 mm along v, gaps of 3 mm | [Weathered Planks](https://polyhaven.com/a/weathered_planks), [Wood Floor 040](https://ambientcg.com/view?id=WoodFloor040) |
 | `brick_wall` | 1.40 | Bricks of 220 x 60 mm, joints of 10 mm | [Brick Wall 10](https://polyhaven.com/a/brick_wall_10), [Brick Wall 005](https://polyhaven.com/a/brick_wall_005) |
 | `painted_wood` | 0.60 | Brush marks and grain along v, a few flakes to the wood | [Wood Peeling Paint Weathered](https://polyhaven.com/a/wood_peeling_paint_weathered), [Painted Wood 007 A](https://ambientcg.com/view?id=PaintedWood007A) |
+| `textured_paint` | 0.15 | Soft bumps that touch each other, about every 1.5 mm, 0.1 mm high. At 0.50, the thick coating of the ceilings | [Desk of B 82500](https://commons.wikimedia.org/wiki/File:Pupitre_Bibi_82500.jpg) |
+| `patterned_velour` | 0.20 | The pile of `seat_fabric`, with a motif every 50 mm: a dash of 25 mm and two parallelograms | [Seats of X 76500](https://commons.wikimedia.org/wiki/File:Int%C3%A9rieur_d%27un_TER_X_76500_SNCF_3_%282019%29.jpg), [corner bench](http://autorails.free.fr/Agc/DSCI0024.JPG). Pitch **estimated** |
+| `coated_fabric` | 0.10 | Plain weave of 1 mm threads half drowned in rubber. At 0.075, a roller blind | Bellows of [B 82500 at Retiers](https://commons.wikimedia.org/wiki/File:Retiers_gare_-_B_82500_01.JPG), from afar. The weave is **estimated** |
+| `bristles` | 0.05 | Hairs of 0.25 mm along v, some across the others | **Estimated**: no close photo found |
+| `smudged_glass` | 0.30 | Flat. Finger marks, wiping arcs and dust, in the roughness. At 0.15, sooty glaze | **Estimated**: no close photo found |
+| `speckled_laminate` | 0.20 | Grains of 0.5 to 1.5 mm | [Tables of B 81500](https://commons.wikimedia.org/wiki/File:Int%C3%A9rieur_de_SNCF_Class_B_81500_3.jpg), from afar. The grain is **estimated** |
+| `anodised_aluminium` | 0.15 | Fine grain, faint extrusion lines along v | **Estimated**: no close photo found |
+| `grooved_aluminium` | 0.16 | Grooves along v every 8 mm, 1.5 mm deep | Floor of the gangway of [X 76500](https://commons.wikimedia.org/wiki/File:Int%C3%A9rieur_d%27un_TER_X_76500_SNCF_4_%282019%29.jpg). Sizes **estimated** |
+| `worn_steel` | 0.20 | Crossed scratches, pits, faint heat stains | [Coupler](https://commons.wikimedia.org/wiki/File:Attelage_Scharfenberg_P1100504.jpg) |
+| `wire_braid` | 0.03 | Strands of 1.5 mm, six wires each, crossed at 45 degrees | **Estimated**: no close photo found |
+| `dusty_paint` | 0.80 | Brown film, runs along v, rubbed patches | Bogies of [B 82500 at Retiers](https://commons.wikimedia.org/wiki/File:Retiers_gare_-_B_82500_01.JPG) |
+| `old_paint` | 0.60 | Brushed coats, chips of 1 to 15 mm, rust runs | Columns of the shed of [Sète](https://commons.wikimedia.org/wiki/File:S%C3%A8te_TER_TGV_2026_28.jpg), [Green Metal Rust](https://polyhaven.com/a/green_metal_rust) |
+| `carved_stone` | 1.20 | No joint. Shells of 1 to 4 mm, rain runs, lichen | [Front of the station of Sète](https://commons.wikimedia.org/wiki/File:S%C3%A8te_station_2025_4.jpg) |
+| `terracotta` | 0.60 | No tile. Sandy grain, firing clouds, soot, lichen | [Shelter of Vic-Mireval](https://commons.wikimedia.org/wiki/File:Mireval_gare_1.jpg), [Clay Roof Tiles](https://polyhaven.com/a/clay_roof_tiles) |
+| `dirty_skylight` | 1.50 | Fibres, yellowing and dirt in long streaks | Rooflights of [Sète](https://commons.wikimedia.org/wiki/File:Gare_de_S%C3%A8te_2023_12.jpg) |
 
 The Poly Haven and ambientCG scans are CC0. They were only looked at, like the photos. The relief depths are **estimated**.
 

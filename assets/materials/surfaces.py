@@ -10,6 +10,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from drawing import (
+    AXIS,
     SIDE,
     U,
     V,
@@ -45,6 +46,12 @@ def neutral(color):
     if color.ndim == 2:
         color = np.repeat(color[..., None], 3, axis=-1)
     return with_average(color, (0.4, 0.4, 0.4))
+
+
+def smeared(values, length):
+    """Drawn out towards +v, over about `length` periods."""
+    fall = np.exp(-AXIS / length)
+    return np.fft.irfft(np.fft.rfft(values, axis=0) * np.fft.rfft(fall / fall.sum())[:, None], SIDE, axis=0)
 
 
 # Inside the train.
@@ -114,24 +121,30 @@ def leather(random):
     return neutral(tone), height, roughness
 
 
-@surface(0.10)
-def seat_fabric(random):
-    """Cut pile velour: tufts in rows, hidden under fibres that lean in every direction."""
-    to_edge, tuft = cells(random, 0, 0.012, grid_points(random, 90, 100, 0.8))
-    tufts = blurred(smooth_step(0.0, 0.0040, to_edge), 2.2)
-    lie, fibre = draw_strokes(random, 90000, 0.012, 0.0003, 1.2)
-    fibre_tone = np.append(random.lognormal(0.0, 0.28, 90000), 0.7)[fibre]
-    stray, _ = draw_strokes(random, 60, 0.05, 0.0003, 2.5)
-    fuzz = noise(random, 90, 470, 0.35)
-    rows = 0.5 + 0.5 * np.cos(2.0 * np.pi * (V + 0.004 * noise(random, 4, 40)) * 50.0)
+def velour(random, repeats):
+    """Tone, height and roughness of a cut pile: tufts in rows, hidden under fibres that lean in every
+    direction. A square of 0.1 m, `repeats` times each way."""
+    count = 9000 * repeats**2
+    to_edge, tuft = cells(random, 0, 0.012 / repeats, grid_points(random, 90 * repeats, 100 * repeats, 0.8))
+    tufts = blurred(smooth_step(0.0, 0.0040 / repeats, to_edge), 2.2 / repeats)
+    lie, fibre = draw_strokes(random, 10 * count, 0.012 / repeats, 0.0003, 1.2)
+    fibre_tone = np.append(random.lognormal(0.0, 0.28, 10 * count), 0.7)[fibre]
+    stray, _ = draw_strokes(random, 60 * repeats, 0.05 / repeats, 0.0003, 2.5)
+    fuzz = noise(random, 90 * repeats, 470, 0.35)
+    rows = 0.5 + 0.5 * np.cos(2.0 * np.pi * (V + 0.004 / repeats * noise(random, 4, 40)) * 50.0 * repeats)
     height = 0.00010 * tufts + 0.00007 * lie + 0.00022 * fuzz + 0.00005 * rows
     height = blurred(height, 0.8) + 0.00025 * noise(random, 4, 16)
     # The pile shines or darkens with the way it was brushed.
     brushed = noise(random, 3, 12, 0.8)
     tone = (0.70 + 0.30 * tufts) * (0.60 + 0.80 * fuzz) * (0.45 + 0.55 * fibre_tone)
-    tone = tone * (0.93 + 0.07 * rows) * (0.86 + 0.28 * brushed) * random.uniform(0.92, 1.08, 9000)[tuft]
-    tone = tone + 0.15 * (stray > 0.0)
-    return neutral(tone), height, 0.88 + 0.10 * (1.0 - tufts) - 0.06 * (brushed - 0.5)
+    tone = tone * (0.93 + 0.07 * rows) * (0.86 + 0.28 * brushed) * random.uniform(0.92, 1.08, count)[tuft]
+    return tone + 0.15 * (stray > 0.0), height, 0.88 + 0.10 * (1.0 - tufts) - 0.06 * (brushed - 0.5)
+
+
+@surface(0.10)
+def seat_fabric(random):
+    tone, height, roughness = velour(random, 1)
+    return neutral(tone), height, roughness
 
 
 @surface(0.30)
@@ -159,6 +172,138 @@ def floor_vinyl(random):
     height = 0.00035 * stud + 0.000022 * noise(random, 60, 400, 0.4)
     roughness = 0.62 + 0.14 * dirt - 0.10 * walked * (0.4 + 0.6 * stud) + 0.06 * (grain - 0.5) + 0.08 * rubs
     return neutral(tone), blurred(height, 0.7), roughness
+
+
+@surface(0.20)
+def patterned_velour(random):
+    """The velour of the AGC: four by four motifs, a slanted dash beside two small parallelograms."""
+    ground, height, roughness = velour(random, 2)
+    u, v = uneven(random, 0.0035, 60, 300, 0.3)
+    row = np.floor(v * 4.0)
+    x = ((u * 4.0 + 0.5 * row) % 1.0 - 0.5) * 50.0
+    y = (v * 4.0 - row - 0.5) * 50.0
+    along, across = (x + y - 11.0) * 0.7071, (x - y + 1.0) * 0.7071
+    dash = smooth_step(-0.4, 0.4, np.minimum(12.5 - np.abs(along), 1.1 - np.abs(across)))
+    leaning = x + 0.6 * (y + 9.0)
+    tall = 3.0 - np.abs(y + 9.0)
+    pale, golden = (
+        smooth_step(-0.4, 0.4, np.minimum(tall, 2.3 - np.abs(leaning - middle))) for middle in (-7.5, -2.0)
+    )
+    color = mix(np.ones(3), (2.5, 2.7, 3.0), dash)
+    color = mix(mix(color, (3.6, 3.6, 3.5), pale), (3.9, 3.3, 2.1), golden)
+    # Darker than the others, so that the motif is not cut at the white of the texture.
+    return with_average(color * ground[..., None], (0.22, 0.22, 0.22)), height, roughness
+
+
+@surface(0.15)
+def textured_paint(random):
+    """Sprayed structure paint: soft uneven bumps of 1 to 1.8 mm that touch one another."""
+    size = random.uniform(0.0045, 0.0088, 10000)
+    bumps, bump = spots(grid_points(random, 100, 100, 1.2), size, *uneven(random, 0.006, 40, 200, 0.4))
+    bumps = (1.0 - (1.0 - bumps) ** 2) * size[bump] / 0.0088
+    lumps, _ = random_spots(random, 420, (0.0035, 0.0070), 0.004)
+    fine = noise(random, 200, 480, 0.2)
+    height = 0.00014 * blurred(bumps, 0.9) + 0.00006 * np.sqrt(lumps) + 0.000008 * fine
+    marks = scratches(random, 26, 0.14, 0.0005)
+    specks, _ = random_spots(random, 260, (0.0007, 0.0022), 0.002)
+    specks = smooth_step(0.0, 0.4, specks)
+    rubbed = smooth_step(0.40, 0.75, noise(random, 2, 12))
+    tone = 0.97 + 0.07 * bumps + 0.05 * rubbed + 0.05 * (noise(random, 4, 40) - 0.5) + 0.22 * marks - 0.35 * specks
+    roughness = 0.56 - 0.14 * bumps - 0.08 * rubbed + 0.08 * (noise(random, 4, 40) - 0.5) + 0.08 * specks
+    return neutral(tone), height, roughness
+
+
+@surface(0.10)
+def coated_fabric(random):
+    """Plain weave of 100 threads each way, partly drowned in its coating: bellows and blinds."""
+    u, v = uneven(random, 0.0025, 4, 50)
+    x, y = u * 100.0, v * 100.0
+    warp = np.cos(np.pi * (x % 1.0 - 0.5)) * (0.5 + 0.5 * np.cos(np.pi * (y - 0.5 + np.floor(x))))
+    weft = np.cos(np.pi * (y % 1.0 - 0.5)) * (0.5 - 0.5 * np.cos(np.pi * (x - 0.5 + np.floor(y))))
+    # The coating fills the gaps, more in some places than in others.
+    weave = np.maximum(np.maximum(warp, weft), 0.25 + 0.35 * noise(random, 3, 30))
+    is_warp = warp > weft
+    warp_tones, weft_tones = random.lognormal(0.0, 0.06, (2, 100))
+    threads = np.where(
+        is_warp, warp_tones[np.floor(x).astype(int) % 100], weft_tones[np.floor(y).astype(int) % 100]
+    )
+    # Creases are level.
+    slow = noise(random, 3, 18, 1.0, 0.18)
+    creases = ridges(slow, 0.05) * smooth_step(0.35, 0.65, noise(random, 2, 7))
+    dust = smooth_step(0.30, 0.80, noise(random, 3, 60, 1.0))
+    hollows_dust = (1.0 - weave) * dust
+    height = 0.00015 * blurred(weave, 0.8) - 0.00025 * blurred(creases, 6.0) + 0.0006 * noise(random, 2, 7)
+    height = height + 0.000010 * noise(random, 200, 480, 0.2)
+    tone = threads * (0.92 + 0.10 * weave) + 0.30 * hollows_dust + 0.06 * dust - 0.06 * creases
+    roughness = 0.84 - 0.10 * weave + 0.12 * hollows_dust - 0.05 * creases
+    return neutral(tone), height, roughness
+
+
+@surface(0.05)
+def bristles(random):
+    """Nylon hairs of 0.25 mm along v. Some lean across the others."""
+    count = 420
+    order = np.sort(random.random(count))
+    leaning = random.random(count) < 0.10
+    sway = np.where(leaning, random.uniform(0.02, 0.07, count), random.uniform(0.0, 0.005, count))[:, None]
+    phases = 2.0 * np.pi * random.random((2, count, 1))
+    turns = 2.0 * np.pi * AXIS[None, :]
+    centres = (
+        random.random((count, 1)) + sway * np.sin(turns + phases[0]) + 0.3 * sway * np.sin(2.0 * turns + phases[1])
+    )
+    centres = centres * SIDE
+    half_width = 0.5 * random.uniform(0.20, 0.30, count) * SIDE / 50.0
+    height = np.zeros((SIDE, SIDE))
+    owner = np.full((SIDE, SIDE), -1)
+    rows = np.arange(SIDE)
+    for hair in range(count):
+        first = np.floor(centres[hair]).astype(int)
+        for step in range(-3, 5):
+            offset = (first + step + 0.5 - centres[hair]) / half_width[hair]
+            inside = np.abs(offset) < 1.0
+            columns = (first + step)[inside] % SIDE
+            top = 0.15 + 0.60 * order[hair] + 0.25 * np.sqrt(1.0 - offset[inside] ** 2)
+            seen = top > height[rows[inside], columns]
+            height[rows[inside][seen], columns[seen]] = top[seen]
+            owner[rows[inside][seen], columns[seen]] = hair
+    tones = np.append(random.lognormal(0.0, 0.12, count), 0.35)[owner]
+    dust = noise(random, 4, 60, 1.0, 0.7)
+    tone = tones * (0.45 + 0.75 * height) * (0.85 + 0.45 * dust)
+    roughness = 0.42 + 0.16 * (dust - 0.5) + 0.40 * (owner < 0)
+    return neutral(tone), 0.0002 * blurred(height, 0.6), roughness
+
+
+@surface(0.30)
+def smudged_glass(random):
+    """Flat: finger marks, wiping arcs and dust only show in the reflections."""
+    wiped, _ = draw_strokes(random, 260, 0.55, 0.0016, 1.6)
+    wiped = blurred(wiped, 1.6) * smooth_step(0.35, 0.65, noise(random, 2, 9))
+    hands, finger = random_spots(random, 34, (0.018, 0.032), 0.004, 1.0)
+    prints = smooth_step(0.0, 0.25, hands) * random.uniform(0.3, 1.0, 34)[finger]
+    lines = 0.5 + 0.5 * np.sin(150.0 * hands * (1.0 + 0.3 * noise(random, 8, 30)))
+    prints = prints * (0.55 + 0.45 * lines) * smooth_step(0.15, 0.70, noise(random, 12, 60, 0.8))
+    film = smooth_step(0.30, 0.90, noise(random, 2, 22, 1.2))
+    dust, _ = random_spots(random, 2600, (0.0006, 0.0018), 0.001, 3.0)
+    dust = smooth_step(0.0, 0.5, dust)
+    marks = scratches(random, 70, 0.12, 0.0002)
+    roughness = 0.10 + 0.13 * film + 0.14 * wiped + 0.38 * prints + 0.38 * dust + 0.08 * marks
+    height = 0.000006 * noise(random, 3, 12) + 0.000004 * dust
+    return neutral(1.0 + 0.03 * film + 0.03 * prints + 0.12 * dust), height, roughness
+
+
+@surface(0.20)
+def speckled_laminate(random):
+    _, grain = cells(random, 42000, 0.004)
+    speckle = blurred(random.normal(0.0, 1.0, 42000)[grain], 0.6)
+    pale, _ = random_spots(random, 2600, (0.0016, 0.0034), 0.003)
+    dark, _ = random_spots(random, 2200, (0.0014, 0.0030), 0.003)
+    hammered = noise(random, 45, 120, 0.4)
+    marks = scratches(random, 70, 0.16)
+    wiped = noise(random, 3, 24, 1.1)
+    tone = 1.0 + 0.10 * speckle + 0.20 * smooth_step(0.0, 0.4, pale) - 0.22 * smooth_step(0.0, 0.4, dark)
+    tone = tone + 0.05 * marks
+    height = 0.000020 * hammered - 0.000005 * marks
+    return neutral(tone), height, 0.40 + 0.06 * (wiped - 0.5) + 0.03 * (hammered - 0.5) + 0.12 * marks
 
 
 # Metals.
@@ -361,6 +506,133 @@ def composite_panel(random):
     tone = 1.0 + 0.06 * (film - 0.5) + 0.07 * (runs - 0.5) + 0.03 * hairlines - 0.25 * stars
     roughness = 0.28 + 0.12 * (film - 0.5) + 0.07 * (runs - 0.5) + 0.08 * hairlines + 0.2 * stars
     return neutral(tone), height, roughness
+
+
+@surface(0.15)
+def anodised_aluminium(random):
+    """Even satin grain without direction, and the faint lines of the extrusion."""
+    grain = noise(random, 230, 500, 0.0)
+    lines = noise(random, 20, 420, 0.5, 200.0)
+    dents, _ = random_spots(random, 14, (0.004, 0.010), 0.002)
+    marks = scratches(random, 24, 0.10, 0.0004)
+    clouds = noise(random, 3, 20, 1.1)
+    height = 0.0000016 * grain + 0.000005 * lines - 0.000025 * smooth_step(0.0, 1.0, dents) - 0.000006 * marks
+    tone = 1.0 + 0.05 * (grain - 0.5) + 0.05 * (lines - 0.5) + 0.03 * (clouds - 0.5) - 0.24 * marks
+    roughness = 0.35 + 0.10 * (grain - 0.5) + 0.05 * (lines - 0.5) + 0.07 * (clouds - 0.5) + 0.10 * marks
+    return neutral(tone), height, roughness
+
+
+@surface(0.16)
+def grooved_aluminium(random):
+    """Extruded floor plates: a groove 1.5 mm deep every 8 mm along v."""
+    place = np.abs((U * 20.0) % 1.0 - 0.5) * 2.0
+    ridge = 1.0 - smooth_step(0.48, 0.74, place)
+    bottom = smooth_step(0.66, 0.84, place)
+    lines = noise(random, 60, 480, 0.2, 80.0)
+    dirt = bottom * (0.55 + 0.60 * noise(random, 12, 200, 0.8, 3.0))
+    marks = scratches(random, 320, 0.05, 0.0004) * ridge
+    trodden = noise(random, 3, 40, 1.1)
+    fine_ribs = 0.5 + 0.5 * np.cos(2.0 * np.pi * 120.0 * U)
+    tone = 0.92 + 0.10 * (lines - 0.5) + 0.12 * ridge + 0.14 * marks + 0.08 * (trodden - 0.5)
+    color = mix(np.ones(3), (0.92, 0.84, 0.74), dirt.clip(0.0, 1.0)) * (tone * (1.0 - 0.66 * dirt))[..., None]
+    height = 0.0015 * ridge + 0.000035 * fine_ribs * ridge + 0.000006 * lines - 0.000012 * marks
+    roughness = 0.32 + 0.08 * (lines - 0.5) + 0.40 * dirt + 0.10 * marks + 0.08 * (trodden - 0.5)
+    return neutral(color), blurred(height, 0.9), roughness
+
+
+@surface(0.20)
+def worn_steel(random):
+    """Bare steel rubbed by other steel: crossed scratches, pits and heat stains."""
+    marks = np.maximum(scratches(random, 2600, 0.12, 0.0003), 0.7 * scratches(random, 5000, 0.04, 0.0002))
+    deep = scratches(random, 70, 0.16, 0.0008)
+    pits, _ = random_spots(random, 700, (0.0008, 0.0050), 0.008, 4.0)
+    pits = smooth_step(0.0, 0.4, pits)
+    heat = noise(random, 2, 14, 1.0)
+    stains = noise(random, 5, 90, 1.1)
+    color = mix((0.98, 1.0, 1.03), (1.03, 0.99, 0.93), smooth_step(0.15, 0.85, heat))
+    tone = 0.96 + 0.14 * marks + 0.10 * (stains - 0.5) - 0.10 * deep - 0.40 * pits
+    height = -0.000006 * marks - 0.000020 * deep - 0.00006 * pits + 0.000010 * noise(random, 30, 200, 0.6)
+    height = height + 0.00008 * noise(random, 3, 12)
+    roughness = 0.24 + 0.16 * marks + 0.12 * deep + 0.18 * (stains - 0.5) + 0.35 * pits
+    return neutral(color * tone[..., None]), height, roughness
+
+
+@surface(0.03)
+def wire_braid(random):
+    """Flat strands of 1.5 mm that cross at 45 degrees, each one of six wires, with grease between."""
+    first, second = (U + V) * 14.0, (U - V) * 14.0
+
+    def strand(across, along, goes_first):
+        parity = np.floor(across) + (0.0 if goes_first else 1.0)
+        over = 0.5 + 0.5 * np.cos(np.pi * (along - 0.5 + parity))
+        place = across % 1.0
+        wires = np.abs(np.sin(np.pi * (place * 6.0 + 0.25 * np.sin(np.pi * along))))
+        body = smooth_step(0.0, 0.16, np.minimum(place, 1.0 - place))
+        return body * (0.30 + 0.55 * over + 0.15 * np.sqrt(wires)), wires
+
+    one, one_wires = strand(first, second, True)
+    other, other_wires = strand(second, first, False)
+    top = np.maximum(one, other)
+    wires = np.where(one > other, one_wires, other_wires)
+    numbers = np.where(one > other, np.floor(first) % 28, 28 + np.floor(second) % 28).astype(int)
+    # Strands meet themselves again after half a turn of the texture, hence the 14.
+    tones = random.lognormal(0.0, 0.08, 28)[(numbers % 14) + 14 * (numbers >= 28)]
+    grease = np.clip(
+        1.0 - smooth_step(0.25, 0.75, top) + 0.5 * smooth_step(0.55, 0.8, noise(random, 3, 30)), 0.0, 1.0
+    )
+    tone = tones * (0.62 + 0.55 * wires) * (0.35 + 0.75 * top) * (1.0 - 0.55 * grease)
+    roughness = 0.34 + 0.06 * (1.0 - wires) + 0.42 * grease
+    return neutral(tone), 0.00055 * blurred(top, 1.0), roughness
+
+
+@surface(0.80)
+def dusty_paint(random):
+    """Paint under the dry brown film of the brakes. The film is what gives the colour."""
+    clouds = noise(random, 3, 120, 1.2)
+    speckle = noise(random, 120, 480, 0.2)
+    crust = noise(random, 40, 300, 0.7)
+    runs = smooth_step(0.48, 0.85, noise(random, 18, 200, 0.8, 12.0)) * smooth_step(0.35, 0.65, noise(random, 2, 8))
+    rubbed = smooth_step(0.60, 0.72, 0.6 * noise(random, 4, 40, 1.1) + 0.4 * noise(random, 30, 300, 0.7))
+    drops, _ = random_spots(random, 900, (0.0006, 0.0036), 0.004, 3.0)
+    drops = smooth_step(0.0, 0.5, drops)
+    color = mix((0.76, 0.72, 0.68), (1.28, 1.20, 1.08), clouds) * (0.86 + 0.28 * speckle)[..., None]
+    color = mix(color, (1.34, 1.24, 1.10), 0.60 * runs)
+    color = mix(color, (0.72, 0.68, 0.66), 0.50 * drops)
+    color = mix(color, (0.55, 0.60, 0.68), 0.75 * rubbed)
+    height = 0.00040 * crust * (1.0 - 0.8 * rubbed) + 0.00012 * speckle - 0.00012 * drops
+    height = height + 0.0012 * noise(random, 3, 14)
+    roughness = 0.86 + 0.08 * (speckle - 0.5) + 0.06 * runs - 0.34 * rubbed
+    return neutral(color), blurred(height, 0.6), roughness
+
+
+@surface(0.60)
+def old_paint(random):
+    """Many coats brushed on cast iron, with chips down to the rust, which stains what is under."""
+    peel = noise(random, 40, 160, 0.6)
+    brush = noise(random, 40, 260, 0.6, 9.0)
+    lumps = noise(random, 6, 40, 1.2)
+    outline, chip = random_spots(random, 75, (0.0025, 0.0150), 0.010, 2.0)
+    chips = smooth_step(0.12, 0.22, outline)
+    # An older coat shows around the bare iron.
+    older = smooth_step(0.0, 0.06, outline) * (1.0 - chips)
+    pinholes, _ = random_spots(random, 500, (0.0006, 0.0020), 0.003, 3.0)
+    pinholes = smooth_step(0.0, 0.4, pinholes)
+    lip = blurred(chips + 0.5 * older, 2.0) * (1.0 - smooth_step(0.0, 0.06, outline))
+    stains = smeared(chips * random.uniform(0.2, 1.0, 75)[chip] + 0.25 * pinholes, 0.07)
+    stains = np.clip(7.0 * blurred(stains, 1.5) * (0.5 + noise(random, 30, 200, 0.6, 8.0)), 0.0, 1.0) * (
+        1.0 - chips
+    )
+    grime = smooth_step(0.40, 0.85, noise(random, 3, 120, 1.1, 2.5))
+    rust = mix((0.62, 0.36, 0.22), (0.26, 0.17, 0.13), noise(random, 40, 400, 0.6))
+    color = np.ones((SIDE, SIDE, 3)) * (1.04 + 0.10 * (brush - 0.5) + 0.08 * (lumps - 0.5))[..., None]
+    color = mix(color, (0.76, 0.70, 0.62), 0.60 * grime)
+    color = mix(color, (0.90, 0.52, 0.28), 0.75 * stains)
+    color = mix(color, (1.12, 1.08, 1.0), 0.6 * older)
+    color = mix(mix(color, (0.42, 0.28, 0.20), 0.8 * pinholes), rust, chips)
+    height = 0.00016 * peel + 0.00010 * brush + 0.0009 * lumps + 0.00012 * lip - 0.00025 * older
+    height = height - chips * (0.00055 - 0.00025 * noise(random, 60, 400, 0.6)) - 0.00015 * pinholes
+    roughness = 0.52 + 0.10 * (brush - 0.5) + 0.10 * grime + 0.12 * stains + 0.12 * older + 0.36 * chips
+    return neutral(color), blurred(height, 0.6), roughness
 
 
 # Buildings.
@@ -567,3 +839,71 @@ def painted_wood(random):
     height = height - 0.00030 * flaked - 0.00035 * splits + 0.0006 * noise(random, 3, 12, 1.0, 3.0)
     roughness = mix_tone(0.45 + 0.12 * (brush - 0.5) + 0.14 * dirt + 0.20 * splits, 0.85, flaked)
     return neutral(color), blurred(height, 0.5), roughness
+
+
+@surface(1.20)
+def carved_stone(random):
+    """Soft limestone without joints, for what is carved: rain leaves dark runs and lichen on it."""
+    grain = noise(random, 90, 480, 0.4)
+    worn = noise(random, 8, 90, 1.2)
+    chiselled = noise(random, 60, 260, 0.4, 0.3) * smooth_step(0.40, 0.65, noise(random, 3, 14))
+    shells, _ = random_spots(random, 3200, (0.0005, 0.0019), 0.005, 2.0)
+    shells = smooth_step(0.0, 0.5, shells)
+    veins = smooth_step(0.55, 0.85, noise(random, 6, 90, 1.0, 0.3))
+    wet = noise(random, 2, 8)
+    # Water starts at the bumps, and leaves a line that fades downwards.
+    runs = smeared(smooth_step(0.62, 0.90, noise(random, 10, 130, 0.9)), 0.13)
+    runs = (
+        smooth_step(0.03, 0.24, blurred(runs, 1.0))
+        * (0.3 + 0.9 * wet)
+        * (0.7 + 0.6 * noise(random, 40, 300, 0.5))
+    )
+    lichen, _ = random_spots(random, 90, (0.003, 0.018), 0.030, 2.0)
+    lichen = smooth_step(0.0, 0.5, lichen) * smooth_step(0.40, 0.60, noise(random, 60, 300, 0.4))
+    color = mix((1.10, 1.03, 0.91), (1.0, 0.97, 0.91), worn) * (0.86 + 0.28 * grain)[..., None]
+    color = mix(color, (1.12, 0.98, 0.74), 0.25 * veins) * (1.0 - 0.35 * shells)[..., None]
+    color = mix(color, (0.42, 0.42, 0.41), 0.62 * runs)
+    color = mix(color, (0.62, 0.62, 0.52), 0.55 * lichen)
+    height = 0.0014 * worn + 0.0006 * grain + 0.0005 * chiselled - 0.0011 * shells + 0.0002 * lichen
+    return neutral(color), blurred(height, 0.6), 0.90 + 0.06 * (grain - 0.5) + 0.03 * runs
+
+
+@surface(0.60)
+def terracotta(random):
+    """Bare clay of a single tile, where the tiles themselves are modelled."""
+    sand = noise(random, 90, 480, 0.35)
+    waves = noise(random, 6, 60, 1.2)
+    drawn = noise(random, 30, 200, 0.6, 7.0)
+    pits, _ = random_spots(random, 900, (0.0006, 0.0032), 0.004, 3.0)
+    pits = smooth_step(0.0, 0.5, pits)
+    fired = noise(random, 2, 24, 1.1)
+    soot = smooth_step(0.42, 0.95, noise(random, 3, 200, 1.0, 1.8))
+    lichen, colony = random_spots(random, 46, (0.007, 0.026), 0.024, 1.6)
+    lichen = smooth_step(0.0, 0.35, lichen) * smooth_step(0.30, 0.55, noise(random, 50, 300, 0.4))
+    kinds = np.asarray([(1.45, 1.75, 1.75), (1.30, 1.45, 0.95), (0.55, 0.70, 0.80)])[random.integers(0, 3, 46)]
+    color = mix((0.86, 0.80, 0.78), (1.20, 1.14, 1.05), smooth_step(0.25, 0.75, fired))
+    color = color * (0.78 + 0.44 * sand - 0.30 * pits)[..., None]
+    color = mix(color, (0.36, 0.45, 0.52), 0.75 * soot)
+    color = mix(color, kinds[colony], 0.60 * lichen)
+    height = 0.00055 * sand + 0.0010 * waves + 0.00025 * drawn - 0.0008 * pits + 0.0004 * lichen
+    return neutral(color), blurred(height, 0.6), 0.88 + 0.08 * (sand - 0.5) + 0.05 * soot
+
+
+@surface(1.50)
+def dirty_skylight(random):
+    """Polyester sheet with glass fibres, yellowed, under dust that the rain drew down the slope."""
+    fibres, fibre = draw_strokes(random, 9000, 0.030, 0.0004, 1.0)
+    fibre_tones = np.append(random.uniform(0.98, 1.05, 9000), 1.0)[fibre]
+    yellowed = noise(random, 3, 26, 1.0, 12.0)
+    streaks = noise(random, 14, 300, 0.7, 45.0)
+    broad = smooth_step(0.35, 0.95, noise(random, 6, 90, 1.0, 26.0))
+    lines = smooth_step(0.72, 0.90, noise(random, 30, 260, 0.6, 60.0))
+    dust = noise(random, 20, 400, 0.7)
+    leaves, _ = random_spots(random, 26, (0.006, 0.014), 0.014)
+    leaves = smooth_step(0.0, 0.3, leaves) * smooth_step(0.35, 0.60, noise(random, 30, 200, 0.6))
+    color = mix((1.10, 1.09, 1.06), (1.10, 1.02, 0.84), smooth_step(0.15, 0.85, yellowed))
+    tone = fibre_tones * (0.84 + 0.32 * streaks) * (1.0 - 0.32 * broad) * (1.0 - 0.42 * lines)
+    tone = tone * (0.90 + 0.20 * dust) * (1.0 - 0.30 * leaves)
+    height = 0.00008 * blurred(fibres, 0.8) + 0.00010 * dust * broad + 0.0012 * noise(random, 3, 12)
+    roughness = 0.56 + 0.12 * (streaks - 0.5) + 0.14 * broad + 0.10 * lines + 0.08 * leaves
+    return neutral(color * tone[..., None]), height, roughness
