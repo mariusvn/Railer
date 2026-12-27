@@ -5,6 +5,8 @@ import zlib
 import numpy as np
 from scipy.spatial import cKDTree
 
+from pack_painted import to_srgb
+
 SIDE = 1024
 
 materials = {}
@@ -255,10 +257,6 @@ def surface_normals(height, period_metres, relief_metres):
 
 def halved(values):
     return 0.25 * (values[::2, ::2] + values[1::2, ::2] + values[::2, 1::2] + values[1::2, 1::2])
-
-
-def to_srgb(linear):
-    return np.where(linear <= 0.0031308, linear * 12.92, 1.055 * np.maximum(linear, 1e-9) ** (1 / 2.4) - 0.055)
 
 
 def images_of(name):
