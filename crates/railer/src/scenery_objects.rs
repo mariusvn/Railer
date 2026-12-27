@@ -137,7 +137,7 @@ fn find_night_lamps(model: &ModelData) -> Option<NightLamps> {
         .iter()
         .flat_map(|node| {
             let level = &node.detail_levels[0];
-            let transform = node.transform * level.transform;
+            let transform = node.transform;
             level
                 .primitives
                 .iter()
@@ -167,7 +167,7 @@ fn opaque_triangles(model: &ModelData) -> Vec<[Vec3; 3]> {
     for node in &model.drawn_nodes {
         let levels = &node.detail_levels;
         let level = levels.get(1).unwrap_or(&levels[0]);
-        let transform = node.transform * level.transform;
+        let transform = node.transform;
         for primitive in &level.primitives {
             if model.materials[primitive.material].material.is_glass {
                 continue;

@@ -107,6 +107,19 @@ Destruction, general 3D physics, animated crowds, hundreds of moving lights, mou
 - Dirt, wear and water as layers shared by all objects, set per vehicle and by weather.
 - BC7 compressed textures, loaded by mip level according to distance.
 
+#### Surfaces of the models
+
+Models keep plain glTF materials: a name, a colour, a metallic share, a roughness. The engine adds the grain, the scratches and the joints, so that no model has to be unwrapped. The code is in `renderer/model_surfaces.rs` and `shaders/model_surfaces.wgsl`.
+
+- `content/surfaces.ron` gives a surface to each material **name**: the texture, the metres that one repetition covers, a factor on the relief, and how much the texture changes the colour. A name that is not there stays plain. Development builds read the file again when it changes. When it is wrong, the previous surfaces stay and the debug panel shows the error.
+- The 22 textures are in `content-packs/materials/surfaces/<name>.material`, in the format of `assets/materials/generate.py`, all with the same side. If one is missing, every model stays plain, and one line of the log says so.
+- The colour and the roughness of a texture count **relative to their average**, read from its smallest level. From far away, a material is then exactly the one of the model. The relief lost in the smaller levels is already in their roughness, and `filtered_roughness` handles what still changes from one pixel to the next.
+- The texture is projected along the axis of the node that the surface faces most. Two projections are only mixed near 45 degrees. Pixels are read from the position in the node, before its transform, so the pattern moves with the part. Reduced levels of detail are put in the axes of their part when the model is read, so it does not jump from one level to the next.
+- On vertical faces, +v goes down. On level faces, u follows X and v follows Z of the node, in the axes of the glTF file. `roof_tiles` is the exception: its rows always go down the slope.
+- To get the grain or the ribs in another direction, turn the node, not its vertices.
+- Static meshes (buildings, platforms, masts) do not use the table: the surface is in their `Material`, and their texture coordinates are metres on the surface, to the right and upwards. By default, `track_mesh::vertex` computes them from the origin of the mesh, so a wall goes on from one piece to the next. Platforms count along the track, and the size of their textures must divide `SURFACE_PERIOD`.
+- The relief also applies to glass. Wires and rails have none.
+
 ## Post-processing
 
 ### Pass order

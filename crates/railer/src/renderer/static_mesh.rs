@@ -6,6 +6,7 @@ use glam::{DVec3, Mat3, Quat, Vec3, Vec4};
 
 use super::geometry_store::{GeometryStore, StoredGeometry};
 use super::model::Vertex;
+use super::model_surfaces::Surface;
 use crate::terrain::TileCoordinates;
 
 /// Meshes that are replaced together.
@@ -44,6 +45,8 @@ pub struct StaticMeshPart {
     pub night_luminance: f32,
     /// False for wires: too thin for the shadow map, they would only make it flicker.
     pub casts_shadow: bool,
+    /// Put at the place that the texture coordinates give.
+    pub surface: Option<Surface>,
 }
 
 /// A mesh and what the renderer has to know about it, which any thread can find.

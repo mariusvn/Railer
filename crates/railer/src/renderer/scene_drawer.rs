@@ -24,6 +24,7 @@ use super::geometry_store::{GeometryStore, StoredGeometry};
 use super::material_test::{build_sphere, place_spheres};
 use super::material_textures::{MaterialTextures, ScreenTexture, WHITE_TEXTURE};
 use super::model::{DrawnNode, Material, ModelData, ModelSummary};
+use super::model_surfaces::SurfaceTable;
 use super::pipelines::{BindGroupLayouts, GeometryPipelines, Pipelines, TransparentPipelines};
 use super::static_mesh::{
     Frustum, MeshBatch, PreparedMesh, STATIC_MESH_GROUP_COUNT, StaticMeshGroup, UploadedStaticMesh,
@@ -89,6 +90,7 @@ struct ModelLibrary {
     models: Vec<Model>,
     screens: BTreeMap<usize, ScreenTexture>,
     textures: MaterialTextures,
+    surfaces: SurfaceTable,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -186,6 +188,7 @@ impl SceneDrawer {
                 models: Vec::new(),
                 screens: BTreeMap::new(),
                 textures: MaterialTextures::new(device, queue),
+                surfaces: SurfaceTable::load(),
             },
             known_instances: HashMap::new(),
             are_resting_draws_outdated: false,
@@ -232,7 +235,7 @@ impl SceneDrawer {
             model_data.summary.size_metres
         );
         let materials = &model_data.materials;
-        let model = Model {
+        let mut model = Model {
             materials: materials.iter().map(|data| data.material).collect(),
             surface_colors: materials.iter().map(|data| data.surface_color).collect(),
             summary: model_data.summary,
@@ -245,6 +248,7 @@ impl SceneDrawer {
             drawn_nodes: model_data.drawn_nodes,
             textures,
         };
+        model.find_surfaces(&library.surfaces);
         let known_index = library
             .models
             .iter()
@@ -263,6 +267,21 @@ impl SceneDrawer {
             .retain(|_, known| known.model != ModelId(index));
         self.are_resting_draws_outdated = true;
         Ok(ModelId(index))
+    }
+
+    /// Reads the surfaces of the models again when their file changed.
+    pub fn reload_surfaces(&mut self) {
+        let library = &mut self.library;
+        if library.surfaces.reload_if_changed() {
+            for model in &mut library.models {
+                model.find_surfaces(&library.surfaces);
+            }
+            self.are_resting_draws_outdated = true;
+        }
+    }
+
+    pub fn surface_error(&self) -> Option<&str> {
+        self.library.surfaces.error.as_deref()
     }
 
     /// In the order of their `ModelId`.
@@ -557,6 +576,7 @@ impl SceneDrawer {
                     emitted_luminance: -description.night_luminance,
                     double_sided: false,
                     is_glass: false,
+                    surface: None,
                 };
                 let key = BucketKey {
                     kind: if part.is_thin {
@@ -578,6 +598,9 @@ impl SceneDrawer {
                         index_count: range.end - range.start,
                         base_vertex: mesh.geometry.vertices.start as i32,
                         casts_shadow: u32::from(description.casts_shadow),
+                        surface: description
+                            .surface
+                            .map_or([0; 3], |surface| surface.record(true)),
                         ..DrawRecord::new(origin.cell, transform, transform, &material, 0.0)
                     },
                 );
@@ -758,6 +781,15 @@ impl SceneDrawer {
     }
 }
 
+impl Model {
+    /// A material without a name, the last one, is not in the summary.
+    fn find_surfaces(&mut self, table: &SurfaceTable) {
+        for (material, name) in self.materials.iter_mut().zip(&self.summary.materials) {
+            material.surface = table.surface_of(name);
+        }
+    }
+}
+
 impl StaticMeshes {
     fn shows(&self, batch: Option<MeshBatch>) -> bool {
         batch.is_none_or(|batch| !self.hidden_batches.contains(&batch))
@@ -793,9 +825,7 @@ impl ModelLibrary {
             let transform = instance_transform * node_transform(instance, node);
             let (sphere_center, sphere_radius) = node_sphere(node, transform);
             let level = &node.detail_levels[*detail_level];
-            let level_transform = transform * level.transform;
-            let previous_level_transform =
-                previous_instance_transform * node_transform(instance, node) * level.transform;
+            let previous_transform = previous_instance_transform * node_transform(instance, node);
             for primitive in &level.primitives {
                 let (material, texture) =
                     self.shining_material(model, primitive.material, instance);
@@ -822,8 +852,8 @@ impl ModelLibrary {
                         casts_shadow: u32::from(!material.is_glass),
                         ..DrawRecord::new(
                             cell,
-                            level_transform,
-                            previous_level_transform,
+                            transform,
+                            previous_transform,
                             &material,
                             instance.light.illuminance_of(primitive.material),
                         )

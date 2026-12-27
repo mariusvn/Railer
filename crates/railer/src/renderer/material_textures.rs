@@ -1,10 +1,12 @@
 //! Base colour textures of the models, on the GPU. They are all bound at once when the graphics card
-//! can do it. Otherwise, the draws are sorted by texture.
+//! can do it. Otherwise, the draws are sorted by texture. The textures of the surfaces are always bound
+//! with them.
 
 use anyhow::{bail, ensure};
 use gltf::image::{Data as ImageData, Format as ImageFormat};
 
 use super::fullscreen_pass::{FullscreenPass, create_bind_group};
+use super::model_surfaces::SurfaceTextures;
 use super::pipelines::{BindGroupLayouts, Pipelines};
 
 pub const TEXTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -26,6 +28,7 @@ pub const WHITE_TEXTURE: u32 = 0;
 /// A texture is known by its place in the list.
 pub struct MaterialTextures {
     sampler: wgpu::Sampler,
+    surfaces: SurfaceTextures,
     is_array: bool,
     views: Vec<wgpu::TextureView>,
     /// Hold the white texture.
@@ -64,6 +67,7 @@ impl MaterialTextures {
         write_pixels(queue, &white_texture, &[255; 4]);
         Self {
             sampler,
+            surfaces: SurfaceTextures::new(device, queue),
             is_array: device.features().contains(TEXTURE_ARRAY_FEATURES),
             views: vec![white_texture.create_view(&wgpu::TextureViewDescriptor::default())],
             free_places: Vec::new(),
@@ -109,8 +113,14 @@ impl MaterialTextures {
             return;
         }
         let bind = |texture| {
-            let sampler = wgpu::BindingResource::Sampler(&self.sampler);
-            create_bind_group(device, "base colour", layout, &[texture, sampler])
+            let resources = [
+                texture,
+                wgpu::BindingResource::Sampler(&self.sampler),
+                wgpu::BindingResource::TextureView(&self.surfaces.colors),
+                wgpu::BindingResource::TextureView(&self.surfaces.details),
+                wgpu::BindingResource::Sampler(&self.surfaces.sampler),
+            ];
+            create_bind_group(device, "materials", layout, &resources)
         };
         self.bind_groups = if self.is_array {
             let views: Vec<&wgpu::TextureView> = self.views.iter().collect();

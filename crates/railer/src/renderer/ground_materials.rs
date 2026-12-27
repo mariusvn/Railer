@@ -1,5 +1,6 @@
 //! Textures of the ground and of the track, drawn by assets/materials/generate.py. All are layers of
-//! the same two texture arrays, so that a shader can use any of them without changing bind group.
+//! the same two texture arrays, so that a shader can use any of them without changing bind group. The
+//! files of model_surfaces.rs are read the same way.
 
 use std::fs;
 use std::path::Path;
@@ -52,8 +53,9 @@ const RAIL_LAYER: u32 = 2;
 /// Metres of rail that its texture covers.
 pub const RAIL_PERIOD: f64 = 5.0;
 
-/// All the layers, each with all its levels, one after the other.
-struct Textures {
+/// Materials of the same folder, each with all its levels, one after the other.
+pub struct MaterialLayers {
+    count: u32,
     side: u32,
     color_format: wgpu::TextureFormat,
     surface_format: wgpu::TextureFormat,
@@ -71,32 +73,11 @@ pub struct GroundMaterials {
 impl GroundMaterials {
     /// Without the files, everything keeps its average colour.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
-        let has_compression = device
-            .features()
-            .contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
-        let textures = if has_compression {
-            Textures::read(Path::new(DIRECTORY)).unwrap_or_else(|error| {
-                log::error!("the ground has no texture: {error:#}");
-                Textures::plain()
-            })
-        } else {
-            log::error!("the ground has no texture: this graphics card cannot read BC7");
-            Textures::plain()
-        };
-
-        let color_texture = textures.upload(device, queue, textures.color_format, &textures.colors);
-        let surface_texture =
-            textures.upload(device, queue, textures.surface_format, &textures.surfaces);
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("ground materials"),
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: ANISOTROPY,
-            ..Default::default()
-        });
+        let layers = LAYERS.map(|layer| (layer.name, layer.plain_color));
+        let [color_texture, surface_texture] =
+            MaterialLayers::load(device, "the ground", Path::new(DIRECTORY), &layers)
+                .upload(device, queue);
+        let sampler = create_material_sampler(device);
         let sizes = LAYERS.map(|layer| [layer.period, 0.0, 0.0, 0.0]);
         let size_buffer = device.create_buffer_init(&BufferInitDescriptor {
             label: Some("ground materials"),
@@ -131,19 +112,13 @@ impl GroundMaterials {
             label: Some("ground materials"),
             entries: &entries,
         });
-        let whole_view = |texture: &wgpu::Texture| {
-            texture.create_view(&wgpu::TextureViewDescriptor {
-                dimension: Some(wgpu::TextureViewDimension::D2Array),
-                ..Default::default()
-            })
-        };
         let bind_group = create_bind_group(
             device,
             "ground materials",
             &layout,
             &[
-                wgpu::BindingResource::TextureView(&whole_view(&color_texture)),
-                wgpu::BindingResource::TextureView(&whole_view(&surface_texture)),
+                wgpu::BindingResource::TextureView(&array_view(&color_texture)),
+                wgpu::BindingResource::TextureView(&array_view(&surface_texture)),
                 wgpu::BindingResource::Sampler(&sampler),
                 size_buffer.as_entire_binding(),
             ],
@@ -162,23 +137,67 @@ impl GroundMaterials {
     }
 }
 
-impl Textures {
-    fn read(directory: &Path) -> anyhow::Result<Self> {
-        let mut textures = Self {
+/// Repeats the texture.
+pub fn create_material_sampler(device: &wgpu::Device) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("materials"),
+        address_mode_u: wgpu::AddressMode::Repeat,
+        address_mode_v: wgpu::AddressMode::Repeat,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        anisotropy_clamp: ANISOTROPY,
+        ..Default::default()
+    })
+}
+
+/// Of all the layers.
+pub fn array_view(texture: &wgpu::Texture) -> wgpu::TextureView {
+    texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    })
+}
+
+impl MaterialLayers {
+    /// Each layer has the name of its file, and the colour in sRGB that it takes when a file is
+    /// missing. `owner` is what has these materials.
+    pub fn load(
+        device: &wgpu::Device,
+        owner: &str,
+        directory: &Path,
+        layers: &[(&str, [u8; 3])],
+    ) -> Self {
+        let has_compression = device
+            .features()
+            .contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
+        if !has_compression {
+            log::error!("no texture for {owner}: this graphics card cannot read BC7");
+            return Self::plain(layers);
+        }
+        Self::read(directory, layers).unwrap_or_else(|error| {
+            log::error!("no texture for {owner}: {error:#}");
+            Self::plain(layers)
+        })
+    }
+
+    fn read(directory: &Path, layers: &[(&str, [u8; 3])]) -> anyhow::Result<Self> {
+        let mut materials = Self {
+            count: 0,
             side: 0,
             color_format: wgpu::TextureFormat::Bc7RgbaUnormSrgb,
             surface_format: wgpu::TextureFormat::Bc7RgbaUnorm,
             colors: Vec::new(),
             surfaces: Vec::new(),
         };
-        for layer in &LAYERS {
-            let path = directory.join(format!("{}.material", layer.name));
+        for (name, _) in layers {
+            let path = directory.join(format!("{name}.material"));
             fs::read(&path)
                 .map_err(anyhow::Error::from)
-                .and_then(|bytes| textures.add_layer(&bytes))
+                .and_then(|bytes| materials.add_layer(&bytes))
                 .with_context(|| format!("invalid file {}", path.display()))?;
         }
-        Ok(textures)
+        Ok(materials)
     }
 
     fn add_layer(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
@@ -211,54 +230,54 @@ impl Textures {
             blocks.len()
         );
         let (color, surface) = blocks.split_at(texture_size);
+        self.count += 1;
         self.side = side;
         self.colors.extend(color);
         self.surfaces.extend(surface);
         Ok(())
     }
 
-    fn plain() -> Self {
+    fn plain(layers: &[(&str, [u8; 3])]) -> Self {
         Self {
+            count: layers.len() as u32,
             side: 1,
             color_format: wgpu::TextureFormat::Rgba8UnormSrgb,
             surface_format: wgpu::TextureFormat::Rgba8Unorm,
-            colors: LAYERS
+            colors: layers
                 .iter()
-                .flat_map(|layer| {
-                    let [red, green, blue] = layer.plain_color;
-                    [red, green, blue, 128]
-                })
+                .flat_map(|(_, [red, green, blue])| [*red, *green, *blue, 128])
                 .collect(),
-            surfaces: [128, 128, 230, 255].repeat(LAYERS.len()),
+            surfaces: [128, 128, 230, 255].repeat(layers.len()),
         }
     }
 
-    fn upload(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        format: wgpu::TextureFormat,
-        texels: &[u8],
-    ) -> wgpu::Texture {
-        device.create_texture_with_data(
-            queue,
-            &wgpu::TextureDescriptor {
-                label: Some("ground materials"),
-                size: wgpu::Extent3d {
-                    width: self.side,
-                    height: self.side,
-                    depth_or_array_layers: LAYERS.len() as u32,
+    /// The colours, then the surfaces.
+    pub fn upload(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> [wgpu::Texture; 2] {
+        [
+            (self.color_format, &self.colors),
+            (self.surface_format, &self.surfaces),
+        ]
+        .map(|(format, texels)| {
+            device.create_texture_with_data(
+                queue,
+                &wgpu::TextureDescriptor {
+                    label: Some("materials"),
+                    size: wgpu::Extent3d {
+                        width: self.side,
+                        height: self.side,
+                        depth_or_array_layers: self.count,
+                    },
+                    mip_level_count: self.side.ilog2() + 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
                 },
-                mip_level_count: self.side.ilog2() + 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            },
-            TextureDataOrder::LayerMajor,
-            texels,
-        )
+                TextureDataOrder::LayerMajor,
+                texels,
+            )
+        })
     }
 }
 
@@ -288,12 +307,10 @@ mod tests {
         let mut bytes = [SIGNATURE, VERSION.to_le_bytes(), 4_u32.to_le_bytes()].concat();
         // 4, 2 and 1 texels: one block each, for both textures.
         bytes.resize(HEADER_SIZE + 6 * BLOCK_BYTES, 0);
-        assert!(Textures::plain().add_layer(&bytes).is_err(), "other side");
-        let mut textures = Textures {
-            side: 0,
-            ..Textures::plain()
-        };
-        assert!(textures.add_layer(&bytes).is_ok());
-        assert!(textures.add_layer(&bytes[..bytes.len() - 1]).is_err());
+        let plain = || MaterialLayers::plain(&[("plain", [128; 3])]);
+        assert!(plain().add_layer(&bytes).is_err(), "other side");
+        let mut materials = MaterialLayers { side: 0, ..plain() };
+        assert!(materials.add_layer(&bytes).is_ok());
+        assert!(materials.add_layer(&bytes[..bytes.len() - 1]).is_err());
     }
 }

@@ -84,6 +84,7 @@ impl ShaderSources {
                 "local_exposure_grid.wgsl",
                 "mesh.wgsl",
                 "mipmap.wgsl",
+                "model_surfaces.wgsl",
                 "motion_blur.wgsl",
                 "rain_common.wgsl",
                 "reflections.wgsl",

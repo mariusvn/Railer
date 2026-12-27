@@ -24,6 +24,7 @@ mod local_exposure;
 mod material_test;
 mod material_textures;
 mod model;
+mod model_surfaces;
 mod motion_blur;
 mod passes;
 mod pipelines;
@@ -84,6 +85,7 @@ use material_textures::{
     encode_mipmaps,
 };
 pub use model::{ModelData, ModelSummary, NodeSummary, Vertex, read_model_file};
+pub use model_surfaces::Surface;
 use motion_blur::{MotionBlurPass, shutter_seconds, shutter_share};
 use passes::{COLOR_FORMAT, FrameImage, FrameImages, PASS_COUNT};
 pub use passes::{GPU_BUDGET_MILLISECONDS, PASSES, Pass, PassDescription, WhenOff};
@@ -686,18 +688,24 @@ impl Renderer {
 
     /// Files that could not be reloaded. Their previous version is still in use.
     pub fn reload_errors(&self) -> impl Iterator<Item = &str> {
-        [self.shader_error.as_deref(), self.profile.error.as_deref()]
-            .into_iter()
-            .flatten()
+        [
+            self.shader_error.as_deref(),
+            self.profile.error.as_deref(),
+            self.scene_drawer.surface_error(),
+        ]
+        .into_iter()
+        .flatten()
     }
 
-    /// Reads the shaders and the profile again when they changed, in development builds.
+    /// Reads the shaders, the profile and the surfaces of the models again when they changed, in
+    /// development builds.
     pub fn reload_changed_files(&mut self) {
         if !cfg!(debug_assertions) || self.last_reload_check.elapsed() < RELOAD_CHECK_INTERVAL {
             return;
         }
         self.last_reload_check = Instant::now();
         self.profile.reload_if_changed();
+        self.scene_drawer.reload_surfaces();
         if self.shader_sources.reload() {
             self.compile_shaders();
         }

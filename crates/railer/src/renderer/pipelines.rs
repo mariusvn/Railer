@@ -33,6 +33,11 @@ pub const HORIZON_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 
 const COLOR_IMAGE: wgpu::BindingType =
     image_type(wgpu::TextureSampleType::Float { filterable: true });
+const IMAGE_ARRAY: wgpu::BindingType = wgpu::BindingType::Texture {
+    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+    view_dimension: wgpu::TextureViewDimension::D2Array,
+    multisampled: false,
+};
 const DEPTH_IMAGE: wgpu::BindingType = image_type(wgpu::TextureSampleType::Depth);
 const SAMPLER: wgpu::BindingType = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
 const UNIFORMS: wgpu::BindingType = wgpu::BindingType::Buffer {
@@ -66,8 +71,8 @@ pub struct BindGroupLayouts {
     /// Group 0 of nearly every shader, see frame_uniforms.rs.
     pub frame: wgpu::BindGroupLayout,
     pub ground: wgpu::BindGroupLayout,
-    /// Base colours of the meshes: all of them, or a single one without texture arrays. Group 3 of
-    /// the shaders that draw meshes.
+    /// Base colours of the meshes: all of them, or a single one without texture arrays. Then the
+    /// textures of the surfaces. Group 3 of the shaders that draw meshes.
     pub material: wgpu::BindGroupLayout,
     pub has_texture_array: bool,
     /// The views culled together, then a draw group: groups 0 and 1 of the culling.
@@ -130,6 +135,9 @@ impl BindGroupLayouts {
                 entries: &[
                     material_entry(0, COLOR_IMAGE, texture_count),
                     material_entry(1, SAMPLER, None),
+                    material_entry(2, IMAGE_ARRAY, None),
+                    material_entry(3, IMAGE_ARRAY, None),
+                    material_entry(4, SAMPLER, None),
                 ],
             }),
             has_texture_array,
@@ -597,6 +605,7 @@ impl Pipelines {
                     "common.wgsl",
                     "geometry_buffer.wgsl",
                     "mesh.wgsl",
+                    "model_surfaces.wgsl",
                     "geometry.wgsl",
                 ]),
                 &create_module(&["common.wgsl", "geometry_buffer.wgsl", "ground.wgsl"]),
@@ -734,6 +743,7 @@ impl Pipelines {
                     "surface_lighting.wgsl",
                     "lamps.wgsl",
                     "mesh.wgsl",
+                    "model_surfaces.wgsl",
                     "transparent.wgsl",
                 ]),
             ),

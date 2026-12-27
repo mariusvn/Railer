@@ -20,7 +20,13 @@ struct MeshVertex {
     // The transforms start from the corner of this cube of the world.
     @location(13) cell: vec3<i32>,
     @location(14) texture_index: u32,
+    // See `Surface::record` in model_surfaces.rs: the layer plus one and a flag, the repetitions per
+    // metre, then the relief and the colour. Zeros without a surface.
+    @location(15) surface: vec3<u32>,
 }
+
+// The texture coordinates are metres on the surface, to the right and upwards.
+const SURFACE_IS_MAPPED: u32 = 256u;
 
 struct MeshFragment {
     @builtin(position) position: vec4<f32>,
@@ -36,6 +42,10 @@ struct MeshFragment {
     @location(7) @interpolate(flat) texture_index: u32,
     // 0 for the static meshes, which are never turned: platforms, buildings and track. Otherwise 1.
     @location(8) @interpolate(flat) is_model: u32,
+    // In metres, in the axes of the node, which the surface follows.
+    @location(9) surface_position: vec3<f32>,
+    @location(10) surface_normal: vec3<f32>,
+    @location(11) @interpolate(flat) surface: vec3<u32>,
 }
 
 // To positions relative to the camera. Each column of the result holds one row of the transform.
@@ -102,6 +112,19 @@ fn vertex_mesh(vertex: MeshVertex) -> MeshFragment {
     fragment.texture_index = vertex.texture_index;
     fragment.is_model = u32(any(vertex.transform_x.xyz != vec3<f32>(1.0, 0.0, 0.0))
         || any(vertex.transform_z.xyz != vec3<f32>(0.0, 0.0, 1.0)));
+
+    let scale = vec3<f32>(length(axis_x), length(axis_y), length(axis_z));
+    fragment.surface_position = vertex.position * scale;
+    fragment.surface_normal = vertex.normal / scale;
+    fragment.surface = vertex.surface;
+    if (vertex.surface.x & SURFACE_IS_MAPPED) != 0u {
+        fragment.surface_position = vec3<f32>(vertex.texture_coordinates, 0.0);
+        fragment.surface_normal = vec3<f32>(0.0, 0.0, 1.0);
+    }
+    // Too thin for it.
+    if vertex.half_width > 0.0 {
+        fragment.surface = vec3<u32>(0u);
+    }
     return fragment;
 }
 

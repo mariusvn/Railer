@@ -9,7 +9,7 @@ use railer_sim::format::track::{NodeKind, SegmentEnd, SegmentId, Side, TrackFile
 use railer_sim::track::{SegmentGeometry, Track, TrackPose};
 
 use crate::renderer::{
-    BedChunk, BedVertex, RAIL_PERIOD, Sleeper, StaticMesh, StaticMeshPart, Vertex,
+    BedChunk, BedVertex, RAIL_PERIOD, Sleeper, StaticMesh, StaticMeshPart, Surface, Vertex,
 };
 
 /// Each mesh covers this length of track, so that the renderer can skip those out of view.
@@ -126,6 +126,7 @@ pub struct Material {
     /// Of a window lit from inside at night, see `StaticMeshPart`. Zero for anything else.
     pub night_luminance: f32,
     pub casts_shadow: bool,
+    pub surface: Option<Surface>,
 }
 
 // The texture of the rails is 0.6 on average, for both.
@@ -135,6 +136,7 @@ static RAIL_HEAD: Material = Material {
     roughness: 0.25,
     night_luminance: 0.0,
     casts_shadow: true,
+    surface: None,
 };
 static RAIL_SIDE: Material = Material {
     base_color: [0.317, 0.167, 0.092],
@@ -142,6 +144,7 @@ static RAIL_SIDE: Material = Material {
     roughness: 0.85,
     night_luminance: 0.0,
     casts_shadow: true,
+    surface: None,
 };
 static COPPER: Material = Material {
     base_color: [0.35, 0.20, 0.13],
@@ -149,6 +152,7 @@ static COPPER: Material = Material {
     roughness: 0.5,
     night_luminance: 0.0,
     casts_shadow: false,
+    surface: None,
 };
 static GALVANISED_STEEL: Material = Material {
     base_color: [0.38, 0.39, 0.39],
@@ -156,6 +160,7 @@ static GALVANISED_STEEL: Material = Material {
     roughness: 0.6,
     night_luminance: 0.0,
     casts_shadow: true,
+    surface: Some(Surface::new("galvanised_steel", 0.5, 1.0, 1.0)),
 };
 
 /// Everything the renderer draws for the tracks of a route.
@@ -1056,12 +1061,28 @@ fn add_portal_arms(builder: &mut MeshBuilder, pose: &TrackPose, stagger: f64) {
 
 const QUAD_INDICES: [u32; 6] = [0, 1, 2, 0, 2, 3];
 
+/// Metres to the right and upwards on a flat surface, seen from outside: where its texture goes. The
+/// same for all the faces of a mesh that are in the same direction, so that the texture goes on from
+/// one to the next.
+fn surface_coordinates(position: DVec3, normal: DVec3) -> DVec2 {
+    /// Of a level surface, whose texture follows the east.
+    const LOWEST_SLOPE: f64 = 0.02;
+    let normal = normal.normalize_or(DVec3::Y);
+    let level = DVec3::Y.cross(normal);
+    let right = if level.length() < LOWEST_SLOPE {
+        DVec3::X
+    } else {
+        level.normalize()
+    };
+    DVec2::new(position.dot(right), position.dot(normal.cross(right)))
+}
+
 /// `axis_offset` and `half_width` are those of a thin object, see `Vertex`. Zero for anything else.
 pub fn vertex(position: DVec3, normal: DVec3, axis_offset: DVec3, half_width: f64) -> Vertex {
     Vertex {
         position: position.as_vec3().to_array(),
         normal: normal.as_vec3().normalize_or(Vec3::Y).to_array(),
-        texture_coordinates: [0.0; 2],
+        texture_coordinates: surface_coordinates(position, normal).as_vec2().to_array(),
         axis_offset: axis_offset.as_vec3().to_array(),
         half_width: half_width as f32,
     }
@@ -1116,6 +1137,15 @@ impl MeshBuilder {
             corners.map(|corner| vertex(corner - origin, normal, DVec3::ZERO, 0.0)),
             QUAD_INDICES,
         );
+    }
+
+    /// The same, with the place of each corner on the texture: metres to the right and upwards.
+    pub fn add_mapped_quad(&mut self, material: &'static Material, corners: [(DVec3, DVec2); 4]) {
+        let first = self.vertices.len();
+        self.add_quad(material, corners.map(|(corner, _)| corner));
+        for (vertex, (_, place)) in self.vertices[first..].iter_mut().zip(corners) {
+            vertex.texture_coordinates = place.as_vec2().to_array();
+        }
     }
 
     /// The points go forward. A rail that carries no wheel has a rusty top.
@@ -1175,7 +1205,8 @@ impl MeshBuilder {
             if is_front {
                 corners.reverse();
             }
-            self.add_quad(&RAIL_SIDE, corners);
+            // A single place of the texture of the rails.
+            self.add_mapped_quad(&RAIL_SIDE, corners.map(|corner| (corner, DVec2::ZERO)));
         }
     }
 
@@ -1274,6 +1305,7 @@ impl MeshBuilder {
                     roughness: material.roughness,
                     night_luminance: material.night_luminance,
                     casts_shadow: material.casts_shadow,
+                    surface: material.surface,
                 }
             })
             .collect();

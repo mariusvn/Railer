@@ -62,10 +62,13 @@ fn fragment_glass(
     @builtin(front_facing) front_facing: bool,
 ) -> @location(0) vec4<f32> {
     let outward_normal = normalize(fragment.normal);
-    let normal = select(-outward_normal, outward_normal, front_facing);
-    let roughness = filtered_roughness(fragment.material.y, outward_normal);
+    let surface = apply_surface(fragment, outward_normal);
+    let normal = select(-surface.normal, surface.normal, front_facing);
+    let roughness =
+        filtered_roughness(fragment.material.y * surface.roughness_factor, surface.normal);
     let base_color = fragment.base_color
-        * sample_base_color(fragment.texture_index, fragment.texture_coordinates);
+        * sample_base_color(fragment.texture_index, fragment.texture_coordinates)
+        * vec4<f32>(surface.color_factor, 1.0);
     let light = reflect_light(
         fragment.camera_relative_position,
         normal,

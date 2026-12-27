@@ -5,7 +5,7 @@ use glam::{DVec2, DVec3};
 use railer_sim::format::track::{Platform, SegmentId, Side};
 use railer_sim::track::{SegmentGeometry, Track, TrackPose};
 
-use crate::renderer::StaticMesh;
+use crate::renderer::{StaticMesh, Surface};
 use crate::track_mesh::{Material, MeshBuilder};
 
 /// Metres of platform in one mesh.
@@ -48,21 +48,30 @@ const LINE_START: f64 = 1.00;
 pub const LINE_END: f64 = 1.12;
 pub const KERB_WIDTH: f64 = 0.12;
 
-const fn matte(red: f32, green: f32, blue: f32) -> Material {
+/// Metres along the platform: a whole number of times the size of each texture below, which starts
+/// again without a seam.
+const SURFACE_PERIOD: f64 = 10.0;
+const CONCRETE: Surface = Surface::new("concrete_wall", 2.5, 1.0, 0.8);
+const SMOOTH_CONCRETE: Surface = Surface::new("concrete_wall", 2.5, 0.6, 0.6);
+/// Its fine grain is that of worn asphalt.
+const ASPHALT_GRAIN: Surface = Surface::new("cast_metal", 0.5, 1.0, 0.6);
+
+const fn matte(surface: Surface, red: f32, green: f32, blue: f32) -> Material {
     Material {
         base_color: [red, green, blue],
         metallic: 0.0,
         roughness: 0.9,
         night_luminance: 0.0,
         casts_shadow: true,
+        surface: Some(surface),
     }
 }
 
-static WALL: Material = matte(0.33, 0.31, 0.28);
-static COPING: Material = matte(0.50, 0.48, 0.44);
-static TACTILE_STRIP: Material = matte(0.60, 0.59, 0.55);
-static WHITE_LINE: Material = matte(0.75, 0.75, 0.73);
-static ASPHALT: Material = matte(0.075, 0.075, 0.078);
+static WALL: Material = matte(CONCRETE, 0.33, 0.31, 0.28);
+static COPING: Material = matte(CONCRETE, 0.50, 0.48, 0.44);
+static TACTILE_STRIP: Material = matte(SMOOTH_CONCRETE, 0.60, 0.59, 0.55);
+static WHITE_LINE: Material = matte(ASPHALT_GRAIN, 0.75, 0.75, 0.73);
+static ASPHALT: Material = matte(ASPHALT_GRAIN, 0.075, 0.075, 0.078);
 
 /// A cross-section of a platform.
 pub struct Section {
@@ -73,6 +82,8 @@ pub struct Section {
     pub width: f64,
     /// Bottom of the walls, below the edge.
     foot: f64,
+    /// Metres along the segment.
+    distance: f64,
 }
 
 /// Another track beside the platform, where the cross-section meets it.
@@ -204,6 +215,7 @@ pub fn section_at(
         outward,
         width: width_at(track, chords, platform, edge, outward),
         foot: height - WALL_FOOT,
+        distance,
     }
 }
 
@@ -308,11 +320,26 @@ impl Section {
     fn back_foot(&self) -> DVec2 {
         DVec2::new(self.width, -self.foot)
     }
+
+    /// Metres from the edge to a point of the profile, along it: negative down the front wall.
+    fn distance_around(&self, point: DVec2) -> f64 {
+        if point.x < self.width {
+            point.x + point.y
+        } else {
+            point.x - point.y
+        }
+    }
 }
 
 fn add_piece(builder: &mut MeshBuilder, side: Side, start: &Section, end: &Section) {
     let start_profile = profile(start);
     let end_profile = profile(end);
+    let texture_start = (start.distance / SURFACE_PERIOD).floor() * SURFACE_PERIOD;
+    let corner = |section: &Section, point: DVec2| {
+        let along = section.distance - texture_start;
+        let place = DVec2::new(along, section.distance_around(point));
+        (section.place(point), place)
+    };
     for (index, (point, material)) in start_profile.into_iter().enumerate() {
         let next = start_profile
             .get(index + 1)
@@ -328,10 +355,10 @@ fn add_piece(builder: &mut MeshBuilder, side: Side, start: &Section, end: &Secti
                 material,
                 side,
                 [
-                    start.place(point),
-                    end.place(end_profile[index].0),
-                    end.place(end_next),
-                    start.place(next),
+                    corner(start, point),
+                    corner(end, end_profile[index].0),
+                    corner(end, end_next),
+                    corner(start, next),
                 ],
             );
         }
@@ -345,7 +372,8 @@ fn add_end(builder: &mut MeshBuilder, side: Side, section: &Section, is_last: bo
         (&WALL, COPING_OVERHANG, section.width, -section.foot, 0.0),
     ] {
         let mut corners = [(right, bottom), (left, bottom), (left, top), (right, top)]
-            .map(|(distance, height)| section.place(DVec2::new(distance, height)));
+            .map(|(distance, height)| DVec2::new(distance, height))
+            .map(|place| (section.place(place), place));
         if is_last {
             corners.reverse();
         }
@@ -358,12 +386,12 @@ fn add_quad_on_side(
     builder: &mut MeshBuilder,
     material: &'static Material,
     side: Side,
-    mut corners: [DVec3; 4],
+    mut corners: [(DVec3, DVec2); 4],
 ) {
     if side == Side::Right {
         corners.reverse();
     }
-    builder.add_quad(material, corners);
+    builder.add_mapped_quad(material, corners);
 }
 
 #[cfg(test)]

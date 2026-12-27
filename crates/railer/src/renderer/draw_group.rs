@@ -45,7 +45,8 @@ pub struct DrawRecord {
     /// Set by the group.
     pub bucket: u32,
     pub casts_shadow: u32,
-    pub padding: [u32; 3],
+    /// See `Surface::record`. Zeros without a surface.
+    pub surface: [u32; 3],
 }
 
 impl DrawRecord {
@@ -70,6 +71,9 @@ impl DrawRecord {
             emitted_luminance: material.emitted_luminance,
             lamp_illuminance,
             cell: cell.to_array(),
+            surface: material
+                .surface
+                .map_or([0; 3], |surface| surface.record(false)),
             ..Self::zeroed()
         }
     }
@@ -106,6 +110,34 @@ const DEPTH_ONLY_ATTRIBUTES: [wgpu::VertexAttribute; 4] = [
     ),
 ];
 
+const MESH_ATTRIBUTES: [wgpu::VertexAttribute; 11] = [
+    record_attribute(1, ROW, 0),
+    record_attribute(2, ROW, ROW_SIZE),
+    record_attribute(3, ROW, 2 * ROW_SIZE),
+    record_attribute(8, ROW, 3 * ROW_SIZE),
+    record_attribute(9, ROW, 4 * ROW_SIZE),
+    record_attribute(10, ROW, 5 * ROW_SIZE),
+    record_attribute(11, ROW, offset_of!(DrawRecord, base_color)),
+    // With the three numbers that follow it.
+    record_attribute(12, ROW, offset_of!(DrawRecord, metallic)),
+    record_attribute(
+        13,
+        wgpu::VertexFormat::Sint32x3,
+        offset_of!(DrawRecord, cell),
+    ),
+    record_attribute(
+        14,
+        wgpu::VertexFormat::Uint32,
+        offset_of!(DrawRecord, texture),
+    ),
+    // The last place that every graphics card has.
+    record_attribute(
+        15,
+        wgpu::VertexFormat::Uint32x3,
+        offset_of!(DrawRecord, surface),
+    ),
+];
+
 pub const DEPTH_ONLY_VERTEX_BUFFERS: [Option<wgpu::VertexBufferLayout<'static>>; 2] = [
     Some(wgpu::VertexBufferLayout {
         array_stride: size_of::<Vertex>() as wgpu::BufferAddress,
@@ -134,18 +166,7 @@ pub const MESH_VERTEX_BUFFERS: [Option<wgpu::VertexBufferLayout<'static>>; 2] = 
     Some(wgpu::VertexBufferLayout {
         array_stride: size_of::<DrawRecord>() as wgpu::BufferAddress,
         step_mode: wgpu::VertexStepMode::Instance,
-        attributes: &wgpu::vertex_attr_array![
-            1 => Float32x4,
-            2 => Float32x4,
-            3 => Float32x4,
-            8 => Float32x4,
-            9 => Float32x4,
-            10 => Float32x4,
-            11 => Float32x4,
-            12 => Float32x4,
-            13 => Sint32x3,
-            14 => Uint32,
-        ],
+        attributes: &MESH_ATTRIBUTES,
     }),
 ];
 

@@ -49,6 +49,7 @@ pub fn build_sphere() -> StaticMesh {
             roughness: 1.0,
             night_luminance: 0.0,
             casts_shadow: false,
+            surface: None,
         }],
     }
 }
@@ -68,6 +69,7 @@ pub fn place_spheres(camera: &Camera) -> impl Iterator<Item = (Mat4, Material)> 
             emitted_luminance: 0.0,
             double_sided: false,
             is_glass: false,
+            surface: None,
         };
         (Mat4::from_translation(orientation * center), material)
     })

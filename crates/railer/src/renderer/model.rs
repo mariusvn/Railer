@@ -6,11 +6,13 @@ use std::sync::Arc;
 
 use anyhow::{Context, ensure};
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec3};
 use gltf::image::{Data as ImageData, Source as ImageSource};
 use gltf::material::AlphaMode;
 use gltf::mesh::Mode;
 use serde::Serialize;
+
+use super::model_surfaces::Surface;
 
 /// Dimensions are in metres, in model space.
 #[derive(Serialize)]
@@ -59,6 +61,7 @@ const DEFAULT_LAMP_LUMINANCE: f32 = 20_000.0;
 pub struct Vertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
+    /// Of the base colour texture. In static meshes, metres on the surface, see `Surface::record`.
     pub texture_coordinates: [f32; 2],
     /// From the axis of a thin object, such as a wire or a rail, to this vertex. The object is
     /// widened around its axis when it would be less than one pixel wide.
@@ -116,6 +119,7 @@ impl ModelData {
             emitted_luminance: 0.0,
             double_sided: false,
             is_glass: false,
+            surface: None,
         };
         Self {
             summary: Arc::new(ModelSummary {
@@ -131,7 +135,6 @@ impl ModelData {
                 name: "plate".to_owned(),
                 transform: Mat4::IDENTITY,
                 detail_levels: vec![DetailLevel {
-                    transform: Mat4::IDENTITY,
                     primitives: vec![DrawnPrimitive {
                         index_range: 0..indices.len() as u32,
                         base_vertex: 0,
@@ -163,9 +166,8 @@ pub struct DrawnNode {
     pub sphere_radius: f32,
 }
 
+/// Its vertices are in node space.
 pub struct DetailLevel {
-    /// From the space of its vertices to node space.
-    pub transform: Mat4,
     pub primitives: Vec<DrawnPrimitive>,
 }
 
@@ -186,6 +188,8 @@ pub struct Material {
     pub emitted_luminance: f32,
     pub double_sided: bool,
     pub is_glass: bool,
+    /// Not in the model file: the scene drawer finds it from the name of the material.
+    pub surface: Option<Surface>,
 }
 
 pub struct MaterialData {
@@ -248,6 +252,7 @@ fn read_model(
             emitted_luminance: 0.0,
             double_sided: false,
             is_glass: false,
+            surface: None,
         },
         surface_color: [1.0; 4],
         base_color_image: None,
@@ -362,6 +367,7 @@ fn read_material(
             emitted_luminance,
             double_sided: material.double_sided(),
             is_glass: material.alpha_mode() == AlphaMode::Blend,
+            surface: None,
         },
         surface_color,
         base_color_image,
@@ -397,6 +403,7 @@ struct ReducedNode {
     level: u32,
     /// From node space to model space.
     transform: Mat4,
+    vertices: Range<usize>,
     primitives: Vec<DrawnPrimitive>,
 }
 
@@ -455,6 +462,7 @@ impl ModelReader<'_> {
                     part_name: part_name.to_owned(),
                     level,
                     transform,
+                    vertices: first_vertex..self.vertices.len(),
                     primitives,
                 });
             } else {
@@ -513,10 +521,7 @@ impl ModelReader<'_> {
         self.drawn_nodes.push(DrawnNode {
             name: name.to_owned(),
             transform,
-            detail_levels: vec![DetailLevel {
-                transform: Mat4::IDENTITY,
-                primitives,
-            }],
+            detail_levels: vec![DetailLevel { primitives }],
             sphere_center,
             sphere_radius,
         });
@@ -531,10 +536,20 @@ impl ModelReader<'_> {
                 .iter_mut()
                 .find(|node| node.name == *part_name)
             {
-                Some(node) => node.detail_levels.push(DetailLevel {
-                    transform: node.transform.inverse() * reduced_node.transform,
-                    primitives: reduced_node.primitives,
-                }),
+                Some(node) => {
+                    // The surface would move with the level if each one had its own axes.
+                    let to_part = node.transform.inverse() * reduced_node.transform;
+                    let normals_to_part = Mat3::from_mat4(to_part).inverse().transpose();
+                    for vertex in &mut self.vertices[reduced_node.vertices] {
+                        let position = to_part.transform_point3(Vec3::from(vertex.position));
+                        let normal = normals_to_part * Vec3::from(vertex.normal);
+                        vertex.position = position.to_array();
+                        vertex.normal = normal.normalize_or(Vec3::Y).to_array();
+                    }
+                    node.detail_levels.push(DetailLevel {
+                        primitives: reduced_node.primitives,
+                    });
+                }
                 None => log::warn!(
                     "{identifier}: {part_name}_LOD{} is ignored, {part_name} has no mesh",
                     reduced_node.level
@@ -669,7 +684,8 @@ mod tests {
         // The reduced level takes the place of the part, wherever the part is.
         let levels = &model.drawn_nodes[0].detail_levels;
         assert_eq!(levels.len(), 2);
-        let corner = levels[1].transform.transform_point3(Vec3::X);
+        let corner = levels[1].primitives[0].base_vertex as usize + 1;
+        let corner = Vec3::from(model.vertices[corner].position);
         assert!(corner.distance(Vec3::new(-50.0, 0.0, 0.0)) < 1e-4);
         assert_eq!(model.vertices[0].normal, [0.0, 0.0, 1.0]);
 
