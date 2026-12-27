@@ -212,7 +212,9 @@ impl Cab {
             };
             let mut light = InstanceLight {
                 lamp_illuminance,
-                is_highlighted: node.part.is_some() && node.part == highlighted_part,
+                is_highlighted: node
+                    .part
+                    .is_some_and(|part| Some(self.usable_part(part)) == highlighted_part),
                 ..Default::default()
             };
             if let Some(part_index) = node.part {

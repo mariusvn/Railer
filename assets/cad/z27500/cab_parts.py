@@ -82,9 +82,9 @@ def indicator(node, represents, column, row, place=ESTIMATED):
     return Part(node, on("centre", 128 + COLUMNS[column], 45 + ROWS[row], 7.6), represents, place=place, note="on the indicator box; which square is a guess")
 
 
-def kvb(node, x, y, lift, note, parent=""):
-    """Lamp of the KVB panel, which the engine does not know yet."""
-    return Part(node, on("centre", KVB[0] + x, KVB[1] + y, lift), None, note=note, parent=parent)
+def kvb(node, represents, x, y, lift, note, parent=""):
+    """Lamp of the KVB panel."""
+    return Part(node, on("centre", KVB[0] + x, KVB[1] + y, lift), represents, note=note, parent=parent)
 
 
 LEFTWARDS = (1, 0, 0)
@@ -117,13 +117,13 @@ PARTS = [
     indicator("lamp_wheel_slide", "WheelSlideLamp", 2, 1),
     Part("screen_information", on("outer_right", 53, 26, 9.4), "InformationScreen", note="228 x 174 mm"),
     Part("screen_kvb", on("centre", -31, -58, 6.6), "KvbScreen", note="79 x 17 mm, over both windows of the KVB panel"),
-    kvb("lamp_signal", *KVB_SIGNAL, 9, "round lamp LS(SF) of the KVB panel, under its hood: signal to acknowledge"),
-    kvb("lamp_kvb_speed", *KVB_LAMPS["speed"], 6.1, "lamp V: too fast"),
-    kvb("lamp_kvb_brake", *KVB_LAMPS["brake"], 6.1, "lamp of the brake symbol: emergency braking"),
-    kvb("lamp_kvb_ground", *KVB_LAMPS["ground"], 6.1, "PANNE SOL: failure on the track"),
-    kvb("lamp_kvb_train", *KVB_LAMPS["train"], 6.1, "PANNE ENGIN: failure on the train"),
-    button("button_kvb_pass", None, "centre", KVB[0] + KVB_BUTTONS["FC"], KVB[1] + KVB_BUTTON_ROW, 0.0025, KVB_CAP_TOP, "chequered button BP(FC), pressed in; the travel is estimated"),
-    kvb("lamp_kvb_pass", KVB_BUTTONS["FC"], KVB_BUTTON_ROW, KVB_CAP_TOP, "face of this button, white and red; it moves with it", "button_kvb_pass"),
+    kvb("lamp_signal", "ClosedSignalLamp", *KVB_SIGNAL, 9, "round lamp LS(SF) of the KVB panel, under its hood: signal to acknowledge"),
+    kvb("lamp_kvb_speed", "KvbSpeedLamp", *KVB_LAMPS["speed"], 6.1, "lamp V: too fast"),
+    kvb("lamp_kvb_brake", "KvbBrakeLamp", *KVB_LAMPS["brake"], 6.1, "lamp of the brake symbol: emergency braking"),
+    kvb("lamp_kvb_ground", "KvbGroundLamp", *KVB_LAMPS["ground"], 6.1, "PANNE SOL: failure on the track"),
+    kvb("lamp_kvb_train", "KvbTrainLamp", *KVB_LAMPS["train"], 6.1, "PANNE ENGIN: failure on the train"),
+    button("button_kvb_pass", "PassClosedSignal", "centre", KVB[0] + KVB_BUTTONS["FC"], KVB[1] + KVB_BUTTON_ROW, 0.0025, KVB_CAP_TOP, "chequered button BP(FC), pressed in; the travel is estimated"),
+    kvb("lamp_kvb_pass", "KvbPassLamp", KVB_BUTTONS["FC"], KVB_BUTTON_ROW, KVB_CAP_TOP, "face of this button, white and red; it moves with it", "button_kvb_pass"),
     indicator("lamp_line_breaker_order", None, 1, 0),
     indicator("lamp_traction_off", None, 2, 0),
     indicator("lamp_brake_released", None, 3, 5),
