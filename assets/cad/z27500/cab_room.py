@@ -11,6 +11,7 @@ from .cab_bulkhead import bulkhead
 from .cab_desk import OUTER_FOOT, OUTER_HEAD
 from .cab_dials import breaker_places, isolating_switch_places
 from .cab_frame import BULKHEAD, CEILING, DESK_FOOT, DESK_HEIGHT, FLOOR, OUTER_JOINT, OVERHEAD_EDGE, PANELS, Panel, cross, subtract
+from .cab_letters import letters
 from .cab_seat import seat
 from .cab_shapes import (
     at_height, collar, curve, disc, facing, fixed_button, flat_normal, frame, knob, louvres, on_panel, pane, panel_plate, plate, prints,
@@ -303,6 +304,10 @@ def overhead_panels(level):
             screw(left, u, v)
         for u, v in ((30, 9), (628, 47), (130, 380), (540, 400)):
             screw(right, u, v)
+        speed_limit = FacetMesh()
+        for triangle in letters():
+            speed_limit.polygon("sticker_red", at_height(triangle, 0.25))
+        right.add(tilted(speed_limit, 130, 124, 6))
         # Clips of the notice.
         for x, y in ((-122, 28), (122, 28), (-122, -28), (122, -28)):
             stud = FacetMesh()
