@@ -4,9 +4,11 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from signal_shapes import bolt, box, ladder, lettering, prism, rounded_rectangle  # noqa: E402
+from signal_shapes import APPEARANCES, bolt, box, ladder, lettering, prism, rounded_rectangle  # noqa: E402
 from structure_shapes import Structure, arc, pipe, round_bar  # noqa: E402
 
+# Weathered light grey of the masts and gantries of Sète.
+APPEARANCES.update({"signal_mast": ("#858783", 0.1, 0.65), "gantry_steel": ("#96948F", 0.1, 0.65)})
 # The game stands them at the foot of the ballast, this far below the top of the rails.
 GROUND = 0.75
 # Platform of the mast: the yellow lamp, 0.42 m higher, comes 3.67 m above the rails.
@@ -122,7 +124,7 @@ def dwarf_base(level):
     structure.add("plate_black", box((x - half_x, x + half_x), (DWARF_FRONT, DWARF_FRONT + 0.004), (h - half_h, h + half_h)))
     if level < 2:
         base_plate(structure, 0.17, 0.14, foot, level)
-        structure.add("plate_white", *lettering("N", (x - 0.035, h), 0.125, DWARF_FRONT + 0.004, 0.09), *lettering("f", (x + 0.065, h - 0.02), 0.085, DWARF_FRONT + 0.004, 0.08), plain=True)
+        structure.add("plate_white", *lettering("N", (x - 0.03, h), 0.125, DWARF_FRONT + 0.004, 0.09), *lettering("f", (x + 0.055, h - 0.02), 0.085, DWARF_FRONT + 0.004, 0.08), plain=True)
     if level == 0:
         structure.add("signal_mast", *(box((-0.24, 0.24), (0.07, DWARF_FRONT), (h + shift - 0.012, h + shift + 0.012)) for shift in (-0.05, 0.05)))
         structure.add("galvanised_steel", *(bolt((x + across, DWARF_FRONT + 0.004, h + up), radius=0.007, length=0.003) for across, up in ((-0.1, 0.068), (0.1, -0.068))))

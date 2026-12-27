@@ -100,6 +100,21 @@
         "poster_frame": (surface: "painted_metal", size_metres: 0.5, relief: 0.8, color: 0.6),
         "seat_beige": (surface: "smooth_plastic", size_metres: 0.3, relief: 1.0, color: 0.7),
 
+        // Signals: masts, gantries, plates and what lies in the track
+        "signal_mast": (surface: "old_paint", size_metres: 0.6, relief: 0.6, color: 0.7),
+        "gantry_steel": (surface: "old_paint", size_metres: 0.9, relief: 0.6, color: 0.8),
+        "signal_platform": (surface: "perforated_sheet", size_metres: 0.2, relief: 1.0, color: 0.9),
+        "signal_box": (surface: "painted_metal", size_metres: 0.5, relief: 1.0, color: 0.7),
+        "sign_housing": (surface: "painted_metal", size_metres: 0.5, relief: 1.0, color: 0.7),
+        "plate_white": (surface: "smooth_plastic", size_metres: 0.4, relief: 0.4, color: 0.3),
+        "plate_black": (surface: "smooth_plastic", size_metres: 0.4, relief: 0.4, color: 0.3),
+        "sign_cream": (surface: "smooth_plastic", size_metres: 0.4, relief: 0.4, color: 0.3),
+        "plate_back": (surface: "galvanised_steel", size_metres: 0.4, relief: 0.8, color: 0.8),
+        "crocodile_steel": (surface: "dirty_steel", size_metres: 0.5, relief: 1.0, color: 1.0),
+        "crocodile_contact": (surface: "worn_steel", size_metres: 0.2, relief: 0.6, color: 0.8),
+        "crocodile_insulator": (surface: "rubber", size_metres: 0.25, relief: 1.0, color: 1.0),
+        "balise_yellow": (surface: "painted_metal", size_metres: 0.35, relief: 0.8, color: 0.8),
+
         // Stations, second version
         "carved_limestone": (surface: "carved_stone", size_metres: 1.2, relief: 1.0, color: 1.0),
         "carved_grey_stone": (surface: "carved_stone", size_metres: 1.2, relief: 1.0, color: 1.0),
