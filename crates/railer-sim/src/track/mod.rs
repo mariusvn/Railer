@@ -15,6 +15,7 @@ use crate::format::track::{
 };
 pub use geometry::{SegmentGeometry, TrackPose};
 pub use line::{PathPlatform, PathSection};
+pub(crate) use path::Destination;
 pub use path::{DirectedSegment, Direction, Path, TrackPosition};
 
 /// Largest gap accepted between two connected segments, in metres.

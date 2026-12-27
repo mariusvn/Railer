@@ -4,6 +4,7 @@ mod brake_pipe;
 mod crossings;
 mod doors;
 mod motion;
+mod signals;
 mod vehicle_forces;
 
 use crate::world::World;
@@ -15,6 +16,7 @@ pub const MODULES: &[fn(&mut World)] = &[
     vehicle_forces::step,
     motion::step,
     crossings::step,
+    signals::step,
 ];
 
 #[cfg(test)]
