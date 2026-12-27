@@ -26,6 +26,8 @@ mod scene;
 mod scenery_objects;
 mod settings;
 mod sign_painter;
+mod signal_placement;
+mod signal_scenery;
 mod simulation;
 mod sound_state;
 mod streaming;
