@@ -14,6 +14,8 @@
   /* Seen in every view, even without the driving display. */
   .alert { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; min-height: 44px; padding: 7px 14px; background: var(--window); border: 1px solid var(--warning); white-space: nowrap; }
   .alert strong { font-size: 18px; font-weight: 600; color: var(--warning); }
+  .alert button { width: 156px; }
+  .alert button.held { background: var(--hover); border-color: var(--text); }
   .alert.danger { border-color: var(--danger); }
   .alert.danger strong { color: var(--danger); }
   .alert .time-left { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--warning); }
@@ -267,7 +269,10 @@ const states = {
   clear: ["Clear line", 137, "S 93,7", "1.4 km", "clear", ["Active", 150]],
   caution: ["Next signal at caution", 137, "S 93,7", "620 m", "caution", ["Active", 150]],
   acknowledge: ["Signal to acknowledge", 131, "C721", "1.5 km", "stop", ["Active", 150, "Stop", "1.5 km"],
-    ["", `<strong>Signal closed ahead</strong><button>Acknowledge<span class="key">Enter</span></button><div class="time-left" style="width:62%"></div>`]],
+    ["", `<strong>Avertissement passed</strong><button>Acknowledge<span class="key">Enter</span></button><div class="time-left" style="width:62%"></div>`]],
+  // Only the release counts: the time goes on while the key is held.
+  acknowledgeHeld: ["Acknowledge key held", 131, "C721", "1.5 km", "stop", ["Active", 150, "Stop", "1.5 km"],
+    ["", `<strong>Avertissement passed</strong><button class="held">Release<span class="key">Enter</span></button><div class="time-left" style="width:41%"></div>`]],
   flashingCaution: ["Early caution", 137, "C721", "900 m", "flashingCaution", ["Active", 150]],
   slow: ["Slow announced", 126, "C721", "480 m", "slow", ["Active", 150]],
   reminder: ["Slow from the next signal", 42, "C786", "210 m", "reminder", ["Active", 150, "30 km/h", "210 m"]],

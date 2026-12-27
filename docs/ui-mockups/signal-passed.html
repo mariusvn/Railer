@@ -44,17 +44,17 @@
 <script src="signal-target.js"></script>
 <script>
 const element = id => document.getElementById(id);
-const release = [["Power lever to 0", "D or A"], ["Release the air brake", "W"]];
+const powerOff = ["Power lever to 0", "D or A"], release = ["Release the air brake", "W"];
 /* Target and lamps, what happened, facts, last step. The keys are those chosen in the options. */
 const states = {
   passed: ["Closed signal passed", "Train stopped by the speed control", ["C", ["red_1", "red_2"]], "Closed signal passed",
-    [["Signal", "C771, carré (absolute stop)"], ["Speed at the signal", "42 km/h"], ["Stopped", "86 m past it"]], [...release, ["On sight to the next signal, 30 km/h at most", ""]]],
+    [["Signal", "C771, carré (absolute stop)"], ["Speed at the signal", "42 km/h"], ["Stopped", "86 m past it"]], [powerOff, ["Press the chequered button (BP-FC)", "C"], release, ["On sight to the next signal, 30 km/h at most", ""]]],
   fast: ["Too fast before a closed signal", "Train stopped by the speed control", ["C", ["red_1", "red_2"]], "Too fast before a closed signal",
-    [["Speed", "97 km/h, 88 allowed"], ["Next signal", "C771, carré (absolute stop)"], ["Stopped", "160 m before it"]], [...release, ["Stop before the signal, wait until it opens", ""]]],
+    [["Speed", "99 km/h, 88 allowed"], ["Next signal", "C771, carré (absolute stop)"], ["Stopped", "160 m before it"]], [powerOff, release, ["Stop before the signal, wait until it opens", ""]]],
   limit: ["Above the speed limit", "Train stopped by the speed control", null, "Above the speed limit",
-    [["Speed", "104 km/h, 90 allowed"], ["Limit", "From KP 103.916"], ["Stopped", "KP 104.012"]], [...release, ["90 km/h at most", ""]]],
+    [["Speed", "104 km/h, 90 allowed"], ["Limit", "From KP 103.916"], ["Stopped", "KP 104.012"]], [powerOff, release, ["90 km/h at most", ""]]],
   acknowledge: ["Signal not acknowledged", "Train stopped by the signal repetition", ["A", ["yellow_1"]], "Signal not acknowledged",
-    [["Signal", "S 99,2, avertissement (caution)"], ["Time to answer", "5 s"], ["Stopped", "740 m past it"]], [["Acknowledge the signal", "Enter"], ...release, ["Be able to stop at the next signal", ""]]],
+    [["Signal", "S 99,2, avertissement (caution)"], ["Time to answer", "4 s"], ["Stopped", "740 m past it"]], [["Acknowledge: press, then release", "Enter"], ["Be able to stop at the next signal", ""]]],
 };
 function showState(name) {
   const [, heading, target, what, facts, steps] = states[name];

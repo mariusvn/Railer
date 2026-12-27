@@ -7,8 +7,8 @@ KVB panel of the Z 27500. Looked at, never copied:
 - https://www.era.europa.eu/system/files/2023-07/FR%2026.12.2016%20rapport_beatt_2016_012%20-%20Antibes.pdf, page 19: yellow and green digits, versions 5 and 6.
 Codes: SNCF S1C, IN 1493, article 203,
 - https://www.jonroma.net/media/rail/opdocs/world/france/S%201%20C%E2%80%93%20Re%CC%81pe%CC%81tition%20des%20signaux%20-%20Contro%CC%82les%20de%20vitesse%20et%20de%20franchissment.pdf
-Confirmed: places, windows, buttons, codes, which window shows which code, three green dashes on version 5, FC flashing after a closed signal.
-Estimated: version 5 on this train, codes against the right edge, colour of the lit lamps V and brake.
+Confirmed: places, windows, buttons, codes, which window shows which code, three dashes in both windows, FC flashing after a closed signal.
+Estimated: version 5 on this train, codes from the left, as in the table of article 203, colour of the lit lamps V and brake.
 -->
 <html lang="en">
 <head>
@@ -82,7 +82,7 @@ function screen(auxiliary, main) {
   const [width, height] = screenSize;
   return `<rect width="${width}" height="${height}" fill="#101213"/>` + [["auxiliary", auxiliary], ["main", main]].map(([name, code]) => {
     const { left, width: glassWidth, digit: size, glass, lit, unlit } = windows[name], step = size[0] * 1.32, first = left + (glassWidth - step * 2 - size[0]) / 2;
-    return `<rect x="${left}" y="1" width="${glassWidth}" height="${height - 2}" fill="${glass}"/>` + [...code.padStart(3)].map((character, index) => digit(first + index * step, (height - size[1]) / 2, size, character, lit, unlit)).join("");
+    return `<rect x="${left}" y="1" width="${glassWidth}" height="${height - 2}" fill="${glass}"/>` + [...code.padEnd(3)].map((character, index) => digit(first + index * step, (height - size[1]) / 2, size, character, lit, unlit)).join("");
   }).join("");
 }
 
@@ -107,7 +107,7 @@ function panel({ auxiliary = "", main = "", on = [] }) {
 
 const states = [
   ["No data yet", {}],
-  ["Line speed", { main: "---" }],
+  ["Line speed", { auxiliary: "---", main: "---" }],
   ["Temporary lower speed ahead", { auxiliary: "L" }],
   ["Closed signal announced, to acknowledge", { auxiliary: "00", on: ["signal"] }],
   ["Approaching the closed signal", { auxiliary: "00" }],
@@ -118,7 +118,7 @@ const states = [
 document.getElementById("panels").innerHTML = states.map(([title, state]) => `<div><h2>${title}</h2>${panel(state)}</div>`).join("");
 
 const codes = [
-  ["", "", "Off, no data, or data not accepted yet"], ["888", "888", "Self-test"], ["", "---", "Active. Lower speeds of the line change nothing"], ["L", "", "Temporary lower speed announced"], ["", "L", "Temporary lower speed"],
+  ["", "", "Off, no data, or data not accepted yet"], ["888", "888", "Self-test"], ["---", "---", "Active. Lower speeds of the line change nothing"], ["L", "", "Temporary lower speed announced"], ["", "L", "Temporary lower speed"],
   ["00", "", "Closed signal announced, 30 km/h near it"], ["000", "", "Closed signal announced, 10 km/h near it"], ["", "00", "30 km/h, can be shown with 00 or 000 on the left"], ["", "FU", "Emergency braking"],
 ];
 document.getElementById("codes").innerHTML = codes.map(([auxiliary, main, meaning]) => `<tr><td><svg viewBox="0 0 79 17" width="144" height="31">${screen(auxiliary, main)}</svg></td><td>${meaning}</td></tr>`).join("");
