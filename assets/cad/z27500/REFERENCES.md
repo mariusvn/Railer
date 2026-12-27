@@ -231,4 +231,4 @@ No drawing of the interior was found. The shell, the windows and the floors are 
 | Places, first class in M1 and second class in M2, toilets in both motor cars | | **assumed**: the layouts differ between regions |
 | Colours | blue violet and ochre fabrics, white shells, dark red panels | from the photos, by eye |
 
-Differences with the photos: the fabric has no printed pattern, the display always reads "BIENVENUE A BORD", and the notices are our own, without any logo.
+The printed pattern of the seats and the speckle of the tables come from the surfaces of the engine, by the names of the materials. Differences with the photos: the display always reads "BIENVENUE A BORD", and the notices are our own, without any logo.

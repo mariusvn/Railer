@@ -267,6 +267,7 @@ def luggage_tower(mesh, level, x, s, floor):
     if level:
         mesh.box(SHELL, (x - 130, x + 130), (s - 190, s + 190), (floor, floor + 1050), without=("bottom",))
         return
+
     def ring(z, grow, slope=0):
         outline = rounded([(x - 125 - grow, s - 180 - grow), (x + 125 + grow, s - 180 - grow), (x + 125 + grow, s + 180 + grow), (x - 125 - grow, s + 180 + grow)], 110, 3, closed=True)
         return [(px, py, z + slope * (py - s) / 180) for px, py in outline]

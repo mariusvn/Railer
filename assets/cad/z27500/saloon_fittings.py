@@ -377,7 +377,6 @@ def poster(mesh, s, x0, x1, z0, z1, seed):
 
 def end_partition(mesh, level, s, is_open, floor=AISLE_FLOOR):
     """Glass partition towards the gangway, with its sliding doors and the information display. Faces the front."""
-    top = 3150 + 20
     half = [(PASSAGE_HALF, floor), (lining(0, floor)[0], floor), *((lining(0, z)[0], z) for z in section_levels(floor, 3385)[1:]), (0, 3385), (0, PASSAGE_TOP), (PASSAGE_HALF, PASSAGE_TOP)]
     window = rounded([(PASSAGE_HALF + 70, PODIUM + 130), (760, PODIUM + 130), (1130, 1500), (1130, 2590), (PASSAGE_HALF + 70, 2590)], 190, 5, closed=True)
     if level:
@@ -432,27 +431,28 @@ def end_partition(mesh, level, s, is_open, floor=AISLE_FLOOR):
             button = (offset + 26, s + 64, floor + 1130)
             mesh.turned("interior_sign_green", "y", button, [(0, 0), (0, 56), (-22, 56), (-30, 46), (-30, 0)][::-1], 16)
     mesh.box(ALUMINIUM, (-PASSAGE_HALF - 46, PASSAGE_HALF + 46), (s - 22, s + 60), (PASSAGE_TOP, PASSAGE_TOP + 50))
-    display_header(mesh, s, top)
+    display_header(mesh, s)
 
 
-def display_header(mesh, s, top, number="2"):
+def display_header(mesh, s):
     """Lintel with the information display and the signs."""
     low = 2790
-    mesh.box("interior_wall", (-620, 620), (s - 60, s), (low, top - 60), without=("rear",))
+    mesh.box("interior_wall", (-620, 620), (s - 60, s), (low, 3110), without=("rear",))
     face = s - 60
     upright(mesh, "interior_display", face - 2, rectangle(-430, 330, low + 90, low + 230))
     dotted_text(mesh, "interior_display_text", face - 4, -404, low + 118, 7.4, "BIENVENUE A BORD")
-    class_sign(mesh, face - 2, -570, low + 40, number)
+    class_sign(mesh, face - 2, -570, low + 40, "2")
     toilet_sign(mesh, face - 2, 380, low + 105)
     mesh.turned("interior_display", "y", (0, face, low + 265), [(0, 0), (0, 26), (-8, 24), (-8, 0)][::-1], 12)
 
 
-TUNNEL = rounded([(1180, AISLE_FLOOR), (1180, 2690), (0, 2690)], 260, 4)
+# Inside the bellows, which are narrower at the bottom to leave room for the dampers.
+TUNNEL = [(790, AISLE_FLOOR), (900, 900), (974, 1080), (1069, 1280), (1154, 1460)] + rounded([(1180, 1640), (1180, 2690), (0, 2690)], 260, 4)
 
 
 def gangway_lining(mesh, level, first, last):
     """Inside of the folds between two cars, from the partition to just past the pivot."""
-    floor_sheet(mesh, "interior_floor_plate", -1180, 1180, first, last, AISLE_FLOOR)
+    floor_sheet(mesh, "interior_floor_plate", -TUNNEL[0][0], TUNNEL[0][0], first, last, AISLE_FLOOR)
     folds = 1 if level else 5
     length = (last - first - 120) / folds
 
@@ -545,7 +545,7 @@ def stairs(mesh, level, number):
 def cab_partition(mesh, level, s, number):
     """Back of the cab: a frosted door between two frosted panels. Faces the rear, made facing the front."""
     outline = [(lining(0, z)[0], z) for z in section_levels(HIGH_FLOOR, 3385)]
-    upright(mesh, "interior_wall", s, [(-x, z) for x, z in outline] [:0:-1] + [(-outline[0][0], HIGH_FLOOR), *outline])
+    upright(mesh, "interior_wall", s, [(-x, z) for x, z in outline[::-1]] + outline)
     if level:
         return
     for x0, x1 in ((-1010, -440), (-400, 400), (440, 1010)):
