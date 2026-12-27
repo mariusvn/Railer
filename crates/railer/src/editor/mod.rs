@@ -326,6 +326,12 @@ impl Editor {
             .commands
             .first()
             .context("commands: expected at least one")?;
+        // Half of the heights would give a wrong profile, without any sign of it.
+        let is_reading = self.import.as_ref().is_some_and(|job| !job.is_finished);
+        ensure!(
+            !is_reading || !request.commands.iter().any(EditCommand::needs_sources),
+            "the imported data is still being read: try again in a moment"
+        );
         let name = request.name.clone().unwrap_or_else(|| first.name());
         let layers = &self.layers;
         let mut outcome = EditOutcome::default();

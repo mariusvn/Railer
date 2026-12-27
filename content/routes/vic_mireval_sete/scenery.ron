@@ -1,0 +1,119 @@
+(
+    version: 1,
+    earthworks: (
+        slope_degrees: 34.0,
+        shoulder: 1.2,
+        ballast: 0.35,
+    ),
+    objects: [
+        (
+            id: 34916,
+            model: "structures/vic_mireval_shelter",
+            position: (3987.09, 4529.5),
+            height: Absolute(
+                metres: 2.76,
+            ),
+            heading_degrees: 134.1,
+        ),
+        (
+            id: 34917,
+            model: "structures/vic_mireval_shelter_left",
+            position: (3999.87, 4517.63),
+            height: Absolute(
+                metres: 2.76,
+            ),
+            heading_degrees: 314.1,
+        ),
+        (
+            id: 34918,
+            model: "structures/frontignan_station",
+            position: (712.27, -1678.06),
+            height: Absolute(
+                metres: 6.12,
+            ),
+            heading_degrees: 278.6,
+        ),
+        (
+            id: 34919,
+            model: "structures/frontignan_canal_bridge",
+            position: (715.9, -1751.19),
+            height: Absolute(
+                metres: 6.46,
+            ),
+            heading_degrees: 278.2,
+        ),
+        (
+            id: 34920,
+            model: "structures/sete_station",
+            position: (-4326.12, -5259.66),
+            height: Absolute(
+                metres: 3.63,
+            ),
+            heading_degrees: 164.9,
+        ),
+        (
+            id: 34921,
+            model: "structures/sete_train_shed",
+            position: (-4331.79, -5238.62),
+            height: Absolute(
+                metres: 3.63,
+            ),
+            heading_degrees: 164.9,
+        ),
+        (
+            id: 34922,
+            model: "structures/sete_footbridge",
+            position: (-4389.05, -5233.9),
+            height: Absolute(
+                metres: 3.64,
+            ),
+            heading_degrees: 164.9,
+        ),
+        (
+            id: 34923,
+            model: "structures/foch_bridge",
+            position: (-4675.21, -5305.33),
+            height: Absolute(
+                metres: 3.6,
+            ),
+            heading_degrees: 168.5,
+        ),
+    ],
+    buildings: [],
+    imported_buildings: (
+        count: 34908,
+        fingerprint: 10687438441379143263,
+    ),
+    deleted_features: [
+        (
+            source: "ign_buildings",
+            feature: "BATIMENT0000000044638770",
+        ),
+        (
+            source: "ign_buildings",
+            feature: "BATIMENT0000000044657501",
+        ),
+        (
+            source: "ign_buildings",
+            feature: "BATIMENT0000000207225159",
+        ),
+        (
+            source: "ign_buildings",
+            feature: "BATIMENT0000000207225160",
+        ),
+        (
+            source: "ign_buildings",
+            feature: "BATIMENT0000000207328746",
+        ),
+        (
+            source: "ign_buildings",
+            feature: "BATIMENT0000000231250458",
+        ),
+        (
+            source: "ign_buildings",
+            feature: "BATIMENT0000000207225272",
+        ),
+    ],
+    vegetation: [],
+    catenary: [],
+)

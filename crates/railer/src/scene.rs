@@ -109,6 +109,8 @@ pub struct Scene {
     /// Unit vector pointing from the ground to the sun.
     pub direction_to_sun: Vec3,
     pub instances: Vec<ModelInstance>,
+    /// Off in the plan of the editor, seen from far above the air.
+    pub has_haze: bool,
     /// Decides of the exposure.
     pub metering_area: MeteringArea,
 }

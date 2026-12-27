@@ -27,7 +27,7 @@ use crate::renderer::Renderer;
 use crate::scene::Camera;
 
 /// Narrow, so that heights hardly move what is seen from above.
-const TOP_FIELD_OF_VIEW: f32 = 10_f32.to_radians();
+pub const TOP_FIELD_OF_VIEW: f32 = 10_f32.to_radians();
 /// Also that of the views of a train.
 pub const USUAL_FIELD_OF_VIEW: f32 = 60_f32.to_radians();
 pub const SCALES: RangeInclusive<f64> = 0.06..=60.0;

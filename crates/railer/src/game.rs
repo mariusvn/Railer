@@ -17,7 +17,7 @@ use crate::cab::Cab;
 use crate::cameras::{CameraTargets, Cameras, View, windscreen_area};
 use crate::driving::LeverMemory;
 use crate::editor::Editor;
-use crate::editor::view::EditorAction;
+use crate::editor::view::{EditorAction, TOP_FIELD_OF_VIEW};
 use crate::input::InputState;
 use crate::loading::Loading;
 use crate::renderer::{CpuStep, MeteringArea, Renderer, direction_to_sun};
@@ -161,6 +161,7 @@ impl GameState {
                 camera_cut_count: 0,
                 direction_to_sun: Vec3::new(0.5, 0.7, 0.4).normalize(),
                 instances: Vec::new(),
+                has_haze: true,
                 metering_area: MeteringArea::default(),
             },
             sound: SoundState::default(),
@@ -261,7 +262,13 @@ impl GameState {
     }
 
     /// Before each image, once the camera and the trains are in place.
-    pub fn update_vegetation(&self, renderer: &mut Renderer) {
+    pub fn prepare_image(&mut self, renderer: &mut Renderer) {
+        self.scene.has_haze = self.screen != Screen::Editor
+            || self.scene.camera.vertical_field_of_view > TOP_FIELD_OF_VIEW;
+        self.update_vegetation(renderer);
+    }
+
+    fn update_vegetation(&self, renderer: &mut Renderer) {
         let editor = self.editor.as_ref();
         let grown = match &self.loaded_route {
             Some(LoadedRoute {
