@@ -2,26 +2,39 @@ const GROUND_TILE_SIZE: f32 = 1000.0;
 const GROUND_COLOR = vec3<f32>(0.20, 0.19, 0.165);
 const GRID_COLOR = vec3<f32>(0.62, 0.62, 0.58);
 
-// Light a white diffuse surface reflects when it faces the source.
-const SUN_LIGHT = vec3<f32>(1.75, 1.62, 1.42);
-const SKY_LIGHT = vec3<f32>(0.42, 0.54, 0.70);
-const GROUND_LIGHT = vec3<f32>(0.20, 0.185, 0.16);
+// Colours of the light, with a luminance of 1.
+const SUN_TINT = vec3<f32>(1.072, 0.992, 0.870);
+const SKY_TINT = vec3<f32>(0.799, 1.027, 1.331);
+const PI: f32 = 3.14159265;
 
 struct FrameUniforms {
     view_projection: mat4x4<f32>,
     direction_to_sun: vec4<f32>,
+    // Already exposed.
     sky_color: vec4<f32>,
+    // From cd/m2 to the values of the HDR image, where 1 is the brightest white of a camera.
+    exposure: f32,
+    // Lux, facing the sun.
+    sun_illuminance: f32,
+    // Lux, on the ground.
+    sky_illuminance: f32,
+    grid_strength: f32,
     // Tile corners relative to the camera.
     ground_tile_offsets: array<vec4<f32>, 25>,
 }
 
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
 
+// Luminance coming from the sky and from the lit ground, in cd/m2.
 fn hemisphere_light(direction: vec3<f32>) -> vec3<f32> {
-    return mix(GROUND_LIGHT, SKY_LIGHT, direction.y * 0.5 + 0.5);
+    let sky_light = SKY_TINT * frame.sky_illuminance / PI;
+    let sun_light = SUN_TINT * frame.sun_illuminance / PI * max(frame.direction_to_sun.y, 0.0);
+    let ground_light = GROUND_COLOR * (sky_light + sun_light);
+    return mix(ground_light, sky_light, direction.y * 0.5 + 0.5);
 }
 
-// Diffuse, plus GGX specular with the usual 1/pi removed because SUN_LIGHT already contains it.
+// Exposed luminance of a surface: diffuse, plus GGX specular. The usual 1/pi of both is in the
+// light of the sun.
 fn shade(
     camera_relative_position: vec3<f32>,
     normal: vec3<f32>,
@@ -52,7 +65,7 @@ fn shade(
     );
     let sun_fresnel = specular_color + (1.0 - specular_color) * pow(1.0 - camera_dot_half, 5.0);
     let sun = (diffuse_color * (1.0 - sun_fresnel) + distribution * visibility * sun_fresnel)
-        * SUN_LIGHT * normal_dot_sun;
+        * SUN_TINT * frame.sun_illuminance / PI * normal_dot_sun;
 
     let grazing_color = max(vec3<f32>(1.0 - roughness), specular_color);
     let sky_fresnel = specular_color
@@ -61,11 +74,7 @@ fn shade(
     let sky = diffuse_color * hemisphere_light(normal)
         + sky_fresnel * hemisphere_light(reflected_direction);
 
-    return sun + sky;
-}
-
-fn tone_curve(light: vec3<f32>) -> vec3<f32> {
-    return 1.0 - exp(-light);
+    return (sun + sky) * frame.exposure;
 }
 
 struct MeshVertex {
@@ -127,7 +136,7 @@ fn fragment_mesh(
         fragment.metallic_roughness.x,
         fragment.metallic_roughness.y,
     );
-    return vec4<f32>(tone_curve(light), 1.0);
+    return vec4<f32>(light, 1.0);
 }
 
 struct GroundFragment {
@@ -186,7 +195,11 @@ fn fragment_ground(fragment: GroundFragment) -> @location(0) vec4<f32> {
     let pixel_size = max(fwidth(fragment.tile_position), vec2<f32>(0.0001));
     let one_metre_lines = grid_coverage(fragment.tile_position, pixel_size, 1.0, 0.03) * 0.4;
     let ten_metre_lines = grid_coverage(fragment.tile_position, pixel_size, 10.0, 0.10);
-    let base_color = mix(GROUND_COLOR, GRID_COLOR, max(one_metre_lines, ten_metre_lines));
+    let base_color = mix(
+        GROUND_COLOR,
+        GRID_COLOR,
+        max(one_metre_lines, ten_metre_lines) * frame.grid_strength,
+    );
 
     let light = shade(
         fragment.camera_relative_position,
@@ -197,5 +210,5 @@ fn fragment_ground(fragment: GroundFragment) -> @location(0) vec4<f32> {
     );
     // The nearest tile edge is at least 2 km away.
     let sky_fade = smoothstep(300.0, 1800.0, length(fragment.camera_relative_position));
-    return vec4<f32>(mix(tone_curve(light), frame.sky_color.rgb, sky_fade), 1.0);
+    return vec4<f32>(mix(light, frame.sky_color.rgb, sky_fade), 1.0);
 }

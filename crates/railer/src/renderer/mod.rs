@@ -1,51 +1,42 @@
 //! All GPU access. Positions reach the shaders relative to the camera, never absolute.
 
+mod fullscreen_pass;
+mod interface_painter;
 mod model;
+mod passes;
 mod pipelines;
+mod profile;
+mod scene_drawer;
+mod shaders;
+mod static_mesh;
+mod texture_pool;
+mod timings;
+mod watched_file;
 
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
-use bytemuck::{Pod, Zeroable};
-use glam::camera::rh::proj::directx::perspective_infinite_reverse;
-use glam::{DVec3, Mat4, Vec4};
-use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use winit::window::Window;
 
 use crate::scene::Scene;
-use model::DrawnNode;
-pub use model::ModelSummary;
-use pipelines::{DrawInstance, Pipelines};
+use fullscreen_pass::FullscreenPass;
+pub use interface_painter::InterfaceFrame;
+use interface_painter::InterfacePainter;
+pub use model::{ModelSummary, Vertex};
+use passes::{FrameImages, PASS_COUNT};
+pub use passes::{GPU_BUDGET_MILLISECONDS, PASSES, Pass, PassDescription, WhenOff};
+use pipelines::{BindGroupLayouts, Pipelines};
+use profile::DEFAULT_PROFILE;
+pub use profile::{ActiveProfile, PROFILE_VALUES, list_profiles};
+use scene_drawer::{SCENE_UNIFORMS_SIZE, SceneDrawer, SceneView};
+use shaders::ShaderSources;
+pub use static_mesh::{StaticMesh, StaticMeshPart};
+use texture_pool::TexturePool;
+use timings::PassTimings;
 
-const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-const NEAR_PLANE_DISTANCE: f32 = 0.05;
-/// Linear colour as displayed: the tone curve does not apply to it.
-const SKY_COLOR: Vec4 = Vec4::new(0.36, 0.55, 0.78, 1.0);
-
-// The tile size and count must match scene.wgsl.
-const GROUND_TILE_SIZE: f64 = 1000.0;
-const GROUND_TILE_COUNT: usize = GROUND_TILES_PER_SIDE * GROUND_TILES_PER_SIDE;
-const GROUND_TILES_PER_SIDE: usize = 5;
-
-const INITIAL_DRAW_CAPACITY: u64 = 256;
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct FrameUniforms {
-    view_projection: Mat4,
-    direction_to_sun: Vec4,
-    sky_color: Vec4,
-    ground_tile_offsets: [Vec4; GROUND_TILE_COUNT],
-}
-
-struct Model {
-    summary: ModelSummary,
-    vertex_buffer: wgpu::Buffer,
-    index_buffer: wgpu::Buffer,
-    drawn_nodes: Vec<DrawnNode>,
-}
+const RELOAD_CHECK_INTERVAL: Duration = Duration::from_millis(500);
 
 /// sRGB pixels, 4 bytes each, without padding, from the top left corner.
 pub struct Screenshot {
@@ -54,19 +45,33 @@ pub struct Screenshot {
     pub rgba: Vec<u8>,
 }
 
+/// A pass as shown by the control API and the debug panel.
+pub struct PassStatus {
+    pub description: &'static PassDescription,
+    pub is_on: bool,
+    /// Smoothed. Missing when the pass did not run or cannot be measured.
+    pub gpu_milliseconds: Option<f64>,
+}
+
 pub struct Renderer {
+    pub profile: ActiveProfile,
+    pub is_ground_grid_shown: bool,
+    are_passes_on: [bool; PASS_COUNT],
     surface: wgpu::Surface<'static>,
     /// Holds the window size, zero when minimised.
     surface_configuration: wgpu::SurfaceConfiguration,
     device: wgpu::Device,
     queue: wgpu::Queue,
     adapter_name: String,
+    shader_sources: ShaderSources,
+    shader_error: Option<String>,
+    last_reload_check: Instant,
+    layouts: BindGroupLayouts,
     pipelines: Pipelines,
-    frame_uniform_buffer: wgpu::Buffer,
-    frame_bind_group: wgpu::BindGroup,
-    draw_instance_buffer: wgpu::Buffer,
-    window_depth_view: wgpu::TextureView,
-    models: BTreeMap<String, Model>,
+    texture_pool: TexturePool,
+    timings: Option<PassTimings>,
+    scene_drawer: SceneDrawer,
+    interface_painter: InterfacePainter,
 }
 
 impl Renderer {
@@ -94,6 +99,7 @@ impl Renderer {
         );
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("Railer"),
+            required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
             required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
             ..Default::default()
         }))
@@ -102,6 +108,7 @@ impl Renderer {
         let mut surface_configuration = surface
             .get_default_config(&adapter, window_size.width, window_size.height)
             .context("the graphics card cannot draw to the window")?;
+        // The tone mapping pass encodes sRGB itself: dithering has to come after the encoding.
         surface_configuration.format = surface
             .get_capabilities(&adapter)
             .formats
@@ -109,63 +116,44 @@ impl Renderer {
             .find(|format| {
                 matches!(
                     format,
-                    wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Rgba8UnormSrgb
+                    wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
                 )
             })
-            .context("the window has no 8-bit sRGB format")?;
+            .context("the window has no 8-bit format")?;
         surface_configuration.present_mode = wgpu::PresentMode::AutoVsync;
 
-        let frame_bind_group_layout =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("frame"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                }],
-            });
-        let frame_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("frame uniforms"),
-            size: size_of::<FrameUniforms>() as wgpu::BufferAddress,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let frame_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("frame"),
-            layout: &frame_bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: frame_uniform_buffer.as_entire_binding(),
-            }],
-        });
-        let pipelines = Pipelines::new(
+        let shader_sources = ShaderSources::embedded();
+        let layouts = BindGroupLayouts::new(&device, SCENE_UNIFORMS_SIZE);
+        let pipelines = Pipelines::compile(
             &device,
-            &frame_bind_group_layout,
+            &layouts,
             surface_configuration.format,
-        );
-        let draw_instance_buffer = create_draw_instance_buffer(
-            &device,
-            INITIAL_DRAW_CAPACITY * size_of::<DrawInstance>() as wgpu::BufferAddress,
-        );
-        let window_depth_view = create_depth_view(&device, 1, 1);
+            &shader_sources,
+        )
+        .context("cannot compile the shaders")?;
+        let timings = PassTimings::new(&device, &queue);
+        if timings.is_none() {
+            log::warn!("this graphics card cannot measure the time of each pass");
+        }
 
         let mut renderer = Self {
+            profile: ActiveProfile::load(DEFAULT_PROFILE)?,
+            is_ground_grid_shown: false,
+            are_passes_on: [true; PASS_COUNT],
+            scene_drawer: SceneDrawer::new(&device, &layouts.scene),
+            interface_painter: InterfacePainter::new(&device, surface_configuration.format),
             surface,
             surface_configuration,
             device,
             queue,
             adapter_name: adapter_info.name,
+            shader_sources,
+            shader_error: None,
+            last_reload_check: Instant::now(),
+            layouts,
             pipelines,
-            frame_uniform_buffer,
-            frame_bind_group,
-            draw_instance_buffer,
-            window_depth_view,
-            models: BTreeMap::new(),
+            texture_pool: TexturePool::default(),
+            timings,
         };
         renderer.resize(window_size.width, window_size.height);
         Ok(renderer)
@@ -174,9 +162,9 @@ impl Renderer {
     pub fn resize(&mut self, width: u32, height: u32) {
         self.surface_configuration.width = width;
         self.surface_configuration.height = height;
+        self.texture_pool.free_other_sizes(width, height);
         if width > 0 && height > 0 {
             self.configure_surface();
-            self.window_depth_view = create_depth_view(&self.device, width, height);
         }
     }
 
@@ -187,37 +175,16 @@ impl Renderer {
 
     /// Replaces the model already loaded under this identifier, if any.
     pub fn load_model(&mut self, identifier: &str, path: &Path) -> anyhow::Result<()> {
-        let model_data = model::read_model_file(identifier, path)?;
-        let vertex_buffer = self.device.create_buffer_init(&BufferInitDescriptor {
-            label: Some(identifier),
-            contents: bytemuck::cast_slice(&model_data.vertices),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-        let index_buffer = self.device.create_buffer_init(&BufferInitDescriptor {
-            label: Some(identifier),
-            contents: bytemuck::cast_slice(&model_data.indices),
-            usage: wgpu::BufferUsages::INDEX,
-        });
-        log::info!(
-            "loaded {identifier}: {} triangles, size {:?} m",
-            model_data.summary.triangle_count,
-            model_data.summary.size_metres
-        );
-        self.models.insert(
-            identifier.to_owned(),
-            Model {
-                summary: model_data.summary,
-                vertex_buffer,
-                index_buffer,
-                drawn_nodes: model_data.drawn_nodes,
-            },
-        );
-        Ok(())
+        self.scene_drawer.load_model(&self.device, identifier, path)
     }
 
     /// Sorted by identifier.
     pub fn models(&self) -> impl Iterator<Item = &ModelSummary> {
-        self.models.values().map(|model| &model.summary)
+        self.scene_drawer.models()
+    }
+
+    pub fn add_static_mesh(&mut self, mesh: StaticMesh) {
+        self.scene_drawer.add_static_mesh(&self.device, mesh);
     }
 
     pub fn window_size(&self) -> (u32, u32) {
@@ -231,8 +198,72 @@ impl Renderer {
         &self.adapter_name
     }
 
+    /// In the order they run.
+    pub fn passes(&self) -> impl Iterator<Item = PassStatus> {
+        PASSES.iter().map(|description| PassStatus {
+            description,
+            is_on: self.are_passes_on[description.pass as usize],
+            gpu_milliseconds: self
+                .timings
+                .as_ref()
+                .and_then(|timings| timings.milliseconds(description.pass)),
+        })
+    }
+
+    pub fn can_measure_passes(&self) -> bool {
+        self.timings.is_some()
+    }
+
+    /// Has no effect on a pass that cannot be switched off.
+    pub fn switch_pass(&mut self, description: &PassDescription, is_on: bool) {
+        if description.when_off != WhenOff::Unavailable {
+            self.are_passes_on[description.pass as usize] = is_on;
+        }
+    }
+
+    /// Files that could not be reloaded. Their previous version is still in use.
+    pub fn reload_errors(&self) -> impl Iterator<Item = &str> {
+        [self.shader_error.as_deref(), self.profile.error.as_deref()]
+            .into_iter()
+            .flatten()
+    }
+
+    /// Reads the shaders and the profile again when they changed, in development builds.
+    pub fn reload_changed_files(&mut self) {
+        if !cfg!(debug_assertions) || self.last_reload_check.elapsed() < RELOAD_CHECK_INTERVAL {
+            return;
+        }
+        self.last_reload_check = Instant::now();
+        self.profile.reload_if_changed();
+        if !self.shader_sources.reload() {
+            return;
+        }
+        match Pipelines::compile(
+            &self.device,
+            &self.layouts,
+            self.surface_configuration.format,
+            &self.shader_sources,
+        ) {
+            Ok(pipelines) => {
+                log::info!("reloaded the shaders");
+                self.pipelines = pipelines;
+                self.shader_error = None;
+            }
+            Err(error) => {
+                log::error!("previous shaders kept: {error}");
+                self.shader_error = Some(error.to_string());
+            }
+        }
+    }
+
     /// Returns false when nothing was shown, for example in a minimised window.
-    pub fn render_to_window(&mut self, scene: &Scene) -> anyhow::Result<bool> {
+    pub fn render_to_window(
+        &mut self,
+        scene: &Scene,
+        mut interface: InterfaceFrame,
+    ) -> anyhow::Result<bool> {
+        self.interface_painter
+            .update_textures(&self.device, &self.queue, &mut interface.textures);
         let (width, height) = self.window_size();
         if width == 0 || height == 0 {
             return Ok(false);
@@ -254,9 +285,11 @@ impl Renderer {
         let color_view = surface_texture
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let depth_view = self.window_depth_view.clone();
-        let encoder = self.encode_scene(scene, &color_view, &depth_view, width, height);
+        let encoder = self.encode_frame(scene, color_view, Some(&interface), true);
         self.queue.submit([encoder.finish()]);
+        if let Some(timings) = &mut self.timings {
+            timings.request_results();
+        }
         self.queue.present(surface_texture);
         if is_suboptimal {
             self.configure_surface();
@@ -264,13 +297,21 @@ impl Renderer {
         Ok(true)
     }
 
-    /// Independent of the window, which can be minimised.
+    /// Independent of the window, which can be minimised. Goes through the same passes.
     pub fn take_screenshot(
         &mut self,
         scene: &Scene,
         width: u32,
         height: u32,
+        mut interface: Option<InterfaceFrame>,
     ) -> anyhow::Result<Screenshot> {
+        if let Some(interface) = &mut interface {
+            self.interface_painter.update_textures(
+                &self.device,
+                &self.queue,
+                &mut interface.textures,
+            );
+        }
         let limits = self.device.limits();
         let valid_sizes = 1..=limits.max_texture_dimension_2d;
         ensure!(
@@ -302,7 +343,6 @@ impl Renderer {
             view_formats: &[],
         });
         let color_view = color_texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let depth_view = create_depth_view(&self.device, width, height);
         let read_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("screenshot"),
             size: buffer_size,
@@ -310,7 +350,7 @@ impl Renderer {
             mapped_at_creation: false,
         });
 
-        let mut encoder = self.encode_scene(scene, &color_view, &depth_view, width, height);
+        let mut encoder = self.encode_frame(scene, color_view, interface.as_ref(), false);
         encoder.copy_texture_to_buffer(
             color_texture.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -324,6 +364,9 @@ impl Renderer {
             extent,
         );
         self.queue.submit([encoder.finish()]);
+        let (window_width, window_height) = self.window_size();
+        self.texture_pool
+            .free_other_sizes(window_width, window_height);
 
         let (sender, receiver) = mpsc::channel();
         read_buffer.map_async(wgpu::MapMode::Read, .., move |result| {
@@ -344,7 +387,7 @@ impl Renderer {
         for padded_row in mapped_bytes.chunks_exact(padded_bytes_per_row as usize) {
             rgba.extend_from_slice(&padded_row[..bytes_per_row]);
         }
-        if format == wgpu::TextureFormat::Bgra8UnormSrgb {
+        if format == wgpu::TextureFormat::Bgra8Unorm {
             for pixel in rgba.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
             }
@@ -356,160 +399,96 @@ impl Renderer {
         })
     }
 
-    fn encode_scene(
+    fn encode_frame(
         &mut self,
         scene: &Scene,
-        color_view: &wgpu::TextureView,
-        depth_view: &wgpu::TextureView,
-        width: u32,
-        height: u32,
+        display: wgpu::TextureView,
+        interface: Option<&InterfaceFrame>,
+        is_measured: bool,
     ) -> wgpu::CommandEncoder {
-        let camera = &scene.camera;
-        let projection = perspective_infinite_reverse(
-            camera.vertical_field_of_view,
-            width as f32 / height as f32,
-            NEAR_PLANE_DISTANCE,
-        );
-        let world_to_view_rotation = Mat4::from_quat(camera.orientation().conjugate());
-        let frame_uniforms = FrameUniforms {
-            view_projection: projection * world_to_view_rotation,
-            direction_to_sun: scene.direction_to_sun.extend(0.0),
-            sky_color: SKY_COLOR,
-            ground_tile_offsets: ground_tile_offsets(camera.position),
-        };
-        self.queue.write_buffer(
-            &self.frame_uniform_buffer,
-            0,
-            bytemuck::bytes_of(&frame_uniforms),
-        );
-
-        let mut draw_instances = Vec::new();
-        let mut draws = Vec::new();
-        for instance in &scene.instances {
-            let Some(model) = self.models.get(&instance.model) else {
-                continue;
-            };
-            let camera_relative_position = (instance.position - camera.position).as_vec3();
-            let instance_transform =
-                Mat4::from_rotation_translation(instance.orientation, camera_relative_position);
-            for node in &model.drawn_nodes {
-                let transform = (instance_transform * node.transform).to_cols_array_2d();
-                for primitive in &node.primitives {
-                    draw_instances.push(DrawInstance {
-                        transform,
-                        base_color: primitive.base_color,
-                        metallic: primitive.metallic,
-                        roughness: primitive.roughness,
-                    });
-                    draws.push((model, primitive));
-                }
-            }
-        }
-        let draw_instance_bytes: &[u8] = bytemuck::cast_slice(&draw_instances);
-        let required_size = draw_instance_bytes.len() as wgpu::BufferAddress;
-        if required_size > self.draw_instance_buffer.size() {
-            self.draw_instance_buffer =
-                create_draw_instance_buffer(&self.device, required_size.next_power_of_two());
-        }
-        self.queue
-            .write_buffer(&self.draw_instance_buffer, 0, draw_instance_bytes);
-
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("scene"),
+                label: Some("frame"),
             });
-        {
-            let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("scene"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: color_view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: f64::from(SKY_COLOR.x),
-                            g: f64::from(SKY_COLOR.y),
-                            b: f64::from(SKY_COLOR.z),
-                            a: 1.0,
-                        }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: depth_view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(0.0),
-                        store: wgpu::StoreOp::Discard,
-                    }),
-                    stencil_ops: None,
-                }),
-                ..Default::default()
-            });
-            render_pass.set_bind_group(0, &self.frame_bind_group, &[]);
-            render_pass.set_vertex_buffer(1, self.draw_instance_buffer.slice(..));
-            for (draw_index, (model, primitive)) in (0..).zip(draws) {
-                render_pass.set_pipeline(if primitive.double_sided {
-                    &self.pipelines.double_sided_mesh
-                } else {
-                    &self.pipelines.single_sided_mesh
-                });
-                render_pass.set_vertex_buffer(0, model.vertex_buffer.slice(..));
-                render_pass
-                    .set_index_buffer(model.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                render_pass.draw_indexed(
-                    primitive.index_range.clone(),
-                    primitive.base_vertex,
-                    draw_index..draw_index + 1,
-                );
+        let mut images = FrameImages::new(display);
+        let interface = interface.filter(|frame| !frame.primitives.is_empty());
+        let mut timings = self.timings.as_mut().filter(|_| is_measured);
+        if let Some(timings) = &mut timings {
+            timings.begin_frame();
+        }
+
+        for description in &PASSES {
+            let is_on = self.are_passes_on[description.pass as usize];
+            if (!is_on && description.when_off == WhenOff::Skipped)
+                || (description.pass == Pass::Interface && interface.is_none())
+            {
+                continue;
             }
-            render_pass.set_pipeline(&self.pipelines.ground);
-            render_pass.draw(0..6, 0..GROUND_TILE_COUNT as u32);
+            let outputs: Vec<wgpu::TextureView> = description
+                .outputs
+                .iter()
+                .map(|image| images.begin_write(*image, &self.device, &mut self.texture_pool))
+                .collect();
+            let timestamp_writes = timings
+                .as_deref_mut()
+                .and_then(|timings| timings.measure(description.pass));
+
+            match description.pass {
+                Pass::Scene => self.scene_drawer.encode(
+                    &self.device,
+                    &self.queue,
+                    &mut encoder,
+                    &self.pipelines,
+                    SceneView {
+                        scene,
+                        profile: &self.profile.values,
+                        is_ground_grid_shown: self.is_ground_grid_shown,
+                        width: images.width,
+                        height: images.height,
+                        color_view: &outputs[0],
+                        depth_view: &outputs[1],
+                        timestamp_writes,
+                    },
+                ),
+                Pass::SafetyNet | Pass::ToneMapping => {
+                    let pipeline = match description.pass {
+                        Pass::SafetyNet => &self.pipelines.safety_net,
+                        _ if is_on => &self.pipelines.agx_tone_mapping,
+                        _ => &self.pipelines.clamp_tone_mapping,
+                    };
+                    let pass = FullscreenPass {
+                        label: description.name,
+                        pipeline,
+                        input: images.read(description.inputs[0]),
+                        output: &outputs[0],
+                        timestamp_writes,
+                    };
+                    pass.encode(&self.device, &mut encoder, &self.layouts.input_image);
+                }
+                Pass::Interface => {
+                    if let Some(frame) = interface {
+                        self.interface_painter.encode(
+                            &self.device,
+                            &self.queue,
+                            &mut encoder,
+                            frame,
+                            &outputs[0],
+                            timestamp_writes,
+                        );
+                    }
+                }
+            }
+
+            for (image, view) in description.outputs.iter().zip(outputs) {
+                images.finish_write(*image, view, &mut self.texture_pool);
+            }
+        }
+
+        images.release_all(&mut self.texture_pool);
+        if let Some(timings) = timings {
+            timings.finish_encoding(&mut encoder);
         }
         encoder
     }
-}
-
-/// Tile corners relative to the camera, for the tile under the camera and those around it.
-fn ground_tile_offsets(camera_position: DVec3) -> [Vec4; GROUND_TILE_COUNT] {
-    let half_side = (GROUND_TILES_PER_SIDE / 2) as f64;
-    let first_tile = (camera_position / GROUND_TILE_SIZE).floor() - half_side;
-    std::array::from_fn(|index| {
-        let column = (index % GROUND_TILES_PER_SIDE) as f64;
-        let row = (index / GROUND_TILES_PER_SIDE) as f64;
-        let tile_corner = DVec3::new(
-            (first_tile.x + column) * GROUND_TILE_SIZE,
-            0.0,
-            (first_tile.z + row) * GROUND_TILE_SIZE,
-        );
-        (tile_corner - camera_position).as_vec3().extend(0.0)
-    })
-}
-
-fn create_draw_instance_buffer(device: &wgpu::Device, size: wgpu::BufferAddress) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("draw instances"),
-        size,
-        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
-}
-
-fn create_depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
-    device
-        .create_texture(&wgpu::TextureDescriptor {
-            label: Some("depth"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: DEPTH_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        })
-        .create_view(&wgpu::TextureViewDescriptor::default())
 }

@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Railer - Debug panel</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body { background: linear-gradient(#a9bcc6 0 46%, #7c8068 46%); overflow: hidden; }
+
+  .tool { position: absolute; top: 12px; right: 12px; width: 400px; max-height: calc(100% - 24px); overflow: auto; background: var(--window); border: 1px solid var(--border); }
+  .tool header { display: flex; justify-content: space-between; align-items: center; height: 28px; background: var(--caption); padding-left: 10px; }
+  .tool header button { border: 0; background: none; padding: 2px 10px; }
+  .tool header button:hover { background: var(--hover); }
+  .tool section { padding: 8px 10px; border-top: 1px solid var(--border); }
+
+  .line { display: flex; justify-content: space-between; height: 24px; align-items: center; }
+  .passes { display: grid; grid-template-columns: 1fr 70px 130px; column-gap: 12px; align-items: center; }
+  .passes > span, .passes > label { min-height: 24px; line-height: 24px; }
+  .passes .heading { color: var(--muted); }
+  .passes .number { text-align: right; }
+  .passes label, .grid-option { display: flex; align-items: center; gap: 8px; }
+  .passes > .total { grid-column: 1 / -1; min-height: 1px; margin: 3px 0; background: var(--border); }
+  .bar { height: 8px; background: var(--field); border: 1px solid var(--border); }
+  .bar div { height: 100%; background: var(--text); }
+  .over { color: var(--warning); }
+  .bar.over div { background: var(--warning); }
+  .off { color: var(--muted); }
+
+  .values { display: grid; grid-template-columns: 120px 1fr 80px; gap: 6px 10px; align-items: center; }
+  .values select { grid-column: 2 / -1; }
+  .values input[type="text"] { width: 100%; text-align: right; }
+  .values input[type="range"] { appearance: none; width: 100%; height: 8px; margin: 0; border-radius: 2px; background: linear-gradient(90deg, var(--accent) var(--filled), var(--border) var(--filled)); }
+  .values input[type="range"]::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; border-radius: 50%; background: var(--border); border: 1px solid var(--text); }
+  .values input[type="range"]:hover::-webkit-slider-thumb { background: var(--accent); }
+  .grid-option { height: 28px; margin-top: 6px; }
+
+  .problem h2 { color: var(--danger); }
+  .problem pre { font: 12px/1.35 Consolas, monospace; background: var(--field); border: 1px solid var(--border); padding: 6px 8px; margin: 6px 0 0; max-height: 170px; overflow: auto; }
+
+  .states { position: absolute; left: 12px; bottom: 12px; color: #1c2321; }
+</style>
+</head>
+<body class="dark">
+<aside class="tool" aria-labelledby="heading">
+  <header><h2 id="heading">Rendering</h2><button aria-label="Close (F3)" title="F3">×</button></header>
+  <section>
+    <div class="line"><span>Frame</span><span id="frame"></span></div>
+    <div class="passes" id="passes"></div>
+    <p class="over" id="unsupported" hidden>This graphics card cannot measure the time of each pass.</p>
+  </section>
+  <section>
+    <div class="values">
+      <label for="profile">Profile</label>
+      <select id="profile"><option>outside</option></select>
+      <label for="exposure">Exposure, EV100</label>
+      <input id="exposure" type="range" min="-6" max="20" step="0.1" value="14.5"><input type="text" value="14.5" aria-label="Exposure, EV100">
+      <label for="sun">Sun, lux</label>
+      <input id="sun" type="range" min="0" max="150000" step="1000" value="100000"><input type="text" value="100000" aria-label="Sun, lux">
+      <label for="sky">Sky, lux</label>
+      <input id="sky" type="range" min="0" max="50000" step="100" value="20000"><input type="text" value="20000" aria-label="Sky, lux">
+    </div>
+    <label class="grid-option"><input type="checkbox"> Ground grid, 1 m and 10 m</label>
+  </section>
+  <section class="problem" id="problem" hidden>
+    <h2>Reload failed, previous version kept</h2>
+    <pre>Shader 'tone_mapping.wgsl' parsing error:
+error: no definition in scope for identifier:
+`exposed_colour`
+   ┌─ tone_mapping.wgsl:48:16
+   │
+48 │     let value = exposed_colour * 2.0;
+   │                 ^^^^^^^^^^^^^^ unknown identifier</pre>
+  </section>
+</aside>
+
+<!-- Only in the mockup: shows the other states of the panel. -->
+<p class="states"><label>State <select id="state">
+  <option value="normal">Normal</option>
+  <option value="over">Over budget, one pass off</option>
+  <option value="unsupported">No timings</option>
+  <option value="problem">Broken shader</option>
+</select></label></p>
+
+<script>
+const element = id => document.getElementById(id);
+const budget = 4;
+// The scene and the interface have no switch: there is no image without them.
+const passes = [
+  { name: "Scene", time: 0.41, fixed: true },
+  { name: "Safety net", time: 0.03 },
+  { name: "Tone mapping", time: 0.05 },
+  { name: "Interface", time: 0.02, fixed: true },
+];
+const bar = time => `<div class="bar ${time > budget ? "over" : ""}"><div style="width:${Math.min(time / budget, 1) * 100}%"></div></div>`;
+
+function show(state) {
+  const measured = state !== "unsupported";
+  const shown = passes.map(pass => ({
+    ...pass,
+    on: !(state === "over" && pass.name === "Safety net"),
+    time: state === "over" && pass.name === "Scene" ? 4.36 : pass.time,
+  }));
+  const total = shown.reduce((sum, pass) => sum + (pass.on ? pass.time : 0), 0);
+  element("frame").textContent = state === "over" ? "21.3 ms, 47 fps" : "16.7 ms, 60 fps";
+  element("passes").innerHTML =
+    `<span class="heading">Pass</span><span class="heading number">GPU, ms</span><span class="heading">Share of ${budget} ms</span>` +
+    shown.map(pass => {
+      const timed = pass.on && measured;
+      return `<label><input type="checkbox" ${pass.on ? "checked" : ""} ${pass.fixed ? "disabled" : ""}>${pass.name}</label>` +
+        `<span class="number ${pass.on ? "" : "off"}">${timed ? pass.time.toFixed(2) : pass.on ? "" : "off"}</span>${timed ? bar(pass.time) : "<span></span>"}`;
+    }).join("") +
+    (measured ? `<span class="total"></span><span class="${total > budget ? "over" : ""}">Total</span><span class="number ${total > budget ? "over" : ""}">${total.toFixed(2)}</span>${bar(total)}` : "");
+  element("unsupported").hidden = measured;
+  element("problem").hidden = state !== "problem";
+}
+for (const slider of document.querySelectorAll("input[type=range]")) {
+  const update = () => slider.style.setProperty("--filled", `${(slider.value - slider.min) / (slider.max - slider.min) * 100}%`);
+  slider.oninput = () => {
+    slider.nextElementSibling.value = Number(slider.value).toFixed(slider.step === "0.1" ? 1 : 0);
+    update();
+  };
+  update();
+}
+element("state").onchange = event => show(event.target.value);
+element("state").value = new URLSearchParams(location.search).get("state") ?? "normal";
+show(element("state").value);
+</script>
+</body>
+</html>

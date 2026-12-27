@@ -19,7 +19,17 @@ pub struct InputState {
 }
 
 impl InputState {
-    pub fn handle_window_event(&mut self, event: &WindowEvent) {
+    /// Releases always count, otherwise a key released over the interface would stay pressed.
+    pub fn handle_window_event(&mut self, event: &WindowEvent, is_for_interface: bool) {
+        let is_press = match event {
+            WindowEvent::KeyboardInput { event, .. } => event.state.is_pressed(),
+            WindowEvent::MouseInput { state, .. } => state.is_pressed(),
+            WindowEvent::MouseWheel { .. } => true,
+            _ => false,
+        };
+        if is_press && is_for_interface {
+            return;
+        }
         match event {
             WindowEvent::KeyboardInput {
                 event:

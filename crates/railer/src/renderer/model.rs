@@ -46,6 +46,7 @@ pub struct ModelData {
 }
 
 pub struct DrawnNode {
+    pub name: String,
     /// From node space to model space.
     pub transform: Mat4,
     pub primitives: Vec<DrawnPrimitive>,
@@ -179,6 +180,7 @@ impl ModelReader<'_> {
         }
         if !primitives.is_empty() {
             self.drawn_nodes.push(DrawnNode {
+                name: name.clone(),
                 transform,
                 primitives,
             });

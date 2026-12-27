@@ -45,6 +45,10 @@ impl Camera {
 pub struct ModelInstance {
     /// Identifier given to `Renderer::load_model`.
     pub model: String,
+    /// Draws only this node, without its children: its own origin takes the position and the
+    /// orientation of the instance, and its transform in the file is ignored, scale included.
+    /// Without a name, draws the whole model.
+    pub node: Option<String>,
     pub position: DVec3,
     pub orientation: Quat,
 }

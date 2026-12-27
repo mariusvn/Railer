@@ -4,7 +4,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use glam::{DVec3, Quat, Vec3};
+use glam::{DVec3, Vec3};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{DeviceEvent, DeviceId, WindowEvent};
@@ -14,11 +14,14 @@ use winit::window::{Window, WindowId};
 use crate::control::{self, ControlRequest, ControlServer};
 use crate::free_camera::FreeCamera;
 use crate::input::InputState;
+use crate::interface::Interface;
 use crate::renderer::Renderer;
-use crate::scene::{Camera, ModelInstance, Scene};
+use crate::scene::{Camera, Scene};
+use crate::simulation::{self, Simulation, TrainRequest};
+use crate::track_mesh::build_track_meshes;
 
 const CONTROL_PORT: u16 = 4777;
-const WAGON_MODEL: &str = "vehicles/eaos_wagon";
+const ROUTE: &str = "test_route";
 /// A long pause (window dragged, computer asleep) must not throw the camera far away.
 const MAXIMUM_FRAME_TIME: Duration = Duration::from_millis(100);
 /// Without a displayed frame, nothing waits for the screen and the loop would use a whole core.
@@ -31,6 +34,8 @@ pub enum AppEvent {
 /// Everything the control API and the interface can read or change.
 pub struct GameState {
     pub scene: Scene,
+    pub simulation: Simulation,
+    pub interface: Interface,
     pub frame_time: Duration,
     pub quit_requested: bool,
 }
@@ -82,35 +87,41 @@ impl RunningGame {
         let mut renderer = Renderer::new(window.clone()).context("cannot start the renderer")?;
 
         let mut camera = Camera {
-            position: DVec3::new(12.0, 3.0, 12.0),
+            position: DVec3::new(14.0, 4.0, -120.0),
             yaw: 0.0,
             pitch: 0.0,
             vertical_field_of_view: 60_f32.to_radians(),
         };
-        camera.look_at(DVec3::new(0.0, 1.5, 0.0));
-        let mut scene = Scene {
+        camera.look_at(DVec3::new(0.0, 1.5, -150.0));
+        let scene = Scene {
             camera,
             direction_to_sun: Vec3::new(0.5, 0.7, 0.4).normalize(),
             instances: Vec::new(),
         };
 
-        let model_path = Path::new("content-packs")
-            .join(WAGON_MODEL)
-            .join("model.glb");
-        match renderer.load_model(WAGON_MODEL, &model_path) {
-            Ok(()) => scene.instances.push(ModelInstance {
-                model: WAGON_MODEL.to_owned(),
-                position: DVec3::ZERO,
-                orientation: Quat::IDENTITY,
-            }),
-            Err(error) => log::error!("cannot load {}: {error:#}", model_path.display()),
+        let (track_file, track) = simulation::load_track(&Path::new("content/routes").join(ROUTE))?;
+        for mesh in build_track_meshes(&track_file, &track) {
+            renderer.add_static_mesh(mesh);
         }
+        let mut simulation = Simulation::new(track);
+        simulation.place_train(
+            &TrainRequest {
+                vehicles: vec!["articulated_test".to_owned(), "eaos_wagon".to_owned()],
+                segments: vec![1, 3, 4, 5],
+                front_distance: 160.0,
+                speed_kilometres_per_hour: 0.0,
+            },
+            &mut renderer,
+        )?;
 
+        let interface = Interface::new(&window);
         Ok(Self {
             window,
             renderer,
             state: GameState {
                 scene,
+                simulation,
+                interface,
                 frame_time: Duration::ZERO,
                 quit_requested: false,
             },
@@ -131,7 +142,18 @@ impl RunningGame {
             self.state.frame_time.min(MAXIMUM_FRAME_TIME),
         );
         self.input.end_frame();
-        if !self.renderer.render_to_window(&self.state.scene)? {
+        self.state.simulation.advance(self.state.frame_time);
+        self.state.scene.instances = self.state.simulation.model_instances();
+        self.renderer.reload_changed_files();
+        let interface_frame = self.state.interface.run_for_window(
+            &self.window,
+            self.state.frame_time,
+            &mut self.renderer,
+        );
+        if !self
+            .renderer
+            .render_to_window(&self.state.scene, interface_frame)?
+        {
             thread::sleep(SKIPPED_FRAME_PAUSE);
         }
         Ok(())
@@ -177,7 +199,11 @@ impl ApplicationHandler<AppEvent> for App {
         event: WindowEvent,
     ) {
         let Some(game) = &mut self.game else { return };
-        game.input.handle_window_event(&event);
+        let is_for_interface = game
+            .state
+            .interface
+            .handle_window_event(&game.window, &event);
+        game.input.handle_window_event(&event, is_for_interface);
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => game.renderer.resize(size.width, size.height),

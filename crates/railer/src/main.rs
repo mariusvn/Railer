@@ -2,8 +2,11 @@ mod app;
 mod control;
 mod free_camera;
 mod input;
+mod interface;
 mod renderer;
 mod scene;
+mod simulation;
+mod track_mesh;
 
 use app::{App, AppEvent};
 use winit::event_loop::EventLoop;
