@@ -4,13 +4,34 @@ use std::collections::{BinaryHeap, HashMap};
 use anyhow::{Context, ensure};
 
 use super::{SegmentGeometry, Track, TrackPose};
-use crate::format::track::{NodeId, SegmentEnd, SegmentId};
+use crate::format::track::{NodeId, NodeKind, SegmentEnd, SegmentId, TravelDirection};
+
+/// Added to a way for each diverging branch, so that no train changes track to save a few metres.
+const DIVERGING_COST_MILLIMETRES: u64 = 1_000_000;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Direction {
     /// From the start of the segment to its end.
     Forward,
     Backward,
+}
+
+impl Direction {
+    pub fn opposite(self) -> Self {
+        match self {
+            Self::Forward => Self::Backward,
+            Self::Backward => Self::Forward,
+        }
+    }
+}
+
+impl From<TravelDirection> for Direction {
+    fn from(direction: TravelDirection) -> Self {
+        match direction {
+            TravelDirection::Forward => Self::Forward,
+            TravelDirection::Backward => Self::Backward,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -102,7 +123,8 @@ impl DirectedSegment {
 }
 
 impl Path {
-    /// Shortest way through the destinations, in order, without ever reversing. The whole train
+    /// Shortest way through the destinations, in order, without ever reversing, that only changes track
+    /// when it has to or saves much by it. The whole train
     /// must fit on the path, so the origin is where its rear stands.
     pub fn find(
         track: &Track,
@@ -327,29 +349,41 @@ fn shortest_way(
     origin: DirectedSegment,
     destination: SegmentId,
 ) -> anyhow::Result<Vec<DirectedSegment>> {
+    let is_diverging = |end: SegmentEnd| {
+        track
+            .switches()
+            .iter()
+            .any(|node| matches!(node.kind, NodeKind::Switch { diverging, .. } if diverging == end))
+    };
     // Whole millimetres, because the heap needs a total order.
     let mut queue = BinaryHeap::from([Reverse((0_u64, origin))]);
     let mut previous_segments = HashMap::new();
     let mut shortest_lengths = HashMap::from([(origin, 0_u64)]);
+    // Up to an edge of the destination, with the segment entered there and the one before.
+    let mut arrival: Option<(u64, DirectedSegment, DirectedSegment)> = None;
     while let Some(Reverse((length, current))) = queue.pop() {
+        if arrival.is_some_and(|(arrival_length, ..)| length >= arrival_length) {
+            break;
+        }
         if length > shortest_lengths[&current] {
             continue;
         }
-        for &end in track.connected_ends(current.exit()) {
+        let exit = current.exit();
+        for &end in track.connected_ends(exit) {
             let next = DirectedSegment::entering_by(end);
+            let entry_length = if is_diverging(exit) || is_diverging(end) {
+                length + DIVERGING_COST_MILLIMETRES
+            } else {
+                length
+            };
             if next.segment == destination {
-                // Segments leave the queue in order of length, so this is the shortest way to
-                // an edge of the destination.
-                let mut way = vec![next, current];
-                while way[way.len() - 1] != origin {
-                    way.push(previous_segments[&way[way.len() - 1]]);
+                if arrival.is_none_or(|(arrival_length, ..)| entry_length < arrival_length) {
+                    arrival = Some((entry_length, next, current));
                 }
-                way.pop();
-                way.reverse();
-                return Ok(way);
+                continue;
             }
             let next_length =
-                length + (segment_length(track, next.segment)? * 1000.0).round() as u64;
+                entry_length + (segment_length(track, next.segment)? * 1000.0).round() as u64;
             if shortest_lengths
                 .get(&next)
                 .is_none_or(|&known_length| next_length < known_length)
@@ -360,10 +394,19 @@ fn shortest_way(
             }
         }
     }
-    anyhow::bail!(
-        "no way from segment {} ({:?}) to segment {} without reversing",
-        origin.segment.0,
-        origin.direction,
-        destination.0
-    )
+    let Some((_, last, before_last)) = arrival else {
+        anyhow::bail!(
+            "no way from segment {} ({:?}) to segment {} without reversing",
+            origin.segment.0,
+            origin.direction,
+            destination.0
+        );
+    };
+    let mut way = vec![last, before_last];
+    while way[way.len() - 1] != origin {
+        way.push(previous_segments[&way[way.len() - 1]]);
+    }
+    way.pop();
+    way.reverse();
+    Ok(way)
 }
