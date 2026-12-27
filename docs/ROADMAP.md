@@ -13,7 +13,7 @@ How the work of [PLAN.md](PLAN.md) is split, what is done, what blocks what, and
 | 4. Driving and base image | 17 of 17 | - | - | - |
 | 5. Route editor | 13 of 13 | - | - | - |
 | 6. First section | 13 of 13 | - | - | - |
-| 7. Rendering polish and v0.1 | 9 of 11 | - | Q9 | G7 |
+| 7. Rendering polish and v0.1 | 10 of 11 | - | G7 | - |
 <!-- end:progress -->
 
 - **Done**: compiled, tested and checked by the orchestrator, in the game when it can be seen there.
@@ -25,9 +25,8 @@ What "done" does not cover yet:
 - **Keyboard and gamepad** have not been tried by hand: trips were driven through the control API, which uses the same actions.
 - **The editor** lays, edits, saves and test drives, and its interface was compared with the mockups on screen. Every tool was used through the control API, not with a mouse.
 - **Rain, night and reflections** were looked at in the game, but their light levels are estimates.
-- **The sounds of the rain and wipers** were set by meter only, and nobody has listened to them yet.
-- **Sounds** are synthesised, and judged good enough for now by the user.
-- **Frame rate** holds on the RTX 4090. Nothing has been measured on a mid-range card (U7).
+- **Sounds** are synthesised. Those of the train were judged good enough for now by the user. Those of the rain and the wipers have only been measured, never listened to.
+- **Frame rate** holds on the RTX 4090. The Low and Medium levels are estimates: nothing has been measured on a mid-range card (U7).
 - **Licence file**: the copyright line still has a placeholder name (U1).
 
 ![Gantt chart to v0.1](roadmap/gantt.svg)
@@ -37,10 +36,10 @@ What "done" does not cover yet:
 <!-- generated:summary -->
 | Measure | Value |
 |---|---|
-| Tasks done | 81 of 83, gates included |
-| Work left, one task after the other | 1h51 |
-| Work left, with 3 agents in parallel | 1h51 |
-| Lower limit, with unlimited agents | 1h51 |
+| Tasks done | 82 of 83, gates included |
+| Work left, one task after the other | 1h46 |
+| Work left, with 3 agents in parallel | 1h46 |
+| Lower limit, with unlimited agents | 1h46 |
 <!-- end:summary -->
 
 - **Validation is the bottleneck, not writing code.** Only the orchestrator compiles and launches the game, and almost every gate needs the previous one.
@@ -61,8 +60,7 @@ These remaining tasks have less than 5 minutes of margin: a delay on any of them
 <!-- generated:critical -->
 | Task | What | Starts | Lasts |
 |---|---|---|---|
-| **Q9** | Quality levels and photo mode | 0h00 | 0h04 |
-| **G7** | GATE 7: v0.1, polish and performance targets | 0h04 | 1h46 |
+| **G7** | GATE 7: v0.1, polish and performance targets | 0h00 | 1h46 |
 <!-- end:critical -->
 
 What this means in practice:
@@ -75,12 +73,12 @@ What this means in practice:
 <!-- generated:agents -->
 | Agents | Duration | Saved |
 |---|---|---|
-| 1 | 1h51 | 0% |
-| 2 | 1h51 | 0% |
-| 3 | 1h51 | 0% |
-| 4 | 1h51 | 0% |
-| 6 | 1h51 | 0% |
-| 8 | 1h51 | 0% |
+| 1 | 1h46 | 0% |
+| 2 | 1h46 | 0% |
+| 3 | 1h46 | 0% |
+| 4 | 1h46 | 0% |
+| 6 | 1h46 | 0% |
+| 8 | 1h46 | 0% |
 <!-- end:agents -->
 
 Three agents are planned: beyond that, the gain is negligible and the risk of conflicts grows.
@@ -117,8 +115,8 @@ These have no duration in the chart because the wait does not depend on us. None
 | **U4** | Reference photos (place, time, weather, lens) | GR2, passed: still welcome | Realism can only be judged by eye |
 | **U5** | Train sounds: recordings or permission | G4, passed: still welcome | Temporary freely licensed or synthesised sounds |
 | **U6** | First test drive and feedback | G5, passed: still welcome | Handling is tuned on numbers only |
-| **U7** | Test on a mid-range graphics card | G7, at 0h04 | The 60 fps target stays an estimate |
-| **U8** | Answers from SNCF, Region, Alstom, Compagnons | G7, at 0h04 | Neutral livery, and no public release of the trainset before advice |
+| **U7** | Test on a mid-range graphics card | G7, at 0h00 | The 60 fps target stays an estimate |
+| **U8** | Answers from SNCF, Region, Alstom, Compagnons | G7, at 0h00 | Neutral livery, and no public release of the trainset before advice |
 <!-- end:inputs -->
 
 None of them blocks the work: the last column says what happens in the meantime.
@@ -242,9 +240,9 @@ None of them blocks the work: the last column says what happens in the meantime.
 | **Q6** | Night lighting | done | Rendering | GR2, G5 | - | - | - |
 | **Q7** | Reflections | done | Rendering | GR2, G5 | - | - | - |
 | **Q8** | Upscaler | done | Rendering | GR2, G5 | - | - | - |
+| **Q9** | Quality levels and photo mode | done | Rendering | Q1, Q2, Q8 | - | - | - |
 | **K1** | Content archives, hashes, packaging | done | Engine | G4 | - | - | - |
-| **Q9** | Quality levels and photo mode | **in progress** | Rendering | Q1, Q2, Q8 | 0h00 | 0h04 | **critical** |
-| **G7** | GATE 7: v0.1, polish and performance targets | **to do** | Gate | G6, Q3, Q4, Q5, Q6, Q7, Q9, K1 | 0h04 | 1h46 | **critical** |
+| **G7** | GATE 7: v0.1, polish and performance targets | **in progress** | Gate | G6, Q3, Q4, Q5, Q6, Q7, Q9, K1 | 0h00 | 1h46 | **critical** |
 <!-- end:tasks -->
 
 ## After v0.1

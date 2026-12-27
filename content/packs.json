@@ -117,15 +117,18 @@
  },
  "routes/vic_mireval_sete": {
   "changes": [
-   "first version"
+   "changed cache/sky_-5_5.bin",
+   "changed cache/sky_0_1.bin",
+   "changed cache/sky_3_-5.bin",
+   "changed cache/sky_4_-5.bin"
   ],
-  "file": "railer-routes-vic_mireval_sete-v1.zip",
+  "file": "railer-routes-vic_mireval_sete-v2.zip",
   "files": {
    "buildings.bin": "c10884180afc0455c9875bc4f3efd5ea94be34dd04466b046bd06ac577b596b6",
-   "cache/sky_-5_5.bin": "73e075d04862f86ebd12c79737d45381007f556a37b998e2657ac1ae66b0b1cc",
-   "cache/sky_0_1.bin": "1d1c914f015b4f7c000106cdc52836c11a8f07821bcf667a82d9dde678f9fb10",
-   "cache/sky_3_-5.bin": "a811e5a5da2f26084b14ca08f843a1f3bd85c1c39c00d050fb0332281fe3d798",
-   "cache/sky_4_-5.bin": "1e434055f2cbbfeeed74ec64b2979bd4c3ff2141b2ea12ad08f8bb1db1065b74",
+   "cache/sky_-5_5.bin": "91de615ea3ec980b161cf4a2a79787684d017ea97ed53db19e036c017c5421b3",
+   "cache/sky_0_1.bin": "48bbabcaffa67632925fe7237c2d9064c6057db4c3fc3e202218b956676d7e01",
+   "cache/sky_3_-5.bin": "265c25483ab18a570653c9108f73d87fb0c7473b106c345e88423c9f9992e32e",
+   "cache/sky_4_-5.bin": "fb6f794b02763608f7142351fef5a9d29ffd9677607a8d77aeb95e538cb5276b",
    "terrain/tile_-10_-1.png": "0d38d977dccd4c944fc342035f985f2b5fe24b6a141c7a07dd1819340ad7785f",
    "terrain/tile_-10_-1.terrain": "873df8817fd41cf9a99c18e7314c724d4215ceb65ba3d8cf3e5f3b0c15018864",
    "terrain/tile_-10_-10.png": "7e2a53d3cd6a7c11c4d2e83d60fff84690aba99741664fade16b6e0fb7c51889",
@@ -2642,15 +2645,25 @@
    "terrain/tile_9_9.terrain": "7cec75abafb849b39217c5e7937db7fbd84ee997092e56ec525ccad9f3280298",
    "vegetation.bin": "72c624271bbae4f6d2ec6b005216c8813d037176ec777758e774aa622734f471"
   },
-  "sha256": "3ac5ca4350d5150c3d1adfa25207c463bd7514a87bc0468a01fd7b25e54ae300",
+  "sha256": "e04747e25ad09df0a9d590ea2c976f7f704e66692dd9d44ad3a93d232799ca6f",
   "size": 567091471,
-  "version": 1
+  "version": 2
  },
  "sounds": {
   "changes": [
-   "first version"
+   "added rain/cab_roof.wav",
+   "added rain/ground_heavy.wav",
+   "added rain/ground_light.wav",
+   "added rain/sounds.ron",
+   "added rain/wheel_spray.wav",
+   "added rain/windscreen_drops.wav",
+   "added rain/windscreen_spray.wav",
+   "added rain/wiper_blade.wav",
+   "added rain/wiper_motor.wav",
+   "added rain/wiper_squeak.wav",
+   "added rain/wiper_turn.wav"
   ],
-  "file": "railer-sounds-v1.zip",
+  "file": "railer-sounds-v2.zip",
   "files": {
    "generic/air_exhaust.wav": "17091fc9793864349136c055c6febe3017a7c305cba979d8deb83bd6dbfa11fb",
    "generic/air_fill.wav": "8ae6aada08ee974ab7a9e3528533cd742a6106945cf34bd4317f338d84667ae6",
@@ -2665,6 +2678,17 @@
    "generic/sounds.ron": "e0fc399f393f6eeabdd606b4a135e6f9755cc1ceb067c46363a69992598a5ff2",
    "generic/switch.wav": "3cf728e9efb59831e465c8821b86298a66fb0159e62409a8b8e39bb7eb58209e",
    "generic/wind.wav": "d28f4aace7521673679e150d3a9631fbf2ba07531f7c3c725d716099b8de6b40",
+   "rain/cab_roof.wav": "6cac01c8e643a21f67088f9f4307dfd3f998fbc113142c0451b8a35cc8e82612",
+   "rain/ground_heavy.wav": "fef65bf2ed2af7e42bbd93de60a8e3ab0d56dd843f6c5c33f97b9485a3bcddc8",
+   "rain/ground_light.wav": "7a7e591d098303366d045cbb5d2a820fcbda498dad908bb02722a5fb49dda800",
+   "rain/sounds.ron": "3cc867405e7d097571cfd906e803c01bf2bde6971276e5f18a5966b9eead3341",
+   "rain/wheel_spray.wav": "6a0be23df134e7374c6c3b448fabcd2de3a4dcfded7301fadd69caf6d076071a",
+   "rain/windscreen_drops.wav": "d11bf0765836611b260be268e1d99af55ccbc4346e7b134cfc682770e1079fa0",
+   "rain/windscreen_spray.wav": "81c8070fa8bf6b175f83cc07e97e7d1df589122e7a66a6ee4824b20f3f8fbdfe",
+   "rain/wiper_blade.wav": "e422815600d18428b9d63e8f419b2e05aebbff8f9652e6092d5a39c14bd9ad8c",
+   "rain/wiper_motor.wav": "04ba78b2aa779f34cb0a248b921ffb6c679eeab7a4bb2443dc021b8a71eb461f",
+   "rain/wiper_squeak.wav": "0fa451ea3454325b1e877bfe6339eb6fd68740a14293bad0fc13f6eb157da01d",
+   "rain/wiper_turn.wav": "7b703693bcfe3fce7085f47792009773006cc606d9fbe3f5118bb67157daba64",
    "z27500/auxiliaries.wav": "8ae0d210bb8d0abb267d4eacbd891b838d134f91c3ca3056e662ae93a47526cd",
    "z27500/cab_rumble.wav": "1c12b5c3fd30769226c360eda9b6ecd80e05cf3df7409512a47e33fabd47e1ac",
    "z27500/cab_ventilation.wav": "f8d4790eff55eb52cce064e3f9d692c6a7c184016820b839c15070e768ce2aff",
@@ -2689,9 +2713,9 @@
    "z27500/pantograph_raise.wav": "880f659511938c4bbda6c6df0cdf10d6657ebe46a40353e7b9323137ebd9d097",
    "z27500/sounds.ron": "c693a82275088ada38bca5f8ddef21cb62a0d8632df38f554a5d110030fa17e8"
   },
-  "sha256": "a2278a60481eb8be8738f11d5ce7a7373588fd4be15dc45fb3d00cdbeff8f1a6",
-  "size": 15268461,
-  "version": 1
+  "sha256": "ea3ab15a22816e1695d4da5c095d83efcac26fa43f409db4bab145020456d440",
+  "size": 30082071,
+  "version": 2
  },
  "structures": {
   "changes": [

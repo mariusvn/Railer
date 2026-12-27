@@ -91,9 +91,9 @@
     {"id": "Q6", "stage": "7", "status": "done", "stream": "Rendering", "kind": "agent", "name": "Night lighting", "tokens": 40, "machine_minutes": 0, "after": ["GR2", "G5"]},
     {"id": "Q7", "stage": "7", "status": "done", "stream": "Rendering", "kind": "agent", "name": "Reflections", "tokens": 40, "machine_minutes": 0, "after": ["GR2", "G5"]},
     {"id": "Q8", "stage": "7", "status": "done", "stream": "Rendering", "kind": "agent", "name": "Upscaler", "tokens": 55, "machine_minutes": 0, "after": ["GR2", "G5"]},
-    {"id": "Q9", "stage": "7", "status": "in progress", "stream": "Rendering", "kind": "agent", "name": "Quality levels and photo mode", "tokens": 35, "machine_minutes": 0, "after": ["Q1", "Q2", "Q8"]},
+    {"id": "Q9", "stage": "7", "status": "done", "stream": "Rendering", "kind": "agent", "name": "Quality levels and photo mode", "tokens": 35, "machine_minutes": 0, "after": ["Q1", "Q2", "Q8"]},
     {"id": "K1", "stage": "7", "status": "done", "stream": "Engine", "kind": "agent", "name": "Content archives, hashes, packaging", "tokens": 25, "machine_minutes": 0, "after": ["G4"]},
-    {"id": "G7", "stage": "7", "stream": "Gate", "kind": "gate", "name": "GATE 7: v0.1, polish and performance targets", "tokens": 260, "machine_minutes": 75, "after": ["G6", "Q3", "Q4", "Q5", "Q6", "Q7", "Q9", "K1"]}
+    {"id": "G7", "stage": "7", "status": "in progress", "stream": "Gate", "kind": "gate", "name": "GATE 7: v0.1, polish and performance targets", "tokens": 260, "machine_minutes": 75, "after": ["G6", "Q3", "Q4", "Q5", "Q6", "Q7", "Q9", "K1"]}
   ],
   "user_inputs": [
     {"id": "U1", "name": "Name or pseudonym for the copyright line", "needed_by": "G1", "without_it": "The licence file keeps a placeholder"},
