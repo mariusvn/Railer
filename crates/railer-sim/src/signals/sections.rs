@@ -93,7 +93,8 @@ impl Sections {
         let mut pieces = HashMap::new();
         for (id, segment) in track.segments() {
             let length = segment.length();
-            let length_of_branch = |end| branch_lengths.get(&end).copied().unwrap_or(0.0);
+            let length_of_branch =
+                |end: SegmentEnd| branch_lengths.get(&end).copied().unwrap_or(0.0);
             let mut first_edge = length_of_branch(SegmentEnd::Start(id));
             let mut last_edge = length - length_of_branch(SegmentEnd::End(id));
             if first_edge > last_edge {
