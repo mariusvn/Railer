@@ -4,7 +4,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use glam::{DVec3, Vec3};
+use glam::DVec3;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{DeviceEvent, DeviceId, WindowEvent};
@@ -95,7 +95,16 @@ impl RunningGame {
         camera.look_at(DVec3::new(0.0, 1.5, -150.0));
         let scene = Scene {
             camera,
-            direction_to_sun: Vec3::new(0.5, 0.7, 0.4).normalize(),
+            direction_to_sun: crate::renderer::direction_to_sun(
+                43.4,
+                3.7,
+                &crate::renderer::UniversalTime {
+                    year: 2026,
+                    month: 6,
+                    day: 21,
+                    hours: 9.0,
+                },
+            ),
             instances: Vec::new(),
         };
 

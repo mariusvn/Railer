@@ -6,6 +6,8 @@ use std::path::Path;
 use anyhow::{Context, ensure};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
+use gltf::image::{Data as ImageData, Source as ImageSource};
+use gltf::material::AlphaMode;
 use gltf::mesh::Mode;
 use serde::Serialize;
 
@@ -31,11 +33,21 @@ pub struct NodeSummary {
     pub triangle_count: usize,
 }
 
+/// Luminance in cd/m2 of an emissive factor of 1, for materials that do not give their own through
+/// the `KHR_materials_emissive_strength` extension. Bright enough to be seen in daylight.
+const DEFAULT_LAMP_LUMINANCE: f32 = 20_000.0;
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct Vertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
+    pub texture_coordinates: [f32; 2],
+    /// From the axis of a thin object, such as a wire or a rail, to this vertex. The object is
+    /// widened around its axis when it would be less than one pixel wide.
+    pub axis_offset: [f32; 3],
+    /// Metres, half the width of the thin object. Zero for anything else.
+    pub half_width: f32,
 }
 
 pub struct ModelData {
@@ -43,11 +55,22 @@ pub struct ModelData {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
     pub drawn_nodes: Vec<DrawnNode>,
+    pub materials: Vec<MaterialData>,
 }
 
 pub struct DrawnNode {
     pub name: String,
     /// From node space to model space.
+    pub transform: Mat4,
+    /// Full detail first, then the reduced levels. Never empty.
+    pub detail_levels: Vec<DetailLevel>,
+    /// Sphere around the full detail, in node space.
+    pub sphere_center: Vec3,
+    pub sphere_radius: f32,
+}
+
+pub struct DetailLevel {
+    /// From the space of its vertices to node space.
     pub transform: Mat4,
     pub primitives: Vec<DrawnPrimitive>,
 }
@@ -55,10 +78,25 @@ pub struct DrawnNode {
 pub struct DrawnPrimitive {
     pub index_range: Range<u32>,
     pub base_vertex: i32,
-    pub base_color: [f32; 3],
+    /// Index in the materials of the model.
+    pub material: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct Material {
+    /// Linear colour and opacity. For an emissive material, the colour of its light.
+    pub base_color: [f32; 4],
     pub metallic: f32,
     pub roughness: f32,
+    /// In cd/m2, zero when the material is not emissive.
+    pub emitted_luminance: f32,
     pub double_sided: bool,
+    pub is_glass: bool,
+}
+
+pub struct MaterialData {
+    pub material: Material,
+    pub base_color_image: Option<ImageData>,
 }
 
 pub fn read_model_file(identifier: &str, path: &Path) -> anyhow::Result<ModelData> {
@@ -80,28 +118,40 @@ fn read_model(
         .or_else(|| document.scenes().next())
         .context("the file contains no scene")?;
 
-    for material in document.materials() {
-        if has_texture(&material) {
-            log::warn!(
-                "{identifier}: textures of material {} are ignored, they are not supported yet",
-                material.name().unwrap_or("(unnamed)")
-            );
-        }
-    }
+    let mut materials = document
+        .materials()
+        .map(|material| read_material(identifier, &material, base_directory, &buffers))
+        .collect::<anyhow::Result<Vec<MaterialData>>>()?;
+    // For the primitives without a material.
+    materials.push(MaterialData {
+        material: Material {
+            base_color: [1.0; 4],
+            metallic: 1.0,
+            roughness: 1.0,
+            emitted_luminance: 0.0,
+            double_sided: false,
+            is_glass: false,
+        },
+        base_color_image: None,
+    });
 
     let mut reader = ModelReader {
         buffers: &buffers,
+        materials: &materials,
         vertices: Vec::new(),
         indices: Vec::new(),
         drawn_nodes: Vec::new(),
+        reduced_nodes: Vec::new(),
         node_summaries: Vec::new(),
         minimum: Vec3::INFINITY,
         maximum: Vec3::NEG_INFINITY,
+        triangle_count: 0,
     };
     for node in scene.nodes() {
         reader.read_node(&node, None, Mat4::IDENTITY, false)?;
     }
-    ensure!(!reader.indices.is_empty(), "the file contains no triangle");
+    ensure!(reader.triangle_count > 0, "the file contains no triangle");
+    reader.attach_reduced_nodes(identifier);
 
     Ok(ModelData {
         summary: ModelSummary {
@@ -109,40 +159,135 @@ fn read_model(
             minimum: reader.minimum.to_array(),
             maximum: reader.maximum.to_array(),
             size_metres: (reader.maximum - reader.minimum).to_array(),
-            triangle_count: reader.indices.len() / 3,
+            triangle_count: reader.triangle_count,
             nodes: reader.node_summaries,
         },
         vertices: reader.vertices,
         indices: reader.indices,
         drawn_nodes: reader.drawn_nodes,
+        materials,
     })
 }
 
-fn has_texture(material: &gltf::Material<'_>) -> bool {
+fn read_material(
+    identifier: &str,
+    material: &gltf::Material<'_>,
+    base_directory: Option<&Path>,
+    buffers: &[gltf::buffer::Data],
+) -> anyhow::Result<MaterialData> {
+    let name = material.name().unwrap_or("(unnamed)");
     let surface = material.pbr_metallic_roughness();
-    surface.base_color_texture().is_some()
-        || surface.metallic_roughness_texture().is_some()
+    if surface.metallic_roughness_texture().is_some()
         || material.normal_texture().is_some()
         || material.occlusion_texture().is_some()
         || material.emissive_texture().is_some()
+    {
+        log::warn!("{identifier}: only the base colour texture of material {name} is used");
+    }
+    if material.alpha_mode() == AlphaMode::Mask {
+        log::warn!("{identifier}: the cut-out of material {name} is ignored");
+    }
+
+    let embedded_texture = surface.base_color_texture();
+    if let Some(texture) = &embedded_texture {
+        ensure!(
+            texture.tex_coord() == 0,
+            "material {name} uses a second set of texture coordinates"
+        );
+    }
+    let base_color_image = match replacement_image(name, base_directory) {
+        Some((directory, file_name)) => {
+            log::info!("{identifier}: material {name} uses {file_name}");
+            let source = ImageSource::Uri {
+                uri: &file_name,
+                mime_type: None,
+            };
+            Some(
+                ImageData::from_source(source, Some(directory), buffers)
+                    .with_context(|| format!("invalid image {file_name}"))?,
+            )
+        }
+        None => embedded_texture
+            .map(|texture| {
+                let source = texture.texture().source().source();
+                ImageData::from_source(source, base_directory, buffers)
+                    .with_context(|| format!("invalid texture of material {name}"))
+            })
+            .transpose()?,
+    };
+
+    let mut base_color = surface.base_color_factor();
+    let emission =
+        Vec3::from(material.emissive_factor()) * material.emissive_strength().unwrap_or(1.0);
+    let brightest_channel = emission.max_element();
+    let mut emitted_luminance = 0.0;
+    if brightest_channel > 0.0 {
+        let [red, green, blue] = (emission / brightest_channel).to_array();
+        base_color = [red, green, blue, base_color[3]];
+        // The strength of the extension is already in cd/m2.
+        emitted_luminance = if material.emissive_strength().is_some() {
+            brightest_channel
+        } else {
+            brightest_channel * DEFAULT_LAMP_LUMINANCE
+        };
+    }
+    Ok(MaterialData {
+        material: Material {
+            base_color,
+            metallic: surface.metallic_factor(),
+            roughness: surface.roughness_factor(),
+            emitted_luminance,
+            double_sided: material.double_sided(),
+            is_glass: material.alpha_mode() == AlphaMode::Blend,
+        },
+        base_color_image,
+    })
 }
 
-/// Matches `<part>_LOD1`, `<part>_LOD2` and so on.
-fn is_reduced_detail(node_name: &str) -> bool {
-    node_name
-        .rsplit_once("_LOD")
-        .and_then(|(_, level)| level.parse::<u32>().ok())
-        .is_some_and(|level| level > 0)
+/// A file `<material>.png` beside the model replaces the base colour of this material: this is how a
+/// livery is changed without touching the model. Returns its folder and its name.
+fn replacement_image<'a>(
+    material_name: &str,
+    base_directory: Option<&'a Path>,
+) -> Option<(&'a Path, String)> {
+    let is_plain_name = material_name
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-');
+    let directory = base_directory.filter(|_| is_plain_name)?;
+    let file_name = format!("{material_name}.png");
+    directory
+        .join(&file_name)
+        .is_file()
+        .then_some((directory, file_name))
+}
+
+/// Splits `<part>_LOD1`, `<part>_LOD2` and so on into the name of the part and the level.
+fn split_detail_level(node_name: &str) -> Option<(&str, u32)> {
+    let (part_name, level) = node_name.rsplit_once("_LOD")?;
+    let level = level.parse::<u32>().ok()?;
+    (level > 0).then_some((part_name, level))
+}
+
+struct ReducedNode {
+    part_name: String,
+    level: u32,
+    /// From node space to model space.
+    transform: Mat4,
+    primitives: Vec<DrawnPrimitive>,
 }
 
 struct ModelReader<'a> {
     buffers: &'a [gltf::buffer::Data],
+    materials: &'a [MaterialData],
     vertices: Vec<Vertex>,
     indices: Vec<u32>,
     drawn_nodes: Vec<DrawnNode>,
+    reduced_nodes: Vec<ReducedNode>,
     node_summaries: Vec<NodeSummary>,
+    // Of the full detail only.
     minimum: Vec3,
     maximum: Vec3,
+    triangle_count: usize,
 }
 
 impl ModelReader<'_> {
@@ -151,13 +296,14 @@ impl ModelReader<'_> {
         node: &gltf::Node<'_>,
         parent_name: Option<&str>,
         parent_transform: Mat4,
-        parent_is_reduced_detail: bool,
+        parent_is_reduced: bool,
     ) -> anyhow::Result<()> {
         let name = node
             .name()
             .map_or_else(|| format!("node {}", node.index()), str::to_owned);
         let transform = parent_transform * Mat4::from_cols_array_2d(&node.transform().matrix());
-        let is_reduced_detail = parent_is_reduced_detail || is_reduced_detail(&name);
+        let reduced_level = split_detail_level(&name);
+        let first_vertex = self.vertices.len();
 
         let mut triangle_count = 0;
         let mut primitives = Vec::new();
@@ -171,7 +317,7 @@ impl ModelReader<'_> {
                 .indices()
                 .or_else(|| primitive.get(&gltf::Semantic::Positions))
                 .map_or(0, |accessor| accessor.count() / 3);
-            if !is_reduced_detail {
+            if !parent_is_reduced {
                 primitives.push(
                     self.read_primitive(&primitive, transform)
                         .with_context(|| format!("invalid mesh in node {name}"))?,
@@ -179,11 +325,17 @@ impl ModelReader<'_> {
             }
         }
         if !primitives.is_empty() {
-            self.drawn_nodes.push(DrawnNode {
-                name: name.clone(),
-                transform,
-                primitives,
-            });
+            if let Some((part_name, level)) = reduced_level {
+                self.reduced_nodes.push(ReducedNode {
+                    part_name: part_name.to_owned(),
+                    level,
+                    transform,
+                    primitives,
+                });
+            } else {
+                self.triangle_count += triangle_count;
+                self.add_drawn_node(&name, transform, primitives, first_vertex);
+            }
         }
         self.node_summaries.push(NodeSummary {
             name: name.clone(),
@@ -193,9 +345,69 @@ impl ModelReader<'_> {
         });
 
         for child in node.children() {
-            self.read_node(&child, Some(&name), transform, is_reduced_detail)?;
+            let is_reduced = parent_is_reduced || reduced_level.is_some();
+            self.read_node(&child, Some(&name), transform, is_reduced)?;
         }
         Ok(())
+    }
+
+    /// The node owns every vertex from `first_vertex` on.
+    fn add_drawn_node(
+        &mut self,
+        name: &str,
+        transform: Mat4,
+        primitives: Vec<DrawnPrimitive>,
+        first_vertex: usize,
+    ) {
+        let positions = || {
+            self.vertices[first_vertex..]
+                .iter()
+                .map(|vertex| Vec3::from(vertex.position))
+        };
+        let (minimum, maximum) = positions().fold(
+            (Vec3::INFINITY, Vec3::NEG_INFINITY),
+            |(minimum, maximum), position| (minimum.min(position), maximum.max(position)),
+        );
+        let sphere_center = (minimum + maximum) * 0.5;
+        let sphere_radius = positions()
+            .map(|position| position.distance(sphere_center))
+            .fold(0.0, f32::max);
+        for position in positions() {
+            let position = transform.transform_point3(position);
+            self.minimum = self.minimum.min(position);
+            self.maximum = self.maximum.max(position);
+        }
+        self.drawn_nodes.push(DrawnNode {
+            name: name.to_owned(),
+            transform,
+            detail_levels: vec![DetailLevel {
+                transform: Mat4::IDENTITY,
+                primitives,
+            }],
+            sphere_center,
+            sphere_radius,
+        });
+    }
+
+    fn attach_reduced_nodes(&mut self, identifier: &str) {
+        self.reduced_nodes.sort_by_key(|node| node.level);
+        for reduced_node in self.reduced_nodes.drain(..) {
+            let part_name = &reduced_node.part_name;
+            match self
+                .drawn_nodes
+                .iter_mut()
+                .find(|node| node.name == *part_name)
+            {
+                Some(node) => node.detail_levels.push(DetailLevel {
+                    transform: node.transform.inverse() * reduced_node.transform,
+                    primitives: reduced_node.primitives,
+                }),
+                None => log::warn!(
+                    "{identifier}: {part_name}_LOD{} is ignored, {part_name} has no mesh",
+                    reduced_node.level
+                ),
+            }
+        }
     }
 
     // shortcut: a mesh shared by several nodes is stored once per node, share it when memory matters.
@@ -221,11 +433,30 @@ impl ModelReader<'_> {
                 .all(|&index| (index as usize) < positions.len()),
             "an index points outside the vertices"
         );
-        for &index in &indices {
-            let position = transform.transform_point3(positions[index as usize]);
-            self.minimum = self.minimum.min(position);
-            self.maximum = self.maximum.max(position);
-        }
+        let material = primitive
+            .material()
+            .index()
+            .unwrap_or(self.materials.len() - 1);
+        let texture_coordinates: Vec<[f32; 2]> = match reader.read_tex_coords(0) {
+            Some(coordinates) => coordinates.into_f32().collect(),
+            None => vec![[0.0; 2]; positions.len()],
+        };
+        ensure!(
+            self.materials[material].base_color_image.is_none()
+                || reader.read_tex_coords(0).is_some(),
+            "the material has a texture, but the mesh has no texture coordinates"
+        );
+        ensure!(
+            texture_coordinates.len() == positions.len(),
+            "the mesh does not have one texture coordinate per vertex"
+        );
+        let vertex = |index: usize, normal: Vec3| Vertex {
+            position: positions[index].to_array(),
+            normal: normal.normalize_or(Vec3::Y).to_array(),
+            texture_coordinates: texture_coordinates[index],
+            axis_offset: [0.0; 3],
+            half_width: 0.0,
+        };
 
         let first_vertex = self.vertices.len();
         if let Some(normals) = reader.read_normals() {
@@ -234,25 +465,16 @@ impl ModelReader<'_> {
                 "the mesh does not have one normal per vertex"
             );
             self.vertices.extend(
-                positions
-                    .iter()
-                    .zip(normals)
-                    .map(|(position, normal)| Vertex {
-                        position: position.to_array(),
-                        normal: Vec3::from(normal).normalize_or(Vec3::Y).to_array(),
-                    }),
+                normals
+                    .enumerate()
+                    .map(|(index, normal)| vertex(index, Vec3::from(normal))),
             );
         } else {
             for triangle in indices.as_chunks::<3>().0 {
                 let corners = triangle.map(|index| positions[index as usize]);
-                let normal = (corners[1] - corners[0])
-                    .cross(corners[2] - corners[0])
-                    .normalize_or(Vec3::Y)
-                    .to_array();
-                self.vertices.extend(corners.map(|position| Vertex {
-                    position: position.to_array(),
-                    normal,
-                }));
+                let normal = (corners[1] - corners[0]).cross(corners[2] - corners[0]);
+                self.vertices
+                    .extend(triangle.map(|index| vertex(index as usize, normal)));
             }
             indices = (0..(self.vertices.len() - first_vertex) as u32).collect();
         }
@@ -266,16 +488,10 @@ impl ModelReader<'_> {
 
         let first_index = self.indices.len() as u32;
         self.indices.extend(indices);
-        let material = primitive.material();
-        let surface = material.pbr_metallic_roughness();
-        let [red, green, blue, _] = surface.base_color_factor();
         Ok(DrawnPrimitive {
             index_range: first_index..self.indices.len() as u32,
             base_vertex: i32::try_from(first_vertex).context("the model has too many vertices")?,
-            base_color: [red, green, blue],
-            metallic: surface.metallic_factor(),
-            roughness: surface.roughness_factor(),
-            double_sided: material.double_sided(),
+            material,
         })
     }
 }
@@ -315,7 +531,13 @@ mod tests {
         assert_eq!(model.summary.maximum, [0.0, 1.0, 10.0]);
         assert_eq!(model.summary.triangle_count, 1);
         assert_eq!(model.drawn_nodes.len(), 1);
-        assert_eq!(model.indices, [0, 2, 1]);
+        assert_eq!(model.indices, [0, 2, 1, 0, 1, 2]);
+
+        // The reduced level takes the place of the part, wherever the part is.
+        let levels = &model.drawn_nodes[0].detail_levels;
+        assert_eq!(levels.len(), 2);
+        let corner = levels[1].transform.transform_point3(Vec3::X);
+        assert!(corner.distance(Vec3::new(-50.0, 0.0, 0.0)) < 1e-4);
         assert_eq!(model.vertices[0].normal, [0.0, 0.0, 1.0]);
 
         let node_names: Vec<&str> = model

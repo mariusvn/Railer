@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use glam::{DVec3, Quat, Vec3};
+use glam::{DVec3, Mat3, Quat, Vec3};
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 
 use super::model::Vertex;
@@ -22,16 +22,24 @@ pub struct StaticMeshPart {
     pub base_color: [f32; 3],
     pub metallic: f32,
     pub roughness: f32,
+    /// False for wires: too thin for the shadow map, they would only make it flicker.
+    pub casts_shadow: bool,
 }
 
 pub struct UploadedStaticMesh {
     pub origin: DVec3,
     pub vertex_buffer: wgpu::Buffer,
     pub index_buffer: wgpu::Buffer,
-    pub parts: Vec<StaticMeshPart>,
-    /// Relative to the origin.
-    sphere_center: Vec3,
-    sphere_radius: f32,
+    pub parts: Vec<UploadedPart>,
+    /// Sphere around the vertices, relative to the origin.
+    pub sphere_center: Vec3,
+    pub sphere_radius: f32,
+}
+
+pub struct UploadedPart {
+    pub description: StaticMeshPart,
+    /// Contains wires or rails, widened when they are less than one pixel wide.
+    pub is_thin: bool,
 }
 
 impl UploadedStaticMesh {
@@ -63,49 +71,71 @@ impl UploadedStaticMesh {
                 contents: bytemuck::cast_slice(&mesh.indices),
                 usage: wgpu::BufferUsages::INDEX,
             }),
-            parts: mesh.parts,
+            parts: mesh
+                .parts
+                .into_iter()
+                .map(|description| {
+                    let range = &description.index_range;
+                    let is_thin = mesh.indices[range.start as usize..range.end as usize]
+                        .iter()
+                        .any(|&index| mesh.vertices[index as usize].half_width > 0.0);
+                    UploadedPart {
+                        description,
+                        is_thin,
+                    }
+                })
+                .collect(),
             sphere_center,
             sphere_radius,
         })
     }
-
-    /// `camera_relative_origin` is the origin of the mesh.
-    pub fn is_visible(&self, frustum: &Frustum, camera_relative_origin: Vec3) -> bool {
-        frustum.touches_sphere(
-            camera_relative_origin + self.sphere_center,
-            self.sphere_radius,
-        )
-    }
 }
 
-/// The part of the world in view, relative to the camera. It has no far limit.
+/// A part of the world, relative to the camera.
 pub struct Frustum {
-    /// They all go through the camera and point inwards.
-    plane_normals: [Vec3; 5],
+    /// Unit normals pointing inwards, and the distance from the camera to each plane, positive when
+    /// the camera is inside.
+    planes: [(Vec3, f32); 5],
 }
 
 impl Frustum {
+    /// What a camera sees, without a far limit.
     pub fn new(orientation: Quat, vertical_field_of_view: f32, aspect_ratio: f32) -> Self {
         let half_height = vertical_field_of_view * 0.5;
         let half_width = (half_height.tan() * aspect_ratio).atan();
         let (height_sine, height_cosine) = half_height.sin_cos();
         let (width_sine, width_cosine) = half_width.sin_cos();
         Self {
-            plane_normals: [
+            planes: [
                 Vec3::NEG_Z,
                 Vec3::new(width_cosine, 0.0, -width_sine),
                 Vec3::new(-width_cosine, 0.0, -width_sine),
                 Vec3::new(0.0, height_cosine, -height_sine),
                 Vec3::new(0.0, -height_cosine, -height_sine),
             ]
-            .map(|normal| orientation * normal),
+            .map(|normal| (orientation * normal, 0.0)),
         }
     }
 
-    fn touches_sphere(&self, center: Vec3, radius: f32) -> bool {
-        self.plane_normals
+    /// A box around `center`. `axes` holds its right, its up and the direction to the sun, as unit
+    /// columns. It has no limit towards the sun, so that nothing casting a shadow is missed.
+    pub fn orthographic(axes: Mat3, center: Vec3, half_extents: Vec3) -> Self {
+        Self {
+            planes: [
+                (axes.x_axis, half_extents.x),
+                (-axes.x_axis, half_extents.x),
+                (axes.y_axis, half_extents.y),
+                (-axes.y_axis, half_extents.y),
+                (axes.z_axis, half_extents.z),
+            ]
+            .map(|(normal, half_extent)| (normal, half_extent - normal.dot(center))),
+        }
+    }
+
+    pub fn touches_sphere(&self, center: Vec3, radius: f32) -> bool {
+        self.planes
             .iter()
-            .all(|normal| normal.dot(center) >= -radius)
+            .all(|(normal, distance)| normal.dot(center) + distance >= -radius)
     }
 }
 

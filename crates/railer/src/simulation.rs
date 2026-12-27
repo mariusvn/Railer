@@ -144,12 +144,17 @@ impl Simulation {
                 }
             }
         }
+        // Stable from one frame to the next, as the renderer follows each part's movement.
+        for (instance, instance_id) in instances.iter_mut().zip(0..) {
+            instance.instance_id = instance_id;
+        }
         instances
     }
 }
 
 fn node_instance(shape: &VehicleShape, node: &str, pose: &TrackPose, height: f64) -> ModelInstance {
     ModelInstance {
+        instance_id: 0,
         model: shape.model.clone(),
         node: Some(node.to_owned()),
         position: pose.position + pose.orientation * DVec3::Y * height,

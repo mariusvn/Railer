@@ -1,14 +1,23 @@
 //! All GPU access. Positions reach the shaders relative to the camera, never absolute.
 
+mod ambient_occlusion;
+mod atmosphere;
+mod bloom;
+mod exposure;
+mod frame_uniforms;
 mod fullscreen_pass;
 mod interface_painter;
+mod material_test;
+mod material_textures;
 mod model;
 mod passes;
 mod pipelines;
 mod profile;
 mod scene_drawer;
 mod shaders;
+mod shadows;
 mod static_mesh;
+mod temporal;
 mod texture_pool;
 mod timings;
 mod watched_file;
@@ -18,25 +27,39 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
+use glam::{Vec2, Vec3};
 use winit::window::Window;
 
 use crate::scene::Scene;
-use fullscreen_pass::FullscreenPass;
+use ambient_occlusion::AmbientOcclusionPass;
+use atmosphere::AtmosphereParameters;
+pub use atmosphere::{UniversalTime, direction_to_sun};
+use exposure::MeteringArea;
+use frame_uniforms::{FrameUniforms, JITTER_COUNT, ViewPoint, jitter};
+use fullscreen_pass::{FullscreenPass, clear_attachment, create_bind_group, update_attachment};
 pub use interface_painter::InterfaceFrame;
 use interface_painter::InterfacePainter;
 pub use model::{ModelSummary, Vertex};
-use passes::{FrameImages, PASS_COUNT};
+use passes::{COLOR_FORMAT, FrameImage, FrameImages, PASS_COUNT};
 pub use passes::{GPU_BUDGET_MILLISECONDS, PASSES, Pass, PassDescription, WhenOff};
-use pipelines::{BindGroupLayouts, Pipelines};
+use pipelines::{BindGroupLayouts, LightPasses, Pipelines};
 use profile::DEFAULT_PROFILE;
 pub use profile::{ActiveProfile, PROFILE_VALUES, list_profiles};
-use scene_drawer::{SCENE_UNIFORMS_SIZE, SceneDrawer, SceneView};
+use scene_drawer::{FrameContent, SceneDrawer};
 use shaders::ShaderSources;
+use shadows::ShadowView;
 pub use static_mesh::{StaticMesh, StaticMeshPart};
-use texture_pool::TexturePool;
+use temporal::{TemporalAntiAliasing, TemporalHistory, TemporalPass};
+use texture_pool::{TextureKey, TexturePool};
 use timings::PassTimings;
 
 const RELOAD_CHECK_INTERVAL: Duration = Duration::from_millis(500);
+/// Metres in one frame. Beyond, the camera did not move but jumped somewhere else.
+const CAMERA_CUT_DISTANCE: f64 = 30.0;
+/// Images averaged in a screenshot, each one shifted by a different fraction of a pixel.
+const SCREENSHOT_IMAGE_COUNT: u32 = JITTER_COUNT;
+/// Linear colour of the ground beyond the scene. Same as in shaders/ground.wgsl.
+const DISTANT_GROUND_COLOR: Vec3 = Vec3::new(0.20, 0.19, 0.165);
 
 /// sRGB pixels, 4 bytes each, without padding, from the top left corner.
 pub struct Screenshot {
@@ -53,9 +76,35 @@ pub struct PassStatus {
     pub gpu_milliseconds: Option<f64>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FrameKind {
+    Window,
+    /// Only measures the brightness of a screenshot.
+    Metering,
+    /// One of the images of a screenshot, with the number of those already averaged.
+    Accumulated(u32),
+}
+
+/// One image to draw.
+struct FrameRequest<'a> {
+    kind: FrameKind,
+    scene: &'a Scene,
+    width: u32,
+    height: u32,
+    frame_index: u32,
+    /// From cd/m2 to the values of the HDR image.
+    exposure: f32,
+    previous_view: ViewPoint,
+    /// Missing for an image that is not shown, whose last passes are skipped.
+    display: Option<wgpu::TextureView>,
+    interface: Option<&'a InterfaceFrame>,
+}
+
 pub struct Renderer {
     pub profile: ActiveProfile,
     pub is_ground_grid_shown: bool,
+    /// Shows white spheres that must disappear into the background, instead of the scene.
+    pub is_material_test_shown: bool,
     are_passes_on: [bool; PASS_COUNT],
     surface: wgpu::Surface<'static>,
     /// Holds the window size, zero when minimised.
@@ -68,9 +117,19 @@ pub struct Renderer {
     last_reload_check: Instant,
     layouts: BindGroupLayouts,
     pipelines: Pipelines,
+    light_passes: LightPasses,
+    temporal_anti_aliasing: TemporalAntiAliasing,
+    frame_uniform_buffer: wgpu::Buffer,
+    frame_bind_group: wgpu::BindGroup,
     texture_pool: TexturePool,
     timings: Option<PassTimings>,
     scene_drawer: SceneDrawer,
+    // What the last frame of the window leaves to the next one.
+    window_history: Option<TemporalHistory>,
+    window_view: Option<ViewPoint>,
+    window_ev100: f64,
+    window_frame_index: u32,
+    window_frame_start: Instant,
     interface_painter: InterfacePainter,
 }
 
@@ -123,10 +182,12 @@ impl Renderer {
         surface_configuration.present_mode = wgpu::PresentMode::AutoVsync;
 
         let shader_sources = ShaderSources::embedded();
-        let layouts = BindGroupLayouts::new(&device, SCENE_UNIFORMS_SIZE);
+        let layouts = BindGroupLayouts::new(&device);
+        let light_passes = LightPasses::new(&device);
         let pipelines = Pipelines::compile(
             &device,
             &layouts,
+            &light_passes,
             surface_configuration.format,
             &shader_sources,
         )
@@ -136,11 +197,32 @@ impl Renderer {
             log::warn!("this graphics card cannot measure the time of each pass");
         }
 
+        let frame_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("frame"),
+            size: size_of::<FrameUniforms>() as wgpu::BufferAddress,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let profile = ActiveProfile::load(DEFAULT_PROFILE)?;
         let mut renderer = Self {
-            profile: ActiveProfile::load(DEFAULT_PROFILE)?,
+            window_history: None,
+            window_view: None,
+            window_ev100: profile.values.exposure_ev100(),
+            window_frame_index: 0,
+            window_frame_start: Instant::now(),
+            profile,
             is_ground_grid_shown: false,
+            is_material_test_shown: false,
             are_passes_on: [true; PASS_COUNT],
-            scene_drawer: SceneDrawer::new(&device, &layouts.scene),
+            scene_drawer: SceneDrawer::new(&device, &queue, &layouts),
+            temporal_anti_aliasing: TemporalAntiAliasing::new(&device),
+            frame_bind_group: create_bind_group(
+                &device,
+                "frame",
+                &layouts.frame,
+                &[frame_uniform_buffer.as_entire_binding()],
+            ),
+            frame_uniform_buffer,
             interface_painter: InterfacePainter::new(&device, surface_configuration.format),
             surface,
             surface_configuration,
@@ -152,6 +234,7 @@ impl Renderer {
             last_reload_check: Instant::now(),
             layouts,
             pipelines,
+            light_passes,
             texture_pool: TexturePool::default(),
             timings,
         };
@@ -162,7 +245,8 @@ impl Renderer {
     pub fn resize(&mut self, width: u32, height: u32) {
         self.surface_configuration.width = width;
         self.surface_configuration.height = height;
-        self.texture_pool.free_other_sizes(width, height);
+        self.window_history = None;
+        self.texture_pool.clear();
         if width > 0 && height > 0 {
             self.configure_surface();
         }
@@ -175,7 +259,14 @@ impl Renderer {
 
     /// Replaces the model already loaded under this identifier, if any.
     pub fn load_model(&mut self, identifier: &str, path: &Path) -> anyhow::Result<()> {
-        self.scene_drawer.load_model(&self.device, identifier, path)
+        self.scene_drawer.load_model(
+            &self.device,
+            &self.queue,
+            &self.layouts,
+            &self.pipelines,
+            identifier,
+            path,
+        )
     }
 
     /// Sorted by identifier.
@@ -216,9 +307,19 @@ impl Renderer {
 
     /// Has no effect on a pass that cannot be switched off.
     pub fn switch_pass(&mut self, description: &PassDescription, is_on: bool) {
-        if description.when_off != WhenOff::Unavailable {
-            self.are_passes_on[description.pass as usize] = is_on;
+        if description.when_off == WhenOff::Unavailable
+            || self.is_pass_on(description.pass) == is_on
+        {
+            return;
         }
+        self.are_passes_on[description.pass as usize] = is_on;
+        if description.pass == Pass::Exposure {
+            self.light_passes.exposure.restart();
+        }
+    }
+
+    fn is_pass_on(&self, pass: Pass) -> bool {
+        self.are_passes_on[pass as usize]
     }
 
     /// Files that could not be reloaded. Their previous version is still in use.
@@ -241,12 +342,14 @@ impl Renderer {
         match Pipelines::compile(
             &self.device,
             &self.layouts,
+            &self.light_passes,
             self.surface_configuration.format,
             &self.shader_sources,
         ) {
             Ok(pipelines) => {
                 log::info!("reloaded the shaders");
                 self.pipelines = pipelines;
+                self.light_passes.atmosphere.invalidate();
                 self.shader_error = None;
             }
             Err(error) => {
@@ -285,8 +388,46 @@ impl Renderer {
         let color_view = surface_texture
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let encoder = self.encode_frame(scene, color_view, Some(&interface), true);
+        let view = ViewPoint::new(&scene.camera, Vec2::new(width as f32, height as f32));
+        let mut history = self.window_history.take();
+        let elapsed = self.window_frame_start.elapsed();
+        self.window_frame_start = Instant::now();
+        if let Some(previous_view) = self.window_view
+            && previous_view.position.distance(view.position) > CAMERA_CUT_DISTANCE
+        {
+            self.window_view = None;
+            self.light_passes.exposure.restart();
+            if let Some(history) = history.take() {
+                history.release(&mut self.texture_pool);
+            }
+        }
+        if !self.is_pass_on(Pass::Exposure) {
+            self.window_ev100 = self.profile.values.exposure_ev100();
+        } else if let Some(ev100) = self
+            .light_passes
+            .exposure
+            .adapt(elapsed, &self.profile.values.exposure_settings())
+        {
+            self.window_ev100 = ev100;
+        }
+
+        let request = FrameRequest {
+            kind: FrameKind::Window,
+            scene,
+            width,
+            height,
+            frame_index: self.window_frame_index,
+            exposure: profile::exposure_from_ev100(self.window_ev100),
+            previous_view: self.window_view.unwrap_or(view),
+            display: Some(color_view),
+            interface: Some(&interface),
+        };
+        let (encoder, new_history) = self.encode_frame(request, history);
         self.queue.submit([encoder.finish()]);
+        self.window_history = new_history;
+        self.window_view = Some(view);
+        self.window_frame_index = self.window_frame_index.wrapping_add(1);
+        self.light_passes.exposure.request_results();
         if let Some(timings) = &mut self.timings {
             timings.request_results();
         }
@@ -297,7 +438,8 @@ impl Renderer {
         Ok(true)
     }
 
-    /// Independent of the window, which can be minimised. Goes through the same passes.
+    /// Independent of the window, which can be minimised. Goes through the same passes, but averages
+    /// several images, so that it does not depend on the previous frames.
     pub fn take_screenshot(
         &mut self,
         scene: &Scene,
@@ -350,7 +492,8 @@ impl Renderer {
             mapped_at_creation: false,
         });
 
-        let mut encoder = self.encode_frame(scene, color_view, interface.as_ref(), false);
+        let mut encoder =
+            self.encode_screenshot(scene, width, height, &color_view, interface.as_ref())?;
         encoder.copy_texture_to_buffer(
             color_texture.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -364,9 +507,10 @@ impl Renderer {
             extent,
         );
         self.queue.submit([encoder.finish()]);
-        let (window_width, window_height) = self.window_size();
-        self.texture_pool
-            .free_other_sizes(window_width, window_height);
+        if (width, height) != self.window_size() {
+            // The history of the window stays valid without the pool.
+            self.texture_pool.clear();
+        }
 
         let (sender, receiver) = mpsc::channel();
         read_buffer.map_async(wgpu::MapMode::Read, .., move |result| {
@@ -399,30 +543,138 @@ impl Renderer {
         })
     }
 
-    fn encode_frame(
+    /// Submits all the images but the last one, whose commands are returned.
+    fn encode_screenshot(
         &mut self,
         scene: &Scene,
-        display: wgpu::TextureView,
+        width: u32,
+        height: u32,
+        display: &wgpu::TextureView,
         interface: Option<&InterfaceFrame>,
-        is_measured: bool,
-    ) -> wgpu::CommandEncoder {
+    ) -> anyhow::Result<wgpu::CommandEncoder> {
+        let previous_view = ViewPoint::new(&scene.camera, Vec2::new(width as f32, height as f32));
+        let request = |kind, frame_index, ev100| FrameRequest {
+            kind,
+            scene,
+            width,
+            height,
+            frame_index,
+            exposure: profile::exposure_from_ev100(ev100),
+            previous_view,
+            display: None,
+            interface: None,
+        };
+
+        let mut ev100 = self.profile.values.exposure_ev100();
+        if self.is_pass_on(Pass::Exposure) {
+            let metering_request = request(FrameKind::Metering, 0, self.window_ev100);
+            let (encoder, _) = self.encode_frame(metering_request, None);
+            self.queue.submit([encoder.finish()]);
+            self.light_passes.exposure.request_results();
+            ev100 = self
+                .light_passes
+                .exposure
+                .measure_now(&self.device, &self.profile.values.exposure_settings())?;
+        }
+
+        let last_image = if self.is_pass_on(Pass::TemporalAntiAliasing) {
+            SCREENSHOT_IMAGE_COUNT - 1
+        } else {
+            0
+        };
+        let mut history = None;
+        for image in 0..last_image {
+            let image_request = request(FrameKind::Accumulated(image), image, ev100);
+            let (encoder, new_history) = self.encode_frame(image_request, history);
+            self.queue.submit([encoder.finish()]);
+            history = new_history;
+        }
+        let last_request = FrameRequest {
+            display: Some(display.clone()),
+            interface,
+            ..request(FrameKind::Accumulated(last_image), last_image, ev100)
+        };
+        let (encoder, history) = self.encode_frame(last_request, history);
+        if let Some(history) = history {
+            history.release(&mut self.texture_pool);
+        }
+        Ok(encoder)
+    }
+
+    /// Takes the history of the previous image, and returns the one of this image.
+    fn encode_frame(
+        &mut self,
+        request: FrameRequest<'_>,
+        mut history: Option<TemporalHistory>,
+    ) -> (wgpu::CommandEncoder, Option<TemporalHistory>) {
+        let FrameRequest {
+            kind,
+            scene,
+            width,
+            height,
+            ..
+        } = request;
+        let is_window = kind == FrameKind::Window;
+        let is_shown = request.display.is_some();
+        let is_temporal =
+            self.is_pass_on(Pass::TemporalAntiAliasing) && kind != FrameKind::Metering;
+        let resolution = Vec2::new(width as f32, height as f32);
+        let uniforms = FrameUniforms::new(
+            scene,
+            &self.profile.values,
+            request.exposure,
+            resolution,
+            request.frame_index,
+            if is_temporal {
+                jitter(request.frame_index)
+            } else {
+                Vec2::ZERO
+            },
+            &request.previous_view,
+        );
+        self.queue
+            .write_buffer(&self.frame_uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
+        let is_scene_replaced = self.scene_drawer.prepare_frame(
+            &self.device,
+            &self.queue,
+            &FrameContent {
+                scene,
+                resolution,
+                is_ground_grid_shown: self.is_ground_grid_shown,
+                is_material_test: self.is_material_test_shown,
+                is_remembered: is_window,
+            },
+        );
+        if (!is_temporal || (is_window && is_scene_replaced))
+            && let Some(old_history) = history.take()
+        {
+            old_history.release(&mut self.texture_pool);
+        }
+
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
-        let mut images = FrameImages::new(display);
-        let interface = interface.filter(|frame| !frame.primitives.is_empty());
-        let mut timings = self.timings.as_mut().filter(|_| is_measured);
+        let mut images = FrameImages::new(width, height, request.display);
+        let interface = request
+            .interface
+            .filter(|frame| !frame.primitives.is_empty());
+        let mut timings = self.timings.as_mut().filter(|_| is_window);
         if let Some(timings) = &mut timings {
             timings.begin_frame();
         }
 
         for description in &PASSES {
             let is_on = self.are_passes_on[description.pass as usize];
-            if (!is_on && description.when_off == WhenOff::Skipped)
-                || (description.pass == Pass::Interface && interface.is_none())
-            {
+            let is_needed = match description.pass {
+                Pass::TemporalAntiAliasing => is_temporal,
+                Pass::Exposure => matches!(kind, FrameKind::Window | FrameKind::Metering),
+                Pass::Bloom | Pass::ToneMapping => is_shown,
+                Pass::Interface => is_shown && interface.is_some(),
+                _ => true,
+            };
+            if !is_needed || (!is_on && description.when_off == WhenOff::Skipped) {
                 continue;
             }
             let outputs: Vec<wgpu::TextureView> = description
@@ -430,41 +682,226 @@ impl Renderer {
                 .iter()
                 .map(|image| images.begin_write(*image, &self.device, &mut self.texture_pool))
                 .collect();
-            let timestamp_writes = timings
+            let timer = timings
                 .as_deref_mut()
                 .and_then(|timings| timings.measure(description.pass));
+            let whole_pass = timer.and_then(|timer| timer.render(true, true));
 
             match description.pass {
-                Pass::Scene => self.scene_drawer.encode(
+                Pass::Atmosphere => self.light_passes.atmosphere.encode(
+                    &self.queue,
+                    &mut encoder,
+                    &self.pipelines.atmosphere,
+                    &AtmosphereParameters {
+                        direction_to_sun: scene.direction_to_sun,
+                        camera_height_metres: scene.camera.position.y as f32,
+                        aerosol_optical_depth: self.profile.values.aerosol_optical_depth(),
+                        ground_albedo: DISTANT_GROUND_COLOR,
+                        is_enabled: is_on,
+                    },
+                    timer,
+                ),
+                Pass::Shadows => self.light_passes.shadows.encode(
+                    &self.queue,
+                    &mut encoder,
+                    &self.pipelines.shadows,
+                    &self.scene_drawer,
+                    &ShadowView {
+                        camera: &scene.camera,
+                        direction_to_sun: scene.direction_to_sun,
+                        aspect_ratio: resolution.x / resolution.y,
+                        frame_index: request.frame_index,
+                        is_complete: !is_window,
+                        is_enabled: is_on,
+                    },
+                    timer,
+                ),
+                Pass::Geometry => {
+                    let (depth, surfaces) = outputs
+                        .split_last()
+                        .expect("the geometry pass writes several images");
+                    let color_attachments: Vec<_> = surfaces
+                        .iter()
+                        .map(|view| Some(clear_attachment(view, wgpu::Color::TRANSPARENT)))
+                        .collect();
+                    let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some(description.name),
+                        color_attachments: &color_attachments,
+                        depth_stencil_attachment: Some(depth_attachment(
+                            depth,
+                            wgpu::LoadOp::Clear(0.0),
+                        )),
+                        timestamp_writes: whole_pass,
+                        ..Default::default()
+                    });
+                    render_pass.set_bind_group(0, &self.frame_bind_group, &[]);
+                    self.scene_drawer
+                        .draw_geometry(&mut render_pass, &self.pipelines.geometry);
+                }
+                Pass::AmbientOcclusion if is_on && !self.is_material_test_shown => {
+                    AmbientOcclusionPass {
+                        layouts: &self.layouts,
+                        pipelines: &self.pipelines,
+                        frame_bind_group: &self.frame_bind_group,
+                        depth: images.read(FrameImage::Depth),
+                        normal: images.read(FrameImage::Normal),
+                        output: &outputs[0],
+                        timer,
+                    }
+                    .encode(&self.device, &mut encoder, &mut self.texture_pool);
+                }
+                Pass::AmbientOcclusion => {
+                    // The whole sky is visible.
+                    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some(description.name),
+                        color_attachments: &[Some(clear_attachment(
+                            &outputs[0],
+                            wgpu::Color::WHITE,
+                        ))],
+                        timestamp_writes: whole_pass,
+                        ..Default::default()
+                    });
+                }
+                Pass::ContactShadows => self.light_passes.shadows.encode_contact(
+                    &self.device,
+                    &mut encoder,
+                    &self.pipelines.shadows,
+                    &self.frame_bind_group,
+                    images.read(FrameImage::Depth),
+                    &outputs[0],
+                    is_on,
+                    timer,
+                ),
+                Pass::Lighting => {
+                    // The shader numbers the images in the order of the pass list.
+                    let resources: Vec<_> = description
+                        .inputs
+                        .iter()
+                        .map(|image| wgpu::BindingResource::TextureView(images.read(*image)))
+                        .collect();
+                    let surfaces = create_bind_group(
+                        &self.device,
+                        description.name,
+                        &self.layouts.lighting,
+                        &resources,
+                    );
+                    FullscreenPass {
+                        label: description.name,
+                        pipeline: if self.is_material_test_shown {
+                            &self.pipelines.material_test_lighting
+                        } else {
+                            &self.pipelines.lighting
+                        },
+                        bind_groups: &[
+                            &self.frame_bind_group,
+                            self.light_passes.atmosphere.bind_group(),
+                            self.light_passes.shadows.bind_group(),
+                            &surfaces,
+                        ],
+                        outputs: &[&outputs[0]],
+                        timestamp_writes: whole_pass,
+                    }
+                    .encode(&mut encoder);
+                }
+                Pass::Transparent => {
+                    let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some(description.name),
+                        color_attachments: &[
+                            Some(update_attachment(images.read(description.updates[0]))),
+                            Some(update_attachment(images.read(description.updates[1]))),
+                        ],
+                        depth_stencil_attachment: Some(depth_attachment(
+                            images.read(description.updates[2]),
+                            wgpu::LoadOp::Load,
+                        )),
+                        timestamp_writes: whole_pass,
+                        ..Default::default()
+                    });
+                    render_pass.set_bind_group(0, &self.frame_bind_group, &[]);
+                    render_pass.set_bind_group(1, self.light_passes.atmosphere.bind_group(), &[]);
+                    render_pass.set_bind_group(2, self.light_passes.shadows.bind_group(), &[]);
+                    self.scene_drawer
+                        .draw_transparent(&mut render_pass, &self.pipelines.transparent);
+                }
+                Pass::TemporalAntiAliasing => {
+                    let history_key = TextureKey {
+                        width,
+                        height,
+                        format: COLOR_FORMAT,
+                    };
+                    let history_color = self.texture_pool.acquire(&self.device, history_key);
+                    let depth = images.read(FrameImage::Depth);
+                    self.temporal_anti_aliasing.encode(
+                        &self.device,
+                        &self.queue,
+                        &mut encoder,
+                        TemporalPass {
+                            layouts: &self.layouts,
+                            pipelines: &self.pipelines,
+                            frame_bind_group: &self.frame_bind_group,
+                            color: images.read(FrameImage::Color),
+                            depth,
+                            motion: images.read(FrameImage::Motion),
+                            history: history.as_ref(),
+                            accumulated_images: match kind {
+                                FrameKind::Accumulated(image_count) => Some(image_count),
+                                _ => None,
+                            },
+                            exposure: request.exposure,
+                            output: &outputs[0],
+                            new_history: &history_color,
+                            timer,
+                        },
+                    );
+                    self.texture_pool.retain(depth);
+                    let new_history = TemporalHistory {
+                        color: history_color,
+                        depth: depth.clone(),
+                        exposure: request.exposure,
+                    };
+                    if let Some(old_history) = history.replace(new_history) {
+                        old_history.release(&mut self.texture_pool);
+                    }
+                }
+                Pass::Exposure => self.light_passes.exposure.encode(
                     &self.device,
                     &self.queue,
                     &mut encoder,
-                    &self.pipelines,
-                    SceneView {
-                        scene,
-                        profile: &self.profile.values,
-                        is_ground_grid_shown: self.is_ground_grid_shown,
-                        width: images.width,
-                        height: images.height,
-                        color_view: &outputs[0],
-                        depth_view: &outputs[1],
-                        timestamp_writes,
-                    },
+                    &self.pipelines.exposure,
+                    images.read(FrameImage::Color),
+                    request.exposure,
+                    &MeteringArea::default(),
+                    timer,
+                ),
+                Pass::Bloom => self.light_passes.bloom.encode(
+                    &self.device,
+                    &mut encoder,
+                    &self.pipelines.bloom,
+                    images.read(description.updates[0]),
+                    self.profile.values.bloom_intensity(),
+                    timer,
                 ),
                 Pass::SafetyNet | Pass::ToneMapping => {
-                    let pipeline = match description.pass {
-                        Pass::SafetyNet => &self.pipelines.safety_net,
-                        _ if is_on => &self.pipelines.agx_tone_mapping,
-                        _ => &self.pipelines.clamp_tone_mapping,
-                    };
-                    let pass = FullscreenPass {
+                    let input = create_bind_group(
+                        &self.device,
+                        description.name,
+                        &self.layouts.input_image,
+                        &[wgpu::BindingResource::TextureView(
+                            images.read(FrameImage::Color),
+                        )],
+                    );
+                    FullscreenPass {
                         label: description.name,
-                        pipeline,
-                        input: images.read(description.inputs[0]),
-                        output: &outputs[0],
-                        timestamp_writes,
-                    };
-                    pass.encode(&self.device, &mut encoder, &self.layouts.input_image);
+                        pipeline: match description.pass {
+                            Pass::SafetyNet => &self.pipelines.safety_net,
+                            _ if is_on => &self.pipelines.agx_tone_mapping,
+                            _ => &self.pipelines.clamp_tone_mapping,
+                        },
+                        bind_groups: &[&input],
+                        outputs: &[&outputs[0]],
+                        timestamp_writes: whole_pass,
+                    }
+                    .encode(&mut encoder);
                 }
                 Pass::Interface => {
                     if let Some(frame) = interface {
@@ -473,8 +910,8 @@ impl Renderer {
                             &self.queue,
                             &mut encoder,
                             frame,
-                            &outputs[0],
-                            timestamp_writes,
+                            images.read(description.updates[0]),
+                            whole_pass,
                         );
                     }
                 }
@@ -489,6 +926,20 @@ impl Renderer {
         if let Some(timings) = timings {
             timings.finish_encoding(&mut encoder);
         }
-        encoder
+        (encoder, history)
+    }
+}
+
+fn depth_attachment(
+    view: &wgpu::TextureView,
+    load: wgpu::LoadOp<f32>,
+) -> wgpu::RenderPassDepthStencilAttachment<'_> {
+    wgpu::RenderPassDepthStencilAttachment {
+        view,
+        depth_ops: Some(wgpu::Operations {
+            load,
+            store: wgpu::StoreOp::Store,
+        }),
+        stencil_ops: None,
     }
 }

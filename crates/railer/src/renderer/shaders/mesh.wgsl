@@ -1,0 +1,90 @@
+// Vertex stage of the models and the static meshes. Must match `Vertex` and `DrawInstance`.
+
+struct MeshVertex {
+    @location(0) position: vec3<f32>,
+    @location(1) transform_x: vec4<f32>,
+    @location(2) transform_y: vec4<f32>,
+    @location(3) transform_z: vec4<f32>,
+    @location(4) normal: vec3<f32>,
+    @location(5) texture_coordinates: vec2<f32>,
+    // From the axis of a thin object, a wire or a rail, to this vertex.
+    @location(6) axis_offset: vec3<f32>,
+    // Half the width of the thin object. Zero for anything else.
+    @location(7) half_width: f32,
+    @location(8) previous_transform_x: vec4<f32>,
+    @location(9) previous_transform_y: vec4<f32>,
+    @location(10) previous_transform_z: vec4<f32>,
+    @location(11) base_color: vec4<f32>,
+    // Metallic, roughness, emitted luminance in cd/m2.
+    @location(12) material: vec3<f32>,
+}
+
+struct MeshFragment {
+    @builtin(position) position: vec4<f32>,
+    @location(0) camera_relative_position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) texture_coordinates: vec2<f32>,
+    // x, y and w clip coordinates.
+    @location(3) previous_position: vec3<f32>,
+    // Below 1, a thin object is drawn one pixel wide with this opacity.
+    @location(4) width_in_pixels: f32,
+    @location(5) @interpolate(flat) base_color: vec4<f32>,
+    @location(6) @interpolate(flat) material: vec3<f32>,
+}
+
+@vertex
+fn vertex_mesh(vertex: MeshVertex) -> MeshFragment {
+    // Each column of these matrices holds one row of the transform.
+    let transform = mat3x4<f32>(vertex.transform_x, vertex.transform_y, vertex.transform_z);
+    let previous_transform = mat3x4<f32>(
+        vertex.previous_transform_x,
+        vertex.previous_transform_y,
+        vertex.previous_transform_z,
+    );
+    var position = vec4<f32>(vertex.position, 1.0) * transform;
+    var previous_position = vec4<f32>(vertex.position, 1.0) * previous_transform;
+
+    var width_in_pixels = 1.0;
+    if vertex.half_width > 0.0 {
+        let axis_offset = vec4<f32>(vertex.axis_offset, 0.0) * transform;
+        let distance = max(dot(position - axis_offset, frame.camera_forward.xyz), 0.01);
+        let pixel_size =
+            2.0 * tan(frame.vertical_field_of_view * 0.5) * distance / frame.resolution.y;
+        width_in_pixels = 2.0 * vertex.half_width / pixel_size;
+        let widening = axis_offset * (max(1.0 / width_in_pixels, 1.0) - 1.0);
+        position += widening;
+        previous_position += widening;
+    }
+
+    // The cofactor matrix is the inverse transpose, up to a scale whose sign is the determinant's.
+    let axis_x = vec3<f32>(vertex.transform_x.x, vertex.transform_y.x, vertex.transform_z.x);
+    let axis_y = vec3<f32>(vertex.transform_x.y, vertex.transform_y.y, vertex.transform_z.y);
+    let axis_z = vec3<f32>(vertex.transform_x.z, vertex.transform_y.z, vertex.transform_z.z);
+    let cofactors = mat3x3<f32>(cross(axis_y, axis_z), cross(axis_z, axis_x), cross(axis_x, axis_y));
+    let determinant_sign = sign(dot(axis_x, cofactors[0]));
+
+    var fragment: MeshFragment;
+    fragment.position = frame.jittered_view_projection * vec4<f32>(position, 1.0);
+    fragment.camera_relative_position = position;
+    fragment.normal = normalize(cofactors * vertex.normal) * determinant_sign;
+    fragment.texture_coordinates = vertex.texture_coordinates;
+    fragment.previous_position =
+        (frame.previous_view_projection * vec4<f32>(previous_position, 1.0)).xyw;
+    fragment.width_in_pixels = width_in_pixels;
+    fragment.base_color = vertex.base_color;
+    fragment.material = vertex.material;
+    return fragment;
+}
+
+// Where the normal turns within a pixel, reflections would flicker: the roughness is raised by the
+// variance of the normal instead (Tokuyoshi and Kaplanyan, 2021). To be called before any branch.
+fn filtered_roughness(roughness: f32, normal: vec3<f32>) -> f32 {
+    let pixel_variance = 0.15915494;
+    let largest_increase = 0.18;
+    let change_x = dpdx(normal);
+    let change_y = dpdy(normal);
+    let variance = pixel_variance * (dot(change_x, change_x) + dot(change_y, change_y));
+    let alpha = roughness * roughness;
+    let filtered_alpha_squared = saturate(alpha * alpha + min(2.0 * variance, largest_increase));
+    return sqrt(sqrt(filtered_alpha_squared));
+}

@@ -5,13 +5,12 @@ pub struct TextureKey {
     pub width: u32,
     pub height: u32,
     pub format: wgpu::TextureFormat,
-    pub usage: wgpu::TextureUsages,
 }
 
 struct PooledTexture {
     key: TextureKey,
     view: wgpu::TextureView,
-    is_used: bool,
+    holder_count: u32,
 }
 
 #[derive(Default)]
@@ -20,14 +19,14 @@ pub struct TexturePool {
 }
 
 impl TexturePool {
-    /// The texture keeps its old content.
+    /// Can be drawn to and read by shaders. The texture keeps its old content.
     pub fn acquire(&mut self, device: &wgpu::Device, key: TextureKey) -> wgpu::TextureView {
         if let Some(texture) = self
             .textures
             .iter_mut()
-            .find(|texture| !texture.is_used && texture.key == key)
+            .find(|texture| texture.holder_count == 0 && texture.key == key)
         {
-            texture.is_used = true;
+            texture.holder_count = 1;
             return texture.view.clone();
         }
         let view = device
@@ -42,28 +41,39 @@ impl TexturePool {
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: key.format,
-                usage: key.usage,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             })
             .create_view(&wgpu::TextureViewDescriptor::default());
         self.textures.push(PooledTexture {
             key,
             view: view.clone(),
-            is_used: true,
+            holder_count: 1,
         });
         view
     }
 
-    pub fn release(&mut self, view: &wgpu::TextureView) {
+    /// Keeps a texture in use after its current holder releases it, until one more `release`.
+    pub fn retain(&mut self, view: &wgpu::TextureView) {
         for texture in &mut self.textures {
             if texture.view == *view {
-                texture.is_used = false;
+                texture.holder_count += 1;
             }
         }
     }
 
-    pub fn free_other_sizes(&mut self, width: u32, height: u32) {
-        self.textures
-            .retain(|texture| (texture.key.width, texture.key.height) == (width, height));
+    /// Does nothing for a texture that is no longer in the pool.
+    pub fn release(&mut self, view: &wgpu::TextureView) {
+        for texture in &mut self.textures {
+            if texture.view == *view {
+                texture.holder_count -= 1;
+            }
+        }
+    }
+
+    /// The textures still in use stay valid, but will not be used again.
+    pub fn clear(&mut self) {
+        self.textures.clear();
     }
 }

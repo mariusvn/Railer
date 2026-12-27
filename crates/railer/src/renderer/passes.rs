@@ -1,5 +1,6 @@
 //! The ordered list of rendering passes, and the images they exchange.
 
+use super::shadows::CONTACT_SHADOW_FORMAT;
 use super::texture_pool::{TextureKey, TexturePool};
 
 /// Goal for the whole frame, see docs/RENDERING.md.
@@ -7,8 +8,17 @@ pub const GPU_BUDGET_MILLISECONDS: f64 = 4.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pass {
-    Scene,
+    Atmosphere,
+    Shadows,
+    Geometry,
+    AmbientOcclusion,
+    ContactShadows,
+    Lighting,
+    Transparent,
     SafetyNet,
+    TemporalAntiAliasing,
+    Exposure,
+    Bloom,
     ToneMapping,
     Interface,
 }
@@ -29,6 +39,16 @@ pub enum FrameImage {
     /// Linear light, already exposed.
     Color,
     Depth,
+    /// The next three hold the surfaces, see shaders/geometry_buffer.wgsl.
+    BaseColor,
+    Normal,
+    Material,
+    /// How far each pixel moved since the previous frame.
+    Motion,
+    /// Share of the sky seen by each pixel.
+    AmbientOcclusion,
+    /// Share of the sun that small nearby details let through.
+    ContactShadows,
     /// What the window or the screenshot shows, encoded in sRGB.
     Display,
 }
@@ -40,19 +60,89 @@ pub struct PassDescription {
     pub title: &'static str,
     pub when_off: WhenOff,
     pub inputs: &'static [FrameImage],
+    /// Images drawn over, which keep the rest of their content.
+    pub updates: &'static [FrameImage],
     pub outputs: &'static [FrameImage],
 }
 
-pub const PASS_COUNT: usize = 4;
+pub const PASS_COUNT: usize = 13;
 
 pub static PASSES: [PassDescription; PASS_COUNT] = [
     PassDescription {
-        pass: Pass::Scene,
-        name: "scene",
-        title: "Scene",
+        pass: Pass::Atmosphere,
+        name: "atmosphere",
+        title: "Atmosphere",
+        when_off: WhenOff::Simplified,
+        inputs: &[],
+        updates: &[],
+        outputs: &[],
+    },
+    PassDescription {
+        pass: Pass::Shadows,
+        name: "shadows",
+        title: "Shadows",
+        when_off: WhenOff::Simplified,
+        inputs: &[],
+        updates: &[],
+        outputs: &[],
+    },
+    PassDescription {
+        pass: Pass::Geometry,
+        name: "geometry",
+        title: "Geometry",
         when_off: WhenOff::Unavailable,
         inputs: &[],
-        outputs: &[FrameImage::Color, FrameImage::Depth],
+        updates: &[],
+        outputs: &[
+            FrameImage::BaseColor,
+            FrameImage::Normal,
+            FrameImage::Material,
+            FrameImage::Motion,
+            FrameImage::Depth,
+        ],
+    },
+    PassDescription {
+        pass: Pass::AmbientOcclusion,
+        name: "ambient_occlusion",
+        title: "Ambient occlusion",
+        when_off: WhenOff::Simplified,
+        inputs: &[FrameImage::Depth, FrameImage::Normal],
+        updates: &[],
+        outputs: &[FrameImage::AmbientOcclusion],
+    },
+    PassDescription {
+        pass: Pass::ContactShadows,
+        name: "contact_shadows",
+        title: "Contact shadows",
+        when_off: WhenOff::Simplified,
+        inputs: &[FrameImage::Depth],
+        updates: &[],
+        outputs: &[FrameImage::ContactShadows],
+    },
+    PassDescription {
+        pass: Pass::Lighting,
+        name: "lighting",
+        title: "Lighting",
+        when_off: WhenOff::Unavailable,
+        inputs: &[
+            FrameImage::BaseColor,
+            FrameImage::Normal,
+            FrameImage::Material,
+            FrameImage::Depth,
+            FrameImage::AmbientOcclusion,
+            FrameImage::ContactShadows,
+        ],
+        updates: &[],
+        outputs: &[FrameImage::Color],
+    },
+    PassDescription {
+        pass: Pass::Transparent,
+        name: "transparent",
+        title: "Glass and wires",
+        when_off: WhenOff::Skipped,
+        inputs: &[],
+        updates: &[FrameImage::Color, FrameImage::Motion, FrameImage::Depth],
+        outputs: &[],
     },
     PassDescription {
         pass: Pass::SafetyNet,
@@ -60,7 +150,35 @@ pub static PASSES: [PassDescription; PASS_COUNT] = [
         title: "Safety net",
         when_off: WhenOff::Skipped,
         inputs: &[FrameImage::Color],
+        updates: &[],
         outputs: &[FrameImage::Color],
+    },
+    PassDescription {
+        pass: Pass::TemporalAntiAliasing,
+        name: "temporal_anti_aliasing",
+        title: "Anti-aliasing",
+        when_off: WhenOff::Skipped,
+        inputs: &[FrameImage::Color, FrameImage::Depth, FrameImage::Motion],
+        updates: &[],
+        outputs: &[FrameImage::Color],
+    },
+    PassDescription {
+        pass: Pass::Exposure,
+        name: "exposure",
+        title: "Auto exposure",
+        when_off: WhenOff::Skipped,
+        inputs: &[FrameImage::Color],
+        updates: &[],
+        outputs: &[],
+    },
+    PassDescription {
+        pass: Pass::Bloom,
+        name: "bloom",
+        title: "Bloom",
+        when_off: WhenOff::Skipped,
+        inputs: &[],
+        updates: &[FrameImage::Color],
+        outputs: &[],
     },
     PassDescription {
         pass: Pass::ToneMapping,
@@ -68,6 +186,7 @@ pub static PASSES: [PassDescription; PASS_COUNT] = [
         title: "Tone mapping",
         when_off: WhenOff::Simplified,
         inputs: &[FrameImage::Color],
+        updates: &[],
         outputs: &[FrameImage::Display],
     },
     PassDescription {
@@ -76,39 +195,61 @@ pub static PASSES: [PassDescription; PASS_COUNT] = [
         title: "Interface",
         when_off: WhenOff::Unavailable,
         inputs: &[],
-        outputs: &[FrameImage::Display],
+        updates: &[FrameImage::Display],
+        outputs: &[],
     },
 ];
 
 pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub const BASE_COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+pub const NORMAL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
+pub const MATERIAL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+pub const MOTION_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
+pub const AMBIENT_OCCLUSION_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+
+const POOLED_IMAGE_COUNT: usize = FrameImage::Display as usize;
+
+impl FrameImage {
+    /// Nothing for the display, whose texture comes from the window or from the screenshot.
+    fn pooled_format(self) -> Option<wgpu::TextureFormat> {
+        match self {
+            FrameImage::Color => Some(COLOR_FORMAT),
+            FrameImage::Depth => Some(DEPTH_FORMAT),
+            FrameImage::BaseColor => Some(BASE_COLOR_FORMAT),
+            FrameImage::Normal => Some(NORMAL_FORMAT),
+            FrameImage::Material => Some(MATERIAL_FORMAT),
+            FrameImage::Motion => Some(MOTION_FORMAT),
+            FrameImage::AmbientOcclusion => Some(AMBIENT_OCCLUSION_FORMAT),
+            FrameImage::ContactShadows => Some(CONTACT_SHADOW_FORMAT),
+            FrameImage::Display => None,
+        }
+    }
+}
 
 /// The current version of each image while a frame is encoded.
 pub struct FrameImages {
     pub width: u32,
     pub height: u32,
-    color: Option<wgpu::TextureView>,
-    depth: Option<wgpu::TextureView>,
-    display: wgpu::TextureView,
+    pooled: [Option<wgpu::TextureView>; POOLED_IMAGE_COUNT],
+    /// Missing for the frames of a screenshot that are only accumulated.
+    display: Option<wgpu::TextureView>,
 }
 
 impl FrameImages {
-    pub fn new(display: wgpu::TextureView) -> Self {
-        let wgpu::Extent3d { width, height, .. } = display.texture().size();
+    pub fn new(width: u32, height: u32, display: Option<wgpu::TextureView>) -> Self {
         Self {
             width,
             height,
-            color: None,
-            depth: None,
+            pooled: [const { None }; POOLED_IMAGE_COUNT],
             display,
         }
     }
 
     pub fn read(&self, image: FrameImage) -> &wgpu::TextureView {
         match image {
-            FrameImage::Color => self.color.as_ref(),
-            FrameImage::Depth => self.depth.as_ref(),
-            FrameImage::Display => Some(&self.display),
+            FrameImage::Display => self.display.as_ref(),
+            _ => self.pooled[image as usize].as_ref(),
         }
         .expect("the pass list writes an image before reading it")
     }
@@ -120,21 +261,17 @@ impl FrameImages {
         device: &wgpu::Device,
         texture_pool: &mut TexturePool,
     ) -> wgpu::TextureView {
-        let (format, usage) = match image {
-            FrameImage::Color => (
-                COLOR_FORMAT,
-                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            ),
-            FrameImage::Depth => (DEPTH_FORMAT, wgpu::TextureUsages::RENDER_ATTACHMENT),
-            FrameImage::Display => return self.display.clone(),
-        };
-        let key = TextureKey {
-            width: self.width,
-            height: self.height,
-            format,
-            usage,
-        };
-        texture_pool.acquire(device, key)
+        match image.pooled_format() {
+            Some(format) => {
+                let key = TextureKey {
+                    width: self.width,
+                    height: self.height,
+                    format,
+                };
+                texture_pool.acquire(device, key)
+            }
+            None => self.read(image).clone(),
+        }
     }
 
     pub fn finish_write(
@@ -143,18 +280,15 @@ impl FrameImages {
         view: wgpu::TextureView,
         texture_pool: &mut TexturePool,
     ) {
-        let current = match image {
-            FrameImage::Color => &mut self.color,
-            FrameImage::Depth => &mut self.depth,
-            FrameImage::Display => return,
-        };
-        if let Some(previous) = current.replace(view) {
+        if let Some(current) = self.pooled.get_mut(image as usize)
+            && let Some(previous) = current.replace(view)
+        {
             texture_pool.release(&previous);
         }
     }
 
     pub fn release_all(self, texture_pool: &mut TexturePool) {
-        for view in [self.color, self.depth].into_iter().flatten() {
+        for view in self.pooled.into_iter().flatten() {
             texture_pool.release(&view);
         }
     }

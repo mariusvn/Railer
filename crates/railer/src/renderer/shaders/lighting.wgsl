@@ -1,0 +1,43 @@
+// Lights each pixel of the geometry buffer once, and draws the sky behind it.
+
+@group(3) @binding(0) var base_color_image: texture_2d<f32>;
+@group(3) @binding(1) var normal_image: texture_2d<f32>;
+@group(3) @binding(2) var material_image: texture_2d<f32>;
+@group(3) @binding(3) var depth_image: texture_depth_2d;
+@group(3) @binding(4) var ambient_occlusion_image: texture_2d<f32>;
+@group(3) @binding(5) var contact_shadow_image: texture_2d<f32>;
+
+@fragment
+fn fragment_lighting(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let pixel = vec2<i32>(position.xy);
+    let pixel_uv = position.xy / frame.resolution;
+    let depth = textureLoad(depth_image, pixel, 0);
+    if depth <= 0.0 {
+        let direction = normalize(view_ray(pixel_uv));
+        return vec4<f32>(sky_radiance(direction) + sun_disc(direction), 1.0);
+    }
+
+    let surface_position = camera_relative_position(pixel_uv, depth);
+    let normal = decode_normal(textureLoad(normal_image, pixel, 0).xy);
+    let base_color = textureLoad(base_color_image, pixel, 0).rgb;
+    let material = textureLoad(material_image, pixel, 0);
+    let flags = u32(material.w * 255.0 + 0.5);
+    let is_emissive = (flags & FLAG_EMISSIVE) != 0u;
+
+    let sun_visible = sun_visibility(surface_position, normal, vec2<u32>(position.xy))
+        * textureLoad(contact_shadow_image, pixel, 0).r;
+    let light = reflect_light(
+        surface_position,
+        normal,
+        select(base_color, vec3<f32>(0.0), is_emissive),
+        material.y,
+        material.x,
+        sun_visible,
+        textureLoad(ambient_occlusion_image, pixel, 0).r,
+    );
+    var color = light.diffuse + light.specular;
+    if is_emissive {
+        color += base_color * decode_luminance(material.z) * frame.exposure;
+    }
+    return vec4<f32>(aerial_perspective(color, surface_position), 1.0);
+}

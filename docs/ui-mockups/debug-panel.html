@@ -53,14 +53,25 @@
     <div class="values">
       <label for="profile">Profile</label>
       <select id="profile"><option>outside</option></select>
-      <label for="exposure">Exposure, EV100</label>
-      <input id="exposure" type="range" min="-6" max="20" step="0.1" value="14.5"><input type="text" value="14.5" aria-label="Exposure, EV100">
-      <label for="sun">Sun, lux</label>
-      <input id="sun" type="range" min="0" max="150000" step="1000" value="100000"><input type="text" value="100000" aria-label="Sun, lux">
-      <label for="sky">Sky, lux</label>
-      <input id="sky" type="range" min="0" max="50000" step="100" value="20000"><input type="text" value="20000" aria-label="Sky, lux">
+      <label for="exposure">Fixed exposure</label>
+      <input id="exposure" type="range" min="-6" max="20" step="0.1" value="14.5"><input type="text" value="14.5" aria-label="Fixed exposure">
+      <label for="compensation">Auto, correction</label>
+      <input id="compensation" type="range" min="-5" max="5" step="0.1" value="0.5"><input type="text" value="0.5" aria-label="Auto, correction">
+      <label for="lowest">Auto, lowest</label>
+      <input id="lowest" type="range" min="-6" max="20" step="0.1" value="-3.0"><input type="text" value="-3.0" aria-label="Auto, lowest">
+      <label for="highest">Auto, highest</label>
+      <input id="highest" type="range" min="-6" max="20" step="0.1" value="16.0"><input type="text" value="16.0" aria-label="Auto, highest">
+      <label for="haze">Haze</label>
+      <input id="haze" type="range" min="0" max="1" step="0.01" value="0.12"><input type="text" value="0.12" aria-label="Haze">
+      <label for="bloom">Bloom</label>
+      <input id="bloom" type="range" min="0" max="0.5" step="0.005" value="0.040"><input type="text" value="0.040" aria-label="Bloom">
+      <label for="sun">Simple sun, lux</label>
+      <input id="sun" type="range" min="0" max="150000" step="1000" value="100000"><input type="text" value="100000" aria-label="Simple sun, lux">
+      <label for="sky">Simple sky, lux</label>
+      <input id="sky" type="range" min="0" max="50000" step="100" value="20000"><input type="text" value="20000" aria-label="Simple sky, lux">
     </div>
     <label class="grid-option"><input type="checkbox"> Ground grid, 1 m and 10 m</label>
+    <label class="grid-option"><input type="checkbox"> Material test: the spheres must be invisible</label>
   </section>
   <section class="problem" id="problem" hidden>
     <h2>Reload failed, previous version kept</h2>
@@ -85,10 +96,19 @@ error: no definition in scope for identifier:
 <script>
 const element = id => document.getElementById(id);
 const budget = 4;
-// The scene and the interface have no switch: there is no image without them.
+// The geometry, the lighting and the interface have no switch: there is no image without them.
 const passes = [
-  { name: "Scene", time: 0.41, fixed: true },
+  { name: "Atmosphere", time: 0.01 },
+  { name: "Shadows", time: 0.60 },
+  { name: "Geometry", time: 0.90, fixed: true },
+  { name: "Ambient occlusion", time: 0.17 },
+  { name: "Contact shadows", time: 0.08 },
+  { name: "Lighting", time: 0.35, fixed: true },
+  { name: "Glass and wires", time: 0.10 },
   { name: "Safety net", time: 0.03 },
+  { name: "Anti-aliasing", time: 0.15 },
+  { name: "Auto exposure", time: 0.02 },
+  { name: "Bloom", time: 0.12 },
   { name: "Tone mapping", time: 0.05 },
   { name: "Interface", time: 0.02, fixed: true },
 ];
@@ -99,7 +119,7 @@ function show(state) {
   const shown = passes.map(pass => ({
     ...pass,
     on: !(state === "over" && pass.name === "Safety net"),
-    time: state === "over" && pass.name === "Scene" ? 4.36 : pass.time,
+    time: state === "over" && pass.name === "Geometry" ? 4.36 : pass.time,
   }));
   const total = shown.reduce((sum, pass) => sum + (pass.on ? pass.time : 0), 0);
   element("frame").textContent = state === "over" ? "21.3 ms, 47 fps" : "16.7 ms, 60 fps";
@@ -117,7 +137,7 @@ function show(state) {
 for (const slider of document.querySelectorAll("input[type=range]")) {
   const update = () => slider.style.setProperty("--filled", `${(slider.value - slider.min) / (slider.max - slider.min) * 100}%`);
   slider.oninput = () => {
-    slider.nextElementSibling.value = Number(slider.value).toFixed(slider.step === "0.1" ? 1 : 0);
+    slider.nextElementSibling.value = Number(slider.value).toFixed((slider.step.split(".")[1] ?? "").length);
     update();
   };
   update();

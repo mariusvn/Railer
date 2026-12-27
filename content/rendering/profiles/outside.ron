@@ -1,8 +1,17 @@
 // Clear sky, high sun.
 (
     version: 1,
-    // A sunny day is about 15 on a light meter. Slightly brighter here, since AgX darkens the image.
+    // Automatic exposure. The correction brightens the image a little, since AgX darkens it.
+    exposure_compensation: 1.0,
+    minimum_ev100: -3.0,
+    maximum_ev100: 16.0,
+    // Used when the automatic exposure is off. A sunny day is about 15 on a light meter.
     exposure_ev100: 14.5,
+    // How much dust and droplets dim the light: a fine Mediterranean day.
+    aerosol_optical_depth: 0.12,
+    // Share of the light spread by the lens.
+    bloom_intensity: 0.04,
+    // Used when the atmosphere is off.
     sun_illuminance_lux: 100000.0,
     sky_illuminance_lux: 20000.0,
 )

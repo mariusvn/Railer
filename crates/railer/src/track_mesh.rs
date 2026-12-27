@@ -1,7 +1,9 @@
 //! Rails, sleepers, ballast and catenary, generated from the track. Shapes are drawn in track
 //! axes: X left, Y up from the top of the rails, Z forward.
 
-use glam::{DVec2, DVec3};
+use std::f64::consts::TAU;
+
+use glam::{DVec2, DVec3, Vec3};
 use railer_sim::format::track::{NodeKind, SegmentEnd, SegmentId, TrackFile};
 use railer_sim::track::{SegmentGeometry, Track, TrackPose};
 
@@ -11,18 +13,24 @@ use crate::renderer::{StaticMesh, StaticMeshPart, Vertex};
 const CHUNK_LENGTH: f64 = 100.0;
 /// On a 500 m curve, a chord of this length stays within 2 mm of the rail.
 const SWEEP_STEP: f64 = 2.5;
+const ROD_SIDE_COUNT: usize = 6;
 
 const RAIL_CENTRE_OFFSET: f64 = 0.7535;
+const RAIL_HEAD_HALF_WIDTH: f64 = 0.036;
 /// Half of the 60E1 rail, simplified, from the middle of its top down to its foot.
 const HALF_RAIL_PROFILE: [(f64, f64); 7] = [
     (0.026, 0.0),
-    (0.036, -0.014),
+    (RAIL_HEAD_HALF_WIDTH, -0.014),
     (0.036, -0.038),
     (0.008, -0.051),
     (0.008, -0.140),
     (0.075, -0.160),
     (0.075, -0.172),
 ];
+/// Directions the polished surface faces at the first two points of the profile. The top is slightly
+/// rounded and its corner turns to vertical, which spreads the reflections.
+const RAIL_CROWN_NORMAL: DVec2 = DVec2::new(0.087, 0.996);
+const RAIL_CORNER_NORMAL: DVec2 = DVec2::new(0.94, 0.34);
 
 const SLEEPER_SPACING: f64 = 0.6;
 const SLEEPER_HALF_LENGTH: f64 = 1.3;
@@ -55,37 +63,44 @@ struct Material {
     base_color: [f32; 3],
     metallic: f32,
     roughness: f32,
+    casts_shadow: bool,
 }
 
 const POLISHED_STEEL: Material = Material {
     base_color: [0.56, 0.55, 0.54],
     metallic: 1.0,
     roughness: 0.25,
+    casts_shadow: true,
 };
 const RUSTY_STEEL: Material = Material {
     base_color: [0.16, 0.085, 0.05],
     metallic: 0.0,
     roughness: 0.85,
+    casts_shadow: true,
 };
 const CONCRETE: Material = Material {
     base_color: [0.42, 0.40, 0.37],
     metallic: 0.0,
     roughness: 0.9,
+    casts_shadow: true,
 };
 const BALLAST: Material = Material {
     base_color: [0.25, 0.225, 0.20],
     metallic: 0.0,
     roughness: 0.95,
+    casts_shadow: true,
 };
 const COPPER: Material = Material {
     base_color: [0.35, 0.20, 0.13],
     metallic: 0.6,
     roughness: 0.5,
+    casts_shadow: false,
 };
 const GALVANISED_STEEL: Material = Material {
     base_color: [0.38, 0.39, 0.39],
     metallic: 0.3,
     roughness: 0.6,
+    casts_shadow: true,
 };
 
 /// Two tracks that leave a switch side by side: their sleepers would overlap.
@@ -146,32 +161,72 @@ fn add_rails_and_ballast(
         .map(|distance| segment.pose_at(distance))
         .collect();
     for rail_offset in [-RAIL_CENTRE_OFFSET, RAIL_CENTRE_OFFSET] {
+        let rail = ThinObject {
+            axis_offset: rail_offset,
+            half_width: RAIL_HEAD_HALF_WIDTH,
+        };
         let place = |(x, y): (f64, f64)| DVec2::new(rail_offset + x, y);
         let mirror = |(x, y): (f64, f64)| place((-x, y));
+        let mirror_normal = |normal: DVec2| DVec2::new(-normal.x, normal.y);
         // Counter-clockwise seen from ahead, so along +X first at the bottom, then up.
         for side in HALF_RAIL_PROFILE.windows(2) {
             let is_running_surface = side[0].1 == 0.0;
-            let material = if is_running_surface {
-                &POLISHED_STEEL
+            let (material, right_normals, left_normals) = if is_running_surface {
+                (
+                    &POLISHED_STEEL,
+                    Some([RAIL_CORNER_NORMAL, RAIL_CROWN_NORMAL]),
+                    Some([RAIL_CROWN_NORMAL, RAIL_CORNER_NORMAL].map(mirror_normal)),
+                )
             } else {
-                &RUSTY_STEEL
+                (&RUSTY_STEEL, None, None)
             };
-            builder.sweep(material, place(side[1]), place(side[0]), &poses);
-            builder.sweep(material, mirror(side[0]), mirror(side[1]), &poses);
+            builder.sweep(
+                &ProfileEdge {
+                    material,
+                    points: [place(side[1]), place(side[0])],
+                    normals: right_normals,
+                    thin_object: Some(rail),
+                },
+                &poses,
+            );
+            builder.sweep(
+                &ProfileEdge {
+                    material,
+                    points: [mirror(side[0]), mirror(side[1])],
+                    normals: left_normals,
+                    thin_object: Some(rail),
+                },
+                &poses,
+            );
         }
         let top = HALF_RAIL_PROFILE[0];
-        builder.sweep(&POLISHED_STEEL, place(top), mirror(top), &poses);
+        builder.sweep(
+            &ProfileEdge {
+                material: &POLISHED_STEEL,
+                points: [place(top), mirror(top)],
+                normals: Some([RAIL_CROWN_NORMAL, mirror_normal(RAIL_CROWN_NORMAL)]),
+                thin_object: Some(rail),
+            },
+            &poses,
+        );
     }
 
     let mirrored = |point: DVec2| DVec2::new(-point.x, point.y);
-    builder.sweep(&BALLAST, BALLAST_FOOT, BALLAST_TOP, &poses);
-    builder.sweep(&BALLAST, BALLAST_TOP, mirrored(BALLAST_TOP), &poses);
-    builder.sweep(
-        &BALLAST,
-        mirrored(BALLAST_TOP),
-        mirrored(BALLAST_FOOT),
-        &poses,
-    );
+    for points in [
+        [BALLAST_FOOT, BALLAST_TOP],
+        [BALLAST_TOP, mirrored(BALLAST_TOP)],
+        [mirrored(BALLAST_TOP), mirrored(BALLAST_FOOT)],
+    ] {
+        builder.sweep(
+            &ProfileEdge {
+                material: &BALLAST,
+                points,
+                normals: None,
+                thin_object: None,
+            },
+            &poses,
+        );
+    }
 }
 
 fn add_sleepers(
@@ -347,6 +402,36 @@ fn add_mast(builder: &mut MeshBuilder, pose: &TrackPose, side: f64, stagger: f64
     }
 }
 
+/// A rail, seen in the profile of the track. See `Vertex::axis_offset`.
+#[derive(Clone, Copy)]
+struct ThinObject {
+    /// Of its middle, to the left of the track.
+    axis_offset: f64,
+    half_width: f64,
+}
+
+/// One side of a profile. It is visible from the right when going from the first point to the second,
+/// looking at the profile from ahead of it.
+struct ProfileEdge {
+    material: &'static Material,
+    points: [DVec2; 2],
+    /// Perpendicular to the edge if missing.
+    normals: Option<[DVec2; 2]>,
+    thin_object: Option<ThinObject>,
+}
+
+const QUAD_INDICES: [u32; 6] = [0, 1, 2, 0, 2, 3];
+
+fn vertex(position: DVec3, normal: DVec3, axis_offset: DVec3, half_width: f64) -> Vertex {
+    Vertex {
+        position: position.as_vec3().to_array(),
+        normal: normal.as_vec3().normalize_or(Vec3::Y).to_array(),
+        texture_coordinates: [0.0; 2],
+        axis_offset: axis_offset.as_vec3().to_array(),
+        half_width: half_width as f32,
+    }
+}
+
 struct MeshBuilder {
     origin: DVec3,
     vertices: Vec<Vertex>,
@@ -363,19 +448,16 @@ impl MeshBuilder {
         }
     }
 
-    /// Corners are in world space, counter-clockwise seen from the visible side.
-    fn add_quad(&mut self, material: &'static Material, corners: [DVec3; 4]) {
-        let normal = (corners[2] - corners[0])
-            .cross(corners[3] - corners[1])
-            .normalize_or(DVec3::Y)
-            .as_vec3()
-            .to_array();
+    /// Counter-clockwise seen from the visible side.
+    fn add_triangles(
+        &mut self,
+        material: &'static Material,
+        vertices: impl IntoIterator<Item = Vertex>,
+        indices: impl IntoIterator<Item = u32>,
+    ) {
         let first = self.vertices.len() as u32;
-        self.vertices.extend(corners.map(|corner| Vertex {
-            position: (corner - self.origin).as_vec3().to_array(),
-            normal,
-        }));
-        let index = self
+        self.vertices.extend(vertices);
+        let part = self
             .parts
             .iter()
             .position(|(known, _)| std::ptr::eq(*known, material))
@@ -383,25 +465,52 @@ impl MeshBuilder {
                 self.parts.push((material, Vec::new()));
                 self.parts.len() - 1
             });
-        self.parts[index]
+        self.parts[part]
             .1
-            .extend([0, 1, 2, 0, 2, 3].map(|corner| first + corner));
+            .extend(indices.into_iter().map(|index| first + index));
     }
 
-    /// Drags one edge of a profile along the track. The visible side is on the right when going
-    /// from `from` to `to`, looking at the profile from ahead of it.
-    fn sweep(&mut self, material: &'static Material, from: DVec2, to: DVec2, poses: &[TrackPose]) {
-        let place =
-            |pose: &TrackPose, point: DVec2| pose.position + pose.orientation * point.extend(0.0);
+    /// Corners are in world space, counter-clockwise seen from the visible side.
+    fn add_quad(&mut self, material: &'static Material, corners: [DVec3; 4]) {
+        let normal = (corners[2] - corners[0])
+            .cross(corners[3] - corners[1])
+            .normalize_or(DVec3::Y);
+        let origin = self.origin;
+        self.add_triangles(
+            material,
+            corners.map(|corner| vertex(corner - origin, normal, DVec3::ZERO, 0.0)),
+            QUAD_INDICES,
+        );
+    }
+
+    /// Drags one edge of a profile along the track.
+    fn sweep(&mut self, edge: &ProfileEdge, poses: &[TrackPose]) {
+        let along = edge.points[1] - edge.points[0];
+        let flat_normal = DVec2::new(along.y, -along.x).normalize_or(DVec2::Y);
+        let normals = edge.normals.unwrap_or([flat_normal; 2]);
+        let origin = self.origin;
+        let place = |pose: &TrackPose, end: usize| {
+            let point = edge.points[end];
+            let (axis_offset, half_width) = edge.thin_object.map_or((0.0, 0.0), |object| {
+                (point.x - object.axis_offset, object.half_width)
+            });
+            vertex(
+                pose.position + pose.orientation * point.extend(0.0) - origin,
+                pose.orientation * normals[end].extend(0.0),
+                pose.orientation * DVec3::new(axis_offset, 0.0, 0.0),
+                half_width,
+            )
+        };
         for pair in poses.windows(2) {
-            self.add_quad(
-                material,
+            self.add_triangles(
+                edge.material,
                 [
-                    place(&pair[0], from),
-                    place(&pair[0], to),
-                    place(&pair[1], to),
-                    place(&pair[1], from),
+                    place(&pair[0], 0),
+                    place(&pair[0], 1),
+                    place(&pair[1], 1),
+                    place(&pair[1], 0),
                 ],
+                QUAD_INDICES,
             );
         }
     }
@@ -460,19 +569,30 @@ impl MeshBuilder {
         }
     }
 
-    /// A thin rod with a square section and open ends.
+    /// A thin round rod with open ends.
     fn add_rod(&mut self, material: &'static Material, from: DVec3, to: DVec3, radius: f64) {
         let along = (to - from).normalize_or(DVec3::Y);
-        let side = along.any_orthonormal_vector() * radius;
+        let side = along.any_orthonormal_vector();
         let other_side = along.cross(side);
-        let ring = [side, other_side, -side, -other_side];
-        for index in 0..4 {
-            let (first, second) = (ring[index], ring[(index + 1) % 4]);
-            self.add_quad(
-                material,
-                [from + first, from + second, to + second, to + first],
-            );
-        }
+        let origin = self.origin;
+        let vertices = (0..ROD_SIDE_COUNT).flat_map(|index| {
+            let (sine, cosine) = (TAU * index as f64 / ROD_SIDE_COUNT as f64).sin_cos();
+            let normal = side * cosine + other_side * sine;
+            [from, to].map(|end| {
+                vertex(
+                    end + normal * radius - origin,
+                    normal,
+                    normal * radius,
+                    radius,
+                )
+            })
+        });
+        let indices = (0..ROD_SIDE_COUNT as u32).flat_map(|index| {
+            let first = index * 2;
+            let second = (index + 1) % ROD_SIDE_COUNT as u32 * 2;
+            [first, second, second + 1, first, second + 1, first + 1]
+        });
+        self.add_triangles(material, vertices, indices);
     }
 
     fn finish(self) -> StaticMesh {
@@ -488,6 +608,7 @@ impl MeshBuilder {
                     base_color: material.base_color,
                     metallic: material.metallic,
                     roughness: material.roughness,
+                    casts_shadow: material.casts_shadow,
                 }
             })
             .collect();

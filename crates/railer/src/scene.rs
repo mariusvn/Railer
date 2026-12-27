@@ -43,6 +43,9 @@ impl Camera {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ModelInstance {
+    /// Unique in the scene, and the same from one frame to the next: this is how the renderer knows
+    /// how much an object moved. A new train must not take the identifiers of the previous one.
+    pub instance_id: u64,
     /// Identifier given to `Renderer::load_model`.
     pub model: String,
     /// Draws only this node, without its children: its own origin takes the position and the

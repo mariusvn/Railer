@@ -1,89 +1,160 @@
 use anyhow::anyhow;
-use bytemuck::{Pod, Zeroable};
 
-use super::model::Vertex;
-use super::passes::{COLOR_FORMAT, DEPTH_FORMAT};
-use super::shaders::{ShaderFile, ShaderSources};
+use super::atmosphere::{Atmosphere, AtmospherePipelines};
+use super::bloom::{Bloom, BloomPipelines};
+use super::exposure::Exposure;
+use super::material_textures::TEXTURE_FORMAT;
+use super::passes::{
+    AMBIENT_OCCLUSION_FORMAT, BASE_COLOR_FORMAT, COLOR_FORMAT, DEPTH_FORMAT, MATERIAL_FORMAT,
+    MOTION_FORMAT, NORMAL_FORMAT,
+};
+use super::scene_drawer::MESH_VERTEX_BUFFERS;
+use super::shaders::ShaderSources;
+use super::shadows::{ShadowPipelines, Shadows};
 
-const VERTEX_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
-    array_stride: size_of::<Vertex>() as wgpu::BufferAddress,
-    step_mode: wgpu::VertexStepMode::Vertex,
-    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
+/// Visibility of the sky, and distance along the camera axis.
+pub const HORIZON_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
+
+const COLOR_IMAGE: wgpu::BindingType =
+    image_type(wgpu::TextureSampleType::Float { filterable: true });
+const DEPTH_IMAGE: wgpu::BindingType = image_type(wgpu::TextureSampleType::Depth);
+const SAMPLER: wgpu::BindingType = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
+const UNIFORMS: wgpu::BindingType = wgpu::BindingType::Buffer {
+    ty: wgpu::BufferBindingType::Uniform,
+    has_dynamic_offset: false,
+    min_binding_size: None,
 };
 
-/// One drawn primitive. Read as per-instance vertex data.
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-pub struct DrawInstance {
-    /// From node space to axes parallel to the world, centred on the camera.
-    pub transform: [[f32; 4]; 4],
-    pub base_color: [f32; 3],
-    pub metallic: f32,
-    pub roughness: f32,
+const fn image_type(sample_type: wgpu::TextureSampleType) -> wgpu::BindingType {
+    wgpu::BindingType::Texture {
+        sample_type,
+        view_dimension: wgpu::TextureViewDimension::D2,
+        multisampled: false,
+    }
 }
-
-const DRAW_INSTANCE_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
-    array_stride: size_of::<DrawInstance>() as wgpu::BufferAddress,
-    step_mode: wgpu::VertexStepMode::Instance,
-    attributes: &wgpu::vertex_attr_array![
-        2 => Float32x4,
-        3 => Float32x4,
-        4 => Float32x4,
-        5 => Float32x4,
-        6 => Float32x3,
-        7 => Float32x2,
-    ],
-};
 
 /// What the pipelines expect to be given. Fixed, so that a reloaded shader that needs something else
 /// is refused when its pipeline is created, and not in the middle of a frame.
 pub struct BindGroupLayouts {
-    pub scene: wgpu::BindGroupLayout,
+    /// Group 0 of nearly every shader, see frame_uniforms.rs.
+    pub frame: wgpu::BindGroupLayout,
+    pub ground: wgpu::BindGroupLayout,
+    /// Base colour texture of a mesh.
+    pub material: wgpu::BindGroupLayout,
     /// The input image of a full-screen pass.
     pub input_image: wgpu::BindGroupLayout,
+    /// The depth and another image.
+    pub ambient_occlusion: wgpu::BindGroupLayout,
+    pub temporal: wgpu::BindGroupLayout,
+    pub lighting: wgpu::BindGroupLayout,
 }
 
 impl BindGroupLayouts {
-    pub fn new(device: &wgpu::Device, scene_uniforms_size: wgpu::BufferSize) -> Self {
-        let create_layout = |label, visibility, ty| {
+    pub fn new(device: &wgpu::Device) -> Self {
+        let create_layout = |label, visibility, types: &[wgpu::BindingType]| {
+            let entries: Vec<wgpu::BindGroupLayoutEntry> = (0..)
+                .zip(types)
+                .map(|(binding, ty)| wgpu::BindGroupLayoutEntry {
+                    binding,
+                    visibility,
+                    ty: *ty,
+                    count: None,
+                })
+                .collect();
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some(label),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility,
-                    ty,
-                    count: None,
-                }],
+                entries: &entries,
             })
         };
+        let fragment = wgpu::ShaderStages::FRAGMENT;
+        let every_stage = wgpu::ShaderStages::VERTEX_FRAGMENT | wgpu::ShaderStages::COMPUTE;
         Self {
-            scene: create_layout(
-                "scene",
-                wgpu::ShaderStages::VERTEX_FRAGMENT,
-                wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: Some(scene_uniforms_size),
-                },
+            frame: create_layout("frame", every_stage, &[UNIFORMS]),
+            ground: create_layout("ground", wgpu::ShaderStages::VERTEX_FRAGMENT, &[UNIFORMS]),
+            material: create_layout("material", fragment, &[COLOR_IMAGE, SAMPLER]),
+            input_image: create_layout("input image", fragment, &[COLOR_IMAGE]),
+            ambient_occlusion: create_layout(
+                "ambient occlusion",
+                fragment,
+                &[DEPTH_IMAGE, COLOR_IMAGE],
             ),
-            input_image: create_layout(
-                "input image",
-                wgpu::ShaderStages::FRAGMENT,
-                wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
+            temporal: create_layout(
+                "temporal anti-aliasing",
+                fragment,
+                &[
+                    COLOR_IMAGE,
+                    DEPTH_IMAGE,
+                    COLOR_IMAGE,
+                    COLOR_IMAGE,
+                    DEPTH_IMAGE,
+                    SAMPLER,
+                    UNIFORMS,
+                ],
+            ),
+            lighting: create_layout(
+                "lighting",
+                fragment,
+                &[
+                    COLOR_IMAGE,
+                    COLOR_IMAGE,
+                    COLOR_IMAGE,
+                    DEPTH_IMAGE,
+                    COLOR_IMAGE,
+                    COLOR_IMAGE,
+                ],
             ),
         }
     }
 }
 
-pub struct Pipelines {
+/// The passes that own their textures and buffers.
+pub struct LightPasses {
+    pub atmosphere: Atmosphere,
+    pub shadows: Shadows,
+    pub exposure: Exposure,
+    pub bloom: Bloom,
+}
+
+impl LightPasses {
+    pub fn new(device: &wgpu::Device) -> Self {
+        Self {
+            atmosphere: Atmosphere::new(device),
+            shadows: Shadows::new(device),
+            exposure: Exposure::new(device),
+            bloom: Bloom::new(device),
+        }
+    }
+}
+
+pub struct GeometryPipelines {
     pub single_sided_mesh: wgpu::RenderPipeline,
     pub double_sided_mesh: wgpu::RenderPipeline,
+    pub thin_mesh: wgpu::RenderPipeline,
     pub ground: wgpu::RenderPipeline,
+}
+
+pub struct TransparentPipelines {
+    pub thin_mesh: wgpu::RenderPipeline,
+    pub single_sided_glass: wgpu::RenderPipeline,
+    pub double_sided_glass: wgpu::RenderPipeline,
+}
+
+pub struct Pipelines {
+    pub mipmap: wgpu::RenderPipeline,
+    pub atmosphere: AtmospherePipelines,
+    pub shadows: ShadowPipelines,
+    pub geometry: GeometryPipelines,
+    pub horizons: wgpu::RenderPipeline,
+    pub ambient_occlusion_filter: wgpu::RenderPipeline,
+    pub lighting: wgpu::RenderPipeline,
+    /// The same lighting under a uniform sky.
+    pub material_test_lighting: wgpu::RenderPipeline,
+    pub transparent: TransparentPipelines,
     pub safety_net: wgpu::RenderPipeline,
+    pub temporal: wgpu::RenderPipeline,
+    pub accumulation: wgpu::RenderPipeline,
+    pub exposure: wgpu::ComputePipeline,
+    pub bloom: BloomPipelines,
     pub agx_tone_mapping: wgpu::RenderPipeline,
     pub clamp_tone_mapping: wgpu::RenderPipeline,
 }
@@ -95,12 +166,13 @@ impl Pipelines {
     pub fn compile(
         device: &wgpu::Device,
         layouts: &BindGroupLayouts,
+        light_passes: &LightPasses,
         display_format: wgpu::TextureFormat,
         sources: &ShaderSources,
     ) -> anyhow::Result<Self> {
         let validation_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let internal_scope = device.push_error_scope(wgpu::ErrorFilter::Internal);
-        let pipelines = Self::create(device, layouts, display_format, sources);
+        let pipelines = Self::create(device, layouts, light_passes, display_format, sources);
         let internal_error = pollster::block_on(internal_scope.pop());
         let validation_error = pollster::block_on(validation_scope.pop());
         match validation_error.or(internal_error) {
@@ -112,127 +184,352 @@ impl Pipelines {
     fn create(
         device: &wgpu::Device,
         layouts: &BindGroupLayouts,
+        light_passes: &LightPasses,
         display_format: wgpu::TextureFormat,
         sources: &ShaderSources,
     ) -> Self {
-        let create_module = |shader: &ShaderFile| {
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(shader.name),
-                source: wgpu::ShaderSource::Wgsl(shader.source.clone()),
-            })
-        };
-        let create_layout = |label, bind_group_layout| {
+        let LightPasses {
+            atmosphere,
+            shadows,
+            exposure,
+            bloom,
+        } = light_passes;
+        let create_module = |file_names: &[&'static str]| sources.create_module(device, file_names);
+        let create_layout = |label, bind_group_layouts: &[&wgpu::BindGroupLayout]| {
+            let bind_group_layouts: Vec<Option<&wgpu::BindGroupLayout>> = bind_group_layouts
+                .iter()
+                .map(|layout| Some(*layout))
+                .collect();
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(label),
-                bind_group_layouts: &[Some(bind_group_layout)],
+                bind_group_layouts: &bind_group_layouts,
                 immediate_size: 0,
             })
         };
+        let create_fullscreen = |file_names: &[&'static str],
+                                 fragment_entry_point: &str,
+                                 layout: &wgpu::PipelineLayout,
+                                 formats: &[wgpu::TextureFormat]| {
+            let targets: Vec<Option<wgpu::ColorTargetState>> = formats
+                .iter()
+                .map(|format| Some((*format).into()))
+                .collect();
+            create_render_pipeline(
+                device,
+                &PipelineOptions {
+                    module: &create_module(file_names),
+                    layout,
+                    vertex_entry_point: "vertex_fullscreen",
+                    fragment_entry_point,
+                    vertex_buffers: &[],
+                    cull_mode: None,
+                    writes_depth: None,
+                    targets: &targets,
+                },
+            )
+        };
 
-        let scene_shader = create_module(&sources.scene);
-        let scene_layout = create_layout("scene", &layouts.scene);
-        let create_scene_pipeline =
-            |label: &str,
-             vertex_entry_point: &str,
-             fragment_entry_point: &str,
-             vertex_buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
-             cull_mode: Option<wgpu::Face>| {
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some(label),
-                    layout: Some(&scene_layout),
-                    vertex: wgpu::VertexState {
-                        module: &scene_shader,
-                        entry_point: Some(vertex_entry_point),
-                        compilation_options: wgpu::PipelineCompilationOptions::default(),
-                        buffers: vertex_buffers,
-                    },
-                    primitive: wgpu::PrimitiveState {
-                        cull_mode,
-                        ..Default::default()
-                    },
-                    depth_stencil: Some(wgpu::DepthStencilState {
-                        format: DEPTH_FORMAT,
-                        depth_write_enabled: Some(true),
-                        // Reversed depth: 1 at the near plane, 0 at infinity.
-                        depth_compare: Some(wgpu::CompareFunction::Greater),
-                        stencil: wgpu::StencilState::default(),
-                        bias: wgpu::DepthBiasState::default(),
-                    }),
-                    multisample: wgpu::MultisampleState::default(),
-                    fragment: Some(wgpu::FragmentState {
-                        module: &scene_shader,
-                        entry_point: Some(fragment_entry_point),
-                        compilation_options: wgpu::PipelineCompilationOptions::default(),
-                        targets: &[Some(COLOR_FORMAT.into())],
-                    }),
-                    multiview_mask: None,
-                    cache: None,
-                })
-            };
-        let mesh_buffers = [Some(VERTEX_LAYOUT), Some(DRAW_INSTANCE_LAYOUT)];
-
-        let fullscreen_shader = create_module(&sources.fullscreen);
-        let fullscreen_layout = create_layout("full screen", &layouts.input_image);
-        let create_fullscreen_pipeline =
-            |shader: &wgpu::ShaderModule,
-             fragment_entry_point: &str,
-             output_format: wgpu::TextureFormat| {
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some(fragment_entry_point),
-                    layout: Some(&fullscreen_layout),
-                    vertex: wgpu::VertexState {
-                        module: &fullscreen_shader,
-                        entry_point: Some("vertex_fullscreen"),
-                        compilation_options: wgpu::PipelineCompilationOptions::default(),
-                        buffers: &[],
-                    },
-                    primitive: wgpu::PrimitiveState::default(),
-                    depth_stencil: None,
-                    multisample: wgpu::MultisampleState::default(),
-                    fragment: Some(wgpu::FragmentState {
-                        module: shader,
-                        entry_point: Some(fragment_entry_point),
-                        compilation_options: wgpu::PipelineCompilationOptions::default(),
-                        targets: &[Some(output_format.into())],
-                    }),
-                    multiview_mask: None,
-                    cache: None,
-                })
-            };
-        let safety_net_shader = create_module(&sources.safety_net);
-        let tone_mapping_shader = create_module(&sources.tone_mapping);
+        let image_layout = create_layout("input image", &[&layouts.input_image]);
+        let ambient_occlusion_layout = create_layout(
+            "ambient occlusion",
+            &[&layouts.frame, &layouts.ambient_occlusion],
+        );
+        let temporal_layout = create_layout(
+            "temporal anti-aliasing",
+            &[&layouts.frame, &layouts.temporal],
+        );
+        let lighting_layout = create_layout(
+            "lighting",
+            &[
+                &layouts.frame,
+                atmosphere.bind_group_layout(),
+                shadows.bind_group_layout(),
+                &layouts.lighting,
+            ],
+        );
+        let tone_mapping_files = ["fullscreen.wgsl", "tone_mapping.wgsl"];
+        let temporal_files = ["common.wgsl", "fullscreen.wgsl", "temporal.wgsl"];
 
         Self {
-            single_sided_mesh: create_scene_pipeline(
-                "single-sided mesh",
-                "vertex_mesh",
-                "fragment_mesh",
-                &mesh_buffers,
-                Some(wgpu::Face::Back),
+            mipmap: create_fullscreen(
+                &["fullscreen.wgsl", "mipmap.wgsl"],
+                "fragment_mipmap",
+                &image_layout,
+                &[TEXTURE_FORMAT],
             ),
-            double_sided_mesh: create_scene_pipeline(
-                "double-sided mesh",
-                "vertex_mesh",
-                "fragment_mesh",
-                &mesh_buffers,
-                None,
+            atmosphere: atmosphere.create_pipelines(
+                device,
+                &create_module(&[
+                    "common.wgsl",
+                    "atmosphere_model.wgsl",
+                    "atmosphere_tables.wgsl",
+                ]),
             ),
-            ground: create_scene_pipeline("ground", "vertex_ground", "fragment_ground", &[], None),
-            safety_net: create_fullscreen_pipeline(
-                &safety_net_shader,
+            shadows: shadows.create_pipelines(
+                device,
+                &layouts.frame,
+                &create_module(&["shadows_depth.wgsl"]),
+                &create_module(&["common.wgsl", "fullscreen.wgsl", "contact_shadows.wgsl"]),
+            ),
+            geometry: create_geometry_pipelines(
+                device,
+                &create_layout("geometry", &[&layouts.frame, &layouts.material]),
+                &create_layout("ground", &[&layouts.frame, &layouts.ground]),
+                &create_module(&[
+                    "common.wgsl",
+                    "geometry_buffer.wgsl",
+                    "mesh.wgsl",
+                    "geometry.wgsl",
+                ]),
+                &create_module(&["common.wgsl", "geometry_buffer.wgsl", "ground.wgsl"]),
+            ),
+            horizons: create_fullscreen(
+                &[
+                    "common.wgsl",
+                    "fullscreen.wgsl",
+                    "geometry_buffer.wgsl",
+                    "ambient_occlusion.wgsl",
+                ],
+                "fragment_horizons",
+                &ambient_occlusion_layout,
+                &[HORIZON_FORMAT],
+            ),
+            ambient_occlusion_filter: create_fullscreen(
+                &[
+                    "common.wgsl",
+                    "fullscreen.wgsl",
+                    "ambient_occlusion_filter.wgsl",
+                ],
+                "fragment_filter",
+                &ambient_occlusion_layout,
+                &[AMBIENT_OCCLUSION_FORMAT],
+            ),
+            lighting: create_fullscreen(
+                &[
+                    "common.wgsl",
+                    "fullscreen.wgsl",
+                    "atmosphere_model.wgsl",
+                    "atmosphere.wgsl",
+                    "shadows.wgsl",
+                    "geometry_buffer.wgsl",
+                    "surface_lighting.wgsl",
+                    "lighting.wgsl",
+                ],
+                "fragment_lighting",
+                &lighting_layout,
+                &[COLOR_FORMAT],
+            ),
+            material_test_lighting: create_fullscreen(
+                &[
+                    "common.wgsl",
+                    "fullscreen.wgsl",
+                    "uniform_sky.wgsl",
+                    "shadows.wgsl",
+                    "geometry_buffer.wgsl",
+                    "surface_lighting.wgsl",
+                    "lighting.wgsl",
+                ],
+                "fragment_lighting",
+                &lighting_layout,
+                &[COLOR_FORMAT],
+            ),
+            transparent: create_transparent_pipelines(
+                device,
+                &create_layout(
+                    "transparent",
+                    &[
+                        &layouts.frame,
+                        atmosphere.bind_group_layout(),
+                        shadows.bind_group_layout(),
+                        &layouts.material,
+                    ],
+                ),
+                &create_module(&[
+                    "common.wgsl",
+                    "atmosphere_model.wgsl",
+                    "atmosphere.wgsl",
+                    "shadows.wgsl",
+                    "geometry_buffer.wgsl",
+                    "surface_lighting.wgsl",
+                    "mesh.wgsl",
+                    "transparent.wgsl",
+                ]),
+            ),
+            safety_net: create_fullscreen(
+                &["fullscreen.wgsl", "safety_net.wgsl"],
                 "fragment_safety_net",
-                COLOR_FORMAT,
+                &image_layout,
+                &[COLOR_FORMAT],
             ),
-            agx_tone_mapping: create_fullscreen_pipeline(
-                &tone_mapping_shader,
+            temporal: create_fullscreen(
+                &temporal_files,
+                "fragment_temporal",
+                &temporal_layout,
+                &[COLOR_FORMAT; 2],
+            ),
+            accumulation: create_fullscreen(
+                &temporal_files,
+                "fragment_accumulation",
+                &temporal_layout,
+                &[COLOR_FORMAT; 2],
+            ),
+            exposure: exposure.create_pipeline(device, &create_module(&["exposure.wgsl"])),
+            bloom: bloom.create_pipelines(device, &create_module(&["bloom.wgsl"])),
+            agx_tone_mapping: create_fullscreen(
+                &tone_mapping_files,
                 "fragment_agx",
-                display_format,
+                &image_layout,
+                &[display_format],
             ),
-            clamp_tone_mapping: create_fullscreen_pipeline(
-                &tone_mapping_shader,
+            clamp_tone_mapping: create_fullscreen(
+                &tone_mapping_files,
                 "fragment_clamp",
-                display_format,
+                &image_layout,
+                &[display_format],
             ),
         }
     }
+}
+
+fn create_geometry_pipelines(
+    device: &wgpu::Device,
+    mesh_layout: &wgpu::PipelineLayout,
+    ground_layout: &wgpu::PipelineLayout,
+    mesh_module: &wgpu::ShaderModule,
+    ground_module: &wgpu::ShaderModule,
+) -> GeometryPipelines {
+    let targets = [
+        BASE_COLOR_FORMAT,
+        NORMAL_FORMAT,
+        MATERIAL_FORMAT,
+        MOTION_FORMAT,
+    ]
+    .map(|format| Some(wgpu::ColorTargetState::from(format)));
+    let create_mesh = |fragment_entry_point, cull_mode| {
+        create_render_pipeline(
+            device,
+            &PipelineOptions {
+                module: mesh_module,
+                layout: mesh_layout,
+                vertex_entry_point: "vertex_mesh",
+                fragment_entry_point,
+                vertex_buffers: &MESH_VERTEX_BUFFERS,
+                cull_mode,
+                writes_depth: Some(true),
+                targets: &targets,
+            },
+        )
+    };
+    GeometryPipelines {
+        single_sided_mesh: create_mesh("fragment_mesh", Some(wgpu::Face::Back)),
+        double_sided_mesh: create_mesh("fragment_mesh", None),
+        thin_mesh: create_mesh("fragment_thin_mesh", Some(wgpu::Face::Back)),
+        ground: create_render_pipeline(
+            device,
+            &PipelineOptions {
+                module: ground_module,
+                layout: ground_layout,
+                vertex_entry_point: "vertex_ground",
+                fragment_entry_point: "fragment_ground",
+                vertex_buffers: &[],
+                cull_mode: None,
+                writes_depth: Some(true),
+                targets: &targets,
+            },
+        ),
+    }
+}
+
+fn create_transparent_pipelines(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+) -> TransparentPipelines {
+    // Glass keeps the depth and the motion of what is seen through it.
+    let create_pipeline = |fragment_entry_point, cull_mode, is_glass: bool| {
+        create_render_pipeline(
+            device,
+            &PipelineOptions {
+                module,
+                layout,
+                vertex_entry_point: "vertex_mesh",
+                fragment_entry_point,
+                vertex_buffers: &MESH_VERTEX_BUFFERS,
+                cull_mode,
+                writes_depth: Some(!is_glass),
+                targets: &[
+                    Some(wgpu::ColorTargetState {
+                        format: COLOR_FORMAT,
+                        blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: MOTION_FORMAT,
+                        blend: None,
+                        write_mask: if is_glass {
+                            wgpu::ColorWrites::empty()
+                        } else {
+                            wgpu::ColorWrites::ALL
+                        },
+                    }),
+                ],
+            },
+        )
+    };
+    TransparentPipelines {
+        thin_mesh: create_pipeline("fragment_thin_mesh", Some(wgpu::Face::Back), false),
+        single_sided_glass: create_pipeline("fragment_glass", Some(wgpu::Face::Back), true),
+        double_sided_glass: create_pipeline("fragment_glass", None, true),
+    }
+}
+
+struct PipelineOptions<'a> {
+    module: &'a wgpu::ShaderModule,
+    layout: &'a wgpu::PipelineLayout,
+    vertex_entry_point: &'a str,
+    fragment_entry_point: &'a str,
+    vertex_buffers: &'a [Option<wgpu::VertexBufferLayout<'a>>],
+    cull_mode: Option<wgpu::Face>,
+    /// Nothing for a pipeline without a depth test.
+    writes_depth: Option<bool>,
+    targets: &'a [Option<wgpu::ColorTargetState>],
+}
+
+fn create_render_pipeline(
+    device: &wgpu::Device,
+    options: &PipelineOptions<'_>,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(options.fragment_entry_point),
+        layout: Some(options.layout),
+        vertex: wgpu::VertexState {
+            module: options.module,
+            entry_point: Some(options.vertex_entry_point),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: options.vertex_buffers,
+        },
+        primitive: wgpu::PrimitiveState {
+            cull_mode: options.cull_mode,
+            ..Default::default()
+        },
+        depth_stencil: options
+            .writes_depth
+            .map(|writes_depth| wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(writes_depth),
+                // Reversed depth: 1 at the near plane, 0 at infinity.
+                depth_compare: Some(wgpu::CompareFunction::Greater),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: options.module,
+            entry_point: Some(options.fragment_entry_point),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: options.targets,
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }

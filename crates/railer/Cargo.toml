@@ -16,7 +16,7 @@ egui-wgpu = { version = "0.38.1", default-features = false }
 egui-winit = { version = "0.38.1", default-features = false }
 env_logger = "0.11"
 glam = { version = "0.34", features = ["bytemuck", "serde"] }
-gltf = { version = "1.4", default-features = false, features = ["import", "names", "utils"] }
+gltf = { version = "1.4", default-features = false, features = ["import", "names", "utils", "KHR_materials_emissive_strength"] }
 log = "0.4"
 png = "0.18"
 pollster = "1"

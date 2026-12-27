@@ -109,7 +109,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/passes",
         query_parameters: &[],
-        description: "Switches rendering passes on or off. Fields, at least one: safety_net and tone_mapping (true or false).",
+        description: "Switches rendering passes on or off. Fields, at least one: the names listed under rendering.passes in /state, except those that cannot be switched off (true or false).",
         example_arguments: r#"-d '{"tone_mapping":false}'"#,
         handler: switch_passes,
     },
@@ -125,7 +125,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/display",
         query_parameters: &[],
-        description: "Shows or hides debugging aids. Fields, at least one: ground_grid and debug_panel (true or false).",
+        description: "Shows or hides debugging aids. Fields, at least one: ground_grid, debug_panel and material_test (true or false; the test is a row of white spheres that must be invisible).",
         example_arguments: r#"-d '{"ground_grid":true}'"#,
         handler: change_display,
     },
@@ -295,6 +295,7 @@ fn describe_display(state: &GameState, renderer: &Renderer) -> Value {
     json!({
         "ground_grid": renderer.is_ground_grid_shown,
         "debug_panel": state.interface.is_debug_panel_open,
+        "material_test": renderer.is_material_test_shown,
     })
 }
 
@@ -477,7 +478,10 @@ fn change_display(
     state: &mut GameState,
     renderer: &mut Renderer,
 ) -> CommandResult {
-    let fields = parse_fields(&input.body, &["ground_grid", "debug_panel"])?;
+    let fields = parse_fields(
+        &input.body,
+        &["ground_grid", "debug_panel", "material_test"],
+    )?;
     let read_field = |name: &str| {
         fields
             .get(name)
@@ -488,6 +492,9 @@ fn change_display(
     let debug_panel = read_field("debug_panel")?;
     if let Some(is_shown) = ground_grid {
         renderer.is_ground_grid_shown = is_shown;
+    }
+    if let Some(is_shown) = read_field("material_test")? {
+        renderer.is_material_test_shown = is_shown;
     }
     if let Some(is_open) = debug_panel {
         state.interface.is_debug_panel_open = is_open;

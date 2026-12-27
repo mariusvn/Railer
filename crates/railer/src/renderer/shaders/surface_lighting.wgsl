@@ -1,0 +1,87 @@
+// How a surface reflects the sun and the sky. Uses atmosphere.wgsl or uniform_sky.wgsl.
+
+struct ReflectedLight {
+    diffuse: vec3<f32>,
+    specular: vec3<f32>,
+    // Share of the light coming from the front that is reflected without entering the surface.
+    reflectance: vec3<f32>,
+}
+
+// Scale and bias of the reflectance at normal incidence, for light coming evenly from everywhere:
+// GGX integrated over the hemisphere, as fitted by Karis (2014) after Lazarov (2013).
+fn environment_terms(roughness: f32, normal_dot_camera: f32) -> vec2<f32> {
+    let fit = roughness * vec4<f32>(-1.0, -0.0275, -0.572, 0.022)
+        + vec4<f32>(1.0, 0.0425, 1.04, -0.04);
+    let grazing = min(fit.x * fit.x, exp2(-9.28 * normal_dot_camera)) * fit.x + fit.y;
+    return vec2<f32>(-1.04, 1.04) * grazing + fit.zw;
+}
+
+// Light bounces between close surfaces, more so when they are bright (Jimenez et al., 2016).
+fn occlusion_with_bounces(visibility: f32, base_color: vec3<f32>) -> vec3<f32> {
+    let a = 2.0404 * base_color - 0.3324;
+    let b = -4.7951 * base_color + 0.6417;
+    let c = 2.7552 * base_color + 0.6903;
+    return clamp(((visibility * a + b) * visibility + c) * visibility, vec3<f32>(visibility), vec3<f32>(1.0));
+}
+
+// `sun_visible` and `sky_visible` go from 0 to 1.
+fn reflect_light(
+    camera_relative_position: vec3<f32>,
+    normal: vec3<f32>,
+    base_color: vec3<f32>,
+    metallic: f32,
+    material_roughness: f32,
+    sun_visible: f32,
+    sky_visible: f32,
+) -> ReflectedLight {
+    let roughness = clamp(material_roughness, 0.05, 1.0);
+    let diffuse_color = base_color * (1.0 - metallic);
+    let specular_color = mix(vec3<f32>(0.04), base_color, metallic);
+    let direction_to_camera = normalize(-camera_relative_position);
+    let normal_dot_camera = clamp(dot(normal, direction_to_camera), 0.0001, 1.0);
+
+    // Light that bounces several times between the microscopic facets is not lost, so that a white
+    // surface reflects everything it receives (Fdez-Aguera, 2019).
+    let terms = environment_terms(roughness, normal_dot_camera);
+    let white_reflectance = terms.x + terms.y;
+    let single_bounce = specular_color * terms.x + terms.y;
+    let average_fresnel = specular_color + (1.0 - specular_color) / 21.0;
+    let missing = 1.0 - white_reflectance;
+    let more_bounces =
+        single_bounce * average_fresnel * missing / (1.0 - missing * average_fresnel);
+    let specular_reflectance = single_bounce + more_bounces;
+    let diffuse_reflectance = diffuse_color * (1.0 - specular_reflectance);
+
+    // Sun: GGX, with the height-correlated Smith visibility.
+    let direction_to_sun = frame.direction_to_sun.xyz;
+    let half_direction = normalize(direction_to_camera + direction_to_sun);
+    let normal_dot_sun = max(dot(normal, direction_to_sun), 0.0);
+    let normal_dot_half = max(dot(normal, half_direction), 0.0);
+    let camera_dot_half = saturate(dot(direction_to_camera, half_direction));
+    let alpha = roughness * roughness;
+    let alpha_squared = alpha * alpha;
+    let distribution_base = normal_dot_half * normal_dot_half * (alpha_squared - 1.0) + 1.0;
+    let distribution = alpha_squared / (PI * distribution_base * distribution_base);
+    let shadowing = 0.5 / (
+        normal_dot_sun * sqrt(normal_dot_camera * normal_dot_camera * (1.0 - alpha_squared) + alpha_squared)
+        + normal_dot_camera * sqrt(normal_dot_sun * normal_dot_sun * (1.0 - alpha_squared) + alpha_squared)
+    );
+    let fresnel = specular_color + (1.0 - specular_color) * pow(1.0 - camera_dot_half, 5.0);
+    let sun_bounces = 1.0 + specular_color * (1.0 / white_reflectance - 1.0);
+    let sun_light = sun_color() * normal_dot_sun * sun_visible;
+
+    // Occlusion of reflections: Lagarde and de Rousiers, 2014.
+    let reflection_visible = saturate(
+        pow(normal_dot_camera + sky_visible, exp2(-16.0 * roughness - 1.0)) - 1.0 + sky_visible,
+    );
+    let reflected_direction = reflect(-direction_to_camera, normal);
+
+    var light: ReflectedLight;
+    light.diffuse = diffuse_reflectance / PI * (
+        sun_light + sky_irradiance(normal) * occlusion_with_bounces(sky_visible, base_color)
+    );
+    light.specular = distribution * shadowing * fresnel * sun_bounces * sun_light
+        + specular_reflectance * sky_reflection(reflected_direction, roughness) * reflection_visible;
+    light.reflectance = specular_reflectance;
+    return light;
+}

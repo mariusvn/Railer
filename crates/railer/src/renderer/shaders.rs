@@ -1,13 +1,14 @@
-//! Shader sources: embedded in the game, and read again from the source folder in development.
+//! Shader sources: embedded in the game, and read again from the source folder in development. Each
+//! module is made of several files put one after the other.
 
 use std::borrow::Cow;
 use std::path::Path;
 
 use super::watched_file::WatchedFile;
 
-pub struct ShaderFile {
-    pub name: &'static str,
-    pub source: Cow<'static, str>,
+struct ShaderFile {
+    name: &'static str,
+    source: Cow<'static, str>,
     file: WatchedFile,
 }
 
@@ -32,37 +33,76 @@ impl ShaderFile {
     }
 }
 
+macro_rules! shader_files {
+    ($($name:literal),* $(,)?) => {
+        vec![$(ShaderFile::new($name, include_str!(concat!("shaders/", $name)))),*]
+    };
+}
+
 pub struct ShaderSources {
-    pub fullscreen: ShaderFile,
-    pub safety_net: ShaderFile,
-    pub scene: ShaderFile,
-    pub tone_mapping: ShaderFile,
+    files: Vec<ShaderFile>,
 }
 
 impl ShaderSources {
     pub fn embedded() -> Self {
         Self {
-            fullscreen: ShaderFile::new("fullscreen.wgsl", include_str!("shaders/fullscreen.wgsl")),
-            safety_net: ShaderFile::new("safety_net.wgsl", include_str!("shaders/safety_net.wgsl")),
-            scene: ShaderFile::new("scene.wgsl", include_str!("shaders/scene.wgsl")),
-            tone_mapping: ShaderFile::new(
+            files: shader_files![
+                "ambient_occlusion.wgsl",
+                "ambient_occlusion_filter.wgsl",
+                "atmosphere.wgsl",
+                "atmosphere_model.wgsl",
+                "atmosphere_tables.wgsl",
+                "bloom.wgsl",
+                "common.wgsl",
+                "contact_shadows.wgsl",
+                "exposure.wgsl",
+                "fullscreen.wgsl",
+                "geometry.wgsl",
+                "geometry_buffer.wgsl",
+                "ground.wgsl",
+                "lighting.wgsl",
+                "mesh.wgsl",
+                "mipmap.wgsl",
+                "safety_net.wgsl",
+                "shadows.wgsl",
+                "shadows_depth.wgsl",
+                "surface_lighting.wgsl",
+                "temporal.wgsl",
                 "tone_mapping.wgsl",
-                include_str!("shaders/tone_mapping.wgsl"),
-            ),
+                "transparent.wgsl",
+                "uniform_sky.wgsl",
+            ],
         }
     }
 
     /// Returns true when at least one source changed.
     pub fn reload(&mut self) -> bool {
         let mut has_changed = false;
-        for shader in [
-            &mut self.fullscreen,
-            &mut self.safety_net,
-            &mut self.scene,
-            &mut self.tone_mapping,
-        ] {
-            has_changed |= shader.reload();
+        for file in &mut self.files {
+            has_changed |= file.reload();
         }
         has_changed
+    }
+
+    /// Puts the files one after the other, in this order. The last one names the module.
+    pub fn create_module(
+        &self,
+        device: &wgpu::Device,
+        file_names: &[&'static str],
+    ) -> wgpu::ShaderModule {
+        let source: String = file_names
+            .iter()
+            .map(|name| {
+                self.files
+                    .iter()
+                    .find(|file| file.name == *name)
+                    .map(|file| &*file.source)
+                    .expect("every shader file is in the embedded list")
+            })
+            .collect();
+        device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: file_names.last().copied(),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        })
     }
 }

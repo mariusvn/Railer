@@ -252,18 +252,21 @@ fn show_settings(ui: &mut Ui, renderer: &mut Renderer) {
         }
     }
 
-    let row = allocate_row(ui, FIELD_ROW_HEIGHT);
-    let mut grid_ui = child_ui(
-        ui,
-        row.min,
-        row.size(),
-        Layout::left_to_right(Align::Center),
-    );
-    show_checkbox(
-        &mut grid_ui,
-        &mut renderer.is_ground_grid_shown,
-        "Ground grid, 1 m and 10 m",
-    );
+    for (is_shown, title) in [
+        (
+            &mut renderer.is_ground_grid_shown,
+            "Ground grid, 1 m and 10 m",
+        ),
+        (
+            &mut renderer.is_material_test_shown,
+            "Material test: the spheres must be invisible",
+        ),
+    ] {
+        let row = allocate_row(ui, FIELD_ROW_HEIGHT);
+        let layout = Layout::left_to_right(Align::Center);
+        let mut option_ui = child_ui(ui, row.min, row.size(), layout);
+        show_checkbox(&mut option_ui, is_shown, title);
+    }
 }
 
 fn show_profile_choice(ui: &mut Ui, row: Rect, renderer: &mut Renderer) {

@@ -7,6 +7,7 @@ use anyhow::ensure;
 use railer_sim::format::{self, ContentFile};
 use serde::Deserialize;
 
+use super::exposure::ExposureSettings;
 use super::watched_file::WatchedFile;
 
 const PROFILE_DIRECTORY: &str = "content/rendering/profiles";
@@ -21,16 +22,44 @@ pub struct RenderingProfile {
     exposure_ev100: f64,
     sun_illuminance_lux: f64,
     sky_illuminance_lux: f64,
+    exposure_compensation: f64,
+    minimum_ev100: f64,
+    maximum_ev100: f64,
+    aerosol_optical_depth: f64,
+    bloom_intensity: f64,
+}
+
+/// From cd/m2 to the values of the HDR image. The factor 1.2 is the usual calibration of cameras
+/// (Lagarde and de Rousiers, 2014).
+pub fn exposure_from_ev100(ev100: f64) -> f32 {
+    (1.0 / (1.2 * ev100.exp2())) as f32
 }
 
 impl RenderingProfile {
-    /// From cd/m2 to the values of the HDR image. The factor 1.2 is the usual calibration of
-    /// cameras (Lagarde and de Rousiers, 2014).
-    pub fn exposure(&self) -> f32 {
-        (1.0 / (1.2 * self.exposure_ev100.exp2())) as f32
+    /// Used when the automatic exposure is off, and until it has measured an image.
+    pub fn exposure_ev100(&self) -> f64 {
+        self.exposure_ev100
     }
 
-    /// Lux, facing the sun.
+    pub fn exposure_settings(&self) -> ExposureSettings {
+        ExposureSettings {
+            compensation: self.exposure_compensation,
+            minimum_ev100: self.minimum_ev100,
+            maximum_ev100: self.maximum_ev100,
+        }
+    }
+
+    /// How much dust and droplets dim the light.
+    pub fn aerosol_optical_depth(&self) -> f32 {
+        self.aerosol_optical_depth as f32
+    }
+
+    /// Share of the light that goes to the halo.
+    pub fn bloom_intensity(&self) -> f64 {
+        self.bloom_intensity
+    }
+
+    /// Lux, facing the sun. Used when the atmosphere is off, like the next one.
     pub fn sun_illuminance(&self) -> f32 {
         self.sun_illuminance_lux as f32
     }
@@ -67,18 +96,58 @@ pub struct ProfileValue {
     field: fn(&mut RenderingProfile) -> &mut f64,
 }
 
-pub static PROFILE_VALUES: [ProfileValue; 3] = [
+pub static PROFILE_VALUES: [ProfileValue; 8] = [
     ProfileValue {
         name: "exposure_ev100",
-        title: "Exposure, EV100",
+        title: "Fixed exposure",
         range: -6.0..=20.0,
         step: 0.1,
         decimals: 1,
         field: |profile| &mut profile.exposure_ev100,
     },
     ProfileValue {
+        name: "exposure_compensation",
+        title: "Auto, correction",
+        range: -5.0..=5.0,
+        step: 0.1,
+        decimals: 1,
+        field: |profile| &mut profile.exposure_compensation,
+    },
+    ProfileValue {
+        name: "minimum_ev100",
+        title: "Auto, lowest",
+        range: -6.0..=20.0,
+        step: 0.1,
+        decimals: 1,
+        field: |profile| &mut profile.minimum_ev100,
+    },
+    ProfileValue {
+        name: "maximum_ev100",
+        title: "Auto, highest",
+        range: -6.0..=20.0,
+        step: 0.1,
+        decimals: 1,
+        field: |profile| &mut profile.maximum_ev100,
+    },
+    ProfileValue {
+        name: "aerosol_optical_depth",
+        title: "Haze",
+        range: 0.0..=1.0,
+        step: 0.01,
+        decimals: 2,
+        field: |profile| &mut profile.aerosol_optical_depth,
+    },
+    ProfileValue {
+        name: "bloom_intensity",
+        title: "Bloom",
+        range: 0.0..=0.5,
+        step: 0.005,
+        decimals: 3,
+        field: |profile| &mut profile.bloom_intensity,
+    },
+    ProfileValue {
         name: "sun_illuminance_lux",
-        title: "Sun, lux",
+        title: "Simple sun, lux",
         range: 0.0..=150_000.0,
         step: 1000.0,
         decimals: 0,
@@ -86,7 +155,7 @@ pub static PROFILE_VALUES: [ProfileValue; 3] = [
     },
     ProfileValue {
         name: "sky_illuminance_lux",
-        title: "Sky, lux",
+        title: "Simple sky, lux",
         range: 0.0..=50_000.0,
         step: 100.0,
         decimals: 0,

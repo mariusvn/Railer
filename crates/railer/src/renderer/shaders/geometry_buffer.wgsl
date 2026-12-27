@@ -1,0 +1,47 @@
+// What the geometry pass stores for each pixel: 128 bits, plus the depth.
+
+struct GeometryOutput {
+    // Colour of the emitted light for an emissive material. The fourth channel is not used.
+    @location(0) base_color: vec4<f32>,
+    // Octahedral.
+    @location(1) normal: vec2<f32>,
+    // Roughness, metallic, emitted luminance on a logarithmic scale, flags.
+    @location(2) material: vec4<f32>,
+    // From the previous image to this one, as a share of its size, without the jitter.
+    @location(3) motion: vec2<f32>,
+}
+
+// The surface emits light and reflects like black glass.
+const FLAG_EMISSIVE: u32 = 1u;
+const LUMINANCE_STOPS: f32 = 20.0;
+
+fn encode_normal(normal: vec3<f32>) -> vec2<f32> {
+    let projected = normal.xy / (abs(normal.x) + abs(normal.y) + abs(normal.z));
+    let signs = select(vec2<f32>(-1.0), vec2<f32>(1.0), projected >= vec2<f32>(0.0));
+    let folded = (1.0 - abs(projected.yx)) * signs;
+    return select(folded, projected, normal.z >= 0.0);
+}
+
+fn decode_normal(encoded: vec2<f32>) -> vec3<f32> {
+    let height = 1.0 - abs(encoded.x) - abs(encoded.y);
+    let fold = max(-height, 0.0);
+    let signs = select(vec2<f32>(-1.0), vec2<f32>(1.0), encoded >= vec2<f32>(0.0));
+    return normalize(vec3<f32>(encoded - signs * fold, height));
+}
+
+// From cd/m2, with steps of less than 6 %.
+fn encode_luminance(luminance: f32) -> f32 {
+    return log2(1.0 + luminance) / LUMINANCE_STOPS;
+}
+
+fn decode_luminance(encoded: f32) -> f32 {
+    return exp2(encoded * LUMINANCE_STOPS) - 1.0;
+}
+
+// `pixel_position` is the built-in position of the fragment, `previous_position` the x, y and w
+// clip coordinates in the previous image.
+fn motion_from(pixel_position: vec2<f32>, previous_position: vec3<f32>) -> vec2<f32> {
+    let steady_uv = (pixel_position - frame.jitter) / frame.resolution;
+    let previous_uv = previous_position.xy / previous_position.z * vec2<f32>(0.5, -0.5) + 0.5;
+    return steady_uv - previous_uv;
+}

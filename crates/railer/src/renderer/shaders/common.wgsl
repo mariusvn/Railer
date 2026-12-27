@@ -1,0 +1,59 @@
+// Shared by every module that is drawn from the camera. Positions are relative to the camera, in
+// axes parallel to the world. Must match frame_uniforms.rs.
+struct FrameUniforms {
+    view_projection: mat4x4<f32>,
+    // Used to draw. Everything else is computed without the jitter.
+    jittered_view_projection: mat4x4<f32>,
+    inverse_view_projection: mat4x4<f32>,
+    // From positions relative to the current camera to the previous image.
+    previous_view_projection: mat4x4<f32>,
+    direction_to_sun: vec4<f32>,
+    sun_illuminance_lux: f32,
+    sky_illuminance_lux: f32,
+    // From cd/m2 to the values of the HDR image. Already applied to every lit colour.
+    exposure: f32,
+    // Radians.
+    vertical_field_of_view: f32,
+    // Pixels.
+    resolution: vec2<f32>,
+    // Above y = 0.
+    camera_height_metres: f32,
+    frame_index: u32,
+    // How far the image is shifted, in pixels, from -0.5 to 0.5, x right and y down.
+    jitter: vec2<f32>,
+    camera_right: vec4<f32>,
+    camera_up: vec4<f32>,
+    camera_forward: vec4<f32>,
+}
+
+@group(0) @binding(0) var<uniform> frame: FrameUniforms;
+
+const PI: f32 = 3.14159265;
+
+// Distance along the camera axis, in metres. The depth is reversed: 0 is infinitely far.
+fn linear_depth(depth: f32) -> f32 {
+    let near_plane_distance = frame.view_projection[3].z;
+    return near_plane_distance / max(depth, 1e-8);
+}
+
+// Not normalised: one metre along the camera axis. `pixel_uv` goes from the top left corner (0, 0)
+// to the bottom right corner (1, 1) of the jittered image.
+fn view_ray(pixel_uv: vec2<f32>) -> vec3<f32> {
+    let steady_uv = pixel_uv - frame.jitter / frame.resolution;
+    let half_height = tan(frame.vertical_field_of_view * 0.5);
+    let half_width = half_height * frame.resolution.x / frame.resolution.y;
+    return frame.camera_forward.xyz
+        + frame.camera_right.xyz * (steady_uv.x * 2.0 - 1.0) * half_width
+        + frame.camera_up.xyz * (1.0 - steady_uv.y * 2.0) * half_height;
+}
+
+fn camera_relative_position(pixel_uv: vec2<f32>, depth: f32) -> vec3<f32> {
+    return view_ray(pixel_uv) * linear_depth(depth);
+}
+
+// Even noise from 0 to 1, different at each frame so that temporal anti-aliasing averages it.
+// Pattern: Jimenez, 2014.
+fn interleaved_gradient_noise(pixel: vec2<f32>) -> f32 {
+    let shifted_pixel = pixel + 5.588238 * f32(frame.frame_index % 64u);
+    return fract(52.9829189 * fract(dot(shifted_pixel, vec2<f32>(0.06711056, 0.00583715))));
+}

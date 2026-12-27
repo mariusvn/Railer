@@ -1,0 +1,28 @@
+// Replaces atmosphere.wgsl for the material test: the same light comes from everywhere, so a white
+// surface that neither creates nor loses light cannot be told from the background.
+
+const UNIFORM_RADIANCE = vec3<f32>(0.3);
+
+fn sky_radiance(direction: vec3<f32>) -> vec3<f32> {
+    return UNIFORM_RADIANCE;
+}
+
+fn sun_disc(direction: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(0.0);
+}
+
+fn sky_irradiance(normal: vec3<f32>) -> vec3<f32> {
+    return UNIFORM_RADIANCE * PI;
+}
+
+fn sky_reflection(direction: vec3<f32>, roughness: f32) -> vec3<f32> {
+    return UNIFORM_RADIANCE;
+}
+
+fn sun_color() -> vec3<f32> {
+    return vec3<f32>(0.0);
+}
+
+fn aerial_perspective(color: vec3<f32>, camera_relative_position: vec3<f32>) -> vec3<f32> {
+    return color;
+}

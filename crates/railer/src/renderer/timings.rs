@@ -29,6 +29,40 @@ pub struct PassTimings {
     smoothed_milliseconds: [Option<f64>; PASS_COUNT],
 }
 
+/// Measures one pass of the list, which can be made of several wgpu passes: the time goes from the
+/// beginning of the first one to the end of the last one.
+#[derive(Clone, Copy)]
+pub struct PassTimer<'a> {
+    query_set: &'a wgpu::QuerySet,
+    first_query: u32,
+}
+
+impl<'a> PassTimer<'a> {
+    pub fn render(
+        self,
+        is_first: bool,
+        is_last: bool,
+    ) -> Option<wgpu::RenderPassTimestampWrites<'a>> {
+        (is_first || is_last).then(|| wgpu::RenderPassTimestampWrites {
+            query_set: self.query_set,
+            beginning_of_pass_write_index: is_first.then_some(self.first_query),
+            end_of_pass_write_index: is_last.then_some(self.first_query + 1),
+        })
+    }
+
+    pub fn compute(
+        self,
+        is_first: bool,
+        is_last: bool,
+    ) -> Option<wgpu::ComputePassTimestampWrites<'a>> {
+        (is_first || is_last).then(|| wgpu::ComputePassTimestampWrites {
+            query_set: self.query_set,
+            beginning_of_pass_write_index: is_first.then_some(self.first_query),
+            end_of_pass_write_index: is_last.then_some(self.first_query + 1),
+        })
+    }
+}
+
 impl PassTimings {
     /// Returns nothing when the device was opened without timestamps.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<Self> {
@@ -101,16 +135,15 @@ impl PassTimings {
     }
 
     /// Each pass can be measured once per frame.
-    pub fn measure(&mut self, pass: Pass) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
+    pub fn measure(&mut self, pass: Pass) -> Option<PassTimer<'_>> {
         if self.free_buffers.is_empty() {
             return None;
         }
         let first_query = self.measured_passes.len() as u32 * 2;
         self.measured_passes.push(pass);
-        Some(wgpu::RenderPassTimestampWrites {
+        Some(PassTimer {
             query_set: &self.query_set,
-            beginning_of_pass_write_index: Some(first_query),
-            end_of_pass_write_index: Some(first_query + 1),
+            first_query,
         })
     }
 
