@@ -26,7 +26,7 @@ pub struct TrackPosition {
     pub distance: f64,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct PathStep {
     directed_segment: DirectedSegment,
     /// Along the path.
@@ -35,7 +35,7 @@ struct PathStep {
 
 /// The segments a train takes, in order. Every axle follows the same list, so a switch cannot
 /// split a train. Distances along the path start at the entrance of its first segment.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Path {
     steps: Vec<PathStep>,
     /// Between two consecutive steps, so one fewer than the steps.
@@ -44,7 +44,7 @@ pub struct Path {
 }
 
 impl DirectedSegment {
-    fn exit(self) -> SegmentEnd {
+    pub(crate) fn exit(self) -> SegmentEnd {
         match self.direction {
             Direction::Forward => SegmentEnd::End(self.segment),
             Direction::Backward => SegmentEnd::Start(self.segment),
@@ -71,7 +71,7 @@ impl DirectedSegment {
         }
     }
 
-    fn entering_by(end: SegmentEnd) -> Self {
+    pub(crate) fn entering_by(end: SegmentEnd) -> Self {
         match end {
             SegmentEnd::Start(segment) => Self {
                 segment,
@@ -196,6 +196,22 @@ impl Path {
 
     pub fn segments(&self) -> impl Iterator<Item = DirectedSegment> {
         self.steps.iter().map(|step| step.directed_segment)
+    }
+
+    /// Segments met from one distance to a later one, each with the distance of its entrance.
+    pub(crate) fn segments_between(
+        &self,
+        from_distance: f64,
+        to_distance: f64,
+    ) -> impl Iterator<Item = (DirectedSegment, f64)> {
+        let first_index = self
+            .steps
+            .partition_point(|step| step.start_distance <= from_distance)
+            .saturating_sub(1);
+        self.steps[first_index..]
+            .iter()
+            .take_while(move |step| step.start_distance <= to_distance)
+            .map(|step| (step.directed_segment, step.start_distance))
     }
 
     /// Nodes met when moving from one distance to another, in order, in either direction. A point

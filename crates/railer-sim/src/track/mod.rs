@@ -10,7 +10,8 @@ use anyhow::{Context, ensure};
 use glam::DVec3;
 
 use crate::format::track::{
-    NodeId, NodeKind, Platform, PlatformId, SegmentEnd, SegmentId, SpeedLimit, TrackFile,
+    Node, NodeId, NodeKind, Platform, PlatformId, SegmentEnd, SegmentId, Sign, Signal, SpeedLimit,
+    TrackFile,
 };
 pub use geometry::{SegmentGeometry, TrackPose};
 pub use line::{PathPlatform, PathSection};
@@ -37,6 +38,9 @@ pub struct Track {
     node_places: HashMap<NodeId, NodePlace>,
     speed_limits: Vec<SpeedLimit>,
     platforms: Vec<Platform>,
+    signals: Vec<Signal>,
+    signs: Vec<Sign>,
+    switches: Vec<Node>,
 }
 
 impl Track {
@@ -63,6 +67,14 @@ impl Track {
             node_places: HashMap::new(),
             speed_limits: file.speed_limits.clone(),
             platforms: file.platforms.clone(),
+            signals: file.signals.clone(),
+            signs: file.signs.clone(),
+            switches: file
+                .nodes
+                .iter()
+                .filter(|node| matches!(node.kind, NodeKind::Switch { .. }))
+                .copied()
+                .collect(),
         };
         for node in &file.nodes {
             for end in node.kind.segment_ends() {
@@ -117,7 +129,22 @@ impl Track {
         self.platforms.iter().find(|platform| platform.id == id)
     }
 
-    fn connected_ends(&self, end: SegmentEnd) -> &[SegmentEnd] {
+    /// In the order of the file.
+    pub fn signals(&self) -> &[Signal] {
+        &self.signals
+    }
+
+    /// In the order of the file.
+    pub fn signs(&self) -> &[Sign] {
+        &self.signs
+    }
+
+    /// The nodes that are switches, in the order of the file.
+    pub fn switches(&self) -> &[Node] {
+        &self.switches
+    }
+
+    pub(crate) fn connected_ends(&self, end: SegmentEnd) -> &[SegmentEnd] {
         self.connections.get(&end).map_or(&[], Vec::as_slice)
     }
 

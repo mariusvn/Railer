@@ -4,7 +4,12 @@
 use crate::world::{Event, World};
 
 pub fn step(world: &mut World) {
-    let World { trains, events, .. } = world;
+    let World {
+        trains,
+        events,
+        signalling,
+        ..
+    } = world;
     for (&train_id, train) in trains.iter() {
         let mut first_axle = 0;
         for vehicle in &train.vehicles {
@@ -21,5 +26,6 @@ pub fn step(world: &mut World) {
             }
             first_axle += vehicle.shape.bogies.len() * 2;
         }
+        signalling.report_passed(train_id, train, events);
     }
 }
