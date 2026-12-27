@@ -169,7 +169,8 @@ fn fragment_signal_light(fragment: SignalFragment) -> @location(0) vec4<f32> {
         is_seen(drawn_place, axis_distance),
         fragment.disc_share,
     );
-    let edge = from_axis / fragment.radius;
+    // Past the edge, the shade would be negative and the brightness infinite.
+    let edge = min(from_axis / fragment.radius, 1.0);
     let shade = 1.0 - 0.6 * fragment.disc_share * edge * edge;
     let lens = limited(fragment.lens * shade, BRIGHTEST_LENS);
     let opacity = coverage * seen * fragment.transmittance;
