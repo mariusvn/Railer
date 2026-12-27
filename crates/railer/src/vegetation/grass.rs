@@ -181,12 +181,6 @@ impl PatchCoordinates {
     pub fn tile(self) -> TileCoordinates {
         TileCoordinates::containing(self.corner() + Self::size(self.level) / 2.0)
     }
-
-    /// Horizontal, zero inside the patch.
-    pub fn distance_to(self, position: DVec2) -> f64 {
-        let corner = self.corner();
-        position.distance(position.clamp(corner, corner + Self::size(self.level)))
-    }
 }
 
 impl GrassField {

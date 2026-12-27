@@ -11,8 +11,9 @@ use bytemuck::{Pod, Zeroable};
 use glam::{DVec2, DVec3, Vec2, Vec3, Vec4};
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 
+use super::detail_focus::DetailMetric;
 use super::fullscreen_pass::create_bind_group;
-use super::grass_drawer::{GrassDrawer, LEVEL_COUNT, level_values};
+use super::grass_drawer::{GrassDrawer, GrassView, LEVEL_COUNT, level_values};
 use super::passes::{
     BASE_COLOR_FORMAT, DEPTH_FORMAT, MATERIAL_FORMAT, MOTION_FORMAT, NORMAL_FORMAT,
 };
@@ -91,6 +92,7 @@ struct VegetationUniforms {
     visibility_zoom: f32,
     vehicles: [VehicleWake; MOST_VEHICLES],
     grass_levels: [[f32; 4]; LEVEL_COUNT],
+    detail_metric: DetailMetric,
 }
 
 #[repr(C)]
@@ -618,11 +620,18 @@ impl VegetationDrawer {
         &mut self,
         queue: &wgpu::Queue,
         camera: DVec3,
+        focus_strength: f32,
+        metric: &DetailMetric,
         field: &GrassField,
         terrain: &Terrain,
     ) {
-        self.grass
-            .update(queue, camera, field, terrain, &self.detail);
+        let view = GrassView {
+            camera,
+            metric,
+            has_focus: focus_strength > 0.0,
+            detail: &self.detail,
+        };
+        self.grass.update(queue, &view, field, terrain);
     }
 
     /// Chooses what the passes of the frame will draw.
@@ -652,10 +661,14 @@ impl VegetationDrawer {
             models: view_zoom / self.detail.plant_model_range,
             visibility: view_zoom / self.detail.plant_visible_range,
         };
-        let uniforms = self.uniforms(camera.position, zoom, content.is_remembered);
+        let metric = &content.detail_metric;
+        let focus_strength = content.scene.detail_focus.strength;
+        let mut uniforms = self.uniforms(camera.position, zoom, content.is_remembered);
+        uniforms.detail_metric = *metric;
+        uniforms.grass_levels = level_values(self.viewer_speed, focus_strength, &self.detail);
         queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
 
-        self.list_plants(camera.position, zoom, &frustum);
+        self.list_plants(camera.position, zoom, metric, &frustum);
         queue.write_buffer(
             &self.tile_origin_buffer,
             0,
@@ -666,7 +679,8 @@ impl VegetationDrawer {
         self.grass.prepare_frame(
             queue,
             camera.position,
-            &level_values(self.viewer_speed, &self.detail),
+            metric,
+            &uniforms.grass_levels,
             &frustum,
         );
     }
@@ -732,11 +746,17 @@ impl VegetationDrawer {
             camera_movement,
             visibility_zoom: zoom.visibility,
             vehicles: wakes,
-            grass_levels: level_values(self.viewer_speed, &self.detail),
+            ..VegetationUniforms::zeroed()
         }
     }
 
-    fn list_plants(&mut self, camera: DVec3, zoom: PlantZoom, frustum: &Frustum) {
+    fn list_plants(
+        &mut self,
+        camera: DVec3,
+        zoom: PlantZoom,
+        metric: &DetailMetric,
+        frustum: &Frustum,
+    ) {
         for list in &mut self.near_lists {
             list.clear();
         }
@@ -745,6 +765,7 @@ impl VegetationDrawer {
             .iter()
             .map(|species| species.ranges[1])
             .fold(0.0, f32::max);
+        let model_reach = metric.farthest_reach(longest_model_range / zoom.models);
         let visible_range = |is_tall: bool| {
             SPECIES
                 .iter()
@@ -762,18 +783,22 @@ impl VegetationDrawer {
             let origin = tile.origin(camera);
             self.tile_origins.push(origin.extend(0.0));
             for (index, cell) in tile.cells.iter().enumerate() {
-                let Some((middle, radius)) = cell_sphere(index, cell, origin) else {
+                let Some(space) = CellSpace::new(index, cell, origin) else {
                     continue;
                 };
+                let (middle, radius) = (space.middle, space.half_extents.length());
                 let nearest = (middle.length() - radius).max(0.0);
                 let [tall, low] = [&cell.tall, &cell.low].map(|range| tile.thinned(range, density));
-                if nearest * zoom.models < longest_model_range {
+                if nearest < model_reach
+                    && metric.least_distance(middle, space.half_extents) * zoom.models
+                        < longest_model_range
+                {
                     for range in [&tall, &low] {
                         for plant in &tile.instances[range.start as usize..range.end as usize] {
                             let variant_index = usize::from(plant.variant);
                             let variant = &plants.variants[variant_index];
                             let [is_detailed, is_light] =
-                                variant.levels_in_view(plant, origin, zoom.models, frustum);
+                                variant.levels_in_view(plant, origin, zoom.models, metric, frustum);
                             if is_detailed {
                                 self.near_lists[2 * variant_index].push(*plant);
                             }
@@ -870,8 +895,10 @@ impl VegetationDrawer {
         for (place, (tile, origin)) in self.tiles.iter().zip(&self.tile_origins).enumerate() {
             let Some(tile) = tile else { continue };
             for (index, cell) in tile.cells.iter().enumerate() {
-                let is_touched = cell_sphere(index, cell, origin.truncate())
-                    .is_some_and(|(middle, radius)| volume.touches_sphere(middle, radius));
+                let is_touched =
+                    CellSpace::new(index, cell, origin.truncate()).is_some_and(|space| {
+                        volume.touches_sphere(space.middle, space.half_extents.length())
+                    });
                 if is_touched {
                     let density = self.detail.plant_density;
                     add_range(&mut draws, place, tile.thinned(&cell.tall, density));
@@ -1016,12 +1043,13 @@ impl Variant {
         plant: &PlantInstance,
         tile_origin: Vec3,
         zoom: f32,
+        metric: &DetailMetric,
         frustum: &Frustum,
     ) -> [bool; 2] {
         let horizontal = plant.position().as_vec2();
         let height = f32::from(plant.height) / HEIGHT_STEPS as f32;
         let foot = tile_origin + Vec3::new(horizontal.x, height, horizontal.y);
-        let distance = foot.length() * zoom;
+        let distance = metric.distance(foot) * zoom;
         // A little more than in the shader, whose rounding is not the same.
         let [detailed_range, light_range, _] = self.ranges.map(|range| range * 1.001);
         if distance >= light_range {
@@ -1114,22 +1142,32 @@ fn write_levels(
     }
 }
 
-/// Around the plants of a square, relative to the camera. Nothing when there are none.
-fn cell_sphere(index: usize, cell: &PlantCell, tile_origin: Vec3) -> Option<(Vec3, f32)> {
-    if cell.tall.is_empty() && cell.low.is_empty() {
-        return None;
+/// The box around the plants of a square, relative to the camera.
+struct CellSpace {
+    middle: Vec3,
+    half_extents: Vec3,
+}
+
+impl CellSpace {
+    /// Nothing when there are no plants.
+    fn new(index: usize, cell: &PlantCell, tile_origin: Vec3) -> Option<Self> {
+        if cell.tall.is_empty() && cell.low.is_empty() {
+            return None;
+        }
+        let side = PLANT_CELL_SIZE as f32;
+        let place = |index: usize| (index as f32 + 0.5) * side;
+        let half_height = (cell.highest + TALLEST_PLANT - cell.lowest) / 2.0;
+        let middle = tile_origin
+            + Vec3::new(
+                place(index % PLANT_CELLS_PER_SIDE),
+                cell.lowest + half_height,
+                place(index / PLANT_CELLS_PER_SIDE),
+            );
+        Some(Self {
+            middle,
+            half_extents: Vec3::new(side / 2.0, half_height, side / 2.0) + CELL_MARGIN,
+        })
     }
-    let side = PLANT_CELL_SIZE as f32;
-    let place = |index: usize| (index as f32 + 0.5) * side;
-    let half_height = (cell.highest + TALLEST_PLANT - cell.lowest) / 2.0;
-    let middle = tile_origin
-        + Vec3::new(
-            place(index % PLANT_CELLS_PER_SIDE),
-            cell.lowest + half_height,
-            place(index / PLANT_CELLS_PER_SIDE),
-        );
-    let half_extents = Vec3::new(side / 2.0, half_height, side / 2.0);
-    Some((middle, half_extents.length() + CELL_MARGIN))
 }
 
 /// The plants that are left at a distance, given as a share of the visible range. Same as
@@ -1197,6 +1235,8 @@ mod tests {
             48
         );
         assert_eq!(std::mem::offset_of!(VegetationUniforms, grass_levels), 320);
+        assert_eq!(std::mem::offset_of!(VegetationUniforms, detail_metric), 384);
+        assert_eq!(size_of::<VegetationUniforms>(), 432);
         assert_eq!(size_of::<GrassInstance>(), 16);
         assert_eq!(size_of::<GrassBlade>(), 32);
     }

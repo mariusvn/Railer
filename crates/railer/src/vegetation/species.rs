@@ -13,9 +13,9 @@ pub struct Species {
     pub deepest_water: f64,
     /// Seen from far away. The others disappear little by little with distance.
     pub is_tall: bool,
-    /// Metres from the camera to which each level of detail is used, with a field of view of 60
-    /// degrees: detailed model, light model, impostor. At 160 km/h, 44 m go by each second: changes
-    /// must happen far enough not to be seen from the cab.
+    /// Metres from the camera to which each level of detail is used, without a detail focus and with a
+    /// field of view of 60 degrees: detailed model, light model, impostor. At 160 km/h, 44 m go by
+    /// each second: changes must happen far enough not to be seen from the cab.
     pub ranges: [f32; 3],
     /// Metres that its top moves in a strong wind.
     pub flexibility: f32,
