@@ -5,6 +5,7 @@ mod crossings;
 mod doors;
 mod motion;
 mod on_board_signalling;
+mod signals;
 mod vehicle_forces;
 
 use crate::world::World;
@@ -16,6 +17,7 @@ pub const MODULES: &[fn(&mut World)] = &[
     vehicle_forces::step,
     motion::step,
     crossings::step,
+    signals::step,
     on_board_signalling::step,
 ];
 
