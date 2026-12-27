@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Railer - Import</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body { background: #171b1d; display: grid; place-items: center; overflow: hidden; }
+  .window { width: min(880px, calc(100% - 32px)); height: min(760px, calc(100% - 32px)); box-shadow: none; border-color: var(--border); }
+  .area { display: grid; grid-template-columns: 1fr 230px; gap: 24px; padding: 12px; border-bottom: 1px solid var(--border); }
+  .area .settings { grid-template-columns: 110px 190px 1fr; align-content: start; }
+  .area .note { color: var(--muted); }
+  .area .wrong { color: var(--danger); }
+  .area input { width: 100%; }
+  .area input.short { width: 84px; text-align: right; }
+  .area svg { width: 230px; height: 118px; background: var(--field); border: 1px solid var(--border); }
+  .area svg text { font-size: 13px; fill: var(--text); }
+  .summary { padding: 8px 12px; border-bottom: 1px solid var(--border); }
+  progress { display: block; width: 100%; height: 14px; appearance: none; border: 1px solid var(--border); background: var(--field); }
+  progress::-webkit-progress-bar { background: var(--field); }
+  progress::-webkit-progress-value { background: var(--accent); }
+  progress::-moz-progress-bar { background: var(--accent); }
+  .summary progress { margin-top: 6px; }
+  .sources { flex: 1; min-height: 0; overflow: auto; background: var(--field); }
+  .sources .data { table-layout: fixed; }
+  .sources td, .sources th { height: 24px; padding: 2px 12px; }
+  .sources th { position: sticky; top: 0; background: var(--field); border-bottom: 1px solid var(--border); }
+  .sources .server td { background: var(--caption); }
+  .sources label { display: flex; gap: 8px; align-items: center; }
+  .sources input { margin: 0; }
+  .muted, .sources .waiting td { color: var(--muted); }
+  .failed { color: var(--danger); }
+  .skipped { max-height: 150px; overflow: auto; border-top: 1px solid var(--border); padding: 8px 0; }
+  .skipped h2 { padding: 0 12px 4px; }
+  .skipped .data td { padding: 2px 12px; }
+  .skipped td:first-child { width: 310px; white-space: nowrap; }
+  .mock-state { position: absolute; left: 10px; bottom: 8px; }
+  @media (max-width: 1320px) { .mock-state { bottom: auto; top: 20px; left: auto; right: 220px; } .mock-state select { min-height: 22px; padding: 0 6px; } }
+</style>
+</head>
+<body class="dark">
+<form class="window" id="import">
+  <h1 class="caption">Import real data</h1>
+  <section class="area" id="area">
+    <div class="settings">
+      <label for="from">First point</label><input type="text" id="from" value="43.44488, 3.75896"><span class="note">latitude, longitude</span>
+      <label for="to">Second point</label><input type="text" id="to" value="43.41280, 3.69661"><span class="note"></span>
+      <label for="margin">Margin around</label><span><input type="text" class="short" id="margin" value="1,000"> m</span><span></span>
+    </div>
+    <svg id="preview" viewBox="0 0 230 118" role="img" aria-label="Area to import"></svg>
+  </section>
+  <section class="summary" id="summary" role="status"></section>
+  <div class="sources"><table class="data"><colgroup><col style="width:52%"><col style="width:30%"><col style="width:18%"></colgroup><thead id="columns"></thead><tbody id="sources"></tbody></table></div>
+  <section class="skipped" id="skipped" hidden></section>
+  <div class="footer"><span class="muted" id="file">Sources: content/sources/france.ron</span><p class="message problem" id="message" role="alert"></p><button type="button" id="cancel"></button><button class="primary" id="start"></button></div>
+</form>
+<!-- Only in the mockup: shows the other states of the window. -->
+<label class="mock-state">State <select id="state">
+  <option value="choose">First import</option>
+  <option value="again">Import again</option>
+  <option value="large">Area too large</option>
+  <option value="downloading">Downloading</option>
+  <option value="done">Finished</option>
+  <option value="failed">One source failed</option>
+  <option value="nothing">Nothing found</option>
+</select></label>
+<script>
+const element = id => document.getElementById(id);
+const numberOf = text => Number(text.replace(/,/g, ""));
+/* Sources of content/sources/france.ron. Sizes in MB: fixed for whole-country files, otherwise from the area (km²) and the strip along the track (km²). */
+const servers = [
+  { address: "overpass-api.de", sources: [{ name: "Tracks and railway points, OpenStreetMap", licence: "ODbL 1.0", size: () => 0.9, found: "93 tracks, 41 points" }] },
+  { address: "ressources.data.sncf.com", sources: [
+    { name: "Gradients, SNCF Réseau", licence: "ODbL", size: () => 46, country: true, found: "9 sections" },
+    { name: "Level crossings, SNCF Réseau", licence: "ODbL", size: () => 0.1, found: "" },
+    { name: "Line shapes, SNCF Réseau", licence: "ODbL", size: () => 0.4, found: "3 shapes" },
+    { name: "Line speeds, SNCF Réseau", licence: "ODbL", size: () => 0.1, found: "2 sections" }] },
+  { address: "signal.eu.org", sources: [
+    { name: "Curves, SNCF Réseau, 2018 copy", licence: "ODbL", size: () => 123, country: true, found: "38 sections" },
+    { name: "Signals, SNCF Réseau, 2018 copy", licence: "ODbL", size: () => 75, country: true, found: "147 signals and signs", skipped: 3 }] },
+  { address: "data.geopf.fr", sources: [
+    { name: "Buildings, IGN BD TOPO", licence: "Licence Ouverte 2.0", size: area => area * 0.22, found: "6,218 buildings", skipped: 2 },
+    { name: "Bare ground, IGN LiDAR HD", licence: "Licence Ouverte 2.0", size: (area, strip) => strip * 16, found: "50 cm along the track" },
+    { name: "Surface, IGN LiDAR HD", licence: "Licence Ouverte 2.0", size: (area, strip) => strip * 16, found: "50 cm along the track", canFail: true },
+    { name: "Object heights, IGN LiDAR HD", licence: "Licence Ouverte 2.0", size: (area, strip) => strip * 16, found: "50 cm along the track" },
+    { name: "Distant ground, IGN RGE ALTI", licence: "Licence Ouverte 2.0", size: area => area * 4, found: "1 m, whole area" },
+    { name: "Aerial photos, IGN BD ORTHO", licence: "Licence Ouverte 2.0", size: (area, strip) => strip * 8.7, found: "20 cm along the track" }] }];
+const sources = servers.flatMap(server => server.sources);
+for (const source of sources) source.isChosen = true;
+/* The last text is the one of railer-import, shown on hover. */
+const skippedFeatures = [
+  ["Signals", "SNCF 7 214 338", "No kilometre point", "KilometrePoint: expected a kilometre point, got \"\""], ["Signals", "SNCF 7 214 902", "Not a point", "expected a point"], ["Signals", "SNCF 7 301 156", "Incomplete position", "expected positions of 2 numbers or more"],
+  ["Buildings", "BATIMENT0000000243817052", "No outline", "expected a polygon with an outline"], ["Buildings", "BATIMENT0000002219466310", "Height is not a number", "Height: expected a number"]];
+const largestArea = 100;
+let state = "choose", isAgain = false, progress = 0, timer;
+
+function readArea() {
+  const points = ["from", "to"].map(id => element(id).value.split(",").map(Number)), margin = numberOf(element("margin").value);
+  const isValid = points.every(([latitude, longitude, ...rest]) => !rest.length && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180 && latitude && longitude);
+  if (!isValid) return { problem: "Write each point as latitude, longitude." };
+  if (!(margin >= 100)) return { problem: "The margin must be at least 100 m." };
+  const [[south, west], [north, east]] = points, x = (east - west) * 111.32 * Math.cos(south * Math.PI / 180), y = (north - south) * 111.1;
+  const width = Math.abs(x) + margin / 500, height = Math.abs(y) + margin / 500;
+  return { x, y, margin: margin / 1000, width, height, size: width * height, strip: Math.hypot(x, y) * 1.1 * 0.6, problem: width * height > largestArea ? `The area is ${Math.round(width * height)} km². The largest is ${largestArea} km².` : "" };
+}
+const thousands = value => Math.round(value).toLocaleString("en-GB");
+const megabytes = value => value < 1 ? "under 1 MB" : `${thousands(value)} MB`;
+const isOnDisk = source => isAgain && source.country;
+const sizeOf = (source, area) => isOnDisk(source) ? 0 : source.size(area.size, area.strip);
+
+function showPreview(area) {
+  if (!area.size) { element("preview").innerHTML = ""; return; }
+  const scale = Math.min(150 / area.width, 88 / area.height), width = area.width * scale, height = area.height * scale, left = 12, top = (118 - height) / 2;
+  const point = (isSecond) => { const px = (Math.sign(area.x) >= 0 ? area.margin : area.width - area.margin) + (isSecond ? area.x : 0), py = (Math.sign(area.y) >= 0 ? area.height - area.margin : area.margin) - (isSecond ? area.y : 0); return [left + px * scale, top + py * scale]; };
+  const [first, second] = [point(false), point(true)];
+  element("preview").innerHTML = `<rect x="${left}" y="${top}" width="${width}" height="${height}" fill="var(--hover)" stroke="var(--text)"/><path d="M${first}L${second}" stroke="var(--muted)" stroke-dasharray="4 4"/>` +
+    [first, second].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="4" fill="var(--text)"/>`).join("") + `<text x="${left + width + 8}" y="${top + 12}">${area.width.toFixed(1)} km</text><text x="${left + width + 8}" y="${top + 29}">× ${area.height.toFixed(1)} km</text>`;
+}
+
+function show() {
+  const area = readArea(), isChoosing = state === "choose", chosen = sources.filter(source => source.isChosen), total = chosen.reduce((sum, source) => sum + (area.size ? sizeOf(source, area) : 0), 0);
+  const contacted = servers.filter(server => server.sources.some(source => source.isChosen && !isOnDisk(source)));
+  element("area").hidden = !isChoosing;
+  showPreview(area);
+  element("message").textContent = isChoosing ? area.problem || (chosen.length ? "" : "Choose at least one source.") : "";
+  element("file").hidden = !isChoosing || element("message").textContent !== "";
+  element("start").hidden = state === "downloading";
+  element("start").disabled = isChoosing && element("message").textContent !== "";
+  element("start").textContent = { choose: "Download", done: "Lay the track", failed: "Try again", nothing: "Change the area", downloading: "" }[state];
+  element("cancel").textContent = state === "done" || state === "failed" || state === "nothing" ? "Close" : "Cancel";
+  let done = 0, position = progress * total;
+  element("summary").innerHTML = {
+    choose: () => `<p>${contacted.length ? `${contacted.length} server${contacted.length > 1 ? "s" : ""} will be contacted, for about ${thousands(total)} MB. They receive the area and your IP address. Nothing has been sent yet.` : "Everything is already on this computer."}</p>${isAgain ? `<p class="muted">Imported data is replaced. What you edited in the route stays.</p>` : ""}`,
+    downloading: () => `<p>${Math.round(position)} of ${Math.round(total)} MB. Cancelling keeps the finished sources on this computer.</p><progress max="1" value="${progress}" aria-label="Download"></progress>`,
+    done: () => `<p>Import finished. Level crossings: nothing in this area.</p>`,
+    failed: () => `<p class="failed">1 source failed. The others are ready to use.</p>`,
+    nothing: () => `<p class="failed">Nothing found in this area.</p><p>OpenStreetMap has no track here. Check that latitude is written before longitude.</p>`,
+  }[state]();
+  element("columns").innerHTML = `<tr><th>Source</th><th>${isChoosing ? "Licence" : state === "downloading" ? "Progress" : "Found"}</th><th class="number">${isChoosing ? "Size, about" : state === "downloading" ? "" : "Skipped"}</th></tr>`;
+  element("sources").innerHTML = servers.map(server => {
+    const shown = isChoosing ? server.sources : server.sources.filter(source => source.isChosen);
+    if (!shown.length) return "";
+    const subtotal = shown.filter(source => source.isChosen).reduce((sum, source) => sum + (area.size ? sizeOf(source, area) : 0), 0);
+    return `<tr class="server"><td>${server.address}</td><td></td><td class="number">${isChoosing && area.size && subtotal ? megabytes(subtotal) : ""}</td></tr>` + shown.map(source => {
+      const size = area.size ? sizeOf(source, area) : 0, index = sources.indexOf(source);
+      if (isChoosing) return `<tr><td><label><input type="checkbox" data-source="${index}" ${source.isChosen ? "checked" : ""}>${source.name}</label></td><td>${source.licence}</td><td class="number ${isOnDisk(source) ? "muted" : ""}">${isOnDisk(source) ? "on disk" : area.size ? megabytes(size) : ""}</td></tr>`;
+      if (state === "downloading") {
+        const share = size ? Math.min(1, Math.max(0, (position - done) / size)) : 1;
+        done += size;
+        return `<tr class="${share ? "" : "waiting"}"><td>${source.name}</td><td>${share === 1 ? source.found || "Nothing in this area" : share ? `<progress max="1" value="${share}" aria-label="${source.name}"></progress>` : "Waiting"}</td><td class="number">${share && share < 1 ? `${Math.round(share * size)} of ${Math.round(size)} MB` : share ? "Done" : ""}</td></tr>`;
+      }
+      const isFailed = state === "failed" && source.canFail, isMissing = state === "nothing" || !source.found;
+      return `<tr class="${isMissing ? "waiting" : ""}"><td>${source.name}</td><td class="${isFailed ? "failed" : ""}">${isFailed ? "No answer after 2 minutes" : isMissing ? "Nothing in this area" : source.found}</td><td class="number">${state !== "nothing" && source.skipped || ""}</td></tr>`;
+    }).join("");
+  }).join("");
+  element("skipped").hidden = state !== "done" && state !== "failed";
+  element("skipped").innerHTML = `<h2>5 skipped, not usable</h2><table class="data"><tbody>${skippedFeatures.map(([source, identifier, reason, detail]) => `<tr title="${detail.replaceAll('"', "&quot;")}"><td>${source}, ${identifier}</td><td class="muted">${reason}</td></tr>`).join("")}</tbody></table>`;
+}
+function download() {
+  state = "downloading"; progress = 0; show();
+  timer = setInterval(() => { progress = Math.min(1, progress + 0.008); if (progress === 1) { clearInterval(timer); state = "done"; } show(); }, 60);
+}
+function showState(value) {
+  clearInterval(timer);
+  isAgain = value === "again"; progress = 0.46;
+  element("from").value = "43.44488, 3.75896"; element("to").value = value === "large" ? "43.32290, 3.36740" : "43.41280, 3.69661"; element("margin").value = "1,000";
+  if (value === "nothing") { element("from").value = "3.75896, 43.44488"; element("to").value = "3.69661, 43.41280"; }
+  state = ["again", "large"].includes(value) ? "choose" : value;
+  show();
+}
+element("area").oninput = show;
+element("sources").onchange = event => { sources[event.target.dataset.source].isChosen = event.target.checked; show(); };
+const close = () => { location.href = `editor.html${isAgain || state === "done" ? "?state=none" : "?state=empty"}`; };
+element("cancel").onclick = () => { if (state !== "downloading") return close(); clearInterval(timer); state = "choose"; show(); };
+element("import").onsubmit = event => {
+  event.preventDefault();
+  if (state === "choose" || state === "failed") download();
+  else if (state === "nothing") { state = "choose"; show(); }
+  else close();
+};
+addEventListener("keydown", event => { if (event.key === "Escape") element("cancel").click(); });
+element("state").onchange = event => showState(event.target.value);
+const parameters = new URLSearchParams(location.search);
+element("state").value = parameters.get("state") ?? (parameters.has("again") ? "again" : "choose");
+showState(element("state").value);
+</script>
+</body>
+</html>

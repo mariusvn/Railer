@@ -1,0 +1,1274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Railer - Route editor</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  :root {
+    --land: #7c8068; --sky: #a9bcc6; --water: #5b7a80; --road: #97988c; --roof: #a58f7c; --wall: #c3b9a6;
+    --ballast: #57554f; --ink: #15191a; --rail: #f1f3f1; --selected: #8fe6f5; --open-street-map: #ffb3e6; --sncf: #dccbff; --ign: #fff0b0; --contour: #c8b48a;
+  }
+  body { display: flex; flex-direction: column; background: var(--window); overflow: hidden; }
+  .key { color: var(--muted); margin-left: 6px; }
+  button { white-space: nowrap; }
+  button:disabled .key { color: inherit; }
+  button[aria-pressed="true"] { background: var(--hover); border-color: var(--text); }
+  input[type="text"], select { min-width: 0; }
+
+  .bar { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; padding: 4px 10px; background: var(--caption); border-bottom: 1px solid var(--border); }
+  .group { display: flex; gap: 4px; align-items: center; }
+  .bar button { padding: 2px 9px; }
+  .route { display: flex; gap: 10px; align-items: baseline; margin-right: auto; }
+  .route h1 { margin: 0; font-size: 14px; font-weight: 600; }
+  .unsaved { color: var(--warning); }
+  .failed { color: var(--danger); }
+  .joined { gap: 0; }
+  .joined button:last-child { margin-left: -1px; display: flex; align-items: center; gap: 7px; }
+  .modes button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .joined { gap: 0; }
+  .joined button:last-child { margin-left: -1px; display: flex; align-items: center; gap: 7px; }
+  .modes button[aria-pressed="true"] .key { color: inherit; }
+  .tool-bar { background: var(--window); min-height: 37px; }
+  .tool-bar label { display: flex; align-items: center; gap: 6px; }
+  .tool-bar .hint { color: var(--muted); }
+
+  main { flex: 1; min-height: 0; display: flex; }
+  .left { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .upper { flex: 1; min-height: 0; display: flex; }
+  .panel { display: flex; flex-direction: column; min-height: 0; background: var(--window); }
+  .panel > header { display: flex; justify-content: space-between; align-items: center; min-height: 28px; background: var(--caption); padding-left: 10px; border-bottom: 1px solid var(--border); }
+  .panel > header [data-close] { border: 0; background: none; padding: 2px 10px; }
+  .panel > header [data-close]:hover { background: var(--hover); }
+  .scroll { flex: 1; min-height: 0; overflow: auto; }
+
+  #layers { width: 300px; border-right: 1px solid var(--border); }
+  .heading { color: var(--muted); padding: 6px 10px 2px; }
+  .layer { display: grid; grid-template-columns: 16px 20px 1fr 44px; gap: 7px; align-items: center; height: 24px; padding: 0 10px; cursor: pointer; }
+  .layer:hover { background: var(--hover); }
+  .layer.current { background: var(--accent); color: var(--on-accent); }
+  .layer input { margin: 0; }
+  .layer .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .layer .off, .layer .none { color: var(--muted); }
+  .layer.current .none, .layer.current .off { color: inherit; }
+  .layer .value { text-align: right; }
+  .layer svg { width: 20px; height: 10px; }
+  .details { background: var(--field); padding: 6px 10px 8px 53px; }
+  .details .settings { gap: 3px 10px; }
+  .details .settings > :nth-child(odd) { color: var(--muted); }
+  .details input[type="range"] { width: 100%; }
+
+  .right { width: 320px; border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+  #properties { flex: 1; }
+  #property-body { padding: 8px 10px; }
+  #property-body section + section { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 8px; }
+  #property-body h2 { margin-bottom: 4px; }
+  .settings.fields { grid-template-columns: 104px minmax(0, 1fr); gap: 4px 10px; }
+  .fields > span:nth-child(odd), .fields > label { color: var(--muted); }
+  .number-field { display: flex; align-items: center; gap: 6px; }
+  .number-field input { width: 84px; text-align: right; }
+  .fields select, .fields .wide { width: 100%; }
+  .source-table { margin: 0 -8px; width: calc(100% + 16px); }
+  .over { color: var(--warning); }
+  .chart { display: block; width: 100%; height: 62px; background: var(--field); border: 1px solid var(--border); margin-top: 6px; }
+  .chart-ends { display: flex; justify-content: space-between; color: var(--muted); }
+  .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .actions button { padding: 2px 10px; }
+  .note { margin-top: 6px; }
+  .muted { color: var(--muted); }
+
+  #problems { border-top: 1px solid var(--border); max-height: 42%; }
+  .problem { display: grid; grid-template-columns: 54px 1fr; gap: 0 8px; width: 100%; text-align: left; white-space: normal; border: 0; border-radius: 0; background: none; padding: 4px 10px; }
+  .problem:hover { background: var(--hover); }
+  .problem .kind.warning { color: var(--warning); }
+  .problem .kind.error { color: var(--danger); }
+  .empty { padding: 8px 10px; color: var(--muted); }
+
+  .view { flex: 1; min-width: 0; position: relative; overflow: hidden; background: var(--land); touch-action: none; }
+  .view > svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .view.placing { cursor: crosshair; }
+  .label { position: absolute; transform: translate(-50%, -50%); background: var(--window); padding: 0 5px; white-space: nowrap; pointer-events: none; line-height: 19px; }
+  .label.warning { color: var(--warning); }
+  .label.error { color: var(--danger); }
+  .label.selected { color: var(--selected); }
+  .view-foot { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: flex-end; pointer-events: none; }
+  .scale-bar { position: absolute; left: 10px; bottom: 28px; background: var(--window); padding: 0 5px 5px; text-align: center; line-height: 18px; }
+  .scale-bar div { height: 5px; border: solid var(--text); border-width: 0 1.5px 1.5px; }
+  .attribution { background: var(--window); padding: 1px 8px; white-space: nowrap; }
+  .empty-route { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); width: 380px; background: var(--window); border: 1px solid var(--border); }
+  .empty-route div { padding: 12px; }
+  .empty-route button { margin-top: 10px; }
+  .mock-state { position: absolute; left: 10px; top: 8px; background: var(--window); padding-left: 6px; }
+
+  #profile { border-top: 1px solid var(--border); height: 208px; flex: none; }
+  #profile.tall { height: 52%; }
+  #profile > header { gap: 16px; padding-right: 0; justify-content: flex-start; flex-wrap: nowrap; }
+  #profile > header label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  #fit-height { min-height: 24px; padding: 0 10px; margin-left: -10px; }
+  #profile > header select, #profile > header input[type="text"] { min-height: 24px; padding: 0 6px; }
+  #profile > header input[type="text"] { width: 52px; text-align: right; }
+  #profile > header > button:last-child { margin-left: auto; }
+  #profile-chart { flex: 1; min-height: 0; position: relative; background: var(--field); touch-action: none; }
+  #profile-chart svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #profile-chart text { font-size: 13px; fill: var(--text); }
+  #profile-chart text.quiet { fill: var(--muted); }
+  .legend { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .legend i { width: 18px; height: 0; border-top: 2px solid var(--text); }
+  .legend.ground i { height: 8px; border: 0; background: #6b6a55; }
+
+  .status { border-top: 1px solid var(--border); border-bottom: 0; }
+  .status .group:first-of-type { margin-left: auto; }
+
+  .popover { position: absolute; z-index: 5; right: 10px; top: 38px; width: 330px; background: var(--window); border: 1px solid var(--border); }
+  .popover .content { padding: 10px; }
+  .popover .settings { grid-template-columns: 80px 1fr; gap: 6px 10px; }
+  .popover .group button { flex: 1; }
+  .popover .actions { justify-content: flex-end; }
+
+  dialog { background: var(--window); color: var(--text); border: 1px solid var(--border); padding: 0; width: 280px; }
+  dialog::backdrop { background: rgb(12 16 17 / .5); }
+  dialog .choices { display: flex; flex-direction: column; gap: 6px; padding: 12px; }
+  #leave { width: 420px; }
+  #leave p { padding: 12px 12px 0; }
+  #leave .choices { flex-direction: row; justify-content: flex-end; }
+
+  #test { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; background: var(--window); }
+  .mock-note { position: absolute; left: 16px; top: 74px; color: var(--ink); }
+  #test iframe { flex: 1; border: 0; pointer-events: none; }
+  @media (max-height: 800px) { #profile { height: 184px; } }
+  @media (max-width: 1500px) { #profile .legend { display: none; } }
+</style>
+</head>
+<body class="dark">
+<header class="bar">
+  <div class="route"><h1 id="route-name"></h1><span id="save-state" role="status"></span></div>
+  <button id="import">Import<span class="key">Ctrl+I</span></button>
+  <div class="group modes" id="modes" role="group" aria-label="Function">
+    <button data-mode="track" data-key="F5">Track<span class="key">F5</span></button>
+    <button data-mode="profile" data-key="F6">Profile<span class="key">F6</span></button>
+    <button data-mode="terrain" data-key="F7">Terrain<span class="key">F7</span></button>
+    <button data-mode="scenery" data-key="F8">Scenery<span class="key">F8</span></button>
+  </div>
+  <div class="group joined">
+    <button id="test-start" data-key="F9">Test drive<span class="key">F9</span></button>
+    <button id="test-choose" aria-label="Choose the test drive" aria-expanded="false"><span id="test-choice"></span><svg viewBox="0 0 10 6" width="10" height="6" aria-hidden="true"><path d="M1 1L5 5L9 1" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>
+  </div>
+  <div class="group">
+    <button id="undo">Undo<span class="key">Ctrl+Z</span></button>
+    <button id="redo">Redo<span class="key">Ctrl+Y</span></button>
+    <button id="save">Save<span class="key">Ctrl+S</span></button>
+  </div>
+</header>
+<div class="bar tool-bar" id="tool-bar"></div>
+
+<main>
+  <div class="left">
+    <div class="upper">
+      <section class="panel" id="layers" aria-labelledby="layers-heading">
+        <header><h2 id="layers-heading">Layers</h2><button aria-label="Close layers" data-close="layers">×</button></header>
+        <div class="scroll" id="layer-list"></div>
+      </section>
+      <div class="view" id="view">
+        <svg id="scene" aria-label="Route seen from above"></svg>
+        <div id="labels"></div>
+        <div class="empty-route" id="empty-route" hidden>
+          <h2 class="caption">This route is empty</h2>
+          <div><p>Import real data for an area, then lay the track on it.</p><button class="primary" id="import-first">Import area</button></div>
+        </div>
+        <!-- Only in the mockup: shows the other states of the editor. -->
+        <label class="mock-state">State <select id="state">
+          <option value="problem">Problem selected</option>
+          <option value="arc">Curve selected</option>
+          <option value="segment">Segment selected</option>
+          <option value="switch">Switch selected</option>
+          <option value="platform">Platform selected</option>
+          <option value="object">Building selected</option>
+          <option value="several">Several selected</option>
+          <option value="none">Nothing selected</option>
+          <option value="profile">Profile</option>
+          <option value="terrain">Terrain</option>
+          <option value="3d">3D view</option>
+          <option value="choosing">Choosing a test drive</option>
+          <option value="testing">Test drive</option>
+          <option value="save-failed">Save failed</option>
+          <option value="empty">Empty route</option>
+        </select></label>
+        <div class="view-foot"><div class="scale-bar"><span id="scale-length"></span><div id="scale-line"></div></div><span class="attribution" id="attribution"></span></div>
+      </div>
+    </div>
+    <section class="panel" id="profile" aria-labelledby="profile-heading">
+      <header>
+        <h2 id="profile-heading">Profile</h2>
+        <label>Vertical scale × <input type="text" id="exaggeration" inputmode="numeric"></label>
+        <button id="fit-height">Fit</button>
+        <label><input type="checkbox" id="follow" checked> Follow the view</label>
+        <span class="legend"><i></i>Rail</span><span class="legend ground"><i></i>Ground, LiDAR</span>
+        <button aria-label="Close profile" data-close="profile">×</button>
+      </header>
+      <div id="profile-chart"></div>
+    </section>
+  </div>
+  <div class="right" id="right">
+    <section class="panel" id="properties" aria-labelledby="properties-heading">
+      <header><h2 id="properties-heading"></h2><button aria-label="Close properties" data-close="properties">×</button></header>
+      <div class="scroll" id="property-body"></div>
+    </section>
+    <section class="panel" id="problems" aria-labelledby="problems-heading">
+      <header><h2 id="problems-heading"></h2><button aria-label="Close problems" data-close="problems">×</button></header>
+      <div class="scroll" id="problem-list"></div>
+    </section>
+  </div>
+</main>
+
+<footer class="bar status">
+  <span id="position"></span>
+  <span id="kilometre"></span>
+  <span id="height"></span>
+  <span id="scale"></span>
+  <div class="group" id="views" role="group" aria-label="View">
+    <button data-view="top" data-key="1">Top<span class="key">1</span></button>
+    <button data-view="3d" data-key="2">3D<span class="key">2</span></button>
+    <button id="frame" data-key="f">Frame<span class="key">F</span></button>
+  </div>
+  <div class="group" id="panels" role="group" aria-label="Panels">
+    <button data-panel="layers" data-key="F1">Layers<span class="key">F1</span></button>
+    <button data-panel="properties" data-key="F2">Properties<span class="key">F2</span></button>
+    <button data-panel="problems" data-key="F3">Problems<span class="key">F3</span></button>
+    <button data-panel="profile" data-key="F4">Profile<span class="key">F4</span></button>
+  </div>
+  <button id="menu">Menu<span class="key">Esc</span></button>
+</footer>
+
+<div class="popover" id="test-popover" hidden>
+  <h2 class="caption">Test drive</h2>
+  <div class="content">
+    <div class="settings">
+      <label for="test-from">Start at</label><select id="test-from"></select>
+      <span>Towards</span><div class="group" id="test-direction" role="group" aria-label="Direction"><button data-direction="1">Sète</button><button data-direction="-1">Montpellier</button></div>
+      <label for="test-to">Ends at</label><select id="test-to"></select>
+      <label for="test-train">Train</label><select id="test-train"><option>Z 27500, 3 cars</option><option>Z 27500, 4 cars</option><option>2 × Z 27500, 3 cars</option></select>
+    </div>
+    <p class="note" id="test-message"></p>
+    <div class="actions"><button class="primary" id="test-go">Start<span class="key" style="color:inherit">F9</span></button></div>
+  </div>
+</div>
+
+<div id="test" hidden>
+  <div class="bar"><strong id="test-title"></strong><span class="muted">Changes made in the editor are included, saved or not.</span><button id="test-stop" style="margin-left:auto">Back to the editor<span class="key">F9</span></button></div>
+  <iframe title="Driving screen" tabindex="-1"></iframe>
+  <!-- Only in the mockup. -->
+  <p class="mock-note">Mockup of driving.html. Its values do not follow the test chosen here.</p>
+</div>
+
+<dialog id="menu-dialog" aria-labelledby="menu-heading">
+  <h2 class="caption" id="menu-heading">Route editor</h2>
+  <div class="choices">
+    <button class="primary" id="menu-close">Back to the route</button>
+    <button data-leave>New route</button><button data-leave>Open route</button><button data-leave>Leave the editor</button>
+  </div>
+</dialog>
+<dialog id="leave" aria-labelledby="leave-heading">
+  <h2 class="caption" id="leave-heading">Unsaved changes</h2>
+  <p id="leave-text"></p>
+  <div class="choices"><button id="leave-discard">Discard changes</button><button id="leave-cancel">Cancel</button><button class="primary" id="leave-save">Save and leave</button></div>
+</dialog>
+
+<script>
+const element = id => document.getElementById(id);
+const clamp = (value, lowest, highest) => Math.min(highest, Math.max(lowest, value));
+const smooth = (start, end, value) => { const t = clamp((value - start) / (end - start), 0, 1); return t * t * (3 - 2 * t); };
+const thousands = (value, digits = 0) => value.toLocaleString("en-GB", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const kilometrePoint = value => value.toFixed(3);
+
+/* The line, from docs/survey/vic-mireval-sete.md. Curves were adjusted to pass through both stations. */
+const lineStart = 96.9, lineEnd = 105.5, stationFrontignan = 97.695;
+const layoutSource = [
+  ["Arc", 620, -2400], ["Clothoid", 80, -2400, 1], ["Straight", 800], ["Clothoid", 100, 1600, 0], ["Arc", 1560, 1600], ["Clothoid", 100, 1600, 1],
+  ["Straight", 970], ["Clothoid", 70, 2500, 0], ["Arc", 380, 2500], ["Clothoid", 70, 2500, 1], ["Straight", 2700], ["Clothoid", 60, 1900, 0], ["Arc", 380, 1900],
+  ["Clothoid", 60, 1900, 1], ["Straight", 130], ["Clothoid", 60, 500, 0], ["Arc", 320, 500], ["Clothoid", 60, 500, 1], ["Straight", 80]];
+const lineTable = [];
+{
+  let heading = 198.75 * Math.PI / 180, east = 0, north = 0;
+  const step = 5;
+  for (const [kind, length, radius, isExit] of layoutSource) {
+    for (let distance = 0; distance < length; distance += step) {
+      const share = (distance + step / 2) / length;
+      const curvature = kind === "Straight" ? 0 : (kind === "Arc" ? 1 : isExit ? 1 - share : share) / radius;
+      lineTable.push([east, north, heading]);
+      heading += curvature * step / 2;
+      east += Math.sin(heading) * step; north += Math.cos(heading) * step;
+      heading += curvature * step / 2;
+    }
+  }
+  lineTable.push([east, north, heading]);
+  const [originEast, originNorth] = lineTable[Math.round((stationFrontignan - lineStart) * 200)];
+  for (const point of lineTable) { point[0] += 761465 - originEast; point[1] += 6260938 - originNorth; }
+}
+function linePoint(kilometre) {
+  const index = clamp((kilometre - lineStart) * 200, 0, lineTable.length - 1.001), whole = Math.floor(index), share = index - whole;
+  return lineTable[whole].map((value, axis) => value + (lineTable[whole + 1][axis] - value) * share);
+}
+const at = (kilometre, side, height = 0) => { const [east, north, heading] = linePoint(kilometre); return [east + Math.cos(heading) * side, north - Math.sin(heading) * side, height]; };
+function nearest(east, north) {
+  let best = 0, bestDistance = Infinity;
+  lineTable.forEach(([x, y], index) => { const distance = (x - east) ** 2 + (y - north) ** 2; if (distance < bestDistance) { bestDistance = distance; best = index; } });
+  const [x, y, heading] = lineTable[best];
+  const along = (east - x) * Math.sin(heading) + (north - y) * Math.cos(heading);
+  return { kilometre: clamp(lineStart + best / 200 + along / 1000, lineStart, lineEnd), side: (east - x) * Math.cos(heading) - (north - y) * Math.sin(heading) };
+}
+
+/* The route: everything here can be edited, undone and saved. */
+let start = lineStart;
+let route = {
+  name: "Frontignan - Sète",
+  layout: layoutSource.map(([kind, length, radius = 0, isExit = 0]) => {
+    const item = { kind, start, end: start + length / 1000, radius, isExit, cant: radius ? ({ 2400: 80, 1600: 110, 2500: 60, 1900: 30, 500: 60 })[Math.abs(radius)] : 0, limit: start < 103.6 ? 160 : 90 };
+    start = item.end; return item;
+  }),
+  vertices: [[96.9, 2.58], [97.45, 4.28], [97.748, 6.1], [97.8, 6.1], [98.05, 4.58], [98.6, 2.6], [100.4, 2.6], [101.9, 3], [102.25, 4.2], [102.32, 4.2], [102.7, 3.07], [104.022, 3.07], [104.165, 3.5], [105.5, 3.5]],
+  structures: [
+    { id: "street", name: "Street, Frontignan", start: 97.637, end: 97.643, type: "Bridge" },
+    { id: "canal", name: "Canal du Rhône à Sète", start: 97.747, end: 97.793, type: "On the ground" },
+    { id: "road", name: "Road, Frontignan", start: 97.865, end: 97.875, type: "Bridge" },
+    { id: "path", name: "Old path", start: 100.123, end: 100.131, type: "Bridge" },
+    { id: "peyrade", name: "Canal de la Peyrade", start: 102.274, end: 102.293, type: "Bridge" },
+    { id: "foch", name: "Pont Maréchal Foch", start: 104.849, end: 104.907, type: "Bridge" }],
+  switches: [
+    { id: 31, start: 97.98, from: "V1", to: "V2", through: 13, stem: 11, diverging: 18, speed: 60 },
+    { id: 32, start: 98.05, from: "V2", to: "V1", through: 12, stem: 14, diverging: 18, speed: 60 },
+    { id: 33, start: 104.022, from: "V2", to: "D", through: 16, stem: 14, diverging: 17, speed: 60 },
+    { id: 34, start: 104.03, from: "V1", to: "A", through: 15, stem: 13, diverging: 19, speed: 60 }],
+  platforms: [
+    { id: "f1", name: "Frontignan, V1", station: "Frontignan", track: "V1", start: 97.337, end: 97.75, width: 3.5, height: 0.35, inner: -4.3, side: -1 },
+    { id: "f2", name: "Frontignan, V2", station: "Frontignan", track: "V2", start: 97.337, end: 97.756, width: 3, height: 0.35, inner: 4.3, side: 1 },
+    { id: "s1", name: "Sète, A", station: "Sète", track: "A", start: 104.187, end: 104.683, width: 7, height: 0.55, inner: -10.2, side: -1 },
+    { id: "s2", name: "Sète, B and C", station: "Sète", track: "V1 and V2", start: 104.187, end: 104.683, width: 5.6, height: 0.55, inner: -2.8, side: 1 },
+    { id: "s3", name: "Sète, D", station: "Sète", track: "D", start: 104.187, end: 104.683, width: 8.5, height: 0.55, inner: 6.2, side: 1 }],
+  objects: [
+    { id: "o1", name: "Frontignan station", model: "structures/frontignan-station", kilometre: 97.705, side: 17.8, length: 25, width: 20.4, height: 9.9, rotation: 0, footprint: "27.5 × 20.4 m", offset: 0.8 },
+    { id: "o2", name: "Platform shelter", model: "structures/frontignan-shelter", kilometre: 97.705, side: -9.6, length: 10.9, width: 3.2, height: 8.6, rotation: 0, footprint: "10.9 × 3.2 m", offset: 0.3 },
+    { id: "o3", name: "Sète station", model: "structures/sete-station", kilometre: 104.543, side: -25, length: 98.5, width: 13.7, height: 9, rotation: 0, footprint: "98.5 × 13.7 m", offset: 0.4 },
+    { id: "o4", name: "Sète train shed", model: "structures/sete-train-shed", kilometre: 104.541, side: 3.7, length: 98.7, width: 31.5, height: 14.7, rotation: 0, footprint: "98.7 × 31.5 m", offset: 0.6 },
+    { id: "o5", name: "Sète footbridge", model: "structures/sete-footbridge", kilometre: 104.597, side: 4, length: 4, width: 71, height: 11, rotation: 0, footprint: "71 × 4 m", offset: 1.1 }],
+  terrain: { slope: 34, shoulder: 1.2, ballast: 0.35 },
+  gapClosed: false, driftFixed: false,
+};
+const segments = [
+  { id: 11, track: "V1", start: lineStart, end: 97.98, before: "end of the route", after: "switch 31" }, { id: 12, track: "V2", start: lineStart, end: 98.05, before: "end of the route", after: "switch 32" },
+  { id: 13, track: "V1", start: 97.98, end: 104.03, before: "switch 31", after: "switch 34" }, { id: 14, track: "V2", start: 98.05, end: 104.022, before: "switch 32", after: "switch 33" },
+  { id: 15, track: "V1", start: 104.03, end: lineEnd, before: "switch 34", after: "end of the route" }, { id: 16, track: "V2", start: 104.022, end: lineEnd, before: "switch 33", after: "end of the route" },
+  { id: 17, track: "D", start: 104.022, end: 104.95, before: "switch 33", after: "buffer stop" }, { id: 18, track: "Crossover", start: 97.98, end: 98.05, before: "switch 31", after: "switch 32" },
+  { id: 19, track: "A", start: 104.03, end: 104.83, before: "switch 34", after: "buffer stop" }];
+const officialGradients = [[96.808, 97.45, 3.1], [97.45, 97.748, 6.1], [97.748, 97.8, 0], [97.8, 98.05, -6.1], [104.022, 104.165, 3], [104.165, 105.5, 0]];
+const roadsOver = [[102.144, "Road D600"], [104.822, "Road D2"]];
+
+const trackGap = kilometre => 3.6 + 1.7 * (smooth(97.2, 97.32, kilometre) - smooth(97.8, 97.95, kilometre)) + 5.4 * (smooth(104.05, 104.18, kilometre) - smooth(104.7, 104.84, kilometre));
+const mainCurve = 4, mainRadius = 1600;
+/* A larger radius between the same two straights moves the middle of the curve inwards. */
+function curveShift(kilometre) {
+  const { start, end, radius } = route.layout[mainCurve];
+  const share = clamp((kilometre - start + 0.1) / (end - start + 0.2), 0, 1);
+  return (radius - mainRadius) * 0.155 * Math.sin(Math.PI * share) ** 2;
+}
+function trackSide(track, kilometre) {
+  const half = trackGap(kilometre) / 2, shift = curveShift(kilometre);
+  if (track === "V1") return -half + shift;
+  if (track === "V2") return half + shift;
+  if (track === "A") return -half - 4 * smooth(104.03, 104.15, kilometre);
+  if (track === "D") return half + 11.9 * smooth(104.022, 104.17, kilometre);
+  return half * (2 * smooth(97.98, 98.05, kilometre) - 1);
+}
+function mapSide(track, kilometre) {
+  const drift = 0.45 * Math.sin(kilometre * 9.1) + 0.3 * Math.sin(kilometre * 23 + 1) + (track === "V2" ? 0.12 : 0);
+  return (track === "V1" ? -1 : 1) * trackGap(kilometre) / 2 + drift + (track === "V1" && !route.driftFixed ? 1.35 * Math.exp(-(((kilometre - 104.412) / 0.09) ** 2)) : 0);
+}
+const deviation = (track, kilometre) => trackSide(track, kilometre) - mapSide(track, kilometre);
+function largestDeviation(track, from, to) {
+  let largest = [from, 0], sum = 0, count = 0;
+  for (let kilometre = from; kilometre <= to; kilometre += 0.005) { const value = deviation(track, kilometre); sum += Math.abs(value); count++; if (Math.abs(value) > Math.abs(largest[1])) largest = [kilometre, value]; }
+  return { kilometre: largest[0], value: Math.abs(largest[1]), mean: sum / count };
+}
+function railHeight(kilometre) {
+  const next = Math.max(1, route.vertices.findIndex(vertex => vertex[0] >= kilometre));
+  const [[start, low], [end, high]] = [route.vertices[next - 1], route.vertices[next]];
+  return low + (high - low) * clamp((kilometre - start) / (end - start), 0, 1);
+}
+const importedVertices = structuredClone(route.vertices);
+const scatter = index => { const value = Math.sin(index * 127.1) * 43758.5453; return (value - Math.floor(value)) * 2 - 1; };
+const roughness = value => { const whole = Math.floor(value); return scatter(whole) + (scatter(whole + 1) - scatter(whole)) * smooth(0, 1, value - whole); };
+const openings = { street: 1.3, canal: 0.4, road: 1.2, path: 1.1, peyrade: 0.3, foch: 0.2 };
+function groundHeight(kilometre) {
+  const structure = route.structures.find(({ start, end }) => kilometre >= start && kilometre <= end);
+  if (structure) return openings[structure.id];
+  const next = Math.max(1, importedVertices.findIndex(vertex => vertex[0] >= kilometre));
+  const [[start, low], [end, high]] = [importedVertices[next - 1], importedVertices[next]];
+  return low + (high - low) * clamp((kilometre - start) / (end - start), 0, 1) - 0.4 + roughness(kilometre * 90) * 0.12 + roughness(kilometre * 31) * 0.12;
+}
+const plainHeight = 1.5;
+const groundMoved = kilometre => railHeight(kilometre) - route.terrain.ballast - 0.05 - groundHeight(kilometre);
+function earthMoved(direction) {
+  let largest = [lineStart, 0];
+  for (const k of range(lineStart, lineEnd, 0.005)) if (!route.structures.some(item => item.type !== "On the ground" && k >= item.start - 0.001 && k <= item.end + 0.001) && groundMoved(k) * direction > largest[1]) largest = [k, groundMoved(k) * direction];
+  return `up to ${largest[1].toFixed(1)} m, KP ${kilometrePoint(largest[0])}`;
+}
+
+/* Surroundings, only there to make the view plausible. */
+let seed = 7;
+const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+const houses = [];
+function placeHouse(kilometre, side, length, breadth, height) {
+  const isFree = houses.every(([k, other, otherLength, otherBreadth]) => Math.abs(k - kilometre) * 1000 >= (length + otherLength) / 2 + 4 || Math.abs(other - side) >= (breadth + otherBreadth) / 2 + 4);
+  if (isFree) houses.push([kilometre, side, length, breadth, height]);
+}
+const townStreets = [38, 83, 128, 173, 218], crossStreets = [97.5, 97.64];
+for (const street of townStreets.slice(0, 4)) for (const row of [street + 10.5, street + 34.5]) {
+  let length = 0, breadth = 9, height = 7;
+  for (let kilometre = 97.3; kilometre < 97.73;) {
+    const isAttached = length && random() < 0.35;
+    kilometre += (length / 2 + (isAttached ? 0 : 4 + random() * 10)) / 1000;
+    length = 11 + random() * 5;
+    if (!isAttached) { breadth = 8 + random() * 2; height = 6 + random() * 4; }
+    kilometre += length / 2000;
+    if (crossStreets.some(crossing => Math.abs(crossing - kilometre) * 1000 < length / 2 + 8)) { kilometre += 0.012; length = 0; continue; }
+    if (kilometre < 97.735) houses.push([kilometre, row, length, breadth, height]);
+  }
+}
+for (let index = 0; index < 8; index++) placeHouse(97.31 + index * 0.037, -38 - random() * 60, 18 + random() * 14, 13 + random() * 9, 5 + random() * 3);
+for (let index = 0; index < 60; index++) placeHouse(103.05 + random() * 0.8, 210 + random() * 200, 24 + random() * 30, 18 + random() * 16, 6 + random() * 5);
+for (let index = 0; index < 110; index++) placeHouse(104.25 + random() * 0.52, -230 - random() * 330, 12 + random() * 12, 10 + random() * 5, 9 + random() * 7);
+houses.push([100.3, -245, 131, 73, 12.5], [102.6, 137, 47, 17, 36.9], [104.68, -38, 81.8, 34.3, 9]);
+const tanks = [];
+for (let index = 0; index < 8; index++) tanks.push([98.76 + index * 0.05, 76, 28 + index % 4, 11 + index % 3 * 3]);
+for (let index = 0; index < 7; index++) tanks.push([98.79 + index * 0.053, 124, 30, 16]);
+for (let index = 0; index < 10; index++) tanks.push([98.8 + index % 5 * 0.12, 200 + Math.floor(index / 5) * 105, 43 + index % 5 * 10, 21]);
+const waters = [[97.757, 97.783, -900, 900], [98.5, 100, -430, -240], [102.275, 102.293, -190, 900], [102.275, 104.85, -212, -190], [104.85, 104.906, -700, 420]];
+const secondPoint = linePoint(104.53);
+const importedArea = { west: secondPoint[0] - 1000, east: 762465, south: secondPoint[1] - 1000, north: 6261938 };
+const lagoon = (centre, side, along, across) => Array.from({ length: 72 }, (_, index) => {
+  const angle = index * Math.PI / 36, reach = 0.88 + 0.12 * roughness(index / 3 + side), squared = value => Math.sign(value) * Math.abs(value) ** 0.6;
+  return at(centre + squared(Math.cos(angle)) * along * reach, side + squared(Math.sin(angle)) * across * reach, 0.2);
+});
+const openWater = (coast, corners) => {
+  const points = coast.slice(1).flatMap(([k, side], index) => Array.from({ length: 12 }, (_, part) => { const share = part / 12, [previous, previousSide] = coast[index], middle = previous + (k - previous) * share; return at(middle, (previousSide + (side - previousSide) * share) * (1 + 0.06 * roughness(middle * 14)), 0.2); }));
+  return [...points, ...corners.map(([east, north]) => [east, north, 0.2])];
+};
+const shores = [
+  /* The sea, 47 m from the track at KP 100.87. */
+  openWater([[98.9, -1500], [99.6, -900], [100.1, -520], [100.45, -200], [100.87, -47], [101.4, -62], [101.9, -170], [102.5, -560], [103.1, -900], [103.9, -1150], [104.3, -1700]], [[importedArea.west + 1800, importedArea.south - 1500], [importedArea.east + 1500, importedArea.south - 1500]]),
+  /* Étang de Thau. */
+  openWater([[103.5, 1500], [103.8, 620], [104.1, 260], [104.5, 205], [104.95, 215], [105.4, 190]], [[importedArea.west - 1500, 6257300], [importedArea.west - 1500, 6259400]]),
+  lagoon(101.1, 300, 0.5, 215), lagoon(97.05, -900, 0.5, 540)];
+const parcels = [];
+for (const side of [-1, 1]) for (let near = 45; near < 620; near += 95) for (let kilometre = lineStart; kilometre < lineEnd;) {
+  const length = 0.06 + random() * 0.16;
+  if (random() < 0.75) parcels.push([kilometre, Math.min(lineEnd, kilometre + length - 0.004), side * near, side * (near + 91), ["#858867", "#747a5e", "#8d8a6b", "#6f785c", "#80806c"][Math.floor(random() * 5)]]);
+  kilometre += length;
+}
+const roads = [[[97.3, 38], [97.75, 37], [97.79, 36], [98.35, 40], [98.62, 42]], ...townStreets.slice(1).map(side => [[97.29, side], [97.738, side]]), [[97.64, -620], [97.64, 218]], [[97.87, -620], [97.87, 38]], [[97.5, 38], [97.5, 620]],
+  [[102.144, -400], [102.144, 620]], [[104.822, -620], [104.822, 200]], [[102.3, -165], [104.4, -165], [104.8, -90]]];
+const vegetation = [[98.36, 98.62, -60, -16, "Reeds and tamarisks"], [100.72, 101.35, 18, 70, "Reeds and tamarisks"], [97.44, 97.62, 9, 24, "Plane trees"]];
+const trees = vegetation.flatMap(([from, to, near, far]) => Array.from({ length: Math.round((to - from) * 260) }, () => [from + random() * (to - from), near + random() * (far - near), 2 + random() * 2]));
+const signals = [[97.18, 1], [97.31, -1], [97.944, -1], [98.039, 1], [98.12, 1], [99.42, 1], [99.44, -1], [100.93, 1], [100.95, -1], [102.45, 1], [102.47, -1], [103.72, 1], [103.76, 1], [104.17, -1], [104.7, 1], [104.71, 1]];
+
+/* Layers. Sources, licences and attributions are those of content/sources/france.ron. */
+const openDatabase = "ODbL 1.0", openLicence = "Licence Ouverte 2.0";
+const layers = [
+  { id: "track", name: "Track", on: true, opacity: 100 }, { id: "terrain", name: "Terrain", on: true, opacity: 100 },
+  { id: "scenery", name: "Scenery", on: true, opacity: 100 }, { id: "points", name: "Kilometre points", on: true, opacity: 100 },
+  { id: "osm", name: "Tracks, OpenStreetMap", on: true, opacity: 100, colour: "--open-street-map", dash: "4 3", licence: openDatabase, credit: "© OpenStreetMap contributors", server: "overpass-api.de", found: "93 tracks, 41 points" },
+  { id: "gradients", name: "Gradients, SNCF", on: true, opacity: 100, licence: openDatabase, credit: "SNCF Réseau, open data", server: "ressources.data.sncf.com", found: "9 sections, in the profile" },
+  { id: "curves", name: "Curves, SNCF 2018", on: false, opacity: 100, colour: "--sncf", licence: openDatabase, credit: "SNCF Réseau, open data, 2018 copy republished by signal.eu.org", server: "signal.eu.org", found: "38 sections" },
+  { id: "signals", name: "Signals, SNCF 2018", on: true, opacity: 100, colour: "--sncf", dot: true, licence: openDatabase, credit: "SNCF Réseau, open data, 2018 copy republished by signal.eu.org", server: "signal.eu.org", found: "147 signals and signs, 3 skipped" },
+  { id: "crossings", name: "Level crossings, SNCF", none: true, licence: openDatabase, credit: "SNCF Réseau, open data", server: "ressources.data.sncf.com", found: "Nothing in this area" },
+  { id: "speeds", name: "Line speeds, SNCF", on: false, opacity: 100, colour: "--sncf", licence: openDatabase, credit: "SNCF Réseau, open data", server: "ressources.data.sncf.com", found: "2 sections" },
+  { id: "buildings", name: "Buildings, BD TOPO", on: true, opacity: 80, colour: "--ign", licence: openLicence, credit: "© IGN, BD TOPO", server: "data.geopf.fr", found: "6,218 buildings, 2 skipped" },
+  { id: "ground", name: "Bare ground, LiDAR HD", on: false, opacity: 70, colour: "--contour", licence: openLicence, credit: "© IGN, LiDAR HD", server: "data.geopf.fr", found: "50 cm near the track" },
+  { id: "surface", name: "Surface, LiDAR HD", on: false, opacity: 70, licence: openLicence, credit: "© IGN, LiDAR HD", server: "data.geopf.fr", found: "50 cm near the track" },
+  { id: "vegetation", name: "Object heights, LiDAR HD", on: false, opacity: 70, licence: openLicence, credit: "© IGN, LiDAR HD", server: "data.geopf.fr", found: "50 cm near the track" },
+  { id: "distant", name: "Distant ground, RGE ALTI", on: false, opacity: 70, licence: openLicence, credit: "© IGN, RGE ALTI", server: "data.geopf.fr", found: "1 m, whole area" },
+  { id: "photos", name: "Aerial photos, BD ORTHO", on: true, opacity: 100, licence: openLicence, credit: "© IGN, BD ORTHO", server: "data.geopf.fr", found: "20 cm near the track" }];
+const layer = id => layers.find(item => item.id === id);
+let currentLayer = "osm";
+
+let isEmpty = false, mode = "track", tool = "Select", selection = [], message = "", saveFailure = "", savedAt = "14:32", pointed = null;
+const camera = { east: 0, north: 0, height: 4, scale: 0.55, isTilted: false, heading: 0 };
+const profileView = { start: 97.3, end: 98.2, exaggeration: 0 };
+const testDrive = { from: "Frontignan, V1", direction: 1, to: "Sète, B" };
+
+/* Undo, redo and save. */
+let undoStack = [], redoStack = [], saved = JSON.stringify(route);
+const isUnsaved = () => JSON.stringify(route) !== saved;
+function change(name, edit) {
+  const before = JSON.stringify(route);
+  edit();
+  if (JSON.stringify(route) !== before) { undoStack.push([name, before]); redoStack = []; message = name; }
+  show();
+}
+function travel(from, to, verb) {
+  const step = from.pop();
+  if (!step) return;
+  to.push([step[0], JSON.stringify(route)]);
+  route = JSON.parse(step[1]);
+  selection = selection.filter(id => describe(id));
+  message = `${verb}: ${step[0]}`;
+  show();
+}
+
+/* Projection of the view, from above or tilted. Everything is a filled polygon or a line, as in egui. */
+const viewSize = () => ({ width: element("view").clientWidth, height: element("view").clientHeight });
+const focal = 900, tilt = 0.42;
+function toCamera([east, north, height = 0]) {
+  const x = east - camera.east, y = north - camera.north;
+  if (!camera.isTilted) return [x, y, 1];
+  const forward = x * Math.sin(camera.heading) + y * Math.cos(camera.heading), z = height - camera.height;
+  return [x * Math.cos(camera.heading) - y * Math.sin(camera.heading), forward * Math.sin(tilt) + z * Math.cos(tilt), camera.scale * focal + forward * Math.cos(tilt) - z * Math.sin(tilt)];
+}
+function toScreen([x, y, depth]) {
+  const { width, height } = viewSize(), size = camera.isTilted ? focal / depth : 1 / camera.scale;
+  return [width / 2 + x * size, height / 2 - y * size];
+}
+function outline(points, isClosed) {
+  let shape = points.map(toCamera);
+  if (camera.isTilted) {
+    const near = camera.scale * focal * 0.06, clipped = [];
+    shape.forEach((point, index) => {
+      const previous = shape[index - 1] ?? (isClosed ? shape.at(-1) : null);
+      if (previous && (previous[2] < near) !== (point[2] < near)) { const share = (near - previous[2]) / (point[2] - previous[2]); clipped.push(previous.map((value, axis) => value + (point[axis] - value) * share)); }
+      if (point[2] >= near) clipped.push(point);
+    });
+    shape = clipped;
+  }
+  if (shape.length < 2) return "";
+  return "M" + shape.map(point => toScreen(point).map(value => clamp(value, -20000, 20000).toFixed(1)).join(" ")).join("L") + (isClosed ? "Z" : "");
+}
+const fill = (points, colour, extra = "") => `<path d="${outline(points, true)}" fill="${colour}" ${extra}/>`;
+const stroke = (points, colour, width, extra = "") => `<path d="${outline(points, false)}" fill="none" stroke="${colour}" stroke-width="${width}" ${extra}/>`;
+const css = name => `var(${name})`;
+function range(from, to, step) { const values = []; for (let value = from; value < to; value += step) values.push(value); values.push(to); return values; }
+const samplingStep = () => clamp(camera.scale * 0.012, 0.005, 0.08);
+const along = (from, to, side, height) => range(from, to, samplingStep()).map(kilometre => at(kilometre, typeof side === "function" ? side(kilometre) : side, typeof height === "function" ? height(kilometre) : height));
+const band = (from, to, near, far, height, farHeight = height) => [...along(from, to, near, height), ...along(from, to, far, farHeight).reverse()];
+function box(kilometre, side, length, width, base, top, wall, roof, extra = "", rotation = 0) {
+  const [east, north, heading] = [...at(kilometre, side).slice(0, 2), linePoint(kilometre)[2] + rotation * Math.PI / 180];
+  const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [east + Math.sin(heading) * a * length / 2 + Math.cos(heading) * b * width / 2, north + Math.cos(heading) * a * length / 2 - Math.sin(heading) * b * width / 2]);
+  return prism(corners, base, top, wall, roof, extra);
+}
+function prism(corners, base, top, wall, roof, extra) {
+  let shapes = "";
+  if (camera.isTilted) {
+    const faces = corners.map((corner, index) => [corner, corners[(index + 1) % corners.length]]).map(face => [toCamera([...face[0], base])[2] + toCamera([...face[1], base])[2], face]).sort((a, b) => b[0] - a[0]);
+    shapes = faces.map(([, [a, b]]) => fill([[...a, base], [...b, base], [...b, top], [...a, top]], wall, `${extra} stroke="#0003" stroke-width="1"`)).join("");
+  }
+  return shapes + fill(corners.map(corner => [...corner, top]), roof, `${extra} stroke="#0004" stroke-width="1"`);
+}
+function visibleRange() {
+  const { width, height } = viewSize(), reach = camera.isTilted ? 2600 : Math.hypot(width, height) / 2 * camera.scale;
+  let from = Infinity, to = -Infinity;
+  lineTable.forEach(([east, north], index) => { if (Math.hypot(east - camera.east, north - camera.north) < reach + 60) { from = Math.min(from, index); to = Math.max(to, index); } });
+  return from > to ? null : [lineStart + from / 200, lineStart + to / 200];
+}
+
+function drawScene() {
+  const { width, height } = viewSize(), labels = [];
+  const photo = layer("photos"), photoOpacity = photo.on ? photo.opacity / 100 : 0;
+  let drawing = "";
+  if (camera.isTilted) {
+    const horizon = clamp(height / 2 - Math.tan(tilt) * focal, -10, height);
+    drawing += `<rect width="${width}" height="${height}" fill="${css("--sky")}"/><rect y="${horizon}" width="${width}" height="${height + 20}" fill="#5e6358"/><rect y="${horizon}" width="${width}" height="${height + 20}" fill="${css("--land")}" opacity="${photoOpacity}"/>`;
+  } else drawing += `<rect width="${width}" height="${height}" fill="#5e6358"/>`;
+  const seen = visibleRange();
+  if (isEmpty || !seen) { element("scene").innerHTML = isEmpty ? `<rect width="${width}" height="${height}" fill="#5e6358"/>` : drawing; element("labels").innerHTML = ""; return; }
+  const [from, to] = seen, isSeen = (start, end) => end > from - 0.3 && start < to + 0.3;
+  const isSelected = id => selection.includes(id);
+  const pick = id => `data-select="${id}"`;
+  const taken = [];
+  const beside = text => (18 + text.length * 3.8) * camera.scale;
+  const label = (kilometre, side, text, kind = "", z = railHeight(kilometre)) => {
+    const point = toCamera(at(kilometre, side, z));
+    if (point[2] < camera.scale * focal * 0.1 && camera.isTilted) return;
+    const [x, y] = toScreen(point);
+    const half = text.length * 3.8 + 8;
+    if (taken.some(([otherX, otherY, otherHalf]) => Math.abs(x - otherX) < half + otherHalf && Math.abs(y - otherY) < 21 || (camera.isTilted && kind === "kilometre" && Math.hypot(x - otherX, y - otherY) < 60))) return;
+    if (x > half && x < width - half && y > 12 && y < height - 30 && !(x < 260 && y < 50)) { taken.push([x, y, half]); labels.push(`<span class="label ${kind}" style="left:${x.toFixed(0)}px;top:${y.toFixed(0)}px">${text}</span>`); }
+  };
+  const strips = (start, end, near, far, z, farZ, colour, extra) => isSeen(start, end) ? fill(band(Math.max(start, from), Math.min(end, to), near, far, z, farZ), colour, extra) : "";
+  const group = (id, content) => layer(id).on ? `<g opacity="${layer(id).opacity / 100}">${content}</g>` : "";
+
+  let surroundings = camera.scale > 3 ? "" : parcels.filter(([start, end]) => end > from && start < to).map(([start, end, near, far, colour]) => fill([at(start, near), at(end, near), at(end, far), at(start, far)], colour)).join("");
+  surroundings += shores.map(points => fill(points, css("--water"))).join("");
+  surroundings += waters.filter(([start, end]) => isSeen(start, end)).map(([start, end, near, far]) => fill(band(start, end, near, far, 0.2), css("--water"))).join("");
+  surroundings += roads.filter(points => isSeen(Math.min(...points.map(point => point[0])), Math.max(...points.map(point => point[0])))).map(points => stroke(points.map(([kilometre, side]) => at(kilometre, side, plainHeight)), css("--road"), camera.isTilted ? 3 : Math.max(1.5, 7 / camera.scale), 'stroke-linejoin="round"')).join("");
+  const { west, east, south, north } = importedArea, areaShape = outline([[west, south, 0], [east, south, 0], [east, north, 0], [west, north, 0]], true);
+  drawing += camera.isTilted ? `<g opacity="${0.35 + 0.65 * photoOpacity}">${surroundings}</g>` : `<clipPath id="imported"><path d="${areaShape}"/></clipPath><path d="${areaShape}" fill="${css("--land")}" opacity="${photoOpacity}"/><g clip-path="url(#imported)" opacity="${0.35 + 0.65 * photoOpacity}">${surroundings}</g><path d="${areaShape}" fill="none" stroke="${css("--border")}"/>`;
+
+  /* Embankment: a platform that follows the rail, then slopes down to the plain. */
+  const { slope, shoulder, ballast } = route.terrain, run = 1 / Math.tan(slope * Math.PI / 180);
+  const edge = (side, kilometre) => side * (trackGap(kilometre) / 2 + 1.7 + shoulder + (kilometre > 104.1 && kilometre < 104.8 ? 14 : 0)) + curveShift(kilometre);
+  const platformHeight = kilometre => railHeight(kilometre) - ballast - 0.25;
+  const toe = (side, kilometre) => edge(side, kilometre) + side * Math.max(0, platformHeight(kilometre) - plainHeight) * run;
+  const onGround = [];
+  let cursor = from;
+  for (const structure of [...route.structures].sort((a, b) => a.start - b.start)) {
+    if (structure.type !== "Bridge" || structure.end < from || structure.start > to) continue;
+    if (structure.start > cursor) onGround.push([cursor, structure.start]);
+    cursor = structure.end;
+  }
+  if (cursor < to) onGround.push([cursor, to]);
+  let earth = "";
+  for (const [start, end] of onGround) {
+    for (const side of [-1, 1]) earth += fill([...range(start, end, samplingStep()).map(k => at(k, edge(side, k), platformHeight(k))), ...range(start, end, samplingStep()).reverse().map(k => at(k, toe(side, k), Math.min(plainHeight, platformHeight(k))))], side < 0 ? "#6c7158" : "#888b70");
+    earth += fill([...range(start, end, samplingStep()).map(k => at(k, edge(-1, k), platformHeight(k))), ...range(start, end, samplingStep()).reverse().map(k => at(k, edge(1, k), platformHeight(k)))], "#80796a");
+    if (mode === "terrain" && terrainShown === "Difference") for (let k = start; k < end; k += 0.02) {
+      const moved = groundMoved(k), next = Math.min(end, k + 0.02);
+      earth += fill([at(k, edge(-1, k), platformHeight(k)), at(next, edge(-1, next), platformHeight(next)), at(next, edge(1, next), platformHeight(next)), at(k, edge(1, k), platformHeight(k))], moved > 0 ? "#e8ad45" : "#4f8fd0", `opacity="${clamp(Math.abs(moved) * 1.6, 0.05, 0.95)}"`);
+    }
+  }
+  if (mode !== "terrain" || terrainShown !== "Imported ground") drawing += group("terrain", earth);
+
+  if (layer("ground").on) {
+    let contours = "";
+    for (let z = 2; z < 6; z++) for (const side of [-1, 1]) {
+      let piece = [];
+      for (const k of [...range(from, to, samplingStep()), Infinity]) {
+        if (k !== Infinity && platformHeight(k) > z) piece.push(at(k, edge(side, k) + side * (platformHeight(k) - z) * run, z));
+        else { if (piece.length > 1) contours += stroke(piece, css("--ink"), 3) + stroke(piece, css("--contour"), 1.4); piece = []; }
+      }
+    }
+    drawing += group("ground", contours);
+  }
+  const vegetationShapes = trees.filter(([k]) => isSeen(k, k)).map(([k, side, radius]) => {
+    const [x, y, depth] = toCamera(at(k, side, plainHeight + 2)), size = camera.isTilted ? focal / depth : 1 / camera.scale;
+    if (camera.isTilted && depth < camera.scale * 90) return "";
+    const [screenX, screenY] = toScreen([x, y, depth]);
+    return `<circle cx="${screenX.toFixed(1)}" cy="${screenY.toFixed(1)}" r="${(radius * size).toFixed(1)}" fill="#59684a"/>`;
+  }).join("");
+  const areas = vegetation.map(([start, end, near, far], index) => isSeen(start, end) ? fill(band(start, end, near, far, plainHeight), "#66724f", `${pick(`area:${index}`)} fill-opacity=".55" stroke="${isSelected(`area:${index}`) ? css("--selected") : "#4d5a40"}" stroke-width="${isSelected(`area:${index}`) ? 3 : 1}"`) : "").join("");
+  drawing += group("scenery", areas + vegetationShapes);
+
+  /* Tracks. */
+  const tracks = segments.filter(segment => isSeen(segment.start, segment.end)).map(segment => ({ ...segment, start: Math.max(segment.start, from), end: Math.min(segment.end, to) })).filter(segment => segment.end > segment.start);
+  const gapStart = 104.21, gapEnd = 104.2108;
+  let trackDrawing = "";
+  for (const { start, end } of route.structures.filter(item => item.type === "Bridge" && isSeen(item.start, item.end))) trackDrawing += fill(band(start, end, k => -trackGap(k) / 2 - 2.6, k => trackGap(k) / 2 + 2.6, k => railHeight(k) - 0.6), "#c9cfcc", 'stroke="#15191a" stroke-width="1"');
+  for (const { track, start, end } of tracks) trackDrawing += fill(band(start, end, k => trackSide(track, k) - 1.5, k => trackSide(track, k) + 1.5, k => railHeight(k) - 0.2), css("--ballast"));
+  for (const { track, start, end, id } of tracks) {
+    const line = along(start, end, k => trackSide(track, k), railHeight);
+    trackDrawing += stroke(line, css("--ink"), 4) + stroke(line, css("--rail"), 1.8);
+    if (isSelected(`segment:${id}`)) trackDrawing += stroke(line, css("--ink"), 8) + stroke(line, css("--selected"), 4.5);
+  }
+  for (const id of selection.filter(item => item.startsWith("layout:"))) {
+    const [, track, index] = id.split(":"), item = route.layout[index];
+    if (!isSeen(item.start, item.end)) continue;
+    const start = Math.max(item.start, from), end = Math.min(item.end, to);
+    if (end <= start) continue;
+    const line = along(start, end, k => trackSide(track, k), railHeight);
+    trackDrawing += stroke(line, css("--ink"), 8) + stroke(line, css("--selected"), 4.5);
+    for (const k of [item.start, item.end]) trackDrawing += stroke([at(k, trackSide(track, k) - 14 * camera.scale, railHeight(k)), at(k, trackSide(track, k) + 14 * camera.scale, railHeight(k))], css("--selected"), 2.5);
+  }
+  for (const item of route.structures) if (isSelected(`structure:${item.id}`) && isSeen(item.start, item.end)) trackDrawing += stroke(band(item.start, item.end, k => -trackGap(k) / 2 - 4, k => trackGap(k) / 2 + 4, railHeight).concat([at(item.start, -trackGap(item.start) / 2 - 4, railHeight(item.start))]), css("--ink"), 6) + stroke(band(item.start, item.end, k => -trackGap(k) / 2 - 4, k => trackGap(k) / 2 + 4, railHeight).concat([at(item.start, -trackGap(item.start) / 2 - 4, railHeight(item.start))]), css("--selected"), 3);
+  if (!route.gapClosed && isSeen(gapStart, gapEnd)) trackDrawing += stroke(along(gapStart - 0.004, gapEnd + 0.004, k => trackSide("D", k), railHeight), css("--danger"), 6);
+  drawing += group("track", trackDrawing);
+
+  let platforms = "";
+  for (const platform of route.platforms) if (isSeen(platform.start, platform.end)) {
+    const far = platform.inner + platform.side * platform.width, id = `platform:${platform.id}`;
+    platforms += fill(band(platform.start, platform.end, platform.inner, far, k => railHeight(k) + platform.height), "#b4b2a8", `${pick(id)} stroke="${isSelected(id) ? css("--selected") : "#55564f"}" stroke-width="${isSelected(id) ? 3.5 : 1}"`);
+  }
+  drawing += group("scenery", platforms);
+
+  /* Buildings, the farthest first. */
+  const boxes = [];
+  const photoHouse = camera.isTilted ? 1 : 0.35 + 0.65 * photoOpacity;
+  for (const [k, side, length, breadth, top] of houses) if (isSeen(k, k)) boxes.push([toCamera(at(k, side, 0))[2], box(k, side, length, breadth, plainHeight, plainHeight + top, css("--wall"), css("--roof"), `opacity="${photoHouse}"`)]);
+  for (const [k, side, diameter, top] of tanks) if (isSeen(k, k)) {
+    const [east, north] = at(k, side), corners = Array.from({ length: 20 }, (_, index) => [east + Math.cos(index * Math.PI / 10) * diameter / 2, north + Math.sin(index * Math.PI / 10) * diameter / 2]);
+    boxes.push([toCamera([east, north, 0])[2], prism(corners, plainHeight, plainHeight + top, "#c9cdca", "#dcdfdc", `opacity="${photoHouse}"`)]);
+  }
+  if (layer("scenery").on) for (const item of route.objects) if (isSeen(item.kilometre, item.kilometre)) {
+    const id = `object:${item.id}`, isRoof = item.id === "o4" || item.id === "o5";
+    boxes.push([toCamera(at(item.kilometre, item.side, 0))[2], box(item.kilometre, item.side, item.length, item.width, isRoof ? 9 : plainHeight, plainHeight + item.height, "#d9cfb8", "#b98f72", `${pick(id)} ${isRoof ? 'fill-opacity=".45"' : ""} ${isSelected(id) ? `style="stroke:${css("--selected")};stroke-width:3.5"` : ""}`, item.rotation)]);
+  }
+  drawing += boxes.sort((a, b) => b[0] - a[0]).map(entry => entry[1]).join("");
+
+  /* Sources over the route. */
+  const footprints = houses.filter(([k]) => isSeen(k, k)).map(([k, side, length, breadth, top]) => { const z = camera.isTilted ? plainHeight + top : 0; return [[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]].map(([a, b]) => at(k + a * length / 2000 + 0.0006, side + b * breadth / 2 + 0.7, z)); });
+  const officialFootprints = route.objects.filter(item => isSeen(item.kilometre, item.kilometre)).map(({ kilometre, side, length, width: breadth, offset, height: top }) => [[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]].map(([a, b]) => at(kilometre + a * length / 2000 + offset / 2000, side + b * breadth / 2 + offset * 0.8, camera.isTilted ? plainHeight + top : 0)));
+  drawing += group("buildings", (camera.scale < 3 ? [...footprints, ...officialFootprints] : officialFootprints).map(points => stroke(points, css("--ign"), 1.2)).join(""));
+  drawing += group("osm", ["V1", "V2"].map(track => stroke(along(from, to, k => mapSide(track, k), railHeight), css("--open-street-map"), 1.6, 'stroke-dasharray="7 5"')).join(""));
+  if (layer("curves").on) for (const item of route.layout) if (item.kind === "Arc") label((Math.max(item.start, from) + Math.min(item.end, to)) / 2, 34 * camera.scale, `${thousands(Math.abs(item === route.layout[mainCurve] ? 1590 : item.radius * 0.994))} m`);
+  if (layer("speeds").on) label((from + to) / 2, -40 * camera.scale, "160 km/h");
+  drawing += group("signals", signals.filter(([k]) => isSeen(k, k)).map(([k, side]) => {
+    const [x, y] = toScreen(toCamera(at(k, side * (trackGap(k) / 2 + 2.6), railHeight(k) + (camera.isTilted ? 5 : 0))));
+    return `<rect x="${(x - 4).toFixed(1)}" y="${(y - 4).toFixed(1)}" width="8" height="8" fill="${css("--sncf")}" stroke="${css("--ink")}"/>`;
+  }).join(""));
+
+  /* Handles and marks. */
+  const mark = (k, side, colour, size = 5, extra = "") => { const point = toCamera(at(k, side, railHeight(k))); if (camera.isTilted && point[2] < camera.scale * 90) return ""; const [x, y] = toScreen(point); return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${size}" fill="${colour}" stroke="${css("--ink")}" stroke-width="1.5" ${extra}/>`; };
+  for (const { track, start, end, id } of tracks) {
+    const pieces = track === "V1" || track === "V2" ? route.layout.map((item, index) => [Math.max(item.start, start), Math.min(item.end, end), `layout:${track}:${index}`]).filter(piece => piece[1] > piece[0]) : [[start, end, `segment:${id}`]];
+    if (layer("track").on) for (const [a, b, target] of pieces) drawing += stroke(along(a, b, k => trackSide(track, k), railHeight), "transparent", 12, pick(target));
+  }
+  if (camera.scale < 4) for (const item of route.switches) if (isSeen(item.start, item.start)) drawing += mark(item.start, trackSide(item.from, item.start), isSelected(`switch:${item.id}`) ? css("--selected") : css("--rail"), isSelected(`switch:${item.id}`) ? 7 : 5, pick(`switch:${item.id}`));
+  if (selection.length === 1 && selection[0] === `layout:V1:${mainCurve}`) { const item = route.layout[mainCurve], k = clamp((from + to) / 2, item.start + 0.1, item.end - 0.1); drawing += mark(k, trackSide("V1", k), css("--selected"), 8, `data-handle="${k}" style="cursor:move"`); }
+
+  if (selection.length === 1) { const item = describe(selection[0]); if (item && item.kilometre >= from && item.kilometre <= to) label(clamp(item.kilometre, from + 0.02, to - 0.02), (item.side ?? 0) + (item.labelOffset === undefined ? beside(item.label ?? item.title) : item.labelOffset * camera.scale), item.label ?? item.title, "selected"); }
+  for (const problem of problems()) if (!selection.includes(problem.target) || problem.kind === "error") label(problem.kilometre, beside(problem.short), problem.short, problem.kind);
+  if (camera.scale > 1.5) { label(97.695, -beside("Frontignan") - 12 * camera.scale, "Frontignan"); label(104.53, 40 * camera.scale, "Sète"); }
+  const tickStep = [0.1, 0.2, 0.5, 1].find(step => step * 1000 / camera.scale > 95) ?? 2;
+  if (layer("points").on) for (let k = Math.ceil(from / tickStep) * tickStep; k <= to; k += tickStep) {
+    const offset = -(trackGap(k) / 2 + 3);
+    drawing += stroke([at(k, offset, railHeight(k)), at(k, offset - 10 * camera.scale, railHeight(k))], css("--ink"), 1.5);
+    label(k, offset - 32 * camera.scale, k.toFixed(1), "kilometre");
+  }
+  if (pointed !== null && pointed >= from && pointed <= to) drawing += stroke([at(pointed, -trackGap(pointed) / 2 - 12 * camera.scale, railHeight(pointed)), at(pointed, trackGap(pointed) / 2 + 12 * camera.scale, railHeight(pointed))], "#fff", 2);
+  element("scene").innerHTML = drawing;
+  element("labels").innerHTML = labels.join("");
+
+  const lengths = [10, 20, 50, 100, 200, 500, 1000, 2000], length = lengths.find(value => value / camera.scale > 48) ?? 2000;
+  element("scale-length").textContent = length >= 1000 ? `${length / 1000} km` : `${length} m`;
+  element("scale-line").style.width = `${length / camera.scale}px`;
+}
+
+/* Profile, laid out like a French "profil en long": heights above, then gradients, layout and kilometre points. */
+let terrainShown = "Adapted terrain", hoverProfile = false;
+function profileRange() {
+  if (element("follow").checked) { const seen = visibleRange(); if (seen && !isEmpty) [profileView.start, profileView.end] = camera.isTilted ? [seen[0] + 0, seen[1]] : seen; }
+  return [profileView.start, profileView.end];
+}
+function profileFrame() {
+  const chart = element("profile-chart"), width = chart.clientWidth, height = chart.clientHeight, [start, end] = profileRange();
+  const left = 74, right = width - 12, top = 20, bottom = height - 64, perKilometre = (right - left) / (end - start);
+  let low = Infinity, high = -Infinity;
+  for (const k of range(start, end, (end - start) / 200)) { low = Math.min(low, groundHeight(k), railHeight(k)); high = Math.max(high, railHeight(k)); }
+  const fitted = Math.max(1, Math.min(400, Math.floor((bottom - top) / Math.max(1.5, high - low + 0.8) / (perKilometre / 1000))));
+  const exaggeration = profileView.exaggeration || fitted, perMetre = perKilometre / 1000 * exaggeration, middle = (low + high) / 2;
+  return { width, height, left, right, top, bottom, start, end, exaggeration, x: k => left + (k - start) * perKilometre, y: z => (top + bottom) / 2 - (z - middle) * perMetre, kilometreAt: x => start + (x - left) / perKilometre, heightAt: y => middle - (y - (top + bottom) / 2) / perMetre };
+}
+function drawProfile() {
+  if (element("profile").hidden) return;
+  const chart = element("profile-chart");
+  if (isEmpty) { chart.innerHTML = `<p class="empty">No track yet.</p>`; element("exaggeration").value = ""; return; }
+  const frame = profileFrame(), { width, height, left, right, bottom, start, end, x, y } = frame;
+  if (document.activeElement !== element("exaggeration")) element("exaggeration").value = frame.exaggeration;
+  const values = range(start, end, (end - start) / 500), inside = (a, b) => b > start && a < end, line = (a, b, c, d, colour, extra = "") => `<line x1="${a}" y1="${b}" x2="${c}" y2="${d}" stroke="${colour}" ${extra}/>`;
+  const path = height => "M" + values.map(k => `${x(k).toFixed(1)} ${height(k).toFixed(1)}`).join("L");
+  let drawing = `<pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V7" stroke="var(--warning)" stroke-width="2"/></pattern><clipPath id="plot"><rect x="${left}" y="0" width="${right - left}" height="${bottom}"/></clipPath>`;
+  const heightStep = [0.5, 1, 2, 5, 10, 20].find(step => y(0) - y(step) > 19) ?? 50;
+  for (let z = Math.ceil(frame.heightAt(bottom) / heightStep) * heightStep; y(z) > 12; z += heightStep) drawing += line(left, y(z), right, y(z), "var(--border)", 'stroke-opacity=".55"') + (y(z) < bottom - 5 ? `<text class="quiet" x="${left - 8}" y="${y(z) + 4}" text-anchor="end">${z} m</text>` : "");
+  drawing += `<g clip-path="url(#plot)"><path d="${path(k => y(groundHeight(k)))}L${x(end)} ${bottom}L${x(start)} ${bottom}Z" fill="#6b6a55"/>`;
+  for (const item of route.structures) if (inside(item.start, item.end)) {
+    const id = `structure:${item.id}`, isChosen = selection.includes(id), a = x(item.start), b = Math.max(x(item.end), a + 4);
+    if (item.type === "Bridge") drawing += `<rect x="${a}" y="${y(railHeight(item.start))}" width="${b - a}" height="7" fill="#c9cfcc"/>`;
+    else drawing += `<rect x="${a}" y="${y(railHeight(item.start))}" width="${b - a}" height="${Math.max(0, y(groundHeight((item.start + item.end) / 2)) - y(railHeight(item.start)))}" fill="url(#hatch)" stroke="var(--warning)"/>`;
+    if (isChosen) drawing += `<rect x="${a}" y="1" width="${b - a}" height="${bottom - 1}" fill="var(--selected)" fill-opacity=".14" stroke="var(--selected)"/>`;
+    drawing += `<rect x="${a - 4}" y="0" width="${b - a + 8}" height="${bottom}" fill="transparent" data-select="${id}" style="cursor:pointer"/>`;
+  }
+  drawing += `<path d="${path(k => y(railHeight(k)))}" fill="none" stroke="var(--rail)" stroke-width="2"/></g>`;
+  let lastName = -Infinity;
+  const names = [...route.structures.map(item => [(item.start + item.end) / 2, item.type === "Bridge" ? item.name : "Not on a bridge", item.type !== "Bridge"]), ...roadsOver.map(([k, name]) => [k, `${name}, over`]), [stationFrontignan, "Frontignan"], [104.53, "Sète"]].filter(([k]) => k > start && k < end).sort((a, b) => b[2] - a[2] || a[0] - b[0]);
+  const placed = [];
+  for (const [k, name, isProblem] of names) {
+    const half = name.length * 3.5 + 6, centre = clamp(x(k), left + half, right - half);
+    if (placed.some(([a, b]) => centre + half > a && centre - half < b)) continue;
+    placed.push([centre - half, centre + half]);
+    drawing += `<text x="${centre}" y="14" text-anchor="middle" ${isProblem ? 'style="fill:var(--warning)"' : ""}>${name}</text>`;
+  }
+  const rows = [bottom, bottom + 22, bottom + 44];
+  rows.forEach(value => { drawing += line(0, value, width, value, "var(--border)"); });
+  drawing += ["Gradient, ‰", "Layout", "KP"].map((name, index) => `<text class="quiet" x="8" y="${rows[index] + 16}">${name.replace("Gradient, ", "Grad. ")}</text>`).join("");
+  route.vertices.slice(1).forEach(([k, z], index) => {
+    const [before, low] = route.vertices[index];
+    if (!inside(before, k)) return;
+    const a = Math.max(left, x(before)), b = Math.min(right, x(k)), gradient = (z - low) / (k - before), id = `gradient:${index}`, hasOfficial = officialGradients.some(item => item[0] < k - 0.001 && item[1] > before + 0.001);
+    drawing += `<rect x="${a}" y="${rows[0]}" width="${b - a}" height="22" data-select="${id}" style="cursor:pointer" fill="${selection.includes(id) ? "var(--accent)" : "transparent"}" stroke="var(--border)"/>`;
+    const text = `${gradient > 0.04 ? "+" : ""}${Math.abs(gradient) < 0.05 ? "0" : gradient.toFixed(1)}${hasOfficial || b - a < 150 ? "" : ", from LiDAR"}`;
+    if (b - a > text.length * 7 + 4) drawing += `<text x="${(a + b) / 2}" y="${rows[0] + 16}" text-anchor="middle" pointer-events="none">${text}</text>`;
+  });
+  route.layout.forEach((item, index) => {
+    if (!inside(item.start, item.end)) return;
+    const a = Math.max(left, x(item.start)), b = Math.min(right, x(item.end)), level = value => rows[1] + 11 - Math.sign(item.radius) * 6 * value;
+    const id = `layout:V1:${index}`, isChosen = selection.includes(id);
+    const [first, last] = item.kind === "Clothoid" ? (item.isExit ? [1, 0] : [0, 1]) : item.kind === "Arc" ? [1, 1] : [0, 0];
+    drawing += `<rect x="${a}" y="${rows[1]}" width="${b - a}" height="22" data-select="${id}" style="cursor:pointer" fill="${isChosen ? "var(--accent)" : "transparent"}"/>` + line(a, level(first), b, level(last), "var(--text)", 'stroke-width="1.5" pointer-events="none"');
+    const text = item.kind === "Arc" ? `${thousands(Math.abs(item.radius))} m ${item.radius > 0 ? "right" : "left"}` : "";
+    if (text && b - a > text.length * 7) drawing += `<rect x="${(a + b) / 2 - text.length * 3.4 - 4}" y="${rows[1] + 2}" width="${text.length * 6.8 + 8}" height="18" fill="${isChosen ? "var(--accent)" : "var(--field)"}" pointer-events="none"/><text x="${(a + b) / 2}" y="${rows[1] + 16}" text-anchor="middle" pointer-events="none">${text}</text>`;
+  });
+  const step = [0.05, 0.1, 0.2, 0.5, 1].find(value => x(start + value) - x(start) > 60) ?? 1;
+  for (let k = Math.ceil(start / step) * step; k < end; k += step) drawing += line(x(k), rows[2], x(k), rows[2] + 4, "var(--muted)") + (x(k) < right - 20 && x(k) > left + 16 ? `<text x="${x(k)}" y="${rows[2] + 17}" text-anchor="middle">${k.toFixed(step < 0.1 ? 2 : 1)}</text>` : "");
+  if (mode === "profile") route.vertices.forEach(([k, z], index) => { if (k > start && k < end) drawing += `<circle cx="${x(k)}" cy="${y(z)}" r="6" fill="var(--selected)" stroke="var(--ink)" stroke-width="1.5" data-vertex="${index}" style="cursor:ns-resize"/>`; });
+  if (pointed !== null && pointed > start && pointed < end) drawing += line(x(pointed), 18, x(pointed), rows[2], "#fff", 'pointer-events="none"');
+  chart.innerHTML = `<svg aria-label="Longitudinal profile">${drawing}</svg>`;
+}
+
+/* Problems, recomputed after every change. */
+function problems() {
+  if (isEmpty) return [];
+  const list = [], curve = route.layout[mainCurve], bend = largestDeviation("V1", curve.start, curve.end), sete = largestDeviation("V1", 104.3, 104.52);
+  if (!route.gapClosed) list.push({ kind: "error", kilometre: 104.21, text: "Gap of 0.8 m in track D", short: "Gap", target: "gap:1" });
+  for (const item of route.structures) if (item.type === "On the ground") list.push({ kind: "warning", kilometre: (item.start + item.end) / 2, text: `Rail ${(railHeight(item.start) - openings[item.id]).toFixed(1)} m above the ground for ${Math.round((item.end - item.start) * 1000)} m. Bridge missing?`, short: "Bridge missing?", target: `structure:${item.id}` });
+  if (bend.value > 1.5) list.push({ kind: "warning", kilometre: bend.kilometre, text: `V1 is ${bend.value.toFixed(1)} m from OpenStreetMap`, short: `${bend.value.toFixed(1)} m off`, target: `layout:V1:${mainCurve}` });
+  if (sete.value > 1.5) list.push({ kind: "warning", kilometre: sete.kilometre, text: `V1 is ${sete.value.toFixed(1)} m from OpenStreetMap`, short: `${sete.value.toFixed(1)} m off`, target: "layout:V1:12" });
+  list.push({ kind: "warning", kilometre: 98.05, text: "No official gradient up to KP 104.022. Taken from the LiDAR.", short: "No gradient", target: "gradient:4" });
+  return list.sort((a, b) => (a.kind === "warning") - (b.kind === "warning") || a.kilometre - b.kilometre);
+}
+
+/* What the properties panel says about each kind of element. */
+const row = (name, content) => `<span>${name}</span><span>${content}</span>`;
+const number = (name, key, value, unit, isDisabled) => `<label for="field-${key}">${name}</label><span class="number-field"><input type="text" id="field-${key}" data-field="${key}" value="${value}" ${isDisabled ? "disabled" : ""}>${unit}</span>`;
+const choice = (name, key, value, options) => `<label for="field-${key}">${name}</label><select id="field-${key}" data-field="${key}">${options.map(option => `<option ${option === value ? "selected" : ""}>${option}</option>`).join("")}</select>`;
+const fields = content => `<div class="settings fields">${content}</div>`;
+const sourceTable = rows => `<section><h2>Deviation from the sources</h2><table class="data source-table"><thead><tr><th>Source</th><th class="number">Value</th><th class="number">Deviation</th></tr></thead><tbody>${rows.map(([name, value, difference, isOver]) => `<tr><td>${name}</td><td class="number">${value}</td><td class="number ${isOver ? "over" : ""}">${difference}</td></tr>`).join("")}</tbody></table>`;
+function deviationChart(track, start, end) {
+  const points = range(start, end, (end - start) / 120).map(k => `${((k - start) / (end - start) * 298).toFixed(1)},${clamp(30 - deviation(track, k) * 9, 1, 59).toFixed(1)}`).join(" ");
+  return `<svg class="chart" viewBox="0 0 298 60" preserveAspectRatio="none" role="img" aria-label="Distance to OpenStreetMap along the element"><path d="M0 16.5H298M0 43.5H298" stroke="var(--warning)" stroke-dasharray="4 4"/><path d="M0 30H298" stroke="var(--open-street-map)"/><polyline points="${points}" fill="none" stroke="var(--text)" stroke-width="1.6"/></svg>
+    <div class="chart-ends"><span>${kilometrePoint(start)}</span><span>limit ±1.5 m</span><span>${kilometrePoint(end)}</span></div>`;
+}
+const actions = list => `<div class="actions">${list.map(([name, action, isMain]) => `<button data-action="${action}" ${isMain ? 'class="primary"' : ""}>${name}</button>`).join("")}</div>`;
+const segmentOf = (track, k) => segments.find(segment => segment.track === track && k >= segment.start - 1e-6 && k < segment.end);
+
+function describe(id) {
+  const [kind, key, extra] = id.split(":");
+  if (kind === "layout") {
+    const item = route.layout[extra], isParallel = key === "V2", largest = largestDeviation(key, item.start, item.end), radius = Math.abs(item.radius) - (isParallel && item.radius ? Math.sign(item.radius) * 3.6 : 0);
+    const middle = (item.start + item.end) / 2, segment = segmentOf(key, middle), official = +extra === mainCurve ? 1590 : Math.round(Math.abs(item.radius) * 0.994 / 5) * 5;
+    const deficiency = item.radius ? 11.8 * item.limit ** 2 / Math.abs(item.radius) - item.cant : 0;
+    return { title: `${{ Arc: "Curve", Clothoid: "Transition curve", Straight: "Straight" }[item.kind]}, ${key}`, label: item.kind === "Arc" ? `${thousands(radius)} m` : item.kind, kilometre: middle, start: item.start, end: item.end, limit: item.limit, item,
+      body: `<section>${fields(row("KP", `${kilometrePoint(item.start)} to ${kilometrePoint(item.end)}`) + number("Length", "length", thousands((item.end - item.start) * 1000), "m") +
+        (item.radius ? number(item.kind === "Arc" ? "Radius" : "End radius", "radius", thousands(radius, isParallel ? 1 : 0), `m, ${item.radius > 0 ? "right" : "left"}`, isParallel) + number("Cant", "cant", item.cant, "mm") : "") + number("Speed limit", "limit", item.limit, "km/h") +
+        row("Laid", isParallel ? `Parallel to V1, ${trackGap(middle).toFixed(2)} m` : "By hand"))}${item.radius && item.kind === "Arc" ? `<p class="note muted">Cant deficiency at ${item.limit} km/h: ${Math.max(0, deficiency).toFixed(0)} mm</p>` : ""}</section>` +
+        sourceTable([["OpenStreetMap, largest", `KP ${kilometrePoint(largest.kilometre)}`, `${largest.value.toFixed(1)} m`, largest.value > 1.5], ["OpenStreetMap, mean", "", `${largest.mean.toFixed(1)} m`], ...(item.kind === "Arc" ? [["SNCF radius, 2018", `${thousands(official)} m`, `${thousands(Math.round(Math.abs(item.radius) - official))} m`]] : [])]) + deviationChart(key, item.start, item.end) +
+        actions([...(isParallel ? [] : [["Fit to sources", "fit"]]), [`Segment ${segment.id}`, `select segment:${segment.id}`]]) + "</section>" };
+  }
+  if (kind === "segment") {
+    const item = segments.find(segment => segment.id === +key), isMain = item.track === "V1" || item.track === "V2", largest = isMain ? largestDeviation(item.track, item.start, item.end) : { value: 0.6, mean: 0.3, kilometre: (item.start + item.end) / 2 };
+    const attached = signals.filter(([k, side]) => k >= item.start && k < item.end && (item.track === "V1" ? side < 0 : side > 0)).length;
+    return { title: `Segment ${item.id}, ${item.track}`, label: `Segment ${item.id}`, kilometre: (item.start + item.end) / 2, start: item.start, end: item.end, limit: isMain ? 160 : 60,
+      body: `<section>${fields(row("KP", `${kilometrePoint(item.start)} to ${kilometrePoint(item.end)}`) + row("Length", `${thousands((item.end - item.start) * 1000)} m`) + row("Starts at", item.before) + row("Ends at", item.after) + number("Track name", "name", item.track, "") + choice("Electrified", "electrified", "1,500 V DC", ["1,500 V DC", "25 kV 50 Hz", "No"]) +
+        row("Layout", isMain ? `${route.layout.filter(part => part.end > item.start && part.start < item.end).length} elements` : "2 elements") + row("Attached", isMain ? `${attached} signals, ${item.start < 103.6 && item.end > 103.6 ? "2 speed limits" : "1 speed limit"}` : "1 speed limit"))}</section>` +
+        sourceTable([["OpenStreetMap, largest", `KP ${kilometrePoint(largest.kilometre)}`, `${largest.value.toFixed(1)} m`, largest.value > 1.5], ["OpenStreetMap, mean", "", `${largest.mean.toFixed(1)} m`]]) + (isMain ? deviationChart(item.track, item.start, item.end) : "") + actions([["Cut", "cut"], ["Delete", "delete"]]) + "</section>" };
+  }
+  if (kind === "switch") {
+    const item = route.switches.find(entry => entry.id === +key);
+    return { title: `Switch ${item.id}`, kilometre: item.start, start: item.start, end: item.start, limit: item.speed, side: trackSide(item.from, item.start), item,
+      body: `<section>${fields(number("KP", "start", kilometrePoint(item.start), "") + row("Stem", `Segment ${item.stem}, ${item.from}`) + row("Through", `Segment ${item.through}, ${item.from}`) + row("Diverging", `Segment ${item.diverging}, to ${item.to}`) + choice("Turnout", "turnout", "Radius 500 m", ["Radius 300 m", "Radius 500 m", "Radius 1,000 m"]) + number("Diverging speed", "speed", item.speed, "km/h"))}</section>` +
+        sourceTable([["OpenStreetMap, position", "", "0.6 m"], ["OpenStreetMap, speed", "60 km/h", `${item.speed - 60} km/h`, item.speed !== 60]]) + actions([["Swap branches", "swap"], ["Delete", "delete"]]) + "</section>" };
+  }
+  if (kind === "platform") {
+    const item = route.platforms.find(entry => entry.id === key);
+    if (!item) return null;
+    return { title: `Platform, ${item.name}`, label: item.name, kilometre: (item.start + item.end) / 2, start: item.start, end: item.end, side: item.inner + item.side * item.width, labelOffset: item.side * 22, item,
+      body: `<section>${fields(`<label for="field-station">Station</label><input type="text" class="wide" id="field-station" data-field="station" value="${item.station}">` + row("Track", item.track) + number("Starts at KP", "start", kilometrePoint(item.start), "") + number("Ends at KP", "end", kilometrePoint(item.end), "") + row("Length", `${Math.round((item.end - item.start) * 1000)} m`) + number("Width", "width", item.width.toFixed(1), "m") + number("Above rail", "height", item.height.toFixed(2), "m") + number("Edge to track", "edge", "1.65", "m"))}</section><section><h2>Deviation from the sources</h2><p>No imported source has this platform. Check it on the aerial photo.</p>${actions([["Test drive from here", "test-here"], ["Delete", "delete"]])}</section>` };
+  }
+  if (kind === "object") {
+    const item = route.objects.find(entry => entry.id === key);
+    if (!item) return null;
+    return { title: item.name, kilometre: item.kilometre, start: item.kilometre, end: item.kilometre, side: item.side, labelOffset: Math.sign(item.side) * (item.width / 2 / camera.scale + 18), item,
+      body: `<section>${fields(row("Model", `<span style="overflow-wrap:anywhere">${item.model}</span>`) + number("KP", "kilometre", kilometrePoint(item.kilometre), "") + number("From centre line", "side", Math.abs(item.side).toFixed(1), `m, ${item.side > 0 ? "right" : "left"}`) + number("Rotation", "rotation", item.rotation.toFixed(1), "°") + choice("Height", "ground", "On the terrain", ["On the terrain", "Fixed height"]))}</section>` +
+        (item.footprint ? sourceTable([["BD TOPO footprint", item.footprint, `${Math.abs(parseFloat(item.footprint) - Math.max(item.length, item.width)).toFixed(1)} m`], ["BD TOPO, centre", "", `${item.offset.toFixed(1)} m`, item.offset > 1]]) + actions([["Move to footprint", "footprint"], ["Delete", "delete"]]) + "</section>" : `<section><h2>Deviation from the sources</h2><p>No footprint within 20 m.</p>${actions([["Delete", "delete"]])}</section>`) };
+  }
+  if (kind === "area") {
+    const [start, end, near, far, mix] = vegetation[key];
+    return { title: `Vegetation, ${mix.toLowerCase()}`, label: mix, kilometre: (start + end) / 2, start, end, side: (near + far) / 2, labelOffset: 0,
+      body: `<section>${fields(choice("Plants", "plants", mix, ["Reeds and tamarisks", "Plane trees", "Garrigue"]) + row("Area", `${thousands((end - start) * (far - near) / 10, 1)} ha`) + number("Density", "density", "260", "per ha"))}</section>` + sourceTable([["LiDAR HD, mean height", "3.4 m", "0.6 m"]]) + actions([["Delete", "delete"]]) + "</section>" };
+  }
+  if (kind === "structure") {
+    const item = route.structures.find(entry => entry.id === key), clearance = railHeight(item.start) - openings[key], isGround = item.type === "On the ground";
+    return { title: isGround ? "Track section" : `Bridge, ${item.name}`, label: item.type === "Bridge" ? item.name : "Bridge missing?", kilometre: (item.start + item.end) / 2, start: item.start, end: item.end, item,
+      body: `<section>${isGround ? `<p class="over">The rail is ${clearance.toFixed(1)} m above the ground.</p>${actions([["Make it a bridge", "bridge", true]])}` : ""}</section><section>${fields(choice("Track is", "type", item.type, ["On the ground", "Bridge", "Tunnel"]) + row("Tracks", "V1 and V2") + number("Starts at KP", "start", kilometrePoint(item.start), "") + number("Ends at KP", "end", kilometrePoint(item.end), "") + row("Length", `${Math.round((item.end - item.start) * 1000)} m`) + row("Rail height", `${railHeight(item.start).toFixed(1)} m`))}
+        <p class="note muted">${isGround ? "The terrain is raised to the rail." : "The terrain does not move under a bridge."}</p></section>` + sourceTable([["LiDAR HD, bare ground", `${openings[key].toFixed(1)} m`, `${clearance.toFixed(1)} m`, isGround], ["LiDAR HD, surface", `${(railHeight(item.start) - 0.2).toFixed(1)} m`, "0.2 m"], ["OpenStreetMap", key === "canal" ? "no bridge" : "bridge", ""]]) + "</section>" };
+  }
+  if (kind === "gradient") {
+    const index = +key, [start, low] = route.vertices[index], [end, high] = route.vertices[index + 1], gradient = (high - low) / (end - start), official = officialGradients.find(item => item[0] < end - 0.001 && item[1] > start + 0.001);
+    let largest = 0; for (const k of range(start, end, 0.01)) if (!route.structures.some(item => k > item.start - 0.005 && k < item.end + 0.005)) largest = Math.max(largest, Math.abs(railHeight(k) - groundHeight(k) - 0.4));
+    return { title: "Gradient, V1 and V2", label: `${gradient.toFixed(1)} ‰`, kilometre: (start + end) / 2, start, end,
+      body: `<section>${fields(row("KP", `${kilometrePoint(start)} to ${kilometrePoint(end)}`) + number("Gradient", "gradient", gradient.toFixed(1), "‰") + number("Start height", "startHeight", low.toFixed(2), "m") + number("End height", "endHeight", high.toFixed(2), "m") + number("Rounding at end", "rounding", "60", "m"))}<p class="note muted">The end height moves. What follows keeps its place.</p></section>` +
+        sourceTable([["SNCF gradient", official ? `${official[2].toFixed(1)} ‰` : "none", official ? `${Math.abs(gradient - official[2]).toFixed(1)} ‰` : "", official && Math.abs(gradient - official[2]) > 0.3], ["LiDAR HD, largest", "", `${largest.toFixed(1)} m`, largest > 0.5]]) + actions([["Fit to sources", "fit-gradient"]]) + "</section>" };
+  }
+  if (kind === "gap") return route.gapClosed ? null : { title: "Gap in track D", kilometre: 104.21, start: 104.21, end: 104.21, side: 14,
+    body: `<section><p style="color:var(--danger)">0.8 m between two ends of segment 17, KP 104.210. A train cannot pass.</p>${actions([["Join the ends", "join", true]])}</section>` };
+}
+
+function showProperties() {
+  let title, body;
+  const items = selection.map(describe).filter(Boolean);
+  if (isEmpty) { title = "Route"; body = `<section>${fields(`<label for="field-route">Name</label><input type="text" class="wide" id="field-route" value="New route">` + row("Data source file", "france.ron"))}</section>`; }
+  else if (items.length > 1) {
+    const limits = new Set(items.map(item => item.limit).filter(Boolean));
+    title = `${items.length} elements selected`;
+    body = `<section>${items.map((item, index) => `<button class="problem" style="padding-left:0" data-action="select ${selection[index]}"><span>${kilometrePoint(item.kilometre)}</span><span>${item.title}</span></button>`).join("")}</section>
+      <section><h2>For all</h2>${fields(number("Speed limit", "all-limit", limits.size === 1 ? [...limits][0] : "", limits.size > 1 ? "km/h, mixed" : "km/h"))}<p class="note muted">Leave empty to keep each value.</p>${actions([["Delete", "delete"]])}</section>`;
+  } else if (items.length === 1) { title = items[0].title; body = items[0].body; }
+  else if (mode === "terrain") {
+    title = "Terrain under the track";
+    body = `<section>${fields(number("Slope angle", "slope", route.terrain.slope, "°") + number("Shoulder", "shoulder", route.terrain.shoulder.toFixed(1), "m") + number("Ballast", "ballast", route.terrain.ballast.toFixed(2), "m"))}<p class="note muted">Applies to the whole route. Bridges and tunnels leave the terrain as imported.</p></section>
+      <section><h2>Earth moved</h2>${fields(row("Raised", earthMoved(1)) + row("Lowered", earthMoved(-1)))}</section>`;
+  } else {
+    title = "Route";
+    body = `<section>${fields(`<label for="field-name">Name</label><input type="text" class="wide" id="field-name" data-field="route-name" value="${route.name}">` + row("Line", "810000, KP 96.900 to 105.500") + row("Track", "19.1 km in 9 segments") + row("Switches", route.switches.length) + row("Platforms", route.platforms.length) + row("Folder", `<span style="overflow-wrap:anywhere">content/routes/frontignan-sete</span>`))}</section>
+      <section><h2>Credits shown to players</h2><p>© OpenStreetMap contributors</p><p>SNCF Réseau, open data, with 2018 copies republished by signal.eu.org</p><p>© IGN, BD TOPO, LiDAR HD, RGE ALTI, BD ORTHO</p></section>`;
+  }
+  element("properties-heading").textContent = title;
+  element("property-body").innerHTML = body.replace("<section></section>", "");
+}
+
+const tools = {
+  track: { list: [["Select", "V"], ["Draw", "D"], ["Parallel", "P"], ["Switch", "W"], ["Cut", "C"]], hints: { Select: "", Draw: "Click along the track. Curves are fitted. Enter ends.", Parallel: "Click the track to follow.", Switch: "Click a track where it divides.", Cut: "Click a track. Signals and limits stay in place." } },
+  profile: { list: [["Select", "V"], ["Gradient point", "G"], ["Bridge", "B"], ["Tunnel", "U"]], hints: { Select: "Drag a point in the profile to change its height.", "Gradient point": "Click the profile to add a point.", Bridge: "Drag along the profile.", Tunnel: "Drag along the profile." } },
+  terrain: { list: [["Select", "V"]], hints: { Select: "" } },
+  scenery: { list: [["Select", "V"], ["Object", "O"], ["Platform", "P"], ["Vegetation", "G"], ["Catenary", "C"]], hints: { Select: "", Object: "Click to place. R turns it.", Platform: "Drag along a track.", Vegetation: "Click the corners. Enter ends.", Catenary: "Drag along the tracks to cover." } },
+};
+const option = (name, values) => `<label>${name} <select>${values.map(value => `<option>${value}</option>`).join("")}</select></label>`;
+function showTools() {
+  const { list, hints } = tools[mode];
+  const options = { Draw: option("Follow", ["OpenStreetMap", "Nothing"]) + `<label>Smallest radius <input type="text" value="500" style="width:60px;text-align:right"> m</label>`, Parallel: `<label>Spacing <input type="text" value="3.60" style="width:60px;text-align:right"> m</label>`, Switch: option("Turnout", ["Radius 500 m", "Radius 300 m", "Radius 1,000 m"]),
+    Object: option("Model", ["Lamp post", "Platform shelter", "Frontignan station", "Sète station", "Oil tank"]), Platform: option("Side", ["Left", "Right"]), Vegetation: option("Plants", ["Reeds and tamarisks", "Plane trees", "Garrigue"]), Catenary: option("Masts", ["Concrete", "Steel portal"]) }[tool] ?? "";
+  element("tool-bar").innerHTML = `<div class="group" role="group" aria-label="Tool">${list.map(([name, key]) => `<button data-tool="${name}" data-key="${key.toLowerCase()}" aria-pressed="${name === tool}" ${isEmpty ? "disabled" : ""}>${name}<span class="key">${key}</span></button>`).join("")}</div>` +
+    (mode === "track" && tool === "Select" ? `<button id="propose" ${isEmpty ? "disabled" : ""}>Lay from sources</button>` : "") +
+    (mode === "terrain" ? `<div class="group" role="group" aria-label="Terrain shown">${["Adapted terrain", "Imported ground", "Difference"].map(name => `<button data-terrain="${name}" aria-pressed="${name === terrainShown}">${name}</button>`).join("")}</div>` + (terrainShown === "Difference" ? `<span class="legend"><i style="border-width:8px;border-color:#e8ad45"></i>Raised</span><span class="legend"><i style="border-width:8px;border-color:#4f8fd0"></i>Lowered</span>` : "") : "") +
+    options + `<span class="failed">${saveFailure}</span><span class="hint">${isEmpty ? "" : hints[tool]}</span><span style="margin-left:auto" role="status">${message}</span>`;
+}
+
+function showLayers() {
+  const swatch = item => !item.colour ? "<span></span>" : `<svg viewBox="0 0 20 10" aria-hidden="true">${item.dot ? `<rect x="6" y="1" width="8" height="8" fill="${css(item.colour)}"/>` : `<path d="M0 5H20" stroke="${css(item.colour)}" stroke-width="2" ${item.dash ? `stroke-dasharray="${item.dash}"` : ""}/>`}</svg>`;
+  const details = item => `<div class="details"><div class="settings">${item.none ? "" : `<label for="opacity">Opacity</label><input type="range" id="opacity" min="10" max="100" step="5" value="${item.opacity}">`}${item.server ? `<span>Found</span><span>${item.found}</span><span>From</span><span>${item.server}</span><span>Licence</span><span>${item.licence}</span><span>Credit</span><span>${item.credit}</span>` : ""}</div></div>`;
+  const line = item => `<div class="layer ${item.id === currentLayer ? "current" : ""}" data-layer="${item.id}"><input type="checkbox" ${item.on ? "checked" : ""} ${item.none ? "disabled" : ""} aria-label="Show ${item.name}">${swatch(item)}<span class="name ${item.none ? "none" : item.on ? "" : "off"}">${item.name}</span><span class="value ${item.on ? "" : "off"}">${item.none ? "none" : item.on ? `${item.opacity} %` : ""}</span></div>${item.id === currentLayer ? details(item) : ""}`;
+  const scrolled = element("layer-list").scrollTop;
+  element("layer-list").innerHTML = isEmpty ? `<p class="empty">No data yet.</p>` : `<p class="heading">Route</p>${layers.slice(0, 4).map(line).join("")}<p class="heading">Sources</p>${layers.slice(4).map(line).join("")}`;
+  element("layer-list").scrollTop = scrolled;
+  const credits = [...new Set(layers.filter(entry => entry.on && entry.credit).map(entry => entry.credit.replace(/, 2018 copy.*/, "")))];
+  const national = credits.filter(credit => credit.startsWith("© IGN")).map(credit => credit.slice(7));
+  element("attribution").textContent = isEmpty ? "" : [...credits.filter(credit => !credit.startsWith("© IGN")), ...(national.length ? [`© IGN, ${national.join(", ")}`] : [])].join(". ");
+  element("attribution").hidden = !element("attribution").textContent;
+}
+
+function showProblems() {
+  const list = problems(), errors = list.filter(problem => problem.kind === "error").length;
+  element("problems-heading").textContent = list.length ? `Problems: ${[errors && `${errors} error${errors > 1 ? "s" : ""}`, list.length - errors && `${list.length - errors} warnings`].filter(Boolean).join(", ").replace(/^1 warnings|, 1 warnings/, text => text.slice(0, -1))}` : "Problems";
+  element("problem-list").innerHTML = list.map(({ kind, kilometre, text, target }) => `<button class="problem" data-problem="${target}"><span class="muted">${kilometrePoint(kilometre)}</span><span><span class="kind ${kind}">${kind === "error" ? "Error:" : "Warning:"}</span> ${text}</span></button>`).join("") || `<p class="empty">Nothing found.</p>`;
+}
+
+function showStatus(point) {
+  if (isEmpty) { element("position").textContent = "No position"; for (const id of ["kilometre", "height", "scale"]) element(id).textContent = ""; return; }
+  const [east, north] = point ?? [camera.east, camera.north], x = east - 761465, y = north - 6260938, turn = 0.0096;
+  const place = nearest(east, north);
+  element("position").textContent = `${(43.444883 + (y - x * turn) / 111100).toFixed(5)} N, ${(3.75896 + (x + y * turn) / 80850).toFixed(5)} E`;
+  element("kilometre").textContent = `KP ${kilometrePoint(place.kilometre)}`;
+  element("height").textContent = `Rail ${railHeight(place.kilometre).toFixed(1)} m`;
+  element("scale").textContent = `1:${thousands(Math.round(camera.scale * 3780 / 100) * 100)}${camera.isTilted ? " at the centre" : ""}`;
+}
+
+function show() {
+  document.title = `${isUnsaved() ? "* " : ""}${isEmpty ? "New route" : route.name} - Railer editor`;
+  element("route-name").textContent = isEmpty ? "New route" : route.name;
+  element("save-state").className = saveFailure ? "failed" : isUnsaved() ? "unsaved" : "muted";
+  element("save-state").textContent = saveFailure ? "Not saved" : (isEmpty ? "" : isUnsaved() ? "Unsaved changes" : `Saved ${savedAt}`);
+  element("undo").disabled = !undoStack.length; element("undo").title = undoStack.at(-1)?.[0] ?? "";
+  element("redo").disabled = !redoStack.length; element("redo").title = redoStack.at(-1)?.[0] ?? "";
+  element("save").disabled = isEmpty || !(isUnsaved() || saveFailure);
+  element("test-choice").textContent = testDrive.from;
+  element("test-start").disabled = element("test-choose").disabled = isEmpty;
+  element("empty-route").hidden = !isEmpty;
+  document.querySelector(".scale-bar").hidden = isEmpty || camera.isTilted;
+  for (const button of element("modes").children) { button.setAttribute("aria-pressed", button.dataset.mode === mode); button.disabled = isEmpty; }
+  for (const button of document.querySelectorAll("[data-view]")) button.setAttribute("aria-pressed", (button.dataset.view === "3d") === camera.isTilted);
+  for (const button of document.querySelectorAll("[data-panel]")) button.setAttribute("aria-pressed", !element(button.dataset.panel).hidden);
+  element("right").hidden = element("properties").hidden && element("problems").hidden;
+  element("problems").style.maxHeight = element("properties").hidden ? "none" : "";
+  element("profile").classList.toggle("tall", mode === "profile");
+  element("view").classList.toggle("placing", tool !== "Select");
+  element("frame").disabled = isEmpty;
+  showTools(); showLayers(); showProperties(); showProblems(); showStatus(); draw();
+}
+function draw() { drawScene(); drawProfile(); }
+
+function goTo(kilometre, side = 0, scale = camera.scale) { const [east, north, height] = at(kilometre, side, railHeight(kilometre)); Object.assign(camera, { east, north, height, scale, heading: linePoint(kilometre)[2] - 0.45 }); }
+function frameSelection() {
+  const items = selection.map(describe).filter(Boolean), from = items.length ? Math.min(...items.map(item => item.start)) : lineStart, to = items.length ? Math.max(...items.map(item => item.end)) : lineEnd;
+  const points = range(from, to, 0.05).map(k => linePoint(k)), { width, height } = viewSize();
+  const bounds = [0, 1].map(axis => [Math.min(...points.map(point => point[axis])), Math.max(...points.map(point => point[axis]))]);
+  goTo((from + to) / 2);
+  [camera.east, camera.north] = bounds.map(([low, high]) => (low + high) / 2);
+  camera.scale = clamp(Math.max((bounds[0][1] - bounds[0][0]) / (width - 120), (bounds[1][1] - bounds[1][0]) / (height - 120)), 0.12, 14);
+}
+function select(id, isAdded) {
+  selection = !id ? (isAdded ? selection : []) : isAdded ? (selection.includes(id) ? selection.filter(item => item !== id) : [...selection, id]) : [id];
+}
+
+/* Edits typed in the properties panel. */
+element("property-body").addEventListener("change", event => {
+  const key = event.target.dataset.field;
+  if (!key) return;
+  const text = event.target.value.replace(/,/g, ""), value = Number(text), [kind, name] = (selection[0] ?? "").split(":"), item = describe(selection[0] ?? "none")?.item;
+  if (event.target.type === "text" && !["station", "name", "route-name"].includes(key) && (text === "" || Number.isNaN(value))) return showProperties();
+  const label = event.target.labels[0]?.textContent ?? key;
+  change(`${label} changed`, () => {
+    if (key === "route-name") route.name = event.target.value;
+    else if (key in route.terrain) route.terrain[key] = clamp(value, 0, 80);
+    else if (key === "radius") item.radius = Math.sign(item.radius) * clamp(value, 150, 20000);
+    else if (key === "all-limit") for (const id of selection) { const target = describe(id).item; if (target && "limit" in target) target.limit = value; }
+    else if (kind === "gradient") { const index = +name, [first, last] = [route.vertices[index], route.vertices[index + 1]]; if (key === "gradient") last[1] = first[1] + value * (last[0] - first[0]); if (key === "startHeight") first[1] = value; if (key === "endHeight") last[1] = value; }
+    else if (key === "side") item.side = Math.sign(item.side) * Math.abs(value);
+    else if (key === "length") item.end = item.start + value / 1000;
+    else if (key === "type" || key === "station") item[key] = event.target.value;
+    else if (item && key in item) item[key] = value;
+  });
+});
+element("property-body").onclick = event => {
+  const action = event.target.closest("[data-action]")?.dataset.action;
+  if (!action) return;
+  const item = describe(selection[0])?.item;
+  if (action.startsWith("select ")) { select(action.slice(7)); show(); }
+  if (action === "bridge") change("Bridge added over the canal", () => { item.type = "Bridge"; });
+  if (action === "join") { change("Ends joined in track D", () => { route.gapClosed = true; }); selection = []; show(); }
+  if (action === "fit") change("Curve fitted to the sources", () => { if (selection[0].endsWith(`:${mainCurve}`)) item.radius = 1598; else route.driftFixed = true; });
+  if (action === "fit-gradient") change("Gradient fitted to the sources", () => { const index = +selection[0].split(":")[1]; route.vertices[index] = [...importedVertices[index]]; route.vertices[index + 1] = [...importedVertices[index + 1]]; });
+  if (action === "footprint") change(`${item.name} moved to its footprint`, () => { item.offset = 0; });
+  if (action === "test-here") { testDrive.from = item.station === "Sète" ? "Sète, B" : item.name; testDrive.direction = item.station === "Sète" ? -1 : 1; show(); showTest(true); }
+  if (action === "delete") {
+    const removable = selection.filter(id => /^(platform|object):/.test(id));
+    if (!removable.length) { message = "The mockup only deletes platforms and objects"; return show(); }
+    change(`${removable.length} deleted`, () => { for (const id of removable) { const [kind, name] = id.split(":"); route[`${kind}s`] = route[`${kind}s`].filter(entry => entry.id !== name); } });
+    selection = []; show();
+  }
+  if (action === "cut" || action === "swap") { message = action === "cut" ? "Click where to cut" : "Branches swapped"; if (action === "cut") tool = "Cut"; show(); }
+};
+element("problem-list").onclick = event => {
+  const target = event.target.closest("[data-problem]")?.dataset.problem, problem = problems().find(entry => entry.target === target);
+  if (!problem) return;
+  select(target); goTo(problem.kilometre, 0, 0.4); show();
+};
+
+/* View: drag to move, wheel to zoom, click to select, Shift to add. */
+let drag = null;
+const view = element("view");
+const viewPoint = event => { const bounds = view.getBoundingClientRect(); return [event.clientX - bounds.left, event.clientY - bounds.top]; };
+function groundPoint([x, y]) {
+  const { width, height } = viewSize();
+  if (!camera.isTilted) return [camera.east + (x - width / 2) * camera.scale, camera.north - (y - height / 2) * camera.scale];
+  const up = (height / 2 - y) / focal, distance = camera.scale * focal, forward = distance * up / Math.max(0.02, Math.sin(tilt) - up * Math.cos(tilt)), right = (x - width / 2) / focal * (distance + forward * Math.cos(tilt));
+  return [camera.east + forward * Math.sin(camera.heading) + right * Math.cos(camera.heading), camera.north + forward * Math.cos(camera.heading) - right * Math.sin(camera.heading)];
+}
+view.onpointerdown = event => {
+  if (isEmpty || event.target.closest("label, button")) return;
+  view.setPointerCapture(event.pointerId);
+  drag = { from: viewPoint(event), east: camera.east, north: camera.north, target: event.target.closest("[data-select]")?.dataset.select, handle: event.target.dataset.handle, before: JSON.stringify(route), hasMoved: false };
+};
+view.onpointermove = event => {
+  if (isEmpty) return;
+  const point = viewPoint(event), ground = groundPoint(point);
+  if (drag) {
+    if (Math.hypot(point[0] - drag.from[0], point[1] - drag.from[1]) > 4) drag.hasMoved = true;
+    if (drag.hasMoved && drag.handle) {
+      const kilometre = +drag.handle, curve = route.layout[mainCurve], share = (kilometre - curve.start + 0.1) / (curve.end - curve.start + 0.2);
+      curve.radius = Math.round(clamp(mainRadius + (nearest(...ground).side + trackGap(kilometre) / 2) / 0.155 / Math.sin(Math.PI * share) ** 2, 1450, 1750));
+      showProperties(); showProblems(); return draw();
+    }
+    if (drag.hasMoved) {
+      const start = groundPoint(drag.from);
+      camera.east += start[0] - ground[0]; camera.north += start[1] - ground[1]; drag.from = point;
+      return draw();
+    }
+  }
+  const place = nearest(...ground);
+  pointed = Math.abs(place.side) < 60 * camera.scale ? place.kilometre : null;
+  showStatus(ground); draw();
+};
+view.onpointerup = event => {
+  if (!drag) return;
+  const { hasMoved, handle, before, target } = drag;
+  drag = null;
+  if (handle) { if (JSON.stringify(route) !== before) { undoStack.push(["Radius changed", before]); redoStack = []; message = "Radius changed"; } return show(); }
+  if (hasMoved) return show();
+  const ground = groundPoint(viewPoint(event)), place = nearest(...ground);
+  if (tool === "Object") { change("Lamp post placed", () => { route.objects.push({ id: `o${Date.now()}`, name: "Lamp post", model: "structures/platform-lamp", kilometre: place.kilometre, side: place.side, length: 1.5, width: 1.5, height: 5, rotation: 0 }); }); select(`object:${route.objects.at(-1).id}`); return show(); }
+  if (tool !== "Select") { message = `${tool}: KP ${kilometrePoint(place.kilometre)}, not simulated in the mockup`; return show(); }
+  select(target, event.shiftKey); message = ""; show();
+};
+view.onpointerleave = () => { pointed = null; if (!isEmpty) draw(); };
+view.addEventListener("wheel", event => {
+  if (isEmpty) return;
+  event.preventDefault();
+  const before = groundPoint(viewPoint(event));
+  camera.scale = clamp(camera.scale * 1.18 ** Math.sign(event.deltaY), 0.06, 14);
+  const after = groundPoint(viewPoint(event));
+  camera.east += before[0] - after[0]; camera.north += before[1] - after[1];
+  showStatus(before); draw();
+}, { passive: false });
+
+/* Profile: click to centre the view, drag a point to change a height, wheel to zoom. */
+const chart = element("profile-chart");
+let vertexDrag = null;
+const chartPoint = event => { const bounds = chart.getBoundingClientRect(); return [event.clientX - bounds.left, event.clientY - bounds.top]; };
+chart.onpointerdown = event => {
+  if (isEmpty) return;
+  const vertex = event.target.dataset?.vertex, target = event.target.closest("[data-select]")?.dataset.select;
+  if (vertex !== undefined) { const frame = profileFrame(); chart.setPointerCapture(event.pointerId); vertexDrag = { index: +vertex, before: JSON.stringify(route), heightAt: frame.heightAt, exaggeration: profileView.exaggeration }; profileView.exaggeration = frame.exaggeration; return; }
+  if (target) { select(target, event.shiftKey); return show(); }
+  const kilometre = clamp(profileFrame().kilometreAt(chartPoint(event)[0]), lineStart, lineEnd);
+  goTo(kilometre); showStatus(); draw();
+};
+chart.onpointermove = event => {
+  if (isEmpty) return;
+  if (vertexDrag) {
+    route.vertices[vertexDrag.index][1] = Math.round(clamp(vertexDrag.heightAt(chartPoint(event)[1]), -5, 40) * 100) / 100;
+    showProblems(); showProperties(); return draw();
+  }
+  const kilometre = profileFrame().kilometreAt(chartPoint(event)[0]);
+  pointed = kilometre > lineStart && kilometre < lineEnd ? kilometre : null;
+  if (pointed !== null) showStatus(at(pointed, 0));
+  draw();
+};
+chart.onpointerup = () => { if (!vertexDrag) return; const { before, exaggeration } = vertexDrag; vertexDrag = null; profileView.exaggeration = exaggeration; if (JSON.stringify(route) !== before) { undoStack.push(["Height changed", before]); redoStack = []; message = "Height changed"; } show(); };
+chart.onpointerleave = view.onpointerleave;
+chart.addEventListener("wheel", event => {
+  if (isEmpty) return;
+  event.preventDefault();
+  const frame = profileFrame(), centre = frame.kilometreAt(chartPoint(event)[0]), factor = 1.18 ** Math.sign(event.deltaY);
+  element("follow").checked = false;
+  profileView.start = clamp(centre - (centre - frame.start) * factor, lineStart, lineEnd - 0.05); profileView.end = clamp(centre + (frame.end - centre) * factor, profileView.start + 0.05, lineEnd);
+  drawProfile();
+}, { passive: false });
+element("follow").onchange = draw;
+element("exaggeration").onchange = event => { profileView.exaggeration = clamp(Math.round(Number(event.target.value)) || 0, 0, 1000); event.target.blur(); draw(); };
+element("fit-height").onclick = () => { profileView.exaggeration = 0; draw(); };
+
+/* Bars, layers, menus. */
+element("modes").onclick = event => { const button = event.target.closest("[data-mode]"); if (button) { mode = button.dataset.mode; tool = "Select"; message = ""; if (mode === "profile") element("profile").hidden = false; show(); } };
+element("tool-bar").onclick = event => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  if (button.dataset.tool) { tool = button.dataset.tool; message = ""; }
+  if (button.dataset.terrain) terrainShown = button.dataset.terrain;
+  if (button.id === "propose") message = "Nothing new to lay";
+  show();
+};
+element("views").onclick = event => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  if (button.id === "frame") frameSelection();
+  else { camera.isTilted = button.dataset.view === "3d"; if (camera.isTilted) { const place = nearest(camera.east, camera.north); camera.heading = linePoint(place.kilometre)[2] - 0.45; camera.scale = Math.min(camera.scale, 0.6); } }
+  show();
+};
+element("panels").onclick = event => { const button = event.target.closest("button"); if (button) { element(button.dataset.panel).hidden = !element(button.dataset.panel).hidden; show(); } };
+for (const button of document.querySelectorAll("[data-close]")) button.onclick = () => { element(button.dataset.close).hidden = true; show(); };
+element("layer-list").onclick = event => {
+  const line = event.target.closest("[data-layer]");
+  if (!line) return;
+  const item = layer(line.dataset.layer);
+  if (event.target.type === "checkbox") item.on = event.target.checked;
+  currentLayer = item.id; showLayers(); element("layer-list").querySelector(".details").scrollIntoView({ block: "nearest" }); draw();
+};
+element("layer-list").oninput = event => { if (event.target.id !== "opacity") return; const item = layer(currentLayer); item.opacity = +event.target.value; element("layer-list").querySelector(`[data-layer="${item.id}"] .value`).textContent = `${item.opacity} %`; draw(); };
+element("undo").onclick = () => travel(undoStack, redoStack, "Undone");
+element("redo").onclick = () => travel(redoStack, undoStack, "Redone");
+const save = () => { saved = JSON.stringify(route); saveFailure = ""; savedAt = new Date().toTimeString().slice(0, 5); message = ""; show(); };
+element("save").onclick = save;
+element("import").onclick = element("import-first").onclick = () => location.href = `editor-import.html${isEmpty ? "" : "?again=1"}`;
+element("menu").onclick = () => element("menu-dialog").showModal();
+element("menu-close").onclick = () => element("menu-dialog").close();
+for (const button of document.querySelectorAll("[data-leave]")) button.onclick = () => {
+  element("menu-dialog").close();
+  if (!isUnsaved()) return location.href = "launcher.html";
+  element("leave-text").textContent = `${undoStack.length} change${undoStack.length === 1 ? "" : "s"} to ${route.name} since the last save.`;
+  element("leave").showModal();
+};
+element("leave-cancel").onclick = () => element("leave").close();
+element("leave-discard").onclick = () => location.href = "launcher.html";
+element("leave-save").onclick = () => { save(); location.href = "launcher.html"; };
+
+/* Test drive. */
+const testPlatforms = ["Frontignan, V1", "Frontignan, V2", "Sète, A", "Sète, B", "Sète, C", "Sète, D"];
+function testProblem() {
+  const isAtSete = testDrive.from.startsWith("Sète");
+  if (isAtSete === (testDrive.direction === 1)) return testDrive.direction === 1 ? "The route ends 1 km after Sète. Choose the other direction." : "The route ends 800 m after Frontignan. Choose the other direction.";
+  if (!route.gapClosed && [testDrive.from, testDrive.to].includes("Sète, D")) return "Track D has a gap at KP 104.210.";
+  return "";
+}
+function showTest(isOpen = !element("test-popover").hidden) {
+  element("test-popover").hidden = !isOpen;
+  element("test-choose").setAttribute("aria-expanded", isOpen);
+  const ends = testPlatforms.filter(name => name.startsWith(testDrive.direction === 1 ? "Sète" : "Frontignan"));
+  if (!ends.includes(testDrive.to)) testDrive.to = ends[testDrive.direction === 1 ? 1 : 0];
+  const options = (values, value) => values.map(name => `<option ${name === value ? "selected" : ""}>${name}</option>`).join("");
+  element("test-from").innerHTML = options(testPlatforms, testDrive.from);
+  element("test-to").innerHTML = options(ends, testDrive.to);
+  element("test-choice").textContent = testDrive.from;
+  for (const button of element("test-direction").children) button.setAttribute("aria-pressed", +button.dataset.direction === testDrive.direction);
+  const problem = testProblem();
+  element("test-message").className = problem ? "note failed" : "note muted";
+  element("test-message").textContent = problem || "Path set through every switch. No need to save first.";
+  element("test-go").disabled = problem !== "";
+  const button = element("test-choose").getBoundingClientRect();
+  element("test-popover").style.right = `${Math.max(8, innerWidth - button.right)}px`;
+}
+function startTest() {
+  if (!element("test").hidden) { element("test").hidden = true; element("test").querySelector("iframe").removeAttribute("src"); return; }
+  if (testProblem()) return showTest(true);
+  showTest(false);
+  element("test-title").textContent = `Test drive: ${testDrive.from} to ${testDrive.to}`;
+  element("test").querySelector("iframe").src = "driving.html";
+  element("test").hidden = false;
+}
+element("test-choose").onclick = () => showTest(element("test-popover").hidden);
+element("test-start").onclick = element("test-go").onclick = element("test-stop").onclick = startTest;
+element("test-from").onchange = event => { testDrive.from = event.target.value; testDrive.direction = testDrive.from.startsWith("Sète") ? -1 : 1; showTest(); };
+element("test-to").onchange = event => { testDrive.to = event.target.value; showTest(); };
+element("test-direction").onclick = event => { const button = event.target.closest("button"); if (button) { testDrive.direction = +button.dataset.direction; showTest(); } };
+addEventListener("pointerdown", event => { if (!element("test-popover").hidden && !event.target.closest("#test-popover, #test-choose, #test-start")) showTest(false); });
+
+addEventListener("keydown", event => {
+  if (document.querySelector("dialog[open]")) return;
+  const isTesting = !element("test").hidden;
+  if (isTesting) { if (event.key === "F9" || event.key === "Escape") { event.preventDefault(); startTest(); } return; }
+  const command = event.ctrlKey && { z: "undo", y: "redo", s: "save", i: "import" }[event.key.toLowerCase()];
+  if (command) { event.preventDefault(); return element(command).click(); }
+  if (event.ctrlKey || event.altKey || event.metaKey) return;
+  const isTyping = event.target.matches("input[type=text], select");
+  if (isTyping && !/^F\d/.test(event.key)) { if (event.key === "Escape") { event.target.blur(); showProperties(); } return; }
+  if (event.key === "Escape") {
+    event.preventDefault();
+    if (!element("test-popover").hidden) showTest(false);
+    else if (tool !== "Select") { tool = "Select"; message = ""; show(); }
+    else if (selection.length) { selection = []; show(); }
+    else element("menu").click();
+    return;
+  }
+  if (event.key === "Delete") return element("property-body").querySelector("[data-action=delete]")?.click();
+  const shortcut = document.querySelector(`[data-key="${CSS.escape(/^F\d/.test(event.key) ? event.key : event.key.toLowerCase())}"]`);
+  if (shortcut) { event.preventDefault(); shortcut.click(); }
+});
+addEventListener("resize", draw);
+
+/* States of the mockup, also with ?state= in the address. */
+const original = JSON.stringify(route);
+function showState(state) {
+  route = JSON.parse(original); saved = original; undoStack = []; redoStack = []; message = ""; saveFailure = ""; isEmpty = false; mode = "track"; tool = "Select"; terrainShown = "Adapted terrain";
+  showTest(false); selection = []; camera.isTilted = false; profileView.exaggeration = 0; element("follow").checked = true;
+  for (const id of ["layers", "properties", "problems", "profile"]) element(id).hidden = false;
+  const edited = () => change("Cant changed", () => { route.layout[mainCurve].cant = 120; });
+  goTo(97.77, 10, 0.55);
+  if (state === "problem") { selection = ["structure:canal"]; edited(); message = ""; }
+  if (state === "arc") { selection = [`layout:V1:${mainCurve}`]; goTo(99.1, 30, 0.7); change("Radius changed", () => { route.layout[mainCurve].radius = 1612; }); }
+  if (state === "segment") { selection = ["segment:18"]; goTo(98.01, 0, 0.2); }
+  if (state === "switch") { selection = ["switch:31"]; goTo(98.0, 0, 0.16); }
+  if (state === "platform") { selection = ["platform:f2"]; goTo(97.55, 0, 0.6); }
+  if (state === "object") { mode = "scenery"; selection = ["object:o1"]; goTo(97.7, 12, 0.18); }
+  if (state === "several") { selection = ["layout:V1:2", "layout:V2:2", "switch:31", "platform:f2"]; goTo(97.85, 0, 0.7); edited(); message = ""; }
+  if (state === "profile") { mode = "profile"; selection = ["gradient:3"]; goTo(97.75, 0, 0.9); }
+  if (state === "terrain") { mode = "terrain"; terrainShown = "Difference"; goTo(97.86, 0, 0.45); }
+  if (state === "3d") { selection = ["object:o1"]; camera.isTilted = true; goTo(97.72, 8, 0.24); }
+  if (state === "save-failed") { edited(); saveFailure = "The disk is full. The last saved version is intact."; }
+  if (state === "empty") isEmpty = true;
+  if (state === "none") frameSelection();
+  show();
+  if (state === "none") { frameSelection(); show(); }
+  if (state === "choosing") showTest(true);
+  if (state === "testing") startTest();
+}
+element("state").onchange = event => { showState(event.target.value); event.target.blur(); };
+element("state").value = new URLSearchParams(location.search).get("state") ?? "problem";
+showState(element("state").value);
+</script>
+</body>
+</html>
