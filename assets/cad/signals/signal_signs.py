@@ -57,15 +57,13 @@ CUT_END = [[(-0.31, -0.31), (0.32, -0.31), (0.32, 0.31), (0.1, 0.31), (0.1, -0.0
 CHEVRON = [(-0.72, 0.42), (0, -0.34), (0.72, 0.42), (0.72, 0.02), (0, -0.74), (-0.72, 0.02)]
 
 
-def board(structure, half, ground, level, border=None, corner=0.02, is_diamond=False):
+def board(structure, half, ground, level, border=None, corner=0.02):
     """Folded sheet on two rails. `border`: material, distance to the edge and width."""
     half_x, half_h = half
     steps = (4, 2, 1)[level]
 
     def outline(inset):
         points = rounded_rectangle(half_x - inset, inset - half_h, half_h - inset, max(0.004, corner - inset * 0.5), steps)
-        if is_diamond:
-            points = [((x - h) * 0.70711, (x + h) * 0.70711) for x, h in points]
         return points
 
     if level == 2:
@@ -74,7 +72,7 @@ def board(structure, half, ground, level, border=None, corner=0.02, is_diamond=F
     else:
         structure.add("plate_back", prism("b", outline(0), (BACK, FACE - 0.001)), plain=True)
         structure.add(ground, prism("b", outline(0), (FACE - 0.001, FACE)), plain=True)
-        reach = 0.6 if is_diamond else 0.86
+        reach = 0.86
         for h in (-0.5 * half_h, 0.5 * half_h):
             structure.add("galvanised_steel", box((-reach * half_x, reach * half_x), (0, BACK), (h - 0.015, h + 0.015)))
     if border:
@@ -104,12 +102,12 @@ def text_node(name, half, ground, level):
     return node.assembly()
 
 
-def model(name, half, ground, border=None, text=None, node=None, is_diamond=False, corner=0.02, shapes=()):
+def model(name, half, ground, border=None, text=None, node=None, corner=0.02, shapes=()):
     """`shapes`: material, outlines and layer. `node`: name and half size of the rectangle to write on."""
 
     def at_level(level):
         structure = Structure(name, level)
-        board(structure, half, ground, level, border, corner, is_diamond)
+        board(structure, half, ground, level, border, corner)
         for material, outlines, layer in shapes:
             draw(structure, material, outlines, half[0], level, layer)
         if text:
@@ -182,7 +180,7 @@ MODELS = {
     "plate_pr": model("plate_pr", MAST_PLATE, BLACK, text=letters("PR", 0.12, 0.011), corner=0.006),
     "plate_a": model("plate_a", MAST_PLATE, WHITE, BLACK_EDGE, text=letters("A", 0.18, 0.014), corner=0.006),
     "plate_name": model("plate_name", (0.11, 0.075), WHITE, node=("plate_text", (0.1, 0.06)), corner=0.006),
-    "sign_announcement": model("sign_announcement", (0.325, 0.325), CREAM, (BLACK, 0.006, 0.014), node=("sign_text", (0.21, 0.17)), is_diamond=True),
+    "sign_announcement": model("sign_announcement", (0.3, 0.3), CREAM, (BLACK, 0.0, 0.03), node=("sign_text", (0.23, 0.2))),
     "sign_start": model("sign_start", SQUARE, BLACK, WHITE_EDGE, node=("sign_text", (0.2, 0.17))),
     "sign_zone_start": model("sign_zone_start", SQUARE, BLACK, WHITE_EDGE, text=letters("Z", 0.28, 0.025)),
     "sign_zone_end": model("sign_zone_end", SQUARE, BLACK, WHITE_EDGE, text=letters("R", 0.28, 0.025)),

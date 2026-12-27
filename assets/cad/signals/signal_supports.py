@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from signal_shapes import bolt, box, ladder, lettering, prism, rounded_rectangle  # noqa: E402
-from structure_shapes import Structure, pipe, round_bar  # noqa: E402
+from structure_shapes import Structure, arc, pipe, round_bar  # noqa: E402
 
 # The game stands them at the foot of the ballast, this far below the top of the rails.
 GROUND = 0.75
@@ -18,12 +18,19 @@ DWARF_FRONT = 0.09
 # Middle of its Nf plate.
 DWARF_NF = (-0.122, DWARF_TOP - 0.105)
 SIGN_POST_FRONT = 0.055
-POST_TOP = 8.5
+GANTRY = "gantry_steel"
+# The beam starts 7.75 m above the rails: the wires of the catenary go up to 6.9 m.
+POST_TOP = 7.75 + GROUND
+END_PANEL = 0.34
 BEAM_LENGTH, BEAM_DEPTH, BEAM_HALF = 3.0, 0.7, 0.42
 BEAM_FRONT = BEAM_HALF + 0.09
-HANGER_FLOOR = -1.5
+# Above the beam: floor of the walkway, then its rails above that floor.
+WALKWAY_FLOOR = 0.1
+RAILS = (1.05, 0.55)
+RAIL_LINE = BEAM_FRONT + 0.003
+HANGER_FLOOR = -2.0
 HANGER_HEAD = (0, 0.6, HANGER_FLOOR)
-HANGER_PLATES = (-0.65, 0.86)
+HANGER_PLATES = (-0.66, 0.86)
 
 
 def channel(web_at, facing, half_width, flange, thickness):
@@ -140,124 +147,162 @@ def sign_post(level):
 
 
 def gantry_post(level):
-    """Column of a gantry. The bracket under the beam is on +x: turn the second post half a turn."""
+    """Column of a gantry, the same on both sides of it, with the end panels of the beam that it carries."""
     structure = Structure("gantry_post", level)
-    half, low = 0.25, 0.1
-    concrete_block(structure, 0.6, 0.6, 0.06, 1.0)
-    battened_column(structure, "gantry_steel", half, half, low, POST_TOP - 0.02, 0.9, level)
-    structure.add("gantry_steel", box((-0.3, 0.3), (-BEAM_FRONT, BEAM_FRONT), (POST_TOP - 0.03, POST_TOP)))
+    half_x, half_b, low = 0.28, 0.32, 0.1
+    concrete_block(structure, 0.55, 0.6, 0.06, 1.0)
+    top = POST_TOP - 0.025
     if level == 2:
+        structure.add(GANTRY, box((-half_x, half_x), (-half_b, half_b), (low, POST_TOP)))
         return structure
-    for b in (0.01 - half, half - 0.01):
-        structure.add("gantry_steel", prism("b", [(half, POST_TOP - 0.75), (half + 0.75, POST_TOP - 0.08), (half + 0.75, POST_TOP), (half, POST_TOP)], (b - 0.006, b + 0.006)))
-    for x in (0.01 - half, half - 0.01):
+    # Welded H section: the flanges look along the track, the web is seen from the side.
+    for side in (-1, 1):
+        structure.add(GANTRY, box((-half_x, half_x), sorted((side * half_b, side * (half_b - 0.02))), (low, top)))
+    structure.add(GANTRY, box((-0.0075, 0.0075), (0.02 - half_b, half_b - 0.02), (low, top)))
+    inside = half_b - 0.02
+    for h in (1.5, 3.1, 4.7, 6.3, 7.7):
         for side in (-1, 1):
-            edge = side * half
-            structure.add("gantry_steel", prism("x", [(edge, POST_TOP - 0.4), (side * BEAM_FRONT, POST_TOP - 0.03), (edge, POST_TOP - 0.03)], (x - 0.006, x + 0.006)))
-    structure.add("gantry_steel", prism("b", [(half, POST_TOP - 0.75), (half + 0.75, POST_TOP - 0.08), (half + 0.75, POST_TOP - 0.068), (half, POST_TOP - 0.738)], (-half, half)))
-    structure.add("gantry_steel", box((-0.42, 0.42), (-0.42, 0.42), (0.06, 0.1)))
-    ladder(structure, "galvanised_steel", (-0.62, 0, 0.0), (-0.45, 0, POST_TOP + BEAM_DEPTH + 0.9), 0.2, level, (0, 1, 0))
-    for h in (2.2, 4.8, 7.4):
-        for b in (-0.2, 0.2):
-            structure.add("galvanised_steel", round_bar((-half, b, h), (-0.6 + h * 0.017, b, h), 0.014, 6 if level == 0 else 3))
-    if level == 0:
-        for x in (-0.34, 0.34):
-            for b in (-0.34, 0.34):
-                structure.add("galvanised_steel", bolt((x, b, 0.1), (0, 0, 1), 0.035, 0.03), bolt((x, b, 0.1), (0, 0, 1), 0.018, 0.08))
-        for axis in "bx":
-            for sign in (-1, 1):
-                structure.add("gantry_steel", prism(axis, [(sign * half, 0.1), (sign * 0.4, 0.1), (sign * half, 0.42)], (-0.006, 0.006)))
+            structure.add(GANTRY, box(sorted((side * 0.0075, side * (half_x - 0.015))), (-inside, inside), (h, h + 0.012)))
+    structure.add(GANTRY, box((-0.4, 0.4), (-0.44, 0.44), (0.06, low)))
+    # Bearing plate, then the panels that close the ends of the two girders.
+    structure.add(GANTRY, box((-END_PANEL, END_PANEL), (-BEAM_FRONT - 0.01, BEAM_FRONT + 0.01), (top, POST_TOP - 0.002)))
+    crown = POST_TOP + BEAM_DEPTH
+    for side in (-1, 1):
+        web = side * (BEAM_HALF + 0.006)
+        structure.add(GANTRY, box((-END_PANEL, END_PANEL), sorted((web, web + side * 0.012)), (POST_TOP, crown)))
+        structure.add(GANTRY, box((-END_PANEL, END_PANEL), sorted((side * (BEAM_HALF - 0.12), side * (BEAM_FRONT + 0.006))), (crown + 0.001, crown + 0.013)))
+        for x in (-END_PANEL, END_PANEL - 0.012):
+            structure.add(GANTRY, box((x, x + 0.012), sorted((web + side * 0.012, web + side * 0.085)), (POST_TOP, crown)))
+    # The landing at the end of the walkway, and the rails that close it.
+    floor = crown + WALKWAY_FLOOR
+    structure.add("signal_platform", box((-END_PANEL, END_PANEL), (-0.5, 0.5), (floor - 0.034, floor - 0.004)))
+    sides = 8 if level == 0 else 4
+    for h in RAILS:
+        structure.add(GANTRY, round_bar((0.02, -RAIL_LINE, floor + h), (0.02, RAIL_LINE, floor + h), 0.017, sides))
+    # Ladder along the rear flange, up to the walkway.
+    rear = -BEAM_FRONT - 0.26
+    ladder(structure, GANTRY, (0, rear, 0.0), (0, rear, floor + 0.95), 0.2, level)
+    for h in (1.2, 3.6, 6.0):
+        for x in (-0.2, 0.2):
+            structure.add(GANTRY, round_bar((x, -half_b, h), (x, rear, h), 0.014, 6 if level == 0 else 3))
+    for x in (-0.2, 0.2):
+        structure.add(GANTRY, round_bar((x, -BEAM_FRONT, POST_TOP + 0.35), (x, rear, POST_TOP + 0.35), 0.014, 6 if level == 0 else 3))
+    if level:
+        return structure
+    for h in [2.6 + 0.8 * index for index in range(7)] + [POST_TOP + 0.9]:
+        hoop = [(across, rear - up, h) for across, up in arc((0, 0.06), 0.33, 0, 180, 12)]
+        structure.add(GANTRY, pipe([(0.2, rear, h), *hoop, (-0.2, rear, h)], 0.009, 6))
+    for angle in (30, 90, 150):
+        x, b = arc((0, 0.06), 0.32, angle, angle + 1, 1)[0]
+        structure.add(GANTRY, round_bar((x, rear - b, 2.6), (x, rear - b, POST_TOP + 0.9), 0.009, 6))
+    for x in (-0.33, 0.33):
+        for b in (-0.36, 0.36):
+            structure.add("galvanised_steel", bolt((x, b, low), (0, 0, 1), 0.035, 0.03), bolt((x, b, low), (0, 0, 1), 0.018, 0.08))
+    for side in (-1, 1):
+        for x in (-0.14, 0.14):
+            structure.add(GANTRY, prism("x", [(side * half_b, low), (side * 0.43, low), (side * half_b, 0.4)], (x - 0.006, x + 0.006)))
+        structure.add("galvanised_steel", *(bolt((x, side * (BEAM_HALF + 0.018), POST_TOP + h), (0, side, 0), 0.014, 0.012) for x in (-0.24, -0.08, 0.08, 0.24) for h in (0.08, 0.62)))
+    # Cables of the signals, in a duct down the web.
+    structure.add("signal_mast", box((0.0075, 0.1), (-0.12, 0.06), (0.6, POST_TOP - 0.1)))
+    structure.add("signal_cable", *(pipe([(0.05, b, 0.62), (0.06, b, 0.3), (0.12, b * 1.5, -0.05)], 0.017, 8) for b in (-0.08, -0.03, 0.02)))
     return structure
 
 
 def gantry_beam(level):
-    """Two plate girders with oval openings, braced below. The next module starts at x = 3."""
+    """Two plate girders with a solid web, braced together. The next module starts at x = 3."""
     structure = Structure("gantry_beam", level)
     length, depth = BEAM_LENGTH, BEAM_DEPTH
     if level == 2:
-        structure.add("gantry_steel", box((0, length), (-BEAM_HALF - 0.05, BEAM_HALF + 0.05), (0, depth)))
+        structure.add(GANTRY, box((0, length), (-BEAM_HALF - 0.05, BEAM_HALF + 0.05), (0, depth)))
         return structure
-    steps = 8 if level == 0 else 3
-    outline = rounded_rectangle(0.2, depth / 2 - 0.14, depth / 2 + 0.14, 0.139, steps)
-    openings = [[(length * (index + 0.5) / 4 + x, h) for x, h in outline] for index in range(4)]
     for side in (-1, 1):
         web = side * BEAM_HALF
-        structure.add("gantry_steel", prism("b", [(0, 0), (length, 0), (length, depth), (0, depth)], (web - 0.006, web + 0.006), openings), plain=True)
+        structure.add(GANTRY, box((0, length), (web - 0.006, web + 0.006), (0.016, depth - 0.016)))
         for low in (0, depth - 0.016):
-            structure.add("gantry_steel", box((0, length), (web - 0.09, web + 0.09), (low, low + 0.016)))
-        for x in (0.0, length / 2, length) if level == 0 else ():
+            structure.add(GANTRY, box((0, length), (web - 0.09, web + 0.09), (low, low + 0.016)))
+        for x in (0.75, 1.5, 2.25) if level == 0 else ():
             for face in (-1, 1):
-                edge = sorted((web + face * 0.006, web + face * 0.085))
-                structure.add("gantry_steel", box((max(0, x - 0.006), min(length, x + 0.006)), edge, (0.016, depth - 0.016)))
+                structure.add(GANTRY, box((x - 0.005, x + 0.005), sorted((web + face * 0.006, web + face * 0.08)), (0.016, depth - 0.016)))
     inside = BEAM_HALF - 0.006
     for x in (0.05, length / 2, length - 0.05):
-        structure.add("gantry_steel", box((x - 0.04, x + 0.04), (-inside, inside), (0.02, 0.1)))
+        structure.add(GANTRY, box((x - 0.04, x + 0.04), (-inside, inside), (0.02, 0.1)))
     for start, end, side in ((0.05, length / 2, 1), (length / 2, length - 0.05, -1)):
-        structure.add("gantry_steel", round_bar((start, -side * inside, 0.06), (end, side * inside, 0.06), 0.03, 4))
+        structure.add(GANTRY, round_bar((start, -side * inside, 0.06), (end, side * inside, 0.06), 0.03, 4))
     if level == 0:
-        for side in (-1, 1):
-            for x in (0.06, length - 0.06):
-                structure.add("gantry_steel", box((x - 0.06, x + 0.06), sorted((side * (BEAM_HALF + 0.006), side * (BEAM_HALF + 0.018))), (0.06, depth - 0.06)))
-                structure.add("galvanised_steel", *(bolt((x, side * (BEAM_HALF + 0.018), 0.12 + 0.092 * row), (0, side, 0), 0.014, 0.012) for row in range(6)))
+        # Tray of the cables between the girders.
+        structure.add("galvanised_steel", box((0, length), (-0.3, -0.05), (0.13, 0.135)), *(box((0, length), (b - 0.002, b + 0.002), (0.135, 0.19)) for b in (-0.3, -0.05)))
+        structure.add("signal_cable", *(round_bar((0, b, 0.155), (length, b, 0.155), radius, 8) for b, radius in ((-0.26, 0.018), (-0.21, 0.016), (-0.165, 0.02), (-0.11, 0.014))))
     return structure
 
 
 def gantry_walkway(level):
-    """Grating on top of the beam, with a railing on both sides. The last post belongs to the next module."""
+    """Grating above the beam, with a railing on both sides whose posts go down to its foot."""
     structure = Structure("gantry_walkway", level)
-    length, half = BEAM_LENGTH, 0.5
-    structure.add("signal_platform", box((0, length), (-half, half), (0, 0.03)))
+    length, half, floor = BEAM_LENGTH, 0.5, WALKWAY_FLOOR
+    structure.add("signal_platform", box((0, length), (-half, half), (floor - 0.03, floor)))
     sides = (8, 4, 3)[level]
-    for b in (-half + 0.02, half - 0.02):
-        if level < 2:
-            structure.add("galvanised_steel", box((0, length), (b - 0.004, b + 0.004), (0.03, 0.13)))
-        for h in (1.1, 0.6) if level < 2 else (1.1,):
-            structure.add("galvanised_steel", round_bar((0, b, h), (length, b, h), 0.02, sides))
-        for x in (0, length / 2) if level < 2 else ():
-            structure.add("galvanised_steel", box((x, x + 0.045), (b - 0.02, b + 0.02), (0.0, 1.1)))
+    for x in (0.375, 1.125, 1.875, 2.625) if level < 2 else ():
+        structure.add(GANTRY, box((x - 0.03, x + 0.03), (-half, half), (0.0, floor - 0.03)))
+    for side in (-1, 1):
+        b = side * RAIL_LINE
+        for h in RAILS if level < 2 else RAILS[:1]:
+            structure.add(GANTRY, round_bar((0, b, floor + h), (length, b, floor + h), 0.017, sides))
+        if level == 2:
+            continue
+        for x in (0.75, 2.25):
+            # Angle bars, as high as the beam and its railing together.
+            structure.add(GANTRY, box((x - 0.025, x + 0.025), sorted((b, b + side * 0.007)), (-BEAM_DEPTH + 0.02, floor + RAILS[0])))
             if level == 0:
-                structure.add("galvanised_steel", box((x - 0.02, x + 0.08), (b - 0.04, b + 0.03), (0.03, 0.04)))
+                structure.add(GANTRY, box((x - 0.025, x - 0.018), sorted((b, b - side * 0.035)), (0.02, floor + RAILS[0])))
+                structure.add("galvanised_steel", *(bolt((x, b + side * 0.007, h), (0, side, 0), 0.012, 0.01) for h in (-BEAM_DEPTH + 0.06, -0.05, floor + RAILS[0] - 0.03, floor + RAILS[1])))
+    if level == 0:
+        for b in (-half, half):
+            structure.add(GANTRY, box((0, length), (b - 0.004, b + 0.004), (floor - 0.04, floor + 0.08)))
     return structure
 
 
 def gantry_hanger(level):
     """Basket in front of the beam: the target stands on its floor, the plates are on its left."""
     structure = Structure("gantry_hanger", level)
-    left, right, rear, front, floor = -0.8, 0.56, 0.05, 1.0, HANGER_FLOOR
-    steel = "galvanised_steel"
+    left, right, rear, front, floor = -0.8, 0.52, 0.06, 1.0, HANGER_FLOOR
+    plate_x, plate_b = HANGER_PLATES
     structure.add("signal_platform", box((left, right), (rear, front), (floor - 0.006, floor)))
-    structure.add(steel, box((left, right), (front - 0.012, front), (floor - 0.12, floor + 0.05)))
-    bars = [((left + 0.03, rear + 0.04), 0.7), ((right - 0.03, rear + 0.04), 0.7), ((HANGER_PLATES[0], HANGER_PLATES[1] - 0.045), 1.2), ((right - 0.03, 0.5), 0.35)]
-    for (x, b), top in bars:
-        structure.add(steel, box((x - 0.035, x + 0.035), (b - 0.035, b + 0.035), (floor, top)))
+    structure.add(GANTRY, box((left, right), (front - 0.01, front), (floor - 0.13, floor + 0.05)))
+    uprights = [((left + 0.03, rear + 0.03), 0.6), ((right - 0.03, rear + 0.03), 0.6), ((plate_x, plate_b - 0.05), 0.1)]
+    for (x, b), top in uprights:
+        if level == 2:
+            structure.add(GANTRY, box((x - 0.03, x + 0.03), (b - 0.03, b + 0.03), (floor, top)))
+            continue
+        # Angle bars.
+        turn = 1 if x < 0 else -1
+        edge = x - turn * 0.03
+        structure.add(GANTRY, box(sorted((edge, edge + turn * 0.006)), (b - 0.03, b + 0.03), (floor, top)), box(sorted((edge, edge + turn * 0.06)), (b - 0.03, b - 0.024), (floor, top)))
     if level == 2:
         return structure
-    for x, b in (((left, right), (rear, rear + 0.01)), ((left, left + 0.01), (rear, front)), ((right - 0.01, right), (rear, front))):
-        structure.add(steel, box(x, b, (floor - 0.12, floor + 0.05)))
+    for x, b in (((left, right), (rear, rear + 0.008)), ((left, left + 0.008), (rear, front)), ((right - 0.008, right), (rear, front))):
+        structure.add(GANTRY, box(x, b, (floor - 0.13, floor + 0.05)))
     for x in (left + 0.33, left + 0.8):
-        structure.add(steel, box((x - 0.03, x + 0.03), (rear, front), (floor - 0.07, floor - 0.006)))
+        structure.add(GANTRY, box((x - 0.03, x + 0.03), (rear, front), (floor - 0.07, floor - 0.006)))
     sides = 8 if level == 0 else 4
-    # Ties to the beam, and the guard rails.
-    for (x, b), top in bars[2:]:
-        for h in (0.3, 0.08) if top > 1 else (0.3,):
-            structure.add(steel, round_bar((x, b, h), (x, 0.0, h), 0.022, sides))
-    for h in (-0.5, -1.0):
-        structure.add(steel, round_bar((left + 0.03, rear + 0.04, h), (HANGER_PLATES[0], HANGER_PLATES[1] - 0.045, h), 0.017, sides))
-        structure.add(steel, round_bar((right - 0.03, rear + 0.04, h), (right - 0.03, 0.5, h), 0.017, sides))
-        structure.add(steel, round_bar((right - 0.03, 0.5, h), (right - 0.03, front - 0.03, h - 0.3), 0.017, sides))
-    ladder(structure, steel, (0.1, rear + 0.03, floor), (0.1, rear + 0.03, 1.6), 0.2, level)
+    # Slanted ties from the front of the floor to the beam, and the guard rails.
+    structure.add(GANTRY, round_bar((right - 0.03, front - 0.05, floor + 0.03), (right - 0.03, rear + 0.03, -0.1), 0.02, sides))
+    for h in (-0.02, -0.55, -1.1, -1.6):
+        structure.add(GANTRY, round_bar((left + 0.03, rear + 0.03, h), (plate_x, plate_b - 0.06, h), 0.015, sides))
+    for h in (-0.95, -1.45):
+        structure.add(GANTRY, round_bar((left + 0.03, rear + 0.05, h), (-0.12, rear + 0.05, h), 0.015, sides), round_bar((0.32, rear + 0.05, h), (right - 0.03, rear + 0.05, h), 0.015, sides))
+    ladder(structure, GANTRY, (0.1, rear + 0.05, floor), (0.1, rear + 0.05, 1.7), 0.2, level)
     if level:
         return structure
-    for (x, b), top in bars[:2]:
-        for h in (0.06, 0.62):
-            structure.add(steel, box((x - 0.07, x + 0.07), (0.0, 0.016), (h - 0.06, h + 0.06)))
-            structure.add(steel, *(bolt((x + across, 0.016, h + up), radius=0.011, length=0.01) for across in (-0.05, 0.05) for up in (-0.04, 0.04)))
+    for (x, b), _ in uprights[:2]:
+        for h in (0.06, 0.56):
+            structure.add(GANTRY, box((x - 0.07, x + 0.07), (0.0, 0.036), (h - 0.06, h + 0.06)))
+            structure.add("galvanised_steel", *(bolt((x + across, 0.036, h + up), radius=0.011, length=0.01) for across in (-0.05, 0.05) for up in (-0.04, 0.04)))
     # Cross bars behind the plates.
-    x, b = HANGER_PLATES
-    for h in (-1.02, -0.72, -0.4, -0.06, 0.12, 0.48, 0.65, 1.1):
-        structure.add(steel, box((x - 0.24, x + 0.24), (b - 0.01, b), (h - 0.018, h + 0.018)))
-    structure.add("signal_cable", pipe([(0.35, rear + 0.05, 0.75), (0.36, rear + 0.08, -0.6), (0.3, rear + 0.12, floor + 0.05), (0.05, 0.4, floor + 0.02)], 0.018, 8))
-    structure.add("signal_box", box((0.3, 0.5), (rear + 0.07, rear + 0.2), (-1.0, -0.65)))
+    for h in (-0.52, -0.92, -1.1, -1.24):
+        structure.add(GANTRY, box((plate_x - 0.1, plate_x + 0.1), (plate_b - 0.02, plate_b), (h - 0.018, h + 0.018)))
+    structure.add("signal_cable", pipe([(0.4, rear + 0.05, 0.7), (0.41, rear + 0.08, -0.6), (0.36, rear + 0.12, floor + 0.05), (0.05, 0.4, floor + 0.02)], 0.018, 8))
+    structure.add("signal_box", box((0.3, 0.48), (rear + 0.08, rear + 0.2), (-1.3, -0.95)))
+    structure.add("galvanised_steel", *(bolt((right - 0.1 - 0.4 * index, front, floor - 0.04), radius=0.011, length=0.01) for index in range(4)))
     return structure
 
 
@@ -265,9 +310,12 @@ ATTACHMENTS = {
     "mast": {"head": MAST_HEAD, "sign_1": (0, MAST_FRONT, 3.45), "sign_2": (0, MAST_FRONT, 2.53), "identification": (0, MAST_FRONT, 1.92), "name": (0, MAST_FRONT, 1.695), "block": (0, MAST_FRONT, 1.47)},
     "dwarf_base": {"head": (0, 0, DWARF_TOP), "name": (0.115, DWARF_FRONT, DWARF_NF[1])},
     "sign_post": {"sign_1": (0, SIGN_POST_FRONT, 2.5), "sign_2": (0, SIGN_POST_FRONT, 1.65), "identification": (0, SIGN_POST_FRONT, 1.6), "name": (0, SIGN_POST_FRONT, 1.3)},
-    "gantry_post": {"beam": (-0.3, 0, POST_TOP)},
+    "gantry_post": {"beam": (0, 0, POST_TOP)},
     "gantry_beam": {"start": (0, 0, 0), "end": (BEAM_LENGTH, 0, 0), "walkway": (0, 0, BEAM_DEPTH), "hanger": (BEAM_LENGTH / 2, BEAM_FRONT, 0)},
     "gantry_walkway": {"start": (0, 0, 0), "end": (BEAM_LENGTH, 0, 0)},
-    "gantry_hanger": {"beam": (0, 0, 0), "head": HANGER_HEAD, "sign_1": (*HANGER_PLATES, 0.87), "sign_2": (*HANGER_PLATES, 0.3), "identification": (*HANGER_PLATES, -0.23), "name": (*HANGER_PLATES, -0.63), "block": (*HANGER_PLATES, -0.91)},
+    "gantry_hanger": {
+        "beam": (0, 0, 0), "head": HANGER_HEAD, "sign_1": (-1.18, 0.12, 1.3), "sign_2": (-1.18, 0.12, 0.33),
+        "identification": (*HANGER_PLATES, -0.72), "name": (*HANGER_PLATES, -1.17), "block": (*HANGER_PLATES, -1.42),
+    },
 }  # fmt: skip
 MODELS = {"mast": mast, "dwarf_base": dwarf_base, "sign_post": sign_post, "gantry_post": gantry_post, "gantry_beam": gantry_beam, "gantry_walkway": gantry_walkway, "gantry_hanger": gantry_hanger}
