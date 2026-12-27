@@ -80,6 +80,7 @@ Git LFS works on a public repository, but the free tier stops at 10 GiB of stora
 |---|---|
 | Mid-range card (RTX 3060), 1080p | 60 fps |
 | RTX 4090, 1440p | 144 fps |
+| Graphics memory | fits a card with 8 GB |
 
 With no mid-range card at hand, the working rule is: **at most 4 ms of GPU time per frame, at 1080p on the RTX 4090**. This assumes the 4090 is about four times faster, to be confirmed on a real card before v0.1. Expensive effects are adjustable. The time of each pass is shown in game from batch R1 on.
 
@@ -325,6 +326,8 @@ It grows in parallel with the next stages: Sète - Montpellier, then Montpellier
 ### Later, on request
 
 Non-destructive terrain layers in the editor (see "The terrain follows the rails"), switches thrown by the player, external mods and ECS (after 1.0), multiplayer, VR, replay, turntables, rack railways, ETCS, ray tracing, DLSS.
+
+An option that divides the resolution of the textures by two, only if the game ever needs more than 8 GB of graphics memory (3.8 GB measured on the first section on 2026-12-27).
 
 ## Risks
 
