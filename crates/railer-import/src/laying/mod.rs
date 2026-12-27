@@ -14,6 +14,7 @@ mod partition;
 mod polyline;
 mod profile;
 mod rules;
+mod signals;
 #[cfg(test)]
 mod tests;
 mod vertical;
@@ -31,6 +32,7 @@ use crate::raster::ElevationGrid;
 use graph::{Chain, Graph};
 use horizontal::{HorizontalSources, Identity, LaidChain};
 use official::{OfficialData, track_name};
+pub use signals::{SignalImport, add_signals};
 use vertical::VerticalSources;
 
 /// Usual value for `LayingOptions::rail_height_above_ground`: the bare ground of a LiDAR survey
@@ -144,7 +146,7 @@ pub fn select_line_tracks(tracks: &[Track], line: &str) -> Vec<Track> {
 }
 
 /// Lays the tracks. With a `previous` track, segments and nodes that are still at the same place
-/// keep their identifiers, and platforms stay on their segments.
+/// keep their identifiers, and platforms, signals and signs stay on their segments.
 ///
 /// The same sources always give the same result. A long line takes several seconds.
 pub fn lay_tracks(

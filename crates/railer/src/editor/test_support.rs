@@ -4,6 +4,10 @@ use std::sync::Arc;
 
 use railer_sim::format::route::RouteFile;
 use railer_sim::format::scenery::SceneryFile;
+use railer_sim::format::track::{
+    SegmentId, Sign, SignId, SignKind, Signal, SignalId, SignalKind, SignalMount, TrackFile,
+    TravelDirection,
+};
 use railer_sim::format::{parse, read_file};
 
 use super::document::RouteContent;
@@ -33,17 +37,36 @@ const SCENERY: &str = r#"(
     catenary: [(id: 4, segment: 1, start_distance: 20, end_distance: 280, masts: concrete)],
 )"#;
 
-/// The test route of the game, with some scenery.
+/// The test route of the game, with some scenery, a signal and a sign.
 pub fn sample_content(name: &str) -> RouteContent {
     let route = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/routes/test_route");
     let route_file: RouteFile = read_file(&route.join("route.ron")).unwrap();
+    let mut track: TrackFile = read_file(&route.join("track.ron")).unwrap();
+    track.signals = vec![Signal {
+        id: SignalId(1),
+        name: "C1".to_owned(),
+        kind: SignalKind::ProtectedStop,
+        segment: SegmentId(1),
+        distance: 120.0,
+        direction: TravelDirection::Forward,
+        mount: SignalMount::Left,
+        shows_reduced_speed: Some(30),
+    }];
+    track.signs = vec![Sign {
+        id: SignId(1),
+        kind: SignKind::SpeedAnnounced(60),
+        segment: SegmentId(1),
+        distance: 180.0,
+        direction: TravelDirection::Backward,
+        mount: SignalMount::Right,
+    }];
     let scenery: SceneryFile = parse(SCENERY).unwrap();
     RouteContent {
         route: Arc::new(RouteFile {
             name: name.to_owned(),
             ..route_file
         }),
-        track: Arc::new(read_file(&route.join("track.ron")).unwrap()),
+        track: Arc::new(track),
         scenery: Arc::new(scenery),
     }
 }
