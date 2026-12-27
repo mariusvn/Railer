@@ -14,6 +14,8 @@ use anyhow::ensure;
 use serde::Serialize;
 
 use crate::equipment::air_brake::{FULL_SERVICE_PIPE_BAR, RELEASED_PIPE_BAR};
+use crate::equipment::signal_repetition::SignalRepetitionState;
+use crate::equipment::speed_control::SpeedControlState;
 use crate::equipment::{Equipment, EquipmentSettings, VehicleStatus};
 use crate::format::track::Side;
 use crate::format::vehicle::{CouplerSettings, RunningResistance, VehicleFile};
@@ -32,6 +34,8 @@ pub struct Train {
     pub controls: DriverControls,
     /// The pressure the driver's valve asks of the brake pipe.
     pub equalising_reservoir_bar: f64,
+    /// Turns off the signal repetition and the speed control.
+    pub are_safety_systems_isolated: bool,
 }
 
 /// What moves as one block along the track: a wagon, or a whole articulated trainset.
@@ -90,6 +94,7 @@ impl Train {
             vehicles,
             controls: DriverControls::default(),
             equalising_reservoir_bar: RELEASED_PIPE_BAR,
+            are_safety_systems_isolated: false,
         })
     }
 
@@ -113,6 +118,25 @@ impl Train {
     /// Metres per second, positive along the path.
     pub fn speed(&self) -> f64 {
         self.vehicles[0].speed
+    }
+
+    /// Of the leading cab. Missing when it has none, or when it is isolated.
+    pub fn signal_repetition(&self) -> Option<&SignalRepetitionState> {
+        self.vehicles[0].status.signal_repetition.as_ref()
+    }
+
+    /// Of the leading cab. Missing when it has none, or when it is isolated.
+    pub fn speed_control(&self) -> Option<&SpeedControlState> {
+        self.vehicles[0].status.speed_control.as_ref()
+    }
+
+    /// They then brake as in an emergency and cut the traction, whatever the driver does.
+    pub fn is_stopped_by_safety_systems(&self) -> bool {
+        self.signal_repetition()
+            .is_some_and(|state| state.is_emergency_braking)
+            || self
+                .speed_control()
+                .is_some_and(|state| state.emergency_cause.is_some())
     }
 
     /// As if the driver had held a full service braking for a while. The cylinders still have to

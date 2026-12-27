@@ -1,4 +1,5 @@
-//! The driver's brake valve, and the pressure wave it sends down the train.
+//! The driver's brake valve, the emergency valve of the safety systems, and the pressure wave they
+//! send down the train.
 
 use crate::equipment::air_brake::{FULL_SERVICE_PIPE_BAR, RELEASED_PIPE_BAR};
 use crate::equipment::approach;
@@ -16,7 +17,12 @@ const PRESSURE_WAVE_SPEED: f64 = 250.0;
 pub fn step(world: &mut World) {
     for train in world.trains.values_mut() {
         let reservoir_bar = train.equalising_reservoir_bar;
-        let (target_bar, bar_per_second) = match train.controls.brake {
+        let brake = if train.is_stopped_by_safety_systems() {
+            BrakeHandle::Emergency
+        } else {
+            train.controls.brake
+        };
+        let (target_bar, bar_per_second) = match brake {
             BrakeHandle::Release => (RELEASED_PIPE_BAR, RELEASE_BAR_PER_SECOND),
             BrakeHandle::Hold => (reservoir_bar, 0.0),
             // After an emergency the pressure is already lower, and must not rise.

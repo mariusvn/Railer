@@ -14,6 +14,11 @@ pub struct DriverControls {
     pub headlights_on: bool,
     pub wipers: WiperSpeed,
     pub cab_light_on: bool,
+    /// For as long as the driver holds the button that acknowledges a closed signal.
+    pub acknowledge: bool,
+    /// The same, for the one that lets a train at a stand pass a closed signal, or start again after
+    /// one.
+    pub pass_closed_signal: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]

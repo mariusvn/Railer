@@ -71,6 +71,7 @@ fn an_articulated_train_at_400_km_h_misses_no_node_and_never_jumps() {
                         axle: event_axle,
                         node: NodeId(node),
                     } => (event_train == train && event_axle == axle).then_some(node),
+                    _ => None,
                 })
                 .collect();
             if train == 3 {

@@ -7,17 +7,76 @@ pub mod air_brake;
 pub mod compressor;
 pub mod electric_traction;
 pub mod pantograph;
+pub mod signal_repetition;
+pub mod speed_control;
 pub mod track_brake;
 mod wheel_grip;
 
 use anyhow::Context;
 use serde::Deserialize;
 
+use crate::format::signalling::StopRule;
 use crate::train::DriverControls;
+use signal_repetition::SignalRepetitionState;
+use speed_control::SpeedControlState;
 
 pub trait Equipment: Send {
     /// Runs once per simulation step.
     fn step(&mut self, input: &EquipmentInput, status: &mut VehicleStatus) -> Effort;
+
+    /// Only called on the leading vehicle, between two steps.
+    fn receive(&mut self, _message: &TracksideMessage) {}
+}
+
+/// What the track tells a train that passes. Distances start at the front of the train.
+#[derive(Clone, Copy, Debug)]
+pub enum TracksideMessage {
+    /// From the contact ramp between the rails, at a signal that is repeated in the cab.
+    Crocodile {
+        is_signal_closed: bool,
+    },
+    SignalBalises(SignalBalises),
+    SpeedBalises(SpeedZone),
+}
+
+/// Speeds are in kilometres per hour.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SignalBalises {
+    /// Missing on an open signal.
+    pub stop: Option<StopRule>,
+    /// Through the switches after the signal.
+    pub speed_zone: Option<SpeedZone>,
+    /// Missing at the end of the signalled track.
+    pub next: Option<NextSignalBalises>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct NextSignalBalises {
+    pub distance: f64,
+    /// Before the signal, on average.
+    pub rise_per_metre: f64,
+    /// To have at this signal.
+    pub kilometres_per_hour: Option<f64>,
+    /// To keep up to this signal when it may be closed.
+    pub approach_kilometres_per_hour: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SpeedZone {
+    pub kilometres_per_hour: f64,
+    /// Zero or less when the zone starts here.
+    pub start_distance: f64,
+    pub end_distance: f64,
+    /// Before the zone, on average.
+    pub rise_per_metre: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum CabLamp {
+    #[default]
+    Off,
+    Steady,
+    Flashing,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -31,6 +90,10 @@ pub struct EquipmentInput {
     pub trailer_axle_grip_newtons: f64,
     /// Whose doors are opening or closing, from 0 to 2.
     pub moving_door_sides: u8,
+    /// Metres.
+    pub train_length: f64,
+    /// True in the leading vehicle, unless its safety systems are isolated.
+    pub reads_signals: bool,
 }
 
 /// In newtons.
@@ -64,6 +127,9 @@ pub struct VehicleStatus {
     /// Zero on a vehicle without a compressor.
     pub main_reservoir_bar: f64,
     pub is_compressor_running: bool,
+    /// Missing on a vehicle without this equipment, or that does not lead the train.
+    pub signal_repetition: Option<SignalRepetitionState>,
+    pub speed_control: Option<SpeedControlState>,
 }
 
 macro_rules! equipment_kinds {
@@ -97,6 +163,8 @@ equipment_kinds! {
     AirBrake(air_brake::AirBrakeSettings),
     TrackBrake(track_brake::TrackBrakeSettings),
     Compressor(compressor::CompressorSettings),
+    SignalRepetition(signal_repetition::SignalRepetitionSettings),
+    SpeedControl(speed_control::SpeedControlSettings),
 }
 
 /// Moves a value towards its target by at most `largest_change`.

@@ -2,8 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use crate::format::track::NodeId;
+use crate::format::signalling::{AspectIndex, SignallingFile};
+use crate::format::track::{NodeId, SignId, SignalId};
 use crate::modules::MODULES;
+use crate::signals::{Signalling, SwitchPosition};
 use crate::track::Track;
 use crate::train::{Train, TrainId};
 
@@ -26,11 +28,29 @@ pub enum Event {
         axle: usize,
         node: NodeId,
     },
+    /// The front axle of a train that moves forward passed a signal facing it. Only with signalling
+    /// rules.
+    SignalPassed {
+        train: TrainId,
+        signal: SignalId,
+        /// As the axle met it, before the signal closed behind it.
+        aspect: AspectIndex,
+    },
+    /// The same for a sign, with or without signalling rules.
+    SignPassed { train: TrainId, sign: SignId },
+    /// It has just reached this position.
+    SwitchMoved {
+        node: NodeId,
+        position: SwitchPosition,
+    },
+    /// The way of a train is locked from this signal on.
+    RouteSet { train: TrainId, signal: SignalId },
 }
 
 pub struct World {
     pub track: Track,
     pub trains: BTreeMap<TrainId, Train>,
+    pub signalling: Signalling,
     /// Friction between wheels and rails at rest, as a share of the weight. Set from outside, before
     /// a step.
     pub rail_adhesion: f64,
@@ -39,9 +59,21 @@ pub struct World {
 }
 
 impl World {
+    /// Signals show nothing, and no switch moves.
     pub fn new(track: Track) -> Self {
+        let signalling = Signalling::new(&track, None);
+        Self::with(track, signalling)
+    }
+
+    pub fn with_signalling(track: Track, rules: SignallingFile) -> Self {
+        let signalling = Signalling::new(&track, Some(rules));
+        Self::with(track, signalling)
+    }
+
+    fn with(track: Track, signalling: Signalling) -> Self {
         Self {
             track,
+            signalling,
             trains: BTreeMap::new(),
             rail_adhesion: DRY_RAIL_ADHESION,
             events: Vec::new(),
