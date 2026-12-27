@@ -12,7 +12,7 @@ How the work of [PLAN.md](PLAN.md) is split, what is done, what blocks what, and
 | 3. Physics | 7 of 7 | - | - | - |
 | 4. Driving and base image | 17 of 17 | - | - | - |
 | 5. Route editor | 13 of 13 | - | - | - |
-| 6. First section | 12 of 13 | - | G6 | - |
+| 6. First section | 13 of 13 | - | - | - |
 | 7. Rendering polish and v0.1 | 7 of 11 | K1 | Q8, Q9 | G7 |
 <!-- end:progress -->
 
@@ -37,10 +37,10 @@ What "done" does not cover yet:
 <!-- generated:summary -->
 | Measure | Value |
 |---|---|
-| Tasks done | 78 of 83, gates included |
-| Work left, one task after the other | 4h01 |
-| Work left, with 3 agents in parallel | 3h50 |
-| Lower limit, with unlimited agents | 3h50 |
+| Tasks done | 79 of 83, gates included |
+| Work left, one task after the other | 1h57 |
+| Work left, with 3 agents in parallel | 1h57 |
+| Lower limit, with unlimited agents | 1h57 |
 <!-- end:summary -->
 
 - **Validation is the bottleneck, not writing code.** Only the orchestrator compiles and launches the game, and almost every gate needs the previous one.
@@ -61,8 +61,9 @@ These remaining tasks have less than 5 minutes of margin: a delay on any of them
 <!-- generated:critical -->
 | Task | What | Starts | Lasts |
 |---|---|---|---|
-| **G6** | GATE 6: Vic-Mireval - Sète at 400 km/h, batch R3 | 0h00 | 2h04 |
-| **G7** | GATE 7: v0.1, polish and performance targets | 2h04 | 1h46 |
+| **Q8** | Upscaler | 0h00 | 0h07 |
+| **Q9** | Quality levels and photo mode | 0h07 | 0h04 |
+| **G7** | GATE 7: v0.1, polish and performance targets | 0h11 | 1h46 |
 <!-- end:critical -->
 
 What this means in practice:
@@ -75,12 +76,12 @@ What this means in practice:
 <!-- generated:agents -->
 | Agents | Duration | Saved |
 |---|---|---|
-| 1 | 3h50 | 5% |
-| 2 | 3h50 | 5% |
-| 3 | 3h50 | 5% |
-| 4 | 3h50 | 5% |
-| 6 | 3h50 | 5% |
-| 8 | 3h50 | 5% |
+| 1 | 1h57 | 0% |
+| 2 | 1h57 | 0% |
+| 3 | 1h57 | 0% |
+| 4 | 1h57 | 0% |
+| 6 | 1h57 | 0% |
+| 8 | 1h57 | 0% |
 <!-- end:agents -->
 
 Three agents are planned: beyond that, the gain is negligible and the risk of conflicts grows.
@@ -117,8 +118,8 @@ These have no duration in the chart because the wait does not depend on us. None
 | **U4** | Reference photos (place, time, weather, lens) | GR2, passed: still welcome | Realism can only be judged by eye |
 | **U5** | Train sounds: recordings or permission | G4, passed: still welcome | Temporary freely licensed or synthesised sounds |
 | **U6** | First test drive and feedback | G5, passed: still welcome | Handling is tuned on numbers only |
-| **U7** | Test on a mid-range graphics card | G7, at 2h04 | The 60 fps target stays an estimate |
-| **U8** | Answers from SNCF, Region, Alstom, Compagnons | G7, at 2h04 | Neutral livery, and no public release of the trainset before advice |
+| **U7** | Test on a mid-range graphics card | G7, at 0h11 | The 60 fps target stays an estimate |
+| **U8** | Answers from SNCF, Region, Alstom, Compagnons | G7, at 0h11 | Neutral livery, and no public release of the trainset before advice |
 <!-- end:inputs -->
 
 None of them blocks the work: the last column says what happens in the meantime.
@@ -228,7 +229,7 @@ None of them blocks the work: the last column says what happens in the meantime.
 | **B1** | Sète station and landmarks | done | 3D assets | G2, D2 | - | - | - |
 | **B2** | Frontignan station | done | 3D assets | G2, D2 | - | - | - |
 | **B3** | Vic-Mireval shelters (building demolished) | done | 3D assets | G2, D2 | - | - | - |
-| **G6** | GATE 6: Vic-Mireval - Sète at 400 km/h, batch R3 | **in progress** | Gate | G5, S2, S4, S5, S6, S7, S8, B1, B2, B3, S9 | 0h00 | 2h04 | **critical** |
+| **G6** | GATE 6: Vic-Mireval - Sète at 400 km/h, batch R3 | done | Gate | G5, S2, S4, S5, S6, S7, S8, B1, B2, B3, S9 | - | - | - |
 
 ### Stage 7: Rendering polish and v0.1
 
@@ -242,9 +243,9 @@ None of them blocks the work: the last column says what happens in the meantime.
 | **Q6** | Night lighting | done | Rendering | GR2, G5 | - | - | - |
 | **Q7** | Reflections | done | Rendering | GR2, G5 | - | - | - |
 | **K1** | Content archives, hashes, packaging | **to check** | Engine | G4 | - | - | - |
-| **Q8** | Upscaler | **in progress** | Rendering | GR2, G5 | 0h00 | 0h07 | 1h53 |
-| **Q9** | Quality levels and photo mode | **in progress** | Rendering | Q1, Q2, Q8 | 0h07 | 0h04 | 1h53 |
-| **G7** | GATE 7: v0.1, polish and performance targets | **to do** | Gate | G6, Q3, Q4, Q5, Q6, Q7, Q9, K1 | 2h04 | 1h46 | **critical** |
+| **Q8** | Upscaler | **in progress** | Rendering | GR2, G5 | 0h00 | 0h07 | **critical** |
+| **Q9** | Quality levels and photo mode | **in progress** | Rendering | Q1, Q2, Q8 | 0h07 | 0h04 | **critical** |
+| **G7** | GATE 7: v0.1, polish and performance targets | **to do** | Gate | G6, Q3, Q4, Q5, Q6, Q7, Q9, K1 | 0h11 | 1h46 | **critical** |
 <!-- end:tasks -->
 
 ## After v0.1
