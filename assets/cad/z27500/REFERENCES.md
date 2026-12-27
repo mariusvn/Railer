@@ -137,6 +137,7 @@ No photo of a Z 27500 cab with a free licence was found. The photos show its sis
 | [Desk of a B 82500](https://commons.wikimedia.org/wiki/File:Pupitre_Bibi_82500.jpg) | **Main reference**, 3648 x 2736: labels, dials, GSM-R radio, dash | CC BY-SA 3.0 |
 | [Centre](http://autorails.free.fr/Agc/DSCI0037.JPG), [left](http://autorails.free.fr/Agc/DSCI0034.JPG), [right](http://autorails.free.fr/Agc/DSCI0032.JPG) | B 81500: document rest, handles, lever box, pantograph selector | none stated |
 | [Speedometer and KVB](http://autorails.free.fr/Agc/DSCI0031.JPG), [right side](http://autorails.free.fr/Agc/DSCI0014.JPG), [cabinet](http://autorails.free.fr/Agc/DSCI0035.JPG) | B 81500: indicator box, information screen, overhead panel, cabinet under the side window | none stated |
+| [KVB panel, close up](https://commons.wikimedia.org/wiki/File:Rame_inox_de_banlieue_-_KVB_sur_le_pupitre_de_conduite.jpg) | **Main reference of this panel**, from the front, on another train: both windows, the four small lamps, the signal lamp under its hood, buttons, brake symbol. Places measured on it, 202 mm wide, and compared with the photo of the B 81500: ±1 mm. | see the page |
 | [Manual of Les Compagnons du Rail](https://dl.lescompagnonsdurail.fr/Manuels/Documentation_ZGC.pdf), page 12 | Names of the controls of a Z 27500. Read for facts only | all rights reserved |
 | [Quimper - Brest cab ride](https://www.youtube.com/watch?v=mWNe2lehex4) | B 82500, still pictures: dash and windscreen pillars from the driver's side | all rights reserved |
 | [Seat brochure of a manufacturer](https://grammer.com/media/01_content/02_products/aftermarket/rail_bus/grammer_railway_brochure_driver_seats_20240731.pdf) | Photos, front and side drawings of railway driver's seats: bellows, rails, side covers, headrest. General type only, **not** the seat of this train | all rights reserved |
@@ -155,6 +156,8 @@ The positions of the cameras and of 70 points were solved together from six phot
 | Floor, y = 1.470 | estimated: 0.98 m below the side window as on the photo of the cabinet, one step above the 1.260 m floor |
 | Cabinet under the right window | proportions from one photo, ±50 mm. Clear cover, sealed knobs, breakers, lock, step of checker plate and document pocket are on it |
 | Lower edge of the overhead panels | on the photos it touches the top of the outer panels: it was lowered by 38 mm at the outer end, and the space behind is closed |
+| KVB panel | the signal lamp LS(SF) is the large one under the milled hood, 7 mm further to the right than first modelled. The sign beside V is a brake: a wheel, two shoes, two arrows. The colours of the lamps when lit are **estimated**, from the approved mockup; the travel of the button too |
+| "(CO)" on the labels BP(CO)FP and Z(CO)FP | letters, read on the photos of the B 82500 and of the B 81500, not a symbol. Those of the overhead panel are too small to read: the one of the radio ends in RADIO |
 | Texts of the smallest labels, layout of the indicator box | partly read, partly plausible. "POSSIBILITE UM" on the yellow sticker is half hidden on every photo |
 | Seat | **no photo of it was found**: general type from the brochure above. The striped arm covers are on the photos |
 | Ceiling, reading lamp, loudspeaker, bulkhead, door, left cupboard, extinguisher, hooks, handrails, conduits, floor trap, roller of the blinds, footrest, pedal, inside of the leg space | **estimated, no photo**. The red folding object and the guide wires are on the photos |
@@ -212,13 +215,19 @@ Axes of the engine. The movement starts from the pose of the model. Written by `
 | `lamp_wheel_slide` | WheelSlideLamp | None |  | estimated | on the indicator box; which square is a guess |
 | `screen_information` | InformationScreen | None |  | measured | 228 x 174 mm |
 | `screen_kvb` | KvbScreen | None |  | measured | 79 x 17 mm, over both windows of the KVB panel |
-| `lamp_signal` | nothing yet | None |  | measured | round lamp LS(SF), closed signal passed |
+| `lamp_signal` | nothing yet | None |  | measured | round lamp LS(SF) of the KVB panel, under its hood: signal to acknowledge |
+| `lamp_kvb_speed` | nothing yet | None |  | measured | lamp V: too fast |
+| `lamp_kvb_brake` | nothing yet | None |  | measured | lamp of the brake symbol: emergency braking |
+| `lamp_kvb_ground` | nothing yet | None |  | measured | PANNE SOL: failure on the track |
+| `lamp_kvb_train` | nothing yet | None |  | measured | PANNE ENGIN: failure on the train |
+| `button_kvb_pass` | nothing yet | Translation(axis: (0, -0.4299, 0.9029), start_metres: 0, end_metres: 0.0025) |  | measured | chequered button BP(FC), pressed in; the travel is estimated |
+| `lamp_kvb_pass` | nothing yet | None |  | measured | face of this button, white and red; it moves with it |
 | `lamp_line_breaker_order` | nothing yet | None |  | estimated | on the indicator box; which square is a guess |
 | `lamp_traction_off` | nothing yet | None |  | estimated | on the indicator box; which square is a guess |
 | `lamp_brake_released` | nothing yet | None |  | estimated | on the indicator box; which square is a guess |
 | `lamp_brake_applied` | nothing yet | None |  | estimated | on the indicator box; which square is a guess |
 
-The two bar indicators are ribbons that slide out from behind the panel: a `Scale` would need a tilted node. The parts marked "nothing yet" are not in `cab.ron`. The other rows of the indicator box are printed. Four lamp materials are emissive (`lamp_red`, `lamp_amber`, `lamp_scarlet`, `lamp_white`): the engine sets their light, dark at rest.
+The two bar indicators are ribbons that slide out from behind the panel: a `Scale` would need a tilted node. The parts marked "nothing yet" are not in `cab.ron`. The other rows of the indicator box are printed. The lamp materials of `EMISSIVE` in `cab_materials.py` give light: the engine sets how much, dark at rest. `lamp_kvb_pass` is a child of `button_kvb_pass` and moves with it.
 
 ## Saloon
 

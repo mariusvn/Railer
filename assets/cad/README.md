@@ -71,6 +71,7 @@ python assets/cad/z27500/cab_paint.py content-packs/vehicles/z27500
 Without a directory, both write in `build/look/vehicles/z27500/`.
 
 - `cab_build.py` takes about 2 minutes. It draws `cab_dials.png`, writes `cab.ron` and builds `cab.glb`. The rows for `content/surfaces.ron` go to `build/look/surfaces_cabin.ron`. Needs Pillow.
-- `cab_paint.py` takes about 6 minutes. It paints the wear of the large finishes with TextureCraft and writes one `<material>.painted` for each. Run it after **every** `cab_build.py`: the textures follow the unwrapping of the model. Needs TextureCraft, numpy, scipy and Pillow.
+- When no painted finish changes shape, give the `cab.glb` in use as a second argument of `cab_build.py`: the new one keeps its unwrapping, and the `.painted` files stay good. It says so, or stops when a finish changed. Copy the file first if both are the same.
+- `cab_paint.py` takes about 6 minutes. It paints the wear of the large finishes with TextureCraft and writes one `<material>.painted` for each. Run it after every other `cab_build.py`: the textures follow the unwrapping of the model. Needs TextureCraft, numpy, scipy and Pillow.
 - The strength of each kind of wear is the table `WEAR` of `cab_paint.py`; the places that are touched or kicked are in `cab_wear.py`. To look at the layers, open `build/look/texturecraft/cab.tcraft` in TextureCraft. The script it was made with is `texturecraft/steps.json`.
 - `cab_parts.py` alone also prints the table of `REFERENCES.md`.

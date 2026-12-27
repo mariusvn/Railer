@@ -13,9 +13,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 try:
-    from .cab_frame import PANELS, dot, subtract, world
+    from .cab_frame import KVB, KVB_BUTTON_ROW, KVB_BUTTONS, KVB_CAP_TOP, KVB_LAMPS, PANELS, dot, subtract, world
 except ImportError:  # loaded by Blender or a plain Python, outside the package
-    from cab_frame import PANELS, dot, subtract, world
+    from cab_frame import KVB, KVB_BUTTON_ROW, KVB_BUTTONS, KVB_CAP_TOP, KVB_LAMPS, PANELS, dot, subtract, world
 
 OUTPUT = Path(__file__).resolve().parents[3] / "content-packs/vehicles/z27500/cab_dials.png"
 IMAGE_SIZE = (4096, 4096)
@@ -254,27 +254,39 @@ def draw_indicators(canvas):
         canvas.text(x + 7.4, r6, text, 3, DIM)
 
 
-KVB_BUTTONS = ((-63.5, "VAL"), (-41.5, ""), (-18.5, ""), (4.5, "TEST"), (60.5, "SF"))
-
-
 def draw_kvb(canvas):
+    """The front of the panel, without its lamps, its buttons and its windows, which are parts of their own."""
     canvas.box(0, 0, canvas.item.width, canvas.item.height, (17, 18, 19))
-    for x, text in KVB_BUTTONS:
-        canvas.box(x, -20, 15, 15, (196, 196, 188))
-        if text:
-            canvas.text(x, -20, text, 3.4)
-    canvas.box(-41.5, -20, 12, 12, (150, 70, 140))
-    canvas.box(-21.5, -23, 6, 6, (206, 74, 34))
-    canvas.box(-15.5, -17, 6, 6, (206, 74, 34))
-    canvas.line([(26, 32), (26, 8)], WHITE, 1)
-    canvas.line([(26, -10), (26, -32)], WHITE, 1)
-    canvas.text(18, 14, "V", 4.6, WHITE)
-    canvas.text(33, 14, "CO", 3.2, WHITE)
-    canvas.text(26, -2, "PANNE", 4.6, WHITE)
-    canvas.text(17, -31, "SOL", 3.4, WHITE)
-    canvas.text(37, -31, "ENGIN", 3.4, WHITE)
-    for x in (18, 34):
-        canvas.disc(x, -20, 3, (52, 28, 26))
+    for x, y in KVB_LAMPS.values():
+        canvas.disc(x, y, 3.5, (6, 6, 7))
+    canvas.line([(26.5, 27), (26.5, 2)], WHITE, 0.8)
+    canvas.text(19.2, 7.2, "V", 5.2, WHITE, bold=0.04)
+    draw_brake_symbol(canvas, 34, 7.2)
+    canvas.text(30.8, -8.4, "PANNE", 4.6, WHITE, bold=0.05)
+    canvas.line([(30.8, -13.4), (30.8, -34.4)], WHITE, 0.9)
+    canvas.text(24.4, -32.8, "SOL", 3.2, WHITE, bold=0.05)
+    canvas.text(39.4, -32.8, "ENGIN", 3.2, WHITE, bold=0.05)
+
+
+def draw_brake_symbol(canvas, x, y):
+    """A wheel between two shoes, pressed by an arrow on each side."""
+    canvas.disc(x, y, 1.8, outline=WHITE, line=0.6)
+    for side in (-1, 1):
+        shoe = [(x + side * 3 * math.cos(turn), y + 3 * math.sin(turn)) for turn in (math.radians(-55 + 10 * k) for k in range(12))]
+        canvas.line(shoe, WHITE, 0.6)
+        canvas.line([(x + side * 6.6, y), (x + side * 4.6, y)], WHITE, 0.6)
+        canvas.shape([(x + side * 5.3, y - 1.1), (x + side * 5.3, y + 1.1), (x + side * 3.7, y)], WHITE)
+
+
+def draw_kvb_cap(canvas):
+    name = canvas.item.text
+    canvas.box(0, 0, canvas.item.width, canvas.item.height, (222, 222, 214))
+    if name != "MV":
+        canvas.text(0, 0, name, 3.9 if name != "TEST" else 3.6, (44, 44, 46), bold=0.03)
+        return
+    canvas.box(0, 0, 13, 13, (165, 108, 172))
+    for x, y in ((-5, 5), (5, 5), (5, -5)):
+        canvas.disc(x, y, 1.2, (222, 222, 214))
 
 
 def draw_checker(canvas):
@@ -591,7 +603,7 @@ PRINTS = [
     Print("voltage_scale", "right", -121, 96, 17, 82, -14, draw_voltage_scale, scale=12),
     Print("effort_scale", "right", -99, 96, 17, 82, -14, draw_effort_scale, scale=12),
     Print("indicators", "centre", 128, 45, 118, 132, 7, draw_indicators, scale=7),
-    Print("kvb", "centre", -3.5, -76, 186, 72, 6, draw_kvb, scale=7),
+    Print("kvb", "centre", *KVB, 186, 72, 6, draw_kvb, scale=7),
     Print("checker", "centre", -155, 39, 27, 27, 11, draw_checker, scale=6),
     Print("coupling", "centre", 139, -76, 54, 74, 1.5, draw_rotary, "Z-LI-COU|I|II", scale=9, outline="arch"),
     Print("brake_test", "left", 32, -93, 56, 74, 1.5, draw_rotary, "Z-TEST-F|S|0|D", scale=9, outline="arch"),
@@ -642,6 +654,10 @@ PRINTS = [
     Print("cupboard_notice", "bulkhead", 742, 250, 120, 40, 369.6, draw_door_notice, "APPAREILLAGE\n400 V", scale=4),
     Print("breakers", "breakers", 0, 0, 390, 500, 2, draw_breakers, scale=1.6),
 ]
+PRINTS += [
+    Print(f"kvb_{name.lower()}", "centre", KVB[0] + x, KVB[1] + KVB_BUTTON_ROW, 14, 14, KVB_CAP_TOP, draw_kvb_cap, name, scale=10)
+    for name, x in KVB_BUTTONS.items() if name != "FC"
+]  # fmt: skip
 for panel, u, side in (("outer_left", -103, "GA"), ("outer_left", 42, "DR"), ("outer_right", -5, "GA"), ("outer_right", 98, "DR")):
     PRINTS.append(label(f"label_doors_{panel}_{side}", panel, u, -31 if panel == "outer_left" else 177, f"BP(AUT-OP-{side})\nAUTO. OUV. PORTES", 45, 14))
 for panel, u, v in (("outer_left", -30, -31), ("outer_right", 46, 177)):

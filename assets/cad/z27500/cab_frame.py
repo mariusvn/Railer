@@ -124,6 +124,14 @@ for name in ("left", "outer_left", "overhead_left"):
     PANELS[name.replace("left", "right")] = PANELS[name].mirrored()
 
 
+# KVB panel, on the centre panel: its middle, then (x, y) from it. Measured on the close-up of REFERENCES.md.
+KVB = (-3.5, -76)
+KVB_BUTTONS = {"VAL": -63.5, "MV": -41.5, "FC": -18.5, "TEST": 4.5, "SF": 60.5}
+KVB_BUTTON_ROW, KVB_CAP_TOP = -20.5, 11.4
+KVB_LAMPS = {"speed": (19, 18.4), "brake": (34, 18.4), "ground": (23.2, -20.5), "train": (38.2, -20.5)}
+KVB_SIGNAL = (61, 20)
+
+
 def hump_height(x):
     x = min(max(abs(x), HUMP[0][0]), HUMP[-1][0])
     return smooth(HUMP, x)

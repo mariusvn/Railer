@@ -4,7 +4,8 @@ import math
 
 from ..shared.facets import FacetMesh
 from .cab_dials import DIALS
-from .cab_shapes import along_panel, body, cap, collar, curve, disc, knob, pointer, sphere, turned_to
+from .cab_desk import kvb_cap
+from .cab_shapes import along_panel, body, cap, collar, curve, disc, knob, pane, pointer, sphere, turned_to
 
 
 def power():
@@ -165,6 +166,35 @@ def lens(panel, material, radius, height):
     return along_panel(panel, mesh)
 
 
+def small_lamp(material):
+    """Diode behind its hole: a dome 6 mm wide."""
+    mesh = FacetMesh()
+    collar(mesh, material, 0, 0, [(0, 3.1), (0.4, 3), (0.8, 2.5), (1.1, 1.6), (1.2, 0.7)], 24)
+    disc(mesh, material, 0, 0, 1.2, 0.7, 24)
+    return along_panel("centre", mesh)
+
+
+def signal_lamp():
+    """Clear lens with round steps, in front of its lamp."""
+    mesh = FacetMesh()
+    profile = [(-3, 10.8), (0, 10.8)]
+    for step in range(5):
+        radius = 10.2 - step * 1.7
+        profile += [(0.8, radius), (0.1, radius - 1.4)]
+    collar(mesh, "lamp_kvb_signal", 0, 0, [*profile, (0.9, 1.6), (1.1, 0.8)], 40)
+    disc(mesh, "lamp_kvb_signal", 0, 0, 1.1, 0.8, 40)
+    return along_panel("centre", mesh)
+
+
+def pass_face():
+    """White, with two red squares that touch by a corner."""
+    mesh = FacetMesh()
+    pane(mesh, 14, 14, 0, material="lamp_kvb_white_cap")
+    for side in (-1, 1):
+        pane(mesh, 5, 5, 0.06, side * 2.5, side * 2.6, "lamp_kvb_red_cap")
+    return along_panel("centre", mesh)
+
+
 def screen(panel, width, height):
     mesh = FacetMesh()
     mesh.polygon("screen_off", [(-width / 2, -height / 2, 0), (width / 2, -height / 2, 0), (width / 2, height / 2, 0), (-width / 2, height / 2, 0)])
@@ -210,7 +240,13 @@ def controls():
         "bar_line_voltage": bar("bar_green"),
         "bar_effort": bar("bar_red"),
         "lamp_doors": lens("outer_left", "lamp_red", 12, 5),
-        "lamp_signal": lens("centre", "lamp_unused", 12.5, 2),
+        "lamp_signal": signal_lamp(),
+        "lamp_kvb_speed": small_lamp("lamp_kvb_clear"),
+        "lamp_kvb_brake": small_lamp("lamp_kvb_clear"),
+        "lamp_kvb_ground": small_lamp("lamp_kvb_amber"),
+        "lamp_kvb_train": small_lamp("lamp_kvb_red"),
+        "button_kvb_pass": along_panel("centre", kvb_cap()),
+        "lamp_kvb_pass": pass_face(),
         "screen_information": screen("outer_right", 228, 174),
         "screen_kvb": screen("centre", 79, 17),
         **needles(),
