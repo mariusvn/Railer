@@ -331,7 +331,8 @@ impl TileGrass {
                 } else {
                     USUAL_PLANTS
                 };
-                let plants = guess + (seen.plants() - guess) * trust;
+                // Bare ground is rare in the country, even where the photo shows none of the grass.
+                let plants = (guess + (seen.plants() - guess) * trust).max(0.45);
                 let greenness = 0.3 + (seen.green - 0.3) * trust;
 
                 let area = self.areas.iter().find(|area| area.contains(position));

@@ -60,6 +60,7 @@ impl ShaderSources {
                 "contact_shadows.wgsl",
                 "culling.wgsl",
                 "exposure.wgsl",
+                "falling_rain.wgsl",
                 "fog_accumulation.wgsl",
                 "fog_grid.wgsl",
                 "fog_scattering.wgsl",
@@ -79,6 +80,7 @@ impl ShaderSources {
                 "mesh.wgsl",
                 "mipmap.wgsl",
                 "motion_blur.wgsl",
+                "rain_common.wgsl",
                 "reflections.wgsl",
                 "reflections_apply.wgsl",
                 "reflections_trace.wgsl",
@@ -99,6 +101,8 @@ impl ShaderSources {
                 "vegetation_light.wgsl",
                 "weather_light.wgsl",
                 "weather_model.wgsl",
+                "wet_surfaces.wgsl",
+                "windscreen.wgsl",
             ],
         }
     }

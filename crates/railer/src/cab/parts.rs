@@ -2,7 +2,7 @@
 //! they do when they are used.
 
 use railer_sim::format::track::Side;
-use railer_sim::train::{BrakeHandle, DoorState, HornTone, Reverser, Train};
+use railer_sim::train::{BrakeHandle, DoorState, HornTone, Reverser, Train, WiperSpeed};
 use serde::{Deserialize, Serialize};
 
 use crate::actions::Action;
@@ -128,8 +128,8 @@ impl PartFunction {
     /// Of a lever or a button, from 0 at the start of its movement to 1 at its end.
     ///
     /// Power lever: full electric brake to full traction. Brake lever: release, hold, apply,
-    /// emergency. Reverser: reverse to forward. Horn: low to high, at rest in the middle. Buttons and
-    /// switches: off to on, raised pantograph and closed line breaker being on.
+    /// emergency. Reverser: reverse to forward. Horn: low to high, at rest in the middle. Wipers: off,
+    /// slow, fast. Buttons and switches: off to on, raised pantograph and closed line breaker being on.
     pub fn position(self, train: &Train, is_held: bool) -> f64 {
         let controls = &train.controls;
         match self {
@@ -149,6 +149,11 @@ impl PartFunction {
                 Some(HornTone::Low) => 0.0,
                 None => 0.5,
                 Some(HornTone::High) => 1.0,
+            },
+            Self::Wipers => match controls.wipers {
+                WiperSpeed::Off => 0.0,
+                WiperSpeed::Slow => 0.5,
+                WiperSpeed::Fast => 1.0,
             },
             Self::Acknowledge => f64::from(is_held),
             _ => f64::from(self.is_on(train)),
@@ -174,7 +179,7 @@ impl PartFunction {
             Self::Pantograph => controls.pantograph_raised,
             Self::LineBreaker => controls.line_breaker_closed,
             Self::Headlights => controls.headlights_on,
-            Self::Wipers => controls.wipers_on,
+            Self::Wipers => controls.wipers != WiperSpeed::Off,
             Self::CabLight => controls.cab_light_on,
             Self::DoorsLamp => !train.are_doors_closed(),
             // It asks for the breaker to be closed.
@@ -261,10 +266,14 @@ impl PartFunction {
             Self::LineBreaker | Self::LineBreakerLamp if controls.line_breaker_closed => "Closed",
             Self::LineBreaker | Self::LineBreakerLamp => "Open",
             Self::SetSpeed => "Not set",
+            Self::Wipers => match controls.wipers {
+                WiperSpeed::Off => "Off",
+                WiperSpeed::Slow => "Slow",
+                WiperSpeed::Fast => "Fast",
+            },
             Self::EmergencyBrake
             | Self::EmergencyBrakeLamp
             | Self::Headlights
-            | Self::Wipers
             | Self::CabLight
             | Self::WheelSlideLamp => on_or_off(self.is_on(train)),
             Self::Acknowledge | Self::InformationScreen | Self::KvbScreen => "",

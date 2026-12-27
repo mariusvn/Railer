@@ -12,6 +12,7 @@ pub enum Pass {
     Shadows,
     Fog,
     Geometry,
+    WetSurfaces,
     AmbientOcclusion,
     ContactShadows,
     Lighting,
@@ -23,6 +24,8 @@ pub enum Pass {
     TemporalAntiAliasing,
     Exposure,
     MotionBlur,
+    Rain,
+    Windscreen,
     Bloom,
     LocalExposure,
     ColorGrading,
@@ -72,7 +75,7 @@ pub struct PassDescription {
     pub outputs: &'static [FrameImage],
 }
 
-pub const PASS_COUNT: usize = 20;
+pub const PASS_COUNT: usize = 23;
 
 pub static PASSES: [PassDescription; PASS_COUNT] = [
     PassDescription {
@@ -115,6 +118,24 @@ pub static PASSES: [PassDescription; PASS_COUNT] = [
             FrameImage::Material,
             FrameImage::Motion,
             FrameImage::Depth,
+        ],
+    },
+    PassDescription {
+        pass: Pass::WetSurfaces,
+        name: "wet_surfaces",
+        title: "Wet surfaces",
+        when_off: WhenOff::Skipped,
+        inputs: &[
+            FrameImage::BaseColor,
+            FrameImage::Normal,
+            FrameImage::Material,
+            FrameImage::Depth,
+        ],
+        updates: &[],
+        outputs: &[
+            FrameImage::BaseColor,
+            FrameImage::Normal,
+            FrameImage::Material,
         ],
     },
     PassDescription {
@@ -233,6 +254,26 @@ pub static PASSES: [PassDescription; PASS_COUNT] = [
         title: "Motion blur",
         when_off: WhenOff::Skipped,
         inputs: &[FrameImage::Color, FrameImage::Depth, FrameImage::Motion],
+        updates: &[],
+        outputs: &[FrameImage::Color],
+    },
+    // After the passes that follow the landscape: neither a falling drop nor one on the glass moves
+    // like what is seen behind it.
+    PassDescription {
+        pass: Pass::Rain,
+        name: "rain",
+        title: "Rain",
+        when_off: WhenOff::Skipped,
+        inputs: &[],
+        updates: &[FrameImage::Color, FrameImage::Depth],
+        outputs: &[],
+    },
+    PassDescription {
+        pass: Pass::Windscreen,
+        name: "windscreen",
+        title: "Windscreen",
+        when_off: WhenOff::Skipped,
+        inputs: &[FrameImage::Color, FrameImage::Depth],
         updates: &[],
         outputs: &[FrameImage::Color],
     },

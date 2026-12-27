@@ -17,6 +17,7 @@ use super::passes::{
     AMBIENT_OCCLUSION_FORMAT, BASE_COLOR_FORMAT, COLOR_FORMAT, DEPTH_FORMAT, MATERIAL_FORMAT,
     MOTION_FORMAT, NORMAL_FORMAT,
 };
+use super::rain::Rain;
 use super::reflections::ReflectionPipelines;
 use super::shaders::ShaderSources;
 use super::shadows::{ShadowPipelines, Shadows};
@@ -80,6 +81,14 @@ pub struct BindGroupLayouts {
     pub color_grading: wgpu::BindGroupLayout,
     /// The first step of the reflections. The second one uses that of the lighting.
     pub reflection_rays: wgpu::BindGroupLayout,
+    pub rain: RainLayouts,
+}
+
+/// Group 2 of the passes of the rain. Each one starts with the uniforms of rain.rs.
+pub struct RainLayouts {
+    pub wet_surfaces: wgpu::BindGroupLayout,
+    pub falling: wgpu::BindGroupLayout,
+    pub windscreen: wgpu::BindGroupLayout,
 }
 
 impl BindGroupLayouts {
@@ -170,6 +179,19 @@ impl BindGroupLayouts {
                 fragment,
                 &[COLOR_IMAGE, DEPTH_IMAGE, COLOR_IMAGE, COLOR_IMAGE],
             ),
+            rain: RainLayouts {
+                wet_surfaces: create_layout(
+                    "wet surfaces",
+                    fragment,
+                    &[UNIFORMS, COLOR_IMAGE, COLOR_IMAGE, COLOR_IMAGE, DEPTH_IMAGE],
+                ),
+                falling: create_layout("rain", wgpu::ShaderStages::VERTEX, &[UNIFORMS]),
+                windscreen: create_layout(
+                    "windscreen",
+                    fragment,
+                    &[UNIFORMS, COLOR_IMAGE, DEPTH_IMAGE],
+                ),
+            },
             lighting: create_layout(
                 "lighting",
                 fragment,
@@ -198,6 +220,7 @@ pub struct LightPasses {
     pub bloom: Bloom,
     pub local_exposure: LocalExposure,
     pub color_grading: ColorGrading,
+    pub rain: Rain,
     pub terrain: TerrainDrawer,
     pub vegetation: VegetationDrawer,
 }
@@ -217,6 +240,7 @@ impl LightPasses {
             bloom: Bloom::new(device),
             local_exposure: LocalExposure::new(device),
             color_grading: ColorGrading::new(device),
+            rain: Rain::new(device),
             terrain: TerrainDrawer::new(device, queue),
             vegetation: VegetationDrawer::new(device),
         }
@@ -244,6 +268,12 @@ pub struct MotionBlurPipelines {
     pub blur: wgpu::RenderPipeline,
 }
 
+pub struct RainPipelines {
+    pub wet_surfaces: wgpu::RenderPipeline,
+    pub falling: wgpu::RenderPipeline,
+    pub windscreen: wgpu::RenderPipeline,
+}
+
 pub struct Pipelines {
     pub mipmap: wgpu::RenderPipeline,
     pub atmosphere: AtmospherePipelines,
@@ -268,6 +298,7 @@ pub struct Pipelines {
     pub bloom: BloomPipelines,
     pub local_exposure: LocalExposurePipelines,
     pub color_grading: wgpu::RenderPipeline,
+    pub rain: RainPipelines,
     pub agx_tone_mapping: wgpu::RenderPipeline,
     pub clamp_tone_mapping: wgpu::RenderPipeline,
     pub terrain: TerrainPipelines,
@@ -312,6 +343,7 @@ impl Pipelines {
             bloom,
             local_exposure,
             color_grading: _,
+            rain: _,
             terrain,
             vegetation,
             sky_visibility: _,
@@ -420,6 +452,12 @@ impl Pipelines {
                 fragment_entry_point,
                 &motion_blur_layout,
                 &[format],
+            )
+        };
+        let create_rain_layout = |label, layout| {
+            create_layout(
+                label,
+                &[&layouts.frame, atmosphere.bind_group_layout(), layout],
             )
         };
         let local_exposure_module =
@@ -695,6 +733,59 @@ impl Pipelines {
                 &create_layout("color grading", &[&layouts.color_grading]),
                 &[COLOR_FORMAT],
             ),
+            rain: RainPipelines {
+                wet_surfaces: create_fullscreen(
+                    &[
+                        "common.wgsl",
+                        "fullscreen.wgsl",
+                        "geometry_buffer.wgsl",
+                        "sky_visibility.wgsl",
+                        "rain_common.wgsl",
+                        "wet_surfaces.wgsl",
+                    ],
+                    "fragment_wet_surfaces",
+                    &create_rain_layout("wet surfaces", &layouts.rain.wet_surfaces),
+                    &[BASE_COLOR_FORMAT, NORMAL_FORMAT, MATERIAL_FORMAT],
+                ),
+                falling: create_render_pipeline(
+                    device,
+                    &PipelineOptions {
+                        module: &create_module(&[
+                            "common.wgsl",
+                            "atmosphere_model.wgsl",
+                            "atmosphere.wgsl",
+                            "weather_model.wgsl",
+                            "fog_grid.wgsl",
+                            "weather_light.wgsl",
+                            "sky_visibility.wgsl",
+                            "rain_common.wgsl",
+                            "falling_rain.wgsl",
+                        ]),
+                        layout: &create_rain_layout("rain", &layouts.rain.falling),
+                        vertex_entry_point: "vertex_streak",
+                        fragment_entry_point: "fragment_streak",
+                        vertex_buffers: &[],
+                        cull_mode: None,
+                        writes_depth: Some(false),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: COLOR_FORMAT,
+                            blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    },
+                ),
+                windscreen: create_fullscreen(
+                    &[
+                        "common.wgsl",
+                        "fullscreen.wgsl",
+                        "rain_common.wgsl",
+                        "windscreen.wgsl",
+                    ],
+                    "fragment_windscreen",
+                    &create_rain_layout("windscreen", &layouts.rain.windscreen),
+                    &[COLOR_FORMAT],
+                ),
+            },
             agx_tone_mapping: create_fullscreen(
                 &tone_mapping_files,
                 "fragment_agx",

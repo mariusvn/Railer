@@ -1,6 +1,7 @@
 //! `vehicle.ron`: shape, masses, resistance and equipment of a vehicle.
 
 use anyhow::{Context, ensure};
+use glam::DVec3;
 use serde::Deserialize;
 
 use super::{ContentFile, ensure_not_negative, ensure_positive, from_ron};
@@ -40,6 +41,37 @@ pub struct VehicleFile {
     pub animations: Vec<NodeAnimation>,
     #[serde(default)]
     pub lamps: Vec<EndLamps>,
+    /// Missing when the rain does not show on them.
+    #[serde(default)]
+    pub cab_windows: Option<CabWindows>,
+}
+
+/// Those that the driver sees through. In metres, in the axes of the leading body: X left, Y up, Z
+/// forward. Each one can be a little wider than its glass, since its frame hides the rest.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CabWindows {
+    pub windscreen: WindowPane,
+    pub side_windows: [WindowPane; 2],
+    pub wiper: WiperBlade,
+}
+
+/// `across` and `up` start from the corner, at a right angle. Their cross product points outside.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WindowPane {
+    pub corner: [f64; 3],
+    pub across: [f64; 3],
+    pub up: [f64; 3],
+}
+
+/// Turns as the animation driven by `Wipers` says.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WiperBlade {
+    pub pivot: [f64; 3],
+    /// Both ends of the parked blade, the nearest to the pivot first.
+    pub blade: [[f64; 3]; 2],
 }
 
 /// Several nodes that move in the same way.
@@ -162,6 +194,36 @@ impl ContentFile for VehicleFile {
                 .validate()
                 .with_context(|| format!("animation {}", index + 1))?;
         }
+        if let Some(windows) = &self.cab_windows {
+            windows.validate().context("cab_windows")?;
+        }
+        Ok(())
+    }
+}
+
+impl CabWindows {
+    fn validate(&self) -> anyhow::Result<()> {
+        for (name, pane) in [
+            ("windscreen", &self.windscreen),
+            ("side_windows", &self.side_windows[0]),
+            ("side_windows", &self.side_windows[1]),
+        ] {
+            let (across, up) = (DVec3::from(pane.across), DVec3::from(pane.up));
+            ensure!(
+                DVec3::from(pane.corner).is_finite()
+                    && across.cross(up).length() > 0.0
+                    && across.normalize().dot(up.normalize()).abs() < 0.01,
+                "{name}: expected a corner and two sides at a right angle"
+            );
+        }
+        let [near_end, far_end] = self
+            .wiper
+            .blade
+            .map(|end| DVec3::from(end).distance(DVec3::from(self.wiper.pivot)));
+        ensure!(
+            near_end < far_end && far_end.is_finite(),
+            "wiper: blade: expected the end that is nearest to the pivot, then the other one"
+        );
         Ok(())
     }
 }
@@ -285,6 +347,11 @@ mod tests {
                 "(5.0, -18.21)",
                 "(3.0, -18.21)",
                 "animation 5: keys: expected at least two, in increasing order",
+            ),
+            (
+                "across: (1.44, 0, 0)",
+                "across: (0, 0, 0)",
+                "cab_windows: windscreen",
             ),
         ] {
             assert!(valid_vehicle.contains(valid_text), "{valid_text}");

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use anyhow::{Context, ensure};
 use railer_sim::format::track::Side;
-use railer_sim::train::{BrakeHandle, DoorState, HornTone, Reverser};
+use railer_sim::train::{BrakeHandle, DoorState, HornTone, Reverser, WiperSpeed};
 use serde::Deserialize;
 
 use crate::actions::Action;
@@ -40,7 +40,7 @@ pub struct ControlChange {
     pub line_breaker_closed: Option<bool>,
     pub horn: Option<HornChange>,
     pub headlights_on: Option<bool>,
-    pub wipers_on: Option<bool>,
+    pub wipers: Option<WiperSpeed>,
     pub cab_light_on: Option<bool>,
     pub left_doors_open: Option<bool>,
     pub right_doors_open: Option<bool>,
@@ -98,7 +98,11 @@ impl GameState {
                 ..Default::default()
             },
             Action::Wipers => ControlChange {
-                wipers_on: Some(!controls.wipers_on),
+                wipers: Some(match controls.wipers {
+                    WiperSpeed::Off => WiperSpeed::Slow,
+                    WiperSpeed::Slow => WiperSpeed::Fast,
+                    WiperSpeed::Fast => WiperSpeed::Off,
+                }),
                 ..Default::default()
             },
             Action::CabView | Action::ExternalView | Action::TracksideView => {
@@ -201,8 +205,8 @@ impl GameState {
         if let Some(is_on) = change.headlights_on {
             controls.headlights_on = is_on;
         }
-        if let Some(is_on) = change.wipers_on {
-            controls.wipers_on = is_on;
+        if let Some(speed) = change.wipers {
+            controls.wipers = speed;
         }
         if let Some(is_on) = change.cab_light_on {
             controls.cab_light_on = is_on;

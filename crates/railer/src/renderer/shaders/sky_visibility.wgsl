@@ -52,11 +52,14 @@ fn sky_visibility_in_cell(cell: vec2<i32>, height: f32) -> f32 {
     return mix(near_floor, near_underside, saturate(climb));
 }
 
-fn sky_visibility(camera_relative_position: vec3<f32>, normal: vec3<f32>) -> f32 {
-    let distance = length(camera_relative_position.xz);
-    if distance >= SKY_FADE_END {
-        return 1.0;
-    }
+// Between the middles of four cells.
+struct SkySample {
+    // North-west, north-east, south-west and south-east.
+    visibilities: vec4<f32>,
+    progress: vec2<f32>,
+}
+
+fn sample_sky(camera_relative_position: vec3<f32>, normal: vec3<f32>) -> SkySample {
     let place = camera_relative_position
         + normal * vec3<f32>(SKY_SIDE_OFFSET, SKY_HEIGHT_OFFSET, SKY_SIDE_OFFSET);
     let height = frame.camera_height_metres + place.y;
@@ -65,16 +68,39 @@ fn sky_visibility(camera_relative_position: vec3<f32>, normal: vec3<f32>) -> f32
     let first = floor(cells);
     let progress = cells - first;
     let cell = vec2<i32>(first);
-    let north = mix(
-        sky_visibility_in_cell(cell, height),
-        sky_visibility_in_cell(cell + vec2<i32>(1, 0), height),
-        progress.x,
+    return SkySample(
+        vec4<f32>(
+            sky_visibility_in_cell(cell, height),
+            sky_visibility_in_cell(cell + vec2<i32>(1, 0), height),
+            sky_visibility_in_cell(cell + vec2<i32>(0, 1), height),
+            sky_visibility_in_cell(cell + vec2<i32>(1, 1), height),
+        ),
+        progress,
     );
-    let south = mix(
-        sky_visibility_in_cell(cell + vec2<i32>(0, 1), height),
-        sky_visibility_in_cell(cell + vec2<i32>(1, 1), height),
-        progress.x,
-    );
+}
+
+fn blend_cells(values: vec4<f32>, progress: vec2<f32>) -> f32 {
+    let north = mix(values.x, values.y, progress.x);
+    let south = mix(values.z, values.w, progress.x);
+    return mix(north, south, progress.y);
+}
+
+fn sky_visibility(camera_relative_position: vec3<f32>, normal: vec3<f32>) -> f32 {
+    let distance = length(camera_relative_position.xz);
+    if distance >= SKY_FADE_END {
+        return 1.0;
+    }
+    let sky = sample_sky(camera_relative_position, normal);
     let fade = smoothstep(SKY_FADE_START, SKY_FADE_END, distance);
-    return mix(mix(north, south, progress.y), 1.0, fade);
+    return mix(blend_cells(sky.visibilities, sky.progress), 1.0, fade);
+}
+
+// Share of the rain that falls there: none under a roof, even where the sky is seen from the side.
+fn rain_exposure(camera_relative_position: vec3<f32>, normal: vec3<f32>) -> f32 {
+    if length(camera_relative_position.xz) >= SKY_FADE_END {
+        return 1.0;
+    }
+    // Only a cell without anything above sees the whole sky.
+    let sky = sample_sky(camera_relative_position, normal);
+    return blend_cells(step(vec4<f32>(0.999), sky.visibilities), sky.progress);
 }

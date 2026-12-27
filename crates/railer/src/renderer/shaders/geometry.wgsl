@@ -21,6 +21,8 @@ fn mesh_output(fragment: MeshFragment, front_facing: bool) -> GeometryOutput {
         base_color = mix(base_color, LIT_WINDOW_COLOR, frame.night_share);
         flags = FLAG_LIT_BY_LAMPS;
     }
+    // Puddles stay in place: they would slide on the roof of a train.
+    flags |= fragment.is_model * FLAG_NO_PUDDLE;
 
     var output: GeometryOutput;
     output.base_color = vec4<f32>(base_color, 0.0);
