@@ -9,6 +9,8 @@ from .roof_equipment import (
 from .train_dimensions import *
 
 BRAKE_RESISTORS = ((4650, 6200), (6350, 7900))
+# Plain finish closest to the painted hoods, for the reduced levels.
+FAR_HOOD = "roof_steel"
 END_CABLES = (-440, -300, -160, -20, 120, 260, 400)
 MIDDLE_CABLES = (-240, -200, -160, 160, 200)
 
@@ -29,8 +31,8 @@ def motor_car_roof(level):
     if level:
         for start, stop in BRAKE_RESISTORS:
             mesh.prism("roof_dark", "x", [(start, 3560), (stop, 3560), (stop - 130, TOP_HEIGHT), (start + 130, TOP_HEIGHT)], (-880, 880))
-        simple_hood(mesh, 11500, 15700, 3950)
-        simple_hood(mesh, 16000, 19900, 3950)
+        simple_hood(mesh, 11500, 15700, 3950, material=FAR_HOOD)
+        simple_hood(mesh, 16000, 19900, 3950, material=FAR_HOOD)
         return mesh
     for start, stop in BRAKE_RESISTORS:
         brake_resistor(mesh, start, stop)
@@ -55,7 +57,7 @@ def trailer_roof(level, pantograph):
     deck(mesh, level, -half, half)
     if level:
         for start, stop, top in [(-6700, -2700, 3950), (-2100, 1500, 3860)] + ([] if pantograph else [(2200, 6600, 3930)]):
-            simple_hood(mesh, start, stop, top)
+            simple_hood(mesh, start, stop, top, material=FAR_HOOD)
         return mesh
     hood(mesh, -6700, -2700, 3950, [(-6400, -5400), (-5100, -4300), (-4000, -3000)], [-5400, -4000])
     hood(mesh, -2100, 1500, 3860, [(-1850, -950), (300, 1250)], [-300])
