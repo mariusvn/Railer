@@ -252,7 +252,8 @@ impl GrassGrower {
 /// metres, with bare ground between them where it is sparse.
 fn clustered(density: f32, position: DVec2) -> f32 {
     let noise = smooth_noise(position, 2.6, 5) * 0.65 + smooth_noise(position, 1.0, 6) * 0.35;
-    smooth_step(0.0, 0.25, noise as f32 - (1.0 - density) * 0.75)
+    // Without the last factor, the highest peaks of the noise would grow on roads.
+    smooth_step(0.0, 0.25, noise as f32 - (1.0 - density) * 0.75) * smooth_step(0.0, 0.12, density)
 }
 
 /// The first shape whose limit is above `value`.

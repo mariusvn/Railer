@@ -124,12 +124,15 @@ impl SeenGround {
         let saturation = (brightest - color.min_element()) / brightest.max(0.001);
         let greenness = color.y / color.x.max(color.z).max(0.001);
         let green = smooth_step(0.98, 1.2, greenness);
+        // Asphalt reflects the blue of the sky, straw never does.
+        let bluish = smooth_step(1.0, 1.15, color.z / color.x.max(0.001));
         Self {
             green,
             straw: smooth_step(0.76, 0.86, greenness)
                 * smooth_step(0.2, 0.34, saturation)
-                * smooth_step(0.07, 0.12, brightest),
-            paved: (1.0 - smooth_step(0.12, 0.24, saturation))
+                * smooth_step(0.07, 0.12, brightest)
+                * (1.0 - bluish),
+            paved: (1.0 - smooth_step(0.12, 0.24, saturation * (1.0 - 0.5 * bluish)))
                 * smooth_step(0.05, 0.09, brightest)
                 * (1.0 - smooth_step(1.05, 1.15, greenness)),
             stony: smooth_step(0.17, 0.28, brightest) * (1.0 - green),
