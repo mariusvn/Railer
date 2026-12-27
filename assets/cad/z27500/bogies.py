@@ -131,7 +131,7 @@ def axle_box(mesh, side, axle, inwards, frame_bottom, is_motor):
     mesh.prism(DUST, "x", [(y(a), b) for a, b in arm], across(side, 948, 1078))
     mesh.prism(DUST, "x", [(y(a), b) for a, b in ((330, 262), (240, 258), (170, 232), (60, 226), (-150, 236), (-250, 258), (-270, 290), (330, 290))], across(side, 1070, 1096))
     chamfered_box(mesh, DUST, across(side, 925, 1105), (y(395), y(170)), (330, 398), 16)
-    spindle(mesh, "rubber", (side * 1010, y(285), 398), (side * 1010, y(285), 500), [(0, 92), (22, 92), (26, 84), (48, 84), (52, 76), (74, 76), (78, 66), (100, 66)], 18)
+    spindle(mesh, "rubber", (side * 1010, y(285), 398), (side * 1010, y(285), 500), [(0, 92), (22, 92), (26, 84), (48, 84), (52, 76), (74, 76), (78, 66), (100, 66)], 14)
     spindle(mesh, CAST, (side * 1010, y(285), 494), (side * 1010, y(285), 560), [(0, 98), (18, 98), (24, 60), (66, 60)], 16)
     # Bracket of the frame that rests on the guide, with its ribs.
     chamfered_box(mesh, FRAME, across(side, 930, 1094), (y(385), y(190)), (540, 566), 5)
@@ -143,7 +143,7 @@ def axle_box(mesh, side, axle, inwards, frame_bottom, is_motor):
     seat = y(-205)
     spindle(mesh, DUST, (side * 1010, seat, 360), (side * 1010, seat, 420), [(0, 108), (22, 108), (26, 70), (44, 70)], 18)
     coil_spring(mesh, "spring_steel", (side * 1010, seat), 380, frame_bottom - 4, 88, 15, 4.6, 6, 14)
-    coil_spring(mesh, "spring_steel", (side * 1010, seat), 380, frame_bottom - 4, 50, 9, 6.5, 4, 9)
+    coil_spring(mesh, "spring_steel", (side * 1010, seat), 380, frame_bottom - 4, 50, 9, 5.5, 4, 7)
     spindle(mesh, FRAME, (side * 1010, seat, frame_bottom - 22), (side * 1010, seat, frame_bottom), [(0, 104), (20, 104), (24, 112)], 18)
     stop = [(-300, frame_bottom + 90), (-170, frame_bottom + 90), (-170, frame_bottom - 40), (-245, frame_bottom - 40), (-245, 480), (-160, 480), (-160, 430), (-300, 430)]
     mesh.prism(FRAME, "x", [(y(a), b) for a, b in stop], across(side, 1112, 1134))
@@ -168,7 +168,7 @@ def axle_box(mesh, side, axle, inwards, frame_bottom, is_motor):
         mesh.prism(DUST, "x", [(axle + a * 0.93, z + b * 0.95) for a, b in cover], across(side, 1126, 1134))
         bolts(mesh, "galvanised", [(side * 1133, axle + a, z + b) for a, b in ((-86, 6), (86, 6), (0, 84))], (side, 0, 0), 24, 12, washer=False)
         sensor = [(side * 1122, y(120), 424), (side * 1130, y(230), 438), (side * 1138, y(300), 500), (side * 1138, y(262), 590), (side * 1132, y(140), 618), (side * 1130, y(0), 580), (side * 1130, y(-110), 520), (side * 1122, y(-190), 520)]
-        corrugated_hose(mesh, "bogie_dust", sensor, 17, 20, 7)
+        corrugated_hose(mesh, "bogie_dust", sensor, 17, 24, 6)
         chamfered_box(mesh, CAST, across(side, 1090, 1130), (y(104), y(150)), (404, 444), 5)
     # Lift stop above the box, shaped like a T.
     tee = [(-26, 560), (26, 560), (26, frame_bottom + 60), (62, frame_bottom + 60), (62, frame_bottom + 100), (-62, frame_bottom + 100), (-62, frame_bottom + 60), (-26, frame_bottom + 60)]
@@ -318,12 +318,12 @@ def traction_motor(mesh, axle, inwards):
         x = -290 + rib * 88
         body += [(x, 238), (x, 262), (x + 40, 262), (x + 40, 238)]
     body += [(262, 238), (290, 215), (300, 150), (300, 0)]
-    mesh.turned("underframe_grey", "x", (0, shaft, 480), body, 20)
+    mesh.turned("underframe_grey", "x", (0, shaft, 480), body, 16)
     chamfered_box(mesh, "underframe_grey", (-250, 40), (shaft - 120, shaft + 120), (700, 790), 12)
     bolts(mesh, "galvanised", [(x, shaft + end * 96, 790) for x in (-225, -105, 15) for end in SIDES], (0, 0, 1), 18, 9)
     for index in range(3):
         x = -190 + index * 75
-        corrugated_hose(mesh, "conduit", [(x, shaft + inwards * 118, 745), (x, shaft + inwards * 210, 760), (x + 40, shaft + inwards * 250, 860), (x + 60, shaft + inwards * 230, 925)], 24, 26, 6)
+        corrugated_hose(mesh, "conduit", [(x, shaft + inwards * 118, 745), (x, shaft + inwards * 210, 760), (x + 40, shaft + inwards * 250, 860), (x + 60, shaft + inwards * 230, 925)], 24, 40, 5)
     chamfered_box(mesh, "roof_grille", (-436, -300), (shaft - 150, shaft + 150), (236, 262), 6)
     spindle(mesh, CAST, (298, shaft, 480), (372, shaft, 480), [(0, 96), (24, 96), (26, 110), (52, 110), (54, 90), (74, 90)], 20)
 
@@ -339,7 +339,7 @@ def traction_motor(mesh, axle, inwards):
     mesh.prism(DUST, "x", casing(0), (372, 552))
     mesh.prism(DUST, "x", casing(22), (452, 472))
     outline = casing(12)
-    bolts(mesh, "galvanised", [(472, a, b) for a, b in outline[::2]], (1, 0, 0), 20, 14, washer=False)
+    bolts(mesh, "galvanised", [(472, a, b) for a, b in outline[::3]], (1, 0, 0), 20, 14, washer=False)
     for x, end in ((552, 566), (358, 372)):
         spindle(mesh, DUST, (x, axle, WHEEL_RADIUS), (end, axle, WHEEL_RADIUS), [(0, 176), (14, 176)], 24)
     spindle(mesh, "brass", (470, y(300), 625), (470, y(310), 668), [(0, 24), (18, 24), (22, 30), (36, 30)], 6)
@@ -427,7 +427,7 @@ def jacobs_bogie():
         chamfered_box(mesh, "brass", across(side, 1088, 1130), (128, 172), (412, 446), 5)
         chamfered_box(mesh, "label_red", across(side, 1104, 1114), (112, 190), (452, 462), 3)
         chamfered_box(mesh, "galvanised", across(side, 1064, 1068), (590 * side - 70, 590 * side + 70), (270, 340), 1)
-        write_wheelbase(mesh, side, 935 if side > 0 else -935, 560, "> 2,80m <")
+        write_wheelbase(mesh, side, 870 if side > 0 else -870, 556, "> 2,80m <")
         stiffener = [(-8, 206), (8, 206), (8, 372), (-8, 372)]
         mesh.prism(FRAME, "x", stiffener, across(side, 1060, 1090))
     chamfered_box(mesh, FRAME, (-960, 960), (-520, 520), (235, 372), 14)

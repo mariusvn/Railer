@@ -1,29 +1,38 @@
 """Draws the neutral default livery and the template for other liveries.
 
-python assets/cad/z27500/livery.py
+python assets/cad/z27500/livery.py [output folder]
 
-Needs Pillow. The projection is described in livery_projection.py. Colours are invented: no
+Needs Pillow and NumPy. Joints, signs and small texts are part of the model: they stay sharp and go
+with any livery. The projection is described in livery_projection.py. Colours are invented: no
 operator, region or manufacturer uses this scheme.
 """
 
 import math
+import sys
 from pathlib import Path
 
+import numpy as np
 import side_layout as layout
-from livery_projection import CAP_ORIGINS, IMAGE_SIZE, PANEL_HALF_WIDTH, SEAM_POSITION, cap_pixel, along_strip, side_start, strip_pixel
+from livery_projection import CAP_ORIGINS, IMAGE_SIZE, PANEL_HALF_WIDTH, PIXELS_PER_MILLIMETRE, SEAM_POSITION, STRIP_MARGIN, STRIP_PITCH
+from livery_projection import along_strip, cap_pixel, height_on_strip, side_start, strip_pixel
 from PIL import Image, ImageDraw, ImageFont
 from train_dimensions import *
 
 OUTPUT = Path(__file__).resolve().parents[3] / "content-packs/vehicles/z27500"
 OVERSAMPLING = 2
-BODY = (198, 201, 202)
-SKIRT = (98, 103, 107)
-FAIRING = (150, 154, 156)
-ROOF_CAP = (120, 124, 126)
+BODY = (196, 199, 200)
+SKIRT = (84, 89, 93)
+SKIRT_TOP = 905
+FAIRING = (134, 139, 142)
+ROOF_CAP = (142, 146, 148)
+LAMP_HOUSING = (226, 228, 227)
+NUMBER = (72, 77, 81)
 ACCENT = (58, 100, 108)
 BAND = (20, 22, 24)
 SLOT = (34, 36, 37)
-JOINT = (128, 132, 134)
+DUST = (112, 96, 78)
+BRAKE_DUST = (84, 58, 40)
+SOOT = (52, 50, 48)
 TRAILER_MIDDLE = MOTOR_CAR_LENGTH + TRAILER_LENGTH / 2
 HEIGHTS = [270, 420, 550, 740, 930, 1150, 1340, 1500, 1830, 2100, 2340, 2600, 2750, 2900, 3040, 3120, 3310, 3425, 3540, 3700, 3820, 3885, 3935]
 
@@ -118,32 +127,109 @@ def cap_outline(rear):
     return [(x * OVERSAMPLING, y * OVERSAMPLING) for x, y in points]
 
 
+def lamp_housing(strip):
+    """Light almond around the lamps, from the middle of the front panel to its point on the side."""
+    corner = lambda z: along_strip(PANEL_HALF_WIDTH, 0, z)
+    tip = lambda z: corner(z) + 1010 * math.sqrt(max(0, 1 - abs((z - 1690) / 200) ** 1.7))
+    rows = range(1476, 1893, 8)
+    points = [strip.point(-100, z) for z in (1476, 1860)][::-1]
+    points += [strip.point(tip(min(max(z, 1490), 1890)), z) for z in rows]
+    strip.draw.polygon(points, fill=LAMP_HOUSING)
+
+
+def noise(shape, cell, random):
+    """Soft noise between 0 and 1. `cell` is the size of its spots in pixels, down and along."""
+    rows, columns = (max(2, math.ceil(size / step) + 2) for size, step in zip(shape, cell))
+    grid = Image.fromarray((random.random((rows, columns)) * 255).astype(np.uint8))
+    return np.asarray(grid.resize(shape[::-1], Image.BICUBIC), dtype=np.float32) / 255
+
+
+def layered_noise(shape, cell, random):
+    return sum(noise(shape, (cell[0] / 2**k, cell[1] / 2**k), random) * 0.5 ** (k + 1) for k in range(3)) / 0.875
+
+
+def fade(values, start, end):
+    """0 at `start`, 1 at `end`, smooth between."""
+    share = np.clip((values - start) / (end - start), 0, 1)
+    return share * share * (3 - 2 * share)
+
+
+def weathered(image):
+    """Light use: dust thrown up from the track, brake dust near the bogies, rain marks, soot."""
+    random = np.random.default_rng(27500)
+    pixels = np.asarray(image, dtype=np.float32).copy()
+    rows = STRIP_PITCH - 12
+    table = [(height_on_strip(z) * PIXELS_PER_MILLIMETRE, z) for z in range(3935, 239, -5)]
+    heights = np.interp(np.arange(rows) - STRIP_MARGIN, *zip(*table))[:, None]
+    ends = np.arange(IMAGE_SIZE[0], dtype=np.float32) / PIXELS_PER_MILLIMETRE
+    for row in range(4):
+        on_left, rear_half = row < 2, row % 2 == 1
+        # Distance from the nearest end of the train, as in Strip.motor().
+        along = (ends[::-1] if rear_half == on_left else ends)[None, :] - SEAM_POSITION + CAB_SEAM
+        shape = (rows, IMAGE_SIZE[0])
+        clouds, streaks = layered_noise(shape, (90, 240), random), layered_noise(shape, (255, 7), random)
+        fine = noise(shape, (2, 2), random)
+        grime = {
+            DUST: fade(heights, 1150, 300) * (0.2 + 0.5 * clouds) * (0.75 + 0.5 * streaks) * 1.1,
+            BRAKE_DUST: sum(
+                np.exp(-(((along - pivot) / (1900 if motor else 1700)) ** 2)) for pivot, motor in ((MOTOR_PIVOT, True), (MOTOR_CAR_LENGTH, False), (TRAIN_LENGTH / 2, False))
+            ) * fade(heights, 1500, 420) * (0.15 + 0.6 * clouds) * 0.7,
+            SOOT: np.maximum(fade(heights, 2500, 3540) * fade(streaks, 0.52, 0.85) * 0.32, fade(heights, 3500, 3935) * (0.1 + 0.3 * clouds)),
+        }  # fmt: skip
+        band = pixels[row * STRIP_PITCH : row * STRIP_PITCH + rows]
+        for colour, share in grime.items():
+            share = np.broadcast_to(np.clip(share, 0, 0.8), shape)[..., None]
+            band += (np.array(colour, dtype=np.float32) - band) * share
+        band *= (0.985 + 0.03 * fine + 0.03 * (clouds - 0.5))[..., None]
+    top = 4 * STRIP_PITCH - 12
+    caps = pixels[top:]
+    clouds = layered_noise(caps.shape[:2], (45, 60), random)
+    caps += (np.array(SOOT, dtype=np.float32) - caps) * (0.1 + 0.16 * clouds)[..., None]
+    return Image.fromarray(np.clip(pixels, 0, 255).astype(np.uint8))
+
+
+def write_number(image, strip, number="27501"):
+    """Number of the set on the front panel. Each strip holds half of the panel, and the middle of
+    the panel moves along the strip with the height: the text is laid row by row."""
+    scale = PIXELS_PER_MILLIMETRE * OVERSAMPLING
+    font = ImageFont.load_default(size=round(250 * scale))
+    width, height = round(1000 * scale) // 2 * 2, round(240 * scale)
+    drawing = Image.new("L", (width, height))
+    ImageDraw.Draw(drawing).text((width / 2, height / 2), number, fill=255, font=font, anchor="mm", stroke_width=2)
+    is_first_half = strip.point(0, 1690)[0] > strip.point(1000, 1690)[0]
+    for row in range(height):
+        z = 1690 + (height / 2 - row) / scale
+        middle, y = (round(value) for value in strip.point(along_strip(0, 0, z), z))
+        half = drawing.crop((0, row, width // 2, row + 1) if is_first_half else (width // 2, row, width, row + 1))
+        image.paste(NUMBER, (middle - width // 2 if is_first_half else middle, y), half)
+
+
 def default_livery():
     image = Image.new("RGB", [size * OVERSAMPLING for size in IMAGE_SIZE], BODY)
     draw = ImageDraw.Draw(image)
     end = 38000
     for strip in strips(draw):
-        strip.area(-100, end, 240, 900, fill=SKIRT)
-        strip.area(-100, end, 1010, 1100, fill=ACCENT)
+        strip.area(-100, end, 240, SKIRT_TOP, fill=SKIRT)
+        strip.area(strip.motor(CAB_SEAM), end, 1108, 1150, fill=ACCENT)
         strip.area(strip.motor(CAB_SEAM), end, FAIRING_BOTTOM, 3935, fill=FAIRING)
         strip.area(lambda z: strip.motor(1900 + (z - 1830) * 0.42), strip.motor(4010), *HIGH_BAND, fill=BAND)
+        lamp_housing(strip)
         for door in strip.doors():
             strip.area(*door, fill=ACCENT)
         for rectangle in strip.bands() + strip.windows():
             strip.area(*rectangle, fill=BAND)
         for slot in strip.slots():
             strip.area(*slot, fill=SLOT)
-        for joint in strip.joints():
-            strip.line(joint, JOINT, 2)
+        write_number(image, strip)
     for rear in (False, True):
         draw.polygon(cap_outline(rear), fill=ROOF_CAP)
-    return image
+    return weathered(image.resize(IMAGE_SIZE, Image.LANCZOS))
 
 
 def template():
     image = Image.new("RGB", [size * OVERSAMPLING for size in IMAGE_SIZE], (255, 255, 255))
     draw = ImageDraw.Draw(image)
-    font = ImageFont.load_default(size=22 * OVERSAMPLING)
+    font = ImageFont.load_default(size=33 * OVERSAMPLING)
     names = ("Left side, M1 and R1", "Left side, R2 and M2", "Right side, M1 and R1", "Right side, R2 and M2")
     for strip, name in zip(strips(draw), names):
         front = lambda z: along_strip(0, 0, z)
@@ -170,13 +256,14 @@ def template():
     for rear, name in enumerate(("Roof cap M1", "Roof cap M2")):
         draw.polygon(cap_outline(bool(rear)), outline=(0, 0, 0), width=3)
         x, y = (value * OVERSAMPLING for value in CAP_ORIGINS[rear])
-        draw.text((x + 340, y + 220), name, fill=(0, 0, 0), font=font, anchor="mm")
+        draw.text((x + 510, y + 330), name, fill=(0, 0, 0), font=font, anchor="mm")
     notes = "Blue: edge of the front panel and end of the rounded corner. Red: doors. Dark grey: windows. Light grey: glossy black bands, not painted."
-    draw.text((900 * OVERSAMPLING, 1900 * OVERSAMPLING), notes, fill=(0, 0, 0), font=font, anchor="lm")
+    draw.text((1350 * OVERSAMPLING, 2850 * OVERSAMPLING), notes, fill=(0, 0, 0), font=font, anchor="lm")
     return image
 
 
 if __name__ == "__main__":
-    OUTPUT.mkdir(parents=True, exist_ok=True)
-    for name, image in (("livery", default_livery()), ("livery_template", template())):
-        image.resize(IMAGE_SIZE, Image.LANCZOS).save(OUTPUT / f"{name}.png", optimize=True)
+    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else OUTPUT
+    folder.mkdir(parents=True, exist_ok=True)
+    default_livery().save(folder / "livery.png", optimize=True)
+    template().resize(IMAGE_SIZE, Image.LANCZOS).save(folder / "livery_template.png", optimize=True)

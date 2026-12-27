@@ -4,7 +4,7 @@ No photo shows this side of the train well: the shapes are those of similar trai
 clearance of the real one.
 """
 
-from .detail_shapes import bolt, bolts, chamfered_box, corrugated_hose, louvres, rod, spindle, tube
+from .detail_shapes import bolt, chamfered_box, corrugated_hose, louvres, rod, spindle, tube
 from .train_dimensions import *
 
 LOW = UNDERFRAME_BOTTOM
@@ -63,7 +63,6 @@ def under_car(mesh, start, end):
     for index in range(count + 1):
         y = first + length * index / count
         chamfered_box(mesh, STEEL, (-1180, 1180), (y - 30, y + 30), (LOW - 22, LOW + 4), 5)
-        bolts(mesh, "galvanised", [(x, y, LOW - 22) for x in (-1100, -650, 650, 1100)], (0, 0, -1), 24, 12, washer=False)
     for low, high, x_range, depth, has_louvres in (
         (0.03, 0.2, (760, 1170), 62, True), (0.26, 0.44, (740, 1150), 48, False), (0.62, 0.86, (760, 1170), 60, True),
         (0.05, 0.3, (-1160, -760), 58, False), (0.52, 0.66, (-1150, -740), 62, False), (0.71, 0.95, (-1160, -760), 46, False),
@@ -71,9 +70,9 @@ def under_car(mesh, start, end):
         case(mesh, first + low * length, first + high * length, x_range, depth, has_louvres)
     air_tank(mesh, first + 0.36 * length, first + 0.36 * length + 1250, -960, 105)
     for index, x in enumerate((-420, -370, -320, 300, 352)):
-        tube(mesh, "galvanised" if index % 2 else STEEL, [(x, start + 60, LOW + 120), (x, first - 120, LOW - 4), (x, first + 60, LOW - 40), (x, last - 60, LOW - 40), (x, last + 120, LOW - 4), (x, end - 60, LOW + 120)], 15, 6, 2)
+        tube(mesh, "galvanised" if index % 2 else STEEL, [(x, start + 60, LOW + 120), (x, first - 120, LOW - 4), (x, first + 60, LOW - 40), (x, last - 60, LOW - 40), (x, last + 120, LOW - 4), (x, end - 60, LOW + 120)], 15, 6, 1)
     for x in (120, 175, 230):
-        tube(mesh, "conduit", [(x, start + 40, LOW + 130), (x, first, LOW - 14), (x, last, LOW - 14), (x, end - 40, LOW + 130)], 20, 6, 3)
+        tube(mesh, "conduit", [(x, start + 40, LOW + 130), (x, first, LOW - 14), (x, last, LOW - 14), (x, end - 40, LOW + 130)], 20, 6, 1)
     clamps = round(length / 900)
     for index in range(clamps):
         y = first + length * (index + 0.5) / clamps
@@ -83,5 +82,5 @@ def under_car(mesh, start, end):
     for y, direction in ((start, -1), (end, 1)):
         for x in (-560, -500, 520):
             hose = [(x, y - direction * 90, LOW + 150), (x, y + direction * 60, LOW + 210), (x, y + direction * 190, LOW + 180), (x, y + direction * 330, LOW + 260)]
-            corrugated_hose(mesh, "conduit", hose, 19, 24, 6)
+            corrugated_hose(mesh, "conduit", hose, 19, 44, 5)
         rod(mesh, STEEL, (-700, y - direction * 40, 470), (700, y - direction * 40, 470), 24, 10)

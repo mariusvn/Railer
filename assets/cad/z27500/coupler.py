@@ -53,7 +53,7 @@ def faceplate(mesh):
             bolt(mesh, "galvanised", (math.copysign(290, x), 46, z), (x, 0, 0), 20, 11)
     # Cone: a dome that narrows to an upright nose, with its slot and two grease holes.
     rings = [ellipse(CONE, *ring) for ring in ((20, AXIS, 128, 128), (8, AXIS, 126, 127), (-22, AXIS, 112, 118), (-50, AXIS, 86, 102), (-72, AXIS, 58, 84), (-86, AXIS, 34, 64), (-90, AXIS, 20, 50))]
-    loft(mesh, "bare_steel", rings, is_open=True)
+    loft(mesh, "wheel_steel", rings, is_open=True)
     chamfered_box(mesh, STEEL, (CONE - 104, CONE - 30), (-56, 10), (AXIS - 16, AXIS + 16), 5)
     spindle(mesh, STEEL, (CONE - 86, -48, AXIS - 44), (CONE - 86, -48, AXIS + 44), [(0, 15), (88, 15)], 12)
     # Cup, with the hook plate and its pin inside.
@@ -156,7 +156,7 @@ def hoses(mesh):
     for side, shift in ((1, 0), (1, 62), (-1, 30)):
         x = side * (330 + shift * 0.8)
         path = [(side * 250, 300, 1290 + shift * 0.3), (x, 420, 1320), (x + side * 50, 520, 1200), (x + side * 62, 540, 900), (x + side * 44, 600, 640 - shift * 0.8), (x + side * 40, 760, 560 - shift), (x + side * 56, 920, 660 - shift), (x + side * 76, 1010, 900), (x + side * 80, 1160, 1060)]
-        corrugated_hose(mesh, "conduit", path, 33, 24, 10)
+        corrugated_hose(mesh, "conduit", path, 33, 28, 8, depth=0.24)
         spindle(mesh, "conduit", path[0], (side * 330, 390, 1318), [(-20, 42), (26, 42), (30, 38)], 12)
         for index in (2, 5):
             x, y, z = path[index]
@@ -168,7 +168,7 @@ def hoses(mesh):
         ([(-420, 300, 1080), (-470, 360, 940), (-480, 480, 760), (-420, 700, 690), (-400, 940, 820), (-430, 1150, 1000)], 17),
         ([(-446, 298, 1100), (-500, 380, 1040), (-520, 560, 880), (-500, 800, 860), (-480, 1040, 1020)], 11),
     ):  # fmt: skip
-        tube(mesh, "rubber", points, radius, 10, 5)
+        tube(mesh, "rubber", points, radius, 8, 4)
         fitting(mesh, points[0], points[1])
         fitting(mesh, points[-1], points[-2])
 

@@ -5,7 +5,7 @@
 
 import math
 
-from ..shared.facets import FacetMesh
+from ..shared.facets import cross, subtract, unit
 from .body_shape import PANEL_HALF_WIDTH, corner_depth, front_edge, front_panel, nose_half_width
 from .detail_shapes import bolt, chamfered_box, corrugated_hose, rod, rounded_outline, shifted, spindle, tube
 from .exterior import horizontal_seam, rounded_moulding, window_frame
@@ -69,7 +69,7 @@ def lamp(mesh, surface, centre, lens_position, border, housing, fill, is_tail):
                     continue
                 base = [(x + a + 9 * math.cos(t), front + 7.6, z + b + 9 * math.sin(t)) for t in (math.pi * k / 3 for k in range(6))]
                 for k in range(6):
-                    mesh.polygon("tail_light", [base[k], base[(k + 1) % 6], (x + a, front + 1, z + b)])
+                    mesh.polygon("tail_light", [base[k], base[(k + 1) % 6], (x + a, front + 4, z + b)])
         return
     dish = [(108, front + 8), (100, front + 22), (78, front + 42), (48, front + 54), (22, front + 58)]
     rings = []
@@ -82,11 +82,54 @@ def lamp(mesh, surface, centre, lens_position, border, housing, fill, is_tail):
     spindle(mesh, "headlight", (x, front + 58, z), (x, front + 10, z), [(0, 13), (30, 13), (40, 10), (46, 4)], 12, is_open=True)
 
 
-def seam(mesh, points, width=6, place=on_nose, steps=1):
+def nose_angle_at(s, z):
+    """Turn of the round corner in degrees at a distance from the coupler face. Past the corner it
+    goes on at one degree every 12 mm, so that lines have even steps everywhere."""
+    share = (s - front_edge(z)) / corner_depth(z)
+    if share > 1:
+        return 90 + (share - 1) * corner_depth(z) / 12
+    return math.degrees(math.acos(1 - max(share, 0)))
+
+
+def turned_place(angle, z):
+    """Point of the nose and the direction out of it."""
+    turn = math.radians(min(angle, 90))
+    s = front_edge(z) + corner_depth(z) * (1 - math.cos(turn)) + max(angle - 90, 0) * 12
+    x = PANEL_HALF_WIDTH + (nose_half_width(z) - PANEL_HALF_WIDTH) * math.sin(turn)
+    return (x, s, z), (math.sin(turn), -math.cos(turn), 0)
+
+
+def ribbon(mesh, material, places, width, lift=2):
+    """Flat strip of constant width along (point, direction outwards) places."""
+    rows = []
+    for index, (point, outwards) in enumerate(places):
+        before, after = places[max(index - 1, 0)][0], places[min(index + 1, len(places) - 1)][0]
+        sideways = unit(cross(outwards, unit(subtract(after, before))))
+        middle = shifted(point, outwards, lift)
+        rows.append((shifted(middle, sideways, -width / 2), shifted(middle, sideways, width / 2)))
+    for (a, b), (c, d) in zip(rows, rows[1:]):
+        mesh.patch(material, [a, c, d, b])
+
+
+def seam(mesh, points, width=6):
     """Joint along (s, z) points of the nose, cut finely enough to follow it."""
+    places = [turned_place(nose_angle_at(*points[0]), points[0][1])]
+    for (first, low), (last, high) in zip(points, points[1:]):
+        a, b = nose_angle_at(first, low), nose_angle_at(last, high)
+        count = max(1, round(abs(b - a) / 6), round(abs(high - low) / 80))
+        for k in range(1, count + 1):
+            z = low + (high - low) * k / count
+            is_on_side = min(a, b) > 30
+            angle = nose_angle_at(first + (last - first) * k / count, z) if is_on_side else a + (b - a) * k / count
+            places.append(turned_place(angle, z))
+    ribbon(mesh, "body_seam", places, width)
+
+
+def panel_line(mesh, points, width, place):
+    """Joint along (x, z) points of the front panel or of the roof cap."""
     dense = [points[0]]
     for first, second in zip(points, points[1:]):
-        count = max(steps, round(math.dist(first, second) / 90))
+        count = max(1, round(math.dist(first, second) / 90))
         dense += [tuple(a + (b - a) * k / count for a, b in zip(first, second)) for k in range(1, count + 1)]
     stroke(mesh, "body_seam", place, dense, width)
 
@@ -96,25 +139,20 @@ def nose_screw(mesh, s, z, size=9, place=on_nose):
     spindle(mesh, "galvanised", inner, outer, [(0, size), (3.2, size), (4.5, size * 0.75)], 8, is_open=True)
 
 
-def corner_start(z):
-    return front_edge(z)
-
-
 def lamp_housing_edge():
     """Almond-shaped joint around the headlamp, from the front panel to its point on the side."""
     points = []
     for z in range(1490, 1893, 18):
         share = abs((z - 1690) / 200)
-        points.append((corner_start(z) + 1010 * math.sqrt(max(0, 1 - share**1.7)), z))
+        points.append((front_edge(z) + 1010 * math.sqrt(max(0, 1 - share**1.7)), z))
     return points
 
 
 def half_nose_details(mesh):
     seam(mesh, lamp_housing_edge(), 7)
-    seam(mesh, [(front_edge(z) + 1, z) for z in range(1480, 3521, 60)], 6)
-    front = lambda z: front_edge(z) + 2
-    seam(mesh, [(front(1342), 1342), (900, 1342), (2000, 1336), (3550, 1330)], 13)
-    seam(mesh, [(front(1478), 1478), (700, 1480), (1000, 1490)], 6)
+    seam(mesh, [(front_edge(z), z) for z in range(1480, 3921, 60)], 5)
+    seam(mesh, [(front_edge(1342), 1342), (900, 1342), (2000, 1336), (3550, 1330)], 13)
+    seam(mesh, [(front_edge(1478), 1478), (700, 1480), (1000, 1490)], 6)
     seam(mesh, [(2000, 1330), (1980, 1100), (1950, 930), (1850, 640), (1700, 420), (1640, 300)], 11)
     seam(mesh, [(2920, 1326), (2900, 940)], 8)
     for s, z in ((620, 1290), (900, 1290), (1300, 1290), (1880, 1290), (1870, 960), (1700, 560), (2060, 1290), (2500, 1290), (2060, 960), (1960, 640), (2840, 1290), (2820, 980), (2980, 1290), (3480, 1290), (3480, 980), (1480, 1690), (1380, 1420), (2100, 1420), (3000, 1420)):  # fmt: skip
@@ -145,7 +183,7 @@ def half_nose_details(mesh):
     for s in (first - 10, (first + last) / 2, last + 10):
         for z in (1530, 1960, 2360):
             nose_screw(mesh, s, z, 8)
-    for s, low, high in ((2250, 1400, 1720), (3150, 1400, 1700)):
+    for s, low, high in ((2250, 1400, 1720), (3330, 1400, 1700)):
         seam(mesh, [(s - 130, low + 80), (s + 130, low + 80), (s + 130, high), (s - 130, high), (s - 130, low + 80)], 5)
         nose_screw(mesh, s, low + 112, 12)
     # Bracket that holds the edge of the front panel.
@@ -159,7 +197,7 @@ def half_nose_details(mesh):
 def panel_details(mesh):
     """On the front panel, both halves."""
     across_panel = lambda s, z, depth=0: on_panel(s, z, depth)
-    line = lambda points, width: seam(mesh, points, width, across_panel)
+    line = lambda points, width: panel_line(mesh, points, width, across_panel)
     line([(-798, 1862), (798, 1862)], 8)
     line([(-798, 2015), (798, 2015)], 15)
     for x in (-250, 250):
@@ -198,20 +236,31 @@ def panel_details(mesh):
         chamfered_box(mesh, "window_gasket", (x - 14, x + 14), (on_panel(x, 2362)[1] - 14, on_panel(x, 2362)[1] + 6), (2358, 2374), 4)
 
 
+def cap_height(x, y):
+    """Height of the roof cap: the front panel up to its end, then level."""
+    low, high = 3500, 3935
+    for _ in range(24):
+        middle = (low + high) / 2
+        low, high = (middle, high) if on_panel(x, middle)[1] < y else (low, middle)
+    return on_panel(x, low)[2]
+
+
 def cap_details(mesh):
-    """Roof cap: antennas, whistle, lifting points, ring of the top lamp."""
-    fin = [(2560, 3962), (2790, 3972), (2768, 4012), (2716, 4018), (2660, 4002)]
+    """Roof cap: antennas, whistle, lifting points, joint in front of the shroud."""
+    base = cap_height(-234, 2675)
+    fin = [(2560, base), (2790, base + 14), (2768, base + 62), (2716, base + 70), (2660, base + 54)]
     mesh.prism("window_gasket", "x", fin, (-246, -222))
-    chamfered_box(mesh, "roof_metal", (-276, -192), (2550, 2800), (3950, 3972), 6)
-    spindle(mesh, "roof_metal", (180, 2450, 3930), (180, 2450, 4010), [(0, 74), (24, 74), (26, 52), (40, 52), (42, 66), (62, 60), (68, 30)], 20)
-    spindle(mesh, "marking_white", (-60, 3120, 3950), (-60, 3120, 4018), [(0, 66), (12, 66), (40, 58), (56, 36), (62, 12)], 20)
+    chamfered_box(mesh, "roof_metal", (-276, -192), (2550, 2800), (base - 24, base + 10), 6)
+    base = cap_height(180, 2450)
+    spindle(mesh, "roof_metal", (180, 2450, base - 14), (180, 2450, base + 60), [(0, 74), (24, 74), (26, 52), (40, 52), (42, 66), (62, 60), (68, 30)], 20)
+    base = cap_height(-60, 3180)
+    chamfered_box(mesh, "marking_white", (-110, -10), (3120, 3240), (base - 6, base + 22), 9)
     for x in (-560, 560):
-        for y in (2500, 3300):
-            top = front_panel(3935, x)[2]
-            spindle(mesh, "galvanised", (x, y, top - 4), (x, y, top + 5), [(0, 30), (7, 30), (9, 26)], 14, is_open=True)
+        for y in (2560, 3400):
+            top = cap_height(x, y)
+            spindle(mesh, "galvanised", (x, y, top - 8), (x, y, top + 5), [(0, 30), (11, 30), (13, 26)], 14, is_open=True)
             spindle(mesh, "body_seam", (x, y, top + 4), (x, y, top + 6), [(0, 15), (2, 15)], 10, is_open=True)
-    line = lambda points: seam(mesh, points, 6, lambda s, z, depth=0: (s, z, front_panel(3935, max(min(s, 799), -799))[2] - depth))
-    line([(-780, 3150), (0, 3150), (780, 3150)])
+    panel_line(mesh, [(-780, 3080), (780, 3080)], 6, lambda x, y, depth=0: (x, y, cap_height(x, y) - depth))
     # Two horns on the shroud, turned to the front.
     for x, length in ((330, 330), (440, 260)):
         bell = [(0, 62), (6, 64), (30, 44), (80, 26), (length - 60, 14), (length - 56, 32), (length, 32)]

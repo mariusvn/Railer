@@ -290,23 +290,23 @@ def boxed(mesh, s, z, lines, height, reading, width=None):
     """Lines of small text in a frame, such as the loads and the brake weights."""
     width = width or max(text_width(line, height) for line in lines) + height
     pitch = height * 1.7
-    outline(mesh, place, s - width / 2, s + width / 2, z, z + pitch * len(lines), 3)
+    outline(mesh, place, s - width / 2, s + width / 2, z, z + pitch * len(lines), 3, "marking_dark")
     for index, line in enumerate(lines):
         base = z + pitch * (len(lines) - 1 - index)
-        text(mesh, place, s, base + pitch * 0.22, height, line, "marking_white", reading)
+        text(mesh, place, s, base + pitch * 0.22, height, line, "marking_dark", reading)
         if index:
-            stroke(mesh, "marking_white", place, [(s - width / 2, base + pitch), (s + width / 2, base + pitch)], 2)
+            stroke(mesh, "marking_dark", place, [(s - width / 2, base + pitch), (s + width / 2, base + pitch)], 2)
 
 
 def dimension(mesh, s, z, string, reading, height=34):
     """Length written between two arrows."""
-    text(mesh, place, s, z, height, string, "marking_white", reading)
+    text(mesh, place, s, z, height, string, "marking_dark", reading)
     half = text_width(string, height) / 2 + 24
     for direction in (-1, 1):
         a = s + direction * half
-        stroke(mesh, "marking_white", place, [(a, z + height / 2), (a + direction * 60, z + height / 2)], 4)
-        stroke(mesh, "marking_white", place, [(a + direction * 44, z + height / 2 + 14), (a + direction * 60, z + height / 2), (a + direction * 44, z + height / 2 - 14)], 4)
-        stroke(mesh, "marking_white", place, [(a + direction * 66, z), (a + direction * 66, z + height)], 4)
+        stroke(mesh, "marking_dark", place, [(a, z + height / 2), (a + direction * 60, z + height / 2)], 4)
+        stroke(mesh, "marking_dark", place, [(a + direction * 44, z + height / 2 + 14), (a + direction * 60, z + height / 2), (a + direction * 44, z + height / 2 - 14)], 4)
+        stroke(mesh, "marking_dark", place, [(a + direction * 66, z), (a + direction * 66, z + height)], 4)
 
 
 def body_side(mesh, windows, door, displays, reading):
@@ -356,22 +356,22 @@ def motor_side(mesh, name):
     electric_warning(mesh, place, 11065, 1275, 80)
     bogie_signs(mesh, MOTOR_PIVOT, 955, reading)
     for s in (MOTOR_CUTOUT_END + 120, MOTOR_CAR_LENGTH - JACOBS_CUTOUT - 520):
-        lifting_point(mesh, place, s, 940, 58)
+        lifting_point(mesh, place, s, 940, 58, "marking_dark")
     air_spring_sign(mesh, place, 20350, 760, 62)
-    text(mesh, place, 20340, 1060, 40, "Z 27501" if name == "left" else "Z 27501", "marking_white", reading)
-    text(mesh, place, 20340, 1012, 24, "EXTREMITE 2", "marking_white", reading)
+    text(mesh, place, 20340, 1060, 40, "Z 27501", "marking_dark", reading)
+    text(mesh, place, 20340, 1012, 24, "EXTREMITE 2", "marking_dark", reading)
     technical_panel(mesh, 9600, "21,00 m", reading)
 
 
 def bogie_signs(mesh, middle, z, reading):
     for offset in (-420, 420):
-        air_spring_sign(mesh, place, middle + offset, z, 54)
-    text(mesh, place, middle + 900, z + 8, 24, "DEVERROUILLAGE FREIN", "marking_white", reading)
+        air_spring_sign(mesh, place, middle + offset, z, 54, "marking_dark")
+    text(mesh, place, middle + 900, z + 8, 24, "DEVERROUILLAGE FREIN", "marking_dark", reading)
 
 
 def technical_panel(mesh, s, length, reading):
     """Masses, brake weights and lengths, as painted on the bottom of the side."""
-    text(mesh, place, s - reading * 560, 985, 34, "FREIN KE-PA-MG", "marking_white", reading)
+    text(mesh, place, s - reading * 560, 985, 34, "FREIN KE-PA-MG", "marking_dark", reading)
     dimension(mesh, s + reading * 80, 1010, length, reading, 30)
     dimension(mesh, s + reading * 80, 956, "72,80 m", reading, 30)
     boxed(mesh, s + reading * 520, 950, ["A 141 T", "R 176 T"], 26, reading)
@@ -395,14 +395,14 @@ def trailer_side(mesh, reading, number):
         hatch(mesh, *sorted((direction * 5080, direction * 4800)), 560, 740, hinge="bottom")
         text(mesh, place, direction * 4940, 640, 24, "ISOLEMENT", "marking_white", reading)
         text(mesh, place, direction * 4940, 604, 24, "FREIN", "marking_white", reading)
-        lifting_point(mesh, place, direction * 5240, 940, 58)
+        lifting_point(mesh, place, direction * 5240, 940, 58, "marking_dark")
         air_spring_sign(mesh, place, direction * 7000, 760, 62)
-        text(mesh, place, direction * 6900, 1012, 24, f"EXTREMITE {1 if direction < 0 else 2}", "marking_white", reading)
-        text(mesh, place, direction * 6900, 1060, 40, number, "marking_white", reading)
-        text(mesh, place, direction * 6300, 940, 24, "CONTROLE FREIN", "marking_white", reading)
+        text(mesh, place, direction * 6900, 1012, 24, f"EXTREMITE {1 if direction < 0 else 2}", "marking_dark", reading)
+        text(mesh, place, direction * 6900, 1060, 40, number, "marking_dark", reading)
+        text(mesh, place, direction * 6300, 940, 24, "CONTROLE FREIN", "marking_dark", reading)
     # Water filler of the toilets, and the emptying valve below it.
     hatch(mesh, -4350, -4080, 960, 1130)
-    filled(mesh, "marking_white", place, [(-20, 0), (20, 0), (26, 22), (0, 66), (-26, 22)], reading, (-4215, 1010))
+    filled(mesh, "marking_dark", place, [(-20, 0), (20, 0), (26, 22), (0, 66), (-26, 22)], reading, (-4215, 1010))
     technical_panel(mesh, 3400, "15,40 m", reading)
 
 
@@ -421,7 +421,7 @@ def car_end(mesh, s, direction):
     for z in (1306, 1376):
         spindle(mesh, "conduit", (1350, y(8), z), (1350, y(90), z), [(0, 34), (24, 34), (26, 26), (82, 26)], 12)
         hose = [(1350, y(80), z), (1346, y(130), z - 40), (1330, y(110), z - 190), (1336, y(70), 950), (1310, y(60), 770)]
-        corrugated_hose(mesh, "conduit", hose, 21, 24, 6)
+        corrugated_hose(mesh, "conduit", hose, 21, 32, 6)
     plate((1310, 1432), (0, 96), (985, 1120), "gutter_aluminium", 8)
     for reach in (26, 70):
         chamfered_box(mesh, "marking_white", (1430, 1438), sorted((y(reach - 20), y(reach + 20))), (1040, 1090), 3)
