@@ -600,6 +600,7 @@ impl GameState {
         self.scene.wet_cab = self.simulation.cab_glass().map(|glass| WetCab {
             body,
             glass,
+            desk_edge: cab.desk_edge,
             running_water: self.rain.running_water,
             seconds_since_wiped: train.vehicles[0].moving_parts.seconds_since_wiped(),
         });

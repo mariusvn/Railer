@@ -5,6 +5,7 @@ mod atmosphere;
 mod ballast_drawer;
 mod ballast_shapes;
 mod bloom;
+mod cab_light;
 mod clouds;
 mod color_grading;
 mod cpu_timings;
@@ -1183,6 +1184,13 @@ impl Renderer {
         self.light_passes
             .sky_visibility
             .prepare_frame(&self.queue, scene.camera.position);
+        let cab = scene
+            .wet_cab
+            .as_ref()
+            .filter(|_| !self.is_material_test_shown);
+        self.light_passes
+            .cab_light
+            .prepare_frame(&self.queue, cab, scene.camera.position);
         let is_scene_replaced =
             self.scene_drawer
                 .prepare_frame(&self.device, &self.queue, &self.layouts, &content);

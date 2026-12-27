@@ -12,6 +12,7 @@ use std::num::NonZeroU64;
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3, Vec4};
 
+use super::cab_light::CabLight;
 use super::lamps::Lamps;
 use super::sky_visibility::SkyVisibility;
 use super::timings::PassTimer;
@@ -112,10 +113,11 @@ pub struct Atmosphere {
 }
 
 impl Atmosphere {
-    /// The sky visibility and the lamps are given to the same shaders.
+    /// The sky visibility, the light of the cab and the lamps are given to the same shaders.
     pub fn new(
         device: &wgpu::Device,
         sky_visibility: &SkyVisibility,
+        cab_light: &CabLight,
         lamps: &Lamps,
         fog_grid_size: [u32; 3],
     ) -> Self {
@@ -191,6 +193,7 @@ impl Atmosphere {
                 layout_entry(8, table_type(wgpu::TextureViewDimension::D3)),
                 layout_entry(9, uniform_type(lamps.uniform_buffer.size())),
                 layout_entry(10, cells_type),
+                layout_entry(11, uniform_type(cab_light.uniform_buffer.size())),
             ],
         });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -211,6 +214,7 @@ impl Atmosphere {
                     10,
                     wgpu::BindingResource::TextureView(&sky_visibility.canopies),
                 ),
+                bind(11, cab_light.uniform_buffer.as_entire_binding()),
             ],
         });
         Self {

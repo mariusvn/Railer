@@ -22,16 +22,39 @@ const SHORTEST_SHUTTER_SECONDS: f64 = 1.0 / 250.0;
 /// For the places where the wiper never went.
 const LONGEST_SECONDS_SINCE_WIPED: f64 = 1e6;
 
-/// Must match `WindowPane` in shaders/rain_common.wgsl.
+/// Must match `WindowPane` in shaders/rain_common.wgsl and `CabWindow` in shaders/cab_light.wgsl.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct PaneUniforms {
+pub struct PaneUniforms {
     corner: Vec3,
     width: f32,
     across: Vec3,
     height: f32,
     up: Vec3,
     padding: f32,
+}
+
+impl PaneUniforms {
+    pub fn of_cab(cab: &WetCab, camera: DVec3) -> [Self; 3] {
+        let body = &cab.body;
+        cab.glass.panes.map(|pane| Self {
+            corner: (body.position + body.orientation * pane.corner - camera).as_vec3(),
+            width: pane.across.length() as f32,
+            across: (body.orientation * pane.across.normalize()).as_vec3(),
+            height: pane.up.length() as f32,
+            up: (body.orientation * pane.up.normalize()).as_vec3(),
+            padding: 0.0,
+        })
+    }
+}
+
+/// From positions relative to the camera to the axes of the leading body: X left, Y up, Z forward.
+pub fn body_axes(cab: &WetCab, camera: DVec3) -> [Vec4; 3] {
+    let body = &cab.body;
+    [DVec3::X, DVec3::Y, DVec3::Z].map(|body_axis| {
+        let axis = body.orientation * body_axis;
+        axis.extend(axis.dot(camera - body.position)).as_vec4()
+    })
 }
 
 /// Must match shaders/rain_common.wgsl.
@@ -82,7 +105,6 @@ impl RainUniforms {
 
     fn in_cab(self, cab: &WetCab, camera: DVec3) -> Self {
         let WetCab {
-            body,
             glass,
             running_water: water,
             ..
@@ -100,18 +122,8 @@ impl RainUniforms {
             .as_vec2()
         };
         Self {
-            body_axes: [DVec3::X, DVec3::Y, DVec3::Z].map(|body_axis| {
-                let axis = body.orientation * body_axis;
-                axis.extend(axis.dot(camera - body.position)).as_vec4()
-            }),
-            panes: glass.panes.map(|pane| PaneUniforms {
-                corner: (body.position + body.orientation * pane.corner - camera).as_vec3(),
-                width: pane.across.length() as f32,
-                across: (body.orientation * pane.across.normalize()).as_vec3(),
-                height: pane.up.length() as f32,
-                up: (body.orientation * pane.up.normalize()).as_vec3(),
-                padding: 0.0,
-            }),
+            body_axes: body_axes(cab, camera),
+            panes: PaneUniforms::of_cab(cab, camera),
             wiper_corner: wiper.corner,
             wiper_across: wiper.across,
             wiper_up: wiper.up,

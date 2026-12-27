@@ -60,6 +60,10 @@ const LARGEST_RELIEF: f32 = 2.0;
 /// In the first number of `Surface::record`: the mesh gives the place of each vertex on the texture.
 /// Must match shaders/mesh.wgsl.
 const IS_MAPPED: u32 = 1 << 8;
+/// The material only gets the light that comes through the windows of a coach.
+const IS_IN_SALOON: u32 = 1 << 9;
+/// Start of the names of the materials that are inside the coaches.
+const SALOON_PREFIX: &str = "interior_";
 
 /// A texture and how it is put on a material.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -68,6 +72,7 @@ pub struct Surface {
     size_metres: f32,
     relief: f32,
     color: f32,
+    is_in_saloon: bool,
 }
 
 impl Surface {
@@ -80,6 +85,7 @@ impl Surface {
                 size_metres,
                 relief,
                 color,
+                is_in_saloon: false,
             },
             None => panic!("no surface has this name"),
         }
@@ -89,8 +95,9 @@ impl Surface {
     /// to the right and upwards. Otherwise, the position in the node gives the place.
     pub fn record(self, is_mapped: bool) -> [u32; 3] {
         let share = |value: f32| (value.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u32;
+        let flag = |is_set: bool, bit: u32| if is_set { bit } else { 0 };
         [
-            (self.layer + 1) | if is_mapped { IS_MAPPED } else { 0 },
+            (self.layer + 1) | flag(is_mapped, IS_MAPPED) | flag(self.is_in_saloon, IS_IN_SALOON),
             self.size_metres.recip().to_bits(),
             share(self.relief / LARGEST_RELIEF) | (share(self.color) << 16),
         ]
@@ -235,6 +242,7 @@ impl SurfaceTable {
             size_metres: row.size_metres,
             relief: row.relief,
             color: row.color,
+            is_in_saloon: material_name.starts_with(SALOON_PREFIX),
         })
     }
 }

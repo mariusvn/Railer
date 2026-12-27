@@ -19,6 +19,8 @@ pub struct Species {
     pub ranges: [f32; 3],
     /// Metres that its top moves in a strong wind.
     pub flexibility: f32,
+    /// Changes the colours of its textures.
+    pub brightness: f32,
 }
 
 /// Metres. No low plant is seen from farther away.
@@ -36,6 +38,7 @@ impl Species {
             is_tall: true,
             ranges: [70.0, 260.0, 5000.0],
             flexibility: 0.3,
+            brightness: 1.0,
         }
     }
 
@@ -50,6 +53,7 @@ impl Species {
             is_tall: false,
             ranges: [24.0, 110.0, visible_range],
             flexibility: 0.05,
+            brightness: 1.0,
         }
     }
 }
@@ -59,6 +63,8 @@ pub static SPECIES: [Species; 11] = [
     Species::tree("aleppo_pine", 3, 4.3),
     Species {
         flexibility: 0.35,
+        // Its leaves are so dark that the shade would be black.
+        brightness: 1.35,
         ..Species::tree("cypress", 2, 2.2)
     },
     Species::tree("plane", 2, 5.8),

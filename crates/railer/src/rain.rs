@@ -99,6 +99,8 @@ pub struct WetCab {
     /// The leading one.
     pub body: TrackPose,
     pub glass: CabGlass,
+    /// Middle of the edge of the desk, in the axes of the body.
+    pub desk_edge: Option<DVec3>,
     pub running_water: RunningWater,
     pub seconds_since_wiped: [f64; WIPER_PLACE_COUNT],
 }

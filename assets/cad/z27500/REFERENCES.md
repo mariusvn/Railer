@@ -113,7 +113,7 @@ The projection is written in `livery_projection.py`: each side is unrolled along
 
 ## Cab
 
-`cab.glb`, with `cab.ron` and `cab_dials.png` beside it. Same origin and axes as `car_m1`. **Eye point of the seated driver: (0, 2.860, 10.170)**, estimated: 0.48 m above the desk and 0.27 m behind its edge.
+`cab.glb`, with `cab.ron` and `cab_dials.png` beside it. Same origin and axes as `car_m1`. **Eye point of the seated driver: (0, 2.860, 10.170)**, estimated: 0.48 m above the desk and 0.27 m behind its edge. `desk_edge` in `cab.ron` is the middle of this edge, 0.04 m below the top: the engine keeps the light of the windows from what is under the desk.
 
 ### Photos
 

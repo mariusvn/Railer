@@ -16,6 +16,8 @@ struct GeometryOutput {
 const FLAG_EMISSIVE: u32 = 1u;
 // The added luminance is that of a white surface under the lamps.
 const FLAG_LIT_BY_LAMPS: u32 = 2u;
+// Inside a coach, whose windows let a part of the light in.
+const FLAG_IN_SALOON: u32 = 4u;
 // Water runs through it, or off it. Only read when it rains.
 const FLAG_NO_PUDDLE: u32 = 128u;
 const LUMINANCE_STOPS: f32 = 20.0;

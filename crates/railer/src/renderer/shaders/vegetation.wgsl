@@ -39,7 +39,8 @@ struct Variant {
     leaves_middle: f32,
     leaves_half_height: f32,
     leaves_radius: f32,
-    padding: f32,
+    // Changes the colours of its textures.
+    brightness: f32,
 }
 
 // Shares its place with `frame`, which the shadow maps do not use.
@@ -160,7 +161,7 @@ struct PlantFragment {
     @location(1) texture_coordinates: vec2<f32>,
     // x, y and w clip coordinates.
     @location(2) previous_position: vec3<f32>,
-    // Occlusion of the foliage, then shade of the crown.
+    // Occlusion of the foliage with the brightness of the species, then shade of the crown.
     @location(3) occlusion_and_shade: vec2<f32>,
     @location(4) @interpolate(flat) tint: f32,
     // Kept where the noise is between these two values.
@@ -199,7 +200,7 @@ fn place_plant_vertex(vertex: PlantVertex, index: u32, instance: vec4<u32>, is_l
         (frame.previous_view_projection * vec4<f32>(steady_position + previous_sway, 1.0)).xyw;
     let from_leaves_middle = vertex.position - vec3<f32>(0.0, variant.leaves_middle, 0.0);
     fragment.occlusion_and_shade = vec2<f32>(
-        vertex.movement.w,
+        vertex.movement.w * variant.brightness,
         crown_shade(from_leaves_middle, variant.leaves_half_height, variant.leaves_radius),
     );
     fragment.tint = plant.tint;
@@ -370,8 +371,9 @@ struct ImpostorFragment {
     // From the middle of the leaves, in the size of the model. The axes do not matter: they only turn
     // around the trunk.
     @location(12) from_leaves_middle: vec3<f32>,
-    // Half of the height and of the width of the leaves, then the scale of the plant.
-    @location(13) @interpolate(flat) leaves_size_and_scale: vec3<f32>,
+    // Half of the height and of the width of the leaves, then the scale of the plant and the brightness
+    // of the species.
+    @location(13) @interpolate(flat) size_and_brightness: vec4<f32>,
 }
 
 // Out of every image.
@@ -434,8 +436,12 @@ fn vertex_impostor(
     fragment.tint_and_kept = vec2<f32>(plant.tint, fades.y * fades.z);
     fragment.from_leaves_middle = turned(corner, plant.turn) * variant.frame_radius
         + vec3<f32>(0.0, variant.center_height - variant.leaves_middle, 0.0);
-    fragment.leaves_size_and_scale =
-        vec3<f32>(variant.leaves_half_height, variant.leaves_radius, plant.scale);
+    fragment.size_and_brightness = vec4<f32>(
+        variant.leaves_half_height,
+        variant.leaves_radius,
+        plant.scale,
+        variant.brightness,
+    );
     return fragment;
 }
 
@@ -513,10 +519,12 @@ fn fragment_impostor(fragment: ImpostorFragment) -> ImpostorOutput {
     let world_normal = turned(normal + vec3<f32>(0.0, 0.0001, 0.0), fragment.third_slope_and_turn.zw);
 
     var output: ImpostorOutput;
-    output.base_color =
-        vec4<f32>(color / opacity * tint_color(fragment.tint_and_kept.x), LEAF_TRANSMISSION);
+    let leaves_size = fragment.size_and_brightness;
+    output.base_color = vec4<f32>(
+        color / opacity * tint_color(fragment.tint_and_kept.x) * leaves_size.w,
+        LEAF_TRANSMISSION,
+    );
     output.normal = encode_normal(normalize(world_normal));
-    let leaves_size = fragment.leaves_size_and_scale;
     let shade = crown_shade(
         fragment.from_leaves_middle + towards_camera / leaves_size.z,
         leaves_size.x,

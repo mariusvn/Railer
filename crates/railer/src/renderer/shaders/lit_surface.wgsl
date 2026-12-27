@@ -17,13 +17,15 @@ struct LitSurface {
     metallic: f32,
     roughness: f32,
     ambient_occlusion: f32,
+    is_in_saloon: bool,
 }
 
 // Not for the sky, whose depth is zero.
 fn read_surface(pixel: vec2<i32>, depth: f32) -> LitSurface {
     let base_color = textureLoad(base_color_image, pixel, 0);
     let material = textureLoad(material_image, pixel, 0);
-    let is_emissive = (u32(material.w * 255.0 + 0.5) & FLAG_EMISSIVE) != 0u;
+    let flags = u32(material.w * 255.0 + 0.5);
+    let is_emissive = (flags & FLAG_EMISSIVE) != 0u;
     var surface: LitSurface;
     surface.position =
         camera_relative_position((vec2<f32>(pixel) + 0.5) / frame.resolution, depth);
@@ -34,6 +36,7 @@ fn read_surface(pixel: vec2<i32>, depth: f32) -> LitSurface {
     surface.metallic = select(material.y, 0.0, base_color.a > 0.0);
     surface.roughness = material.x;
     surface.ambient_occlusion = textureLoad(ambient_occlusion_image, pixel, 0).r;
+    surface.is_in_saloon = (flags & FLAG_IN_SALOON) != 0u;
     return surface;
 }
 
