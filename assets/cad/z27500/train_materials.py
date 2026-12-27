@@ -54,6 +54,12 @@ APPEARANCES |= {
     "copper_bar": ("#8A5A3C", 1.0, 0.36),
     "insulator_brown": ("#4E2416", 0.0, 0.12),
     "pantograph_paint": ("#55595B", 0.25, 0.5),
+    # Painted for the part, see painted_parts.py: average look, their textures replace it.
+    "bogie_painted": ("#665847", 0.0, 0.82),
+    "coupler_painted": ("#4A4A48", 0.4, 0.55),
+    "roof_painted": ("#6E6E6A", 0.4, 0.6),
+    "wheelset_painted": ("#6A6058", 0.6, 0.5),
+    "interior_seat_painted": ("#8A88A0", 0.0, 0.7),
     # Gangway
     "bellows_fabric": ("#17171A", 0.0, 0.88),
     "bellows_frame": ("#A5A8A8", 0.9, 0.35),

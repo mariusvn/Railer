@@ -8,8 +8,7 @@ import math
 from ..shared.facets import FacetMesh
 from .body_shape import SKIRT_END, corner_depth, front_edge, front_panel, half_width, nose_angle, nose_corner, nose_end, nose_half_width
 from .car_body import GLASS_DEPTH, WALL_THICKNESS
-from .coupler import coupler
-from .detail_shapes import tube
+from .detail_shapes import coarse, tube
 from .nose_details import WIPER_PARK, cap_details, half_nose_details, lamp, panel_details, recess_details, wiper_parts
 from .train_dimensions import *
 from .walls import edges, inside, opening, pane, wall
@@ -304,7 +303,7 @@ def nose(level):
         half_nose_details(half)
         half.add(cab_shell()).add(camera_pod())
     mesh = FacetMesh().add(half).add(half.mirrored())
-    mesh.add(top_lamp(min(level, 1))).add(roof_shroud()).add(coupler(level, RECESS_END - COUPLER_CONE).moved(y=COUPLER_CONE)).add(recess())
+    mesh.add(top_lamp(min(level, 1))).add(roof_shroud()).add(recess())
     scoop = deflector(level)
     mesh.add(scoop).add(scoop.mirrored())
     if level == 0:
@@ -327,13 +326,10 @@ def wiper(level):
         a, b, c = front_panel(z, x)
         return a - origin[0], b - origin[1] - lift, c - origin[2] + lift * 0.45
 
-    if level == 0:
-        wiper_parts(mesh, on_glass)
+    if level < 2:
+        with coarse(level == 1):
+            wiper_parts(mesh, on_glass)
         return mesh
-    sides = 5 - level
-    for shift in (0, 55) if level < 2 else (0,):
-        points = [(shift * 0.6, -30, -shift * 0.5), on_glass(-190 + shift, 2560, 55), on_glass(-400 + shift, 2790, 45)]
-        mesh.bar("rubber", points if level < 2 else points[::2], 22, sides)
-    blade = [on_glass(x, z, 26) for x, z in WIPER_PARK]
-    mesh.bar("rubber", blade if level < 2 else blade[::3], 26, sides)
+    mesh.bar("rubber", [(0, -30, 0), on_glass(-400, 2790, 45)], 22, 3)
+    mesh.bar("rubber", [on_glass(x, z, 26) for x, z in WIPER_PARK[::3]], 26, 3)
     return mesh

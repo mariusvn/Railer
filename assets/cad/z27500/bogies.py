@@ -25,6 +25,9 @@ JACOBS_BEAM_BOTTOM = [(0, 190), (540, 190), (650, 215), (740, 275), (860, 395), 
 TREAD = [(681, 432), (685, 443), (691, 448), (698, 447), (706, 438), (713, 425), (721, 421), (750, 420), (803, 417), (815, 409)]  # fmt: skip
 WHEEL_BODY = [(815, 366), (786, 352), (769, 335), (762, 250), (768, 175), (790, 140), (839, 126), (839, 88), (661, 88), (661, 126), (706, 140), (726, 175), (730, 250), (722, 335), (704, 352), (681, 366)]  # fmt: skip
 
+COARSE_TREAD = [(681, 432), (691, 448), (706, 438), (721, 421), (815, 416.5)]
+COARSE_WHEEL_BODY = [(815, 366), (769, 335), (768, 175), (839, 126), (839, 0), (661, 0), (661, 126), (726, 175), (722, 335), (681, 366)]
+
 
 def smooth_outline(points, steps=3):
     return [(y, z) for _, y, z in smooth_path([(0, *point) for point in points], steps)]
@@ -52,14 +55,17 @@ def wheel_disc(mesh, side, inner, outer):
 def wheelset(level, is_motor):
     """Local origin: centre of the axle. The brake discs are on the wheels."""
     mesh = FacetMesh()
-    if level:
-        sides = 26 - 7 * level
-        r = WHEEL_RADIUS
+    if level == 2:
         for side in SIDES:
-            tyre = [(680, r + 28), (705, r + 28), (715, r), (815, r)] if level == 1 else [(690, r), (815, r)]
-            mesh.turned("wheel_steel", "x", (0, 0, 0), [(side * x, radius) for x, radius in [(tyre[0][0], 0), *tyre, (815, 0)]], sides)
-        if level == 1:
-            mesh.turned("dirty_steel", "x", (0, 0, 0), [(-690, 0), (-690, 85), (690, 85), (690, 0)], 8)
+            mesh.turned("wheel_steel", "x", (0, 0, 0), [(side * x, radius) for x, radius in ((690, 0), (690, 420), (815, 420), (815, 0))], 12)
+        return mesh
+    if level == 1:
+        for side in SIDES:
+            wheel(mesh, side, 24, COARSE_TREAD, COARSE_WHEEL_BODY)
+            for face, away in ((792, 1), (700, -1)):
+                rings = [(face - away * 30, 172), (face, 172), (face, 330), (face - away * 30, 330)]
+                mesh.turned("disc_steel", "x", (0, 0, 0), [(side * x, radius) for x, radius in rings], 18)
+        mesh.turned("dirty_steel", "x", (0, 0, 0), [(-661, 0), (-661, 95), (661, 95), (661, 0)], 10)
         return mesh
     axle = [(0, 92), (560, 92), (580, 98), (661, 98)]
     profile = [(-x, r) for x, r in reversed(axle[1:])] + axle[1:]

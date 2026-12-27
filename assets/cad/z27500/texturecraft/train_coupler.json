@@ -1,0 +1,255 @@
+{
+ "open": "train_coupler.tcraft",
+ "steps": [
+  {
+   "id": "textureSet.settings",
+   "params": {
+    "normalMixing": "replace"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "coupler_painted_color.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "coupler_painted_roughness.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "coupler_painted_metallic.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "coupler_painted_grease.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "coupler_painted_speckles.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "coupler_painted_ledges.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Plain finishes"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "baseColor",
+    "image": "coupler_painted_color.png"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "roughness",
+    "image": "coupler_painted_roughness.png"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "metallic",
+    "image": "coupler_painted_metallic.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Grey skin",
+    "color": "#5d5e5c",
+    "roughness": 0.55,
+    "metallic": 0.45
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.75
+   }
+  },
+  {
+   "id": "mask.add.white",
+   "params": {}
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Weathered skin",
+    "color": "#76746d",
+    "roughness": 0.72,
+    "metallic": 0.3
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.4
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.fill",
+   "params": {
+    "target": "mask",
+    "procedural": "grunge",
+    "scale": 4,
+    "contrast": 0.5,
+    "balance": 0.5,
+    "seed": 2,
+    "projection": "triplanar"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Speckles of the road",
+    "color": "#33271b",
+    "roughness": 0.9,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.85
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "coupler_painted_speckles.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dirt in the corners",
+    "color": "#231d16",
+    "roughness": 0.9,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.85
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "dirt",
+    "wearLevel": 0.5,
+    "wearContrast": 0.35,
+    "grungeAmount": 0.6,
+    "grungeScale": 3,
+    "triplanar": true
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dust on the ledges",
+    "color": "#746d5e",
+    "roughness": 0.95,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.35
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "coupler_painted_ledges.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Rubbed edges",
+    "color": "#9a968e",
+    "roughness": 0.3,
+    "metallic": 1.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.75
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "edgeWear",
+    "wearLevel": 0.14,
+    "wearContrast": 0.6,
+    "grungeAmount": 0.8,
+    "grungeScale": 4,
+    "triplanar": true
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Grease",
+    "color": "#15110c",
+    "roughness": 0.26,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.85
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "coupler_painted_grease.png"
+   }
+  }
+ ],
+ "save": "train_coupler.tcraft"
+}

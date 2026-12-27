@@ -6,7 +6,7 @@ seams, gutters, signs. Modelled on the left side, as car_body.side(). Full detai
 
 import math
 
-from . import side_layout
+from . import detail_shapes, side_layout
 from .body_shape import SECTION, half_width
 from .detail_shapes import bolt, chamfered_box, corrugated_hose, louvres, rounded_outline, spindle, tube
 from .lettering import air_spring_sign, electric_warning, filled, lifting_point, outline, stroke, text, text_width
@@ -59,6 +59,7 @@ def window_frame(mesh, rectangle, surface=place, widths=(78, 100, 74), has_slots
 
 def rounded_moulding(mesh, rectangle, radius, parts, surface=place, steps=4):
     """Rings of `parts`, (material, growth, depth), around an opening with round corners."""
+    steps = math.ceil(steps / 2) if detail_shapes.is_coarse else steps
 
     def ring(growth, depth):
         first, last, low, high = rectangle

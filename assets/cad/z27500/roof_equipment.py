@@ -14,9 +14,9 @@ SIDES = (-1, 1)
 UP = (0, 0, 1)
 
 
-def simple_hood(mesh, start, end, top, half=1010, chamfer=230):
+def simple_hood(mesh, start, end, top, half=1010, chamfer=230, material=METAL):
     outline = [(-half, ROOF_DECK), (half, ROOF_DECK), (half, top - 170), (half - chamfer, top), (chamfer - half, top), (-half, top - 170)]
-    mesh.prism(METAL, "y", outline, (start, end))
+    mesh.prism(material, "y", outline, (start, end))
 
 
 def fan(mesh, s, top, radius=430):

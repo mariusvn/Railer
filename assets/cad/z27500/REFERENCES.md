@@ -10,7 +10,7 @@ Exterior of the train, then its [cab](#cab) and its [saloon](#saloon). General d
 
 ## Photos
 
-All were looked at. Licences are the ones stated on the pages. The nose, bogies and windows are the same on every Z 27500, so sets of other regions are used too.
+All were looked at. Licences are the ones stated on the pages. The nose, bogies and windows are the same on every Z 27500, so sets of other regions are used too. The B 82500 is the dual-mode version of the same train: its ends, coupler, trailers and bogies are used for close views.
 
 | Link | What it shows | Licence |
 |---|---|---|
@@ -27,8 +27,17 @@ All were looked at. Licences are the ones stated on the pages. The nose, bogies 
 | [Z 27641](https://commons.wikimedia.org/wiki/File:ZGC_LiO.jpg) | Nose close up, coupler, deflector | CC BY-SA 4.0 |
 | [Milhaud (1)](https://commons.wikimedia.org/wiki/File:ZGC_%C3%A0_Milhaud_(1)_par_Cramos.JPG) | Front, long lens | CC BY-SA 3.0 |
 | [Z 27763, Cerbère](https://commons.wikimedia.org/wiki/File:J21_139_Bf_Cerb%C3%A8re,_TER-ET.jpg) | Front three-quarter from the other side | CC BY-SA 4.0 |
+| [Retiers, B 82500](https://commons.wikimedia.org/wiki/File:Retiers_gare_-_B_82500_01.JPG) | **Main view of a Jacobs bogie**, square from the side: beam bent like a swan neck, axle box on its arm, anti-roll levers and links, dampers. Also the bellows with their metal hoops, corner conduits, foothold, window frames, signs. Camera position solved from it: 4.14 m from the axis of the track, 1.35 m high | CC BY-SA 3.0 |
+| [B 82597/598](https://commons.wikimedia.org/wiki/File:B82597-598-Je_suis_le_premier_bibi_picard.JPG) | **Main view of a motor bogie**: beam, coil springs, axle box with its earthing cable, track brake, and "2,30 m" painted on the frame. Skirt with its louvre, brake indicator, hinges | CC BY-SA 4.0 |
+| [Coupler, B 82500](https://commons.wikimedia.org/wiki/File:Attelage_Scharfenberg_P1100504.jpg) | **Coupler close up**: cone, cup, electric head and its levers, centring cylinder, valves, hoses | CC BY-SA 3.0 |
+| [Roof, B 85605](https://commons.wikimedia.org/wiki/File:B_85605_-_Toiture_-_WP_20190601_11_24_10_Rich.jpg) | Roof from a bridge: hoods and fans, high voltage insulators, compressors, bolted fairing panels | CC BY-SA 4.0 |
+| [B 82500, Dieppe](https://commons.wikimedia.org/wiki/File:B_82500_SNCF_-_Dieppe_-_2011-03-12_3_-_8Uhr.jpg) | Side of a trailer: door with its gutter and footplate, air grilles, opening windows, signs | CC BY 2.0 |
+| [Z 27744, Cerbère](https://commons.wikimedia.org/wiki/File:L04_553_Bf_Cerb%C3%A8re,_0027_744.jpg) | Front three-quarter in sunlight: lamps with diodes, joints and screws of the nose, motor bogie with its sand box | CC BY-SA 4.0 |
+| [Z 27609](https://commons.wikimedia.org/wiki/File:Train_liO_AGC_livr%C3%A9e_Languedoc_Roussillon.jpg) | Front close up: windscreen, wiper with its two arms, coupler, deflector | CC BY-SA 4.0 |
+| [Z 27924, Épernay](https://commons.wikimedia.org/wiki/File:Z27500_Grand_Est_%C3%89pernay.jpg) | Nose from a platform, hatches, camera pod | CC0 |
+| [Z 27711](https://commons.wikimedia.org/wiki/File:20230608_SNCF_27711.jpg) | Right side: louvre behind the motor bogie, steps of the doors, brake resistors in their cage, antenna and whistle | CC0 |
 
-No good photo was found of the underframe, of the roof straight from above, of the pantograph close up, or of a bogie seen square from the side.
+No good photo was found of the underframe or of the pantograph close up: these parts have the usual shapes of similar trains.
 
 ## Dimensions
 
@@ -36,7 +45,7 @@ No good photo was found of the underframe, of the roof straight from above, of t
 |---|---|---|
 | Length, car lengths, width, height | 72.800, 21.000 / 15.400, 2.950, 4.020 m | confirmed, data sheet |
 | Pivot distances | 16.400 and 15.400 m | confirmed, data sheet. The photo measurement agrees within 0.4 m |
-| Motor bogie wheelbase | 2.300 m | measured: two photos give 2.35 m, the project drawing 2.3 m, and the page of the sister series B 82500 says 2.300 m. The Wikipedia pages of the Z 27500 say 2.700 m. One constant, `MOTOR_BOGIE_WHEELBASE`, together with `vehicle.ron` |
+| Motor bogie wheelbase | 2.300 m | confirmed: painted on the frame of a B 82500, whose motor bogie looks the same. Two photos and the project drawing agree. The Wikipedia pages of the Z 27500 say 2.700 m. One constant, `MOTOR_BOGIE_WHEELBASE`, together with `vehicle.ron` |
 | Jacobs bogie wheelbase, wheel diameter | 2.800 m, 0.840 m | confirmed, data sheet |
 | Low floor, underframe | 0.590, 0.240 m | confirmed, data sheet |
 | High floor | 1.260 m | estimated, data sheet |
@@ -45,10 +54,13 @@ No good photo was found of the underframe, of the roof straight from above, of t
 | Cross-section | see `body_shape.py` | measured on the project drawing and photos, ±30 mm |
 | Roof fairings | bottom 3.540 m, top 3.885 m | estimated: photos suggest up to 0.2 m more, which the 4.020 m limit does not allow |
 | Coupler | centre at 1.020 m, face 0.110 m behind the tip of its cone | measured on photos. The 72.800 m are counted between cone tips |
-| Bogie frames, dampers, brake parts, underframe | see `bogies.py` | estimated from photos, general shapes only |
+| Jacobs bogie: beam, axle box, anti-roll bar | see `bogies.py` | measured on the Retiers photo, about ±30 mm |
+| Motor bogie: beam, springs, sand box | see `bogies.py` | general layout from photos, about ±80 mm |
+| Coupler parts | see `coupler.py` | proportions from photos, about ±30 mm |
+| Motors, gearboxes, brake units, underframe | see `bogies.py`, `underframe_equipment.py` | estimated, general shapes only |
 | Pantograph arms | 1.600 and 1.950 m | estimated |
 | Pantograph position | hinge 0.900 m in front of bogie 3 | estimated from the photo near Cerbère |
-| Roof equipment | see `roof.py` | estimated, general shapes only |
+| Roof equipment | see `roof.py` | shapes from photos, places along the cars estimated |
 
 The real floor stays at 0.590 m between the wheels of the Jacobs bogies. Here it rises to 0.720 m above them, see [Saloon](#saloon).
 
@@ -107,9 +119,9 @@ Highest lining: y = 3.850 behind z = 9.600, following the table in front of it.
 
 ## Livery
 
-`livery.png` (4096 x 2048) is a neutral scheme of our own: no operator, region or manufacturer uses it. `livery_template.png` shows the outlines. To change the livery, replace `livery.png`; the model only refers to the file by name.
+`livery.png` (6144 x 3072) is a neutral scheme of our own, lightly weathered: no operator, region or manufacturer uses it. `livery_template.png` shows the outlines. To change the livery, replace `livery.png`; the model only refers to the file by name. An image of another size works too if it keeps the proportions. Joints, screws, signs and small texts are part of the model, in `exterior.py` and `lettering.py`, and stay with any livery.
 
-The projection is written in `livery_projection.py`: each side is unrolled along its curve at 108 pixels per metre, in four strips, seen from outside. At the nose a strip goes on around the corner to the middle of the front panel. The two roof caps are below the strips.
+The projection is written in `livery_projection.py`: each side is unrolled along its curve at 162 pixels per metre, in four strips, seen from outside. At the nose a strip goes on around the corner to the middle of the front panel. The two roof caps are below the strips.
 
 ## Cab
 

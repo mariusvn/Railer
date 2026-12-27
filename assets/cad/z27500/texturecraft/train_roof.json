@@ -1,0 +1,233 @@
+{
+ "open": "train_roof.tcraft",
+ "steps": [
+  {
+   "id": "textureSet.settings",
+   "params": {
+    "normalMixing": "replace"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "roof_painted_color.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "roof_painted_roughness.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "roof_painted_metallic.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "roof_painted_streaks.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "roof_painted_ledges.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "roof_painted_clouds.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Plain finishes"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "baseColor",
+    "image": "roof_painted_color.png"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "roughness",
+    "image": "roof_painted_roughness.png"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "metallic",
+    "image": "roof_painted_metallic.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dull metal",
+    "color": "#62625f",
+    "roughness": 0.8,
+    "metallic": 0.1
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.4
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.fill",
+   "params": {
+    "target": "mask",
+    "procedural": "grunge",
+    "scale": 14,
+    "contrast": 0.5,
+    "balance": 0.5,
+    "seed": 2,
+    "projection": "triplanar"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Soot",
+    "color": "#2b2926",
+    "roughness": 0.92,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.5
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.fill",
+   "params": {
+    "target": "mask",
+    "procedural": "grunge",
+    "scale": 26,
+    "contrast": 0.55,
+    "balance": 0.45,
+    "seed": 12,
+    "projection": "triplanar"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dust of the carbon strips",
+    "color": "#1d1b19",
+    "roughness": 0.9,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.8
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "dirt",
+    "wearLevel": 0.45,
+    "wearContrast": 0.3,
+    "grungeAmount": 0.7,
+    "grungeScale": 16,
+    "triplanar": true
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dust",
+    "color": "#7b7263",
+    "roughness": 0.95,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.35
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.fill",
+   "params": {
+    "target": "mask",
+    "procedural": "clouds",
+    "scale": 30,
+    "contrast": 0.6,
+    "balance": 0.4,
+    "seed": 5,
+    "projection": "triplanar"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Rubbed edges",
+    "color": "#8f8f8a",
+    "roughness": 0.42,
+    "metallic": 0.8
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.7
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "edgeWear",
+    "wearLevel": 0.12,
+    "wearContrast": 0.6,
+    "grungeAmount": 0.8,
+    "grungeScale": 16,
+    "triplanar": true
+   }
+  }
+ ],
+ "save": "train_roof.tcraft"
+}

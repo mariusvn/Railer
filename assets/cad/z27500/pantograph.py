@@ -78,8 +78,8 @@ def base():
 def lower_arm(level):
     mesh = FacetMesh()
     y, z = elbow_offset()
-    if level:
-        mesh.bar(PAINT, [(0, 0, 0), (0, y, z)], 90, 7 - 2 * level)
+    if level == 2:
+        mesh.bar(PAINT, [(0, 0, 0), (0, y, z)], 90, 3)
         return mesh
     length = math.hypot(y, z)
     spindle(mesh, PAINT, (-196, 0, 0), (196, 0, 0), [(0, 44), (6, 52), (386, 52), (392, 44)], 18)
@@ -106,11 +106,6 @@ def upper_arm(level):
     if level == 2:
         mesh.bar(PAINT, [(0, 0, 0), (0, y, z)], 60, 3)
         return mesh
-    if level:
-        for side in SIDES:
-            mesh.bar(PAINT, [(side * 110, 0, 0), (side * 60, y * 0.5, z * 0.5), (side * 330, y, z)], 42, 4)
-        return mesh
-
     def at(x, share, lift=0):
         return x, y * share, z * share + lift
 
@@ -132,12 +127,9 @@ def upper_arm(level):
 def head(level):
     """Two carbon strips on their springs, and their horns. Local origin: the pivot on the upper arm."""
     mesh = FacetMesh()
-    if level:
+    if level == 2:
         for y in (-190, 190):
             mesh.box("carbon", (-560, 560), (y - 28, y + 28), (HEAD_HEIGHT - 45, HEAD_HEIGHT))
-            if level == 1:
-                for side in SIDES:
-                    mesh.bar("bare_steel", [(side * 540, y, HEAD_HEIGHT - 32), (side * 800, y, HEAD_HEIGHT - 190)], 28, 3)
         return mesh
     for y in (-190, 190):
         strip = [(y - 30, HEAD_HEIGHT - 26), (y + 30, HEAD_HEIGHT - 26), (y + 27, HEAD_HEIGHT - 5), (y + 20, HEAD_HEIGHT), (y - 20, HEAD_HEIGHT), (y - 27, HEAD_HEIGHT - 5)]

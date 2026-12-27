@@ -8,6 +8,7 @@ import math
 from functools import cache
 
 from ..shared.facets import FacetMesh
+from .painted_parts import tagged
 from .saloon_shapes import lining, loft, rounded, tube, upright
 
 # Names of (cushions, headrest).
@@ -109,6 +110,7 @@ def full_seat(half, covers, with_loop, loop_side):
     mesh = FacetMesh()
     upholstery(mesh, half, covers)
     shell(mesh, half + 12)
+    mesh = tagged(mesh, "first_class_seat" if covers == FIRST_CLASS else "second_class_seat")
     if with_loop:
         grab_loop(mesh, loop_side * (half - 95))
     return mesh
@@ -186,8 +188,8 @@ def table(mesh, level, s, floor, x0, x1):
 def folding_seat(mesh, level):
     """Folded seat on a wall, facing the rear, from its lower edge up."""
     if level:
-        mesh.box("interior_seat", (-190, 190), (0, 60), (330, 800), without=("front",))
-        mesh.box(SHELL, (-205, 205), (0, 95), (300, 610), without=("front",))
+        mesh.box("interior_seat", (-190, 190), (0, 60), (330, 800))
+        mesh.box(SHELL, (-205, 205), (0, 95), (300, 610))
         return
     back = [(1, 0), (1, 40), (0.96, 52), (0.88, 58), (0.5, 52), (0, 50)]
     line = [(0, 560, 185), (0, 740, 178), (-8, 800, 168), (-26, 822, 158), (-58, 828, 150)]
@@ -196,6 +198,9 @@ def folding_seat(mesh, level):
     pan = [(1, 0), (1, 72), (0.97, 84), (0.9, 90), (0.45, 98), (0, 100)]
     line = [(-30, 292), (-8, 300), (0, 330), (6, 460), (0, 590), (-8, 612), (-30, 618)]
     loft(mesh, SHELL, [[(share * 205, max(u + depth, 0), z) for share, depth in whole(pan)] for u, z in line])
+    # Back, seen through the window when the seat is on the side of the car.
+    edge = [(205, 292), (205, 618), (185, 640), (178, 740), (168, 800), (150, 828)]
+    mesh.polygon(SHELL, [(x, 1, z) for x, z in edge] + [(-x, 1, z) for x, z in edge[::-1]])
     for side in (-1, 1):
         mesh.box(SHELL, (side * 206, side * 222), (0, 70), (270, 350), without=("front",))
 

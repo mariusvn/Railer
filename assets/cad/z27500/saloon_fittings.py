@@ -188,10 +188,13 @@ def ceiling(mesh, level, first, last, profile):
         along(mesh, "interior_joint", [(x - 1, z - 2) for x, z in profile], s, s + 5)
 
 
-def downlights(mesh, first, last, z, pitch=880):
+def downlights(mesh, level, first, last, z, pitch=880):
     count = max(1, round((last - first) / pitch))
     for index in range(count):
         s = first + (index + 0.5) * (last - first) / count
+        if level:
+            mesh.polygon("saloon_light", [(x, y, z - 1) for x, y in disc((0, s), 45, 4)][::-1])
+            continue
         ring = [(z, 78), (z - 7, 74), (z - 9, 50), (z + 2, 40), (z + 2, 0), (z + 3, 0), (z + 3, 78)]
         mesh.turned(ALUMINIUM, "z", (0, s, 0), ring, 12)
         mesh.polygon("saloon_light", [(x, y, z - 1) for x, y in disc((0, s), 38, 12)][::-1])
