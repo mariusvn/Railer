@@ -1,4 +1,5 @@
-// Shadows of the sun, for the shaders that light surfaces. Must match shadows.rs.
+// Shadows of the sun, for the shaders that light surfaces. Needs weather_model.wgsl. Must match
+// shadows.rs.
 
 const CASCADE_COUNT: u32 = 4u;
 const SHADOW_MAP_SIZE: f32 = 2048.0;
@@ -87,6 +88,11 @@ fn sun_visibility(
     normal: vec3<f32>,
     pixel: vec2<u32>,
 ) -> f32 {
+    return cascade_visibility(camera_relative_position, normal)
+        * weather_sun_share(camera_relative_position);
+}
+
+fn cascade_visibility(camera_relative_position: vec3<f32>, normal: vec3<f32>) -> f32 {
     if shadows.is_enabled == 0u {
         return 1.0;
     }

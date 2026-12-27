@@ -26,9 +26,12 @@ use crate::settings::UserSettings;
 use crate::simulation::{PlacedVehicle, Simulation, TrainRequest};
 use crate::sound_state::{Listener, SoundState};
 use crate::terrain::Terrain;
-use crate::trip_request::{DEFAULT_START_TIME, TripRequest, format_clock_time, parse_clock_time};
+use crate::trip_request::{
+    DEFAULT_START_TIME, TripRequest, Weather, format_clock_time, parse_clock_time,
+};
 use crate::vegetation::GrassField;
 use crate::vegetation::{Air, MovingVehicle};
+use crate::weather::WeatherConditions;
 
 /// A long pause (window dragged, computer asleep) must not throw the camera or a lever far away.
 const MAXIMUM_FRAME_TIME: Duration = Duration::from_millis(100);
@@ -160,6 +163,7 @@ impl GameState {
                 },
                 camera_cut_count: 0,
                 direction_to_sun: Vec3::new(0.5, 0.7, 0.4).normalize(),
+                weather: WeatherConditions::default(),
                 instances: Vec::new(),
                 metering_area: MeteringArea::default(),
             },
@@ -209,6 +213,13 @@ impl GameState {
         renderer.cpu_timings.record(CpuStep::Simulation);
         self.update_editor(renderer);
         let placed_vehicles = self.update_view(elapsed);
+        renderer.choose_profile(
+            self.screen != Screen::Editor && self.cameras.view() == View::Cab,
+            self.scene.direction_to_sun.y < DUSK_SUN_HEIGHT,
+            self.current_trip
+                .as_ref()
+                .is_some_and(|trip| trip.request.weather == Weather::Rain),
+        );
         renderer.cpu_timings.record(CpuStep::ViewUpdate);
         self.update_sound(&placed_vehicles);
         self.input.end_frame();
@@ -271,12 +282,18 @@ impl GameState {
             }) => Some((terrain, field)),
             _ => editor.and_then(Editor::grass),
         };
-        let Some((terrain, field)) = grown else {
-            return;
-        };
         let seconds = match editor {
             Some(editor) if self.screen == Screen::Editor => editor.seconds_open(),
             _ => self.simulation.displayed_seconds(),
+        };
+        let still_air = Air {
+            seconds,
+            wind: self.scene.weather.wind,
+            vehicles: Vec::new(),
+        };
+        let Some((terrain, field)) = grown else {
+            renderer.set_air(still_air);
+            return;
         };
         let vehicles = self
             .simulation
@@ -294,9 +311,8 @@ impl GameState {
             })
             .collect();
         let air = Air {
-            seconds,
             vehicles,
-            ..Air::default()
+            ..still_air
         };
         renderer.update_vegetation(air, self.scene.camera.position, field, terrain);
     }
@@ -483,6 +499,7 @@ impl GameState {
     pub fn begin_trip(&mut self, request: TripRequest) {
         self.leave_trip();
         self.cameras.select(View::Cab);
+        self.scene.weather = request.weather_conditions();
         self.loading = Some(Loading::new(request));
         self.screen = Screen::Loading;
     }

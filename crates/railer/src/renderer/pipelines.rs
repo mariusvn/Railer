@@ -4,10 +4,14 @@ use anyhow::anyhow;
 
 use super::atmosphere::{Atmosphere, AtmospherePipelines};
 use super::bloom::{Bloom, BloomPipelines};
+use super::clouds::create_cloud_pipeline;
+use super::color_grading::ColorGrading;
 use super::culling::CullingPipelines;
 use super::draw_group::MESH_VERTEX_BUFFERS;
 use super::exposure::Exposure;
+use super::local_exposure::{LocalExposure, LocalExposurePipelines};
 use super::material_textures::{TEXTURE_ARRAY_FEATURES, TEXTURE_ARRAY_LENGTH, TEXTURE_FORMAT};
+use super::motion_blur::MotionBlur;
 use super::passes::{
     AMBIENT_OCCLUSION_FORMAT, BASE_COLOR_FORMAT, COLOR_FORMAT, DEPTH_FORMAT, MATERIAL_FORMAT,
     MOTION_FORMAT, NORMAL_FORMAT,
@@ -16,6 +20,7 @@ use super::shaders::ShaderSources;
 use super::shadows::{ShadowPipelines, Shadows};
 use super::terrain_drawer::{TerrainDrawer, TerrainPipelines};
 use super::vegetation_drawer::{VegetationDrawer, VegetationPipelines};
+use super::volumetric_fog::{FogPipelines, VolumetricFog};
 
 /// Visibility of the sky, and distance along the camera axis.
 pub const HORIZON_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
@@ -68,6 +73,8 @@ pub struct BindGroupLayouts {
     pub ambient_occlusion: wgpu::BindGroupLayout,
     pub temporal: wgpu::BindGroupLayout,
     pub lighting: wgpu::BindGroupLayout,
+    pub motion_blur: wgpu::BindGroupLayout,
+    pub color_grading: wgpu::BindGroupLayout,
 }
 
 impl BindGroupLayouts {
@@ -140,6 +147,19 @@ impl BindGroupLayouts {
                     UNIFORMS,
                 ],
             ),
+            motion_blur: create_layout(
+                "motion blur",
+                fragment,
+                &[
+                    UNIFORMS,
+                    COLOR_IMAGE,
+                    DEPTH_IMAGE,
+                    COLOR_IMAGE,
+                    COLOR_IMAGE,
+                    COLOR_IMAGE,
+                ],
+            ),
+            color_grading: create_layout("color grading", fragment, &[COLOR_IMAGE, UNIFORMS]),
             lighting: create_layout(
                 "lighting",
                 fragment,
@@ -160,8 +180,12 @@ impl BindGroupLayouts {
 pub struct LightPasses {
     pub atmosphere: Atmosphere,
     pub shadows: Shadows,
+    pub fog: VolumetricFog,
     pub exposure: Exposure,
+    pub motion_blur: MotionBlur,
     pub bloom: Bloom,
+    pub local_exposure: LocalExposure,
+    pub color_grading: ColorGrading,
     pub terrain: TerrainDrawer,
     pub vegetation: VegetationDrawer,
 }
@@ -171,8 +195,12 @@ impl LightPasses {
         Self {
             atmosphere: Atmosphere::new(device),
             shadows: Shadows::new(device),
+            fog: VolumetricFog::new(device),
             exposure: Exposure::new(device),
+            motion_blur: MotionBlur::new(device),
             bloom: Bloom::new(device),
+            local_exposure: LocalExposure::new(device),
+            color_grading: ColorGrading::new(device),
             terrain: TerrainDrawer::new(device, queue),
             vegetation: VegetationDrawer::new(device),
         }
@@ -192,10 +220,20 @@ pub struct TransparentPipelines {
     pub double_sided_glass: wgpu::RenderPipeline,
 }
 
+pub struct MotionBlurPipelines {
+    pub velocity: wgpu::RenderPipeline,
+    pub row_tiles: wgpu::RenderPipeline,
+    pub tiles: wgpu::RenderPipeline,
+    pub neighbour_tiles: wgpu::RenderPipeline,
+    pub blur: wgpu::RenderPipeline,
+}
+
 pub struct Pipelines {
     pub mipmap: wgpu::RenderPipeline,
     pub atmosphere: AtmospherePipelines,
     pub shadows: ShadowPipelines,
+    pub fog: FogPipelines,
+    pub clouds: wgpu::RenderPipeline,
     pub culling: CullingPipelines,
     pub geometry: GeometryPipelines,
     pub horizons: wgpu::RenderPipeline,
@@ -208,7 +246,10 @@ pub struct Pipelines {
     pub temporal: wgpu::RenderPipeline,
     pub accumulation: wgpu::RenderPipeline,
     pub exposure: wgpu::ComputePipeline,
+    pub motion_blur: MotionBlurPipelines,
     pub bloom: BloomPipelines,
+    pub local_exposure: LocalExposurePipelines,
+    pub color_grading: wgpu::RenderPipeline,
     pub agx_tone_mapping: wgpu::RenderPipeline,
     pub clamp_tone_mapping: wgpu::RenderPipeline,
     pub terrain: TerrainPipelines,
@@ -247,8 +288,12 @@ impl Pipelines {
         let LightPasses {
             atmosphere,
             shadows,
+            fog,
             exposure,
+            motion_blur: _,
             bloom,
+            local_exposure,
+            color_grading: _,
             terrain,
             vegetation,
         } = light_passes;
@@ -311,6 +356,18 @@ impl Pipelines {
         );
         let tone_mapping_files = ["fullscreen.wgsl", "tone_mapping.wgsl"];
         let temporal_files = ["common.wgsl", "fullscreen.wgsl", "temporal.wgsl"];
+        let motion_blur_layout =
+            create_layout("motion blur", &[&layouts.frame, &layouts.motion_blur]);
+        let create_motion_blur = |fragment_entry_point, format| {
+            create_fullscreen(
+                &["common.wgsl", "fullscreen.wgsl", "motion_blur.wgsl"],
+                fragment_entry_point,
+                &motion_blur_layout,
+                &[format],
+            )
+        };
+        let local_exposure_module =
+            create_module(&["local_exposure.wgsl", "local_exposure_grid.wgsl"]);
         let texture_file = if layouts.has_texture_array {
             "texture_array.wgsl"
         } else {
@@ -337,6 +394,41 @@ impl Pipelines {
                 &layouts.frame,
                 &create_module(&["shadows_depth.wgsl"]),
                 &create_module(&["common.wgsl", "fullscreen.wgsl", "contact_shadows.wgsl"]),
+            ),
+            fog: fog.create_pipelines(
+                device,
+                [
+                    &layouts.frame,
+                    atmosphere.bind_group_layout(),
+                    shadows.bind_group_layout(),
+                ],
+                [
+                    &create_module(&[
+                        "common.wgsl",
+                        "atmosphere_model.wgsl",
+                        "atmosphere.wgsl",
+                        "weather_model.wgsl",
+                        "fog_grid.wgsl",
+                        "weather_light.wgsl",
+                        "shadows.wgsl",
+                        "fog_scattering.wgsl",
+                    ]),
+                    &create_module(&["common.wgsl", "fog_grid.wgsl", "fog_accumulation.wgsl"]),
+                ],
+            ),
+            clouds: create_cloud_pipeline(
+                device,
+                &create_layout("clouds", &[&layouts.frame, atmosphere.bind_group_layout()]),
+                &create_module(&[
+                    "common.wgsl",
+                    "fullscreen.wgsl",
+                    "atmosphere_model.wgsl",
+                    "atmosphere.wgsl",
+                    "weather_model.wgsl",
+                    "fog_grid.wgsl",
+                    "weather_light.wgsl",
+                    "clouds.wgsl",
+                ]),
             ),
             culling: CullingPipelines::new(device, layouts, &create_module(&["culling.wgsl"])),
             geometry: create_geometry_pipelines(
@@ -382,6 +474,9 @@ impl Pipelines {
                     "fullscreen.wgsl",
                     "atmosphere_model.wgsl",
                     "atmosphere.wgsl",
+                    "weather_model.wgsl",
+                    "fog_grid.wgsl",
+                    "weather_light.wgsl",
                     "shadows.wgsl",
                     "geometry_buffer.wgsl",
                     "surface_lighting.wgsl",
@@ -397,6 +492,7 @@ impl Pipelines {
                     "common.wgsl",
                     "fullscreen.wgsl",
                     "uniform_sky.wgsl",
+                    "weather_model.wgsl",
                     "shadows.wgsl",
                     "geometry_buffer.wgsl",
                     "surface_lighting.wgsl",
@@ -423,6 +519,9 @@ impl Pipelines {
                     "common.wgsl",
                     "atmosphere_model.wgsl",
                     "atmosphere.wgsl",
+                    "weather_model.wgsl",
+                    "fog_grid.wgsl",
+                    "weather_light.wgsl",
                     "shadows.wgsl",
                     "geometry_buffer.wgsl",
                     "surface_lighting.wgsl",
@@ -449,7 +548,42 @@ impl Pipelines {
                 &[COLOR_FORMAT; 2],
             ),
             exposure: exposure.create_pipeline(device, &create_module(&["exposure.wgsl"])),
+            motion_blur: MotionBlurPipelines {
+                velocity: create_motion_blur("fragment_velocity", COLOR_FORMAT),
+                row_tiles: create_motion_blur("fragment_row_tiles", MOTION_FORMAT),
+                tiles: create_motion_blur("fragment_tiles", MOTION_FORMAT),
+                neighbour_tiles: create_motion_blur("fragment_neighbour_tiles", MOTION_FORMAT),
+                blur: create_motion_blur("fragment_motion_blur", COLOR_FORMAT),
+            },
             bloom: bloom.create_pipelines(device, &create_module(&["bloom.wgsl"])),
+            local_exposure: LocalExposurePipelines {
+                fill: local_exposure.create_grid_pipeline(
+                    device,
+                    &local_exposure_module,
+                    "fill_grid",
+                ),
+                blur: local_exposure.create_grid_pipeline(
+                    device,
+                    &local_exposure_module,
+                    "blur_grid",
+                ),
+                apply: create_fullscreen(
+                    &[
+                        "fullscreen.wgsl",
+                        "local_exposure.wgsl",
+                        "local_exposure_apply.wgsl",
+                    ],
+                    "fragment_local_exposure",
+                    &create_layout("local exposure", &[local_exposure.apply_layout()]),
+                    &[COLOR_FORMAT],
+                ),
+            },
+            color_grading: create_fullscreen(
+                &["fullscreen.wgsl", "color_grading.wgsl"],
+                "fragment_color_grading",
+                &create_layout("color grading", &[&layouts.color_grading]),
+                &[COLOR_FORMAT],
+            ),
             agx_tone_mapping: create_fullscreen(
                 &tone_mapping_files,
                 "fragment_agx",

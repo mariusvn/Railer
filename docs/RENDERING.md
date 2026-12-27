@@ -92,8 +92,8 @@ Destruction, general 3D physics, animated crowds, hundreds of moving lights, mou
 
 ### Sky and weather
 - Hillaire's physical atmosphere, the one used in Unreal Engine: sky, low sun and distant haze consistent with one another.
-- Volumetric fog on a view-aligned grid, lit by the sun and the headlights.
-- Clouds: a simple layer first, reduced-resolution volumetric clouds later.
+- Volumetric fog on a view-aligned grid, lit by the sun and the headlights. The grid only holds the droplets of the fog: the haze stays in the aerial perspective, so it is never counted twice.
+- Clouds: a simple layer first, reduced-resolution volumetric clouds later. Their map also gives their shadow on the ground, and their coverage dims the sun, the sky light and the haze.
 - Rain: wet ground and car bodies, puddles, drops on the windscreen and wipers. **The cab is what the player looks at most.**
 
 ### Materials
@@ -114,8 +114,8 @@ Destruction, general 3D physics, animated crowds, hundreds of moving lights, mou
 | 5 | Motion blur | Per object and per camera, scaled by shutter speed. The dashboard stays sharp | Intensity |
 | 6 | Bloom | Soft halo around lamps and reflections, without a harsh threshold | Intensity |
 | 7 | Local exposure | Keeps both the dark cab and the bright landscape readable | No |
-| 8 | Tone mapping | Brings real light down to screen colours | No |
-| 9 | Colour grading | Colour mood, deliberately light | No |
+| 8 | Colour grading | Colour mood, deliberately light. Before tone mapping, whose result only has 8 bits, so that it can be switched off and timed on its own | No |
+| 9 | Tone mapping | Brings real light down to screen colours | No |
 | 10 | Sharpening, grain, dithering | Dithering avoids banding in the sky | Sharpening, grain |
 | 11 | Interface | Always sharp, never affected by the rest | No |
 

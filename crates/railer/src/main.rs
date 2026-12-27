@@ -25,6 +25,7 @@ mod track_mesh;
 mod trip_request;
 mod vegetation;
 mod vehicle_animation;
+mod weather;
 
 use anyhow::Context;
 use app::{App, AppEvent};

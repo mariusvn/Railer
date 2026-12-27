@@ -5,6 +5,7 @@ use glam::camera::rh::proj::directx::perspective_infinite_reverse;
 use glam::{DVec3, IVec3, Mat4, Vec2, Vec3, Vec4};
 
 use super::profile::RenderingProfile;
+use super::weather_uniforms::WeatherUniforms;
 use crate::scene::{Camera, Scene};
 
 const NEAR_PLANE_DISTANCE: f32 = 0.05;
@@ -35,6 +36,8 @@ pub struct FrameUniforms {
     pub cell_padding: u32,
     pub camera_offset: Vec3,
     pub offset_padding: f32,
+    /// Set after `new`.
+    pub weather: WeatherUniforms,
 }
 
 /// A world position in single precision: the cube of one metre that holds it, and where it is from
@@ -123,6 +126,7 @@ impl FrameUniforms {
             cell_padding: 0,
             camera_offset: grid_position.offset,
             offset_padding: 0.0,
+            weather: WeatherUniforms::NONE,
         }
     }
 }
@@ -181,6 +185,7 @@ mod tests {
         assert_eq!(std::mem::offset_of!(FrameUniforms, camera_right), 320);
         assert_eq!(std::mem::offset_of!(FrameUniforms, camera_cell), 368);
         assert_eq!(std::mem::offset_of!(FrameUniforms, camera_offset), 384);
-        assert_eq!(size_of::<FrameUniforms>(), 400);
+        assert_eq!(std::mem::offset_of!(FrameUniforms, weather), 400);
+        assert_eq!(size_of::<FrameUniforms>(), 432);
     }
 }

@@ -1,0 +1,59 @@
+// One layer of clouds, drawn over the sky. They have no real thickness: it is only guessed from
+// their optical depth, here and towards the sun.
+
+// Metres between the places where the thickness towards the sun is read.
+const SUN_STEP: f32 = 150.0;
+const SUN_STEP_COUNT: u32 = 3u;
+
+@fragment
+fn fragment_clouds(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let direction = normalize(view_ray(position.xy / frame.resolution));
+    let climb = CLOUD_HEIGHT - frame.camera_height_metres;
+    let above_horizon = asin(clamp(direction.y, -1.0, 1.0)) + atmosphere.horizon_dip;
+    if climb <= 0.0 || above_horizon <= 0.0 {
+        discard;
+    }
+
+    // Where the ray meets the layer, which is round like the planet.
+    let radius = PLANET_RADIUS * 1000.0 + frame.camera_height_metres;
+    let along = radius * direction.y;
+    let reach = climb * (2.0 * radius + climb);
+    let root = sqrt(along * along + reach);
+    let metres = select(root - along, reach / (along + root), along > 0.0);
+    let layer_sine = max((along + metres) / (radius + climb), 0.02);
+
+    let map_place = frame.weather.cloud_position + direction.xz * metres / CLOUD_CELL_SIZE;
+    let pixel_angle = frame.vertical_field_of_view / frame.resolution.y;
+    let footprint = metres * pixel_angle / layer_sine / CLOUD_CELL_SIZE;
+    let depth = cloud_depth(map_place, 6u, footprint);
+    if depth <= 0.0 {
+        discard;
+    }
+
+    let direction_to_sun = frame.direction_to_sun.xyz;
+    let sun_step = direction_to_sun.xz / max(direction_to_sun.y, 0.15) * SUN_STEP / CLOUD_CELL_SIZE;
+    var depth_to_sun = depth * 0.5;
+    for (var index = 1u; index <= SUN_STEP_COUNT; index++) {
+        depth_to_sun += cloud_depth(map_place + sun_step * f32(index), 4u, footprint);
+    }
+    depth_to_sun /= f32(SUN_STEP_COUNT) + 0.5;
+
+    // Thin edges shine around the sun, thick parts let a grey light through, and the sides seen near
+    // the horizon are white when the sun is behind the camera.
+    let sun_cosine = dot(direction, direction_to_sun);
+    let straight_share = exp(-depth_to_sun);
+    let phase = mix(phase_functions(sun_cosine).y, EVEN_PHASE, 0.3);
+    let from_below = diffuse_transmission(depth_to_sun) * max(direction_to_sun.y, 0.1);
+    let from_side = 0.5 - 0.5 * sun_cosine;
+    let diffused = mix(from_below, from_side, 0.6 * (1.0 - direction.y));
+    let sun_light = sun_color() * (phase * straight_share + diffused * (1.0 - straight_share) / PI);
+    let sky_light = mix(
+        clear_sky_irradiance(vec3<f32>(0.0, -1.0, 0.0)),
+        clear_sky_irradiance(vec3<f32>(0.0, 1.0, 0.0)),
+        diffuse_transmission(depth),
+    ) / PI;
+
+    let opacity = (1.0 - exp(-depth / max(layer_sine, 0.2))) * smoothstep(0.0, 0.01, above_horizon);
+    let color = aerial_perspective(sun_light + sky_light, direction * metres);
+    return vec4<f32>(color * opacity, opacity);
+}

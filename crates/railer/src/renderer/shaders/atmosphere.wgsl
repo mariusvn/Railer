@@ -1,5 +1,6 @@
 // What the other shaders ask of the atmosphere. Every result is already exposed. Without the tables,
-// the sky has a single colour and the illuminances of the rendering profile.
+// the sky has a single colour and the illuminances of the rendering profile. weather_light.wgsl adds
+// what the clouds and the fog change.
 
 @group(1) @binding(0) var<uniform> atmosphere: AtmosphereUniforms;
 @group(1) @binding(1) var<uniform> atmosphere_light: AtmosphereLight;
@@ -63,7 +64,7 @@ fn sun_disc(direction: vec3<f32>) -> vec3<f32> {
 
 // Illuminance from the whole sky and from the distant ground, in every direction around a normal. A
 // diffuse surface sends back this times its colour, divided by pi.
-fn sky_irradiance(normal: vec3<f32>) -> vec3<f32> {
+fn clear_sky_irradiance(normal: vec3<f32>) -> vec3<f32> {
     if atmosphere.is_enabled == 0u {
         return simple_hemisphere_light(normal) * PI;
     }
@@ -76,7 +77,7 @@ fn sky_irradiance(normal: vec3<f32>) -> vec3<f32> {
 }
 
 // Average luminance of the sky around a reflected direction, over the lobe of a rough surface.
-fn sky_reflection(direction: vec3<f32>, roughness: f32) -> vec3<f32> {
+fn clear_sky_reflection(direction: vec3<f32>, roughness: f32) -> vec3<f32> {
     if atmosphere.is_enabled == 0u {
         return simple_hemisphere_light(direction);
     }
@@ -115,7 +116,7 @@ fn equivalent_distance(climb: f32, distance: f32, scale_height: f32) -> f32 {
 // Adds the haze between the camera and a surface. The light received by the air is taken as the same
 // all along the ray: within 2% of the full computation up to 10 km with a high sun, 5% with a sun
 // 5 degrees high.
-fn aerial_perspective(color: vec3<f32>, camera_relative_position: vec3<f32>) -> vec3<f32> {
+fn haze_over(color: vec3<f32>, camera_relative_position: vec3<f32>) -> vec3<f32> {
     let metres = length(camera_relative_position);
     if atmosphere.is_enabled == 0u {
         let fade = smoothstep(SIMPLE_FADE_START, SIMPLE_FADE_END, metres);
@@ -127,8 +128,10 @@ fn aerial_perspective(color: vec3<f32>, camera_relative_position: vec3<f32>) -> 
     let aerosol_distance = equivalent_distance(climb, metres * 0.001, AEROSOL_SCALE_HEIGHT);
 
     let phases = phase_functions(dot(direction, frame.direction_to_sun.xyz));
-    let sun = atmosphere_light.sun_illuminance.rgb;
-    let scattered = atmosphere_light.scattered_luminance.rgb;
+    let clear_sun = atmosphere_light.sun_illuminance.rgb;
+    let sun = clear_sun * frame.weather.direct_sun_share;
+    let scattered = atmosphere_light.scattered_luminance.rgb * frame.weather.sky_share
+        + clear_sun * frame.weather.diffused_sun_share / (2.0 * PI);
     let gained = atmosphere.air_scattering.rgb * air_distance * (sun * phases.x + scattered)
         + atmosphere.aerosol_scattering.rgb * aerosol_distance * (sun * phases.y + scattered);
     let optical_depth = atmosphere.air_scattering.rgb * air_distance

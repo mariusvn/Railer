@@ -13,6 +13,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3, Vec4};
 
 use super::timings::PassTimer;
+use super::volumetric_fog::FOG_GRID_SIZE;
 
 // These must match shaders/atmosphere_model.wgsl.
 const PLANET_RADIUS_KILOMETRES: f32 = 6360.0;
@@ -99,6 +100,8 @@ pub struct Atmosphere {
     multiple_scattering: wgpu::TextureView,
     sky_view: wgpu::TextureView,
     reflection: wgpu::TextureView,
+    /// Written by `VolumetricFog`. Here because it is read with the haze.
+    pub fog_volume: wgpu::TextureView,
     sampler: wgpu::Sampler,
     bind_group_layout: wgpu::BindGroupLayout,
     bind_group: wgpu::BindGroup,
@@ -135,6 +138,7 @@ impl Atmosphere {
         );
         let sky_view = create_table_view(device, "sky view", SKY_VIEW_TABLE_SIZE);
         let reflection = create_table_view(device, "sky reflection", REFLECTION_TABLE_SIZE);
+        let fog_volume = create_table_view(device, "fog", FOG_GRID_SIZE);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("atmosphere tables"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -170,6 +174,7 @@ impl Atmosphere {
                     5,
                     wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 ),
+                layout_entry(8, table_type(wgpu::TextureViewDimension::D3)),
             ],
         });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -182,6 +187,7 @@ impl Atmosphere {
                 bind(3, wgpu::BindingResource::TextureView(&sky_view)),
                 bind(4, wgpu::BindingResource::TextureView(&reflection)),
                 bind(5, wgpu::BindingResource::Sampler(&sampler)),
+                bind(8, wgpu::BindingResource::TextureView(&fog_volume)),
             ],
         });
         Self {
@@ -191,6 +197,7 @@ impl Atmosphere {
             multiple_scattering,
             sky_view,
             reflection,
+            fog_volume,
             sampler,
             bind_group_layout,
             bind_group,

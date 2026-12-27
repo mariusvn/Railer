@@ -26,6 +26,7 @@ use crate::renderer::{
 use crate::scene::Camera;
 use crate::simulation::{Simulation, TrainRequest};
 use crate::trip_request::TripRequest;
+use crate::weather::WeatherConditions;
 
 const FIELD_OF_VIEW_DEGREES: RangeInclusive<f64> = 5.0..=120.0;
 const MAXIMUM_STEP_COUNT: u64 = 100_000;
@@ -115,7 +116,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/trip",
         query_parameters: &[],
-        description: "Loads a trip and starts it, whatever the screen. Fields: route (folder of content/routes), train (file of content/consists), origin and destination (platform ids of the route), and if needed between (platforms on the way, in order, which choose the branches; stop is true unless given), start_time (HH:MM), season (spring, summer, autumn, winter), weather (clear, cloudy, rain, fog).",
+        description: "Loads a trip and starts it, whatever the screen. Fields: route (folder of content/routes), train (file of content/consists), origin and destination (platform ids of the route), and if needed between (platforms on the way, in order, which choose the branches; stop is true unless given), start_time (HH:MM), season (spring, summer, autumn, winter), weather (clear, cloudy, rain, fog), weather_conditions (replaces those of weather: cloud_coverage, fog_density and wind, all needed, see /weather).",
         example_arguments: r#"-d '{"route":"test_route","train":"z27500_4_cars","origin":1,"destination":4,"between":[{"platform":3,"stop":true}],"start_time":"08:30"}'"#,
         handler: start_trip,
     },
@@ -190,6 +191,14 @@ pub static COMMANDS: &[Command] = &[
         description: "Controls simulated time. Fields, at least one: paused (true or false), steps (advances at once by this many steps of 10 ms, at most 100000).",
         example_arguments: r#"-d '{"paused":true,"steps":600}'"#,
         handler: control_time,
+    },
+    Command {
+        method: "POST",
+        path: "/weather",
+        query_parameters: &[],
+        description: "Changes the weather at once, until the next trip. Fields, at least one: cloud_coverage (0 to 1), fog_density (0 to 100, how much the fog dims the light per kilometre: one can see 4 km away with 1 and 400 m away with 10), wind (metres per second to the east and to the south).",
+        example_arguments: r#"-d '{"cloud_coverage":0.5,"fog_density":4,"wind":[3.5,3.5]}'"#,
+        handler: change_weather,
     },
     Command {
         method: "POST",
@@ -270,6 +279,7 @@ fn describe_state(_input: &CommandInput, game: &mut RunningGame) -> CommandResul
         "adapter": renderer.adapter_name(),
         "rendering": describe_rendering(state, renderer),
         "simulation": describe_simulation(&state.simulation),
+        "weather": state.scene.weather,
         "models": renderer.models().collect::<Vec<_>>(),
         "instances": describe_instances(state, renderer),
     })))
@@ -450,6 +460,7 @@ fn start_trip(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
         ));
     }
     let request: TripRequest = parse_body(input)?;
+    request.weather_conditions().check().map_err(refused)?;
     game.state.begin_trip(request);
     while game.state.advance_loading(&mut game.renderer) {}
     let error = game.state.loading.as_ref().and_then(|loading| {
@@ -826,6 +837,20 @@ fn parse_boolean(name: &str, value: &Value) -> Result<bool, ControlError> {
     value.as_bool().ok_or_else(|| {
         ControlError::new(400, format!("{name}: expected true or false, got {value}"))
     })
+}
+
+fn change_weather(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let fields = parse_fields(&input.body, &["cloud_coverage", "fog_density", "wind"])?;
+    let scene = &mut game.state.scene;
+    let mut changed = json!(scene.weather);
+    for (name, value) in fields {
+        changed[name] = value;
+    }
+    let weather: WeatherConditions = serde_json::from_value(changed)
+        .map_err(|error| ControlError::new(400, format!("body: {error}")))?;
+    weather.check().map_err(refused)?;
+    scene.weather = weather;
+    Ok(CommandOutput::Json(json!({ "weather": weather })))
 }
 
 fn switch_passes(input: &CommandInput, game: &mut RunningGame) -> CommandResult {

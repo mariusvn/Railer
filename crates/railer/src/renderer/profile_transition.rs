@@ -11,12 +11,12 @@ const BLEND_SECONDS: f64 = 4.0;
 impl Renderer {
     /// Loads the profile of the situation when the situation changes. One chosen by hand stays until
     /// then.
-    // shortcut: the rain profile is only chosen by hand, choose it here once there is weather.
-    pub fn choose_profile(&mut self, is_cab_view: bool, is_night: bool) {
-        let name = match (is_night, is_cab_view) {
-            (true, _) => "night",
-            (false, true) => "cab",
-            (false, false) => "outside",
+    pub fn choose_profile(&mut self, is_cab_view: bool, is_night: bool, is_raining: bool) {
+        let name = match (is_night, is_raining, is_cab_view) {
+            (true, _, _) => "night",
+            (false, true, _) => "rain",
+            (false, false, true) => "cab",
+            (false, false, false) => "outside",
         };
         if name == self.automatic_profile {
             return;

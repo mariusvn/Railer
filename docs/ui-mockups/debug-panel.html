@@ -68,6 +68,18 @@
       <input id="haze" type="range" min="0" max="1" step="0.01" value="0.12"><input type="text" value="0.12" aria-label="Haze">
       <label for="bloom">Bloom</label>
       <input id="bloom" type="range" min="0" max="0.5" step="0.005" value="0.040"><input type="text" value="0.040" aria-label="Bloom">
+      <label for="blur">Motion blur</label>
+      <input id="blur" type="range" min="0" max="1" step="0.05" value="0.80"><input type="text" value="0.80" aria-label="Motion blur">
+      <label for="shadows">Local, shadows</label>
+      <input id="shadows" type="range" min="0" max="1" step="0.05" value="0.25"><input type="text" value="0.25" aria-label="Local, shadows">
+      <label for="highlights">Local, highlights</label>
+      <input id="highlights" type="range" min="0" max="1" step="0.05" value="0.20"><input type="text" value="0.20" aria-label="Local, highlights">
+      <label for="warmth">Warmth</label>
+      <input id="warmth" type="range" min="-1" max="1" step="0.05" value="0.00"><input type="text" value="0.00" aria-label="Warmth">
+      <label for="contrast">Contrast</label>
+      <input id="contrast" type="range" min="0.5" max="1.5" step="0.01" value="1.00"><input type="text" value="1.00" aria-label="Contrast">
+      <label for="saturation">Saturation</label>
+      <input id="saturation" type="range" min="0" max="2" step="0.05" value="1.00"><input type="text" value="1.00" aria-label="Saturation">
       <label for="sun">Simple sun, lux</label>
       <input id="sun" type="range" min="0" max="150000" step="1000" value="100000"><input type="text" value="100000" aria-label="Simple sun, lux">
       <label for="sky">Simple sky, lux</label>
@@ -103,15 +115,20 @@ const budget = 4;
 const passes = [
   { name: "Atmosphere", time: 0.01 },
   { name: "Shadows", time: 0.60 },
+  { name: "Fog", time: 0.20 },
   { name: "Geometry", time: 0.90, fixed: true },
   { name: "Ambient occlusion", time: 0.17 },
   { name: "Contact shadows", time: 0.08 },
   { name: "Lighting", time: 0.35, fixed: true },
+  { name: "Clouds", time: 0.08 },
   { name: "Glass and wires", time: 0.10 },
   { name: "Safety net", time: 0.03 },
   { name: "Anti-aliasing", time: 0.15 },
   { name: "Auto exposure", time: 0.02 },
+  { name: "Motion blur", time: 0.25 },
   { name: "Bloom", time: 0.12 },
+  { name: "Local exposure", time: 0.10 },
+  { name: "Colour grading", time: 0.03 },
   { name: "Tone mapping", time: 0.05 },
   { name: "Interface", time: 0.02, fixed: true },
 ];

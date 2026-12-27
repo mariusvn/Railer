@@ -1,3 +1,21 @@
+// Must match weather_uniforms.rs.
+struct WeatherUniforms {
+    // Of the camera in the map of the clouds, which moves with the wind. In cells of this map.
+    cloud_position: vec2<f32>,
+    // There are clouds where the noise of the map is above it.
+    cloud_threshold: f32,
+    // At sea level, per metre.
+    fog_extinction: f32,
+    // Around the camera, on average: share of the sunlight that comes straight through the clouds and
+    // the fog, then the light they scatter down on the ground for each unit of light facing the sun.
+    direct_sun_share: f32,
+    diffused_sun_share: f32,
+    // Of the light of a clear sky.
+    sky_share: f32,
+    // Share of the sky that cannot be seen.
+    hidden_sky_share: f32,
+}
+
 // Shared by every module that is drawn from the camera. Positions are relative to the camera, in
 // axes parallel to the world. Must match frame_uniforms.rs.
 struct FrameUniforms {
@@ -27,6 +45,7 @@ struct FrameUniforms {
     // The position of the camera in the world, see `GridPosition` in frame_uniforms.rs.
     camera_cell: vec3<i32>,
     camera_offset: vec3<f32>,
+    weather: WeatherUniforms,
 }
 
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;

@@ -1,4 +1,4 @@
-// Grey sky. Only chosen by hand until there is weather.
+// Rain by day, in every view.
 (
     version: 1,
     // Automatic exposure. The correction brightens the image a little, since AgX darkens it.
