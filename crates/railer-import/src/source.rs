@@ -60,6 +60,21 @@ pub struct Source {
     /// What the words used by the source mean, for the fields that hold a direction or a side.
     #[serde(default)]
     pub meanings: BTreeMap<String, Meaning>,
+    /// Announced before the download, for files that do not depend on the area.
+    #[serde(default)]
+    pub approximate_megabytes: Option<f64>,
+    /// Only used by elevation sources.
+    #[serde(default)]
+    pub elevation: ElevationContent,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+pub enum ElevationContent {
+    #[default]
+    Ground,
+    /// With buildings, trees and most bridges.
+    Surface,
+    HeightAboveGround,
 }
 
 /// Pixel sizes are in the units of the projection.
@@ -461,6 +476,8 @@ mod tests {
             attribution: "Nobody".to_owned(),
             fields: BTreeMap::new(),
             meanings: BTreeMap::new(),
+            approximate_megabytes: None,
+            elevation: ElevationContent::Ground,
         };
         for accepted in [
             "https://example.org/tracks?box={south},{west},{north},{east}",

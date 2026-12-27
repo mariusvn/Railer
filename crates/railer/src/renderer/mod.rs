@@ -31,8 +31,8 @@ use anyhow::{Context, bail, ensure};
 use glam::{Vec2, Vec3};
 use winit::window::Window;
 
-use crate::terrain::LoadedTile;
 use crate::scene::{ModelId, Scene};
+use crate::terrain::LoadedTile;
 use ambient_occlusion::AmbientOcclusionPass;
 use atmosphere::AtmosphereParameters;
 pub use atmosphere::{UniversalTime, direction_to_sun};

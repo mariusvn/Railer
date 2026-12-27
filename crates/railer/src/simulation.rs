@@ -146,7 +146,16 @@ impl Simulation {
         let start_distance = trip
             .start_distance()
             .context("this trip has no origin platform")?;
-        self.place_player_train(trip, start_distance, vehicles)?;
+        self.start_trip_at(trip, start_distance, vehicles)
+    }
+
+    pub fn start_trip_at(
+        &mut self,
+        trip: Trip,
+        front_distance: f64,
+        vehicles: &[LoadedVehicle],
+    ) -> anyhow::Result<()> {
+        self.place_player_train(trip, front_distance, vehicles)?;
         if let Some(train) = self.player_train_mut() {
             train.apply_service_brake();
         }

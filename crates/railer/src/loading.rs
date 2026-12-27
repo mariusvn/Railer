@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use glam::DVec3;
 use railer_sim::format::read_file;
 use railer_sim::format::route::RouteFile;
 use railer_sim::format::track::{PlatformId, TrackFile};
@@ -11,10 +12,11 @@ use railer_sim::trip::Trip;
 use railer_sim::world::World;
 
 use crate::catalogue::load_consist;
+use crate::editor::finish_interrupted_save;
 use crate::game::{CurrentTrip, GameState, LoadedRoute};
 use crate::renderer::Renderer;
 use crate::simulation::{LoadedVehicle, ensure_content_name, load_track, load_vehicles};
-use crate::terrain::{EarthworkSlopes, GroundTrack, Terrain, TerrainSource};
+use crate::terrain::{EarthworkSlopes, GroundTrack, Terrain, TerrainSource, terrain_directory};
 use crate::track_mesh::build_track_meshes;
 use crate::trip_request::{TripRequest, parse_clock_time};
 
@@ -126,6 +128,7 @@ impl Loading {
         let start_time = parse_clock_time(&self.request.start_time)?;
         ensure_content_name(&self.request.route)?;
         let directory = Path::new("content/routes").join(&self.request.route);
+        finish_interrupted_save(&directory)?;
         let route: RouteFile = read_file(&directory.join("route.ron"))?;
         self.route_name.clone_from(&route.name);
         self.credits = route
@@ -257,12 +260,7 @@ fn load_surroundings(
         &content.track,
         EarthworkSlopes::default(),
     );
-    let source = TerrainSource::open(
-        Path::new("content-packs/routes")
-            .join(folder)
-            .join("terrain"),
-        &ground_track,
-    )?;
+    let source = TerrainSource::open(terrain_directory(folder), &ground_track)?;
     let mut terrain = Terrain::default();
     for coordinates in source.tiles() {
         let tile = source.load(coordinates, &ground_track)?;
@@ -292,8 +290,18 @@ fn load_surroundings(
     for mesh in build_track_meshes(&content.track_file, &content.track) {
         renderer.add_static_mesh(mesh);
     }
-    let track_points = content
-        .track
+    let track_points = track_points(&content.track);
+    state.loaded_route = Some(LoadedRoute {
+        folder: folder.to_owned(),
+        track_points,
+        terrain,
+    });
+    Ok(())
+}
+
+/// Along every track, a few metres apart.
+pub fn track_points(track: &Track) -> Vec<DVec3> {
+    track
         .segments()
         .flat_map(|(_, segment)| {
             let interval_count = (segment.length() / TRACK_POINT_SPACING).ceil() as usize;
@@ -302,11 +310,5 @@ fn load_surroundings(
                 segment.pose_at(distance).position
             })
         })
-        .collect();
-    state.loaded_route = Some(LoadedRoute {
-        folder: folder.to_owned(),
-        track_points,
-        terrain,
-    });
-    Ok(())
+        .collect()
 }

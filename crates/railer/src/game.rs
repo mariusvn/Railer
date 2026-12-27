@@ -14,6 +14,7 @@ use crate::actions::{Action, FREE_CAMERA_KEY};
 use crate::cab::Cab;
 use crate::cameras::{CameraTargets, Cameras, View, windscreen_area};
 use crate::driving::LeverMemory;
+use crate::editor::Editor;
 use crate::input::InputState;
 use crate::loading::Loading;
 use crate::renderer::{MeteringArea, Renderer, direction_to_sun};
@@ -37,6 +38,7 @@ pub enum Screen {
     Driving,
     PauseMenu,
     Options,
+    Editor,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -98,6 +100,7 @@ pub struct GameState {
     pub loading: Option<Loading>,
     /// Missing on the launcher, and for a train placed through the control API.
     pub current_trip: Option<CurrentTrip>,
+    pub editor: Option<Editor>,
     pub cameras: Cameras,
     /// Of the leading vehicle, or why there is none to show.
     pub cab: Result<Cab, String>,
@@ -133,6 +136,7 @@ impl GameState {
             loaded_route: None,
             loading: None,
             current_trip: None,
+            editor: None,
             cameras: Cameras::default(),
             cab: Err("no train is placed yet".to_owned()),
             scene: Scene {
@@ -184,6 +188,7 @@ impl GameState {
         if !self.is_paused() {
             self.simulation.advance(frame_time);
         }
+        self.update_editor(renderer);
         let placed_vehicles = self.update_view(elapsed);
         self.update_sound(&placed_vehicles);
         self.input.end_frame();
@@ -220,6 +225,9 @@ impl GameState {
         instances.clear();
         self.simulation
             .add_instances(&placed_vehicles, is_cab_view, instances);
+        if let Some(editor) = &self.editor {
+            instances.extend(editor.object_instances());
+        }
         self.scene.metering_area = MeteringArea::default();
         if is_cab_view {
             self.show_cab(&placed_vehicles, elapsed);
@@ -326,7 +334,14 @@ impl GameState {
 
     pub fn show_screen(&mut self, screen: Screen) -> anyhow::Result<()> {
         match screen {
+            Screen::Editor => ensure!(
+                self.editor.is_some(),
+                "no route is being edited: open one first"
+            ),
             Screen::Launcher => {
+                if self.editor.is_some() {
+                    return self.stop_test_drive();
+                }
                 self.leave_trip();
                 self.loading = None;
             }
@@ -365,7 +380,7 @@ impl GameState {
                 self.close_options();
                 Ok(())
             }
-            Screen::Launcher => Ok(()),
+            Screen::Launcher | Screen::Editor => Ok(()),
         }
     }
 

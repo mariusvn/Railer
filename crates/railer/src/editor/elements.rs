@@ -1,0 +1,566 @@
+//! What can be selected, and how to find it from the mouse.
+
+use glam::{DVec2, DVec3};
+use railer_sim::format::scenery::{ObjectHeight, SceneryFile, SceneryId};
+use railer_sim::format::track::{
+    NodeId, NodeKind, Platform, PlatformId, SegmentId, Side, StartPose, TrackFile,
+};
+use serde::{Deserialize, Serialize};
+
+use super::document::RouteContent;
+use super::layers::Layers;
+use super::survey::{Survey, distance_to_outline, is_inside, nearest_on_line, plan, world};
+use super::workspace::Workspace;
+
+pub const TRACK_LAYER: &str = "track";
+pub const SCENERY_LAYER: &str = "scenery";
+
+const SEARCH_STEP: f64 = 10.0;
+const REFINEMENT_COUNT: usize = 24;
+/// Metres from the middle of the track to the edge of a platform, then to its far side.
+const PLATFORM_EDGES: (f64, f64) = (1.6, 5.0);
+
+#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ElementId {
+    Segment(SegmentId),
+    /// A straight, an arc or a clothoid, counted from 0 at the start of the segment.
+    LayoutElement {
+        segment: SegmentId,
+        index: usize,
+    },
+    /// A gradient or a rounding, counted in the same way.
+    ProfileElement {
+        segment: SegmentId,
+        index: usize,
+    },
+    /// Between two layout elements: 0 is the start of the segment.
+    Handle {
+        segment: SegmentId,
+        index: usize,
+    },
+    Node(NodeId),
+    Platform(PlatformId),
+    /// A bridge or a tunnel, counted from 0 in the file.
+    Structure(usize),
+    /// An object, a building, a vegetation area or a stretch of catenary.
+    Scenery(SceneryId),
+    SourceFeature {
+        source: String,
+        feature: String,
+    },
+}
+
+/// Lower goes first when several elements are under the mouse.
+fn priority(element: &ElementId, scenery: &SceneryFile) -> u8 {
+    match element {
+        ElementId::Handle { .. } => 0,
+        ElementId::Node(_) => 1,
+        ElementId::Scenery(id) if scenery.objects.iter().any(|object| object.id == *id) => 2,
+        ElementId::Segment(_)
+        | ElementId::LayoutElement { .. }
+        | ElementId::ProfileElement { .. }
+        | ElementId::Structure(_) => 3,
+        ElementId::Platform(_) => 4,
+        ElementId::Scenery(id) if scenery.buildings.iter().any(|building| building.id == *id) => 5,
+        ElementId::Scenery(_) => 6,
+        ElementId::SourceFeature { .. } => 7,
+    }
+}
+
+impl ElementId {
+    pub fn exists(&self, content: &RouteContent, layers: &Layers) -> bool {
+        let RouteContent { track, scenery, .. } = content;
+        let segment = |id: &SegmentId| track.segments.iter().find(|segment| segment.id == *id);
+        match self {
+            Self::Segment(id) => segment(id).is_some(),
+            Self::LayoutElement { segment: id, index } => {
+                segment(id).is_some_and(|segment| *index < segment.layout.len())
+            }
+            Self::ProfileElement { segment: id, index } => {
+                segment(id).is_some_and(|segment| *index < segment.profile.len())
+            }
+            Self::Handle { segment: id, index } => {
+                segment(id).is_some_and(|segment| *index <= segment.layout.len())
+            }
+            Self::Node(id) => track.nodes.iter().any(|node| node.id == *id),
+            Self::Platform(id) => track.platforms.iter().any(|platform| platform.id == *id),
+            Self::Structure(index) => *index < track.structures.len(),
+            Self::Scenery(id) => scenery.ids().any(|known| known == *id),
+            // Features are only looked for when they are used: there can be thousands.
+            Self::SourceFeature { source, .. } => layers.contains(source),
+        }
+    }
+}
+
+/// Where the mouse points.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Pointer {
+    /// Seen from above.
+    Plan {
+        /// East and north.
+        position: [f64; 2],
+        radius_metres: f64,
+    },
+    /// World axes: X east, Y up, Z south.
+    Ray {
+        origin: [f64; 3],
+        direction: [f64; 3],
+        /// Of the cone around the ray.
+        radius_degrees: f64,
+    },
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Hit {
+    pub element: ElementId,
+    /// World axes.
+    pub position: DVec3,
+    /// 0 under the pointer, 1 at its radius.
+    pub offset: f64,
+}
+
+pub struct Picker<'a> {
+    pub content: &'a RouteContent,
+    pub survey: &'a Survey,
+    pub layers: &'a Layers,
+    pub workspace: &'a Workspace,
+}
+
+/// A pointer, with the ground it touches.
+struct Aim {
+    ray: Option<(DVec3, DVec3)>,
+    /// Per metre of distance along the ray, or the radius itself.
+    tolerance: f64,
+    ground: Option<DVec2>,
+    ground_tolerance: f64,
+}
+
+impl Aim {
+    /// How far a point is from the pointer, 1 being its radius.
+    fn offset(&self, point: DVec3) -> f64 {
+        match (self.ray, self.ground) {
+            (Some((origin, direction)), _) => {
+                let along = (point - origin).dot(direction);
+                if along <= 0.0 {
+                    return f64::INFINITY;
+                }
+                let nearest = origin + direction * along;
+                nearest.distance(point) / (along * self.tolerance)
+            }
+            (None, Some(ground)) => ground.distance(plan(point)) / self.tolerance,
+            (None, None) => f64::INFINITY,
+        }
+    }
+
+    /// Where the pointer meets a horizontal plane.
+    fn at_height(&self, height: f64) -> Option<DVec2> {
+        let Some((origin, direction)) = self.ray else {
+            return self.ground;
+        };
+        let along = (height - origin.y) / direction.y;
+        (along.is_finite() && along > 0.0).then(|| plan(origin + direction * along))
+    }
+}
+
+impl Picker<'_> {
+    /// The best one first: by kind, then by distance to the pointer.
+    pub fn pick(&self, pointer: Pointer) -> Vec<Hit> {
+        let Some(aim) = self.aim(pointer) else {
+            return Vec::new();
+        };
+        let mut hits = Vec::new();
+        if self.workspace.display(TRACK_LAYER).is_visible {
+            self.pick_track(&aim, &mut hits);
+        }
+        if self.workspace.display(SCENERY_LAYER).is_visible {
+            self.pick_scenery(&aim, &mut hits);
+        }
+        self.pick_features(&aim, &mut hits);
+        hits.retain(|hit| hit.offset <= 1.0);
+        let scenery = &self.content.scenery;
+        hits.sort_by(|first, second| {
+            priority(&first.element, scenery)
+                .cmp(&priority(&second.element, scenery))
+                .then(first.offset.total_cmp(&second.offset))
+        });
+        hits
+    }
+
+    fn aim(&self, pointer: Pointer) -> Option<Aim> {
+        match pointer {
+            Pointer::Plan {
+                position,
+                radius_metres,
+            } => Some(Aim {
+                ray: None,
+                tolerance: radius_metres,
+                ground: Some(DVec2::from_array(position)),
+                ground_tolerance: radius_metres,
+            }),
+            Pointer::Ray {
+                origin,
+                direction,
+                radius_degrees,
+            } => {
+                let origin = DVec3::from_array(origin);
+                let direction = DVec3::from_array(direction).try_normalize()?;
+                let mut aim = Aim {
+                    ray: Some((origin, direction)),
+                    tolerance: radius_degrees.to_radians().tan(),
+                    ground: None,
+                    ground_tolerance: 0.0,
+                };
+                // The ground is almost flat: a few corrections are enough.
+                let mut height = nearest_rail_height(self.content, plan(origin));
+                for _ in 0..4 {
+                    aim.ground = aim.at_height(height);
+                    let Some(ground) = aim.ground else { break };
+                    height = self.layers.ground_height(ground).unwrap_or(height);
+                }
+                if let Some(ground) = aim.ground {
+                    aim.ground_tolerance = origin.distance(world(ground, height)) * aim.tolerance;
+                }
+                Some(aim)
+            }
+        }
+    }
+
+    fn pick_track(&self, aim: &Aim, hits: &mut Vec<Hit>) {
+        let TrackFile {
+            segments,
+            nodes,
+            platforms,
+            ..
+        } = self.content.track.as_ref();
+        for segment in segments {
+            let Some((distance, position, offset)) = self.nearest_on_segment(segment.id, aim)
+            else {
+                continue;
+            };
+            hits.push(Hit {
+                element: ElementId::Segment(segment.id),
+                position,
+                offset,
+            });
+            let mut boundary = 0.0;
+            for index in 0..=segment.layout.len() {
+                if let Some(pose) = self.survey.pose(segment.id, boundary) {
+                    hits.push(Hit {
+                        element: ElementId::Handle {
+                            segment: segment.id,
+                            index,
+                        },
+                        position: pose.position,
+                        offset: aim.offset(pose.position),
+                    });
+                }
+                let Some(element) = segment.layout.get(index) else {
+                    break;
+                };
+                let end = boundary + element.length();
+                if (boundary..=end).contains(&distance) {
+                    hits.push(Hit {
+                        element: ElementId::LayoutElement {
+                            segment: segment.id,
+                            index,
+                        },
+                        position,
+                        // Under the segment itself, which is the usual choice.
+                        offset: offset + 1e-6,
+                    });
+                }
+                boundary = end;
+            }
+            for (index, structure) in self.content.track.structures.iter().enumerate() {
+                if structure.segment == segment.id
+                    && (structure.start_distance..=structure.end_distance).contains(&distance)
+                {
+                    hits.push(Hit {
+                        element: ElementId::Structure(index),
+                        position,
+                        offset: offset + 2e-6,
+                    });
+                }
+            }
+        }
+        for node in nodes {
+            let NodeKind::Switch { stem, .. } = node.kind else {
+                continue;
+            };
+            if let Some(pose) = self.survey.end_pose(stem) {
+                hits.push(Hit {
+                    element: ElementId::Node(node.id),
+                    position: pose.position,
+                    offset: aim.offset(pose.position),
+                });
+            }
+        }
+        for platform in platforms {
+            let outline = platform_outline(self.survey, platform);
+            let Some(pose) = self.survey.pose(
+                platform.segment,
+                f64::midpoint(platform.start_distance, platform.end_distance),
+            ) else {
+                continue;
+            };
+            let height = pose.position.y + platform.height;
+            pick_outline(
+                aim,
+                &outline,
+                &[height],
+                hits,
+                ElementId::Platform(platform.id),
+            );
+        }
+    }
+
+    /// Distance along the segment, position and offset of its nearest point.
+    fn nearest_on_segment(&self, segment: SegmentId, aim: &Aim) -> Option<(f64, DVec3, f64)> {
+        let length = self.survey.length(segment)?;
+        let coarse = self
+            .survey
+            .samples(segment, 0.0, length, SEARCH_STEP)
+            .map(|sample| (sample.distance, aim.offset(sample.pose.position)))
+            .min_by(|first, second| first.1.total_cmp(&second.1))?;
+        let mut low = (coarse.0 - SEARCH_STEP).max(0.0);
+        let mut high = (coarse.0 + SEARCH_STEP).min(length);
+        let geometry = self.survey.track.segment(segment)?;
+        let offset_at = |distance: f64| aim.offset(geometry.pose_at(distance).position);
+        for _ in 0..REFINEMENT_COUNT {
+            let third = (high - low) / 3.0;
+            if offset_at(low + third) < offset_at(high - third) {
+                high -= third;
+            } else {
+                low += third;
+            }
+        }
+        let distance = f64::midpoint(low, high);
+        Some((
+            distance,
+            geometry.pose_at(distance).position,
+            offset_at(distance),
+        ))
+    }
+
+    fn pick_scenery(&self, aim: &Aim, hits: &mut Vec<Hit>) {
+        let SceneryFile {
+            objects,
+            buildings,
+            vegetation,
+            catenary,
+            ..
+        } = self.content.scenery.as_ref();
+        for object in objects {
+            let position = DVec2::from_array(object.position);
+            let height = match object.height {
+                ObjectHeight::AboveGround { metres } => self.ground_height(position) + metres,
+                ObjectHeight::Absolute { metres } => metres,
+            };
+            let position = world(position, height);
+            hits.push(Hit {
+                element: ElementId::Scenery(object.id),
+                position,
+                offset: aim.offset(position),
+            });
+        }
+        for building in buildings {
+            let ground = self.ground_height(DVec2::from_array(building.footprint[0]));
+            let heights = [ground + building.height, ground];
+            pick_outline(
+                aim,
+                &building.footprint,
+                &heights,
+                hits,
+                ElementId::Scenery(building.id),
+            );
+        }
+        for area in vegetation {
+            let ground = self.ground_height(DVec2::from_array(area.outline[0]));
+            pick_outline(
+                aim,
+                &area.outline,
+                &[ground],
+                hits,
+                ElementId::Scenery(area.id),
+            );
+        }
+        for range in catenary {
+            if let Some((distance, position, offset)) = self.nearest_on_segment(range.segment, aim)
+                && (range.start_distance..=range.end_distance).contains(&distance)
+            {
+                hits.push(Hit {
+                    element: ElementId::Scenery(range.id),
+                    position,
+                    offset,
+                });
+            }
+        }
+    }
+
+    fn ground_height(&self, position: DVec2) -> f64 {
+        ground_height(self.content, self.layers, position)
+    }
+
+    fn pick_features(&self, aim: &Aim, hits: &mut Vec<Hit>) {
+        let Some(ground) = aim.ground else {
+            return;
+        };
+        let height = self.ground_height(ground);
+        for (source, features) in self.layers.features() {
+            if !self.workspace.display(source).is_visible {
+                continue;
+            }
+            let mut add = |feature: &str, metres: f64| {
+                hits.push(Hit {
+                    element: ElementId::SourceFeature {
+                        source: source.to_owned(),
+                        feature: feature.to_owned(),
+                    },
+                    position: world(ground, height),
+                    offset: metres / aim.ground_tolerance,
+                });
+            };
+            for track in &features.tracks {
+                if let Some((offset, _)) = nearest_on_line(&track.shape, ground) {
+                    add(&track.identifier, offset);
+                }
+            }
+            for point in &features.points {
+                if let Some(position) = point.position {
+                    add(&point.identifier, position.distance(ground));
+                }
+            }
+            for building in &features.buildings {
+                let outline: Vec<[f64; 2]> =
+                    building.footprint.iter().map(DVec2::to_array).collect();
+                add(&building.identifier, distance_to_outline(&outline, ground));
+            }
+        }
+    }
+
+    /// Elements entirely inside a shape drawn on the plan: a box from above, or the trapezium it
+    /// becomes in a tilted view.
+    pub fn inside(&self, corners: &[[f64; 2]]) -> Vec<ElementId> {
+        let is_point_inside = |position: DVec2| is_inside(corners, position);
+        let is_outline_inside = |outline: &[[f64; 2]]| {
+            outline
+                .iter()
+                .all(|&corner| is_point_inside(DVec2::from_array(corner)))
+        };
+        let RouteContent { track, scenery, .. } = self.content;
+        let mut elements = Vec::new();
+        if self.workspace.display(TRACK_LAYER).is_visible {
+            elements.extend(
+                track
+                    .segments
+                    .iter()
+                    .filter(|segment| {
+                        self.survey
+                            .samples(segment.id, 0.0, segment.length(), SEARCH_STEP)
+                            .all(|sample| is_point_inside(plan(sample.pose.position)))
+                    })
+                    .map(|segment| ElementId::Segment(segment.id)),
+            );
+            elements.extend(
+                track
+                    .nodes
+                    .iter()
+                    .filter(|node| match node.kind {
+                        NodeKind::Switch { stem, .. } => self
+                            .survey
+                            .end_pose(stem)
+                            .is_some_and(|pose| is_point_inside(plan(pose.position))),
+                        _ => false,
+                    })
+                    .map(|node| ElementId::Node(node.id)),
+            );
+            elements.extend(
+                track
+                    .platforms
+                    .iter()
+                    .filter(|platform| is_outline_inside(&platform_outline(self.survey, platform)))
+                    .map(|platform| ElementId::Platform(platform.id)),
+            );
+        }
+        if self.workspace.display(SCENERY_LAYER).is_visible {
+            let is_in = |outline: &[[f64; 2]], id: SceneryId| {
+                is_outline_inside(outline).then_some(ElementId::Scenery(id))
+            };
+            let objects = scenery.objects.iter();
+            elements.extend(objects.filter_map(|object| is_in(&[object.position], object.id)));
+            let buildings = scenery.buildings.iter();
+            elements
+                .extend(buildings.filter_map(|building| is_in(&building.footprint, building.id)));
+            let vegetation = scenery.vegetation.iter();
+            elements.extend(vegetation.filter_map(|area| is_in(&area.outline, area.id)));
+        }
+        elements
+    }
+}
+
+/// `heights` are those of the surfaces that can be clicked, the highest first.
+fn pick_outline(
+    aim: &Aim,
+    outline: &[[f64; 2]],
+    heights: &[f64],
+    hits: &mut Vec<Hit>,
+    element: ElementId,
+) {
+    let touched = heights.iter().find_map(|&height| {
+        let ground = aim.at_height(height)?;
+        is_inside(outline, ground).then(|| world(ground, height))
+    });
+    hits.extend(touched.map(|position| Hit {
+        element,
+        position,
+        offset: 0.0,
+    }));
+}
+
+/// The best guess where no source gives the ground is the height of the nearest track.
+pub fn ground_height(content: &RouteContent, layers: &Layers, position: DVec2) -> f64 {
+    layers
+        .ground_height(position)
+        .unwrap_or_else(|| nearest_rail_height(content, position))
+}
+
+fn nearest_rail_height(content: &RouteContent, position: DVec2) -> f64 {
+    content
+        .track
+        .segments
+        .iter()
+        .map(|segment| segment.start)
+        .min_by(|first, second| {
+            let distance =
+                |start: &StartPose| position.distance_squared(DVec2::new(start.east, start.north));
+            distance(first).total_cmp(&distance(second))
+        })
+        .map_or(0.0, |start| start.height)
+}
+
+/// Seen from above.
+fn platform_outline(survey: &Survey, platform: &Platform) -> Vec<[f64; 2]> {
+    let sign = match platform.side {
+        Side::Left => 1.0,
+        Side::Right => -1.0,
+    };
+    let edge = |offset: f64| {
+        survey
+            .samples(
+                platform.segment,
+                platform.start_distance,
+                platform.end_distance,
+                SEARCH_STEP,
+            )
+            .map(move |sample| {
+                let pose = sample.pose;
+                plan(pose.position + pose.orientation * DVec3::X * (sign * offset)).to_array()
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut outline = edge(PLATFORM_EDGES.0);
+    outline.extend(edge(PLATFORM_EDGES.1).into_iter().rev());
+    outline
+}

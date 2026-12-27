@@ -1,0 +1,349 @@
+//! `scenery.ron`: what stands around the track. Objects, generated buildings, vegetation, catenary.
+//!
+//! Positions are `[east, north]` in route coordinates. Outlines do not repeat their first point.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use anyhow::{Context, ensure};
+use serde::{Deserialize, Serialize};
+
+use super::track::{SegmentId, TrackFile};
+use super::{ContentFile, ensure_finite, ensure_not_negative, ensure_positive, from_ron};
+
+const DISTANCE_TOLERANCE: f64 = 0.001;
+const STEEPEST_SLOPE_DEGREES: f64 = 80.0;
+
+/// Unique in the file, whatever the kind of the element.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct SceneryId(pub u32);
+
+/// Elements are shared with the undo steps of the editor, which only copies the ones it changes.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SceneryFile {
+    pub version: u32,
+    #[serde(default)]
+    pub earthworks: Earthworks,
+    #[serde(default)]
+    pub objects: Vec<Arc<PlacedObject>>,
+    #[serde(default)]
+    pub buildings: Vec<Arc<GeneratedBuilding>>,
+    /// Features the author removed, so that a new import does not bring them back.
+    #[serde(default)]
+    pub deleted_features: Vec<SourceReference>,
+    #[serde(default)]
+    pub vegetation: Vec<Arc<VegetationArea>>,
+    #[serde(default)]
+    pub catenary: Vec<CatenaryRange>,
+}
+
+/// How the terrain follows the rails, on the whole route.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Earthworks {
+    /// Above the horizontal.
+    pub slope_degrees: f64,
+    /// Flat ground beside the ballast, in metres.
+    pub shoulder: f64,
+    /// Thickness, in metres.
+    pub ballast: f64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlacedObject {
+    pub id: SceneryId,
+    /// Folder of `content-packs`, such as `structures/frontignan_station`.
+    pub model: String,
+    pub position: [f64; 2],
+    pub height: ObjectHeight,
+    /// Clockwise from north.
+    pub heading_degrees: f64,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub enum ObjectHeight {
+    /// Follows the terrain, this many metres above it.
+    AboveGround { metres: f64 },
+    /// In route coordinates.
+    Absolute { metres: f64 },
+}
+
+/// Drawn from its footprint and its height.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GeneratedBuilding {
+    pub id: SceneryId,
+    pub footprint: Vec<[f64; 2]>,
+    #[serde(default)]
+    pub holes: Vec<Vec<[f64; 2]>>,
+    /// Above the ground.
+    pub height: f64,
+    /// Absent when drawn by hand.
+    #[serde(default)]
+    pub source: Option<SourceReference>,
+    /// Changed by the author since it was imported: a new import leaves it alone.
+    #[serde(default)]
+    pub is_edited: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceReference {
+    /// Identifier of the source in its file.
+    pub source: String,
+    /// Identifier of the feature in the source.
+    pub feature: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct VegetationArea {
+    pub id: SceneryId,
+    pub outline: Vec<[f64; 2]>,
+    /// Kinds of plants, mixed evenly.
+    pub plants: Vec<String>,
+    pub plants_per_hectare: f64,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CatenaryRange {
+    pub id: SceneryId,
+    pub segment: SegmentId,
+    pub start_distance: f64,
+    pub end_distance: f64,
+    pub masts: MastKind,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MastKind {
+    Concrete,
+    SteelPortal,
+}
+
+impl Default for Earthworks {
+    fn default() -> Self {
+        Self {
+            slope_degrees: 34.0,
+            shoulder: 1.2,
+            ballast: 0.35,
+        }
+    }
+}
+
+impl SceneryFile {
+    pub fn empty() -> Self {
+        Self {
+            version: Self::VERSION,
+            ..Self::default()
+        }
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = SceneryId> {
+        let objects = self.objects.iter().map(|object| object.id);
+        let buildings = self.buildings.iter().map(|building| building.id);
+        let vegetation = self.vegetation.iter().map(|area| area.id);
+        let catenary = self.catenary.iter().map(|range| range.id);
+        objects.chain(buildings).chain(vegetation).chain(catenary)
+    }
+
+    /// Catenary is attached to segments, which are in another file.
+    pub fn validate_on(&self, track: &TrackFile) -> anyhow::Result<()> {
+        if self.catenary.is_empty() {
+            return Ok(());
+        }
+        let segment_lengths: HashMap<SegmentId, f64> = track
+            .segments
+            .iter()
+            .map(|segment| (segment.id, segment.length()))
+            .collect();
+        for range in &self.catenary {
+            let SceneryId(id) = range.id;
+            let length = segment_lengths.get(&range.segment).with_context(|| {
+                format!("catenary {id}: segment {} does not exist", range.segment.0)
+            })?;
+            ensure!(
+                range.end_distance <= length + DISTANCE_TOLERANCE,
+                "catenary {id}: end_distance: expected at most {length}, the length of the segment, got {}",
+                range.end_distance
+            );
+        }
+        Ok(())
+    }
+}
+
+impl ContentFile for SceneryFile {
+    const VERSION: u32 = 1;
+
+    fn parse_version(_version: u32, text: &str) -> anyhow::Result<Self> {
+        from_ron(text)
+    }
+
+    fn validate(&self) -> anyhow::Result<()> {
+        self.earthworks.validate().context("earthworks")?;
+        for object in &self.objects {
+            object
+                .validate()
+                .with_context(|| format!("object {}", object.id.0))?;
+        }
+        for building in &self.buildings {
+            building
+                .validate()
+                .with_context(|| format!("building {}", building.id.0))?;
+        }
+        for area in &self.vegetation {
+            area.validate()
+                .with_context(|| format!("vegetation {}", area.id.0))?;
+        }
+        for range in &self.catenary {
+            ensure_not_negative("start_distance", range.start_distance)
+                .and_then(|()| ensure_finite("end_distance", range.end_distance))
+                .with_context(|| format!("catenary {}", range.id.0))?;
+            ensure!(
+                range.start_distance < range.end_distance,
+                "catenary {}: end_distance: expected a number above start_distance",
+                range.id.0
+            );
+        }
+        let mut known_ids = HashSet::new();
+        for id in self.ids() {
+            ensure!(
+                known_ids.insert(id),
+                "element {}: this id is used twice",
+                id.0
+            );
+        }
+        Ok(())
+    }
+}
+
+impl Earthworks {
+    fn validate(&self) -> anyhow::Result<()> {
+        ensure!(
+            self.slope_degrees > 0.0 && self.slope_degrees <= STEEPEST_SLOPE_DEGREES,
+            "slope_degrees: expected a number above 0, up to {STEEPEST_SLOPE_DEGREES}, got {}",
+            self.slope_degrees
+        );
+        ensure_not_negative("shoulder", self.shoulder)?;
+        ensure_not_negative("ballast", self.ballast)
+    }
+}
+
+impl PlacedObject {
+    fn validate(&self) -> anyhow::Result<()> {
+        // It becomes a path: a route from a stranger must not reach other folders.
+        let is_model_name = self.model.split('/').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+        });
+        ensure!(
+            is_model_name,
+            "model: expected folder names in lowercase letters, digits and underscores, separated by /, got {:?}",
+            self.model
+        );
+        let (ObjectHeight::AboveGround { metres } | ObjectHeight::Absolute { metres }) =
+            self.height;
+        ensure_finite("height.metres", metres)?;
+        ensure_finite("heading_degrees", self.heading_degrees)?;
+        ensure_finite_points("position", &[self.position])
+    }
+}
+
+impl GeneratedBuilding {
+    fn validate(&self) -> anyhow::Result<()> {
+        ensure_positive("height", self.height)?;
+        ensure_outline("footprint", &self.footprint)?;
+        for hole in &self.holes {
+            ensure_outline("holes", hole)?;
+        }
+        Ok(())
+    }
+}
+
+impl VegetationArea {
+    fn validate(&self) -> anyhow::Result<()> {
+        ensure_outline("outline", &self.outline)?;
+        ensure_positive("plants_per_hectare", self.plants_per_hectare)?;
+        ensure!(
+            !self.plants.is_empty() && self.plants.iter().all(|plant| !plant.trim().is_empty()),
+            "plants: expected at least one kind"
+        );
+        Ok(())
+    }
+}
+
+fn ensure_outline(name: &str, points: &[[f64; 2]]) -> anyhow::Result<()> {
+    ensure!(
+        points.len() >= 3,
+        "{name}: expected 3 corners or more, got {}",
+        points.len()
+    );
+    ensure_finite_points(name, points)
+}
+
+fn ensure_finite_points(name: &str, points: &[[f64; 2]]) -> anyhow::Result<()> {
+    for &coordinate in points.iter().flatten() {
+        ensure_finite(name, coordinate)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::format::parse;
+
+    #[test]
+    fn faulty_scenery_is_refused_with_the_faulty_field() {
+        const VALID: &str = r#"(
+            version: 1,
+            objects: [(
+                id: 1,
+                model: "structures/lamp_post",
+                position: (10, 20),
+                height: AboveGround(metres: 0),
+                heading_degrees: 90,
+            )],
+            buildings: [(
+                id: 2,
+                footprint: [(0, 0), (10, 0), (10, 8)],
+                height: 6.5,
+                source: (source: "ign_buildings", feature: "BATIMENT1"),
+            )],
+            vegetation: [(
+                id: 3,
+                outline: [(0, 0), (50, 0), (50, 50)],
+                plants: ["reed"],
+                plants_per_hectare: 260,
+            )],
+            catenary: [(id: 4, segment: 1, start_distance: 0, end_distance: 80, masts: concrete)],
+        )"#;
+        let scenery: SceneryFile = parse(VALID).unwrap();
+        assert_eq!(scenery.earthworks, Earthworks::default());
+        assert_eq!(
+            scenery.buildings[0].source.as_ref().unwrap().feature,
+            "BATIMENT1"
+        );
+
+        for (valid_text, faulty_text, expected_message) in [
+            ("structures/lamp_post", "../lamp_post", "object 1: model"),
+            ("height: 6.5", "height: 0", "building 2: height"),
+            ("(50, 0), (50, 50)", "(50, 0)", "vegetation 3: outline"),
+            ("end_distance: 80", "end_distance: 0", "catenary 4"),
+            ("id: 4", "id: 3", "element 3"),
+        ] {
+            assert!(VALID.contains(valid_text), "{valid_text}");
+            let error = parse::<SceneryFile>(&VALID.replacen(valid_text, faulty_text, 1))
+                .expect_err(faulty_text);
+            let message = format!("{error:#}");
+            assert!(message.contains(expected_message), "{message}");
+        }
+    }
+}

@@ -196,10 +196,6 @@ impl GroundTrack {
 
     /// The tiles to compute again after a change of the track, at its old place and at the new one.
     /// The neighbours are included, because they join the edges of a tile whose detail changes.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "called by the track laying of the editor")
-    )]
     pub fn changed_tiles(&self, new: &Self) -> BTreeSet<TileCoordinates> {
         let has_new_slopes = self.slopes != new.slopes;
         let is_changed =

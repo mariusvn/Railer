@@ -23,6 +23,7 @@ kira = { version = "0.12.6", default-features = false, features = ["cpal", "cpal
 log = "0.4"
 png = "0.18"
 pollster = "1"
+railer-import = { path = "../railer-import" }
 railer-sim = { path = "../railer-sim" }
 ron = "0.12"
 serde = { version = "1", features = ["derive"] }

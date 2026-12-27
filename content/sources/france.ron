@@ -16,6 +16,7 @@
         // some records have no position to search by.
         (
             id: "sncf_gradients",
+            approximate_megabytes: 46,
             name: "SNCF Réseau, track characteristics and gradients",
             kind: GeoJson(content: Gradients),
             address: "https://ressources.data.sncf.com/api/explore/v2.1/catalog/datasets/caracteristique-des-voies-et-declivite/exports/geojson",
@@ -42,6 +43,7 @@
         ),
         (
             id: "sncf_curves_2018",
+            approximate_megabytes: 123,
             name: "SNCF Réseau, track curves, copy of September 2018 (123 MB)",
             kind: GeoJson(content: Curves),
             address: "https://signal.eu.org/~pb/odbl-sncf/courbe-des-voies.json",
@@ -68,6 +70,7 @@
         ),
         (
             id: "sncf_signals_2018",
+            approximate_megabytes: 75,
             name: "SNCF Réseau, permanent signalling, copy of September 2018 (75 MB)",
             kind: GeoJson(content: Signals),
             address: "https://signal.eu.org/~pb/odbl-sncf/signalisation-permanente.json",
@@ -166,6 +169,7 @@
         ),
         (
             id: "ign_lidar_surface",
+            elevation: Surface,
             name: "IGN, LiDAR HD MNS, with buildings, bridges and vegetation at 50 cm",
             kind: WmsElevation(pixel_size: 0.5, tile_pixels: 2000, lowest_height: -20),
             address: "https://data.geopf.fr/wms-r/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=IGNF_LIDAR-HD_MNS_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93&STYLES=&FORMAT=image/geotiff&CRS=EPSG:2154&BBOX={west},{south},{east},{north}&WIDTH={width}&HEIGHT={height}",
@@ -175,6 +179,7 @@
         ),
         (
             id: "ign_lidar_height",
+            elevation: HeightAboveGround,
             name: "IGN, LiDAR HD MNH, height above the ground at 50 cm",
             kind: WmsElevation(pixel_size: 0.5, tile_pixels: 2000, lowest_height: -20),
             address: "https://data.geopf.fr/wms-r/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=IGNF_LIDAR-HD_MNH_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93&STYLES=&FORMAT=image/geotiff&CRS=EPSG:2154&BBOX={west},{south},{east},{north}&WIDTH={width}&HEIGHT={height}",

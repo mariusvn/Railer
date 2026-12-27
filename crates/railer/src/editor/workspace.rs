@@ -1,0 +1,103 @@
+//! `editor.ron`: what the editor remembers about a route, and that the game never reads.
+
+use std::collections::BTreeMap;
+
+use anyhow::ensure;
+use railer_sim::format::ContentFile;
+use ron::extensions::Extensions;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Workspace {
+    pub version: u32,
+    /// The data itself stays in the download cache.
+    #[serde(default)]
+    pub import: Option<ImportRequest>,
+    /// Those left as they are by default are missing.
+    #[serde(default)]
+    pub layers: BTreeMap<String, LayerDisplay>,
+}
+
+/// The area is the box around two points, with a margin.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportRequest {
+    /// File of `content/sources`, without its extension.
+    pub source_file: String,
+    /// Latitude and longitude, in degrees.
+    pub first_point: [f64; 2],
+    pub second_point: [f64; 2],
+    #[serde(default = "default_margin")]
+    pub margin_metres: f64,
+    /// Identifiers of the chosen sources. Every source of the file when absent.
+    #[serde(default)]
+    pub sources: Option<Vec<String>>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LayerDisplay {
+    pub is_visible: bool,
+    pub opacity_percent: u8,
+}
+
+fn default_margin() -> f64 {
+    1000.0
+}
+
+impl Default for LayerDisplay {
+    fn default() -> Self {
+        Self {
+            is_visible: true,
+            opacity_percent: 100,
+        }
+    }
+}
+
+impl Default for Workspace {
+    fn default() -> Self {
+        Self {
+            version: Self::VERSION,
+            import: None,
+            layers: BTreeMap::new(),
+        }
+    }
+}
+
+impl Workspace {
+    pub fn display(&self, layer: &str) -> LayerDisplay {
+        self.layers.get(layer).copied().unwrap_or_default()
+    }
+}
+
+impl ContentFile for Workspace {
+    const VERSION: u32 = 1;
+
+    fn parse_version(_version: u32, text: &str) -> anyhow::Result<Self> {
+        ron::Options::default()
+            .with_default_extension(Extensions::IMPLICIT_SOME | Extensions::UNWRAP_VARIANT_NEWTYPES)
+            .from_str(text)
+            .map_err(|error| anyhow::anyhow!("line {}: {}", error.span.start.line, error.code))
+    }
+
+    fn validate(&self) -> anyhow::Result<()> {
+        for (name, display) in &self.layers {
+            display
+                .validate()
+                .map_err(|error| error.context(format!("layer {name}")))?;
+        }
+        Ok(())
+    }
+}
+
+impl LayerDisplay {
+    pub fn validate(self) -> anyhow::Result<()> {
+        ensure!(
+            self.opacity_percent <= 100,
+            "opacity_percent: expected a number from 0 to 100, got {}",
+            self.opacity_percent
+        );
+        Ok(())
+    }
+}

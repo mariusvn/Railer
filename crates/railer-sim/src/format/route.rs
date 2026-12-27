@@ -1,11 +1,11 @@
 //! `route.ron`: name, projection, and the data sources the route was made from.
 
 use anyhow::ensure;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{ContentFile, from_ron};
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RouteFile {
     pub version: u32,
@@ -22,14 +22,14 @@ pub struct RouteFile {
 }
 
 /// Transverse Mercator centred on the route. Route coordinates are metres east and north of it.
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Projection {
     pub central_latitude_degrees: f64,
     pub central_longitude_degrees: f64,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SourceCredit {
     pub name: String,

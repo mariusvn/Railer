@@ -1,6 +1,6 @@
 //! Local HTTP API used by scripts to act on the game and check the result.
 
-mod commands;
+pub mod commands;
 
 use std::io::{Cursor, Read};
 use std::net::Ipv4Addr;
@@ -15,7 +15,7 @@ use winit::event_loop::EventLoopProxy;
 
 use crate::app::{AppEvent, RunningGame};
 use crate::renderer::Screenshot;
-use commands::{COMMANDS, Command, CommandInput, CommandOutput, CommandResult, ControlError};
+use commands::{Command, CommandInput, CommandOutput, CommandResult, ControlError, all_commands};
 
 const MAXIMUM_BODY_LENGTH: usize = 64 * 1024;
 /// Above this announced length, a request is abandoned without a reply. See `refuse_large_body`.
@@ -112,7 +112,7 @@ fn run_command(
 
     let url = request.url();
     let (path, query) = url.split_once('?').unwrap_or((url, ""));
-    let Some(command) = COMMANDS.iter().find(|command| command.path == path) else {
+    let Some(command) = all_commands().find(|command| command.path == path) else {
         return Err(ControlError::new(
             404,
             format!("unknown path {path}, see the list of commands at /"),

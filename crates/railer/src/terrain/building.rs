@@ -213,7 +213,7 @@ fn fill_smoothly(heights: &mut [f32], columns: usize, rows: usize, hole: &[usize
             .map(|neighbour| heights[neighbour])
             .filter(|height| !height.is_nan())
             .fold((0.0, 0), |(sum, count), height| (sum + height, count + 1));
-        (count > 0).then(|| sum / count as f32)
+        (count > 0).then_some(sum / count as f32)
     };
     let mut unknown = hole.to_vec();
     while !unknown.is_empty() {

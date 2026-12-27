@@ -17,7 +17,7 @@ use super::scene_drawer::FrameContent;
 use super::static_mesh::Frustum;
 use crate::terrain::{
     BLOCK_QUADS, COARSEST_LEVEL, DisplayedTile, LevelLayout, LoadedTile, SAMPLE_SPACING, TILE_SIZE,
-    TileCoordinates, finest_level, levels, surface_height, texture_level_count,
+    TileCoordinates, levels, surface_height, texture_level_count,
 };
 
 /// Metres. Must match shaders/terrain.wgsl, which also says when a level turns into the next one: it

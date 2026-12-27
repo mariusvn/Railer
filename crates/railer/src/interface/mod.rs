@@ -160,11 +160,12 @@ impl Interface {
         let mut commands = Vec::new();
         let context = self.context.clone();
         context.set_theme(match state.screen {
-            Screen::Driving | Screen::PauseMenu => Theme::Dark,
+            Screen::Driving | Screen::PauseMenu | Screen::Editor => Theme::Dark,
             Screen::Launcher | Screen::Loading | Screen::Options => Theme::Light,
         });
         let output = context.run_ui(input, |ui| match state.screen {
             Screen::Launcher => self.launcher.show(ui, &mut commands),
+            Screen::Editor => {}
             Screen::Loading => {
                 if let Some(loading) = &state.loading {
                     show_loading_screen(ui, loading, &mut commands);

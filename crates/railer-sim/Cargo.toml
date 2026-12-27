@@ -12,4 +12,4 @@ workspace = true
 anyhow = "1"
 glam = "0.34"
 ron = "0.12"
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }

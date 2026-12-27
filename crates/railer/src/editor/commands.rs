@@ -1,0 +1,1196 @@
+//! Every change of a route, as plain data: the interface and the control API send the same ones.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use anyhow::{Context, bail, ensure};
+use glam::DVec2;
+use railer_import::laying::edit::{
+    TURNOUTS, add_parallel_track, cut_segment, insert_switch, join_segments, move_control_point,
+    set_arc_radius, set_gradient, set_transition_length,
+};
+use railer_import::laying::{
+    DEFAULT_RAIL_HEIGHT_ABOVE_GROUND, LayingOptions, LayingSources, lay_tracks, select_line_tracks,
+};
+use railer_import::{Area, Building, ImportedFeatures, Track as SourceTrack};
+use railer_sim::format::route::SourceCredit;
+use railer_sim::format::scenery::{
+    CatenaryRange, Earthworks, GeneratedBuilding, MastKind, ObjectHeight, PlacedObject,
+    SceneryFile, SceneryId, SourceReference, VegetationArea,
+};
+use railer_sim::format::track::{
+    CantPoint, Node, NodeId, NodeKind, Platform, PlatformId, Segment, SegmentEnd, SegmentId, Side,
+    SpeedLimit, StructureKind, StructureSection, TrackFile,
+};
+use railer_sim::track::Track;
+use serde::{Deserialize, Serialize};
+
+use super::document::RouteContent;
+use super::elements::ElementId;
+use super::layers::Layers;
+
+/// Shorter pieces of a speed limit or of a bridge are left out when another one replaces it.
+const SHORTEST_SECTION: f64 = 0.01;
+/// Around the points of a drawn track, in metres.
+const DRAWING_MARGIN: f64 = 50.0;
+/// Between an object and the footprint it is moved to, in metres.
+const LARGEST_FOOTPRINT_DISTANCE: f64 = 20.0;
+/// Buildings without a height in the source.
+const USUAL_BUILDING_HEIGHT: f64 = 6.0;
+/// Starts the station of the platforms that carry the catenary. See `edit_track`.
+const CARRIER: &str = "\u{1}catenary ";
+
+/// Distances are in metres from the start of the segment. A field left out of a `change_...`
+/// command keeps its value.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
+pub enum EditCommand {
+    RenameRoute {
+        name: String,
+    },
+
+    /// Replaces the track by a proposal. Segments that stay at their place keep their identifier.
+    LayFromSources {
+        /// Code of the only line to lay, such as `810000`. Every track of the source otherwise.
+        #[serde(default)]
+        line: Option<String>,
+    },
+    /// A track fitted along these points, connected to nothing.
+    DrawTrack {
+        points: Vec<[f64; 2]>,
+    },
+    AddParallelTrack {
+        segment: SegmentId,
+        /// Between the middles of the tracks, positive to the right.
+        spacing: f64,
+    },
+    /// The segment is cut there. The new track stops after `length`.
+    InsertSwitch {
+        segment: SegmentId,
+        distance: f64,
+        /// Whether trains choose while going towards the end of the segment.
+        is_forward: bool,
+        side: Side,
+        /// One of the usual ones: 150, 245, 460, 1000 or 2200.
+        turnout_radius: f64,
+        length: f64,
+    },
+    SwapSwitchBranches {
+        node: NodeId,
+    },
+    CutSegment {
+        segment: SegmentId,
+        distance: f64,
+    },
+    JoinSegments {
+        first: SegmentId,
+        second: SegmentId,
+    },
+    /// Moves the track sideways, so that it passes there.
+    MoveTrackPoint {
+        segment: SegmentId,
+        distance: f64,
+        position: [f64; 2],
+    },
+    /// Positive to the right.
+    SetArcRadius {
+        segment: SegmentId,
+        element: usize,
+        radius: f64,
+    },
+    SetTransitionLength {
+        segment: SegmentId,
+        element: usize,
+        length: f64,
+    },
+    /// Positive uphill, towards the end of the segment.
+    SetGradient {
+        segment: SegmentId,
+        start_distance: f64,
+        end_distance: f64,
+        per_mille: f64,
+    },
+    /// Of the whole segment.
+    SetCant {
+        segment: SegmentId,
+        points: Vec<CantPoint>,
+    },
+    /// `null` removes the limits there.
+    SetSpeedLimit {
+        segment: SegmentId,
+        start_distance: f64,
+        end_distance: f64,
+        kilometres_per_hour: Option<f64>,
+    },
+    /// `null` puts the track back on the ground.
+    SetStructure {
+        segment: SegmentId,
+        start_distance: f64,
+        end_distance: f64,
+        kind: Option<StructureKind>,
+    },
+    AddPlatform {
+        segment: SegmentId,
+        start_distance: f64,
+        end_distance: f64,
+        side: Side,
+        station: String,
+        track: String,
+        height: f64,
+    },
+    ChangePlatform {
+        platform: PlatformId,
+        #[serde(default)]
+        start_distance: Option<f64>,
+        #[serde(default)]
+        end_distance: Option<f64>,
+        #[serde(default)]
+        side: Option<Side>,
+        #[serde(default)]
+        station: Option<String>,
+        #[serde(default)]
+        track: Option<String>,
+        #[serde(default)]
+        height: Option<f64>,
+    },
+
+    SetEarthworks {
+        earthworks: Earthworks,
+    },
+    AddObject {
+        model: String,
+        position: [f64; 2],
+        height: ObjectHeight,
+        heading_degrees: f64,
+    },
+    ChangeObject {
+        object: SceneryId,
+        #[serde(default)]
+        model: Option<String>,
+        #[serde(default)]
+        position: Option<[f64; 2]>,
+        #[serde(default)]
+        height: Option<ObjectHeight>,
+        #[serde(default)]
+        heading_degrees: Option<f64>,
+    },
+    /// To the middle of the nearest imported building.
+    MoveObjectToFootprint {
+        object: SceneryId,
+    },
+    /// Adds new buildings, updates the ones the author did not touch, and leaves out the ones the
+    /// author deleted.
+    ImportBuildings {},
+    AddBuilding {
+        footprint: Vec<[f64; 2]>,
+        height: f64,
+    },
+    ChangeBuilding {
+        building: SceneryId,
+        #[serde(default)]
+        footprint: Option<Vec<[f64; 2]>>,
+        #[serde(default)]
+        height: Option<f64>,
+    },
+    AddVegetation {
+        outline: Vec<[f64; 2]>,
+        plants: Vec<String>,
+        plants_per_hectare: f64,
+    },
+    ChangeVegetation {
+        area: SceneryId,
+        #[serde(default)]
+        outline: Option<Vec<[f64; 2]>>,
+        #[serde(default)]
+        plants: Option<Vec<String>>,
+        #[serde(default)]
+        plants_per_hectare: Option<f64>,
+    },
+    AddCatenary {
+        segment: SegmentId,
+        start_distance: f64,
+        end_distance: f64,
+        masts: MastKind,
+    },
+    ChangeCatenary {
+        catenary: SceneryId,
+        #[serde(default)]
+        start_distance: Option<f64>,
+        #[serde(default)]
+        end_distance: Option<f64>,
+        #[serde(default)]
+        masts: Option<MastKind>,
+    },
+
+    /// Segments, switches (the diverging track is disconnected), platforms, structures and scenery.
+    Delete {
+        elements: Vec<ElementId>,
+    },
+}
+
+/// What the author should know after a change.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct EditOutcome {
+    pub created: Vec<ElementId>,
+    pub notes: Vec<Note>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Note {
+    /// East and north.
+    pub position: Option<[f64; 2]>,
+    pub text: String,
+}
+
+impl EditCommand {
+    /// For the undo button.
+    pub fn name(&self) -> String {
+        let name = match self {
+            Self::RenameRoute { .. } => "Route renamed",
+            Self::LayFromSources { .. } => "Track laid from the sources",
+            Self::DrawTrack { .. } => "Track drawn",
+            Self::AddParallelTrack { .. } => "Parallel track added",
+            Self::InsertSwitch { .. } => "Switch added",
+            Self::SwapSwitchBranches { .. } => "Switch branches swapped",
+            Self::CutSegment { .. } => "Segment cut",
+            Self::JoinSegments { .. } => "Segments joined",
+            Self::MoveTrackPoint { .. } => "Track moved",
+            Self::SetArcRadius { .. } => "Radius changed",
+            Self::SetTransitionLength { .. } => "Transition length changed",
+            Self::SetGradient { .. } => "Gradient changed",
+            Self::SetCant { .. } => "Cant changed",
+            Self::SetSpeedLimit { .. } => "Speed limit changed",
+            Self::SetStructure { kind, .. } => match kind {
+                Some(StructureKind::Bridge) => "Bridge added",
+                Some(StructureKind::Tunnel) => "Tunnel added",
+                None => "Track put on the ground",
+            },
+            Self::AddPlatform { .. } => "Platform added",
+            Self::ChangePlatform { .. } => "Platform changed",
+            Self::SetEarthworks { .. } => "Terrain under the track changed",
+            Self::AddObject { .. } => "Object placed",
+            Self::ChangeObject { .. } => "Object changed",
+            Self::MoveObjectToFootprint { .. } => "Object moved to its footprint",
+            Self::ImportBuildings {} => "Buildings imported",
+            Self::AddBuilding { .. } => "Building added",
+            Self::ChangeBuilding { .. } => "Building changed",
+            Self::AddVegetation { .. } => "Vegetation added",
+            Self::ChangeVegetation { .. } => "Vegetation changed",
+            Self::AddCatenary { .. } => "Catenary added",
+            Self::ChangeCatenary { .. } => "Catenary changed",
+            Self::Delete { elements } => return format!("{} deleted", elements.len()),
+        };
+        name.to_owned()
+    }
+
+    /// May leave `content` half changed when it fails: `Document::change` then drops it.
+    pub fn apply(
+        &self,
+        content: &mut RouteContent,
+        layers: &Layers,
+        outcome: &mut EditOutcome,
+    ) -> anyhow::Result<()> {
+        match self {
+            Self::RenameRoute { name } => {
+                Arc::make_mut(&mut content.route).name = name.trim().to_owned();
+            }
+            Self::LayFromSources { line } => {
+                lay_from_sources(content, layers, line.as_deref(), outcome)?;
+            }
+            Self::DrawTrack { points } => draw_track(content, layers, points, outcome)?,
+            Self::AddParallelTrack { segment, spacing } => edit_track(content, |track| {
+                let (track, added) = add_parallel_track(track, *segment, *spacing)?;
+                outcome.created.push(ElementId::Segment(added));
+                Ok(track)
+            })?,
+            Self::InsertSwitch {
+                segment,
+                distance,
+                is_forward,
+                side,
+                turnout_radius,
+                length,
+            } => edit_track(content, |track| {
+                let turnout = TURNOUTS
+                    .into_iter()
+                    .find(|turnout| turnout.radius == *turnout_radius)
+                    .with_context(|| {
+                        let radii = TURNOUTS.map(|turnout| turnout.radius.to_string());
+                        format!(
+                            "turnout_radius: expected one of {}, got {turnout_radius}",
+                            radii.join(", ")
+                        )
+                    })?;
+                let (track, added) = insert_switch(
+                    track,
+                    *segment,
+                    *distance,
+                    *is_forward,
+                    *side,
+                    turnout,
+                    *length,
+                )?;
+                outcome.created.push(ElementId::Segment(added));
+                Ok(track)
+            })?,
+            Self::SwapSwitchBranches { node } => {
+                let track = Arc::make_mut(&mut content.track);
+                let kind = track
+                    .nodes
+                    .iter_mut()
+                    .find(|known| known.id == *node)
+                    .map(|known| &mut known.kind);
+                let Some(NodeKind::Switch {
+                    through, diverging, ..
+                }) = kind
+                else {
+                    bail!("node {}: expected a switch", node.0);
+                };
+                std::mem::swap(through, diverging);
+            }
+            Self::CutSegment { segment, distance } => edit_track(content, |track| {
+                let (track, added) = cut_segment(track, *segment, *distance)?;
+                outcome.created.push(ElementId::Segment(added));
+                Ok(track)
+            })?,
+            Self::JoinSegments { first, second } => {
+                edit_track(content, |track| join_segments(track, *first, *second))?;
+            }
+            Self::MoveTrackPoint {
+                segment,
+                distance,
+                position,
+            } => edit_track(content, |track| {
+                move_control_point(track, *segment, *distance, DVec2::from_array(*position))
+            })?,
+            Self::SetArcRadius {
+                segment,
+                element,
+                radius,
+            } => edit_track(content, |track| {
+                set_arc_radius(track, *segment, *element, *radius)
+            })?,
+            Self::SetTransitionLength {
+                segment,
+                element,
+                length,
+            } => edit_track(content, |track| {
+                set_transition_length(track, *segment, *element, *length)
+            })?,
+            Self::SetGradient {
+                segment,
+                start_distance,
+                end_distance,
+                per_mille,
+            } => edit_track(content, |track| {
+                set_gradient(track, *segment, *start_distance, *end_distance, *per_mille)
+            })?,
+            Self::SetCant { segment, points } => {
+                let track = Arc::make_mut(&mut content.track);
+                find_segment(track, *segment)?.cant.clone_from(points);
+                Track::new(track)
+                    .context("the cant must stay the same at both ends of the segment")?;
+            }
+            Self::SetSpeedLimit {
+                segment,
+                start_distance,
+                end_distance,
+                kilometres_per_hour,
+            } => {
+                ensure_order(*start_distance, *end_distance)?;
+                let track = Arc::make_mut(&mut content.track);
+                find_segment(track, *segment)?;
+                let new = kilometres_per_hour.map(|kilometres_per_hour| SpeedLimit {
+                    segment: *segment,
+                    start_distance: *start_distance,
+                    end_distance: *end_distance,
+                    kilometres_per_hour,
+                });
+                replace_sections(
+                    &mut track.speed_limits,
+                    (*segment, *start_distance, *end_distance),
+                    |limit| (limit.segment, limit.start_distance, limit.end_distance),
+                    |limit, start_distance, end_distance| SpeedLimit {
+                        start_distance,
+                        end_distance,
+                        ..*limit
+                    },
+                    new,
+                );
+            }
+            Self::SetStructure {
+                segment,
+                start_distance,
+                end_distance,
+                kind,
+            } => {
+                ensure_order(*start_distance, *end_distance)?;
+                let track = Arc::make_mut(&mut content.track);
+                find_segment(track, *segment)?;
+                let new = kind.map(|kind| StructureSection {
+                    segment: *segment,
+                    start_distance: *start_distance,
+                    end_distance: *end_distance,
+                    kind,
+                });
+                replace_sections(
+                    &mut track.structures,
+                    (*segment, *start_distance, *end_distance),
+                    |section| {
+                        (
+                            section.segment,
+                            section.start_distance,
+                            section.end_distance,
+                        )
+                    },
+                    |section, start_distance, end_distance| StructureSection {
+                        start_distance,
+                        end_distance,
+                        ..*section
+                    },
+                    new,
+                );
+            }
+            Self::AddPlatform {
+                segment,
+                start_distance,
+                end_distance,
+                side,
+                station,
+                track: track_name,
+                height,
+            } => {
+                let track = Arc::make_mut(&mut content.track);
+                let id = next_platform_id(track);
+                track.platforms.push(Platform {
+                    id,
+                    station: station.trim().to_owned(),
+                    track: track_name.trim().to_owned(),
+                    segment: *segment,
+                    start_distance: *start_distance,
+                    end_distance: *end_distance,
+                    side: *side,
+                    height: *height,
+                });
+                outcome.created.push(ElementId::Platform(id));
+            }
+            Self::ChangePlatform {
+                platform: id,
+                start_distance,
+                end_distance,
+                side,
+                station,
+                track: track_name,
+                height,
+            } => {
+                let platform = Arc::make_mut(&mut content.track)
+                    .platforms
+                    .iter_mut()
+                    .find(|platform| platform.id == *id)
+                    .with_context(|| format!("platform {} does not exist", id.0))?;
+                replace(&mut platform.start_distance, start_distance);
+                replace(&mut platform.end_distance, end_distance);
+                replace(&mut platform.side, side);
+                replace(&mut platform.station, station);
+                replace(&mut platform.track, track_name);
+                replace(&mut platform.height, height);
+            }
+            Self::Delete { elements } => delete(content, elements)?,
+            _ => self.apply_to_scenery(content, layers, outcome)?,
+        }
+        Ok(())
+    }
+
+    fn apply_to_scenery(
+        &self,
+        content: &mut RouteContent,
+        layers: &Layers,
+        outcome: &mut EditOutcome,
+    ) -> anyhow::Result<()> {
+        let scenery = Arc::make_mut(&mut content.scenery);
+        let id = next_scenery_id(scenery);
+        let mut is_created = true;
+        match self {
+            Self::AddObject {
+                model,
+                position,
+                height,
+                heading_degrees,
+            } => scenery.objects.push(Arc::new(PlacedObject {
+                id,
+                model: model.clone(),
+                position: *position,
+                height: *height,
+                heading_degrees: *heading_degrees,
+            })),
+            Self::AddBuilding { footprint, height } => {
+                scenery.buildings.push(Arc::new(GeneratedBuilding {
+                    id,
+                    footprint: footprint.clone(),
+                    holes: Vec::new(),
+                    height: *height,
+                    source: None,
+                    is_edited: false,
+                }));
+            }
+            Self::AddVegetation {
+                outline,
+                plants,
+                plants_per_hectare,
+            } => scenery.vegetation.push(Arc::new(VegetationArea {
+                id,
+                outline: outline.clone(),
+                plants: plants.clone(),
+                plants_per_hectare: *plants_per_hectare,
+            })),
+            Self::AddCatenary {
+                segment,
+                start_distance,
+                end_distance,
+                masts,
+            } => scenery.catenary.push(CatenaryRange {
+                id,
+                segment: *segment,
+                start_distance: *start_distance,
+                end_distance: *end_distance,
+                masts: *masts,
+            }),
+            _ => is_created = false,
+        }
+        if is_created {
+            outcome.created.push(ElementId::Scenery(id));
+            return Ok(());
+        }
+
+        match self {
+            Self::SetEarthworks { earthworks } => scenery.earthworks = *earthworks,
+            Self::ChangeObject {
+                object,
+                model,
+                position,
+                height,
+                heading_degrees,
+            } => {
+                let object = find_object(scenery, *object)?;
+                replace(&mut object.model, model);
+                replace(&mut object.position, position);
+                replace(&mut object.height, height);
+                replace(&mut object.heading_degrees, heading_degrees);
+            }
+            Self::MoveObjectToFootprint { object } => {
+                let object = find_object(scenery, *object)?;
+                let position = DVec2::from_array(object.position);
+                let (distance, centre) = layers
+                    .features()
+                    .flat_map(|(_, features)| &features.buildings)
+                    .map(|building| centre_of(&building.footprint))
+                    .map(|centre| (centre.distance(position), centre))
+                    .min_by(|first, second| first.0.total_cmp(&second.0))
+                    .context("no building was imported")?;
+                ensure!(
+                    distance <= LARGEST_FOOTPRINT_DISTANCE,
+                    "no imported building within {LARGEST_FOOTPRINT_DISTANCE} m"
+                );
+                object.position = centre.to_array();
+            }
+            Self::ImportBuildings {} => {
+                import_buildings(scenery, layers, outcome)?;
+                add_credits(content, layers);
+            }
+            Self::ChangeBuilding {
+                building,
+                footprint,
+                height,
+            } => {
+                let building = scenery
+                    .buildings
+                    .iter_mut()
+                    .find(|known| known.id == *building)
+                    .with_context(|| format!("building {} does not exist", building.0))?;
+                let building = Arc::make_mut(building);
+                replace(&mut building.footprint, footprint);
+                replace(&mut building.height, height);
+                building.is_edited = true;
+            }
+            Self::ChangeVegetation {
+                area,
+                outline,
+                plants,
+                plants_per_hectare,
+            } => {
+                let area = scenery
+                    .vegetation
+                    .iter_mut()
+                    .find(|known| known.id == *area)
+                    .with_context(|| format!("vegetation {} does not exist", area.0))?;
+                let area = Arc::make_mut(area);
+                replace(&mut area.outline, outline);
+                replace(&mut area.plants, plants);
+                replace(&mut area.plants_per_hectare, plants_per_hectare);
+            }
+            Self::ChangeCatenary {
+                catenary,
+                start_distance,
+                end_distance,
+                masts,
+            } => {
+                let range = scenery
+                    .catenary
+                    .iter_mut()
+                    .find(|known| known.id == *catenary)
+                    .with_context(|| format!("catenary {} does not exist", catenary.0))?;
+                replace(&mut range.start_distance, start_distance);
+                replace(&mut range.end_distance, end_distance);
+                replace(&mut range.masts, masts);
+            }
+            _ => unreachable!("`apply` handles the changes of the track"),
+        }
+        Ok(())
+    }
+}
+
+fn ensure_order(start_distance: f64, end_distance: f64) -> anyhow::Result<()> {
+    ensure!(
+        start_distance < end_distance,
+        "end_distance: expected a number above start_distance"
+    );
+    Ok(())
+}
+
+fn replace<T: Clone>(value: &mut T, new: &Option<T>) {
+    if let Some(new) = new {
+        value.clone_from(new);
+    }
+}
+
+fn find_segment(track: &mut TrackFile, id: SegmentId) -> anyhow::Result<&mut Segment> {
+    track
+        .segments
+        .iter_mut()
+        .find(|segment| segment.id == id)
+        .with_context(|| format!("segment {} does not exist", id.0))
+}
+
+fn find_object(scenery: &mut SceneryFile, id: SceneryId) -> anyhow::Result<&mut PlacedObject> {
+    scenery
+        .objects
+        .iter_mut()
+        .find(|object| object.id == id)
+        .map(Arc::make_mut)
+        .with_context(|| format!("object {} does not exist", id.0))
+}
+
+fn next_scenery_id(scenery: &SceneryFile) -> SceneryId {
+    SceneryId(scenery.ids().map(|id| id.0).max().unwrap_or(0) + 1)
+}
+
+fn next_platform_id(track: &TrackFile) -> PlatformId {
+    let last = track.platforms.iter().map(|platform| platform.id.0).max();
+    PlatformId(last.unwrap_or(0) + 1)
+}
+
+/// Runs a change of `railer_import::laying` without leaving the catenary behind. It is attached to
+/// segments too, but kept in the scenery: it travels as platforms, which these functions cut, turn
+/// around and move with the track.
+fn edit_track(
+    content: &mut RouteContent,
+    edit: impl FnOnce(&TrackFile) -> anyhow::Result<TrackFile>,
+) -> anyhow::Result<()> {
+    if content.scenery.catenary.is_empty() {
+        content.track = Arc::new(edit(&content.track)?);
+        return Ok(());
+    }
+    let mut track = content.track.as_ref().clone();
+    let first_carrier = next_platform_id(&track).0;
+    let carriers = (first_carrier..)
+        .zip(&content.scenery.catenary)
+        .map(|(id, range)| Platform {
+            id: PlatformId(id),
+            station: format!("{CARRIER}{}", range.id.0),
+            track: "1".to_owned(),
+            segment: range.segment,
+            start_distance: range.start_distance,
+            end_distance: range.end_distance,
+            side: Side::Left,
+            height: 0.0,
+        });
+    track.platforms.extend(carriers);
+    let mut track = edit(&track)?;
+
+    let scenery = Arc::make_mut(&mut content.scenery);
+    let masts: HashMap<SceneryId, MastKind> = scenery
+        .catenary
+        .iter()
+        .map(|range| (range.id, range.masts))
+        .collect();
+    let mut next_id = next_scenery_id(scenery);
+    let mut used_ids = HashSet::new();
+    scenery.catenary.clear();
+    track.platforms.retain(|platform| {
+        let Some(id) = platform
+            .station
+            .strip_prefix(CARRIER)
+            .and_then(|number| number.parse().ok())
+            .map(SceneryId)
+        else {
+            return true;
+        };
+        // A cut makes two of one.
+        let new_id = if used_ids.insert(id) {
+            id
+        } else {
+            let new_id = next_id;
+            next_id.0 += 1;
+            new_id
+        };
+        scenery.catenary.push(CatenaryRange {
+            id: new_id,
+            segment: platform.segment,
+            start_distance: platform.start_distance,
+            end_distance: platform.end_distance,
+            masts: masts[&id],
+        });
+        false
+    });
+    merge_catenary(&mut scenery.catenary);
+    content.track = Arc::new(track);
+    Ok(())
+}
+
+/// Two stretches of the same catenary that meet become one, as when a cut is undone by joining.
+fn merge_catenary(ranges: &mut Vec<CatenaryRange>) {
+    let mut index = 0;
+    while index < ranges.len() {
+        let range = ranges[index];
+        let next = ranges.iter().position(|other| {
+            other.id != range.id
+                && other.segment == range.segment
+                && other.masts == range.masts
+                && (other.start_distance - range.end_distance).abs() < SHORTEST_SECTION
+        });
+        let Some(next) = next else {
+            index += 1;
+            continue;
+        };
+        ranges[index].end_distance = ranges[next].end_distance;
+        ranges.remove(next);
+        if next < index {
+            index -= 1;
+        }
+    }
+}
+
+/// `new` takes the place of what was between two distances. What sticks out is kept.
+fn replace_sections<T>(
+    sections: &mut Vec<T>,
+    (segment, start, end): (SegmentId, f64, f64),
+    place: impl Fn(&T) -> (SegmentId, f64, f64),
+    part: impl Fn(&T, f64, f64) -> T,
+    new: Option<T>,
+) {
+    let mut kept = Vec::with_capacity(sections.len() + 2);
+    for section in sections.drain(..) {
+        let (section_segment, section_start, section_end) = place(&section);
+        if section_segment != segment || section_end <= start || section_start >= end {
+            kept.push(section);
+            continue;
+        }
+        for (part_start, part_end) in [(section_start, start), (end, section_end)] {
+            if part_end - part_start > SHORTEST_SECTION {
+                kept.push(part(&section, part_start, part_end));
+            }
+        }
+    }
+    kept.extend(new);
+    *sections = kept;
+}
+
+fn delete(content: &mut RouteContent, elements: &[ElementId]) -> anyhow::Result<()> {
+    ensure!(!elements.is_empty(), "elements: expected at least one");
+    // Structures are counted in the file: they go before anything that removes one, from the last.
+    let mut structures: Vec<usize> = elements
+        .iter()
+        .filter_map(|element| match element {
+            ElementId::Structure(index) => Some(*index),
+            _ => None,
+        })
+        .collect();
+    structures.sort_unstable();
+    structures.dedup();
+    let track = Arc::make_mut(&mut content.track);
+    for index in structures.into_iter().rev() {
+        ensure!(
+            index < track.structures.len(),
+            "structure {index} does not exist"
+        );
+        track.structures.remove(index);
+    }
+    for element in elements {
+        match element {
+            ElementId::Segment(id) => delete_segment(content, *id)?,
+            ElementId::Node(id) => {
+                let track = Arc::make_mut(&mut content.track);
+                let kind = track
+                    .nodes
+                    .iter()
+                    .find(|node| node.id == *id)
+                    .map(|node| node.kind);
+                let Some(NodeKind::Switch { diverging, .. }) = kind else {
+                    bail!("node {}: expected a switch", id.0);
+                };
+                detach(track, diverging);
+                add_node(track, NodeKind::TrackEnd(diverging));
+            }
+            ElementId::Platform(id) => {
+                let platforms = &mut Arc::make_mut(&mut content.track).platforms;
+                let index = platforms
+                    .iter()
+                    .position(|platform| platform.id == *id)
+                    .with_context(|| format!("platform {} does not exist", id.0))?;
+                platforms.remove(index);
+            }
+            ElementId::Structure(_) => {}
+            ElementId::Scenery(id) => delete_scenery(Arc::make_mut(&mut content.scenery), *id)?,
+            ElementId::LayoutElement { .. }
+            | ElementId::ProfileElement { .. }
+            | ElementId::Handle { .. }
+            | ElementId::SourceFeature { .. } => {
+                bail!("{element:?} cannot be deleted: choose the whole segment")
+            }
+        }
+    }
+    Ok(())
+}
+
+fn delete_segment(content: &mut RouteContent, id: SegmentId) -> anyhow::Result<()> {
+    let track = Arc::make_mut(&mut content.track);
+    let index = track
+        .segments
+        .iter()
+        .position(|segment| segment.id == id)
+        .with_context(|| format!("segment {} does not exist", id.0))?;
+    track.segments.remove(index);
+    detach(track, SegmentEnd::Start(id));
+    detach(track, SegmentEnd::End(id));
+    track.speed_limits.retain(|limit| limit.segment != id);
+    track.platforms.retain(|platform| platform.segment != id);
+    track.structures.retain(|structure| structure.segment != id);
+    if content
+        .scenery
+        .catenary
+        .iter()
+        .any(|range| range.segment == id)
+    {
+        Arc::make_mut(&mut content.scenery)
+            .catenary
+            .retain(|range| range.segment != id);
+    }
+    Ok(())
+}
+
+/// Takes the end off its node. What a train can still go through stays connected.
+fn detach(track: &mut TrackFile, end: SegmentEnd) {
+    let Some(index) = track
+        .nodes
+        .iter()
+        .position(|node| node.kind.segment_ends().contains(&end))
+    else {
+        return;
+    };
+    let left: Vec<SegmentEnd> = track.nodes[index]
+        .kind
+        .segment_ends()
+        .into_iter()
+        .filter(|other| *other != end)
+        .collect();
+    let is_stem = matches!(track.nodes[index].kind, NodeKind::Switch { stem, .. } if stem == end);
+    match left[..] {
+        [] => {
+            track.nodes.remove(index);
+        }
+        [first, second] if !is_stem => track.nodes[index].kind = NodeKind::Joint(first, second),
+        [first, ref others @ ..] => {
+            track.nodes[index].kind = NodeKind::TrackEnd(first);
+            for &other in others {
+                add_node(track, NodeKind::TrackEnd(other));
+            }
+        }
+    }
+}
+
+fn add_node(track: &mut TrackFile, kind: NodeKind) {
+    let last_id = track.nodes.iter().map(|node| node.id.0).max().unwrap_or(0);
+    track.nodes.push(Node {
+        id: NodeId(last_id + 1),
+        kind,
+    });
+}
+
+fn delete_scenery(scenery: &mut SceneryFile, id: SceneryId) -> anyhow::Result<()> {
+    let count = scenery.ids().count();
+    let deleted_feature = scenery
+        .buildings
+        .iter()
+        .find(|building| building.id == id)
+        .and_then(|building| building.source.clone());
+    scenery.deleted_features.extend(deleted_feature);
+    scenery.objects.retain(|object| object.id != id);
+    scenery.buildings.retain(|building| building.id != id);
+    scenery.vegetation.retain(|area| area.id != id);
+    scenery.catenary.retain(|range| range.id != id);
+    ensure!(
+        scenery.ids().count() < count,
+        "scenery element {} does not exist",
+        id.0
+    );
+    Ok(())
+}
+
+fn import_buildings(
+    scenery: &mut SceneryFile,
+    layers: &Layers,
+    outcome: &mut EditOutcome,
+) -> anyhow::Result<()> {
+    let sources: Vec<(&str, &[Building])> = layers
+        .features()
+        .filter(|(_, features)| !features.buildings.is_empty())
+        .map(|(source, features)| (source, features.buildings.as_slice()))
+        .collect();
+    ensure!(!sources.is_empty(), "no building was imported");
+    let deleted: HashSet<&SourceReference> = scenery.deleted_features.iter().collect();
+    let mut known: HashMap<SourceReference, Arc<GeneratedBuilding>> = HashMap::new();
+    let mut buildings = Vec::new();
+    for building in &scenery.buildings {
+        match &building.source {
+            Some(source) if sources.iter().any(|(id, _)| *id == source.source) => {
+                known.insert(source.clone(), Arc::clone(building));
+            }
+            // Drawn by hand, or from a source that is not here to update it.
+            _ => buildings.push(Arc::clone(building)),
+        }
+    }
+
+    let mut next_id = next_scenery_id(scenery);
+    let mut added_count = 0;
+    let mut kept_count = 0;
+    for (source, features) in sources {
+        for feature in features {
+            let reference = SourceReference {
+                source: source.to_owned(),
+                feature: feature.identifier.clone(),
+            };
+            if deleted.contains(&reference) {
+                continue;
+            }
+            let previous = known.remove(&reference);
+            if let Some(edited) = previous.as_ref().filter(|building| building.is_edited) {
+                buildings.push(Arc::clone(edited));
+                kept_count += 1;
+                continue;
+            }
+            let id = previous.map_or_else(
+                || {
+                    added_count += 1;
+                    let id = next_id;
+                    next_id.0 += 1;
+                    id
+                },
+                |building| building.id,
+            );
+            buildings.push(Arc::new(GeneratedBuilding {
+                id,
+                footprint: feature.footprint.iter().map(DVec2::to_array).collect(),
+                holes: feature
+                    .holes
+                    .iter()
+                    .map(|hole| hole.iter().map(DVec2::to_array).collect())
+                    .collect(),
+                height: feature
+                    .height
+                    .filter(|height| *height > 0.0)
+                    .unwrap_or(USUAL_BUILDING_HEIGHT),
+                source: Some(reference),
+                is_edited: false,
+            }));
+        }
+    }
+    // The source no longer has them. The work of the author stays, and what is outside this import.
+    let is_outside = |[east, north]: [f64; 2]| {
+        layers.area.is_none_or(|area| {
+            !(area.west..=area.east).contains(&east) || !(area.south..=area.north).contains(&north)
+        })
+    };
+    buildings.extend(
+        known
+            .into_values()
+            .filter(|building| building.is_edited || is_outside(building.footprint[0])),
+    );
+    buildings.sort_by_key(|building| building.id);
+    outcome.notes.push(Note {
+        position: None,
+        text: format!(
+            "{added_count} new buildings, {kept_count} left as you changed them, {} left out because you deleted them",
+            scenery.deleted_features.len()
+        ),
+    });
+    scenery.buildings = buildings;
+    Ok(())
+}
+
+fn centre_of(footprint: &[DVec2]) -> DVec2 {
+    let (minimum, maximum) = footprint.iter().fold(
+        (DVec2::INFINITY, DVec2::NEG_INFINITY),
+        |(minimum, maximum), corner| (minimum.min(*corner), maximum.max(*corner)),
+    );
+    minimum.midpoint(maximum)
+}
+
+/// Copies the licences of the imported data into the route.
+fn add_credits(content: &mut RouteContent, layers: &Layers) {
+    let new_credits = layers.credits(layers.iter().map(|(id, _)| id));
+    let credits: &mut Vec<SourceCredit> = &mut Arc::make_mut(&mut content.route).sources;
+    credits.retain(|known| new_credits.iter().all(|new| new.name != known.name));
+    credits.extend(new_credits);
+}
+
+fn lay_from_sources(
+    content: &mut RouteContent,
+    layers: &Layers,
+    line: Option<&str>,
+    outcome: &mut EditOutcome,
+) -> anyhow::Result<()> {
+    let area = layers.area.context("nothing was imported yet")?;
+    let (_, source) = layers
+        .track_source()
+        .context("no track was imported: OpenStreetMap is needed")?;
+    let tracks = match line {
+        Some(line) => select_line_tracks(&source.tracks, line),
+        None => source.tracks.clone(),
+    };
+    ensure!(
+        !tracks.is_empty(),
+        "line: no imported track belongs to {}",
+        line.unwrap_or_default()
+    );
+    let features = layers.all_features();
+    edit_track(content, |track| {
+        let laying = lay_tracks(
+            &LayingSources {
+                tracks: &tracks,
+                features: &features,
+                ground: layers.ground(),
+            },
+            &LayingOptions {
+                area,
+                rail_height_above_ground: DEFAULT_RAIL_HEIGHT_ABOVE_GROUND,
+            },
+            Some(track),
+        )?;
+        outcome
+            .notes
+            .extend(laying.report.warnings.into_iter().map(|warning| Note {
+                position: Some(warning.position.to_array()),
+                text: if warning.message.contains(CARRIER) {
+                    "catenary: its track is not there any more, place it again".to_owned()
+                } else {
+                    warning.message
+                },
+            }));
+        Ok(laying.track)
+    })?;
+    add_credits(content, layers);
+    Ok(())
+}
+
+/// Fits a track with the same method as the ones of the sources.
+fn draw_track(
+    content: &mut RouteContent,
+    layers: &Layers,
+    points: &[[f64; 2]],
+    outcome: &mut EditOutcome,
+) -> anyhow::Result<()> {
+    let shape: Vec<DVec2> = points.iter().copied().map(DVec2::from_array).collect();
+    ensure!(
+        shape.len() >= 2 && shape.iter().all(|point| point.is_finite()),
+        "points: expected 2 points or more"
+    );
+    let (minimum, maximum) = shape
+        .iter()
+        .fold((shape[0], shape[0]), |(minimum, maximum), point| {
+            (minimum.min(*point), maximum.max(*point))
+        });
+    let drawn = SourceTrack {
+        identifier: "drawing".to_owned(),
+        shape,
+        name: None,
+        line: None,
+        track: None,
+        service: None,
+        gauges_millimetres: Vec::new(),
+        electrification: None,
+        voltages: Vec::new(),
+        frequency: None,
+        maximum_speed_kilometres_per_hour: None,
+        structure: None,
+        layer: 0,
+    };
+    let laying = lay_tracks(
+        &LayingSources {
+            tracks: &[drawn],
+            features: &ImportedFeatures::default(),
+            ground: layers.ground(),
+        },
+        &LayingOptions {
+            area: Area {
+                west: minimum.x - DRAWING_MARGIN,
+                south: minimum.y - DRAWING_MARGIN,
+                east: maximum.x + DRAWING_MARGIN,
+                north: maximum.y + DRAWING_MARGIN,
+            },
+            rail_height_above_ground: DEFAULT_RAIL_HEIGHT_ABOVE_GROUND,
+        },
+        None,
+    )?;
+
+    let track = Arc::make_mut(&mut content.track);
+    let last_segment = track.segments.iter().map(|segment| segment.id.0).max();
+    let new_id = |id: SegmentId| SegmentId(id.0 + last_segment.unwrap_or(0));
+    let new_end = |end: SegmentEnd| match end {
+        SegmentEnd::Start(id) => SegmentEnd::Start(new_id(id)),
+        SegmentEnd::End(id) => SegmentEnd::End(new_id(id)),
+    };
+    for segment in laying.track.segments {
+        let id = new_id(segment.id);
+        outcome.created.push(ElementId::Segment(id));
+        track.segments.push(Segment { id, ..segment });
+    }
+    for node in laying.track.nodes {
+        let kind = match node.kind {
+            NodeKind::TrackEnd(end) => NodeKind::TrackEnd(new_end(end)),
+            NodeKind::Joint(first, second) => NodeKind::Joint(new_end(first), new_end(second)),
+            NodeKind::Switch {
+                stem,
+                through,
+                diverging,
+            } => NodeKind::Switch {
+                stem: new_end(stem),
+                through: new_end(through),
+                diverging: new_end(diverging),
+            },
+        };
+        add_node(track, kind);
+    }
+    let limits = laying.track.speed_limits.into_iter();
+    track.speed_limits.extend(limits.map(|limit| SpeedLimit {
+        segment: new_id(limit.segment),
+        ..limit
+    }));
+    let structures = laying.track.structures.into_iter();
+    track
+        .structures
+        .extend(structures.map(|structure| StructureSection {
+            segment: new_id(structure.segment),
+            ..structure
+        }));
+    Ok(())
+}

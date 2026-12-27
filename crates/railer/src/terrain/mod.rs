@@ -6,12 +6,15 @@ mod building;
 mod displayed;
 mod files;
 mod ground_track;
+mod loader;
 mod natural;
 mod source;
 mod textures;
 
 use std::collections::BTreeMap;
 use std::thread;
+
+use std::path::{Path, PathBuf};
 
 use glam::{DVec2, DVec3};
 use railer_sim::format::track::SegmentId;
@@ -21,6 +24,7 @@ pub use building::{Elevation, build_natural_tiles};
 pub use displayed::{DisplayedTile, LevelLayout, finest_level, levels};
 pub use files::TerrainFolder;
 pub use ground_track::{EarthworkSlopes, GroundTrack};
+pub use loader::TerrainLoader;
 pub use natural::NaturalTile;
 pub use source::{LoadedTile, TerrainSource};
 pub use textures::texture_level_count;
@@ -203,3 +207,10 @@ fn for_each_row<T: Send>(
 
 #[cfg(test)]
 pub mod tests;
+
+/// Of a route, in the content packs.
+pub fn terrain_directory(route: &str) -> PathBuf {
+    Path::new("content-packs/routes")
+        .join(route)
+        .join("terrain")
+}

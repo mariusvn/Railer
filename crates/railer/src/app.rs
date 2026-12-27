@@ -42,16 +42,23 @@ pub struct RunningGame {
 pub struct App {
     event_proxy: EventLoopProxy<AppEvent>,
     control_enabled: bool,
+    /// Folder of a route to edit instead of showing the launcher.
+    edited_route: Option<String>,
     game: Option<RunningGame>,
     control_server: Option<ControlServer>,
     result: anyhow::Result<()>,
 }
 
 impl App {
-    pub fn new(event_proxy: EventLoopProxy<AppEvent>, control_enabled: bool) -> Self {
+    pub fn new(
+        event_proxy: EventLoopProxy<AppEvent>,
+        control_enabled: bool,
+        edited_route: Option<String>,
+    ) -> Self {
         Self {
             event_proxy,
             control_enabled,
+            edited_route,
             game: None,
             control_server: None,
             result: Ok(()),
@@ -158,7 +165,12 @@ impl ApplicationHandler<AppEvent> for App {
             return;
         }
         match RunningGame::start(event_loop) {
-            Ok(game) => {
+            Ok(mut game) => {
+                if let Some(route) = self.edited_route.take()
+                    && let Err(error) = game.state.open_editor(&route, None, &mut game.renderer)
+                {
+                    return self.fail(event_loop, error);
+                }
                 game.window.request_redraw();
                 self.game = Some(game);
             }

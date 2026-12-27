@@ -16,6 +16,7 @@ use crate::app::RunningGame;
 use crate::cab::PartKind;
 use crate::cameras::{View, car_count};
 use crate::driving::ControlChange;
+use crate::editor::control::EDITOR_COMMANDS;
 use crate::game::{GameState, OptionsPage, Screen};
 use crate::renderer::{
     ActiveProfile, GPU_BUDGET_MILLISECONDS, ModelSummary, PASSES, PROFILE_VALUES, Renderer,
@@ -223,11 +224,14 @@ pub static COMMANDS: &[Command] = &[
     },
 ];
 
+pub fn all_commands() -> impl Iterator<Item = &'static Command> {
+    COMMANDS.iter().chain(EDITOR_COMMANDS)
+}
+
 fn list_commands(input: &CommandInput, _game: &mut RunningGame) -> CommandResult {
     let profile_values: Vec<&str> = PROFILE_VALUES.iter().map(|value| value.name).collect();
     let profile_values = profile_values.join(", ");
-    let commands: Vec<Value> = COMMANDS
-        .iter()
+    let commands: Vec<Value> = all_commands()
         .map(|command| {
             let example = format!(
                 "curl localhost:{}{} {}",
@@ -414,17 +418,23 @@ fn describe_sound(_input: &CommandInput, game: &mut RunningGame) -> CommandResul
     Ok(CommandOutput::Json(json!({ "sound": game.state.sound })))
 }
 
-fn parse_body<T: DeserializeOwned>(input: &CommandInput) -> Result<T, ControlError> {
+pub fn parse_body<T: DeserializeOwned>(input: &CommandInput) -> Result<T, ControlError> {
     serde_json::from_slice(&input.body)
         .map_err(|error| ControlError::new(400, format!("body: {error}")))
 }
 
-fn refused(error: anyhow::Error) -> ControlError {
+pub fn refused(error: anyhow::Error) -> ControlError {
     ControlError::new(400, format!("{error:#}"))
 }
 
 /// Loads everything before it replies.
 fn start_trip(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    if game.state.editor.is_some() {
+        return Err(ControlError::new(
+            400,
+            "a route is being edited: close it first, or use /editor/test",
+        ));
+    }
     let request: TripRequest = parse_body(input)?;
     game.state.begin_trip(request);
     while game.state.advance_loading(&mut game.renderer) {}

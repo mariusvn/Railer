@@ -2,6 +2,7 @@
 
 pub mod consist;
 pub mod route;
+pub mod scenery;
 pub mod track;
 pub mod vehicle;
 
