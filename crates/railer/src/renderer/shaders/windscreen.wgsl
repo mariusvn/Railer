@@ -186,11 +186,13 @@ fn view_through(direction: vec3<f32>, pane_distance: f32, fallback: vec3<f32>) -
         return fallback;
     }
     let uv = clip.xy / clip.w * vec2<f32>(0.5, -0.5) + 0.5;
-    let pixel = vec2<i32>(clamp(uv * frame.resolution, vec2<f32>(0.0), frame.resolution - 1.0));
-    if linear_depth(textureLoad(depth_image, pixel, 0)) < pane_distance {
+    let inside_uv = clamp(uv, vec2<f32>(0.0), vec2<f32>(0.9999));
+    let depth_pixel = vec2<i32>(inside_uv * frame.resolution);
+    if linear_depth(textureLoad(depth_image, depth_pixel, 0)) < pane_distance {
         return fallback;
     }
-    return textureLoad(color_image, pixel, 0).rgb;
+    let size = vec2<f32>(textureDimensions(color_image));
+    return textureLoad(color_image, vec2<i32>(inside_uv * size), 0).rgb;
 }
 
 @fragment
@@ -198,7 +200,8 @@ fn fragment_windscreen(@builtin(position) position: vec4<f32>) -> @location(0) v
     let pixel = vec2<i32>(position.xy);
     let color = textureLoad(color_image, pixel, 0).rgb;
     // The jitter is no longer in the image.
-    let ray = view_ray((position.xy + frame.jitter) / frame.resolution);
+    let uv = position.xy / vec2<f32>(textureDimensions(color_image));
+    let ray = view_ray(uv + frame.jitter / frame.resolution);
 
     var pane_index = 3u;
     var pane_distance = 0.0;
@@ -229,6 +232,7 @@ fn fragment_windscreen(@builtin(position) position: vec4<f32>) -> @location(0) v
 
     // The desk and the frame hide the glass. Several pixels are read, since the depth still moves
     // with the jitter.
+    let depth_pixel = vec2<i32>(uv * frame.resolution);
     var visible_share = 0.0;
     var neighbours = array<vec2<i32>, 5>(
         vec2<i32>(0, 0),
@@ -238,7 +242,7 @@ fn fragment_windscreen(@builtin(position) position: vec4<f32>) -> @location(0) v
         vec2<i32>(0, -1),
     );
     for (var index = 0; index < 5; index++) {
-        let neighbour = clamp(pixel + neighbours[index], vec2<i32>(0), vec2<i32>(frame.resolution) - 1);
+        let neighbour = clamp(depth_pixel + neighbours[index], vec2<i32>(0), vec2<i32>(frame.resolution) - 1);
         if linear_depth(textureLoad(depth_image, neighbour, 0)) > pane_distance {
             visible_share += 0.2;
         }

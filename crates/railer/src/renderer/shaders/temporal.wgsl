@@ -1,11 +1,14 @@
 // Temporal anti-aliasing: each image is shifted by a fraction of a pixel, and the average of the
-// last ones is kept.
+// last ones is kept. The average can have more pixels than the images: then each of its pixels mostly
+// counts the samples that fall inside it. When the sizes are the same, all of them do.
 
 struct TemporalUniforms {
     // Share of the new image in the result.
     current_weight: f32,
     // Brings the old colours to the exposure of the new image.
     history_scale: f32,
+    // Pixels of the image shown.
+    output_size: vec2<f32>,
 }
 
 struct TemporalOutput {
@@ -25,6 +28,8 @@ struct TemporalOutput {
 
 // Old colours are pulled within this many standard deviations of the new ones around them.
 const CLIPPING_DEVIATIONS: f32 = 1.25;
+// How fast a sample counts less, by the square of its distance to the pixel, in pixels shown.
+const SAMPLE_FALLOFF: f32 = 16.0;
 // How much further the usual changes of the pixel let them go, for luma then chroma.
 const USUAL_CHANGE_SHARES = vec3<f32>(2.0, 0.5, 0.5);
 
@@ -124,10 +129,17 @@ fn surface_per_pixel(pixel: vec2<i32>) -> f32 {
     return largest;
 }
 
+// `offset` goes from the middle of the pixel shown to the sample, in pixels shown.
+fn sample_weight(offset: vec2<f32>) -> f32 {
+    let outside = max(abs(offset) - 0.5, vec2<f32>(0.0));
+    return exp(-SAMPLE_FALLOFF * dot(outside, outside));
+}
+
 @fragment
 fn fragment_temporal(@builtin(position) position: vec4<f32>) -> TemporalOutput {
-    let pixel = vec2<i32>(position.xy);
+    let place_in_drawn = drawn_position(position.xy / temporal.output_size);
     let last_pixel = vec2<i32>(frame.resolution) - 1;
+    let pixel = clamp(vec2<i32>(floor(place_in_drawn)), vec2<i32>(0), last_pixel);
 
     var sum = vec3<f32>(0.0);
     var sum_of_squares = vec3<f32>(0.0);
@@ -149,6 +161,13 @@ fn fragment_temporal(@builtin(position) position: vec4<f32>) -> TemporalOutput {
         }
     }
     let current = to_luma_chroma(compress(textureLoad(color_image, pixel, 0).rgb));
+    // Where there is no past yet, the drawn pixels must not show as large squares.
+    var first_color = current;
+    if any(temporal.output_size != frame.resolution) {
+        let first_uv = place_in_drawn / frame.resolution;
+        let smooth_color = textureSampleLevel(color_image, history_sampler, first_uv, 0.0).rgb;
+        first_color = to_luma_chroma(compress(smooth_color));
+    }
 
     let nearest_uv = (vec2<f32>(nearest_pixel) + 0.5) / frame.resolution;
     var place = vec4<f32>(camera_relative_position(nearest_uv, nearest_depth), 1.0);
@@ -165,13 +184,13 @@ fn fragment_temporal(@builtin(position) position: vec4<f32>) -> TemporalOutput {
         expected_distance = linear_depth(0.0);
     }
 
-    let history_uv = position.xy / frame.resolution - motion;
+    let history_uv = position.xy / temporal.output_size - motion;
     if temporal.current_weight >= 1.0
         || previous_place.w <= 0.0
         || any(history_uv < vec2<f32>(0.0))
         || any(history_uv > vec2<f32>(1.0))
     {
-        return temporal_output(from_luma_chroma(current), current.x * current.x);
+        return temporal_output(from_luma_chroma(first_color), first_color.x * first_color.x);
     }
     // Nearer than this, something else was in front in the previous image.
     let nearer_limit = expected_distance * 0.9 - 0.3;
@@ -179,7 +198,7 @@ fn fragment_temporal(@builtin(position) position: vec4<f32>) -> TemporalOutput {
     let mean = sum / 9.0;
     if old_distances.x < nearer_limit {
         // Just uncovered: a single sample is grainy, so the pixels around help until there is a past.
-        let first = mix(current, mean, 0.6);
+        let first = mix(first_color, mean, 0.6);
         return temporal_output(max(from_luma_chroma(first), vec3<f32>(0.0)), first.x * first.x);
     }
 
@@ -202,11 +221,14 @@ fn fragment_temporal(@builtin(position) position: vec4<f32>) -> TemporalOutput {
     let excess = abs(offset) / largest_offset;
     let history = mean + offset / max(max(excess.x, max(excess.y, excess.z)), 1.0);
 
-    let result = mix(history, current, temporal.current_weight);
+    let sample_offset =
+        (vec2<f32>(pixel) + 0.5 - place_in_drawn) / frame.resolution * temporal.output_size;
+    let current_weight = temporal.current_weight * sample_weight(sample_offset);
+    let result = mix(history, current, current_weight);
     squared_luma = max(squared_luma, history.x * history.x);
     return temporal_output(
         max(from_luma_chroma(result), vec3<f32>(0.0)),
-        mix(squared_luma, current.x * current.x, temporal.current_weight),
+        mix(squared_luma, current.x * current.x, current_weight),
     );
 }
 

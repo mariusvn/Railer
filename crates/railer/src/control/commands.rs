@@ -21,8 +21,8 @@ use crate::fast_run::FastRunRequest;
 use crate::game::{GameState, OptionsPage, Screen};
 use crate::interface::editor::control::EDITOR_VIEW_COMMANDS;
 use crate::renderer::{
-    ActiveProfile, GPU_BUDGET_MILLISECONDS, ModelSummary, PASSES, PROFILE_VALUES, Renderer,
-    Screenshot, WhenOff, list_profiles,
+    ActiveProfile, GPU_BUDGET_MILLISECONDS, ModelSummary, PASSES, PROFILE_VALUES, Quality,
+    Renderer, Screenshot, Upscaling, WhenOff, list_profiles,
 };
 use crate::scene::Camera;
 use crate::simulation::{Simulation, TrainRequest};
@@ -86,7 +86,7 @@ pub static COMMANDS: &[Command] = &[
         method: "GET",
         path: "/state",
         query_parameters: &[],
-        description: "Screen, trip (stops, limits, next stop), controls, view, camera, status of each vehicle, frame time, window, graphics adapter, streaming (tiles of the surroundings: loaded, waiting, late; megabytes sent and kept; longest time taken from a frame since the last call), graphics_memory_megabytes, rendering (GPU time of each pass in the window, profile, options, reload errors), loaded models and placed instances.",
+        description: "Screen, trip (stops, limits, next stop), controls, view, camera, status of each vehicle, frame time, window, graphics adapter, streaming (tiles of the surroundings: loaded, waiting, late; megabytes sent and kept; longest time taken from a frame since the last call), graphics_memory_megabytes, rendering (GPU time of each pass in the window, quality, profile, options, reload errors), loaded models and placed instances.",
         example_arguments: "",
         handler: describe_state,
     },
@@ -225,6 +225,14 @@ pub static COMMANDS: &[Command] = &[
         description: "Switches rendering passes on or off. Fields, at least one: the names listed under rendering.passes in /state, except those that cannot be switched off (true or false).",
         example_arguments: r#"-d '{"tone_mapping":false}'"#,
         handler: switch_passes,
+    },
+    Command {
+        method: "POST",
+        path: "/quality",
+        query_parameters: &[],
+        description: "Changes the rendering quality at once, like the options screen, but without saving it. Fields, at least one: level (low, medium, high, ultra), which also sets the upscaling that suits it, and upscaling (off, quality, balanced, performance). Screenshots are never upscaled. The reply gives the size of the images drawn for the window.",
+        example_arguments: r#"-d '{"level":"low","upscaling":"balanced"}'"#,
+        handler: change_quality,
     },
     Command {
         method: "POST",
@@ -733,6 +741,7 @@ fn describe_rendering(state: &GameState, renderer: &Renderer) -> Value {
         "can_measure_passes": renderer.can_measure_passes(),
         "gpu_budget_ms": GPU_BUDGET_MILLISECONDS,
         "passes": describe_passes(renderer),
+        "quality": describe_quality(renderer),
         "profile": describe_profile(renderer),
         "available_profiles": list_profiles(),
         "display": describe_display(state, renderer),
@@ -751,6 +760,16 @@ fn describe_passes(renderer: &Renderer) -> Value {
             })
         })
         .collect()
+}
+
+fn describe_quality(renderer: &Renderer) -> Value {
+    let (drawn_width, drawn_height) = renderer.drawn_size();
+    json!({
+        "level": renderer.quality(),
+        "upscaling": renderer.upscaling(),
+        "drawn_width": drawn_width,
+        "drawn_height": drawn_height,
+    })
 }
 
 fn describe_profile(renderer: &Renderer) -> Value {
@@ -926,6 +945,37 @@ fn switch_passes(input: &CommandInput, game: &mut RunningGame) -> CommandResult 
     }
     Ok(CommandOutput::Json(
         json!({ "passes": describe_passes(&game.renderer) }),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QualityRequest {
+    #[serde(default)]
+    level: Option<Quality>,
+    #[serde(default)]
+    upscaling: Option<Upscaling>,
+}
+
+fn change_quality(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let request: QualityRequest = parse_body(input)?;
+    if request.level.is_none() && request.upscaling.is_none() {
+        return Err(ControlError::new(
+            400,
+            "body: expected at least one of level, upscaling",
+        ));
+    }
+    let settings = &mut game.state.settings;
+    if let Some(quality) = request.level {
+        settings.choose_quality(quality);
+    }
+    if let Some(upscaling) = request.upscaling {
+        settings.upscaling = upscaling;
+    }
+    game.renderer
+        .set_quality(settings.quality, settings.upscaling);
+    Ok(CommandOutput::Json(
+        json!({ "quality": describe_quality(&game.renderer) }),
     ))
 }
 

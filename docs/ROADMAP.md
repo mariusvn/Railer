@@ -13,7 +13,7 @@ How the work of [PLAN.md](PLAN.md) is split, what is done, what blocks what, and
 | 4. Driving and base image | 17 of 17 | - | - | - |
 | 5. Route editor | 13 of 13 | - | - | - |
 | 6. First section | 13 of 13 | - | - | - |
-| 7. Rendering polish and v0.1 | 7 of 11 | K1 | Q8, Q9 | G7 |
+| 7. Rendering polish and v0.1 | 9 of 11 | - | Q9 | G7 |
 <!-- end:progress -->
 
 - **Done**: compiled, tested and checked by the orchestrator, in the game when it can be seen there.
@@ -37,10 +37,10 @@ What "done" does not cover yet:
 <!-- generated:summary -->
 | Measure | Value |
 |---|---|
-| Tasks done | 79 of 83, gates included |
-| Work left, one task after the other | 1h57 |
-| Work left, with 3 agents in parallel | 1h57 |
-| Lower limit, with unlimited agents | 1h57 |
+| Tasks done | 81 of 83, gates included |
+| Work left, one task after the other | 1h51 |
+| Work left, with 3 agents in parallel | 1h51 |
+| Lower limit, with unlimited agents | 1h51 |
 <!-- end:summary -->
 
 - **Validation is the bottleneck, not writing code.** Only the orchestrator compiles and launches the game, and almost every gate needs the previous one.
@@ -61,9 +61,8 @@ These remaining tasks have less than 5 minutes of margin: a delay on any of them
 <!-- generated:critical -->
 | Task | What | Starts | Lasts |
 |---|---|---|---|
-| **Q8** | Upscaler | 0h00 | 0h07 |
-| **Q9** | Quality levels and photo mode | 0h07 | 0h04 |
-| **G7** | GATE 7: v0.1, polish and performance targets | 0h11 | 1h46 |
+| **Q9** | Quality levels and photo mode | 0h00 | 0h04 |
+| **G7** | GATE 7: v0.1, polish and performance targets | 0h04 | 1h46 |
 <!-- end:critical -->
 
 What this means in practice:
@@ -76,12 +75,12 @@ What this means in practice:
 <!-- generated:agents -->
 | Agents | Duration | Saved |
 |---|---|---|
-| 1 | 1h57 | 0% |
-| 2 | 1h57 | 0% |
-| 3 | 1h57 | 0% |
-| 4 | 1h57 | 0% |
-| 6 | 1h57 | 0% |
-| 8 | 1h57 | 0% |
+| 1 | 1h51 | 0% |
+| 2 | 1h51 | 0% |
+| 3 | 1h51 | 0% |
+| 4 | 1h51 | 0% |
+| 6 | 1h51 | 0% |
+| 8 | 1h51 | 0% |
 <!-- end:agents -->
 
 Three agents are planned: beyond that, the gain is negligible and the risk of conflicts grows.
@@ -118,8 +117,8 @@ These have no duration in the chart because the wait does not depend on us. None
 | **U4** | Reference photos (place, time, weather, lens) | GR2, passed: still welcome | Realism can only be judged by eye |
 | **U5** | Train sounds: recordings or permission | G4, passed: still welcome | Temporary freely licensed or synthesised sounds |
 | **U6** | First test drive and feedback | G5, passed: still welcome | Handling is tuned on numbers only |
-| **U7** | Test on a mid-range graphics card | G7, at 0h11 | The 60 fps target stays an estimate |
-| **U8** | Answers from SNCF, Region, Alstom, Compagnons | G7, at 0h11 | Neutral livery, and no public release of the trainset before advice |
+| **U7** | Test on a mid-range graphics card | G7, at 0h04 | The 60 fps target stays an estimate |
+| **U8** | Answers from SNCF, Region, Alstom, Compagnons | G7, at 0h04 | Neutral livery, and no public release of the trainset before advice |
 <!-- end:inputs -->
 
 None of them blocks the work: the last column says what happens in the meantime.
@@ -242,10 +241,10 @@ None of them blocks the work: the last column says what happens in the meantime.
 | **Q5** | Rain, wet surfaces, windscreen, wipers | done | Rendering | GR2, Z2, G5 | - | - | - |
 | **Q6** | Night lighting | done | Rendering | GR2, G5 | - | - | - |
 | **Q7** | Reflections | done | Rendering | GR2, G5 | - | - | - |
-| **K1** | Content archives, hashes, packaging | **to check** | Engine | G4 | - | - | - |
-| **Q8** | Upscaler | **in progress** | Rendering | GR2, G5 | 0h00 | 0h07 | **critical** |
-| **Q9** | Quality levels and photo mode | **in progress** | Rendering | Q1, Q2, Q8 | 0h07 | 0h04 | **critical** |
-| **G7** | GATE 7: v0.1, polish and performance targets | **to do** | Gate | G6, Q3, Q4, Q5, Q6, Q7, Q9, K1 | 0h11 | 1h46 | **critical** |
+| **Q8** | Upscaler | done | Rendering | GR2, G5 | - | - | - |
+| **K1** | Content archives, hashes, packaging | done | Engine | G4 | - | - | - |
+| **Q9** | Quality levels and photo mode | **in progress** | Rendering | Q1, Q2, Q8 | 0h00 | 0h04 | **critical** |
+| **G7** | GATE 7: v0.1, polish and performance targets | **to do** | Gate | G6, Q3, Q4, Q5, Q6, Q7, Q9, K1 | 0h04 | 1h46 | **critical** |
 <!-- end:tasks -->
 
 ## After v0.1

@@ -34,8 +34,14 @@ const LARGEST_COVERING_WEIGHT: f32 = 4.0;
 // z: its distance along the camera axis, in metres.
 @fragment
 fn fragment_velocity(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    let pixel = vec2<i32>(position.xy);
+    // The colour can have more pixels than the depth and the motion.
+    let color_size = vec2<f32>(textureDimensions(color_image));
     let last_pixel = vec2<i32>(frame.resolution) - 1;
+    let pixel = clamp(
+        vec2<i32>(floor(drawn_position(position.xy / color_size))),
+        vec2<i32>(0),
+        last_pixel,
+    );
     // The smoothed edge of an object holds some of its colour, and belongs to it.
     var nearest_depth = -1.0;
     var nearest_pixel = pixel;
@@ -59,7 +65,7 @@ fn fragment_velocity(@builtin(position) position: vec4<f32>) -> @location(0) vec
             previous_place.xy / max(previous_place.w, 0.001) * vec2<f32>(0.5, -0.5) + 0.5;
         motion = uv - frame.jitter / frame.resolution - previous_uv;
     }
-    var radius = motion * frame.resolution * 0.5 * motion_blur.shutter_share;
+    var radius = motion * color_size * 0.5 * motion_blur.shutter_share;
     let radius_length = length(radius);
     // A point that was beside the camera can have an infinite motion.
     if !(radius_length < 1000000.0) {
@@ -129,7 +135,7 @@ fn step_place(index: i32, step_count: i32, noise: f32) -> f32 {
 }
 
 fn is_in_image(pixel: vec2<i32>) -> bool {
-    return all(pixel >= vec2<i32>(0)) && all(pixel < vec2<i32>(frame.resolution));
+    return all(pixel >= vec2<i32>(0)) && all(pixel < vec2<i32>(textureDimensions(color_image)));
 }
 
 @fragment

@@ -17,6 +17,7 @@ use super::passes::{
     AMBIENT_OCCLUSION_FORMAT, BASE_COLOR_FORMAT, COLOR_FORMAT, DEPTH_FORMAT, MATERIAL_FORMAT,
     MOTION_FORMAT, NORMAL_FORMAT,
 };
+use super::quality::QualityLevel;
 use super::rain::Rain;
 use super::reflections::ReflectionPipelines;
 use super::shaders::ShaderSources;
@@ -185,7 +186,11 @@ impl BindGroupLayouts {
                     fragment,
                     &[UNIFORMS, COLOR_IMAGE, COLOR_IMAGE, COLOR_IMAGE, DEPTH_IMAGE],
                 ),
-                falling: create_layout("rain", wgpu::ShaderStages::VERTEX, &[UNIFORMS]),
+                falling: create_layout(
+                    "rain",
+                    wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    &[UNIFORMS, DEPTH_IMAGE],
+                ),
                 windscreen: create_layout(
                     "windscreen",
                     fragment,
@@ -226,15 +231,15 @@ pub struct LightPasses {
 }
 
 impl LightPasses {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, level: &QualityLevel) -> Self {
         let sky_visibility = SkyVisibility::new(device);
         let lamps = Lamps::new(device);
         Self {
-            atmosphere: Atmosphere::new(device, &sky_visibility, &lamps),
+            atmosphere: Atmosphere::new(device, &sky_visibility, &lamps, level.fog_grid_size),
             sky_visibility,
             lamps,
-            shadows: Shadows::new(device),
-            fog: VolumetricFog::new(device),
+            shadows: Shadows::new(device, level.shadow_map_size, level.shadow_cascade_count),
+            fog: VolumetricFog::new(device, level.fog_grid_size),
             exposure: Exposure::new(device),
             motion_blur: MotionBlur::new(device),
             bloom: Bloom::new(device),
@@ -242,8 +247,21 @@ impl LightPasses {
             color_grading: ColorGrading::new(device),
             rain: Rain::new(device),
             terrain: TerrainDrawer::new(device, queue),
-            vegetation: VegetationDrawer::new(device),
+            vegetation: VegetationDrawer::new(device, level.vegetation),
         }
+    }
+
+    /// Creates again what depends on the level. The pipelines must then be compiled again.
+    pub fn change_level(&mut self, device: &wgpu::Device, level: &QualityLevel) {
+        self.atmosphere = Atmosphere::new(
+            device,
+            &self.sky_visibility,
+            &self.lamps,
+            level.fog_grid_size,
+        );
+        self.shadows = Shadows::new(device, level.shadow_map_size, level.shadow_cascade_count);
+        self.fog = VolumetricFog::new(device, level.fog_grid_size);
+        self.vegetation.detail = level.vegetation;
     }
 }
 
@@ -766,7 +784,7 @@ impl Pipelines {
                         fragment_entry_point: "fragment_streak",
                         vertex_buffers: &[],
                         cull_mode: None,
-                        writes_depth: Some(false),
+                        writes_depth: None,
                         targets: &[Some(wgpu::ColorTargetState {
                             format: COLOR_FORMAT,
                             blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),

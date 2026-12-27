@@ -14,6 +14,7 @@ use super::widgets::{
 };
 use crate::actions::{ACTIONS, Action, key_label};
 use crate::game::{OptionsPage, PlayerCommand};
+use crate::renderer::{QUALITY_LEVELS, UPSCALING_MODES};
 use crate::settings::{FrameRateLimit, SoundSettings, UserSettings, WindowMode};
 
 const WINDOW_SIZE: Vec2 = vec2(720.0, 541.0);
@@ -116,12 +117,23 @@ impl Options {
             self.settings.frame_rate_limit = limits[index];
         }
 
-        // Without any effect yet: shown as they will be, but greyed out.
-        for (label, value) in [("Quality", "High"), ("Upscaling", "Off")] {
-            top += CHOICE_STEP;
-            let field = show_label(ui, page, top, label);
-            show_choice(ui, field, label, value, &[value], |_| false);
+        top += CHOICE_STEP;
+        let field = show_label(ui, page, top, "Quality");
+        let titles = QUALITY_LEVELS.each_ref().map(|level| level.title);
+        let selected = titles[self.settings.quality as usize];
+        if let Some(index) = show_choice(ui, field, "quality", selected, &titles, |_| true) {
+            self.settings.choose_quality(QUALITY_LEVELS[index].quality);
         }
+
+        top += CHOICE_STEP;
+        let field = show_label(ui, page, top, "Upscaling");
+        let titles = UPSCALING_MODES.each_ref().map(|mode| mode.title);
+        let selected = titles[self.settings.upscaling as usize];
+        if let Some(index) = show_choice(ui, field, "upscaling", selected, &titles, |_| true) {
+            self.settings.upscaling = UPSCALING_MODES[index].upscaling;
+        }
+
+        // Without any effect yet: shown as they will be, but greyed out.
         top += CHOICE_STEP;
         for (label, percentage) in [
             ("Motion blur", 40),

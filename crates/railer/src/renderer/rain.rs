@@ -223,11 +223,6 @@ impl Rain {
         let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(description.name),
             color_attachments: &[Some(update_attachment(images.read(FrameImage::Color)))],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: images.read(FrameImage::Depth),
-                depth_ops: None,
-                stencil_ops: None,
-            }),
             timestamp_writes: pass.timestamp_writes,
             ..Default::default()
         });

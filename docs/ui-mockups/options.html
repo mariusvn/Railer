@@ -37,7 +37,7 @@
       <div class="settings">
         <label for="mode">Window mode</label><select id="mode"><option>Borderless full screen</option><option>Windowed</option></select>
         <label for="limit">Frame rate limit</label><select id="limit"><option>Monitor refresh rate</option><option>60 fps</option><option>30 fps</option><option>None</option></select>
-        <label for="quality">Quality</label><select id="quality"><option>Low</option><option>Medium</option><option selected>High</option></select>
+        <label for="quality">Quality</label><select id="quality"><option>Low</option><option>Medium</option><option selected>High</option><option>Ultra</option></select>
         <label for="upscaling">Upscaling</label><select id="upscaling"><option>Off</option><option>Quality</option><option>Balanced</option><option>Performance</option></select>
         <label for="blur">Motion blur</label><input type="range" id="blur" value="40"><output for="blur"></output>
         <label for="bloom">Bloom</label><input type="range" id="bloom" value="50"><output for="bloom"></output>
@@ -143,6 +143,9 @@ element("bindings").addEventListener("focusout", () => { if (listeningButton) st
 
 const close = () => history.length > 1 ? history.back() : location.href = "launcher.html";
 element("options").oninput = showOutputs;
+// Each level comes with the upscaling that suits it, which can then be changed alone.
+const upscalingOfLevel = { Low: "Performance", Medium: "Quality", High: "Off", Ultra: "Off" };
+element("quality").onchange = () => element("upscaling").value = upscalingOfLevel[element("quality").value];
 element("options").onreset = () => setTimeout(() => { showBindings(); showOutputs(); });
 element("options").onsubmit = event => { event.preventDefault(); close(); };
 element("cancel").onclick = close;

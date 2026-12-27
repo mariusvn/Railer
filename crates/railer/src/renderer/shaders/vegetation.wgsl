@@ -86,9 +86,10 @@ fn turned_back(vector: vec3<f32>, turn: vec2<f32>) -> vec3<f32> {
 // How far the light model replaced the detailed one, then the impostor the light model, and how much
 // of the plant is left. Same as `Fades` in vegetation_drawer.rs.
 fn plant_fades(plant: Plant, ranges: vec3<f32>) -> vec3<f32> {
-    let view_distance = length(plant.position) * vegetation.zoom;
-    let replaced = saturate((view_distance / ranges.xy - (1.0 - FADE_SHARE)) / FADE_SHARE);
-    let wanted_share = saturate(2.2 * (1.0 - view_distance / ranges.z));
+    let metres = length(plant.position);
+    let replaced =
+        saturate((metres * vegetation.model_zoom / ranges.xy - (1.0 - FADE_SHARE)) / FADE_SHARE);
+    let wanted_share = saturate(2.2 * (1.0 - metres * vegetation.visibility_zoom / ranges.z));
     let kept = saturate((wanted_share * 1.125 - plant.rank) * 8.0);
     return vec3<f32>(replaced, kept);
 }
@@ -205,12 +206,18 @@ fn vertex_light_plant(
 
 @fragment
 fn fragment_plant(fragment: PlantFragment) -> GeometryOutput {
-    let surface =
-        textureSample(leaves_texture, plant_sampler, fragment.texture_coordinates, fragment.layer);
+    let surface = textureSampleBias(
+        leaves_texture,
+        plant_sampler,
+        fragment.texture_coordinates,
+        fragment.layer,
+        texture_level_bias(),
+    );
     let noise = interleaved_gradient_noise(fragment.position.xy);
     // From far away a texel holds several needles and the gaps between them: a fixed limit would
     // turn them into one flat patch.
-    let texels = fwidth(fragment.texture_coordinates) * vec2<f32>(textureDimensions(leaves_texture));
+    let texels = fwidth(fragment.texture_coordinates)
+        * vec2<f32>(textureDimensions(leaves_texture)) * frame.resolution_share;
     let limit = mix(
         OPACITY_LIMIT,
         fract(noise + fragment.noise_shift),
@@ -411,7 +418,7 @@ struct ImpostorOutput {
 fn fragment_impostor(fragment: ImpostorFragment) -> ImpostorOutput {
     let noise = interleaved_gradient_noise(fragment.position.xy);
     let layer = u32(fragment.images.w + 0.5);
-    let to_texture = fragment.images.z * 0.5 / VIEWS_PER_SIDE;
+    let to_texture = fragment.images.z * 0.5 / VIEWS_PER_SIDE * frame.resolution_share;
     let gradient_x = dpdx(fragment.places.xy) * to_texture;
     let gradient_y = dpdy(fragment.places.xy) * to_texture;
 

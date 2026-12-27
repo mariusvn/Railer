@@ -12,6 +12,9 @@ const DROP_OPACITY: f32 = 0.4;
 const FULL_STREAK: f32 = 0.12;
 const NEAREST_DROP: f32 = 0.3;
 
+// Smaller than the shown image with upscaling, so it cannot be tested by the pipeline.
+@group(2) @binding(1) var depth_image: texture_depth_2d;
+
 struct StreakFragment {
     @builtin(position) position: vec4<f32>,
     // From -1 to 1 across the streak, and from 0 to 1 along it.
@@ -77,6 +80,11 @@ fn vertex_streak(
 
 @fragment
 fn fragment_streak(fragment: StreakFragment) -> @location(0) vec4<f32> {
+    let depth_pixel = vec2<i32>(fragment.position.xy * frame.resolution_share);
+    let last_pixel = vec2<i32>(frame.resolution) - 1;
+    if textureLoad(depth_image, min(depth_pixel, last_pixel), 0) > fragment.position.z {
+        discard;
+    }
     let across = 1.0 - fragment.place.x * fragment.place.x;
     let along = 4.0 * fragment.place.y * (1.0 - fragment.place.y);
     return fragment.color * across * sqrt(saturate(along));
