@@ -115,5 +115,9 @@
         ),
     ],
     vegetation: [],
+    imported_vegetation: (
+        count: 2161,
+        fingerprint: 1714651791169740746,
+    ),
     catenary: [],
 )

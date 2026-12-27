@@ -42,6 +42,31 @@ pub struct ImportRequest {
     pub sources: Option<Vec<String>>,
 }
 
+impl ImportRequest {
+    /// This request with the sources of a later one, when both are about the same area.
+    pub fn completed_by(&self, later: &Self) -> Option<Self> {
+        let mut completed = later.clone();
+        completed.sources.clone_from(&self.sources);
+        if completed != *self {
+            return None;
+        }
+        completed.sources = match (&self.sources, &later.sources) {
+            (Some(known), Some(new)) => {
+                let is_new = |id: &&String| !known.contains(id);
+                Some(
+                    known
+                        .iter()
+                        .chain(new.iter().filter(is_new))
+                        .cloned()
+                        .collect(),
+                )
+            }
+            _ => None,
+        };
+        Some(completed)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LayerDisplay {
@@ -116,5 +141,29 @@ impl LayerDisplay {
             self.opacity_percent
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_second_import_of_the_same_area_adds_its_sources() {
+        let request = |margin_metres, sources: &[&str]| ImportRequest {
+            source_file: "france".to_owned(),
+            first_point: [43.5, 3.8],
+            second_point: [43.4, 3.7],
+            margin_metres,
+            corridor_metres: 1000.0,
+            horizon_metres: 15_000.0,
+            sources: Some(sources.iter().map(|&id| id.to_owned()).collect()),
+        };
+        let first = request(600.0, &["tracks", "ground"]);
+        assert_eq!(
+            first.completed_by(&request(600.0, &["ground", "plants"])),
+            Some(request(600.0, &["tracks", "ground", "plants"]))
+        );
+        assert_eq!(first.completed_by(&request(900.0, &["plants"])), None);
     }
 }

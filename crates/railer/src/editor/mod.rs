@@ -256,15 +256,20 @@ impl Editor {
         if layers.is_empty() {
             return;
         }
-        if self.workspace.import.as_ref() != Some(&job.request) {
-            self.workspace.import = Some(job.request.clone());
+        let known = self.workspace.import.as_ref();
+        let completed = known.and_then(|known| known.completed_by(&job.request));
+        if completed.is_none() {
+            // Data of an earlier import is about another area.
+            let chosen = &job.sources;
+            self.layers
+                .retain(|id| chosen.iter().any(|source| source.id == id));
+        }
+        let request = completed.unwrap_or_else(|| job.request.clone());
+        if known != Some(&request) {
+            self.workspace.import = Some(request);
             self.is_import_saved = false;
         }
         self.layers.area = Some(job.area);
-        // Data of an earlier import may be about another area.
-        let chosen = &job.sources;
-        self.layers
-            .retain(|id| chosen.iter().any(|source| source.id == id));
         for layer in layers {
             self.layers.insert(layer);
         }

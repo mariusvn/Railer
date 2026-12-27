@@ -20,6 +20,8 @@
             "ign_lidar_ground",
             "ign_rge_alti",
             "ign_orthophotos",
+            "ign_vegetation",
+            "osm_wetlands",
         ],
     ),
     layers: {},

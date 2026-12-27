@@ -33,6 +33,12 @@
             attribution: "© IGN, RGE ALTI",
         ),
         (
+            name: "IGN, BD TOPO, woods, hedges, garrigue, vineyards and orchards",
+            address: "https://data.geopf.fr/wfs/ows",
+            licence: "Licence Ouverte / Open Licence 2.0 (Etalab)",
+            attribution: "© IGN, BD TOPO",
+        ),
+        (
             name: "IGN, BD TOPO, water",
             address: "https://data.geopf.fr/wfs/ows",
             licence: "Licence Ouverte / Open Licence 2.0 (Etalab)",
@@ -46,6 +52,12 @@
         ),
         (
             name: "OpenStreetMap, tracks and railway points",
+            address: "https://overpass-api.de/api/interpreter",
+            licence: "Open Database License (ODbL) 1.0",
+            attribution: "© OpenStreetMap contributors",
+        ),
+        (
+            name: "OpenStreetMap, reed beds and salt marshes",
             address: "https://overpass-api.de/api/interpreter",
             licence: "Open Database License (ODbL) 1.0",
             attribution: "© OpenStreetMap contributors",
