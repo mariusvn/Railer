@@ -30,7 +30,7 @@ pub use files::TerrainFolder;
 pub use ground_track::{EarthworkSlopes, GroundTrack};
 pub use loader::TerrainLoader;
 pub use source::{LoadedTile, TerrainSource};
-pub use textures::texture_level_count;
+pub use textures::{AerialImage, texture_level_count};
 pub use water::WaterShapes;
 
 use crate::track_mesh::BALLAST_FOOT;

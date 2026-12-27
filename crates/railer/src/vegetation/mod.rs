@@ -3,6 +3,8 @@
 //! Everything here runs on the CPU, on any thread. `renderer/vegetation_drawer.rs` draws the result.
 
 mod grass;
+mod grass_cover;
+mod grass_shapes;
 mod models;
 mod noise;
 mod obstacles;
@@ -12,8 +14,11 @@ mod species;
 use glam::{DVec2, DVec3};
 
 pub use grass::{
-    GRASS_CLUMPS_PER_PATCH, GRASS_PATCH_SIZE, GrassClump, GrassField, GrassMask, PatchCoordinates,
+    GRASS_LEVELS, GrassField, GrassGrower, GrassInstance, GrassPatch, PatchCoordinates,
+    TUFTS_PER_PATCH,
 };
+pub use grass_cover::{GroundPhoto, TileGrass};
+pub use grass_shapes::{GrassBlade, MOST_BLADES, SHAPES_PER_LEVEL, grass_blades};
 pub use models::{ImpostorImages, PlantLibrary, PlantVertex, TextureLevels};
 pub use obstacles::Obstacles;
 pub use placement::{

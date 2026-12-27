@@ -4,10 +4,11 @@ use std::sync::Arc;
 use railer_sim::format::scenery::{SceneryFile, VegetationArea};
 use railer_sim::format::{parse, read_file};
 
+use super::grass::grow_patch;
 use super::species::{first_variant, species_index};
 use super::*;
-use crate::terrain::TileCoordinates;
 use crate::terrain::tests::{displayed_tile, test_route};
+use crate::terrain::{AerialImage, TILE_SIZE, TileCoordinates};
 
 const TILES_AROUND_ORIGIN: [TileCoordinates; 4] = [
     TileCoordinates {
@@ -25,7 +26,7 @@ fn plant_everything(planter: &Planter) -> Vec<(DVec2, PlantInstance)> {
     TILES_AROUND_ORIGIN
         .into_iter()
         .flat_map(|coordinates| {
-            let plants = planter.plant(&displayed_tile(coordinates, &ground_track));
+            let plants = planter.plant(&displayed_tile(coordinates, &ground_track), None);
             let corner = coordinates.corner();
             plants
                 .instances
@@ -144,7 +145,7 @@ fn cells_hold_every_plant_and_water_drowns_them() {
     };
     let mut tile = displayed_tile(coordinates, &ground_track);
     let planter = Planter::new(&test_vegetation(), Obstacles::default());
-    let plants = planter.plant(&tile);
+    let plants = planter.plant(&tile, None);
 
     let mut held = vec![false; plants.instances.len()];
     for (index, cell) in plants.cells.iter().enumerate() {
@@ -178,7 +179,7 @@ fn cells_hold_every_plant_and_water_drowns_them() {
     // Half a metre of water: only the reeds are left.
     tile.water_depths = vec![0.5; (tile.intervals + 1).pow(2)];
     let first_reed = first_variant(species_index("reed").unwrap());
-    let drowned = planter.plant(&tile);
+    let drowned = planter.plant(&tile, None);
     assert!(!drowned.instances.is_empty());
     assert!(
         drowned
@@ -186,4 +187,97 @@ fn cells_hold_every_plant_and_water_drowns_them() {
             .iter()
             .all(|plant| (first_reed..first_reed + 2).contains(&usize::from(plant.variant)))
     );
+}
+
+/// Of the tile east of the test route, with its photo: green in the north, the colour of dry grass in
+/// the south, and a road from north to south between 300 and 312 m.
+fn grass_of_test_tile() -> Arc<TileGrass> {
+    const SIDE: usize = 512;
+    let (track_file, track, ground_track) = test_route();
+    let texels = (0..SIDE * SIDE)
+        .map(|texel| {
+            let east = (texel % SIDE) as f64 / SIDE as f64 * TILE_SIZE;
+            if (300.0..312.0).contains(&east) {
+                [116, 124, 132, 255]
+            } else if texel / SIDE < SIDE / 2 {
+                [70, 110, 60, 255]
+            } else {
+                [150, 145, 120, 255]
+            }
+        })
+        .collect();
+    let photo = GroundPhoto::new(&AerialImage::new(SIDE, texels));
+    let planter = Planter::new(
+        &[],
+        Obstacles::new(&track_file, &track, &SceneryFile::empty()),
+    );
+    let tile = displayed_tile(TileCoordinates { east: 0, south: -1 }, &ground_track);
+    let plants = planter.plant(&tile, Some(Arc::new(photo)));
+    plants.grass.unwrap()
+}
+
+/// Of one level, in a box given by its corners, as x and z in the world.
+fn grow_box(
+    ground: &Arc<TileGrass>,
+    level: usize,
+    low: DVec2,
+    high: DVec2,
+) -> Vec<(DVec2, GrassInstance)> {
+    let first = PatchCoordinates::containing(level, low);
+    let last = PatchCoordinates::containing(level, high - 0.01);
+    let mut tufts = Vec::new();
+    for south in first.south..=last.south {
+        for east in first.east..=last.east {
+            let patch = PatchCoordinates { level, east, south };
+            let grown = grow_patch(patch, ground);
+            assert!(grown.instances.len() <= TUFTS_PER_PATCH);
+            assert!(grown.instances.is_sorted_by_key(|tuft| tuft.rank));
+            tufts.extend(grown.instances.into_iter().map(|tuft| {
+                let [x, z] = tuft.horizontal.map(|steps| f64::from(steps) / 65536.0);
+                let offset = DVec2::new(x, z) * PatchCoordinates::size(level);
+                (patch.corner() + offset, tuft)
+            }));
+        }
+    }
+    tufts
+}
+
+#[test]
+fn grass_follows_the_photo_and_leaves_roads_and_ballast_bare() {
+    let ground = grass_of_test_tile();
+    let count_between = |tufts: &[(DVec2, GrassInstance)], west: f64, east: f64| {
+        tufts
+            .iter()
+            .filter(|(position, _)| (west..east).contains(&position.x))
+            .count()
+    };
+    for level in 1..GRASS_LEVELS.len() {
+        let north = (DVec2::new(250.0, -900.0), DVec2::new(375.0, -775.0));
+        let green = grow_box(&ground, level, north.0, north.1);
+        assert_eq!(green, grow_box(&ground, level, north.0, north.1));
+        assert_eq!(count_between(&green, 303.0, 309.0), 0, "level {level}");
+        assert!(count_between(&green, 320.0, 370.0) > 100, "level {level}");
+
+        let south = (DVec2::new(250.0, -400.0), DVec2::new(375.0, -275.0));
+        let dry = grow_box(&ground, level, south.0, south.1);
+        assert!(!dry.is_empty() && dry.len() < green.len());
+        let mean_dryness = |tufts: &[(DVec2, GrassInstance)]| {
+            let sum: usize = tufts
+                .iter()
+                .map(|(_, tuft)| usize::from(tuft.dryness))
+                .sum();
+            sum / tufts.len()
+        };
+        assert!(mean_dryness(&dry) > mean_dryness(&green) + 40);
+
+        // The first track runs along the western edge of the tile.
+        let beside_track = grow_box(
+            &ground,
+            level,
+            DVec2::new(0.0, -250.0),
+            DVec2::new(62.5, -187.5),
+        );
+        assert_eq!(count_between(&beside_track, 0.0, 2.65), 0);
+        assert!(count_between(&beside_track, 8.0, 60.0) > 20);
+    }
 }

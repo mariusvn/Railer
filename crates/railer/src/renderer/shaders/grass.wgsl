@@ -1,133 +1,213 @@
-// Dry grass near the camera: tufts of blades, built here from the place of each tuft. Must match
-// vegetation_drawer.rs and vegetation/grass.rs.
+// Grass, in four levels: tufts, pairs of tufts, squares of one metre and of two metres. Must match
+// grass_drawer.rs, vegetation/grass.rs and vegetation/grass_shapes.rs.
+//
+// Each tuft has its own distance at which it grows out of the ground, which only depends on its rank.
+// The coarser levels go on under the finer ones, so nothing is ever replaced by something else.
 //
 // To be used after common.wgsl, geometry_buffer.wgsl and vegetation_air.wgsl.
 
-const VERTICES_PER_BLADE: u32 = 7u;
-// Metres from the camera to which there is grass.
-const GRASS_RANGE: f32 = 60.0;
-// Metres from the camera within which no tuft is left out.
-const DENSE_RANGE: f32 = 10.0;
-const LARGEST_HEIGHT: f32 = 0.55;
-const TUFT_RADIUS: f32 = 0.2;
-const BLADE_WIDTH: f32 = 0.0065;
-// A blade out of this many is a stem with an ear.
-const BLADES_PER_STEM: u32 = 5u;
+const TUFTS_PER_PATCH: u32 = 1225u;
+// Metres, on each side, for the finest level.
+const FINEST_PATCH_SIZE: f32 = 7.8125;
+const SHAPES_PER_LEVEL: u32 = 4u;
+const MOST_BLADES: u32 = 28u;
+const LARGEST_HEIGHT: f32 = 0.95;
 const GRASS_TRANSMISSION: f32 = 0.45;
+// Metres from the camera between which grass takes the look of the ground seen from far away.
+const MELTING_START: f32 = 15.0;
+const MELTING_END: f32 = 160.0;
+// Metres from the camera to which the wake of a train is worth its cost.
+const WAKE_RANGE: f32 = 70.0;
 
-const GREEN_BLADE = vec3<f32>(0.085, 0.12, 0.032);
-const DRY_BLADE = vec3<f32>(0.36, 0.285, 0.145);
-// Average of the dry grass in ground_materials.rs, in linear light: distant grass melts into it.
-const DISTANT_GRASS = vec3<f32>(0.165, 0.147, 0.084);
+const GREEN_BLADE = vec3<f32>(0.075, 0.115, 0.03);
+const DRY_BLADE = vec3<f32>(0.34, 0.27, 0.14);
 
-struct GrassTuft {
-    // From the origin of the patch.
-    @location(0) position: vec3<f32>,
-    // Height, rank and dryness, one byte each, then the number of the patch.
-    @location(1) details: u32,
+struct GrassBlade {
+    root: vec2<f32>,
+    // How far its tip goes to the side, as a share of its height.
+    lean: vec2<f32>,
+    height: f32,
+    width: f32,
+    threshold: f32,
+    // 1 for a stem with an ear.
+    stem: f32,
 }
+
+@group(1) @binding(2) var<storage, read> blades: array<GrassBlade>;
 
 struct GrassFragment {
     @builtin(position) position: vec4<f32>,
     @location(0) normal: vec3<f32>,
-    @location(1) color: vec3<f32>,
+    // How much light goes through, in the fourth channel.
+    @location(1) color: vec4<f32>,
     @location(2) previous_position: vec3<f32>,
 }
 
-fn random_share(seed: u32) -> f32 {
-    var bits = seed * 747796405u + 2891336453u;
-    bits = ((bits >> ((bits >> 28u) + 4u)) ^ bits) * 277803737u;
-    bits = (bits >> 22u) ^ bits;
-    return f32(bits >> 8u) / 16777216.0;
+// How much of a blade is out of the ground, from 0 to 1.
+fn grown_share(view_distance: f32, rank: f32, threshold: f32, level: vec4<f32>) -> f32 {
+    // Same as `level_share` in grass_drawer.rs.
+    let thinned = min(level.x / max(view_distance, 0.1), 1.0);
+    let share = thinned * saturate((level.y - view_distance) / (level.y * 0.35));
+    var grown = saturate((share * 1.25 - rank) * 4.0);
+    if level.z > 0.0 {
+        let start = level.z * (0.6 + 0.4 * rank);
+        grown *= saturate((view_distance - start) / (level.z * 0.3));
+    }
+    return saturate(grown * 1.6 - 0.6 * threshold);
 }
 
-// Same as `grass_share` in vegetation_drawer.rs.
-fn grass_share(view_distance: f32) -> f32 {
-    return vegetation.grass_share
-        * pow(min(DENSE_RANGE / max(view_distance, 0.1), 1.0), 1.2);
+fn grass_push(foot: vec3<f32>, seconds_ago: f32, travel: vec2<f32>, view_distance: f32) -> vec2<f32> {
+    let gust = gust_strength(foot.xz + vegetation.camera_offset - travel);
+    var push = vegetation.wind * gust;
+    if view_distance < WAKE_RANGE {
+        push += wake_push(foot, seconds_ago)
+            * (1.0 - smoothstep(WAKE_RANGE * 0.6, WAKE_RANGE, view_distance));
+    }
+    return push;
+}
+
+// Of a place along the blade, from its root. `lean` is already turned.
+fn blade_point(
+    lean: vec2<f32>,
+    height: f32,
+    progress: f32,
+    push: vec2<f32>,
+    time: f32,
+    phase: f32,
+) -> vec3<f32> {
+    let curve = progress * progress * height;
+    let bend = push * (0.55 + 0.2 * sin(time * 5.0 + phase));
+    let strength = length(bend);
+    let limited = bend / max(strength, 0.0001) * (1.0 - exp(-strength));
+    let sideways = (lean + limited) * curve;
+    // The more it leans, the lower its tip.
+    let lowering = 0.4 * dot(lean, lean) / (0.6 + dot(lean, lean)) + 0.35 * dot(limited, limited);
+    return vec3<f32>(
+        sideways.x,
+        height * progress * (1.0 - min(lowering, 0.75) * progress),
+        sideways.y,
+    );
+}
+
+fn luminance_of(color: vec3<f32>) -> f32 {
+    return dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
 }
 
 @vertex
-fn vertex_grass(@builtin(vertex_index) vertex_index: u32, tuft: GrassTuft) -> GrassFragment {
-    let foot = origins[tuft.details >> 24u].xyz + tuft.position;
+fn vertex_grass(
+    @builtin(vertex_index) vertex_index: u32,
+    @builtin(instance_index) instance_index: u32,
+    @location(0) instance: vec4<u32>,
+) -> GrassFragment {
+    let origin = origins[instance_index / TUFTS_PER_PATCH];
+    let level_index = u32(origin.w + 0.5);
+    let level = vegetation.grass_levels[level_index];
+    let patch_size = FINEST_PATCH_SIZE * f32(1u << level_index);
+    let steps = vec2<f32>(f32(instance.x & 0xffffu), f32(instance.x >> 16u));
+    let horizontal = (steps + 0.5) / 65536.0 * patch_size;
+    let foot = origin.xyz
+        + vec3<f32>(horizontal.x, f32(instance.y & 0xffffu) / 256.0, horizontal.y);
+    let ground_slope = unpack4x8snorm(instance.y).zw * 2.0;
+    let tuft = unpack4x8unorm(instance.z);
+    let shape = (instance.z >> 24u) & 3u;
+    let heading = f32(instance.z >> 26u) / 64.0 * FULL_TURN;
+    let tint_root = unpack4x8unorm(instance.w).rgb;
+    let tint = tint_root * tint_root;
+
+    let segments = u32(level.w + 0.5);
+    let vertices_per_blade = 2u * segments + 1u;
+    let corner = vertex_index % vertices_per_blade;
+    let blade = blades[(level_index * SHAPES_PER_LEVEL + shape) * MOST_BLADES
+        + vertex_index / vertices_per_blade];
+    let row = corner / 2u;
+    let is_tip = row == segments;
+    let is_stem = blade.stem > 0.5;
+    let turn = mat2x2<f32>(cos(heading), sin(heading), -sin(heading), cos(heading));
+    let root = turn * blade.root;
+    let lean = turn * blade.lean;
+
+    // The ear of a stem is in its last part.
+    var progress = f32(row) / f32(segments);
+    if is_stem && row > 0u {
+        progress = 1.0 - (1.0 - progress) * 0.39;
+    }
+    var profile = 1.0 - 0.35 * progress;
+    if is_stem {
+        profile = select(0.5, 2.3, row + 1u == segments && row > 0u);
+    }
+    let side = select(f32(corner % 2u) * 2.0 - 1.0, 0.0, is_tip);
+
+    // Now, then in the previous image: where it was, and how much it had grown.
     let view_distance = length(foot);
-    let rank = f32((tuft.details >> 8u) & 0xffu) / 255.0;
-    let dryness = f32((tuft.details >> 16u) & 0xffu) / 255.0;
-    // Tufts sink into the ground before they are left out, so that none appears at once.
-    let grown = saturate((grass_share(view_distance) * 1.125 - rank) * 8.0)
-        * (1.0 - smoothstep(GRASS_RANGE * 0.7, GRASS_RANGE, view_distance));
-    let height = f32(tuft.details & 0xffu) / 255.0 * LARGEST_HEIGHT * grown;
-
-    let blade = vertex_index / VERTICES_PER_BLADE;
-    let corner = vertex_index % VERTICES_PER_BLADE;
-    let seed = (bitcast<u32>(tuft.position.x) ^ (bitcast<u32>(tuft.position.z) << 7u)) + blade * 131u;
-    let is_stem = blade % BLADES_PER_STEM == 0u;
-    let angle = random_share(seed) * FULL_TURN;
-    let outwards = vec2<f32>(cos(angle), sin(angle));
-    let root = outwards * sqrt(random_share(seed + 1u)) * TUFT_RADIUS;
-    let blade_height = height * select(0.55 + 0.5 * random_share(seed + 2u), 1.25, is_stem);
-    let lean = select(0.25 + 0.75 * random_share(seed + 3u), 0.18, is_stem);
-
-    // Three pairs of corners, then the tip.
-    let progress = f32(corner / 2u) / 3.0;
-    let side = select(f32(corner % 2u) * 2.0 - 1.0, 0.0, corner == 6u);
-    let push = air_push(foot, 0.0, vegetation.gust_travel);
-    let previous_push = air_push(foot, vegetation.elapsed, vegetation.previous_gust_travel);
-    let phase = angle + dot(foot.xz + vegetation.camera_offset, vec2<f32>(1.9, 2.3));
-    let bend = push * (0.55 + 0.2 * sin(vegetation.time * 5.0 + phase));
-    let previous_bend = previous_push
-        * (0.55 + 0.2 * sin((vegetation.time - vegetation.elapsed) * 5.0 + phase));
-    let curve = progress * progress * blade_height;
-    let steady = vec3<f32>(
-        root.x + outwards.x * lean * curve,
-        blade_height * progress * (1.0 - 0.3 * lean * progress),
-        root.y + outwards.y * lean * curve,
+    let previous_distance = length(foot + vegetation.camera_movement);
+    let grown = grown_share(view_distance, tuft.y, blade.threshold, level);
+    let previous_grown = grown_share(previous_distance, tuft.y, blade.threshold, level);
+    let full_height = tuft.x * LARGEST_HEIGHT * blade.height;
+    let push = grass_push(foot, 0.0, vegetation.gust_travel, view_distance);
+    let previous_push =
+        grass_push(foot, vegetation.elapsed, vegetation.previous_gust_travel, view_distance);
+    let phase = blade.threshold * FULL_TURN
+        + dot(foot.xz + vegetation.camera_offset, vec2<f32>(1.9, 2.3));
+    let point =
+        blade_point(lean, full_height * grown, progress, push, vegetation.time, phase);
+    let previous_point = blade_point(
+        lean,
+        full_height * previous_grown,
+        progress,
+        previous_push,
+        vegetation.time - vegetation.elapsed,
+        phase,
     );
-    // Bent blades also go down, and never reach the ground.
-    let bent = limited_bend(bend, curve);
-    let previous_bent = limited_bend(previous_bend, curve);
 
-    // Never thinner than a pixel, otherwise it would flicker.
+    // Wider with distance, as there are fewer of them, and never thinner than a pixel. They mostly
+    // face the camera, but not all in the same way.
     let pixel_size =
         2.0 * tan(frame.vertical_field_of_view * 0.5) * view_distance / frame.resolution.y;
-    let ear = select(1.0, select(0.45, 2.1, corner == 4u || corner == 5u), is_stem);
-    let width = max(BLADE_WIDTH * (1.0 - 0.6 * progress) * ear, pixel_size * 0.9);
-    let across = normalize(vec3<f32>(foot.z, 0.0, -foot.x) + vec3<f32>(0.0001, 0.0, 0.0));
-    let widening = across * side * width * 0.5 * saturate(grown * 4.0);
-    let position = foot + steady + widening;
+    let width = max(blade.width * profile * (1.0 + view_distance / 18.0), pixel_size * 1.1);
+    let towards_side = normalize(vec3<f32>(foot.z + 0.0001, 0.0, -foot.x));
+    let own_side = normalize(vec3<f32>(-lean.y + 0.0001, 0.0, lean.x));
+    let across = normalize(
+        towards_side + own_side * select(-0.7, 0.7, dot(own_side, towards_side) >= 0.0),
+    );
+    // Distant ground is drawn with fewer samples: the roots go down to it.
+    let buried = select(0.0, 0.02 + 0.13 * smoothstep(60.0, 220.0, view_distance), row == 0u);
+    let steady = foot
+        + vec3<f32>(root.x, dot(root, ground_slope) - buried, root.y)
+        + across * (side * width * 0.5 * saturate(grown * 4.0));
 
-    var color = mix(GREEN_BLADE, DRY_BLADE, saturate(dryness + 0.35 * progress - 0.15));
-    color = select(color, DRY_BLADE * 1.1, is_stem);
+    let melting = smoothstep(MELTING_START, MELTING_END, view_distance);
+    let hue = saturate(tuft.z + 0.3 * progress - 0.12 + (blade.threshold - 0.5) * 0.35);
+    // Ears are the first to dry.
+    var own_color = mix(GREEN_BLADE, DRY_BLADE, saturate(hue + 0.3 * blade.stem));
+    // As bright as the ground around, then of the same colour.
+    let brightness = clamp(luminance_of(tint) / luminance_of(own_color), 0.5, 1.8);
+    own_color *= mix(1.0, brightness, 0.6);
+    var color = mix(own_color, tint, mix(0.25, 1.0, melting));
     // Less light reaches the foot of the tuft.
-    color *= (0.45 + 0.6 * progress) * (0.85 + 0.3 * random_share(seed + 4u));
-    let melting = smoothstep(GRASS_RANGE * 0.25, GRASS_RANGE * 0.85, view_distance);
+    let shade = (0.45 + 0.65 * progress) * (0.85 + 0.3 * blade.threshold);
+    color *= mix(shade, 1.0, melting);
 
     var fragment: GrassFragment;
-    fragment.position = frame.jittered_view_projection * vec4<f32>(position + bent, 1.0);
+    fragment.position = frame.jittered_view_projection * vec4<f32>(steady + point, 1.0);
     if grown <= 0.0 {
         fragment.position = vec4<f32>(0.0, 0.0, -1.0, 1.0);
     }
     // Close to that of the ground, so that a meadow is lit as a whole and not blade by blade.
-    let lying = vec3<f32>(outwards.x, 0.0, outwards.y) * 0.45 * (1.0 - melting);
-    fragment.normal = normalize(vec3<f32>(0.0, 1.0, 0.0) + lying);
-    fragment.color = mix(color, DISTANT_GRASS, melting);
+    let ground_normal = vec3<f32>(-ground_slope.x, 1.0, -ground_slope.y);
+    let tilt = lean * 0.45 * (1.0 - melting);
+    fragment.normal = normalize(ground_normal + vec3<f32>(tilt.x, 0.0, tilt.y));
+    fragment.color = vec4<f32>(color, GRASS_TRANSMISSION * (1.0 - melting));
     fragment.previous_position =
-        (frame.previous_view_projection * vec4<f32>(position + previous_bent, 1.0)).xyw;
+        (frame.previous_view_projection * vec4<f32>(steady + previous_point, 1.0)).xyw;
     return fragment;
-}
-
-fn limited_bend(bend: vec2<f32>, curve: f32) -> vec3<f32> {
-    let strength = length(bend);
-    let limited = bend / max(strength, 0.0001) * (1.0 - exp(-strength));
-    return vec3<f32>(limited.x, -0.35 * dot(limited, limited), limited.y) * curve;
 }
 
 @fragment
 fn fragment_grass(fragment: GrassFragment) -> GeometryOutput {
     var output: GeometryOutput;
-    output.base_color = vec4<f32>(fragment.color, GRASS_TRANSMISSION);
+    output.base_color = fragment.color;
     output.normal = encode_normal(normalize(fragment.normal));
-    output.material = vec4<f32>(0.9, 0.0, 0.0, 0.0);
+    output.material = vec4<f32>(0.95, 0.0, 0.0, 0.0);
     output.motion = motion_from(fragment.position.xy, fragment.previous_position);
     return output;
 }

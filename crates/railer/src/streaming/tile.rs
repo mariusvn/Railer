@@ -22,7 +22,7 @@ use crate::scenery_objects::{LoadedObject, object_instance};
 use crate::terrain::{
     DisplayedTile, GroundTrack, LoadedTile, TILE_SIZE, TerrainSource, TileCoordinates, finest_level,
 };
-use crate::vegetation::{GrassMask, Planter, TilePlants};
+use crate::vegetation::{GroundPhoto, Planter, TileGrass, TilePlants};
 
 /// To be increased when the sky visibility is computed or stored in another way.
 const SKY_VERSION: u64 = 1;
@@ -65,7 +65,7 @@ pub struct TileVersion {
     /// Already on the graphics card. Only the tall ones in a distant version.
     pub plants: PlantedTile,
     /// Nothing far from the tracks, and for a distant version.
-    pub grass: Option<GrassMask>,
+    pub grass: Option<Arc<TileGrass>>,
     /// Nothing where the sky is open everywhere, and for a distant version.
     pub sky: Option<SkyGrid>,
 }
@@ -131,7 +131,9 @@ impl TileSource {
     pub fn prepare(&self, request: TileRequest) -> anyhow::Result<Vec<TileVersion>> {
         let loaded = self.terrain.load(request.tile, &self.ground_track)?;
         // The trees are the same in both versions, or they would jump when the details arrive.
-        let plants = self.planter.plant(&loaded.displayed);
+        let photo = loaded.textures.image.as_ref();
+        let photo = photo.map(|image| Arc::new(GroundPhoto::new(image)));
+        let plants = self.planter.plant(&loaded.displayed, photo);
         let mut versions = Vec::new();
         if request.needs_distant {
             for place in &loaded.earthworks {
@@ -146,6 +148,9 @@ impl TileSource {
             versions.push(self.build_version(loaded.distant(), plants.tall_only(), false));
         }
         if request.needs_details {
+            if let Some(grass) = &plants.grass {
+                grass.prepare();
+            }
             versions.push(self.build_version(loaded, plants, true));
         }
         Ok(versions)

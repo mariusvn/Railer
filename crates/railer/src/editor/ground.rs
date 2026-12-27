@@ -14,7 +14,7 @@ use crate::renderer::Renderer;
 use crate::terrain::{
     DisplayedTile, EarthworkSlopes, GroundTrack, Terrain, TerrainLoader, TileCoordinates,
 };
-use crate::vegetation::{GrassField, Obstacles, Planter};
+use crate::vegetation::{GrassField, GroundPhoto, Obstacles, Planter};
 
 /// Uploads are spread over several frames.
 const TILES_PER_FRAME: usize = 4;
@@ -97,7 +97,9 @@ impl EditorGround {
                     tile = tile.distant();
                 }
                 renderer.upload_terrain_tile(&tile);
-                garden.plant(&tile.displayed, renderer);
+                let photo = tile.textures.image.as_ref();
+                let photo = photo.map(|image| Arc::new(GroundPhoto::new(image)));
+                garden.plant(&tile.displayed, photo, renderer);
                 self.terrain.insert(tile.displayed);
                 self.tiles.insert(coordinates, is_detailed);
             }
@@ -131,7 +133,8 @@ impl EditorGround {
                 break;
             };
             if let Some(tile) = self.terrain.tile(tile) {
-                garden.plant(tile, renderer);
+                let photo = garden.grass_field.photo(tile.coordinates);
+                garden.plant(tile, photo, renderer);
             }
         }
         self.garden = Some(garden);
@@ -158,13 +161,8 @@ impl Garden {
             &followed.scenery.vegetation,
             Obstacles::new(followed.file, followed.track, followed.scenery),
         );
-        let grass_field = match old {
-            Some(mut old) => {
-                old.grass_field.change_planter(&planter);
-                old.grass_field
-            }
-            None => GrassField::new(&planter),
-        };
+        // The tiles keep their grass until they are planted again.
+        let grass_field = old.map(|old| old.grass_field).unwrap_or_default();
         let mut waiting: Vec<TileCoordinates> = terrain.loaded_tiles().collect();
         // The nearest is taken first, from the end.
         waiting.sort_by(|first, second| {
@@ -187,8 +185,13 @@ impl Garden {
                     && are_same(&self.scenery.buildings, &followed.scenery.buildings)))
     }
 
-    fn plant(&mut self, tile: &DisplayedTile, renderer: &mut Renderer) {
-        let mut plants = self.planter.plant(tile);
+    fn plant(
+        &mut self,
+        tile: &DisplayedTile,
+        photo: Option<Arc<GroundPhoto>>,
+        renderer: &mut Renderer,
+    ) {
+        let mut plants = self.planter.plant(tile, photo);
         self.grass_field
             .insert(plants.coordinates, plants.grass.take());
         renderer.upload_tile_plants(plants);

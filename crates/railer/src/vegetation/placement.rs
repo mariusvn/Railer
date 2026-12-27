@@ -11,7 +11,8 @@ use bytemuck::{Pod, Zeroable};
 use glam::DVec2;
 use railer_sim::format::scenery::VegetationArea;
 
-use super::grass::{GrassMask, has_grass};
+use super::grass::GRASS_CORRIDOR;
+use super::grass_cover::{GroundPhoto, TOWN_REACH, TileGrass};
 use super::noise::{RandomValues, hash, smooth_noise};
 use super::obstacles::{Obstacles, bounds, contains, edges, to_world};
 use super::species::{KINDS, PlantKind, SPECIES, first_variant, species_index};
@@ -73,7 +74,7 @@ pub struct TilePlants {
     /// Rows from north to south.
     pub cells: Vec<PlantCell>,
     /// Nothing far from the tracks.
-    pub grass: Option<GrassMask>,
+    pub grass: Option<Arc<TileGrass>>,
 }
 
 /// Plants of an area that are laid out together.
@@ -84,19 +85,20 @@ struct PlantGroup {
     row_spacing: Option<f64>,
 }
 
-struct PlantedArea {
+pub(super) struct PlantedArea {
     id: i64,
     outline: Vec<DVec2>,
     low: DVec2,
     high: DVec2,
     groups: Vec<PlantGroup>,
-    grass_share: f64,
+    /// Left by its plants.
+    pub(super) grass_share: f64,
 }
 
 /// Knows the areas and the obstacles of a route.
 pub struct Planter {
-    areas: Vec<PlantedArea>,
-    pub(super) obstacles: Arc<Obstacles>,
+    areas: Arc<[PlantedArea]>,
+    obstacles: Obstacles,
 }
 
 struct Candidate {
@@ -115,11 +117,12 @@ impl Planter {
                 .iter()
                 .filter_map(|area| PlantedArea::new(area))
                 .collect(),
-            obstacles: Arc::new(obstacles),
+            obstacles,
         }
     }
 
-    pub fn plant(&self, tile: &DisplayedTile) -> TilePlants {
+    /// Without a photo, the grass is spread at random.
+    pub fn plant(&self, tile: &DisplayedTile, photo: Option<Arc<GroundPhoto>>) -> TilePlants {
         let corner = tile.coordinates.corner();
         let largest_crown = SPECIES
             .iter()
@@ -147,13 +150,13 @@ impl Planter {
             }
         }
         let (instances, cells) = sort_into_cells(plants);
-        let grass = has_grass(tile, &self.obstacles).then(|| {
-            GrassMask::new(tile, |position| {
-                areas
-                    .iter()
-                    .find(|area| area.contains(position))
-                    .map_or(1.0, |area| area.grass_share)
-            })
+        let has_grass = self
+            .obstacles
+            .has_track_near(corner, corner + TILE_SIZE, GRASS_CORRIDOR);
+        let grass = has_grass.then(|| {
+            let obstacles = self.obstacles.near(corner, corner + TILE_SIZE, TOWN_REACH);
+            let areas = Arc::clone(&self.areas);
+            Arc::new(TileGrass::new(tile, photo, obstacles, areas))
         });
         TilePlants {
             coordinates: tile.coordinates,
@@ -263,7 +266,7 @@ impl PlantedArea {
         })
     }
 
-    fn contains(&self, position: DVec2) -> bool {
+    pub(super) fn contains(&self, position: DVec2) -> bool {
         position.cmpge(self.low).all()
             && position.cmple(self.high).all()
             && contains(&self.outline, position)
