@@ -64,7 +64,8 @@ const TRACK: &str = r#"(
         (id: 5, name: "C5", kind: ProtectedStop, segment: 1, distance: 4100, direction: Forward, mount: Left, shows_reduced_speed: 30),
         (id: 7, name: "S7", kind: Block, segment: 2, distance: 1500, direction: Forward, mount: Left),
         (id: 9, name: "Cv9", kind: Shunting, segment: 3, distance: 480, direction: Forward, mount: Left),
-        (id: 2, name: "S2", kind: Block, segment: 1, distance: 2400, direction: Backward, mount: Right),
+        (id: 2, name: "S2", kind: Block, segment: 1, distance: 2400, direction: Backward, mount: Above),
+        (id: 11, name: "Cv11", kind: Shunting, segment: 1, distance: 4185, direction: Forward, mount: Right),
         (id: 4, name: "Cv4", kind: Shunting, segment: 3, distance: 150, direction: Backward, mount: Left),
     ],
 )"#;
@@ -120,6 +121,18 @@ fn aspects<const COUNT: usize>(world: &World, signals: [u32; COUNT]) -> [&str; C
     signals.map(|signal| world.signalling.aspect(SignalId(signal)).name.as_str())
 }
 
+fn passed_aspects<'a>(world: &'a World, events: &[Event]) -> Vec<&'a str> {
+    events
+        .iter()
+        .filter_map(|event| match *event {
+            Event::SignalPassed { aspect, .. } => {
+                Some(world.signalling.aspect_at(aspect).name.as_str())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn signals_close_behind_a_train_and_open_one_block_later() {
     let mut world = world();
@@ -129,16 +142,7 @@ fn signals_close_behind_a_train_and_open_one_block_later() {
     assert_eq!(aspects(&world, [1, 3, 5, 7]), ["Voie libre"; 4]);
 
     let events = drive_to(&mut world, NORTHBOUND, 1100.0);
-    let passed: Vec<(SignalId, &str)> = events
-        .iter()
-        .filter_map(|event| match *event {
-            Event::SignalPassed { signal, aspect, .. } => {
-                Some((signal, world.signalling.aspect_at(aspect).name.as_str()))
-            }
-            _ => None,
-        })
-        .collect();
-    assert_eq!(passed, [(SignalId(1), "Voie libre")]);
+    assert_eq!(passed_aspects(&world, &events), ["Voie libre"]);
     assert_eq!(aspects(&world, [1, 3]), ["Sémaphore", "Voie libre"]);
 
     drive_to(&mut world, NORTHBOUND, 2600.0);
@@ -227,6 +231,21 @@ fn a_trip_opens_its_way_up_to_its_last_platform() {
     ];
     assert_eq!(aspects(&world, [1, 3, 5, 9]), way_to_siding);
 
+    // The shunting signal opens for the train, but is not for its driver.
+    let mut events = drive_to(&mut world, NORTHBOUND, 4150.0);
+    assert_eq!(
+        aspects(&world, [5, 11, 9]),
+        ["Carré", "Manœuvre", "Carré violet"]
+    );
+    let train = &world.trains[&NORTHBOUND];
+    let next_signal = world
+        .signalling
+        .next_signal(&train.path, train.front_distance());
+    assert_eq!(next_signal.unwrap().0, SignalId(9));
+    events.extend(drive_to(&mut world, NORTHBOUND, 4300.0));
+    let passed = passed_aspects(&world, &events);
+    assert_eq!(passed, way_to_siding[..3]);
+
     drive_to(&mut world, NORTHBOUND, 4640.0);
     assert_eq!(aspects(&world, [5, 9]), ["Carré", "Carré violet"]);
     // Back before the signal: its route is asked again.
@@ -235,4 +254,46 @@ fn a_trip_opens_its_way_up_to_its_last_platform() {
     // Too far: whatever happens, nothing opens past the end of the trip.
     drive_to(&mut world, NORTHBOUND, 4690.0);
     assert_eq!(aspects(&world, [9]), ["Carré violet"]);
+}
+
+/// Needs the signals of the real route.
+#[test]
+fn free_ways_of_the_real_route_never_slow_a_train() {
+    let platforms = [
+        ("Vic-Mireval 1 to Sète B", [2, 6], vec!["Avertissement"]),
+        (
+            "Vic-Mireval 1 to Sète A",
+            [2, 5],
+            vec!["Ralentissement 30", "Rappel 30 et avertissement"],
+        ),
+        ("Sète C to Vic-Mireval 2", [7, 1], vec![]),
+    ];
+    for (name, calls, last_aspects) in platforms {
+        let file = read_file(&content("routes/vic_mireval_sete/track.ron")).unwrap();
+        let mut world = World::with_signalling(
+            Track::new(&file).unwrap(),
+            read_file(&content("signalling/france.ron")).unwrap(),
+        );
+        let calls = calls.map(|platform| PlatformCall {
+            platform: PlatformId(platform),
+            is_stop: true,
+        });
+        let trip = Trip::find(&world.track, &calls, 72.8).unwrap();
+        let start_distance = trip.start_distance().unwrap();
+        let end_distance = trip.stops[1].end_distance - 2.0;
+        world
+            .trains
+            .insert(NORTHBOUND, train(trip.path, start_distance));
+        let events = drive_to(&mut world, NORTHBOUND, end_distance);
+        let passed = passed_aspects(&world, &events);
+        assert!(passed.len() >= 8, "{name}: {passed:?}");
+        assert!(passed.ends_with(&last_aspects), "{name}: {passed:?}");
+        let before = &passed[..passed.len() - last_aspects.len()];
+        assert!(
+            before
+                .iter()
+                .all(|aspect| ["Voie libre", "Jaune clignotant"].contains(aspect)),
+            "{name}: {passed:?}"
+        );
+    }
 }

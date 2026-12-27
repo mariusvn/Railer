@@ -8,7 +8,7 @@ mod sections;
 use std::collections::{BTreeMap, HashMap};
 
 use crate::format::signalling::{Aspect, AspectIndex, SignallingFile};
-use crate::format::track::{NodeId, SignId, SignalId};
+use crate::format::track::{NodeId, SegmentId, SignId, SignalId};
 use crate::track::{Path, Track};
 use crate::train::{Train, TrainId};
 use crate::world::Event;
@@ -61,6 +61,26 @@ pub struct RouteState {
     pub exit: Option<SignalId>,
     /// False while its switches move. The entry signal opens afterwards.
     pub is_locked: bool,
+}
+
+/// What a signal protects: from it to the next one that trains obey, by the switches as they stand.
+/// They all are set for their through branch before any train runs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SignalBlock {
+    /// In the order they are met.
+    pub stretches: Vec<BlockStretch>,
+    /// Those that the block goes through.
+    pub switches: Vec<NodeId>,
+    /// Missing at the end of the track, or at a switch set for its other branch.
+    pub end_signal: Option<SignalId>,
+}
+
+/// Distances from the start of the segment, whatever the direction of the signal.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BlockStretch {
+    pub segment: SegmentId,
+    pub start_distance: f64,
+    pub end_distance: f64,
 }
 
 pub struct Signalling {
@@ -120,17 +140,31 @@ impl Signalling {
             .unwrap_or(&UNLIT)
     }
 
-    /// The first one that faces a train past this distance along its path, and the metres left.
+    /// The first one that a train obeys past this distance along its path, and the metres left.
     pub fn next_signal(&self, path: &Path, front_distance: f64) -> Option<(SignalId, f64)> {
         self.signals
             .between(path, front_distance, path.length())
-            .next()
+            .find(|&(index, _)| self.is_obeyed(index))
             .map(|(index, distance)| (self.signal_ids[index], distance - front_distance))
     }
 
     /// Missing when nothing drives the switches: no rules, or no signals.
     pub fn switch_position(&self, node: NodeId) -> Option<SwitchState> {
         self.interlocking.as_ref()?.switch(node)
+    }
+
+    /// On the track these signals were made from. Missing without rules, or for an unknown signal.
+    pub fn block(&self, track: &Track, signal: SignalId) -> Option<SignalBlock> {
+        let index = *self.signal_indices.get(&signal)?;
+        let interlocking = self.interlocking.as_ref()?;
+        Some(interlocking.signal_block(track, &self.signals, index))
+    }
+
+    /// Shunting signals open for a train that runs past them, but say nothing to its driver.
+    fn is_obeyed(&self, signal: usize) -> bool {
+        self.interlocking
+            .as_ref()
+            .is_none_or(|interlocking| !interlocking.is_run_past(signal))
     }
 
     /// Those set, or being set, ahead of the trains.
@@ -162,7 +196,8 @@ impl Signalling {
         if let Some(interlocking) = &self.interlocking {
             let passed = self
                 .signals
-                .between(&train.path, from_distance, to_distance);
+                .between(&train.path, from_distance, to_distance)
+                .filter(|&(index, _)| self.is_obeyed(index));
             events.extend(passed.map(|(index, _)| Event::SignalPassed {
                 train: id,
                 signal: self.signal_ids[index],

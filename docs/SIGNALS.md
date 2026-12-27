@@ -45,8 +45,8 @@ signs: [
 `content/signalling/france.ron` holds what depends on the country, so that another one is another file (`railer-sim/src/format/signalling.rs`):
 
 - the **aspects**: name, lamps lit, steady or flashing, and what they ask of the driver: `stop` (`Absolute` or `ThenOnSight`), speed at the signal, speed to reach at the next one, whether the next one may be closed, whether the cab repeats it;
-- the **rules** that choose an aspect, tried in order. Each has conditions, all needed: `kinds` of signal, `route` (`Closed`, `Set`), `block` (`Free`, `Occupied`), `next` (names of aspects of the next signal), `next_is_short` (the next block is shorter than the braking distance from the speed of the line), `diverging_speed` (the route takes a switch by its diverging branch, limited to this speed at most), `shows_reduced_speed` (the signal has the lamps for this speed). Each kind of signal needs a last rule without conditions;
-- `switch_seconds`, the time a switch takes to move; `warning_deceleration`, which gives the braking distance; `usual_side`, where the signals of the usual direction stand.
+- the **rules** that choose an aspect, tried in order. Each has conditions, all needed: `kinds` of signal, `route` (`Closed`, `Set`), `block` (`Free`, `Occupied`), `next` (names of aspects of the next signal), `next_is_short` (the next block is shorter than the braking distance, from the fastest speed that the limits in it leave possible at its entrance), `diverging_speed` (the route takes a switch by its diverging branch, limited to this speed at most), `shows_reduced_speed` (the signal has the lamps for this speed). Each kind of signal needs a last rule without conditions;
+- `switch_seconds`, the time a switch takes to move; `warning_deceleration`, which gives the braking distance; `usual_side`, where the signals of the usual direction stand. A signal above the track takes its direction from the nearest ones that stand beside it.
 
 The speed of a diverging branch is the lowest speed limit of `track.ron` on it, near the switch. Without a limit there, the route does not count as diverging.
 
@@ -57,7 +57,7 @@ The speed of a diverging branch is the lowest speed limit of `track.ron` on it, 
 | Carré | `red_1`, `red_2` | stop, never pass | yes |
 | Carré violet | `violet` | stop, never pass | yes |
 | Sémaphore | `red_1`, `eyelet` | stop, then on sight | yes |
-| Manœuvre | `white` | 30 km/h, on sight | yes |
+| Manœuvre | `white` | 30 km/h, on sight; nothing from a train that runs past it | yes, unless run past |
 | Avertissement | `yellow_1`, `eyelet` | be able to stop at the next signal | yes |
 | Jaune clignotant | `yellow_1` flashing, `eyelet` | the same, for the signal after the next one | yes |
 | Ralentissement 30 or 60 | `slow_1`, `slow_2` (flashing for 60), `eyelet` | this speed at the next signal | yes |
@@ -68,8 +68,9 @@ The speed of a diverging branch is the lowest speed limit of `track.ron` on it, 
 
 - The **eyelet** (œilleton, bluish white) tells a sémaphore from a carré that has lost a lamp: one red lamp with the eyelet is a sémaphore, without it the driver treats it as a carré. It is lit for everything but a carré. That it also stays lit with open aspects is deduced from article 112, not stated.
 - An avertissement stands 1,500 m before a signal on a level line at 160 km/h, hence 0.66 m/s². The jaune clignotant only shows when the next block is shorter than that.
-- Switches for 40 km/h also get the signals for 30, which is the only lower step there is (estimated).
-- A signal that announces a rappel without having the lamps of a ralentissement shows an avertissement (our choice: the real line has speed signs there).
+- A diverging route limited to 70 km/h at most shows the speed that the signal has lamps for: 30 for switches at 40, and also for a route at 60 from a signal that only has the lamps for 30, such as C771 (estimated).
+- Low violet signals on the main tracks (Cv755, Cv779, Cv781, Cv796, Cv798) are there for trains that are pushed back, and do not concern the drivers of the others (article 222). They open with the route of a train that runs past them, white, but no signal announces them, no event is sent and `next_signal` leaves them out.
+- A signal without the lamps for the rappel that follows it shows an avertissement (our choice: the real line has speed signs there).
 - Two rappels in a row: the first one also shows an avertissement (our choice, the rules do not describe it).
 - Green flashing only exists above 160 km/h and is left out. So are the flashing red and flashing white lamps.
 - In reality, most signals for the wrong direction of an IPCS track are dark until trains run that way. Here they show their closed aspect.
@@ -81,8 +82,8 @@ Sources, read in December 2026: [SNCF regulation S1A, signals on the ground (200
 `World::with_signalling(track, rules)` runs all this. `World::new(track)`, or a track without signals, runs none of it: no route, no aspect, no switch to show.
 
 1. **Detection sections** are computed when the track loads: the track is cut at each signal and around each switch, up to its fouling point. That is where the middles of the two branches are 3.5 m apart, plus 4 m for the longest overhang, or a signal if one comes first. Two switches that share a short crossover keep half of it each. A section is occupied from the first axle of a train to its rear buffers: a signal must not close before the first axle meets it. Occupation comes from the position of the trains at each step.
-2. **Block**: from a signal to the next one of the same direction, by the switches as they stand. A block signal works alone. It is closed when the track is kept for a train that runs the other way. If it does not stand on the `usual_side`, it only opens for a train whose route leads to it.
-3. **Routes** go from one `ProtectedStop` or `Shunting` signal to the next one, along the path of the train. A route can be set when its first block is free and kept for no other train. Past the first block, trains may follow one another in the same direction, never in the other one.
+2. **Block**: from a signal to the next one of the same direction, by the switches as they stand. A block signal works alone. It is closed when the track is kept for a train that runs the other way. If it is not for the usual direction of the track, it only opens for a train whose route leads to it.
+3. **Routes** go from one `ProtectedStop` or `Shunting` signal to the next `ProtectedStop`, or to the signal that ends the trip, along the path of the train. They go past the shunting signals in between. A route can be set when its first block is free and kept for no other train. Past the first block, trains may follow one another in the same direction, never in the other one.
 4. **Interlocking**: setting a route moves its switches (`switch_seconds`), then locks them. An occupied or locked switch never moves. Once the first axle has passed the signal, it closes, and the train keeps what lies from its rear to the next protected signal: sections are released one by one behind it. A switch that a train runs onto without a route, after passing a closed signal or going back, follows its path at once if no other train holds it.
 5. **Aspects** are computed from the farthest signal back to the nearest, only when a train changes section, a switch arrives or a route is asked.
 6. **Dispatcher**: the routes along the path of each train are asked 5 km ahead and for four signals at least. A train that has just been placed finds them set. The stop signal of the last platform of a trip stays closed, and all those after it: the last one along the platform past the length of the train, or else the first one after the platform. It has to be a `ProtectedStop` or `Shunting` signal. An intermediate stop does not close anything. A train that goes back before a signal gets its route again.
@@ -107,6 +108,7 @@ Signalling::aspect(SignalId) -> &Aspect            // name, lamps, meaning; no l
 Signalling::aspect_at(AspectIndex) -> &Aspect      // of an event
 Signalling::switch_position(NodeId) -> Option<SwitchState> // position, moved_share from 0 to 1, is_locked; None without rules
 SwitchState::diverging_share() -> f64              // from 0, through, to 1, diverging
+Signalling::block(&Track, SignalId) -> Option<SignalBlock> // stretches, switches, end_signal
 Signalling::routes() -> iterator of RouteState     // train, entry and exit signals, is_locked
 Signalling::next_signal(path, front_distance) -> Option<(SignalId, metres)>
 Train: signal_repetition(), speed_control()        // states to show and to hear
