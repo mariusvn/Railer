@@ -25,6 +25,7 @@ fn mesh_output(fragment: MeshFragment, front_facing: bool) -> GeometryOutput {
     }
     // Puddles stay in place: they would slide on the roof of a train.
     flags |= fragment.is_model * FLAG_NO_PUDDLE;
+    flags |= select(0u, FLAG_IN_SALOON, (fragment.surface.x & SURFACE_IS_IN_SALOON) != 0u);
 
     var output: GeometryOutput;
     output.base_color = vec4<f32>(base_color, 0.0);

@@ -50,7 +50,7 @@ fn fragment_lighting(@builtin(position) position: vec4<f32>) -> @location(0) vec
         material.x,
         sun_visible,
         ambient_occlusion,
-        surroundings(surface_position, normal),
+        surroundings_of_surface(surface_position, normal, (flags & FLAG_IN_SALOON) != 0u),
     );
     var color = light.diffuse + light.specular * mix(1.0, LEAF_SHINE, leaf_share);
     if is_leaf {

@@ -241,6 +241,7 @@ impl BindGroupLayouts {
 pub struct LightPasses {
     pub atmosphere: Atmosphere,
     pub sky_visibility: SkyVisibility,
+    pub cab_light: CabLight,
     pub lamps: Lamps,
     pub shadows: Shadows,
     pub fog: VolumetricFog,
@@ -258,10 +259,18 @@ pub struct LightPasses {
 impl LightPasses {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, level: &QualityLevel) -> Self {
         let sky_visibility = SkyVisibility::new(device);
+        let cab_light = CabLight::new(device);
         let lamps = Lamps::new(device);
         Self {
-            atmosphere: Atmosphere::new(device, &sky_visibility, &lamps, level.fog_grid_size),
+            atmosphere: Atmosphere::new(
+                device,
+                &sky_visibility,
+                &cab_light,
+                &lamps,
+                level.fog_grid_size,
+            ),
             sky_visibility,
+            cab_light,
             lamps,
             shadows: Shadows::new(device, level.shadow_map_size, level.shadow_cascade_count),
             fog: VolumetricFog::new(device, level.fog_grid_size),
@@ -282,6 +291,7 @@ impl LightPasses {
         self.atmosphere = Atmosphere::new(
             device,
             &self.sky_visibility,
+            &self.cab_light,
             &self.lamps,
             level.fog_grid_size,
         );
@@ -404,6 +414,7 @@ impl Pipelines {
             terrain,
             vegetation,
             sky_visibility: _,
+            cab_light: _,
             lamps: _,
         } = light_passes;
         let create_module = |file_names: &[&'static str]| sources.create_module(device, file_names);
@@ -644,6 +655,7 @@ impl Pipelines {
                     "shadows.wgsl",
                     "geometry_buffer.wgsl",
                     "surface_lighting.wgsl",
+                    "cab_light.wgsl",
                     "vegetation_light.wgsl",
                     "lighting.wgsl",
                 ],
@@ -660,6 +672,7 @@ impl Pipelines {
                     "shadows.wgsl",
                     "geometry_buffer.wgsl",
                     "surface_lighting.wgsl",
+                    "cab_light.wgsl",
                     "vegetation_light.wgsl",
                     "lighting.wgsl",
                 ],
@@ -711,6 +724,7 @@ impl Pipelines {
                         "sky_visibility.wgsl",
                         "geometry_buffer.wgsl",
                         "surface_lighting.wgsl",
+                        "cab_light.wgsl",
                         "lit_surface.wgsl",
                         "reflections.wgsl",
                         "reflections_apply.wgsl",
@@ -741,6 +755,7 @@ impl Pipelines {
                     "shadows.wgsl",
                     "geometry_buffer.wgsl",
                     "surface_lighting.wgsl",
+                    "cab_light.wgsl",
                     "lamps.wgsl",
                     "mesh.wgsl",
                     "model_surfaces.wgsl",
