@@ -12,12 +12,12 @@ use railer_import::laying::edit::{
 use railer_import::laying::{
     DEFAULT_RAIL_HEIGHT_ABOVE_GROUND, LayingOptions, LayingSources, lay_tracks, select_line_tracks,
 };
-use railer_import::{Area, Building, ImportedFeatures, Track as SourceTrack};
-use railer_sim::format::imported_buildings::rounded_length;
+use railer_import::{Area, ImportedFeatures, Track as SourceTrack};
+use railer_sim::format::imported_scenery::rounded;
 use railer_sim::format::route::SourceCredit;
 use railer_sim::format::scenery::{
-    CatenaryRange, Earthworks, GeneratedBuilding, MastKind, ObjectHeight, PlacedObject,
-    SceneryFile, SceneryId, SourceReference, VegetationArea,
+    CatenaryRange, Earthworks, GeneratedBuilding, ImportedElement, MastKind, ObjectHeight,
+    PlacedObject, SceneryFile, SceneryId, SourceReference, VegetationArea,
 };
 use railer_sim::format::track::{
     CantPoint, Node, NodeId, NodeKind, Platform, PlatformId, Segment, SegmentEnd, SegmentId, Side,
@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use super::document::RouteContent;
 use super::elements::ElementId;
 use super::layers::Layers;
+use super::survey::{Survey, plan};
 
 /// Shorter pieces of a speed limit or of a bridge are left out when another one replaces it.
 const SHORTEST_SECTION: f64 = 0.01;
@@ -38,6 +39,11 @@ const DRAWING_MARGIN: f64 = 50.0;
 const LARGEST_FOOTPRINT_DISTANCE: f64 = 20.0;
 /// Buildings without a height in the source.
 const USUAL_BUILDING_HEIGHT: f64 = 6.0;
+/// From the tracks to the areas of vegetation that are imported, in metres: trees are drawn up to
+/// there.
+const LARGEST_VEGETATION_DISTANCE: f64 = 5000.0;
+/// Between two places from which this distance is measured, in metres.
+const TRACK_STEP: f64 = 100.0;
 /// Starts the station of the platforms that carry the catenary. See `edit_track`.
 const CARRIER: &str = "\u{1}catenary ";
 
@@ -182,6 +188,8 @@ pub enum EditCommand {
     /// Adds new buildings, updates the ones the author did not touch, and leaves out the ones the
     /// author deleted.
     ImportBuildings {},
+    /// The same for areas of vegetation, around the track.
+    ImportVegetation {},
     AddBuilding {
         footprint: Vec<[f64; 2]>,
         height: f64,
@@ -273,6 +281,7 @@ impl EditCommand {
             Self::ChangeObject { .. } => "Object changed",
             Self::MoveObjectToFootprint { .. } => "Object moved to its footprint",
             Self::ImportBuildings {} => "Buildings imported",
+            Self::ImportVegetation {} => "Vegetation imported",
             Self::AddBuilding { .. } => "Building added",
             Self::ChangeBuilding { .. } => "Building changed",
             Self::AddVegetation { .. } => "Vegetation added",
@@ -542,8 +551,12 @@ impl EditCommand {
             } => scenery.vegetation.push(Arc::new(VegetationArea {
                 id,
                 outline: outline.clone(),
+                holes: Vec::new(),
                 plants: plants.clone(),
                 plants_per_hectare: *plants_per_hectare,
+                source: None,
+                is_edited: false,
+                priority: 0,
             })),
             Self::AddCatenary {
                 segment,
@@ -599,6 +612,10 @@ impl EditCommand {
                 import_buildings(scenery, layers, outcome)?;
                 add_credits(content, layers);
             }
+            Self::ImportVegetation {} => {
+                import_vegetation(scenery, &content.track, layers, outcome)?;
+                add_credits(content, layers);
+            }
             Self::ChangeBuilding {
                 building,
                 footprint,
@@ -629,6 +646,7 @@ impl EditCommand {
                 replace(&mut area.outline, outline);
                 replace(&mut area.plants, plants);
                 replace(&mut area.plants_per_hectare, plants_per_hectare);
+                area.is_edited = true;
             }
             Self::ChangeCatenary {
                 catenary,
@@ -930,11 +948,11 @@ fn add_node(track: &mut TrackFile, kind: NodeKind) {
 
 fn delete_scenery(scenery: &mut SceneryFile, id: SceneryId) -> anyhow::Result<()> {
     let count = scenery.ids().count();
-    let deleted_feature = scenery
-        .buildings
-        .iter()
-        .find(|building| building.id == id)
-        .and_then(|building| building.source.clone());
+    let building = scenery.buildings.iter().find(|known| known.id == id);
+    let area = scenery.vegetation.iter().find(|known| known.id == id);
+    let deleted_feature = building
+        .and_then(|building| building.source.clone())
+        .or_else(|| area.and_then(|area| area.source.clone()));
     scenery.deleted_features.extend(deleted_feature);
     scenery.objects.retain(|object| object.id != id);
     scenery.buildings.retain(|building| building.id != id);
@@ -953,70 +971,151 @@ fn import_buildings(
     layers: &Layers,
     outcome: &mut EditOutcome,
 ) -> anyhow::Result<()> {
-    let sources: Vec<(&str, &[Building])> = layers
-        .features()
-        .filter(|(_, features)| !features.buildings.is_empty())
-        .map(|(source, features)| (source, features.buildings.as_slice()))
+    let mut imported = Vec::new();
+    for (source, features) in layers.features() {
+        for feature in &features.buildings {
+            imported.push(GeneratedBuilding {
+                id: SceneryId(0),
+                footprint: rounded_outline(&feature.footprint),
+                holes: rounded_outlines(&feature.holes),
+                height: feature
+                    .height
+                    .map(rounded)
+                    .filter(|height| *height > 0.0)
+                    .unwrap_or(USUAL_BUILDING_HEIGHT),
+                source: Some(SourceReference {
+                    source: source.to_owned(),
+                    feature: feature.identifier.clone(),
+                }),
+                is_edited: false,
+                usage: feature.usage.clone(),
+            });
+        }
+    }
+    ensure!(!imported.is_empty(), "no building was imported");
+    scenery.buildings = import_elements(
+        scenery,
+        layers,
+        &scenery.buildings,
+        imported,
+        "buildings",
+        outcome,
+    );
+    scenery.imported_buildings = None;
+    Ok(())
+}
+
+fn import_vegetation(
+    scenery: &mut SceneryFile,
+    track: &Arc<TrackFile>,
+    layers: &Layers,
+    outcome: &mut EditOutcome,
+) -> anyhow::Result<()> {
+    let survey = Survey::new(track)?;
+    let track_places: Vec<DVec2> = track
+        .segments
+        .iter()
+        .flat_map(|segment| survey.samples(segment.id, 0.0, segment.length(), TRACK_STEP))
+        .map(|sample| plan(sample.pose.position))
         .collect();
-    ensure!(!sources.is_empty(), "no building was imported");
-    let deleted: HashSet<&SourceReference> = scenery.deleted_features.iter().collect();
-    let mut known: HashMap<SourceReference, Arc<GeneratedBuilding>> = HashMap::new();
-    let mut buildings = Vec::new();
-    for building in &scenery.buildings {
-        match &building.source {
-            Some(source) if sources.iter().any(|(id, _)| *id == source.source) => {
-                known.insert(source.clone(), Arc::clone(building));
+    let is_seen = |outline: &[DVec2]| {
+        let (minimum, maximum) = bounds_of(outline);
+        track_places.is_empty()
+            || track_places.iter().any(|place| {
+                place.distance(place.clamp(minimum, maximum)) <= LARGEST_VEGETATION_DISTANCE
+            })
+    };
+    let mut imported = Vec::new();
+    for (source, features) in layers.features() {
+        let seen_areas = features
+            .vegetation
+            .iter()
+            .filter(|area| is_seen(&area.outline));
+        for feature in seen_areas {
+            imported.push(VegetationArea {
+                id: SceneryId(0),
+                outline: rounded_outline(&feature.outline),
+                holes: rounded_outlines(&feature.holes),
+                plants: feature.planting.plants.clone(),
+                plants_per_hectare: rounded(feature.planting.plants_per_hectare),
+                source: Some(SourceReference {
+                    source: source.to_owned(),
+                    feature: feature.identifier.clone(),
+                }),
+                is_edited: false,
+                priority: feature.planting.priority,
+            });
+        }
+    }
+    ensure!(
+        !imported.is_empty(),
+        "no vegetation was imported around the track"
+    );
+    scenery.vegetation = import_elements(
+        scenery,
+        layers,
+        &scenery.vegetation,
+        imported,
+        "areas of vegetation",
+        outcome,
+    );
+    scenery.imported_vegetation = None;
+    Ok(())
+}
+
+/// The elements of a kind after an import. Each imported one has a source, and no id yet. `name` is
+/// that of several elements.
+fn import_elements<T: ImportedElement>(
+    scenery: &SceneryFile,
+    layers: &Layers,
+    placed: &[Arc<T>],
+    imported: Vec<T>,
+    name: &str,
+    outcome: &mut EditOutcome,
+) -> Vec<Arc<T>> {
+    let mut known: HashMap<SourceReference, Arc<T>> = HashMap::new();
+    let mut elements = Vec::new();
+    {
+        let sources: HashSet<&str> = imported
+            .iter()
+            .filter_map(|element| Some(element.source()?.source.as_str()))
+            .collect();
+        for element in placed {
+            match element.source() {
+                Some(source) if sources.contains(source.source.as_str()) => {
+                    known.insert(source.clone(), Arc::clone(element));
+                }
+                // Drawn by hand, or from a source that is not here to update it.
+                _ => elements.push(Arc::clone(element)),
             }
-            // Drawn by hand, or from a source that is not here to update it.
-            _ => buildings.push(Arc::clone(building)),
         }
     }
 
+    let deleted: HashSet<&SourceReference> = scenery.deleted_features.iter().collect();
     let mut next_id = next_scenery_id(scenery);
-    let mut added_count = 0;
-    let mut kept_count = 0;
-    for (source, features) in sources {
-        for feature in features {
-            let reference = SourceReference {
-                source: source.to_owned(),
-                feature: feature.identifier.clone(),
-            };
-            if deleted.contains(&reference) {
-                continue;
-            }
-            let previous = known.remove(&reference);
-            if let Some(edited) = previous.as_ref().filter(|building| building.is_edited) {
-                buildings.push(Arc::clone(edited));
+    let (mut added_count, mut kept_count, mut deleted_count) = (0, 0, 0);
+    for mut element in imported {
+        let Some(source) = element.source() else {
+            continue;
+        };
+        if deleted.contains(source) {
+            deleted_count += 1;
+            continue;
+        }
+        match known.remove(source) {
+            Some(edited) if edited.is_edited() => {
+                elements.push(edited);
                 kept_count += 1;
                 continue;
             }
-            let id = previous.map_or_else(
-                || {
-                    added_count += 1;
-                    let id = next_id;
-                    next_id.0 += 1;
-                    id
-                },
-                |building| building.id,
-            );
-            buildings.push(Arc::new(GeneratedBuilding {
-                id,
-                footprint: rounded_outline(&feature.footprint),
-                holes: feature
-                    .holes
-                    .iter()
-                    .map(|hole| rounded_outline(hole))
-                    .collect(),
-                height: feature
-                    .height
-                    .map(rounded_length)
-                    .filter(|height| *height > 0.0)
-                    .unwrap_or(USUAL_BUILDING_HEIGHT),
-                source: Some(reference),
-                is_edited: false,
-                usage: feature.usage.clone(),
-            }));
+            Some(previous) => element.set_id(previous.id()),
+            None => {
+                element.set_id(next_id);
+                next_id.0 += 1;
+                added_count += 1;
+            }
         }
+        elements.push(Arc::new(element));
     }
     // The source no longer has them. The work of the author stays, and what is outside this import.
     let is_outside = |[east, north]: [f64; 2]| {
@@ -1024,37 +1123,45 @@ fn import_buildings(
             !(area.west..=area.east).contains(&east) || !(area.south..=area.north).contains(&north)
         })
     };
-    buildings.extend(
+    elements.extend(
         known
             .into_values()
-            .filter(|building| building.is_edited || is_outside(building.footprint[0])),
+            .filter(|element| element.is_edited() || is_outside(element.outline()[0])),
     );
-    buildings.sort_by_key(|building| building.id);
+    elements.sort_by_key(|element| element.id());
     outcome.notes.push(Note {
         position: None,
         text: format!(
-            "{added_count} new buildings, {kept_count} left as you changed them, {} left out because you deleted them",
-            scenery.deleted_features.len()
+            "{added_count} new {name}, {kept_count} left as you changed them, {deleted_count} left out because you deleted them"
         ),
     });
-    scenery.buildings = buildings;
-    scenery.imported_buildings = None;
-    Ok(())
+    elements
 }
 
-/// As the file of imported buildings will give it back.
+/// As the files of the content pack will give it back.
 fn rounded_outline(outline: &[DVec2]) -> Vec<[f64; 2]> {
     outline
         .iter()
-        .map(|corner| corner.to_array().map(rounded_length))
+        .map(|corner| corner.to_array().map(rounded))
         .collect()
 }
 
-fn centre_of(footprint: &[DVec2]) -> DVec2 {
-    let (minimum, maximum) = footprint.iter().fold(
+fn rounded_outlines(outlines: &[Vec<DVec2>]) -> Vec<Vec<[f64; 2]>> {
+    outlines
+        .iter()
+        .map(|outline| rounded_outline(outline))
+        .collect()
+}
+
+fn bounds_of(outline: &[DVec2]) -> (DVec2, DVec2) {
+    outline.iter().fold(
         (DVec2::INFINITY, DVec2::NEG_INFINITY),
         |(minimum, maximum), corner| (minimum.min(*corner), maximum.max(*corner)),
-    );
+    )
+}
+
+fn centre_of(footprint: &[DVec2]) -> DVec2 {
+    let (minimum, maximum) = bounds_of(footprint);
     minimum.midpoint(maximum)
 }
 

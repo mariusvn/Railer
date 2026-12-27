@@ -8,15 +8,20 @@ use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
 use crate::features::{
-    Building, CurveSection, GradientSection, ImportedFeatures, LineSection, LineShape,
+    Building, CurveSection, GradientSection, ImportedFeatures, LineSection, LineShape, PlantedArea,
     RailwayPoint, RailwayPointKind, RunningDirection, Side, SkippedFeature, Track, WaterArea,
-    line_code, ring,
+    line_code, piece_identifier, ring,
 };
 use crate::kilometre_point::parse_kilometre_point;
 use crate::projection::{Area, Converter};
 use crate::source::{FeatureContent, Field, Meaning, Source};
 
-type Polygon = (Vec<DVec2>, Vec<Vec<DVec2>>);
+struct Polygon {
+    /// Among those of its feature.
+    index: usize,
+    outline: Vec<DVec2>,
+    holes: Vec<Vec<DVec2>>,
+}
 
 pub(crate) struct Page {
     pub features: ImportedFeatures,
@@ -143,6 +148,7 @@ impl Record<'_> {
             }
             FeatureContent::Buildings => self.import_buildings(geometry, features)?,
             FeatureContent::Water => self.import_water(geometry, features)?,
+            FeatureContent::Vegetation => self.import_vegetation(geometry, features)?,
             FeatureContent::Gradients => {
                 if let Some(section) = self.section(geometry)? {
                     let per_mille = self.per_mille()?;
@@ -250,11 +256,11 @@ impl Record<'_> {
         geometry: Option<Geometry>,
         features: &mut ImportedFeatures,
     ) -> anyhow::Result<()> {
-        for (footprint, holes) in self.polygons(geometry)? {
+        for polygon in self.polygons(geometry)? {
             features.buildings.push(Building {
                 identifier: self.identifier.clone(),
-                footprint,
-                holes,
+                footprint: polygon.outline,
+                holes: polygon.holes,
                 height: self.number(Field::Height),
                 name: self.text(Field::Name),
                 usage: self.text(Field::Use),
@@ -273,17 +279,41 @@ impl Record<'_> {
         {
             return Ok(());
         }
-        for (outline, holes) in self.polygons(geometry)? {
+        for polygon in self.polygons(geometry)? {
             features.water.push(WaterArea {
                 identifier: self.identifier.clone(),
-                outline,
-                holes,
+                outline: polygon.outline,
+                holes: polygon.holes,
             });
         }
         Ok(())
     }
 
-    /// Outline and holes of those that touch the area.
+    fn import_vegetation(
+        &self,
+        geometry: Option<Geometry>,
+        features: &mut ImportedFeatures,
+    ) -> anyhow::Result<()> {
+        let polygons = self.polygons(geometry)?;
+        if polygons.is_empty() {
+            return Ok(());
+        }
+        let word = self
+            .text(Field::Category)
+            .context("Category: expected a kind of vegetation")?;
+        let planting = self.source.planting(&word)?;
+        for polygon in polygons {
+            features.vegetation.push(PlantedArea {
+                identifier: piece_identifier(&self.identifier, polygon.index),
+                outline: polygon.outline,
+                holes: polygon.holes,
+                planting: planting.clone(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Those that touch the area.
     fn polygons(&self, geometry: Option<Geometry>) -> anyhow::Result<Vec<Polygon>> {
         let polygons = match geometry {
             Some(Geometry::Polygon(rings)) => vec![rings],
@@ -291,13 +321,17 @@ impl Record<'_> {
             _ => bail!("expected a polygon"),
         };
         let mut touching: Vec<Polygon> = Vec::new();
-        for rings in polygons {
+        for (index, rings) in polygons.into_iter().enumerate() {
             let mut rings = rings.iter().map(|points| ring(self.line_string(points)?));
             let outline = rings
                 .next()
                 .context("expected a polygon with an outline")??;
             if self.area.touches(&outline) {
-                touching.push((outline, rings.collect::<anyhow::Result<_>>()?));
+                touching.push(Polygon {
+                    index,
+                    outline,
+                    holes: rings.collect::<anyhow::Result<_>>()?,
+                });
             }
         }
         Ok(touching)

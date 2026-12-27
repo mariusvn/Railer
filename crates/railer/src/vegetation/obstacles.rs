@@ -146,6 +146,15 @@ impl Obstacles {
         self.pieces.is_empty()
     }
 
+    /// Whether a track is at most this far from a box, along each axis.
+    pub fn has_track_near(&self, low: DVec2, high: DVec2, distance: f64) -> bool {
+        self.pieces.iter().any(|piece| {
+            piece.kind == PathKind::Track
+                && piece.start.max(piece.end).cmpge(low - distance).all()
+                && piece.start.min(piece.end).cmple(high + distance).all()
+        })
+    }
+
     /// For the trunk of a plant whose crown has this radius.
     pub fn is_free(&self, position: DVec2, crown_radius: f64) -> bool {
         self.is_clear(
@@ -192,7 +201,12 @@ pub fn edges(outline: &[DVec2]) -> impl Iterator<Item = (DVec2, DVec2)> {
 }
 
 pub fn contains(outline: &[DVec2], position: DVec2) -> bool {
-    edges(outline)
+    is_surrounded(edges(outline), position)
+}
+
+/// Even-odd rule, with the edges of one outline or more.
+pub fn is_surrounded(edges: impl Iterator<Item = (DVec2, DVec2)>, position: DVec2) -> bool {
+    edges
         .filter(|(start, end)| {
             (start.y > position.y) != (end.y > position.y)
                 && position.x

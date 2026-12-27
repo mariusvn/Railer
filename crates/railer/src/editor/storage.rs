@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use anyhow::{Context, ensure};
-use railer_sim::format::imported_buildings::{self, BUILDINGS_FILE};
+use railer_sim::format::imported_scenery::{self, BUILDINGS_FILE, PACK_FILES, VEGETATION_FILE};
 use railer_sim::format::scenery::SceneryFile;
 use railer_sim::format::{ContentFile, parse};
 use ron::extensions::Extensions;
@@ -25,13 +25,14 @@ const ROUTE_FILE: &str = "route.ron";
 const TRACK_FILE: &str = "track.ron";
 const SCENERY_FILE: &str = "scenery.ron";
 const WORKSPACE_FILE: &str = "editor.ron";
-const FILE_COUNT: usize = 5;
+const FILE_COUNT: usize = 6;
 const FILE_NAMES: [&str; FILE_COUNT] = [
     ROUTE_FILE,
     TRACK_FILE,
     SCENERY_FILE,
     WORKSPACE_FILE,
     BUILDINGS_FILE,
+    VEGETATION_FILE,
 ];
 
 const INCOMPLETE_SAVE: &str = ".saving";
@@ -44,7 +45,7 @@ const INDENTED_DEPTH: usize = 4;
 pub struct RouteFolders {
     /// The files of the route, in git.
     pub route: PathBuf,
-    /// Its content pack, outside git, with the buildings that can be imported again.
+    /// Its content pack, outside git, with what can be imported again.
     pub pack: PathBuf,
     /// The files of the previous save.
     pub backup: PathBuf,
@@ -63,7 +64,7 @@ pub struct LoadedFiles {
     pub content: RouteContent,
     pub workspace: Workspace,
     pub known_files: KnownFiles,
-    /// Why the imported buildings are not in the content.
+    /// Why imported buildings or vegetation are not in the content.
     pub warning: Option<String>,
 }
 
@@ -79,7 +80,7 @@ impl RouteFolders {
     }
 
     fn path(&self, name: &str) -> PathBuf {
-        if name == BUILDINGS_FILE {
+        if PACK_FILES.contains(&name) {
             self.pack.join(name)
         } else {
             self.route.join(name)
@@ -89,13 +90,14 @@ impl RouteFolders {
 
 impl RouteFiles {
     pub fn new(content: &RouteContent, workspace: &Workspace) -> anyhow::Result<Self> {
-        let (scenery, buildings) = imported_buildings::split(&content.scenery);
+        let (scenery, [buildings, vegetation]) = imported_scenery::split(&content.scenery);
         Ok(Self([
             Some(to_ron(&*content.route)?),
             Some(to_ron(&*content.track)?),
             Some(to_ron(&scenery)?),
             Some(to_ron(workspace)?),
             buildings,
+            vegetation,
         ]))
     }
 
@@ -119,7 +121,7 @@ fn to_ron<T: Serialize>(value: &T) -> anyhow::Result<Vec<u8>> {
     Ok(text.into_bytes())
 }
 
-/// Scenery, editor state and imported buildings can be missing.
+/// Scenery, editor state and imported elements can be missing.
 pub fn load(folders: &RouteFolders) -> anyhow::Result<LoadedFiles> {
     finish_interrupted_save(folders)?;
     let files = read_files(|name| folders.path(name))?;
@@ -135,7 +137,7 @@ pub fn load(folders: &RouteFolders) -> anyhow::Result<LoadedFiles> {
 
 fn parse_files(
     folder: &Path,
-    [route, track, scenery, workspace, buildings]: &[Option<Vec<u8>>; FILE_COUNT],
+    [route, track, scenery, workspace, pack @ ..]: &[Option<Vec<u8>>; FILE_COUNT],
     known_files: KnownFiles,
 ) -> anyhow::Result<LoadedFiles> {
     let invalid = |name: &str| format!("invalid file {}", folder.join(name).display());
@@ -143,7 +145,7 @@ fn parse_files(
         Some(bytes) => parse_file(bytes).with_context(|| invalid(SCENERY_FILE))?,
         None => SceneryFile::empty(),
     };
-    let warning = imported_buildings::merge(&mut scenery_file, buildings.as_deref())
+    let warning = imported_scenery::merge(&mut scenery_file, pack.each_ref().map(Option::as_deref))
         .err()
         .map(|error| format!("{error:#}"));
     if let Some(warning) = &warning {

@@ -1,10 +1,11 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use railer_import::SourceFile;
 use railer_sim::format::scenery::{SceneryFile, VegetationArea};
 use railer_sim::format::{parse, read_file};
 
-use super::species::{first_variant, species_index};
+use super::species::{KINDS, first_variant, species_index};
 use super::*;
 use crate::terrain::TileCoordinates;
 use crate::terrain::tests::{displayed_tile, test_route};
@@ -90,6 +91,82 @@ fn tiles_share_their_plants_without_gap_or_duplicate() {
         .count();
     // 80 rows, 2 m between the plants of a row.
     assert!((150..=170).contains(&across), "{across}");
+}
+
+#[test]
+fn imported_areas_share_the_ground_and_keep_their_holes() {
+    let source = |name: &str| format!("source: (source: \"{name}\", feature: \"1\")");
+    let scenery = scenery(&format!(
+        "(id: 1, outline: [(-400, -400), (-100, -400), (-100, 200), (-400, 200)],
+            holes: [[(-350, 50), (-250, 50), (-250, 150), (-350, 150)]],
+            plants: [\"vineyard\"], plants_per_hectare: 2000, {}),
+         (id: 2, outline: [(-300, -300), (-200, -300), (-200, -200), (-300, -200)],
+            plants: [\"garrigue\"], plants_per_hectare: 2000, {}),
+         (id: 3, outline: [(-450, -450), (50, -450), (50, -350), (-450, -350)],
+            plants: [\"reed\"], plants_per_hectare: 2000, priority: 1, {}),
+         (id: 4, outline: [(-400, 0), (-300, 0), (-300, 40), (-400, 40)],
+            plants: [\"olive\"], plants_per_hectare: 300)",
+        source("ign_vegetation"),
+        source("ign_vegetation"),
+        source("osm_wetlands"),
+    ));
+    let planter = Planter::new(&scenery.vegetation, Obstacles::default());
+    let first_of = |name: &str| first_variant(species_index(name).unwrap());
+    let vines = first_of("vine")..first_of("vine") + 2;
+    let is_between = |position: DVec2, [west, south, east, north]: [f64; 4], margin: f64| {
+        // To the south in the world, to the north in the file.
+        (west - margin..east + margin).contains(&position.x)
+            && (south - margin..north + margin).contains(&-position.y)
+    };
+    let is_covered = |position: DVec2, margin: f64| {
+        is_between(position, [-300.0, -300.0, -200.0, -200.0], margin)
+            || is_between(position, [-450.0, -450.0, 50.0, -350.0], margin)
+            || is_between(position, [-400.0, 0.0, -300.0, 40.0], margin)
+    };
+    let mut vine_count = 0;
+    let mut other_count = 0;
+    for (position, plant) in plant_everything(&planter) {
+        let is_vine = vines.contains(&usize::from(plant.variant));
+        // The places of plants are rounded to 2 cm.
+        assert!(
+            !is_vine || !is_covered(position, -0.02),
+            "a vine at {position}"
+        );
+        assert!(
+            is_vine || is_covered(position, 0.02),
+            "another plant at {position}"
+        );
+        assert!(
+            !is_between(position, [-350.0, 50.0, -250.0, 150.0], -0.02),
+            "{position}"
+        );
+        vine_count += u32::from(is_vine);
+        other_count += u32::from(!is_vine);
+    }
+    // 18 hectares, without the hole, the bushes, the reeds and the olive trees.
+    let expected = (18.0 - 1.0 - 1.0 - 1.5 - 0.4) * 2000.0;
+    let share = f64::from(vine_count) / expected;
+    assert!((share - 1.0).abs() < 0.03, "{vine_count} of {expected}");
+    assert!(other_count > 100);
+}
+
+#[test]
+fn every_plant_of_the_sources_exists() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../content/sources/france.ron"
+    );
+    let file: SourceFile = read_file(Path::new(path)).unwrap();
+    let plantings = file
+        .sources
+        .iter()
+        .flat_map(|source| source.vegetation.values());
+    let names: Vec<&String> = plantings.flat_map(|planting| &planting.plants).collect();
+    assert!(!names.is_empty());
+    for name in names {
+        let is_kind = KINDS.iter().any(|kind| kind.name == name);
+        assert!(is_kind || species_index(name).is_some(), "{name}");
+    }
 }
 
 #[test]

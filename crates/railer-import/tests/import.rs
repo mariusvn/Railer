@@ -174,6 +174,51 @@ fn only_permanent_water_is_kept() {
     assert_eq!(hole_counts, [1, 0]);
 }
 
+#[test]
+fn vegetation_keeps_its_clearings_and_unknown_words_are_reported() {
+    let mut source = Source {
+        kind: SourceKind::GeoJson {
+            content: FeatureContent::Vegetation,
+        },
+        ..saved_source("ign_vegetation", "vegetation_wfs.geojson")
+    };
+    let area = Area {
+        west: -2000.0,
+        south: 0.0,
+        east: 10_000.0,
+        north: 10_000.0,
+    };
+    let import =
+        |source: &Source| import_features(&offline_downloader(), source, &ROUTE, &area).unwrap();
+    let features = import(&source);
+    assert!(features.skipped.is_empty(), "{:?}", features.skipped);
+    let found: Vec<(usize, Vec<usize>, &str)> = features
+        .vegetation
+        .iter()
+        .map(|area| {
+            let holes = area.holes.iter().map(Vec::len).collect();
+            (area.outline.len(), holes, area.planting.plants[0].as_str())
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (43, vec![34], "cypress"),
+            (24, vec![], "vineyard"),
+            (33, vec![], "garrigue")
+        ]
+    );
+    assert_eq!(
+        features.vegetation[1].identifier,
+        "ZONEVEGE0000002479224283"
+    );
+
+    source.vegetation.remove("Vigne");
+    let features = import(&source);
+    assert_eq!(features.vegetation.len(), 2);
+    assert_eq!(features.skipped[0].identifier, "ZONEVEGE0000002479224283");
+}
+
 /// Expected heights computed with pyproj and numpy from the same file.
 #[test]
 fn elevation_is_resampled_and_holes_stay_holes() {
@@ -230,6 +275,8 @@ fn france_answers_then_works_offline() {
         assert!(!railway.tracks.is_empty() && !railway.points.is_empty());
         assert!(!features("ign_buildings").buildings.is_empty());
         assert!(!features("ign_water").water.is_empty());
+        assert!(!features("ign_vegetation").vegetation.is_empty());
+        features("osm_wetlands");
         assert!(!features("sncf_line_speeds").tracks.is_empty());
         features("sncf_level_crossings");
 

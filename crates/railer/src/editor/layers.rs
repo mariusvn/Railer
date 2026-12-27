@@ -80,7 +80,7 @@ impl Layers {
         })
     }
 
-    /// Those of every source, put together.
+    /// Those of every source that describe the line and its buildings, put together.
     pub fn all_features(&self) -> ImportedFeatures {
         let mut all = ImportedFeatures::default();
         for (_, features) in self.features() {
@@ -239,6 +239,7 @@ pub fn found_text(data: &LayerData) -> String {
             (features.buildings.len(), "building"),
             (features.water.len(), "body of water"),
             (features.coastlines.len(), "coastline"),
+            (features.vegetation.len(), "planted area"),
             (features.gradients.len(), "gradient"),
             (features.curves.len(), "curve"),
             (features.line_shapes.len(), "line shape"),

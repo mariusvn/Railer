@@ -3,7 +3,8 @@
 use glam::DVec2;
 use railer_import::Building;
 use railer_sim::format::scenery::{
-    CatenaryRange, GeneratedBuilding, ObjectHeight, PlacedObject, SceneryId, VegetationArea,
+    CatenaryRange, GeneratedBuilding, ImportedElement, ObjectHeight, PlacedObject, SceneryId,
+    VegetationArea,
 };
 
 use super::EditorRun;
@@ -175,12 +176,7 @@ fn show_building(fields: &mut Fields<'_>, run: &mut EditorRun<'_>, building: &Ge
             height: Some(height),
         });
     }
-    let state = match (&building.source, building.is_edited) {
-        (None, _) => "Drawn by hand",
-        (Some(_), true) => "Imported, then changed",
-        (Some(_), false) => "Imported",
-    };
-    fields.show_value("Placed", state);
+    fields.show_value("Placed", origin_of(building));
 
     fields.show_rule();
     let imported = building.source.as_ref().and_then(|source| {
@@ -209,11 +205,20 @@ fn show_building(fields: &mut Fields<'_>, run: &mut EditorRun<'_>, building: &Ge
     show_delete(fields, run);
 }
 
+fn origin_of(element: &impl ImportedElement) -> &'static str {
+    match (element.source(), element.is_edited()) {
+        (None, _) => "Drawn by hand",
+        (Some(_), true) => "Imported, then changed",
+        (Some(_), false) => "Imported",
+    }
+}
+
 fn show_vegetation(fields: &mut Fields<'_>, run: &mut EditorRun<'_>, area: &VegetationArea) {
     let titles = PLANT_MIXES.each_ref().map(|mix| mix.title);
     let selected = plants_name(&area.plants);
     let mix = fields.show_choice("Plants", &selected, &titles, true);
-    let hectares = square_metres(&area.outline) / SQUARE_METRES_PER_HECTARE;
+    let clearings: f64 = area.holes.iter().map(|hole| square_metres(hole)).sum();
+    let hectares = (square_metres(&area.outline) - clearings) / SQUARE_METRES_PER_HECTARE;
     fields.show_value("Area", &format!("{} ha", thousands(hectares, 1)));
     let density = thousands(area.plants_per_hectare, 0);
     let plants_per_hectare = fields.show_number("Density", &density, "per ha", true);
@@ -225,12 +230,15 @@ fn show_vegetation(fields: &mut Fields<'_>, run: &mut EditorRun<'_>, area: &Vege
             plants_per_hectare,
         });
     }
-    fields.show_rule();
-    fields.show_heading("Deviation from the sources");
-    fields.show_line(
-        "No imported source has this area. Check it on the aerial photo.",
-        DARK.text,
-    );
+    fields.show_value("Placed", origin_of(area));
+    if area.source.is_none() {
+        fields.show_rule();
+        fields.show_heading("Deviation from the sources");
+        fields.show_line(
+            "No imported source has this area. Check it on the aerial photo.",
+            DARK.text,
+        );
+    }
     show_delete(fields, run);
 }
 

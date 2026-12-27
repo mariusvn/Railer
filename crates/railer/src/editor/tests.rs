@@ -1,7 +1,7 @@
 use glam::DVec2;
-use railer_import::{Area, Building, ImportedFeatures, SourceFile};
+use railer_import::{Area, Building, ImportedFeatures, PlantedArea, Source, SourceFile};
 use railer_sim::format::read_file;
-use railer_sim::format::scenery::{GeneratedBuilding, ObjectHeight, SceneryId};
+use railer_sim::format::scenery::{GeneratedBuilding, ObjectHeight, SceneryId, VegetationArea};
 use railer_sim::format::track::{SegmentId, StructureKind};
 
 use super::layers::{Layer, LayerData};
@@ -318,12 +318,6 @@ fn cutting_and_joining_moves_nothing_attached() {
 
 /// As if they had been downloaded. The numbers are the identifiers and the places.
 fn show_buildings(editor: &mut Editor, numbers: &[u32]) {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/sources/france.ron");
-    let sources = read_file::<SourceFile>(&path).unwrap().sources;
-    let source = sources
-        .into_iter()
-        .find(|source| source.id == "ign_buildings")
-        .unwrap();
     let buildings = numbers
         .iter()
         .map(|number| {
@@ -344,14 +338,52 @@ fn show_buildings(editor: &mut Editor, numbers: &[u32]) {
         buildings,
         ..ImportedFeatures::default()
     };
+    show_features(editor, "ign_buildings", features);
+}
+
+/// The numbers are the identifiers, and the kilometres to the east.
+fn show_vegetation(editor: &mut Editor, numbers: &[u32]) {
+    let source = source_of_france("ign_vegetation");
+    let vegetation = numbers
+        .iter()
+        .map(|number| {
+            let square = |size: f64| {
+                [(-size, -size), (size, -size), (size, size), (-size, size)]
+                    .map(|offset| {
+                        DVec2::new(1000.123_456 * f64::from(*number), 0.0) + DVec2::from(offset)
+                    })
+                    .to_vec()
+            };
+            PlantedArea {
+                identifier: format!("ZONEVEGE{number}"),
+                outline: square(50.0),
+                holes: vec![square(10.0)],
+                planting: source.vegetation["Vigne"].clone(),
+            }
+        })
+        .collect();
+    let features = ImportedFeatures {
+        vegetation,
+        ..ImportedFeatures::default()
+    };
+    show_features(editor, "ign_vegetation", features);
+}
+
+fn source_of_france(id: &str) -> Source {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/sources/france.ron");
+    let sources = read_file::<SourceFile>(&path).unwrap().sources;
+    sources.into_iter().find(|source| source.id == id).unwrap()
+}
+
+fn show_features(editor: &mut Editor, source: &str, features: ImportedFeatures) {
     editor.layers.area = Some(Area {
-        west: -1000.0,
-        south: -1000.0,
-        east: 1000.0,
-        north: 1000.0,
+        west: -10_000.0,
+        south: -10_000.0,
+        east: 10_000.0,
+        north: 10_000.0,
     });
     editor.layers.insert(Arc::new(Layer {
-        source,
+        source: source_of_france(source),
         data: LayerData::Features(features),
     }));
 }
@@ -400,7 +432,7 @@ fn imported_buildings_survive_edits_saves_and_other_imports() {
 
     let mut reopened = open(&folders);
     assert_eq!(text(&reopened), changed);
-    assert!(reopened.is_saved() && reopened.buildings_warning().is_none());
+    assert!(reopened.is_saved() && reopened.missing_warning().is_none());
     // The source lost a building and has a new one.
     show_buildings(&mut reopened, &[2, 3, 4, 6]);
     reopened.apply(&import()).unwrap();
@@ -408,6 +440,61 @@ fn imported_buildings_survive_edits_saves_and_other_imports() {
     assert!(building_of(&reopened, 3).is_none() && building_of(&reopened, 5).is_none());
     assert_eq!(id(&reopened, 4), untouched);
     assert!(building_of(&reopened, 6).is_some());
+}
+
+#[test]
+fn imported_vegetation_survives_edits_saves_and_other_imports() {
+    let folders = TemporaryFolders::new("imported_vegetation");
+    let mut editor = saved_editor(&folders);
+    let import = || request(vec![EditCommand::ImportVegetation {}]);
+    let area_of = |editor: &Editor, number: u32| -> Option<Arc<VegetationArea>> {
+        let feature = format!("ZONEVEGE{number}");
+        let mut areas = editor.content().scenery.vegetation.iter();
+        areas
+            .find(|area| {
+                let source = area.source.as_ref();
+                source.is_some_and(|source| source.feature == feature)
+            })
+            .cloned()
+    };
+    // The last one is too far from the track to be seen.
+    show_vegetation(&mut editor, &[1, 2, 3, 4, 9]);
+    editor.apply(&import()).unwrap();
+    assert!(area_of(&editor, 9).is_none());
+    assert_eq!(area_of(&editor, 1).unwrap().holes.len(), 1);
+    let untouched = area_of(&editor, 3).unwrap().id;
+    let imported = text(&editor);
+    editor
+        .apply(&request(vec![
+            EditCommand::ChangeVegetation {
+                area: area_of(&editor, 1).unwrap().id,
+                outline: None,
+                plants: None,
+                plants_per_hectare: Some(3000.0),
+            },
+            EditCommand::Delete {
+                elements: vec![ElementId::Scenery(area_of(&editor, 2).unwrap().id)],
+            },
+        ]))
+        .unwrap();
+    let changed = text(&editor);
+    editor.undo().unwrap();
+    assert_eq!(text(&editor), imported);
+    editor.redo().unwrap();
+    editor.save(false).unwrap();
+    let scenery = std::fs::read_to_string(folders.route.join("scenery.ron")).unwrap();
+    assert!(scenery.contains("ZONEVEGE1") && !scenery.contains("ZONEVEGE3"));
+
+    let mut reopened = open(&folders);
+    assert_eq!(text(&reopened), changed);
+    show_vegetation(&mut reopened, &[1, 2, 3, 5]);
+    reopened.apply(&import()).unwrap();
+    assert_eq!(area_of(&reopened, 1).unwrap().plants_per_hectare, 3000.0);
+    assert!(area_of(&reopened, 2).is_none() && area_of(&reopened, 4).is_none());
+    assert_eq!(area_of(&reopened, 3).unwrap().id, untouched);
+    assert!(area_of(&reopened, 5).is_some());
+    // The one drawn by hand.
+    assert_eq!(reopened.content().scenery.vegetation.len(), 4);
 }
 
 #[test]

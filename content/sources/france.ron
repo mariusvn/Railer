@@ -188,6 +188,50 @@
                 "Intermittent": Intermittent,
             },
         ),
+        // Mixes chosen for the coast of Languedoc. No plant is a holm oak yet: olive trees and
+        // mastics stand for the evergreen woods of the hills.
+        (
+            id: "ign_vegetation",
+            name: "IGN, BD TOPO, woods, hedges, garrigue, vineyards and orchards",
+            kind: Wfs(content: Vegetation, features_per_request: 5000),
+            address: "https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=BDTOPO_V3:zone_de_vegetation&OUTPUTFORMAT=application/json&SRSNAME=EPSG:2154&BBOX={west},{south},{east},{north},EPSG:2154&COUNT={count}&STARTINDEX={start}",
+            projection: 2154,
+            licence: "Licence Ouverte / Open Licence 2.0 (Etalab)",
+            attribution: "© IGN, BD TOPO",
+            fields: {
+                Identifier: "cleabs",
+                Category: "nature",
+            },
+            vegetation: {
+                "Bois": (plants: ["stone_pine", "aleppo_pine", "plane"], plants_per_hectare: 250),
+                "Haie": (plants: ["cypress", "tamarisk", "mastic"], plants_per_hectare: 1200),
+                "Forêt fermée de conifères": (plants: ["pine_wood"], plants_per_hectare: 400),
+                "Forêt fermée de feuillus": (plants: ["olive", "mastic"], plants_per_hectare: 700),
+                "Forêt fermée mixte": (plants: ["pine_wood", "olive", "mastic"], plants_per_hectare: 600),
+                "Forêt ouverte": (plants: ["garrigue"], plants_per_hectare: 1600),
+                "Lande ligneuse": (plants: ["garrigue", "kermes_oak", "mastic"], plants_per_hectare: 1600),
+                "Peupleraie": (plants: ["plane_avenue"], plants_per_hectare: 150),
+                "Verger": (plants: ["olive_grove"], plants_per_hectare: 278),
+                "Vigne": (plants: ["vineyard"], plants_per_hectare: 4000),
+            },
+        ),
+        // The IGN has no marsh: it calls their shrubs "Lande ligneuse", hence the priority.
+        (
+            id: "osm_wetlands",
+            name: "OpenStreetMap, reed beds and salt marshes",
+            kind: Overpass,
+            address: "https://overpass-api.de/api/interpreter?data=[out:json][timeout:120][bbox:{south},{west},{north},{east}];(way[\"natural\"=\"wetland\"];relation[\"natural\"=\"wetland\"];);out body geom;",
+            projection: 4326,
+            licence: "Open Database License (ODbL) 1.0",
+            attribution: "© OpenStreetMap contributors",
+            vegetation: {
+                "saltmarsh": (plants: ["salt_marsh"], plants_per_hectare: 6000, priority: 1),
+                "reedbed": (plants: ["reed_bed"], plants_per_hectare: 7000, priority: 1),
+                "marsh": (plants: ["reed_bed"], plants_per_hectare: 4000, priority: 1),
+                // Without any detail.
+                "wetland": (plants: ["salt_marsh", "reed_bed"], plants_per_hectare: 5000, priority: 1),
+            },
+        ),
         (
             id: "ign_lidar_ground",
             name: "IGN, LiDAR HD MNT, bare ground at 50 cm",

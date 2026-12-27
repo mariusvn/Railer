@@ -378,6 +378,13 @@ impl Picker<'_> {
         }
         for area in vegetation {
             let ground = self.ground_height(DVec2::from_array(area.outline[0]));
+            let is_in_hole = aim.at_height(ground).is_some_and(|place| {
+                let mut holes = area.holes.iter();
+                holes.any(|hole| is_inside(hole, place))
+            });
+            if is_in_hole {
+                continue;
+            }
             pick_outline(
                 aim,
                 &area.outline,

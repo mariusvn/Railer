@@ -286,9 +286,16 @@ fn show_mode_actions(row: &mut Row<'_>, run: &mut EditorRun<'_>) {
             let has_buildings = layers
                 .features()
                 .any(|(_, features)| !features.buildings.is_empty());
+            let has_vegetation = layers
+                .features()
+                .any(|(_, features)| !features.vegetation.is_empty());
             let look = KeyButtonLook::enabled_if(has_buildings);
             if row.show_button("Import buildings", "", look) {
                 run.apply(EditCommand::ImportBuildings {});
+            }
+            let look = KeyButtonLook::enabled_if(has_vegetation);
+            if row.show_button("Import vegetation", "", look) {
+                run.apply(EditCommand::ImportVegetation {});
             }
         }
         Mode::Terrain => {

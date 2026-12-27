@@ -160,7 +160,7 @@ fn show_route(fields: &mut Fields<'_>, run: &mut EditorRun<'_>) {
     fields.show_value("Switches", &switch_count.to_string());
     fields.show_value("Platforms", &content.track.platforms.len().to_string());
     fields.show_value("Folder", &format!("content/routes/{}", editor.folder));
-    if let Some(warning) = editor.buildings_warning() {
+    if let Some(warning) = editor.missing_warning() {
         fields.show_note(&sentence(warning), DARK.warning);
     }
 

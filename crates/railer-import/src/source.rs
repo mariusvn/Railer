@@ -60,6 +60,11 @@ pub struct Source {
     /// What the words used by the source mean, for the fields that hold a direction or a side.
     #[serde(default)]
     pub meanings: BTreeMap<String, Meaning>,
+    /// What to plant for each word of the field `Category`, for vegetation. For Overpass, the word
+    /// is the value of the first tag present among `wetland`, `natural` and `landuse`. The areas
+    /// with another word are left out, and listed among the skipped features.
+    #[serde(default)]
+    pub vegetation: BTreeMap<String, Planting>,
     /// Announced before the download, for files that do not depend on the area.
     #[serde(default)]
     pub approximate_megabytes: Option<f64>,
@@ -69,6 +74,17 @@ pub struct Source {
     /// Features needed as far as the horizon, such as water, and not only around the track.
     #[serde(default)]
     pub reaches_horizon: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Planting {
+    /// Names of species or of mixes, as in the vegetation areas of a route.
+    pub plants: Vec<String>,
+    pub plants_per_hectare: f64,
+    /// Where areas overlap, only the one with the highest priority is planted, then the smallest.
+    #[serde(default)]
+    pub priority: u8,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
@@ -119,6 +135,8 @@ pub enum FeatureContent {
     Buildings,
     /// Outlines of canals, lakes, lagoons... The sea comes from the coastlines of Overpass.
     Water,
+    /// Outlines of woods, hedges, vineyards...
+    Vegetation,
     Gradients,
     Curves,
     /// The shape of whole lines, on which kilometre points are placed.
@@ -129,7 +147,7 @@ pub enum FeatureContent {
 pub enum Field {
     Identifier,
     Name,
-    /// Code of the source for the type of signal, crossing...
+    /// Code of the source for the type of signal, crossing, vegetation...
     Category,
     Line,
     /// Number of the part, for a line cut in several pieces.
@@ -293,7 +311,47 @@ impl Source {
             "address: expected the placeholders {expected:?}, got {placeholders:?}"
         );
         self.location(&self.address)?;
+        self.validate_vegetation()?;
         self.validate_fields()
+    }
+
+    fn validate_vegetation(&self) -> anyhow::Result<()> {
+        let is_required = matches!(
+            self.kind,
+            SourceKind::Wfs {
+                content: FeatureContent::Vegetation,
+                ..
+            } | SourceKind::GeoJson {
+                content: FeatureContent::Vegetation,
+            }
+        );
+        ensure!(
+            !(is_required && self.vegetation.is_empty()),
+            "vegetation: required for this content"
+        );
+        ensure!(
+            is_required || self.kind == SourceKind::Overpass || self.vegetation.is_empty(),
+            "vegetation: not used by this kind of source"
+        );
+        for (word, planting) in &self.vegetation {
+            ensure!(
+                !planting.plants.is_empty(),
+                "vegetation.{word}: plants: expected at least one"
+            );
+            ensure!(
+                planting.plants_per_hectare.is_finite() && planting.plants_per_hectare > 0.0,
+                "vegetation.{word}: plants_per_hectare: expected a number above 0, got {}",
+                planting.plants_per_hectare
+            );
+        }
+        Ok(())
+    }
+
+    pub(crate) fn planting(&self, word: &str) -> anyhow::Result<Planting> {
+        self.vegetation
+            .get(word)
+            .cloned()
+            .with_context(|| format!("no plant is chosen for {word:?}"))
     }
 
     fn validate_fields(&self) -> anyhow::Result<()> {
@@ -398,6 +456,7 @@ impl FeatureContent {
             ),
             Self::Buildings => (&[], &[Identifier, Name, Height, Use]),
             Self::Water => (&[], &[Identifier, Permanence, Layer]),
+            Self::Vegetation => (&[Category], &[Identifier]),
             Self::Gradients => (
                 &[Line, KilometrePoint, EndKilometrePoint, Gradient],
                 &[
@@ -487,6 +546,7 @@ mod tests {
             attribution: "Nobody".to_owned(),
             fields: BTreeMap::new(),
             meanings: BTreeMap::new(),
+            vegetation: BTreeMap::new(),
             approximate_megabytes: None,
             elevation: ElevationContent::Ground,
             reaches_horizon: false,

@@ -5,7 +5,7 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 
 use glam::{DQuat, DVec2, DVec3};
-use railer_sim::format::imported_buildings::rounded_length;
+use railer_sim::format::imported_scenery::rounded;
 use railer_sim::format::scenery::{GeneratedBuilding, ObjectHeight, PlacedObject};
 use railer_sim::format::track::{NodeKind, SegmentEnd, SegmentId, StructureKind};
 use railer_sim::track::TrackPose;
@@ -783,7 +783,7 @@ fn trimmed_footprint(
     is_worth_keeping.then(|| {
         trimmed
             .iter()
-            .map(|corner| corner.to_array().map(rounded_length))
+            .map(|corner| corner.to_array().map(rounded))
             .collect()
     })
 }

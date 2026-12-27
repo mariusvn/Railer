@@ -8,11 +8,12 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use crate::features::{
-    Building, ImportedFeatures, RailwayPoint, RailwayPointKind, Side, SkippedFeature, Track,
-    TrackStructure, line_code, ring,
+    Building, ImportedFeatures, PlantedArea, RailwayPoint, RailwayPointKind, Side, SkippedFeature,
+    Track, TrackStructure, line_code, piece_identifier, ring,
 };
 use crate::kilometre_point::parse_kilometre_point;
 use crate::projection::{Area, Converter};
+use crate::source::Source;
 
 const KILOMETRES_PER_MILE: f64 = 1.609344;
 /// Used when a building only states its number of levels.
@@ -39,6 +40,9 @@ const SIGNAL_TAGS: [&str; 10] = [
     "railway:signal:whistle",
     "railway:signal:electricity",
 ];
+
+/// Tags that say what grows somewhere, the most precise first.
+const LAND_COVER_TAGS: [&str; 3] = ["wetland", "natural", "landuse"];
 
 type Tags = HashMap<String, String>;
 
@@ -89,6 +93,7 @@ struct Member {
 
 pub(crate) fn parse(
     bytes: &[u8],
+    source: &Source,
     converter: &Converter,
     area: &Area,
 ) -> anyhow::Result<ImportedFeatures> {
@@ -103,7 +108,14 @@ pub(crate) fn parse(
             .map_err(anyhow::Error::from)
             .and_then(|element| {
                 identifier = format!("{:?}/{}", element.kind, element.id).to_lowercase();
-                import_element(&element, &identifier, converter, area, &mut features)
+                import_element(
+                    &element,
+                    &identifier,
+                    source,
+                    converter,
+                    area,
+                    &mut features,
+                )
             });
         if let Err(error) = result {
             features.skipped.push(SkippedFeature {
@@ -118,11 +130,13 @@ pub(crate) fn parse(
 fn import_element(
     element: &Element,
     identifier: &str,
+    source: &Source,
     converter: &Converter,
     area: &Area,
     features: &mut ImportedFeatures,
 ) -> anyhow::Result<()> {
     let tags = &element.tags;
+    let land_cover = LAND_COVER_TAGS.iter().find_map(|name| tags.get(*name));
     match element.kind {
         ElementKind::Node => {
             let (lat, lon) = element
@@ -154,6 +168,19 @@ fn import_element(
                 features.coastlines.push(shape);
             }
         }
+        ElementKind::Way if !tags.contains_key("railway") && land_cover.is_some() => {
+            let outline = ring(shape(converter, &element.geometry)?)?;
+            if area.touches(&outline)
+                && let Some(word) = land_cover
+            {
+                features.vegetation.push(PlantedArea {
+                    identifier: identifier.to_owned(),
+                    outline,
+                    holes: Vec::new(),
+                    planting: source.planting(word)?,
+                });
+            }
+        }
         ElementKind::Way => {
             let shape = shape(converter, &element.geometry)?;
             ensure!(shape.len() >= 2, "expected 2 points or more");
@@ -162,23 +189,32 @@ fn import_element(
             }
         }
         ElementKind::Relation => {
-            ensure!(
-                tags.contains_key("building"),
-                "only the relations of buildings are read"
-            );
-            let rings = |role: &str| {
-                element
-                    .members
-                    .iter()
-                    .filter(|member| member.role == role)
-                    .map(|member| ring(shape(converter, &member.geometry)?))
-                    .collect::<anyhow::Result<Vec<_>>>()
-            };
-            let [footprint] = <[_; 1]>::try_from(rings("outer")?).map_err(|outlines| {
+            let outlines = member_rings(element, "outer", converter)?;
+            let mut holes = member_rings(element, "inner", converter)?;
+            if !tags.contains_key("building") {
+                let word =
+                    land_cover.context("only the relations of buildings and plants are read")?;
+                for (index, outline) in outlines.into_iter().enumerate() {
+                    let (own_holes, other_holes) = holes.into_iter().partition(|hole| {
+                        let mut corners = hole.iter();
+                        corners.any(|corner| is_inside(&outline, *corner))
+                    });
+                    holes = other_holes;
+                    if area.touches(&outline) {
+                        features.vegetation.push(PlantedArea {
+                            identifier: piece_identifier(identifier, index),
+                            outline,
+                            holes: own_holes,
+                            planting: source.planting(word)?,
+                        });
+                    }
+                }
+                return Ok(());
+            }
+            let [footprint] = <[_; 1]>::try_from(outlines).map_err(|outlines| {
                 anyhow::anyhow!("expected 1 outline, got {}", outlines.len())
             })?;
             if area.touches(&footprint) {
-                let holes = rings("inner")?;
                 features
                     .buildings
                     .push(building(tags, identifier, footprint, holes));
@@ -186,6 +222,51 @@ fn import_element(
         }
     }
     Ok(())
+}
+
+/// Closed outlines. OpenStreetMap cuts the long ones into several ways, in any order and direction.
+fn member_rings(
+    element: &Element,
+    role: &str,
+    converter: &Converter,
+) -> anyhow::Result<Vec<Vec<DVec2>>> {
+    let mut pieces = element
+        .members
+        .iter()
+        .filter(|member| member.role == role)
+        .map(|member| shape(converter, &member.geometry))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    let mut rings = Vec::new();
+    while let Some(mut joined) = pieces.pop() {
+        while joined.first() != joined.last() {
+            let end = joined.last().copied();
+            let next = pieces
+                .iter()
+                .position(|piece| piece.first().copied() == end || piece.last().copied() == end);
+            let Some(index) = next else { break };
+            let mut piece = pieces.swap_remove(index);
+            if piece.first().copied() != end {
+                piece.reverse();
+            }
+            joined.extend(piece.into_iter().skip(1));
+        }
+        rings.push(ring(joined)?);
+    }
+    Ok(rings)
+}
+
+/// Even-odd rule.
+fn is_inside(outline: &[DVec2], point: DVec2) -> bool {
+    let next_corners = outline.iter().cycle().skip(1);
+    let crossing_count = outline
+        .iter()
+        .zip(next_corners)
+        .filter(|(start, end)| {
+            (start.y > point.y) != (end.y > point.y)
+                && point.x < start.x + (end.x - start.x) * (point.y - start.y) / (end.y - start.y)
+        })
+        .count();
+    crossing_count % 2 == 1
 }
 
 fn track(tags: &Tags, identifier: &str, shape: Vec<DVec2>) -> anyhow::Result<Track> {
@@ -316,9 +397,11 @@ fn convert(converter: &Converter, position: Position) -> anyhow::Result<DVec2> {
 
 #[cfg(test)]
 mod tests {
+    use railer_sim::format::parse as parse_file;
     use railer_sim::format::route::Projection;
 
     use super::*;
+    use crate::source::SourceFile;
 
     const ANSWER: &str = include_str!("../tests/fixtures/overpass.json");
     const AREA: Area = Area {
@@ -336,9 +419,17 @@ mod tests {
         Converter::new(4326, &route).unwrap()
     }
 
+    fn source(id: &str) -> Source {
+        let text = include_str!("../../../content/sources/france.ron");
+        let file: SourceFile = parse_file(text).unwrap();
+        let mut sources = file.sources.into_iter();
+        sources.find(|source| source.id == id).unwrap()
+    }
+
     #[test]
     fn reads_tracks_points_and_buildings() {
-        let features = parse(ANSWER.as_bytes(), &converter(), &AREA).unwrap();
+        let source = source("osm_railway");
+        let features = parse(ANSWER.as_bytes(), &source, &converter(), &AREA).unwrap();
         assert!(features.skipped.is_empty(), "{:?}", features.skipped);
 
         let [bridge, crossover] = &features.tracks[..] else {
@@ -376,7 +467,8 @@ mod tests {
             "type": "way", "id": 1, "tags": {"natural": "coastline"},
             "geometry": [{"lat": 43.40, "lon": 3.70}, {"lat": 43.41, "lon": 3.71}]
         }]}"#;
-        let features = parse(answer.as_bytes(), &converter(), &AREA).unwrap();
+        let source = source("osm_coastline");
+        let features = parse(answer.as_bytes(), &source, &converter(), &AREA).unwrap();
         assert!(features.tracks.is_empty() && features.skipped.is_empty());
         let [coastline] = &features.coastlines[..] else {
             panic!("expected 1 coastline, got {}", features.coastlines.len());
@@ -385,8 +477,101 @@ mod tests {
     }
 
     #[test]
+    fn wetlands_have_plants_and_holes() {
+        let area = Area {
+            west: -20_000.0,
+            south: -20_000.0,
+            east: 20_000.0,
+            north: 20_000.0,
+        };
+        let answer = include_str!("../tests/fixtures/wetlands.json");
+        let source = source("osm_wetlands");
+        let features = parse(answer.as_bytes(), &source, &converter(), &area).unwrap();
+        assert!(features.tracks.is_empty() && features.skipped.is_empty());
+        let mut found: Vec<(&str, usize, &str)> = features
+            .vegetation
+            .iter()
+            .map(|area| {
+                let plants = area.planting.plants[0].as_str();
+                (area.identifier.as_str(), area.holes.len(), plants)
+            })
+            .collect();
+        found.sort_unstable();
+        assert_eq!(
+            found,
+            [
+                ("relation/7481749", 1, "salt_marsh"),
+                ("way/1376100704", 0, "reed_bed"),
+                ("way/39960080", 0, "salt_marsh"),
+            ]
+        );
+    }
+
+    /// Two squares of 0.01 degree. The first one is cut in two ways, the second one has the hole.
+    #[test]
+    fn outlines_in_several_pieces_are_joined() {
+        let geometry = |corners: &[(f64, f64)]| {
+            let corners: Vec<String> = corners
+                .iter()
+                .map(|(lat, lon)| format!(r#"{{"lat": {lat}, "lon": {lon}}}"#))
+                .collect();
+            corners.join(",")
+        };
+        let square = |south: f64, west: f64, side: f64| {
+            geometry(&[
+                (south, west),
+                (south, west + side),
+                (south + side, west + side),
+                (south + side, west),
+                (south, west),
+            ])
+        };
+        let first_half = geometry(&[(43.40, 3.70), (43.40, 3.71), (43.41, 3.71)]);
+        let second_half = geometry(&[(43.40, 3.70), (43.41, 3.70), (43.41, 3.71)]);
+        let members = [
+            ("outer", first_half),
+            ("inner", square(43.424, 3.724, 0.002)),
+            ("outer", square(43.42, 3.72, 0.01)),
+            ("outer", second_half),
+        ]
+        .map(|(role, geometry)| {
+            format!(r#"{{"type": "way", "role": "{role}", "geometry": [{geometry}]}}"#)
+        })
+        .join(",");
+        let answer = format!(
+            r#"{{"elements": [{{"type": "relation", "id": 1, "members": [{members}],
+                "tags": {{"natural": "wetland", "wetland": "reedbed"}}}}]}}"#
+        );
+        let source = source("osm_wetlands");
+        let features = parse(answer.as_bytes(), &source, &converter(), &AREA).unwrap();
+        assert!(features.skipped.is_empty(), "{:?}", features.skipped);
+        let mut found: Vec<(bool, usize, usize)> = features
+            .vegetation
+            .iter()
+            .map(|area| {
+                let is_first = area.outline[0].x < 1000.0;
+                (is_first, area.outline.len(), area.holes.len())
+            })
+            .collect();
+        found.sort_unstable();
+        assert_eq!(found, [(false, 4, 1), (true, 4, 0)]);
+        assert_ne!(
+            features.vegetation[0].identifier,
+            features.vegetation[1].identifier
+        );
+    }
+
+    #[test]
     fn an_incomplete_answer_is_refused() {
         let answer = r#"{"elements": [], "remark": "runtime error: Query timed out"}"#;
-        assert!(parse(answer.as_bytes(), &converter(), &AREA).is_err());
+        assert!(
+            parse(
+                answer.as_bytes(),
+                &source("osm_railway"),
+                &converter(),
+                &AREA
+            )
+            .is_err()
+        );
     }
 }

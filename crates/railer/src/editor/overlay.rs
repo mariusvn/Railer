@@ -277,6 +277,7 @@ pub enum SourceLook {
 
 pub fn source_look(source: &Source) -> Option<SourceLook> {
     match source.kind {
+        SourceKind::Overpass if !source.vegetation.is_empty() => None,
         SourceKind::Overpass => Some(SourceLook::RealTracks),
         SourceKind::Wfs { content, .. } | SourceKind::GeoJson { content } => match content {
             FeatureContent::Buildings => Some(SourceLook::Buildings),
@@ -284,8 +285,10 @@ pub fn source_look(source: &Source) -> Option<SourceLook> {
             FeatureContent::Signals | FeatureContent::LevelCrossings => {
                 Some(SourceLook::LinePoints)
             }
-            // Shown by the profile, and by the kilometre points.
-            FeatureContent::Gradients | FeatureContent::LineShapes => None,
+            // Shown by the profile, by the kilometre points, and once it is planted.
+            FeatureContent::Gradients | FeatureContent::LineShapes | FeatureContent::Vegetation => {
+                None
+            }
             FeatureContent::Tracks | FeatureContent::Curves => Some(SourceLook::LineData),
         },
         SourceKind::WmsElevation { .. } | SourceKind::GeoTiffElevation

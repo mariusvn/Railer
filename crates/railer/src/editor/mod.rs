@@ -105,8 +105,8 @@ pub struct Editor {
     /// An import is worth saving. The display of the layers is only saved with the rest.
     is_import_saved: bool,
     known_files: KnownFiles,
-    /// Why the imported buildings are missing, until they are imported again.
-    buildings_warning: Option<String>,
+    /// Why imported buildings or vegetation are missing, until they are imported again.
+    missing_warning: Option<String>,
     layers: Layers,
     layers_revision: u64,
     survey: Arc<Survey>,
@@ -205,7 +205,7 @@ impl Editor {
             workspace,
             is_import_saved: true,
             known_files,
-            buildings_warning: warning,
+            missing_warning: warning,
             layers: Layers::default(),
             layers_revision: 0,
             survey,
@@ -310,10 +310,12 @@ impl Editor {
         self.document.is_saved() && self.is_import_saved
     }
 
-    /// Why buildings are missing. Nothing once they were imported again.
-    pub fn buildings_warning(&self) -> Option<&str> {
-        let is_missing = self.content().scenery.imported_buildings.is_some();
-        self.buildings_warning.as_deref().filter(|_| is_missing)
+    /// Why imported buildings or vegetation are missing. Nothing once they were imported again.
+    pub fn missing_warning(&self) -> Option<&str> {
+        let scenery = &self.content().scenery;
+        let is_missing =
+            scenery.imported_buildings.is_some() || scenery.imported_vegetation.is_some();
+        self.missing_warning.as_deref().filter(|_| is_missing)
     }
 
     /// The only way to change the route.
@@ -399,7 +401,7 @@ impl Editor {
                     Ok(())
                 })?;
             self.workspace = recovered.workspace;
-            self.buildings_warning = recovered.warning;
+            self.missing_warning = recovered.warning;
             self.follow_document()?;
             self.layers = Layers::default();
             self.layers_revision += 1;

@@ -31,22 +31,25 @@ pub struct SceneryFile {
     #[serde(default)]
     pub buildings: Vec<Arc<GeneratedBuilding>>,
     /// Buildings that are not in this file, because the author did not touch them since their
-    /// import. Absent once they are loaded, see [`super::imported_buildings`].
+    /// import. Absent once they are loaded, see [`super::imported_scenery`].
     #[serde(default)]
-    pub imported_buildings: Option<ImportedBuildings>,
+    pub imported_buildings: Option<ImportedFile>,
     /// Features the author removed, so that a new import does not bring them back.
     #[serde(default)]
     pub deleted_features: Vec<SourceReference>,
     #[serde(default)]
     pub vegetation: Vec<Arc<VegetationArea>>,
+    /// The same as `imported_buildings`, for areas of vegetation.
+    #[serde(default)]
+    pub imported_vegetation: Option<ImportedFile>,
     #[serde(default)]
     pub catenary: Vec<CatenaryRange>,
 }
 
-/// The file of the content pack that goes with a scenery.
+/// A file of the content pack that goes with a scenery.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct ImportedBuildings {
+pub struct ImportedFile {
     pub count: usize,
     pub fingerprint: u64,
 }
@@ -119,9 +122,31 @@ pub struct SourceReference {
 pub struct VegetationArea {
     pub id: SceneryId,
     pub outline: Vec<[f64; 2]>,
+    /// Clearings, where the area plants nothing.
+    #[serde(default)]
+    pub holes: Vec<Vec<[f64; 2]>>,
     /// Kinds of plants, mixed evenly.
     pub plants: Vec<String>,
     pub plants_per_hectare: f64,
+    /// Absent when drawn by hand.
+    #[serde(default)]
+    pub source: Option<SourceReference>,
+    /// Changed by the author since it was imported: a new import leaves it alone.
+    #[serde(default)]
+    pub is_edited: bool,
+    /// Where imported areas overlap, only the one with the highest priority is planted.
+    #[serde(default)]
+    pub priority: u8,
+}
+
+/// What can come from a source, and be imported again.
+pub trait ImportedElement: Clone {
+    fn id(&self) -> SceneryId;
+    fn set_id(&mut self, id: SceneryId);
+    /// Absent when drawn by hand.
+    fn source(&self) -> Option<&SourceReference>;
+    fn is_edited(&self) -> bool;
+    fn outline(&self) -> &[[f64; 2]];
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -283,14 +308,61 @@ impl GeneratedBuilding {
 }
 
 impl VegetationArea {
-    fn validate(&self) -> anyhow::Result<()> {
+    pub(super) fn validate(&self) -> anyhow::Result<()> {
         ensure_outline("outline", &self.outline)?;
+        for hole in &self.holes {
+            ensure_outline("holes", hole)?;
+        }
         ensure_positive("plants_per_hectare", self.plants_per_hectare)?;
         ensure!(
             !self.plants.is_empty() && self.plants.iter().all(|plant| !plant.trim().is_empty()),
             "plants: expected at least one kind"
         );
         Ok(())
+    }
+}
+
+impl ImportedElement for GeneratedBuilding {
+    fn id(&self) -> SceneryId {
+        self.id
+    }
+
+    fn set_id(&mut self, id: SceneryId) {
+        self.id = id;
+    }
+
+    fn source(&self) -> Option<&SourceReference> {
+        self.source.as_ref()
+    }
+
+    fn is_edited(&self) -> bool {
+        self.is_edited
+    }
+
+    fn outline(&self) -> &[[f64; 2]] {
+        &self.footprint
+    }
+}
+
+impl ImportedElement for VegetationArea {
+    fn id(&self) -> SceneryId {
+        self.id
+    }
+
+    fn set_id(&mut self, id: SceneryId) {
+        self.id = id;
+    }
+
+    fn source(&self) -> Option<&SourceReference> {
+        self.source.as_ref()
+    }
+
+    fn is_edited(&self) -> bool {
+        self.is_edited
+    }
+
+    fn outline(&self) -> &[[f64; 2]] {
+        &self.outline
     }
 }
 

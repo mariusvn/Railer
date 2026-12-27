@@ -54,6 +54,8 @@ const BLOCK_SIDE: i32 = 8;
 /// Measured around Frontignan, only to announce a size. Megabytes per square kilometre.
 const BUILDINGS_SIZE: f64 = 0.22;
 const WATER_SIZE: f64 = 0.004;
+const VEGETATION_SIZE: f64 = 0.075;
+const WETLANDS_SIZE: f64 = 0.0008;
 const TRACKS_SIZE: f64 = 0.02;
 const COASTLINE_SIZE: f64 = 0.0002;
 const OTHER_FEATURES_SIZE: f64 = 0.01;
@@ -373,11 +375,16 @@ fn features_megabytes(source: &Source, area: &Area) -> Option<f64> {
     }
     let size = match source.kind {
         SourceKind::Overpass if source.reaches_horizon => COASTLINE_SIZE,
+        SourceKind::Overpass if !source.vegetation.is_empty() => WETLANDS_SIZE,
         SourceKind::Overpass => TRACKS_SIZE,
         SourceKind::Wfs {
             content: FeatureContent::Water,
             ..
         } => WATER_SIZE,
+        SourceKind::Wfs {
+            content: FeatureContent::Vegetation,
+            ..
+        } => VEGETATION_SIZE,
         SourceKind::Wfs { .. } => BUILDINGS_SIZE,
         SourceKind::GeoJson { .. } if source.address.contains('{') => OTHER_FEATURES_SIZE,
         _ => return None,

@@ -149,13 +149,14 @@ curl localhost:4777/quit -X POST
 content/                              in git
   routes/<route>/route.ron            name, projection, sources and their licences
   routes/<route>/track.ron            layout, profile, switches, speeds, signals
-  routes/<route>/scenery.ron          placed objects, buildings the author changed, vegetation areas
+  routes/<route>/scenery.ron          placed objects, buildings and vegetation areas the author changed
   vehicles/<vehicle>/vehicle.ron      mass, resistance, traction, brakes, sounds
   consists/<consist>.ron              ordered list of vehicles
   sources/<country>.ron               data sources
 content-packs/                        outside git
   routes/<route>/terrain/             elevation tiles
   routes/<route>/buildings.bin        imported buildings the author did not change
+  routes/<route>/vegetation.bin       imported vegetation areas the author did not change
   vehicles/<vehicle>/                 model.glb, cab.glb, liveries, sounds
   structures/<building>/model.glb     stations and main buildings
 ```
@@ -196,6 +197,8 @@ Any other format is first converted to GeoTIFF or GeoJSON. A source file sometim
 | Canals, lagoons, harbours, rivers | IGN, BD TOPO | Permanent or intermittent. Does not contain the open sea |
 | Sea | OpenStreetMap, coastline | Lines with the sea on their right |
 | Ordinary buildings | IGN, BD TOPO | Footprint and height |
+| Woods, hedges, garrigue, vineyards, orchards | IGN, BD TOPO | 1,056 areas in 56 km² around Frontignan. No marshes |
+| Reed beds and salt marshes | OpenStreetMap, wetlands | 66 areas between Sète and Palavas |
 | Base map | IGN, orthophotos | Overlay |
 
 - `carto.tchoo.net` relies on OSM and on this SNCF open data. We take the data from its origin, not from the site.
@@ -203,7 +206,9 @@ Any other format is first converted to GeoTIFF or GeoJSON. A source file sometim
 - **The profile comes from the SNCF gradients, set to the right altitude with the LiDAR.** Raw LiDAR alone gives absurd spikes, up to 670 ‰ in our test. Without official gradients, in another country, the LiDAR is smoothed over 200 m.
 - Downloads go into a cache outside git. Within 1 km of the track, LiDAR and detailed photos. Coarser as far as the horizon, 15 km by default.
 - Water is burned into the natural terrain: one level per connected body, taken from the ground along its shore, and a bed below. Under bridges the water continues.
-- `scenery.ron` always wins over `buildings.bin`. Without that file, a route opens without its imported buildings, and says so.
+- `scenery.ron` always wins over `buildings.bin` and `vegetation.bin`. Without one of these files, a route opens without what it holds, and says so.
+- The source file says what to plant for each word of a vegetation source: plants, density and priority. Where imported areas overlap, only one is planted: the one the author changed, then the highest priority, then the smallest. An area drawn by hand always wins.
+- Imported areas keep only their trees more than 1.2 km from the tracks: low plants are not seen from there.
 
 ### What the editor can do
 

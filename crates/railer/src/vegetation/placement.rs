@@ -3,6 +3,7 @@
 //! Candidates stand on grids fixed to the world, and each one belongs to the tile it falls in: two
 //! neighbours have neither a gap nor the same plant twice along their common edge.
 
+use std::cmp::Reverse;
 use std::f64::consts::TAU;
 use std::ops::Range;
 use std::sync::Arc;
@@ -13,7 +14,7 @@ use railer_sim::format::scenery::VegetationArea;
 
 use super::grass::{GrassMask, has_grass};
 use super::noise::{RandomValues, hash, smooth_noise};
-use super::obstacles::{Obstacles, bounds, contains, edges, to_world};
+use super::obstacles::{Obstacles, bounds, edges, is_surrounded, to_world};
 use super::species::{KINDS, PlantKind, SPECIES, first_variant, species_index};
 use crate::terrain::{DisplayedTile, TILE_SIZE, TileCoordinates, finest_level};
 
@@ -29,6 +30,13 @@ const MOST_PLANTS_PER_HECTARE: f64 = 12_000.0;
 /// Share of the candidates that the density noise keeps, on average.
 const KEPT_SHARE: f64 = 0.5;
 const SHORTEST_ROW_STEP: f64 = 0.4;
+/// Metres from the tracks, a little more than the distance from which low plants are seen. Beyond,
+/// imported areas only have their trees: otherwise a route would have millions of vines and bushes
+/// that no train shows.
+const LOW_PLANT_REACH: f64 = 1200.0;
+/// Metres. The edges of an outline are sorted in bands from north to south, to only look at a few.
+const BAND_HEIGHT: f64 = 16.0;
+const MOST_BANDS: f64 = 1024.0;
 /// Between the plants of a species named directly.
 const USUAL_GRASS_SHARE: f64 = 0.7;
 
@@ -85,7 +93,12 @@ struct PlantGroup {
 
 struct PlantedArea {
     id: i64,
+    /// Otherwise, drawn by hand.
+    is_imported: bool,
     outline: Vec<DVec2>,
+    /// Edges of the outline and of its holes that touch each band, from `low.y`.
+    bands: Vec<Vec<(DVec2, DVec2)>>,
+    band_height: f64,
     low: DVec2,
     high: DVec2,
     groups: Vec<PlantGroup>,
@@ -94,6 +107,7 @@ struct PlantedArea {
 
 /// Knows the areas and the obstacles of a route.
 pub struct Planter {
+    /// Where an imported area is under another one, the first of the list is planted.
     areas: Vec<PlantedArea>,
     pub(super) obstacles: Arc<Obstacles>,
 }
@@ -109,11 +123,30 @@ struct Candidate {
 impl Planter {
     /// Kinds of plants that do not exist are reported and left out.
     pub fn new(areas: &[Arc<VegetationArea>], obstacles: Obstacles) -> Self {
+        let mut planted: Vec<_> = areas
+            .iter()
+            .filter_map(|area| Some((area, PlantedArea::new(area)?)))
+            .collect();
+        // The work of the author, then the priority of the sources, then the smallest.
+        planted.sort_by(|(first, first_planted), (second, second_planted)| {
+            let order = |area: &VegetationArea| match (&area.source, area.is_edited) {
+                (None, _) => (0, Reverse(0)),
+                (Some(_), true) => (1, Reverse(area.priority)),
+                (Some(_), false) => (2, Reverse(area.priority)),
+            };
+            let size = |area: &PlantedArea| {
+                if area.is_imported {
+                    (area.high - area.low).element_product()
+                } else {
+                    0.0
+                }
+            };
+            order(first)
+                .cmp(&order(second))
+                .then(size(first_planted).total_cmp(&size(second_planted)))
+        });
         Self {
-            areas: areas
-                .iter()
-                .filter_map(|area| PlantedArea::new(area))
-                .collect(),
+            areas: planted.into_iter().map(|(_, area)| area).collect(),
             obstacles: Arc::new(obstacles),
         }
     }
@@ -135,13 +168,46 @@ impl Planter {
             })
             .collect();
 
+        // Among all the buildings of a village, a plant only looks at those of its cell.
+        let cell_obstacles: Vec<Obstacles> = if areas.is_empty() {
+            Vec::new()
+        } else {
+            (0..PLANT_CELLS_PER_SIDE.pow(2))
+                .map(|index| {
+                    let column = (index % PLANT_CELLS_PER_SIDE) as f64;
+                    let row = (index / PLANT_CELLS_PER_SIDE) as f64;
+                    let low = corner + DVec2::new(column, row) * PLANT_CELL_SIZE;
+                    obstacles.near(low, low + PLANT_CELL_SIZE, largest_crown)
+                })
+                .collect()
+        };
+        let has_low_plants = self.obstacles.is_empty()
+            || self
+                .obstacles
+                .has_track_near(corner, corner + TILE_SIZE, LOW_PLANT_REACH);
+
         let mut plants = Vec::new();
-        for area in &areas {
+        for (index, area) in areas.iter().enumerate() {
             let low = area.low.max(corner);
             let high = area.high.min(corner + TILE_SIZE);
+            // Areas drawn by hand can be mixed on purpose.
+            let covering: Vec<&PlantedArea> = areas[..index]
+                .iter()
+                .filter(|other| {
+                    area.is_imported && other.high.cmpge(low).all() && other.low.cmple(high).all()
+                })
+                .copied()
+                .collect();
+            let is_planted =
+                |species: usize| has_low_plants || !area.is_imported || SPECIES[species].is_tall;
             for (group_index, group) in (0..).zip(&area.groups) {
+                if !group.mix.iter().any(|(species, _)| is_planted(*species)) {
+                    continue;
+                }
                 area.candidates(group, group_index, low, high, |candidate| {
-                    plants.extend(place(candidate, area, tile, &obstacles));
+                    if is_planted(candidate.species) {
+                        plants.extend(place(candidate, area, &covering, tile, &cell_obstacles));
+                    }
                 });
             }
         }
@@ -195,6 +261,19 @@ impl PlantedArea {
     fn new(area: &VegetationArea) -> Option<Self> {
         let outline: Vec<DVec2> = area.outline.iter().copied().map(to_world).collect();
         let (low, high) = bounds(&outline);
+        let height = high.y - low.y;
+        let band_height = (height / MOST_BANDS).max(BAND_HEIGHT);
+        let last_band = (height / band_height) as usize;
+        let mut bands = vec![Vec::new(); last_band + 1];
+        for ring in std::iter::once(&area.outline).chain(&area.holes) {
+            let ring: Vec<DVec2> = ring.iter().copied().map(to_world).collect();
+            for (start, end) in edges(&ring) {
+                let band_at = |y: f64| (((y - low.y) / band_height) as usize).min(last_band);
+                for band in &mut bands[band_at(start.y.min(end.y))..=band_at(start.y.max(end.y))] {
+                    band.push((start, end));
+                }
+            }
+        }
         let share = 1.0 / area.plants.len() as f64;
         let density = area.plants_per_hectare.min(MOST_PLANTS_PER_HECTARE);
         let mut groups = Vec::new();
@@ -241,7 +320,10 @@ impl PlantedArea {
         }
         (!groups.is_empty()).then_some(Self {
             id: i64::from(area.id.0),
+            is_imported: area.source.is_some(),
             outline,
+            bands,
+            band_height,
             low,
             high,
             groups,
@@ -250,9 +332,11 @@ impl PlantedArea {
     }
 
     fn contains(&self, position: DVec2) -> bool {
-        position.cmpge(self.low).all()
-            && position.cmple(self.high).all()
-            && contains(&self.outline, position)
+        if !(position.cmpge(self.low).all() && position.cmple(self.high).all()) {
+            return false;
+        }
+        let band = ((position.y - self.low.y) / self.band_height) as usize;
+        is_surrounded(self.bands[band].iter().copied(), position)
     }
 
     /// Those that can fall in the box, and some around it.
@@ -362,12 +446,14 @@ fn clumping(position: DVec2, seed: i64) -> f64 {
     progress * progress * (3.0 - 2.0 * progress)
 }
 
-/// Nothing when it falls in another tile, out of the area, in water or on an obstacle.
+/// Nothing when it falls in another tile, out of the area, in one that covers it, in water or on an
+/// obstacle. There are obstacles for each cell of the tile.
 fn place(
     candidate: Candidate,
     area: &PlantedArea,
+    covering: &[&PlantedArea],
     tile: &DisplayedTile,
-    obstacles: &Obstacles,
+    obstacles: &[Obstacles],
 ) -> Option<PlantInstance> {
     let Candidate {
         position,
@@ -375,19 +461,26 @@ fn place(
         heading,
         mut random,
     } = candidate;
-    if TileCoordinates::containing(position) != tile.coordinates || !area.contains(position) {
+    if TileCoordinates::containing(position) != tile.coordinates
+        || !area.contains(position)
+        || covering.iter().any(|other| other.contains(position))
+    {
         return None;
     }
+    let from_corner = position - tile.coordinates.corner();
+    let [column, row] = (from_corner / PLANT_CELL_SIZE)
+        .to_array()
+        .map(|cell| (cell as usize).min(PLANT_CELLS_PER_SIDE - 1));
     let species = &SPECIES[index];
     let scale =
         species.smallest_scale + (species.largest_scale - species.smallest_scale) * random.draw();
     if water_depth(tile, position) > species.deepest_water
-        || !obstacles.is_free(position, species.crown_radius * scale)
+        || !obstacles[row * PLANT_CELLS_PER_SIDE + column]
+            .is_free(position, species.crown_radius * scale)
     {
         return None;
     }
     let height = tile.height_at(finest_level(tile.intervals), position)? - tile.base;
-    let from_corner = position - tile.coordinates.corner();
     let to_byte = |share: f64| (share * 256.0) as u8;
     let variant = first_variant(index) + (random.draw() * species.variant_count as f64) as usize;
     let rank = to_byte(random.draw());

@@ -6,7 +6,7 @@ use std::thread;
 use std::time::Duration;
 
 use glam::{DVec2, DVec3};
-use railer_sim::format::imported_buildings::{self, BUILDINGS_FILE};
+use railer_sim::format::imported_scenery::{self, PACK_FILES};
 use railer_sim::format::read_file;
 use railer_sim::format::route::RouteFile;
 use railer_sim::format::scenery::SceneryFile;
@@ -159,8 +159,9 @@ impl Loading {
             .then(|| read_file(&scenery_path))
             .transpose()?;
         if let Some(scenery) = &mut scenery {
-            let buildings = fs::read(folders.pack.join(BUILDINGS_FILE)).ok();
-            if let Err(error) = imported_buildings::merge(scenery, buildings.as_deref()) {
+            let contents = PACK_FILES.map(|name| fs::read(folders.pack.join(name)).ok());
+            let contents = contents.each_ref().map(Option::as_deref);
+            if let Err(error) = imported_scenery::merge(scenery, contents) {
                 log::warn!("{}: {error:#}", directory.display());
             }
         }

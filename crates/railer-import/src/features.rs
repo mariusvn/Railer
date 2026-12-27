@@ -6,7 +6,7 @@ use railer_sim::format::route::Projection;
 
 use crate::download::Downloader;
 use crate::projection::{Area, Converter};
-use crate::source::{Source, SourceKind};
+use crate::source::{Planting, Source, SourceKind};
 use crate::{geojson, overpass};
 
 /// Stops a service that ignores the page asked and would answer forever.
@@ -20,6 +20,7 @@ pub struct ImportedFeatures {
     pub points: Vec<RailwayPoint>,
     pub buildings: Vec<Building>,
     pub water: Vec<WaterArea>,
+    pub vegetation: Vec<PlantedArea>,
     /// The sea is on the right of each line. Lines that meet share exactly the same position.
     pub coastlines: Vec<Vec<DVec2>>,
     pub gradients: Vec<GradientSection>,
@@ -136,6 +137,18 @@ pub struct WaterArea {
     pub holes: Vec<Vec<DVec2>>,
 }
 
+/// Whole even when it goes beyond the area. Rings do not repeat their first point. They turn either
+/// way.
+#[derive(Clone, Debug)]
+pub struct PlantedArea {
+    /// Those of the other pieces of a feature end with their number.
+    pub identifier: String,
+    pub outline: Vec<DVec2>,
+    /// Clearings.
+    pub holes: Vec<Vec<DVec2>>,
+    pub planting: Planting,
+}
+
 /// Part of a line between two kilometre points, in metres, `start` before `end`.
 #[derive(Clone, Debug)]
 pub struct LineSection {
@@ -217,6 +230,7 @@ impl ImportedFeatures {
         self.points.extend(other.points);
         self.buildings.extend(other.buildings);
         self.water.extend(other.water);
+        self.vegetation.extend(other.vegetation);
         self.coastlines.extend(other.coastlines);
         self.gradients.extend(other.gradients);
         self.curves.extend(other.curves);
@@ -244,7 +258,7 @@ fn import(
     let bounding_box = converter.source_bounds(area)?.placeholder_values();
     match source.kind {
         SourceKind::Overpass => downloader.fetch(source, &bounding_box, |bytes| {
-            overpass::parse(bytes, &converter, area)
+            overpass::parse(bytes, source, &converter, area)
         }),
         SourceKind::GeoJson { content } => downloader
             .fetch(source, &bounding_box, |bytes| {
@@ -285,6 +299,14 @@ pub(crate) fn ring(mut points: Vec<DVec2>) -> anyhow::Result<Vec<DVec2>> {
     );
     points.pop();
     Ok(points)
+}
+
+/// The first piece of a feature keeps its identifier.
+pub(crate) fn piece_identifier(identifier: &str, index: usize) -> String {
+    match index {
+        0 => identifier.to_owned(),
+        _ => format!("{identifier}/{index}"),
+    }
 }
 
 /// Without the leading zeros, which some sources drop.
