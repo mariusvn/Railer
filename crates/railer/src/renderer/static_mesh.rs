@@ -40,6 +40,8 @@ pub struct StaticMeshPart {
     pub base_color: [f32; 3],
     pub metallic: f32,
     pub roughness: f32,
+    /// Lit from inside at night: luminance of a white surface under the same light, in cd/m2.
+    pub night_luminance: f32,
     /// False for wires: too thin for the shadow map, they would only make it flicker.
     pub casts_shadow: bool,
 }

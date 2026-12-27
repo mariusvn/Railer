@@ -9,6 +9,7 @@ use super::color_grading::ColorGrading;
 use super::culling::CullingPipelines;
 use super::draw_group::MESH_VERTEX_BUFFERS;
 use super::exposure::Exposure;
+use super::lamps::Lamps;
 use super::local_exposure::{LocalExposure, LocalExposurePipelines};
 use super::material_textures::{TEXTURE_ARRAY_FEATURES, TEXTURE_ARRAY_LENGTH, TEXTURE_FORMAT};
 use super::motion_blur::MotionBlur;
@@ -16,6 +17,7 @@ use super::passes::{
     AMBIENT_OCCLUSION_FORMAT, BASE_COLOR_FORMAT, COLOR_FORMAT, DEPTH_FORMAT, MATERIAL_FORMAT,
     MOTION_FORMAT, NORMAL_FORMAT,
 };
+use super::reflections::ReflectionPipelines;
 use super::shaders::ShaderSources;
 use super::shadows::{ShadowPipelines, Shadows};
 use super::sky_visibility::SkyVisibility;
@@ -76,6 +78,8 @@ pub struct BindGroupLayouts {
     pub lighting: wgpu::BindGroupLayout,
     pub motion_blur: wgpu::BindGroupLayout,
     pub color_grading: wgpu::BindGroupLayout,
+    /// The first step of the reflections. The second one uses that of the lighting.
+    pub reflection_rays: wgpu::BindGroupLayout,
 }
 
 impl BindGroupLayouts {
@@ -161,6 +165,11 @@ impl BindGroupLayouts {
                 ],
             ),
             color_grading: create_layout("color grading", fragment, &[COLOR_IMAGE, UNIFORMS]),
+            reflection_rays: create_layout(
+                "reflection rays",
+                fragment,
+                &[COLOR_IMAGE, DEPTH_IMAGE, COLOR_IMAGE, COLOR_IMAGE],
+            ),
             lighting: create_layout(
                 "lighting",
                 fragment,
@@ -181,6 +190,7 @@ impl BindGroupLayouts {
 pub struct LightPasses {
     pub atmosphere: Atmosphere,
     pub sky_visibility: SkyVisibility,
+    pub lamps: Lamps,
     pub shadows: Shadows,
     pub fog: VolumetricFog,
     pub exposure: Exposure,
@@ -195,9 +205,11 @@ pub struct LightPasses {
 impl LightPasses {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let sky_visibility = SkyVisibility::new(device);
+        let lamps = Lamps::new(device);
         Self {
-            atmosphere: Atmosphere::new(device, &sky_visibility),
+            atmosphere: Atmosphere::new(device, &sky_visibility, &lamps),
             sky_visibility,
+            lamps,
             shadows: Shadows::new(device),
             fog: VolumetricFog::new(device),
             exposure: Exposure::new(device),
@@ -243,6 +255,8 @@ pub struct Pipelines {
     pub horizons: wgpu::RenderPipeline,
     pub ambient_occlusion_filter: wgpu::RenderPipeline,
     pub lighting: wgpu::RenderPipeline,
+    pub lamps: wgpu::RenderPipeline,
+    pub reflections: ReflectionPipelines,
     /// The same lighting under a uniform sky.
     pub material_test_lighting: wgpu::RenderPipeline,
     pub transparent: TransparentPipelines,
@@ -301,6 +315,7 @@ impl Pipelines {
             terrain,
             vegetation,
             sky_visibility: _,
+            lamps: _,
         } = light_passes;
         let create_module = |file_names: &[&'static str]| sources.create_module(device, file_names);
         let create_sparse_layout =
@@ -359,6 +374,42 @@ impl Pipelines {
                 &layouts.lighting,
             ],
         );
+        // Adds to the image what the lamps or the reflections change.
+        let relighting_layout = create_layout(
+            "relighting",
+            &[
+                &layouts.frame,
+                atmosphere.bind_group_layout(),
+                &layouts.lighting,
+            ],
+        );
+        let create_relighting = |file_names: &[&'static str], fragment_entry_point: &str| {
+            let sum = wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            };
+            create_render_pipeline(
+                device,
+                &PipelineOptions {
+                    module: &create_module(file_names),
+                    layout: &relighting_layout,
+                    vertex_entry_point: "vertex_fullscreen",
+                    fragment_entry_point,
+                    vertex_buffers: &[],
+                    cull_mode: None,
+                    writes_depth: None,
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: COLOR_FORMAT,
+                        blend: Some(wgpu::BlendState {
+                            color: sum,
+                            alpha: sum,
+                        }),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                },
+            )
+        };
         let tone_mapping_files = ["fullscreen.wgsl", "tone_mapping.wgsl"];
         let temporal_files = ["common.wgsl", "fullscreen.wgsl", "temporal.wgsl"];
         let motion_blur_layout =
@@ -415,6 +466,7 @@ impl Pipelines {
                         "weather_model.wgsl",
                         "fog_grid.wgsl",
                         "weather_light.wgsl",
+                        "lamps.wgsl",
                         "shadows.wgsl",
                         "fog_scattering.wgsl",
                     ]),
@@ -509,6 +561,57 @@ impl Pipelines {
                 &lighting_layout,
                 &[COLOR_FORMAT],
             ),
+            lamps: create_relighting(
+                &[
+                    "common.wgsl",
+                    "fullscreen.wgsl",
+                    "atmosphere_model.wgsl",
+                    "atmosphere.wgsl",
+                    "weather_model.wgsl",
+                    "fog_grid.wgsl",
+                    "weather_light.wgsl",
+                    "lamps.wgsl",
+                    "geometry_buffer.wgsl",
+                    "lit_surface.wgsl",
+                    "lamp_lighting.wgsl",
+                ],
+                "fragment_lamp_lighting",
+            ),
+            reflections: ReflectionPipelines {
+                trace: create_fullscreen(
+                    &[
+                        "common.wgsl",
+                        "fullscreen.wgsl",
+                        "geometry_buffer.wgsl",
+                        "reflections.wgsl",
+                        "reflections_trace.wgsl",
+                    ],
+                    "fragment_reflection_trace",
+                    &create_layout(
+                        "reflection rays",
+                        &[&layouts.frame, &layouts.reflection_rays],
+                    ),
+                    &[COLOR_FORMAT],
+                ),
+                apply: create_relighting(
+                    &[
+                        "common.wgsl",
+                        "fullscreen.wgsl",
+                        "atmosphere_model.wgsl",
+                        "atmosphere.wgsl",
+                        "weather_model.wgsl",
+                        "fog_grid.wgsl",
+                        "weather_light.wgsl",
+                        "sky_visibility.wgsl",
+                        "geometry_buffer.wgsl",
+                        "surface_lighting.wgsl",
+                        "lit_surface.wgsl",
+                        "reflections.wgsl",
+                        "reflections_apply.wgsl",
+                    ],
+                    "fragment_reflections",
+                ),
+            },
             transparent: create_transparent_pipelines(
                 device,
                 &create_layout(
@@ -532,6 +635,7 @@ impl Pipelines {
                     "shadows.wgsl",
                     "geometry_buffer.wgsl",
                     "surface_lighting.wgsl",
+                    "lamps.wgsl",
                     "mesh.wgsl",
                     "transparent.wgsl",
                 ]),

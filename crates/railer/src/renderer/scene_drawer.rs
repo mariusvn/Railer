@@ -542,7 +542,8 @@ impl SceneDrawer {
                     base_color: [red, green, blue, 1.0],
                     metallic: description.metallic,
                     roughness: description.roughness,
-                    emitted_luminance: 0.0,
+                    // The shader only shows it at night.
+                    emitted_luminance: -description.night_luminance,
                     double_sided: false,
                     is_glass: false,
                 };
@@ -813,7 +814,7 @@ impl ModelLibrary {
                             level_transform,
                             previous_level_transform,
                             &material,
-                            instance.light.lamp_illuminance,
+                            instance.light.illuminance_of(primitive.material),
                         )
                     },
                 );

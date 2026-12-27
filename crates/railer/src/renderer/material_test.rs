@@ -47,6 +47,7 @@ pub fn build_sphere() -> StaticMesh {
             base_color: [1.0; 3],
             metallic: 0.0,
             roughness: 1.0,
+            night_luminance: 0.0,
             casts_shadow: false,
         }],
     }

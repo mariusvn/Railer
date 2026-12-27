@@ -6,6 +6,10 @@
 
 // Metres to the end of the fog, for the sky.
 const SKY_FOG_DISTANCE: f32 = 100000.0;
+// In cd/m2. The stars, the glow of the air and that of the towns around: about 0.02 lux on the ground.
+const NIGHT_SKY_LUMINANCE = vec3<f32>(0.0045, 0.0055, 0.0075);
+// Of the night sky, sent back by the ground.
+const NIGHT_GROUND_SHARE: f32 = 0.2;
 const EVEN_PHASE: f32 = 0.07957747;
 
 // Illuminance on the ground from the sunlight scattered by the clouds and the fog. Thick clouds
@@ -23,27 +27,35 @@ fn overcast_sky(direction: vec3<f32>) -> vec3<f32> {
     return zenith * (1.0 + 2.0 * max(direction.y, 0.0)) / 3.0;
 }
 
+fn night_radiance(height_share: f32) -> vec3<f32> {
+    return NIGHT_SKY_LUMINANCE * mix(NIGHT_GROUND_SHARE, 1.0, saturate(height_share))
+        * frame.exposure;
+}
+
 fn sky_irradiance(normal: vec3<f32>) -> vec3<f32> {
     let ground_or_sky = mix(atmosphere.ground_albedo.rgb, vec3<f32>(1.0), normal.y * 0.5 + 0.5);
     return clear_sky_irradiance(normal) * frame.weather.sky_share
-        + diffused_sun_illuminance() * ground_or_sky;
+        + diffused_sun_illuminance() * ground_or_sky
+        + night_radiance(normal.y * 0.5 + 0.5) * PI;
 }
 
 fn sky_reflection(direction: vec3<f32>, roughness: f32) -> vec3<f32> {
     return mix(
-        clear_sky_reflection(direction, roughness),
+        clear_sky_reflection(direction, roughness) + night_radiance(direction.y * 4.0 + 0.5),
         sky_irradiance(direction) / PI,
         frame.weather.hidden_sky_share,
     );
 }
 
+// Share of the light scattered in a direction by the droplets, per steradian. The cosine is 1 when
+// looking at the source.
+fn fog_phase(cosine: f32) -> f32 {
+    return mix(phase_functions(cosine).y, EVEN_PHASE, 0.3);
+}
+
 // Luminance of a thick fog. `direction` goes away from the camera.
 fn fog_luminance(direction: vec3<f32>, sun_share: f32) -> vec3<f32> {
-    let phase = mix(
-        phase_functions(dot(direction, frame.direction_to_sun.xyz)).y,
-        EVEN_PHASE,
-        0.3,
-    );
+    let phase = fog_phase(dot(direction, frame.direction_to_sun.xyz));
     let from_everywhere = (sky_irradiance(vec3<f32>(0.0, 1.0, 0.0))
         + sky_irradiance(vec3<f32>(0.0, -1.0, 0.0))) / (2.0 * PI);
     return sun_color() * sun_share * phase + from_everywhere;
@@ -91,8 +103,9 @@ fn fog_over(color: vec3<f32>, direction: vec3<f32>, metres: f32) -> vec3<f32> {
     return seen * fog.a + fog.rgb;
 }
 
+// Also adds the light of the night sky.
 fn fog_over_sky(color: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
-    return fog_over(color, direction, SKY_FOG_DISTANCE);
+    return fog_over(color + night_radiance(1.0), direction, SKY_FOG_DISTANCE);
 }
 
 // Adds the haze and the fog between the camera and a surface.

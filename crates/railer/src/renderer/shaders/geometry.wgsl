@@ -1,3 +1,6 @@
+// Of a window lit from inside, as a surface under a strong lamp: the glass itself stays dark.
+const LIT_WINDOW_COLOR = vec3<f32>(0.045, 0.033, 0.018);
+
 fn mesh_output(fragment: MeshFragment, front_facing: bool) -> GeometryOutput {
     let outward_normal = normalize(fragment.normal);
     let roughness = filtered_roughness(fragment.material.y, outward_normal);
@@ -11,9 +14,16 @@ fn mesh_output(fragment: MeshFragment, front_facing: bool) -> GeometryOutput {
         added_luminance = emitted_luminance;
         flags = FLAG_EMISSIVE;
     }
+    var base_color = fragment.base_color.rgb * texture_color;
+    // Below zero, only lit at night.
+    if emitted_luminance < 0.0 && frame.night_share > 0.0 {
+        added_luminance = -emitted_luminance * frame.night_share;
+        base_color = mix(base_color, LIT_WINDOW_COLOR, frame.night_share);
+        flags = FLAG_LIT_BY_LAMPS;
+    }
 
     var output: GeometryOutput;
-    output.base_color = vec4<f32>(fragment.base_color.rgb * texture_color, 0.0);
+    output.base_color = vec4<f32>(base_color, 0.0);
     output.normal = encode_normal(select(-outward_normal, outward_normal, front_facing));
     output.material = vec4<f32>(
         roughness,

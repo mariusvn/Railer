@@ -40,6 +40,8 @@ struct FrameUniforms {
     // How far the image is shifted, in pixels, from -0.5 to 0.5, x right and y down.
     jitter: vec2<f32>,
     has_haze: u32,
+    // How lit the windows and the street lamps are, from 0 by day to 1.
+    night_share: f32,
     camera_right: vec4<f32>,
     camera_up: vec4<f32>,
     camera_forward: vec4<f32>,

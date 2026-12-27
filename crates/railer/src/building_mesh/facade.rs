@@ -3,7 +3,7 @@
 use glam::{DVec2, DVec3};
 
 use super::footprint::{edges_of, outward};
-use super::palette::{GLASS, TRIM};
+use super::palette::{GLASS, LIT_GLASS, TRIM};
 use super::{Building, BuildingKind, Colors, Detail, Wall, chance};
 use crate::track_mesh::{Material, MeshBuilder, vertex};
 
@@ -16,6 +16,8 @@ const WINDOW_HALF_WIDTH: f64 = 0.5;
 const DOOR_HALF_WIDTH: f64 = 0.45;
 /// Of garage doors and shop windows.
 const WIDE_HALF_WIDTH: f64 = 1.2;
+/// Of the windows, in the evening.
+const LIT_WINDOW_SHARE: f64 = 0.35;
 /// Between an opening and the eaves.
 const LINTEL_HEIGHT: f64 = 0.2;
 const SHORTEST_WALL_WITH_OPENINGS: f64 = 1.8;
@@ -324,8 +326,9 @@ pub(super) fn add_openings(
 ) {
     let has_leaf_shutters = building.kind == BuildingKind::House && chance(building.seed, 7) < 0.6;
     for opening in openings {
+        let glass = window_glass(building, frame, opening);
         let front_material = if opening.kind.is_glazed() {
-            &GLASS
+            glass
         } else {
             colors.joinery
         };
@@ -344,7 +347,7 @@ pub(super) fn add_openings(
         if opening.kind.is_glazed() {
             add_panel(builder, &TRIM, frame, *opening, -depth);
             for pane in panes(*opening) {
-                add_panel(builder, &GLASS, frame, pane, 0.02 - depth);
+                add_panel(builder, glass, frame, pane, 0.02 - depth);
             }
         } else {
             add_panel(builder, front_material, frame, *opening, -depth);
@@ -364,6 +367,27 @@ pub(super) fn add_openings(
             }
         }
     }
+}
+
+/// Always the same for a window: whether someone is behind it at night, and with which lamp.
+fn window_glass(building: &Building, frame: &WallFrame, opening: &Opening) -> &'static Material {
+    // Two windows of a building are more than ten centimetres apart in one of these.
+    let place = frame.point(opening.left);
+    let seed = [place.x, place.y, opening.bottom]
+        .iter()
+        .fold(building.seed, |seed, position| {
+            seed.wrapping_mul(31)
+                .wrapping_add((position * 10.0).round() as i64 as u64)
+        });
+    let share = if building.kind == BuildingKind::Hall {
+        LIT_WINDOW_SHARE * 0.3
+    } else {
+        LIT_WINDOW_SHARE
+    };
+    if chance(seed, 8) >= share {
+        return &GLASS;
+    }
+    &LIT_GLASS[usize::from(chance(seed, 9) < 0.5)]
 }
 
 /// The two halves of a window, inside its frame.

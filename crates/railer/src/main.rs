@@ -14,6 +14,7 @@ mod game;
 mod input;
 mod interface;
 mod loading;
+mod night;
 mod platform_mesh;
 mod renderer;
 mod scene;

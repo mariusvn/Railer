@@ -2,7 +2,8 @@
 //! doors, the pantograph and the wipers on them, as `vehicle.ron` describes. Names are only looked up
 //! once, when the train is placed.
 
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
+use std::sync::Arc;
 
 use glam::{DQuat, DVec3};
 use railer_sim::format::vehicle::{
@@ -11,7 +12,7 @@ use railer_sim::format::vehicle::{
 use railer_sim::track::TrackPose;
 use railer_sim::train::{PartPositions, VehiclePlacement};
 
-use crate::renderer::ModelSummary;
+use crate::renderer::{ModelSummary, NodeSummary};
 use crate::scene::ModelId;
 
 // shortcut: the height of the wire that track_mesh.rs draws everywhere, until routes describe their
@@ -20,10 +21,16 @@ const CONTACT_WIRE_HEIGHT: f64 = 5.5;
 /// In cd/m2. The lamps are much brighter, but only towards the track.
 const HEADLIGHT_LUMINANCE: f32 = 100_000.0;
 const TAIL_LIGHT_LUMINANCE: f32 = 8_000.0;
+// shortcut: the usual height of the lower lamps above the rails, until a vehicle needs another one.
+const LAMP_HEIGHT: f64 = 1.7;
+/// Start of the names of the materials inside a vehicle.
+const INTERIOR_MATERIALS: &str = "interior_";
 
 /// The nodes of a vehicle model, ready to be placed at every frame.
 pub struct VehicleRig {
     pub model: ModelId,
+    /// Numbers of the materials that the lamps of the passengers light.
+    pub interior_materials: Arc<[usize]>,
     /// Parents come before their children.
     nodes: Vec<RigNode>,
 }
@@ -58,6 +65,8 @@ struct Lamps {
     end: VehicleEnd,
     headlight: usize,
     tail_light: usize,
+    /// In front of the middle of the lamps, in the axes of the node.
+    position: DVec3,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -82,6 +91,14 @@ pub struct PlacedNode {
     pub drawn_node: usize,
     pub pose: TrackPose,
     pub lamps: Vec<(usize, f32)>,
+    pub end: Option<LitEnd>,
+}
+
+/// The end of a vehicle that carries lamps.
+pub struct LitEnd {
+    pub light: EndLight,
+    /// In the middle of the lamps. The Z axis goes away from the vehicle.
+    pub pose: TrackPose,
 }
 
 /// A node that stands on another one.
@@ -138,6 +155,13 @@ impl VehicleRig {
         }
         let rig = Self {
             model: id,
+            interior_materials: model
+                .materials
+                .iter()
+                .enumerate()
+                .filter(|(_, name)| name.starts_with(INTERIOR_MATERIALS))
+                .map(|(index, _)| index)
+                .collect(),
             nodes: builder.nodes,
         };
         let named_nodes = file
@@ -224,6 +248,10 @@ impl VehicleRig {
                         .lamps
                         .as_ref()
                         .map_or_else(Vec::new, |lamps| lamps.luminances(end_light(lamps.end))),
+                    end: node.lamps.as_ref().map(|lamps| LitEnd {
+                        light: end_light(lamps.end),
+                        pose: child_pose(*pose, lamps.position, lamps.rotation()),
+                    }),
                 })
             })
     }
@@ -259,7 +287,7 @@ impl RigBuilder<'_> {
                          ..
                      }| (*driven_by, movement.clone()),
                 ),
-            lamps: self.find_lamps(&node.name),
+            lamps: self.find_lamps(node),
         });
         let first_child = self.nodes.len();
         for (child_index, child) in model.nodes.iter().enumerate() {
@@ -278,12 +306,13 @@ impl RigBuilder<'_> {
         }
     }
 
-    fn find_lamps(&self, node_name: &str) -> Option<Lamps> {
+    fn find_lamps(&self, node: &NodeSummary) -> Option<Lamps> {
+        let node_name = &node.name;
         let lamps = self
             .file
             .lamps
             .iter()
-            .find(|lamps| lamps.node == node_name)?;
+            .find(|lamps| lamps.node == *node_name)?;
         let find_material = |name: &str| {
             let index = self.model.materials.iter().position(|known| known == name);
             if index.is_none() {
@@ -295,11 +324,26 @@ impl RigBuilder<'_> {
             end: lamps.end,
             headlight: find_material(&lamps.headlight_material)?,
             tail_light: find_material(&lamps.tail_light_material)?,
+            position: DVec3::new(
+                0.0,
+                LAMP_HEIGHT - f64::from(node.position[1]),
+                f64::from(match lamps.end {
+                    VehicleEnd::Front => self.model.maximum[2],
+                    VehicleEnd::Rear => self.model.minimum[2],
+                }) - f64::from(node.position[2]),
+            ),
         })
     }
 }
 
 impl Lamps {
+    fn rotation(&self) -> DQuat {
+        match self.end {
+            VehicleEnd::Front => DQuat::IDENTITY,
+            VehicleEnd::Rear => DQuat::from_rotation_y(PI),
+        }
+    }
+
     fn luminances(&self, light: EndLight) -> Vec<(usize, f32)> {
         let lit = |is_lit: bool, luminance: f32| if is_lit { luminance } else { 0.0 };
         vec![
@@ -364,7 +408,6 @@ mod tests {
     use railer_sim::format::parse;
 
     use super::*;
-    use crate::renderer::NodeSummary;
 
     fn node(
         name: &str,

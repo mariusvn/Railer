@@ -16,6 +16,7 @@ mod fullscreen_pass;
 mod geometry_store;
 mod ground_materials;
 mod interface_painter;
+mod lamps;
 mod local_exposure;
 mod material_test;
 mod material_textures;
@@ -26,6 +27,7 @@ mod pipelines;
 mod profile;
 mod profile_transition;
 mod range_allocator;
+mod reflections;
 mod scene_drawer;
 mod shaders;
 mod shadows;
@@ -71,15 +73,14 @@ use material_textures::{
     SCREEN_DRAWING_FORMAT, TEXTURE_ARRAY_FEATURES, TEXTURE_ARRAY_LENGTH, WHITE_TEXTURE,
     encode_mipmaps,
 };
-#[cfg(test)]
-pub use model::NodeSummary;
-pub use model::{ModelData, ModelSummary, Vertex, read_model_file};
+pub use model::{ModelData, ModelSummary, NodeSummary, Vertex, read_model_file};
 use motion_blur::{MotionBlurPass, shutter_share};
 use passes::{COLOR_FORMAT, FrameImage, FrameImages, PASS_COUNT};
 pub use passes::{GPU_BUDGET_MILLISECONDS, PASSES, Pass, PassDescription, WhenOff};
 use pipelines::{BindGroupLayouts, LightPasses, Pipelines};
 pub use profile::{ActiveProfile, PROFILE_VALUES, list_profiles};
 use profile::{DEFAULT_PROFILE, RenderingProfile};
+use reflections::ReflectionPass;
 use scene_drawer::{FrameContent, SceneDrawer};
 use shaders::ShaderSources;
 use shadows::ShadowView;
@@ -944,6 +945,12 @@ impl Renderer {
             has_terrain: !self.light_passes.terrain.is_empty(),
             is_remembered: is_window,
         };
+        let are_lamps_needed = self.light_passes.lamps.prepare_frame(
+            &self.queue,
+            scene,
+            resolution,
+            self.are_passes_on[Pass::Lamps as usize] && !self.is_material_test_shown,
+        );
         self.light_passes
             .sky_visibility
             .prepare_frame(&self.queue, scene.camera.position);
@@ -983,7 +990,9 @@ impl Renderer {
             let is_on = self.are_passes_on[description.pass as usize];
             let is_needed = match description.pass {
                 Pass::Fog => weather.fog_density > 0.0,
+                Pass::Lamps => are_lamps_needed,
                 Pass::Clouds => weather.cloud_coverage > 0.0,
+                Pass::Reflections => !self.is_material_test_shown,
                 Pass::TemporalAntiAliasing => is_temporal,
                 Pass::Exposure => matches!(kind, FrameKind::Window | FrameKind::Metering),
                 Pass::MotionBlur => request.shutter_share.is_some() && !is_scene_replaced,
@@ -1157,6 +1166,45 @@ impl Renderer {
                     }
                     .encode(&mut encoder);
                 }
+                Pass::Lamps => {
+                    let resources: Vec<_> = description
+                        .inputs
+                        .iter()
+                        .map(|image| wgpu::BindingResource::TextureView(images.read(*image)))
+                        .collect();
+                    let surfaces = create_bind_group(
+                        &self.device,
+                        description.name,
+                        &self.layouts.lighting,
+                        &resources,
+                    );
+                    FullscreenPass {
+                        label: description.name,
+                        pipeline: &self.pipelines.lamps,
+                        bind_groups: &[
+                            &self.frame_bind_group,
+                            self.light_passes.atmosphere.bind_group(),
+                            &surfaces,
+                        ],
+                        outputs: &[images.read(description.updates[0])],
+                        timestamp_writes: whole_pass,
+                    }
+                    .encode_over(&mut encoder);
+                }
+                Pass::Reflections => ReflectionPass {
+                    layouts: &self.layouts,
+                    pipelines: &self.pipelines.reflections,
+                    frame_bind_group: &self.frame_bind_group,
+                    atmosphere_bind_group: self.light_passes.atmosphere.bind_group(),
+                    color: images.read(FrameImage::Color),
+                    depth: images.read(FrameImage::Depth),
+                    base_color: images.read(FrameImage::BaseColor),
+                    normal: images.read(FrameImage::Normal),
+                    material: images.read(FrameImage::Material),
+                    ambient_occlusion: images.read(FrameImage::AmbientOcclusion),
+                    timer,
+                }
+                .encode(&self.device, &mut encoder, &mut self.texture_pool),
                 Pass::Clouds => encode_clouds(
                     &mut encoder,
                     &self.pipelines.clouds,

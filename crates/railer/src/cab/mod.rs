@@ -181,15 +181,15 @@ impl Cab {
         &self,
         simulation: &Simulation,
         train: &Train,
-        is_night: bool,
+        night_share: f32,
         instances: &mut Vec<ModelInstance>,
     ) {
-        let lamp_illuminance = match (train.controls.cab_light_on, is_night) {
-            (true, _) => CAB_LIGHT_ILLUMINANCE,
-            (false, true) => DASHBOARD_ILLUMINANCE,
-            (false, false) => 0.0,
+        let lamp_illuminance = if train.controls.cab_light_on {
+            CAB_LIGHT_ILLUMINANCE
+        } else {
+            DASHBOARD_ILLUMINANCE * night_share
         };
-        let dimming = if is_night { NIGHT_DIMMING } else { 1.0 };
+        let dimming = NIGHT_DIMMING.powf(night_share);
         let highlighted_part = self.pointed_part();
         for (index, (node, placed)) in self.nodes.iter().zip(&self.placed_nodes).enumerate() {
             let Some(drawn_node) = node.drawn_node else {

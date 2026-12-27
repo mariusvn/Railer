@@ -12,10 +12,25 @@ pub struct FullscreenPass<'a> {
 impl FullscreenPass<'_> {
     pub fn encode(self, encoder: &mut wgpu::CommandEncoder) {
         // Every pixel is replaced, so the old content does not matter.
+        self.encode_with(encoder, |output| {
+            clear_attachment(output, wgpu::Color::BLACK)
+        });
+    }
+
+    /// Keeps the content of the outputs, for a pipeline that blends with it.
+    pub fn encode_over(self, encoder: &mut wgpu::CommandEncoder) {
+        self.encode_with(encoder, update_attachment);
+    }
+
+    fn encode_with(
+        self,
+        encoder: &mut wgpu::CommandEncoder,
+        attach: impl Fn(&wgpu::TextureView) -> wgpu::RenderPassColorAttachment<'_>,
+    ) {
         let color_attachments: Vec<_> = self
             .outputs
             .iter()
-            .map(|output| Some(clear_attachment(output, wgpu::Color::BLACK)))
+            .map(|&output| Some(attach(output)))
             .collect();
         let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(self.label),
