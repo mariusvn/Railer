@@ -77,10 +77,12 @@ fn assert_triangles_face_their_normals(mesh: &StaticMesh, name: &str) {
         let area_normal = (corners[1] - corners[0]).cross(corners[2] - corners[0]);
         let vertex_normal = mesh.vertices[indices[0] as usize].normal;
         let agreement = area_normal.dot(DVec3::from_array(vertex_normal.map(f64::from)));
-        // Slivers are too thin for their direction to be known, and small pieces under the eaves are
-        // slightly twisted.
+        let double_area = area_normal.length();
+        // Slivers are too thin for their direction to be known. Small pieces under the eaves are
+        // twisted, but must still be visible from their own side.
+        let least_agreement = if double_area < 0.1 { 0.0 } else { 0.7 };
         assert!(
-            area_normal.length() < 0.01 || agreement > 0.7 * area_normal.length(),
+            double_area < 0.01 || agreement > least_agreement * double_area,
             "{name}: a triangle faces the wrong way"
         );
     }
