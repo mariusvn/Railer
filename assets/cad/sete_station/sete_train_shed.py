@@ -224,7 +224,7 @@ def bracket(structure, x, side, direction, at_wall, level):
         for start, end in zip(curve, curve[1:]):
             structure.add(GREEN, beam((x, *start), (x, *end), 0.07, 0.09))
     else:
-        tee = [(0, -0.05), (0.014, -0.05), (0.014, -0.008), (0.1, -0.008), (0.1, 0.008), (0.014, 0.008), (0.014, 0.05), (0, 0.05)]
+        tee = [(0, -0.05), (0.014, -0.05), (0.014, -0.0095), (0.1, -0.0095), (0.1, 0.0095), (0.014, 0.0095), (0.014, 0.05), (0, 0.05)]
         path = [(x, *point) for point in (curve if direction < 0 else curve[::-1])]
         structure.add(CAST, moulding(path, tee, (1, 0, 0)))
         # Straight stay between the bracket and the corner, with a ring on it.

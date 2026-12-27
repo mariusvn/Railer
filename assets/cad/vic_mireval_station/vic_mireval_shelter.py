@@ -147,7 +147,7 @@ def roof(structure, level):
                     if abs(x) < ROOF_HALF_LENGTH - 0.1:
                         ends = ((reach, height - 0.045, pitch * 0.23), (reach - 0.2, height - 0.045, pitch * 0.23))
                         structure.add(pieces, tile(x + row * pitch / 4, side, ends, False))
-            structure.add(WALL, box((-ROOF_HALF_LENGTH + 0.05, ROOF_HALF_LENGTH - 0.05), sorted((side * 1.55, side * 1.69)), (EAVE - 0.09, EAVE)))
+            structure.add(WALL, box((-ROOF_HALF_LENGTH + 0.05, ROOF_HALF_LENGTH - 0.05), sorted((side * 1.55, side * 1.68)), (EAVE - 0.085, EAVE)))
     if fine:
         count = 13
         step = 2 * ROOF_HALF_LENGTH / count

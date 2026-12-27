@@ -436,14 +436,15 @@ def garden_wall(structure, level):
     else:
         for arch in arches:
             wall.plate("rubble_stone", arch, 0.03, 0)
-    wall.slab(STONE, across, (FLAT_ROOF - 0.25, FLAT_ROOF - 0.01), 0.2, 0.5)
-    wall.slab(STONE, across, (FLAT_ROOF - 0.01, GARDEN_PARAPET - 0.1), 0, 0.35)
-    wall.slab(STONE, across, (GARDEN_PARAPET - 0.1, GARDEN_PARAPET), 0.05, 0.42)
+    ends = (across[0] - 0.02, across[1] + 0.02)
+    wall.slab(STONE, ends, (FLAT_ROOF - 0.25, FLAT_ROOF - 0.01), 0.2, 0.5)
+    wall.slab(STONE, ends, (FLAT_ROOF - 0.01, GARDEN_PARAPET - 0.1), 0, 0.35)
+    wall.slab(STONE, ends, (GARDEN_PARAPET - 0.1, GARDEN_PARAPET), 0.05, 0.42)
     if level == 0:
         for start, end in ((-7.4, -4.6), (-4.3, -1.7), (1.7, 5.0), (5.3, 8.9)):
             wall.slab(STONE, (start, end), (FLAT_ROOF + 0.15, GARDEN_PARAPET - 0.22), 0.03, 0)
-        wall.slab(STONE, across, (FLAT_ROOF - 0.32, FLAT_ROOF - 0.25), 0.07, 0.3)
-        wall.slab(STONE, across, (FLAT_ROOF - 0.05, FLAT_ROOF), 0.24, 0.3)
+        wall.slab(STONE, ends, (FLAT_ROOF - 0.32, FLAT_ROOF - 0.25), 0.07, 0.3)
+        wall.slab(STONE, ends, (FLAT_ROOF - 0.05, FLAT_ROOF), 0.24, 0.3)
         paving(structure, wall, arches)
         for x in (-5.9, 5.2):
             centre = [wall.point(x, 0.3, proud) for proud in (0, 0.1, 0.112)]
@@ -474,7 +475,7 @@ def clock_turret(structure, level):
     material = "pink_limestone"
     front = Plane(structure, (CLOCK_X, GARDEN_WALL + 0.15), (1, 0))
     rear = Plane(structure, (CLOCK_X, GARDEN_WALL - 0.75), (-1, 0))
-    front.slab(material, (-1.32, 1.32), (FLAT_ROOF - 0.05, 0.85), 0.2, 0.9)
+    front.slab(material, (-1.32, 1.32), (FLAT_ROOF - 0.03, 0.85), 0.2, 0.9)
     front.plate(material, [(-1.18, 0.85), (1.18, 0.85), (1.18, 2.8), (-1.18, 2.8)], 0, 0.9)
     steps = (24, 10, 4)[level]
     pediment = arc((0, 2.6), 0.98, 20, 160, steps)

@@ -144,7 +144,7 @@ def pier(structure, direction, level):
     skewed(structure, CONCRETE, back(0.35, 1.6), (-6.15, 6.15), (PIER_TOP, TROUGH - 0.35))
     if level < 2:
         for b in GIRDERS:
-            skewed(structure, CONCRETE, back(-1.0, -0.2), (b - 0.45, b + 0.45), (PIER_TOP + 0.55, GIRDER_BOTTOM - 0.05))
+            skewed(structure, CONCRETE, back(-1.0, -0.2), (b - 0.45, b + 0.45), (PIER_TOP + 0.55, GIRDER_BOTTOM - (0.085 if level == 0 else 0.05)))
 
 
 def abutment(structure, direction, level):
