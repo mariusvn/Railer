@@ -44,7 +44,9 @@ pub struct DrawRecord {
     pub base_vertex: i32,
     /// Set by the group.
     pub bucket: u32,
-    pub casts_shadow: u32,
+    /// One bit for each view that can show it, see culling.rs. A reduced level can be left to the
+    /// distant shadow maps.
+    pub views: u32,
     /// See `Surface::record`. Zeros without a surface.
     pub surface: [u32; 3],
 }
@@ -498,7 +500,7 @@ mod tests {
         assert_eq!(offset_of!(DrawRecord, cell), 128);
         assert_eq!(offset_of!(DrawRecord, sphere_center), 144);
         assert_eq!(offset_of!(DrawRecord, first_index), 160);
-        assert_eq!(offset_of!(DrawRecord, casts_shadow), 176);
+        assert_eq!(offset_of!(DrawRecord, views), 176);
         assert_eq!(size_of::<DrawRecord>(), 192);
     }
 

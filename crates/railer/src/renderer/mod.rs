@@ -84,7 +84,7 @@ use material_textures::{
     SCREEN_DRAWING_FORMAT, TEXTURE_ARRAY_FEATURES, TEXTURE_ARRAY_LENGTH, WHITE_TEXTURE,
     encode_mipmaps,
 };
-pub use model::{ModelData, ModelSummary, NodeSummary, Vertex, read_model_file};
+pub use model::{INTERIOR_NODES, ModelData, ModelSummary, NodeSummary, Vertex, read_model_file};
 pub use model_surfaces::Surface;
 use motion_blur::{MotionBlurPass, shutter_seconds, shutter_share};
 use passes::{COLOR_FORMAT, FrameImage, FrameImages, PASS_COUNT};

@@ -15,6 +15,9 @@ use super::static_mesh::Frustum;
 /// The camera, then the cascades.
 pub const VIEW_COUNT: usize = 1 + MOST_CASCADES;
 pub const CAMERA_VIEW: usize = 0;
+/// For `DrawRecord::views`, which has one bit per view.
+pub const IN_CAMERA: u32 = 1 << CAMERA_VIEW;
+pub const IN_EVERY_VIEW: u32 = (1 << VIEW_COUNT) - 1;
 /// Views culled at the same time. Must match shaders/culling.wgsl.
 const VIEWS_PER_BATCH: usize = 4;
 
@@ -31,11 +34,10 @@ pub struct CullView {
     /// Of the view, among `VIEW_COUNT`.
     index: u32,
     camera_offset: Vec3,
-    is_shadow_map: u32,
     /// Metres. Smaller objects are left out: a fixed radius, plus one for each metre of distance.
     least_radius: f32,
     least_radius_per_metre: f32,
-    padding: [u32; 2],
+    padding: [u32; 3],
 }
 
 impl CullView {
@@ -51,10 +53,9 @@ impl CullView {
             camera_cell: camera.cell,
             index: CAMERA_VIEW as u32,
             camera_offset: camera.offset,
-            is_shadow_map: 0,
             least_radius: 0.0,
             least_radius_per_metre: LEAST_SIZE_ON_SCREEN * 0.5 * pixel_size_at_one_metre,
-            padding: [0; 2],
+            padding: [0; 3],
         }
     }
 
@@ -70,10 +71,9 @@ impl CullView {
             camera_cell: camera.cell,
             index: (1 + cascade) as u32,
             camera_offset: camera.offset,
-            is_shadow_map: 1,
             least_radius: texel_size * 0.5,
             least_radius_per_metre: 0.0,
-            padding: [0; 2],
+            padding: [0; 3],
         }
     }
 
@@ -93,7 +93,7 @@ impl CullView {
         let center = record.sphere_center_from(&self.position());
         let radius = record.sphere_radius;
         record.index_count > 0
-            && (self.is_shadow_map == 0 || record.casts_shadow != 0)
+            && (record.views >> self.index) & 1 != 0
             && radius >= self.least_radius + self.least_radius_per_metre * center.length()
             && self
                 .planes
@@ -235,7 +235,7 @@ mod tests {
     #[test]
     fn views_have_the_layout_of_the_shader() {
         assert_eq!(std::mem::offset_of!(CullView, camera_cell), 80);
-        assert_eq!(std::mem::offset_of!(CullView, least_radius), 112);
+        assert_eq!(std::mem::offset_of!(CullView, least_radius), 108);
         assert_eq!(size_of::<CullView>(), 128);
     }
 
@@ -243,13 +243,13 @@ mod tests {
     fn far_from_the_origin_only_what_can_be_seen_is_drawn() {
         let camera_position = DVec3::new(748_000.25, 3.5, -6_260_000.75);
         let camera = GridPosition::new(camera_position);
-        let record_at = |offset: DVec3, sphere_radius: f32, casts_shadow: u32| {
+        let record_at = |offset: DVec3, sphere_radius: f32, views: u32| {
             let place = GridPosition::new(camera_position + offset);
             DrawRecord {
                 sphere_center: place.offset.to_array(),
                 sphere_radius,
                 index_count: 3,
-                casts_shadow,
+                views,
                 cell: place.cell.to_array(),
                 ..DrawRecord::zeroed()
             }
@@ -257,25 +257,25 @@ mod tests {
 
         let frustum = Frustum::new(Quat::IDENTITY, FRAC_PI_2, 1.0);
         let view = CullView::camera(&frustum, &camera, FRAC_PI_2, Vec2::splat(1000.0));
-        let ahead = record_at(DVec3::NEG_Z * 100.0, 1.0, 0);
+        let ahead = record_at(DVec3::NEG_Z * 100.0, 1.0, IN_CAMERA);
         assert!(view.shows(&ahead));
         assert!(
             ahead
                 .sphere_center_from(&camera)
                 .abs_diff_eq(Vec3::NEG_Z * 100.0, 1e-5)
         );
-        assert!(!view.shows(&record_at(DVec3::Z * 100.0, 1.0, 0)));
+        assert!(!view.shows(&record_at(DVec3::Z * 100.0, 1.0, IN_CAMERA)));
         // A quarter of a pixel across, then one pixel.
-        assert!(!view.shows(&record_at(DVec3::NEG_Z * 100.0, 0.025, 0)));
-        assert!(view.shows(&record_at(DVec3::NEG_Z * 100.0, 0.1, 0)));
+        assert!(!view.shows(&record_at(DVec3::NEG_Z * 100.0, 0.025, IN_CAMERA)));
+        assert!(view.shows(&record_at(DVec3::NEG_Z * 100.0, 0.1, IN_CAMERA)));
         assert!(!view.shows(&DrawRecord::zeroed()));
 
         let volume = Frustum::orthographic(Mat3::IDENTITY, Vec3::ZERO, Vec3::splat(50.0));
         let view = CullView::cascade(0, &volume, &camera, 0.1);
         // Towards the sun, far beyond the volume.
-        assert!(view.shows(&record_at(DVec3::Z * 900.0, 1.0, 1)));
-        assert!(!view.shows(&record_at(DVec3::NEG_Z * 900.0, 1.0, 1)));
-        assert!(!view.shows(&record_at(DVec3::ZERO, 1.0, 0)));
-        assert!(!view.shows(&record_at(DVec3::ZERO, 0.04, 1)));
+        assert!(view.shows(&record_at(DVec3::Z * 900.0, 1.0, IN_EVERY_VIEW)));
+        assert!(!view.shows(&record_at(DVec3::NEG_Z * 900.0, 1.0, IN_EVERY_VIEW)));
+        assert!(!view.shows(&record_at(DVec3::ZERO, 1.0, IN_CAMERA)));
+        assert!(!view.shows(&record_at(DVec3::ZERO, 0.04, IN_EVERY_VIEW)));
     }
 }

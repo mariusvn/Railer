@@ -17,7 +17,7 @@ pub struct CabFile {
     _version: u32,
     /// Between the eyes of the seated driver.
     pub eye_point: Vec3,
-    /// Nodes of the vehicle model left out in the cab view, without those they carry.
+    /// Nodes of the vehicle model left out in the cab view, with all they carry but the wipers.
     #[serde(default)]
     pub hidden_exterior_nodes: Vec<String>,
     pub parts: Vec<PartSettings>,

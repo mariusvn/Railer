@@ -50,7 +50,15 @@ pub struct NodeSummary {
     /// What `ModelInstance::node` calls this node. Missing when it draws nothing by itself.
     #[serde(skip)]
     pub drawn_node: Option<usize>,
+    /// Around what it draws, in its own axes: centre and radius in metres.
+    #[serde(skip)]
+    pub sphere: Option<(Vec3, f32)>,
 }
+
+/// Start of the names of the nodes that hold the inside of a car.
+pub const INTERIOR_NODES: &str = "saloon_";
+/// Further levels are never drawn.
+const MOST_REDUCED_LEVELS: u32 = 8;
 
 /// Luminance in cd/m2 of an emissive factor of 1, for materials that do not give their own through
 /// the `KHR_materials_emissive_strength` extension. Bright enough to be seen in daylight.
@@ -143,6 +151,7 @@ impl ModelData {
                 }],
                 sphere_center: center,
                 sphere_radius: half_size.length(),
+                is_interior: false,
             }],
             vertices,
             indices,
@@ -164,13 +173,17 @@ pub struct DrawnNode {
     /// Sphere around the full detail, in node space.
     pub sphere_center: Vec3,
     pub sphere_radius: f32,
+    /// The inside of a car, behind its windows.
+    pub is_interior: bool,
 }
 
 /// Its vertices are in node space.
+#[derive(Clone)]
 pub struct DetailLevel {
     pub primitives: Vec<DrawnPrimitive>,
 }
 
+#[derive(Clone)]
 pub struct DrawnPrimitive {
     pub index_range: Range<u32>,
     pub base_vertex: i32,
@@ -484,6 +497,10 @@ impl ModelReader<'_> {
             rotation: Quat::from_array(rotation),
             scale: Vec3::from(scale),
             drawn_node,
+            sphere: drawn_node.map(|index| {
+                let drawn = &self.drawn_nodes[index];
+                (drawn.sphere_center, drawn.sphere_radius)
+            }),
         });
 
         for child in node.children() {
@@ -524,6 +541,7 @@ impl ModelReader<'_> {
             detail_levels: vec![DetailLevel { primitives }],
             sphere_center,
             sphere_radius,
+            is_interior: name.starts_with(INTERIOR_NODES),
         });
     }
 
@@ -545,6 +563,12 @@ impl ModelReader<'_> {
                         let normal = normals_to_part * Vec3::from(vertex.normal);
                         vertex.position = position.to_array();
                         vertex.normal = normal.normalize_or(Vec3::Y).to_array();
+                    }
+                    // A level that the model does not have looks like the one before.
+                    let missing_levels = reduced_node.level.min(MOST_REDUCED_LEVELS) as usize;
+                    for _ in node.detail_levels.len()..missing_levels {
+                        node.detail_levels
+                            .extend(node.detail_levels.last().cloned());
                     }
                     node.detail_levels.push(DetailLevel {
                         primitives: reduced_node.primitives,
@@ -656,7 +680,7 @@ mod tests {
         "nodes": [
             { "name": "Wagon", "translation": [0, 0, 10], "children": [1, 2] },
             { "name": "Body", "scale": [-1, 1, 1], "mesh": 0 },
-            { "name": "Body_LOD1", "scale": [50, 50, 50], "mesh": 0 }
+            { "name": "Body_LOD2", "scale": [50, 50, 50], "mesh": 0 }
         ],
         "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 } }] }],
         "accessors": [{
@@ -681,10 +705,12 @@ mod tests {
         assert_eq!(model.drawn_nodes.len(), 1);
         assert_eq!(model.indices, [0, 2, 1, 0, 1, 2]);
 
-        // The reduced level takes the place of the part, wherever the part is.
+        // The missing first level is the full detail. The second one takes the place of the part,
+        // wherever the part is.
         let levels = &model.drawn_nodes[0].detail_levels;
-        assert_eq!(levels.len(), 2);
-        let corner = levels[1].primitives[0].base_vertex as usize + 1;
+        assert_eq!(levels.len(), 3);
+        assert_eq!(levels[1].primitives[0].index_range, 0..3);
+        let corner = levels[2].primitives[0].base_vertex as usize + 1;
         let corner = Vec3::from(model.vertices[corner].position);
         assert!(corner.distance(Vec3::new(-50.0, 0.0, 0.0)) < 1e-4);
         assert_eq!(model.vertices[0].normal, [0.0, 0.0, 1.0]);
@@ -695,7 +721,7 @@ mod tests {
             .iter()
             .map(|node| node.name.as_str())
             .collect();
-        assert_eq!(node_names, ["Wagon", "Body", "Body_LOD1"]);
+        assert_eq!(node_names, ["Wagon", "Body", "Body_LOD2"]);
         assert_eq!(model.summary.nodes[2].parent.as_deref(), Some("Wagon"));
         assert_eq!(model.summary.nodes[1].drawn_node, Some(0));
         assert_eq!(model.summary.nodes[2].drawn_node, None);

@@ -4,6 +4,7 @@ use glam::{DVec3, Vec3};
 use railer_sim::track::TrackPose;
 
 use crate::scene::{Lamp, ModelInstance};
+use crate::vehicle_animation::Saloon;
 
 /// In cd/m2, of the glass of a street lamp.
 const STREET_LAMP_LUMINANCE: f32 = 6000.0;
@@ -20,6 +21,19 @@ const HEADLIGHT_SLOPE: f64 = 0.0175;
 /// The light that leaves the headlights away from their axis.
 const HEADLIGHT_SPILL_INTENSITY: f32 = 1500.0;
 const HEADLIGHT_SPILL_RANGE: f32 = 40.0;
+/// In cd/m2, of the ceiling lights of the passengers: when it is dark around the train, then by day,
+/// when the eyes are used to the sun.
+const SALOON_LUMINANCE: f32 = 5000.0;
+const SALOON_DAY_LUMINANCE: f32 = 500.0;
+/// Lux, in the cars.
+const INTERIOR_ILLUMINANCE: f32 = 200.0;
+/// In candelas, of the light that leaves the windows, for each of the lamps that stand for them: two
+/// on each side of a car.
+const WINDOW_INTENSITY: f32 = 80.0;
+const WINDOW_RANGE: f32 = 8.0;
+/// Metres from the middle of a saloon.
+const WINDOW_OFFSET: f64 = 1.35;
+const WINDOW_HEIGHT: f64 = 0.2;
 const TAIL_LIGHT_INTENSITY: f32 = 10.0;
 const TAIL_LIGHT_RANGE: f32 = 12.0;
 
@@ -38,6 +52,32 @@ pub struct Darkness {
     /// What the headlights light. They are often on by day, when nobody can see it.
     // shortcut: a tunnel is not lit by the headlights by day, until a route has one.
     pub headlights: f32,
+}
+
+/// The lamps of the passengers of a car.
+#[derive(Clone, Copy)]
+pub struct SaloonLight {
+    /// In cd/m2, of the ceiling lights.
+    pub luminance: f32,
+    /// Lux that everything inside receives.
+    pub illuminance: f32,
+}
+
+impl SaloonLight {
+    /// `sky_openness` goes from 0, deep in a tunnel, to 1.
+    pub fn new(is_powered: bool, darkness: Darkness, sky_openness: f32) -> Self {
+        if !is_powered {
+            return Self {
+                luminance: 0.0,
+                illuminance: 0.0,
+            };
+        }
+        let share = darkness.lamps.max(1.0 - sky_openness);
+        Self {
+            luminance: SALOON_DAY_LUMINANCE + (SALOON_LUMINANCE - SALOON_DAY_LUMINANCE) * share,
+            illuminance: INTERIOR_ILLUMINANCE * share,
+        }
+    }
 }
 
 /// The lamps of a model, lit at night only.
@@ -101,6 +141,34 @@ pub fn add_tail_lights(pose: &TrackPose, darkness: Darkness, lamps: &mut Vec<Lam
         outer_cosine: 0.0,
         focus: 1.0,
     });
+}
+
+/// What the windows of a lit car give to the platform and to the ground beside it.
+// shortcut: nothing by day in a tunnel, like the headlights.
+pub fn add_window_lights(saloon: &Saloon, darkness: Darkness, lamps: &mut Vec<Lamp>) {
+    if darkness.lamps <= 0.0 {
+        return;
+    }
+    let pose = &saloon.pose;
+    for side in [-1.0, 1.0] {
+        // Outwards and down, and nothing straight down: the floor is in the way.
+        let direction = pose.orientation * DVec3::new(0.8 * side, -0.6, 0.0);
+        lamps.extend([-0.5, 0.5].map(|share| {
+            let place = DVec3::new(
+                WINDOW_OFFSET * side,
+                WINDOW_HEIGHT,
+                saloon.half_length * share,
+            );
+            Lamp {
+                position: pose.position + pose.orientation * place,
+                direction: direction.as_vec3(),
+                intensity: WARM_WHITE * WINDOW_INTENSITY * darkness.lamps,
+                range: WINDOW_RANGE,
+                outer_cosine: 0.6,
+                focus: 0.7,
+            }
+        }));
+    }
 }
 
 /// The object as it is at this time, whose lamps light what is below them.

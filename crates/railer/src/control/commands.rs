@@ -170,7 +170,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/view",
         query_parameters: &[],
-        description: "Chooses the view of the train. Fields: view (cab, external, trackside, free) and car (for the external view, counted from 1 at the front).",
+        description: "Chooses the view of the train. Fields: view (cab, external, trackside, free), car (for the external view, counted from 1 at the front), and yaw_degrees and pitch_degrees (for the cab view, turn the head of the driver to the left up to 140 and up to 60, negative to the right and down; the head stays where it is without them).",
         example_arguments: r#"-d '{"view":"external","car":1}'"#,
         handler: choose_view,
     },
@@ -384,9 +384,12 @@ fn describe_instances(state: &GameState, renderer: &Renderer) -> Vec<Value> {
 }
 
 fn describe_view(state: &GameState) -> Value {
+    let [yaw_degrees, pitch_degrees] = state.cameras.head_degrees();
     json!({
         "view": state.cameras.view(),
         "car": state.cameras.car_index() + 1,
+        "yaw_degrees": yaw_degrees,
+        "pitch_degrees": pitch_degrees,
         "camera_cut_count": state.scene.camera_cut_count,
     })
 }
@@ -653,6 +656,11 @@ struct ViewRequest {
     /// Counted from 1, at the front of the train.
     #[serde(default)]
     car: Option<usize>,
+    /// Of the head of the driver.
+    #[serde(default)]
+    yaw_degrees: Option<f32>,
+    #[serde(default)]
+    pitch_degrees: Option<f32>,
 }
 
 fn choose_view(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
@@ -667,6 +675,18 @@ fn choose_view(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
             ));
         }
         state.cameras.choose_car(car - 1);
+    }
+    if request.yaw_degrees.is_some() || request.pitch_degrees.is_some() {
+        if request.view != View::Cab {
+            return Err(ControlError::new(
+                400,
+                "yaw_degrees and pitch_degrees: only for the cab view".to_owned(),
+            ));
+        }
+        state
+            .cameras
+            .turn_head(request.yaw_degrees, request.pitch_degrees)
+            .map_err(refused)?;
     }
     state.cameras.select(request.view);
     Ok(driving_reply(state))

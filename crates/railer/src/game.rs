@@ -339,8 +339,18 @@ impl GameState {
         } = &mut self.scene;
         instances.clear();
         lamps.clear();
-        self.simulation
-            .add_instances(&placed_vehicles, is_cab_view, darkness, instances, lamps);
+        let streaming = self
+            .loaded_route
+            .as_ref()
+            .and_then(|route| route.streaming.as_ref());
+        self.simulation.add_instances(
+            &placed_vehicles,
+            is_cab_view,
+            darkness,
+            |place| streaming.map_or(1.0, |streaming| streaming.sky_openness(place)),
+            instances,
+            lamps,
+        );
         if let Some(route) = &self.loaded_route {
             let objects = route.objects.iter().chain(&route.furniture.instances);
             instances.extend(objects.map(|object| lit_object(object, darkness, lamps)));
