@@ -1,14 +1,22 @@
 """What carries the targets: mast, low base, post of the signs, and the parts of a gantry."""
 
-from signal_shapes import bolt, box, ladder, lettering, prism, rounded_rectangle
-from structure_shapes import Structure, pipe, round_bar
+import sys
+from pathlib import Path
 
-# Platform of the mast above the ground, which is 0.4 m below the rails: the yellow lamp comes 3.67 m above them.
-MAST_TOP = 3.65
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from signal_shapes import bolt, box, ladder, lettering, prism, rounded_rectangle  # noqa: E402
+from structure_shapes import Structure, pipe, round_bar  # noqa: E402
+
+# The game stands them at the foot of the ballast, this far below the top of the rails.
+GROUND = 0.75
+# Platform of the mast: the yellow lamp, 0.42 m higher, comes 3.67 m above the rails.
+MAST_TOP = 3.25 + GROUND
 MAST_FRONT = 0.222
 MAST_HEAD = (0, 0.2, MAST_TOP)
-DWARF_TOP = 0.32
+DWARF_TOP = GROUND
 DWARF_FRONT = 0.09
+# Middle of its Nf plate.
+DWARF_NF = (-0.122, DWARF_TOP - 0.105)
 SIGN_POST_FRONT = 0.055
 POST_TOP = 8.5
 BEAM_LENGTH, BEAM_DEPTH, BEAM_HALF = 3.0, 0.7, 0.42
@@ -83,7 +91,7 @@ def mast(level):
     structure.add(material, round_bar(*guard([(left + 0.03, 0.02, 0.48), (left + 0.03, rear + 0.04, 0.48)]), 0.012, sides),
                   round_bar(*guard([(right - 0.03, 0.02, 0.48), (right - 0.03, rear + 0.03, 0.48)]), 0.012, sides),
                   round_bar(*guard([(right - 0.03, rear + 0.03, 0.48), (-0.12, rear + 0.03, 0.48)]), 0.012, sides))  # fmt: skip
-    # Junction box on the side away from the track, with its cables from the ground.
+    # Junction box, with its cables from the ground.
     structure.add("signal_box", box((0.12, 0.32), (-0.2, 0.14), (1.05, 1.62)))
     if level:
         return structure
@@ -98,43 +106,21 @@ def mast(level):
     return structure
 
 
-# Name plate of the low signal: middle and half size.
-DWARF_NAME = ((0.115, 0.215), (0.155, 0.085))
-
-
-def plate(structure, centre, half, face, material, level, thickness=0.003):
-    x, h = centre
-    extent = (face, face + thickness)
-    if level == 2:
-        structure.add(material, box((x - half[0], x + half[0]), extent, (h - half[1], h + half[1])))
-        return
-    outline = [(x + across, h + up) for across, up in rounded_rectangle(half[0], -half[1], half[1], 0.012, 3 if level == 0 else 1)]
-    structure.add(material, prism("b", outline, extent), plain=True)
-
-
-def text_node(name, centre, half, face, level, material="plate_white"):
-    """Rectangle that the game writes on."""
-    x, h = centre
-    node = Structure(name, level)
-    node.add(material, box((x - half[0], x + half[0]), (face, face + 0.0006), (h - half[1], h + half[1])), plain=True)
-    return node.assembly()
-
-
 def dwarf_base(level):
-    """Short post on a block of concrete, with the Nf plate and a plate for the name."""
+    """Short post on a block of concrete, with the Nf plate. The game adds the name beside it."""
     structure = Structure("dwarf_base", level)
-    concrete_block(structure, 0.25, 0.22, 0.04, 0.4)
-    battened_column(structure, "signal_mast", 0.1, 0.075, 0.05, DWARF_TOP, 0.3, level)
-    plate(structure, (-0.17, 0.215), (0.125, 0.085), DWARF_FRONT, "plate_black", level)
-    plate(structure, DWARF_NAME[0], DWARF_NAME[1], DWARF_FRONT, "plate_white", level)
+    foot, (x, h), (half_x, half_h) = DWARF_TOP - 0.29, DWARF_NF, (0.125, 0.083)
+    concrete_block(structure, 0.25, 0.22, foot, 0.4)
+    battened_column(structure, "signal_mast", 0.1, 0.075, foot, DWARF_TOP, 0.3, level)
+    structure.add("plate_black", box((x - half_x, x + half_x), (DWARF_FRONT, DWARF_FRONT + 0.004), (h - half_h, h + half_h)))
     if level < 2:
-        base_plate(structure, 0.17, 0.14, 0.04, level)
-        structure.add("signal_white", *lettering("Nf", (-0.17, 0.215), 0.125, DWARF_FRONT + 0.003, 0.1), plain=True)
+        base_plate(structure, 0.17, 0.14, foot, level)
+        structure.add("plate_white", *lettering("N", (x - 0.035, h), 0.125, DWARF_FRONT + 0.004, 0.09), *lettering("f", (x + 0.065, h - 0.02), 0.085, DWARF_FRONT + 0.004, 0.08), plain=True)
     if level == 0:
-        structure.add("signal_mast", *(box((-0.26, 0.26), (0.07, DWARF_FRONT), (h - 0.012, h + 0.012)) for h in (0.16, 0.27)))
-        structure.add("galvanised_steel", *(bolt((x, DWARF_FRONT + 0.003, h), radius=0.008, length=0.004) for x, h in ((-0.27, 0.285), (-0.07, 0.145), (0.02, 0.285), (0.25, 0.145))))
-        structure.add("signal_cable", pipe([(0.0, -0.1, DWARF_TOP), (0.02, -0.17, 0.2), (0.03, -0.24, -0.05)], 0.014, 8))
-    return structure.assembly(text_node("plate_text", *DWARF_NAME, DWARF_FRONT + 0.0034, level))
+        structure.add("signal_mast", *(box((-0.24, 0.24), (0.07, DWARF_FRONT), (h + shift - 0.012, h + shift + 0.012)) for shift in (-0.05, 0.05)))
+        structure.add("galvanised_steel", *(bolt((x + across, DWARF_FRONT + 0.004, h + up), radius=0.007, length=0.003) for across, up in ((-0.1, 0.068), (0.1, -0.068))))
+        structure.add("signal_cable", pipe([(0.0, -0.1, DWARF_TOP), (0.02, -0.17, foot + 0.18), (0.03, -0.24, foot - 0.05)], 0.014, 8))
+    return structure
 
 
 def sign_post(level):
@@ -276,9 +262,9 @@ def gantry_hanger(level):
 
 
 ATTACHMENTS = {
-    "mast": {"head": MAST_HEAD, "sign_1": (0, MAST_FRONT, 2.93), "sign_2": (0, MAST_FRONT, 2.36), "identification": (0, MAST_FRONT, 1.92), "name": (0, MAST_FRONT, 1.67), "block": (0, MAST_FRONT, 1.42)},
-    "dwarf_base": {"head": (0, 0, DWARF_TOP)},
-    "sign_post": {"sign_1": (0, SIGN_POST_FRONT, 2.5), "sign_2": (0, SIGN_POST_FRONT, 1.72), "identification": (0, SIGN_POST_FRONT, 1.6), "name": (0, SIGN_POST_FRONT, 1.3)},
+    "mast": {"head": MAST_HEAD, "sign_1": (0, MAST_FRONT, 3.45), "sign_2": (0, MAST_FRONT, 2.53), "identification": (0, MAST_FRONT, 1.92), "name": (0, MAST_FRONT, 1.695), "block": (0, MAST_FRONT, 1.47)},
+    "dwarf_base": {"head": (0, 0, DWARF_TOP), "name": (0.115, DWARF_FRONT, DWARF_NF[1])},
+    "sign_post": {"sign_1": (0, SIGN_POST_FRONT, 2.5), "sign_2": (0, SIGN_POST_FRONT, 1.65), "identification": (0, SIGN_POST_FRONT, 1.6), "name": (0, SIGN_POST_FRONT, 1.3)},
     "gantry_post": {"beam": (-0.3, 0, POST_TOP)},
     "gantry_beam": {"start": (0, 0, 0), "end": (BEAM_LENGTH, 0, 0), "walkway": (0, 0, BEAM_DEPTH), "hanger": (BEAM_LENGTH / 2, BEAM_FRONT, 0)},
     "gantry_walkway": {"start": (0, 0, 0), "end": (BEAM_LENGTH, 0, 0)},

@@ -461,145 +461,169 @@
    "use": "mast",
    "attachments": {
     "head": [
-     0,
-     3.4,
-     0.1
+     0.0,
+     4.0,
+     0.2
     ],
     "sign_1": [
-     0,
-     3.0,
-     0.235
+     0.0,
+     3.45,
+     0.222
     ],
     "sign_2": [
-     0,
-     2.35,
-     0.235
+     0.0,
+     2.53,
+     0.222
     ],
     "identification": [
-     0,
-     1.85,
-     0.235
+     0.0,
+     1.92,
+     0.222
     ],
     "name": [
-     0,
-     1.6,
-     0.235
+     0.0,
+     1.695,
+     0.222
     ],
     "block": [
-     0,
-     1.4,
-     0.235
+     0.0,
+     1.47,
+     0.222
     ]
    },
    "bounding_box": {
     "minimum": [
+     -0.68,
      -0.8,
-     -0.8,
-     -1.2
+     -1.4008
     ],
     "maximum": [
-     0.8,
-     4.5,
-     0.7
+     0.56,
+     4.9387,
+     0.52
     ]
    },
-   "nodes": [],
-   "triangles": []
+   "nodes": [
+    "mast"
+   ],
+   "triangles": [
+    1692,
+    672,
+    60
+   ]
   },
   "dwarf_base": {
    "file": "structures/signals/dwarf_base.glb",
    "use": "mast",
    "attachments": {
     "head": [
-     0,
-     0.35,
-     0
+     0.0,
+     0.75,
+     0.0
     ],
     "name": [
-     0,
-     0.2,
-     0.16
+     0.115,
+     0.645,
+     0.09
     ]
    },
    "bounding_box": {
     "minimum": [
-     -0.3,
+     -0.25,
      -0.4,
-     -0.3
+     -0.2529
     ],
     "maximum": [
-     0.3,
-     0.35,
-     0.3
+     0.25,
+     0.7577,
+     0.22
     ]
    },
-   "nodes": [],
-   "triangles": []
+   "nodes": [
+    "dwarf_base"
+   ],
+   "triangles": [
+    564,
+    248,
+    36
+   ]
   },
   "sign_post": {
    "file": "structures/signals/sign_post.glb",
    "use": "mast",
    "attachments": {
     "sign_1": [
-     0,
-     2.6,
-     0.06
+     0.0,
+     2.5,
+     0.055
     ],
     "sign_2": [
-     0,
-     1.95,
-     0.06
+     0.0,
+     1.65,
+     0.055
     ],
     "identification": [
-     0,
-     1.5,
-     0.06
+     0.0,
+     1.6,
+     0.055
     ],
     "name": [
-     0,
-     1.2,
-     0.06
+     0.0,
+     1.3,
+     0.055
     ]
    },
    "bounding_box": {
     "minimum": [
-     -0.15,
+     -0.2,
      -0.6,
-     -0.15
+     -0.2
     ],
     "maximum": [
-     0.15,
-     3,
-     0.15
+     0.2,
+     3.006,
+     0.2
     ]
    },
-   "nodes": [],
-   "triangles": []
+   "nodes": [
+    "sign_post"
+   ],
+   "triangles": [
+    288,
+    56,
+    12
+   ]
   },
   "gantry_post": {
    "file": "structures/signals/gantry_post.glb",
    "use": "gantry_post",
    "attachments": {
     "beam": [
-     0,
-     8.2,
-     0
+     -0.3,
+     8.5,
+     0.0
     ]
    },
    "bounding_box": {
     "minimum": [
-     -0.35,
-     -1,
-     -0.35
+     -0.641,
+     -1.0,
+     -0.6
     ],
     "maximum": [
-     0.35,
-     8.2,
-     0.35
+     1.0,
+     10.1004,
+     0.6
     ]
    },
-   "nodes": [],
-   "triangles": []
+   "nodes": [
+    "gantry_post"
+   ],
+   "triangles": [
+    1504,
+    728,
+    36
+   ]
   },
   "gantry_beam": {
    "file": "structures/signals/gantry_beam.glb",
@@ -607,40 +631,46 @@
    "length": 3.0,
    "attachments": {
     "start": [
-     0,
-     0,
-     0
+     0.0,
+     0.0,
+     0.0
     ],
     "end": [
-     3,
-     0,
-     0
+     3.0,
+     0.0,
+     0.0
     ],
     "walkway": [
-     0,
-     0.6,
-     0
+     0.0,
+     0.7,
+     0.0
     ],
     "hanger": [
      1.5,
-     0,
-     0.3
+     0.0,
+     0.51
     ]
    },
    "bounding_box": {
     "minimum": [
-     0,
-     0,
-     -0.3
+     0.0,
+     0.0,
+     -0.51
     ],
     "maximum": [
-     3,
-     0.6,
-     0.3
+     3.0,
+     0.7,
+     0.51
     ]
    },
-   "nodes": [],
-   "triangles": []
+   "nodes": [
+    "gantry_beam"
+   ],
+   "triangles": [
+    2132,
+    676,
+    12
+   ]
   },
   "gantry_walkway": {
    "file": "structures/signals/gantry_walkway.glb",
@@ -648,85 +678,97 @@
    "length": 3.0,
    "attachments": {
     "start": [
-     0,
-     0,
-     0
+     0.0,
+     0.0,
+     0.0
     ],
     "end": [
-     3,
-     0,
-     0
+     3.0,
+     0.0,
+     0.0
     ]
    },
    "bounding_box": {
     "minimum": [
-     0,
-     0,
-     -0.6
+     -0.02,
+     0.0,
+     -0.52
     ],
     "maximum": [
-     3,
-     1.15,
-     0.6
+     3.0,
+     1.12,
+     0.51
     ]
    },
-   "nodes": [],
-   "triangles": []
+   "nodes": [
+    "gantry_walkway"
+   ],
+   "triangles": [
+    244,
+    132,
+    28
+   ]
   },
   "gantry_hanger": {
    "file": "structures/signals/gantry_hanger.glb",
    "use": "gantry_hanger",
    "attachments": {
     "beam": [
-     0,
-     0,
-     0
+     0.0,
+     0.0,
+     0.0
     ],
     "head": [
-     0,
-     -1.5,
-     0.55
-    ],
-    "identification": [
-     -0.55,
      0.0,
-     0.75
-    ],
-    "name": [
-     -0.55,
-     -0.3,
-     0.75
-    ],
-    "block": [
-     -0.55,
-     -0.5,
-     0.75
+     -1.5,
+     0.6
     ],
     "sign_1": [
-     0.75,
-     0.9,
-     0.6
+     -0.65,
+     0.87,
+     0.86
     ],
     "sign_2": [
-     0.75,
-     0.25,
-     0.6
+     -0.65,
+     0.3,
+     0.86
+    ],
+    "identification": [
+     -0.65,
+     -0.23,
+     0.86
+    ],
+    "name": [
+     -0.65,
+     -0.63,
+     0.86
+    ],
+    "block": [
+     -0.65,
+     -0.91,
+     0.86
     ]
    },
    "bounding_box": {
     "minimum": [
-     -0.8,
-     -1.6,
-     -0.1
+     -0.89,
+     -1.62,
+     0.0
     ],
     "maximum": [
-     1.0,
-     0.7,
-     1.3
+     0.6,
+     1.6,
+     1.0
     ]
    },
-   "nodes": [],
-   "triangles": []
+   "nodes": [
+    "gantry_hanger"
+   ],
+   "triangles": [
+    1204,
+    336,
+    72
+   ]
   },
   "plate_nf": {
    "file": "structures/signals/plate_nf.glb",
@@ -742,18 +784,24 @@
    "writes": "Nf",
    "bounding_box": {
     "minimum": [
-     -0.135,
-     -0.165,
-     0
+     -0.11,
+     -0.15,
+     0.0
     ],
     "maximum": [
-     0.135,
-     0.165,
-     0.03
+     0.11,
+     0.15,
+     0.024
     ]
    },
-   "nodes": [],
-   "triangles": []
+   "nodes": [
+    "plate_nf"
+   ],
+   "triangles": [
+    324,
+    220,
+    164
+   ]
   },
   "plate_f": {
    "file": "structures/signals/plate_f.glb",
@@ -769,18 +817,24 @@
    "writes": "F",
    "bounding_box": {
     "minimum": [
-     -0.135,
-     -0.165,
-     0
+     -0.11,
+     -0.15,
+     0.0
     ],
     "maximum": [
-     0.135,
-     0.165,
-     0.03
+     0.11,
+     0.15,
+     0.024
     ]
    },
-   "nodes": [],
-   "triangles": []
+   "nodes": [
+    "plate_f"
+   ],
+   "triangles": [
+    252,
+    148,
+    92
+   ]
   },
   "plate_pr": {
    "file": "structures/signals/plate_pr.glb",
@@ -796,18 +850,24 @@
    "writes": "PR",
    "bounding_box": {
     "minimum": [
-     -0.135,
-     -0.165,
-     0
+     -0.11,
+     -0.15,
+     0.0
     ],
     "maximum": [
-     0.135,
-     0.165,
-     0.03
+     0.11,
+     0.15,
+     0.024
     ]
    },
-   "nodes": [],
-   "triangles": []
+   "nodes": [
+    "plate_pr"
+   ],
+   "triangles": [
+    452,
+    348,
+    292
+   ]
   },
   "plate_a": {
    "file": "structures/signals/plate_a.glb",
@@ -823,18 +883,24 @@
    "writes": "A",
    "bounding_box": {
     "minimum": [
-     -0.135,
-     -0.165,
-     0
+     -0.11,
+     -0.15,
+     0.0
     ],
     "maximum": [
-     0.135,
-     0.165,
-     0.03
+     0.11,
+     0.15,
+     0.024
     ]
    },
-   "nodes": [],
-   "triangles": []
+   "nodes": [
+    "plate_a"
+   ],
+   "triangles": [
+    412,
+    244,
+    156
+   ]
   },
   "plate_name": {
    "file": "structures/signals/plate_name.glb",
@@ -849,30 +915,37 @@
    "text": {
     "node": "plate_text",
     "minimum": [
-     -0.115,
+     -0.1,
      -0.06,
-     0.012
+     0.0214
     ],
     "maximum": [
-     0.115,
+     0.1,
      0.06,
-     0.012
+     0.0214
     ]
    },
    "bounding_box": {
     "minimum": [
-     -0.135,
-     -0.08,
-     0
+     -0.11,
+     -0.075,
+     0.0
     ],
     "maximum": [
-     0.135,
-     0.08,
-     0.03
+     0.11,
+     0.075,
+     0.024
     ]
    },
-   "nodes": [],
-   "triangles": []
+   "nodes": [
+    "plate_name",
+    "plate_text"
+   ],
+   "triangles": [
+    228,
+    124,
+    68
+   ]
   },
   "sign_announcement": {
    "file": "structures/signals/sign_announcement.glb",
@@ -887,14 +960,14 @@
    "text": {
     "node": "sign_text",
     "minimum": [
-     -0.21000000000000002,
-     -0.21000000000000002,
-     0.012
+     -0.21,
+     -0.17,
+     0.0214
     ],
     "maximum": [
-     0.21000000000000002,
-     0.21000000000000002,
-     0.012
+     0.21,
+     0.17,
+     0.0214
     ]
    },
    "signs": [
@@ -902,18 +975,25 @@
    ],
    "bounding_box": {
     "minimum": [
-     -0.45,
-     -0.45,
-     0
+     -0.4513,
+     -0.4513,
+     0.0
     ],
     "maximum": [
-     0.45,
-     0.45,
-     0.03
+     0.4513,
+     0.4513,
+     0.024
     ]
    },
-   "nodes": [],
-   "triangles": []
+   "nodes": [
+    "sign_announcement",
+    "sign_text"
+   ],
+   "triangles": [
+    388,
+    220,
+    132
+   ]
   },
   "sign_start": {
    "file": "structures/signals/sign_start.glb",
@@ -928,14 +1008,14 @@
    "text": {
     "node": "sign_text",
     "minimum": [
-     -0.25,
-     -0.25,
-     0.012
+     -0.2,
+     -0.17,
+     0.0214
     ],
     "maximum": [
-     0.25,
-     0.25,
-     0.012
+     0.2,
+     0.17,
+     0.0214
     ]
    },
    "signs": [
@@ -943,18 +1023,25 @@
    ],
    "bounding_box": {
     "minimum": [
-     -0.3,
-     -0.3,
-     0
+     -0.25,
+     -0.25,
+     0.0
     ],
     "maximum": [
-     0.3,
-     0.3,
-     0.03
+     0.25,
+     0.25,
+     0.024
     ]
    },
-   "nodes": [],
-   "triangles": []
+   "nodes": [
+    "sign_start",
+    "sign_text"
+   ],
+   "triangles": [
+    388,
+    220,
+    132
+   ]
   },
   "sign_zone_start": {
    "file": "structures/signals/sign_zone_start.glb",
@@ -972,18 +1059,24 @@
    ],
    "bounding_box": {
     "minimum": [
-     -0.3,
-     -0.3,
-     0
+     -0.25,
+     -0.25,
+     0.0
     ],
     "maximum": [
-     0.3,
-     0.3,
-     0.03
+     0.25,
+     0.25,
+     0.024
     ]
    },
-   "nodes": [],
-   "triangles": []
+   "nodes": [
+    "sign_zone_start"
+   ],
+   "triangles": [
+    404,
+    236,
+    148
+   ]
   },
   "sign_zone_end": {
    "file": "structures/signals/sign_zone_end.glb",
@@ -1001,18 +1094,24 @@
    ],
    "bounding_box": {
     "minimum": [
-     -0.3,
-     -0.3,
-     0
+     -0.25,
+     -0.25,
+     0.0
     ],
     "maximum": [
-     0.3,
-     0.3,
-     0.03
+     0.25,
+     0.25,
+     0.024
     ]
    },
-   "nodes": [],
-   "triangles": []
+   "nodes": [
+    "sign_zone_end"
+   ],
+   "triangles": [
+    500,
+    332,
+    244
+   ]
   },
   "sign_stop_board": {
    "file": "structures/signals/sign_stop_board.glb",
@@ -1024,36 +1123,30 @@
      0
     ]
    },
-   "text": {
-    "node": "sign_text",
-    "minimum": [
-     -0.25,
-     -0.25,
-     0.012
-    ],
-    "maximum": [
-     0.25,
-     0.25,
-     0.012
-    ]
-   },
+   "text": null,
    "signs": [
     "StopBoard"
    ],
    "bounding_box": {
     "minimum": [
-     -0.3,
-     -0.3,
-     0
+     -0.376,
+     -0.3424,
+     0.0
     ],
     "maximum": [
-     0.3,
-     0.3,
-     0.03
+     0.376,
+     0.47,
+     0.62
     ]
    },
-   "nodes": [],
-   "triangles": []
+   "nodes": [
+    "sign_stop_board"
+   ],
+   "triangles": [
+    812,
+    492,
+    392
+   ]
   },
   "sign_plate": {
    "file": "structures/signals/sign_plate.glb",
@@ -1068,14 +1161,14 @@
    "text": {
     "node": "sign_text",
     "minimum": [
-     -0.25,
-     -0.25,
-     0.012
+     -0.22,
+     -0.17,
+     0.0214
     ],
     "maximum": [
-     0.25,
-     0.25,
-     0.012
+     0.22,
+     0.17,
+     0.0214
     ]
    },
    "signs": [
@@ -1083,18 +1176,25 @@
    ],
    "bounding_box": {
     "minimum": [
-     -0.3,
-     -0.3,
-     0
+     -0.25,
+     -0.25,
+     0.0
     ],
     "maximum": [
-     0.3,
-     0.3,
-     0.03
+     0.25,
+     0.25,
+     0.024
     ]
    },
-   "nodes": [],
-   "triangles": []
+   "nodes": [
+    "sign_plate",
+    "sign_text"
+   ],
+   "triangles": [
+    228,
+    124,
+    68
+   ]
   },
   "crocodile": {
    "file": "structures/signals/crocodile.glb",
@@ -1108,18 +1208,24 @@
    },
    "bounding_box": {
     "minimum": [
-     -0.14,
-     -0.05,
-     -1.1
+     -0.7,
+     -0.2518,
+     -1.62
     ],
     "maximum": [
-     0.14,
-     0.09,
-     1.1
+     1.102,
+     0.07,
+     1.62
     ]
    },
-   "nodes": [],
-   "triangles": []
+   "nodes": [
+    "crocodile"
+   ],
+   "triangles": [
+    4108,
+    1608,
+    116
+   ]
   },
   "balises": {
    "file": "structures/signals/balises.glb",
@@ -1133,18 +1239,276 @@
    },
    "bounding_box": {
     "minimum": [
-     -0.18,
-     -0.2,
-     -1.0
+     -0.24,
+     -0.2609,
+     -1.87
     ],
     "maximum": [
-     0.18,
-     -0.05,
-     1.0
+     1.1511,
+     -0.1,
+     1.87
     ]
    },
-   "nodes": [],
-   "triangles": []
+   "nodes": [
+    "balises"
+   ],
+   "triangles": [
+    1008,
+    232,
+    24
+   ]
+  },
+  "sign_pantograph_announcement": {
+   "file": "structures/signals/sign_pantograph_announcement.glb",
+   "use": "sign",
+   "attachments": {
+    "back": [
+     0,
+     0,
+     0
+    ]
+   },
+   "text": null,
+   "signs": [
+    "Plate"
+   ],
+   "writes": "BP DIS",
+   "bounding_box": {
+    "minimum": [
+     -0.25,
+     -0.25,
+     0.0
+    ],
+    "maximum": [
+     0.25,
+     0.25,
+     0.024
+    ]
+   },
+   "nodes": [
+    "sign_pantograph_announcement"
+   ],
+   "triangles": [
+    436,
+    268,
+    180
+   ]
+  },
+  "sign_pantograph_down": {
+   "file": "structures/signals/sign_pantograph_down.glb",
+   "use": "sign",
+   "attachments": {
+    "back": [
+     0,
+     0,
+     0
+    ]
+   },
+   "text": null,
+   "signs": [
+    "Plate"
+   ],
+   "writes": "BP EXE",
+   "bounding_box": {
+    "minimum": [
+     -0.25,
+     -0.25,
+     0.0
+    ],
+    "maximum": [
+     0.25,
+     0.25,
+     0.024
+    ]
+   },
+   "nodes": [
+    "sign_pantograph_down"
+   ],
+   "triangles": [
+    456,
+    288,
+    200
+   ]
+  },
+  "sign_pantograph_end": {
+   "file": "structures/signals/sign_pantograph_end.glb",
+   "use": "sign",
+   "attachments": {
+    "back": [
+     0,
+     0,
+     0
+    ]
+   },
+   "text": null,
+   "signs": [
+    "Plate"
+   ],
+   "writes": "BP FIN",
+   "bounding_box": {
+    "minimum": [
+     -0.25,
+     -0.25,
+     0.0
+    ],
+    "maximum": [
+     0.25,
+     0.25,
+     0.024
+    ]
+   },
+   "nodes": [
+    "sign_pantograph_end"
+   ],
+   "triangles": [
+    456,
+    288,
+    200
+   ]
+  },
+  "sign_current_cut": {
+   "file": "structures/signals/sign_current_cut.glb",
+   "use": "sign",
+   "attachments": {
+    "back": [
+     0,
+     0,
+     0
+    ]
+   },
+   "text": null,
+   "signs": [
+    "Plate"
+   ],
+   "writes": "CC EXE",
+   "bounding_box": {
+    "minimum": [
+     -0.25,
+     -0.25,
+     0.0
+    ],
+    "maximum": [
+     0.25,
+     0.25,
+     0.024
+    ]
+   },
+   "nodes": [
+    "sign_current_cut"
+   ],
+   "triangles": [
+    504,
+    336,
+    248
+   ]
+  },
+  "sign_current_end": {
+   "file": "structures/signals/sign_current_end.glb",
+   "use": "sign",
+   "attachments": {
+    "back": [
+     0,
+     0,
+     0
+    ]
+   },
+   "text": null,
+   "signs": [
+    "Plate"
+   ],
+   "writes": "CC FIN",
+   "bounding_box": {
+    "minimum": [
+     -0.25,
+     -0.25,
+     0.0
+    ],
+    "maximum": [
+     0.25,
+     0.25,
+     0.024
+    ]
+   },
+   "nodes": [
+    "sign_current_end"
+   ],
+   "triangles": [
+    496,
+    328,
+    240
+   ]
+  },
+  "sign_sidings": {
+   "file": "structures/signals/sign_sidings.glb",
+   "use": "sign",
+   "attachments": {
+    "back": [
+     0,
+     0,
+     0
+    ]
+   },
+   "text": null,
+   "signs": [
+    "Plate"
+   ],
+   "writes": "G",
+   "bounding_box": {
+    "minimum": [
+     -0.25,
+     -0.25,
+     0.0
+    ],
+    "maximum": [
+     0.25,
+     0.25,
+     0.024
+    ]
+   },
+   "nodes": [
+    "sign_sidings"
+   ],
+   "triangles": [
+    540,
+    372,
+    284
+   ]
+  },
+  "sign_chevron": {
+   "file": "structures/signals/sign_chevron.glb",
+   "use": "sign",
+   "attachments": {
+    "back": [
+     0,
+     0,
+     0
+    ]
+   },
+   "text": null,
+   "signs": [
+    "Plate"
+   ],
+   "writes": "CHEVRON",
+   "bounding_box": {
+    "minimum": [
+     -0.25,
+     -0.25,
+     0.0
+    ],
+    "maximum": [
+     0.25,
+     0.25,
+     0.024
+    ]
+   },
+   "nodes": [
+    "sign_chevron"
+   ],
+   "triangles": [
+    396,
+    228,
+    140
+   ]
   }
  }
 }
