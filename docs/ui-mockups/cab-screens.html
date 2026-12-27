@@ -9,6 +9,7 @@ Codes: SNCF S1C, IN 1493, article 203,
 - https://www.jonroma.net/media/rail/opdocs/world/france/S%201%20C%E2%80%93%20Re%CC%81pe%CC%81tition%20des%20signaux%20-%20Contro%CC%82les%20de%20vitesse%20et%20de%20franchissment.pdf
 Confirmed: places, windows, buttons, codes, which window shows which code, three dashes in both windows, FC flashing after a closed signal.
 Estimated: version 5 on this train, codes from the left, as in the table of article 203, colour of the lit lamps V and brake.
+The round lamp SF flashes until the driver acknowledges, then stays lit until an open signal: section 10 of docs/vehicles/z27500.md.
 -->
 <html lang="en">
 <head>
@@ -109,11 +110,11 @@ const states = [
   ["No data yet", {}],
   ["Line speed", { auxiliary: "---", main: "---" }],
   ["Temporary lower speed ahead", { auxiliary: "L" }],
-  ["Closed signal announced, to acknowledge", { auxiliary: "00", on: ["signal"] }],
-  ["Approaching the closed signal", { auxiliary: "00" }],
-  ["Alarm: too fast, with beeps", { auxiliary: "00", on: ["speed"] }],
-  ["Emergency braking: too fast", { main: "FU", on: ["speed", "brake"] }],
-  ["Emergency braking: closed signal passed", { main: "FU", on: ["brake", "FC*"] }],
+  ["Closed signal announced, to acknowledge", { auxiliary: "00", on: ["signal*"] }],
+  ["Acknowledged, approaching the closed signal", { auxiliary: "00", on: ["signal"] }],
+  ["Alarm: too fast, with beeps", { auxiliary: "00", on: ["speed", "signal"] }],
+  ["Emergency braking: too fast", { main: "FU", on: ["speed", "brake", "signal"] }],
+  ["Emergency braking: closed signal passed", { main: "FU", on: ["brake", "FC*", "signal"] }],
 ];
 document.getElementById("panels").innerHTML = states.map(([title, state]) => `<div><h2>${title}</h2>${panel(state)}</div>`).join("");
 
