@@ -33,6 +33,61 @@ Desk survey made on 28 December 2026 from open data and photos. Nobody went on s
 | Tunnel | One: Montels, KP 71.901, 65 m | [C] SNCF 2018 |
 | Level crossings | PN 37 (67.387), PN 39 (72.948), PN 45 (86.080), PN 47 (86.930) | [C] SNCF, OSM |
 
+### Gradients
+
+[E] From the LiDAR ground on the axis of V2, bridges and covers left out, straight lines within 0.45 m. The SNCF dataset has **nothing** here between KP 54.5 and 87.6 for the main tracks, only "level" for track 4 from KP 77.509 to 77.574 [C]. From KP 87.6 to 90.5 the SNCF values are used [C]. `+` climbs towards Sète.
+
+| KP | Ground, NGF | ‰ | KP | Ground, NGF | ‰ |
+|---|---|---|---|---|---|
+| 63.6 - 64.3 | 24.2 to 24.8 | +0.7 | 76.0 - 76.8 | 27.4 to 25.9 | -1.9 |
+| 64.3 - 67.6 | 24.8 to 30.2 | +1.7 | 76.8 - 77.5 | about 26.0 | 0 |
+| 67.6 - 68.7 | 30.2 to 30.9 | +0.6 | 77.5 - 80.5 | 26.2 to 15.9 | **-3.5** |
+| 68.7 - 70.1 | 30.9 to 34.2 | +2.2 | 80.5 - 81.0 | 15.9 to 14.7 | -2.0 |
+| 70.1 - 71.1 | 34.2 to 34.6 | +0.5 | 81.0 - 81.8 | 14.7 to 11.8 | -3.8 |
+| 71.1 - 71.9 | 34.6 to 32.4 | -2.6 | 81.8 - 83.0 | 11.8 to 7.7 | -3.4 |
+| 71.9 - 72.3 | 32.4 to 32.3 | -0.2 | 83.0 - 84.0 | 7.7 | 0 |
+| 72.3 - 75.0 | 32.3 to 26.7 | -2.0 | 84.0 - 85.1 | 7.7 to 4.6 | -2.6 |
+| 75.0 - 75.6 | 26.7 to 26.4 | -0.4 | 85.1 - 86.5 | 4.6 to 3.0 | -1.1 |
+| 75.6 - 76.0 | 26.4 to 27.4 | +2.1 | 86.5 - 89.7 | 3.0 to 2.6 | -0.1 |
+
+The ground cannot be read under the covered section (KP 76.38 to 76.83), under the street at KP 77.13 and in the flyover (KP 81.82 to 81.94): the level is interpolated there.
+
+### Curves, track V1
+
+[C] SNCF curve file of September 2018. V2 is the same within a few metres, except in the station. The file gives circular radii only, transitions are part of the straights or arcs.
+
+| KP | Direction | Radius | KP | Direction | Radius |
+|---|---|---|---|---|---|
+| 62.7 - 65.901 | | straight | 77.293 - 77.372 | left | 893 m |
+| 65.901 - 66.779 | left | 1428, then 1315 m | 77.372 - 77.604 | left | 406, 476, 510 m |
+| 66.779 - 68.872 | right | 1282, then 1428 m | 77.604 - 78.556 | | straight |
+| 69.487 - 70.783 | left | 1388 m | 78.556 - 79.996 | right | 2500, 2941, 2777 m |
+| 73.893 - 74.783 | left | 1388 m | 79.996 - 83.355 | | straight |
+| **75.603 - 76.153** | left | **480 m** | 83.355 - 83.595 | right | 1612 m |
+| **76.335 - 76.700** | right | **476 m** | 83.605 - 84.117 | left | 1388, straight, 1428 m |
+| 76.700 - 76.965 | right | 1136, then **391 m** | 84.117 - 84.345 | right | 1851 m |
+| 76.965 - 77.105 | | straight | 85.136 - 86.256 | right | 2777 m |
+| **77.105 - 77.293** | left | **490 m** | 86.256 - 90.486 | | straight |
+
+### Switches
+
+[C] SNCF track shapes, with the KPs of both ends.
+
+| Name | KP | Joins |
+|---|---|---|
+| J0654, J0656 | 65.407 - 65.490, 65.631 - 65.713 | V1 and V2, between Baillargues and Saint-Aunès |
+| J0701 | 70.185 - 70.263 | V1 and V2, Les Mazes |
+| J0764, J0765 | 76.483 - 76.562, 76.586 - 76.665 | V1 and V2, under the covered section |
+| A, C, EE, FF | from 76.690, 76.735, 76.781, 76.861 | platform tracks, north end |
+| J0772, J0774, J0777, J0778, J0779 | 77.278 to 77.976 | V1, V2, C, 4, south of the station |
+| 4, 1BIS | 77.509 to 79.167, 78.000 to 78.951 | sidings towards the yard |
+| J0791 | 79.180 - 79.262 | V1 and V2, south of the yard |
+| J0825, J0830 | 82.592 - 82.802, 83.068 - 83.277 | V1 and V2 at the high-speed junction, 130 km/h |
+
+### Signals
+
+[C] SNCF copy of September 2018: 300 records between KP 60 and 91.6, of which 26 block signals, 46 carrés and 13 violet signals. Their KPs are right, their coordinates are not near Montpellier (see above). Signals changed since 2018 are not known.
+
 ## 2. Stations
 
 ### 2.1 Baillargues, KP 64.254
@@ -118,7 +173,7 @@ See `vic-mireval-sete.md`, section 2.1. Unchanged.
 
 ## 3. Objects, in order
 
-`near`: seen from a platform or a crossing. `crossed`: the train passes under or over it. `line`: beside the open line. `far`: silhouette. See the levels of detail in the plan.
+`near`: seen from a platform, detailed. `crossed`: the train passes under or over it. Right shape and size, but at 100 km/h or more no fine detail is needed. `line`: beside the open line, simple. `far`: silhouette.
 
 Position: on the axis of track V2 for bridges, else the centre of the object. "Route plane" uses the projection of `route.ron` (centre 43.46 N, 3.75 E), kept from the old section. "Track heading" is the heading of the track towards Sète, clockwise from north: a bridge or shelter is turned from it. The rail levels are the ground between the rails on the LiDAR, about 0.1 to 0.2 m below the rail head. The laid track gives the final value.
 
@@ -230,3 +285,74 @@ All links are for looking only. "Good" means the photo was opened and shows the 
 
 **Missing**: Lez and Mosson viaducts, flyover, Montels cut, motorway bridges, both ends of the covered section today, under the slab after 2014, platform F, all level crossings, Baillargues right shelter and subway.
 
+## 5. Landscape
+
+| KP | Side | What the driver sees | Priority |
+|---|---|---|---|
+| 63 - 67 | both | plain, vineyards, sheds, golf of Massane and activity zones on the left and right | generated |
+| 67.4 - 68.5 | both | vines, two motorways above, Saint-Aunès among pines | must, vegetation |
+| 69.5 - 73 | both | deep cutting on both sides of the Montels cut, KP 70.4 to 72.9, sheds of Le Crès and Castelnau above it | must, terrain |
+| 71.0 | L | water tower, 50.6 m, at 473 m | nice |
+| 73.9 - 74.1 | both | Avenue Georges-Frêche, then the Lez between large trees | must |
+| 74.3 - 75.9 | both | Montpellier: blocks of flats, walls, embankment with bridges over the streets | generated, near ones checked |
+| 75.9 | R | the Corum | must, simplified |
+| 76.0 - 76.4 | both | trench between the Citadelle (left) and the Esplanade trees (right) | must |
+| 76.4 - 77.6 | both | covered section, station | must |
+| 77.6 - 79.3 | both | cutting of Saint-Martin, then the wide yard of the Prés-d'Arènes with light masts | must |
+| 79.3 - 81.1 | both | sheds of Tournezy and Garosud, water of the wet plain, motorways above | generated |
+| 81.4 - 83.3 | both | high-speed line on its embankments, flyover | must |
+| 83.1 - 84.2 | both | embankment and viaduct over the Mosson, wide view | must, terrain |
+| 84.6 - 90 | L | Villeneuve, then marshes and the Étang de l'Arnel, far away the sea | must, water |
+| 85 - 90 | **R** | the Gardiole ridge begins, garrigue and vines | must, terrain |
+
+## 6. Photos to take on site
+
+From public places only, never from the tracks.
+
+1. Montpellier: under the slab from platforms B-C and D-E, towards both ends: columns, ceiling, lamps.
+2. Montpellier: the mouths of the covered section from the north end of platform A.
+3. Montpellier: platform F, whole length, and its back wall.
+4. Montpellier: the south end from the Vieussens bridge, both directions.
+5. Montpellier: the vault from inside and its two gables; the brown roofs and the wells from the slab.
+6. From the Citadelle and Auguste-Comte footbridges: the trench and its walls, both directions.
+7. Pont Juvénal side: where the covered section begins, near the Triangle.
+8. The Lez viaduct from both banks, and the Avenue Georges-Frêche bridge.
+9. The Mosson viaduct from the path along the river.
+10. The flyover from Chemin de la Castelle and Chemin de la Jasse-de-Maurin.
+11. The Montels cut: both portals from the bridges beside them.
+12. Baillargues: right shelter, ramps, subway, the 2018 road bridge.
+13. Saint-Aunès: both platforms today, shelters, wall and steps.
+14. Villeneuve: building from the car park side, both shelters, the crossing.
+15. The four level crossings, from the road, both sides.
+16. From the train, both windows, a video between KP 75.5 and 79.5.
+
+## 7. Rights
+
+Not legal advice.
+
+| Object | Risk | Proposal |
+|---|---|---|
+| Montpellier vault and slab rooms, 2013-2014 | **High**. J.-M. Duthilleul and É. Tricaud, AREP, according to Architizer | Same position and size, plain pointed glazed vault with a simple regular lattice |
+| Montpellier front, 1844 | Low | Model it, without the SNCF logo |
+| Le Corum | **High**. Claude Vasconi, died in 2009 | Plain volume with the right height and colour |
+| Saint-Roch car park, Triangle tower, recent blocks along the line | High or unknown | Plain volumes |
+| Bridges, Baillargues and Villeneuve shelters | Low | Model them |
+| Logos: SNCF, liO, TaM, shops | Trade marks | Never reproduce |
+
+## 8. Gaps and conflicts in the data
+
+- **SNCF point coordinates** between KP 74 and 80: up to 314 m off along the track, right KPs.
+- **SNCF platform list**: out of date for Baillargues and for platform D-E at Montpellier, no platform F, no Saint-Aunès; 198 m at Villeneuve against 164 m on the orthophoto.
+- **SNCF gradients**: none in this section.
+- **SNCF rail bridge list, 2018**: does not have the bridge that replaced PN 33 at Baillargues.
+- **LiDAR ground** goes over the covers (Triangle, Montels, streets) and shows the platforms, not the tracks, under the slab. The profile is interpolated there.
+- **Shelters at Saint-Aunès**: 2013 photos and BD TOPO disagree.
+- Reports on the Baillargues works, and two articles on the vault, refused automated reading. Their dimensions are not used.
+
+## 9. Sources
+
+- SNCF open data, `ressources.data.sncf.com`: stations, platforms, road bridges, footbridges, underpasses, public crossings, level crossings, earthworks, track shapes, sidings, two-way running, electrification, block, speed. ODbL or Licence Ouverte, to check per dataset.
+- SNCF 2018 copies on `signal.eu.org`: rail bridges, tunnels, curves, signals. ODbL.
+- IGN, `data.geopf.fr`: BD TOPO, BD ORTHO, LiDAR HD ground and surface. Licence Ouverte 2.0.
+- OpenStreetMap through Overpass, 28 December 2026. ODbL.
+- Wikipedia, French articles on the five stations (CC BY-SA), and [Architizer](https://architizer.com/projects/montpellier-saint-roch-multimodal-transport-hub), read through a search summary only.
