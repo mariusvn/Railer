@@ -162,12 +162,17 @@ impl MapState {
 
         let ground = frame.ground(response.hover_pos()?)?;
         let line = line?;
+        let radius = POINTED_RADIUS * frame.viewpoint.metres_per_point;
         let nearest = line.segments().filter_map(|id| {
-            let (distance, offset) = run.overlay.line(id)?.nearest(ground);
+            let segment_line = run.overlay.line(id)?;
+            if segment_line.bounds.distance_to(ground) > radius {
+                return None;
+            }
+            let (distance, offset) = segment_line.nearest(ground);
             Some((id, distance, offset.abs()))
         });
         let (id, distance, _) = nearest
-            .filter(|(.., offset)| *offset < POINTED_RADIUS * frame.viewpoint.metres_per_point)
+            .filter(|(.., offset)| *offset < radius)
             .min_by(|first, second| first.2.total_cmp(&second.2))?;
         line.along(id, distance)
     }

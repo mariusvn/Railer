@@ -1,5 +1,7 @@
 //! The segments that follow each other through the switches, laid flat for the profile.
 
+use std::collections::BTreeMap;
+
 use railer_sim::format::track::{
     LayoutElement, NodeKind, Segment, SegmentEnd, SegmentId, TrackFile,
 };
@@ -13,6 +15,8 @@ const SAME_GRADIENT: f64 = 1e-6;
 /// The core keeps the gradient at both ends of a segment over this length, in metres.
 const FIXED_LENGTH: f64 = 20.0;
 const SHORTEST_GRADIENT: f64 = 1.0;
+/// Between the kilometre points that the line knows by heart, in metres.
+pub const MARK_STEP: f64 = 100.0;
 
 /// Where two gradients meet, before the rounding between them.
 #[derive(Clone, Copy, Debug)]
@@ -162,6 +166,8 @@ pub struct ProfileLine {
     pub elements: Vec<LineElement>,
     /// Metres along the line and kilometre points.
     places: Vec<(f64, f64)>,
+    /// Metres along the line of the kilometre points, by their number of `MARK_STEP`.
+    pub marks: BTreeMap<i64, f64>,
     pub has_kilometre_points: bool,
 }
 
@@ -213,10 +219,18 @@ impl ProfileLine {
             cells: Vec::new(),
             elements: Vec::new(),
             places: Vec::new(),
+            marks: BTreeMap::new(),
             has_kilometre_points,
         };
         for (segment_line, is_reversed) in ordered {
             line.add(run, segment_line, is_reversed);
+        }
+        for pair in line.places.windows(2) {
+            let (first, last) = (pair[0].1, pair[1].1);
+            for mark in (first / MARK_STEP).ceil() as i64..(last / MARK_STEP).ceil() as i64 {
+                let along = along_between(pair[0], pair[1], mark as f64 * MARK_STEP);
+                line.marks.entry(mark).or_insert(along);
+            }
         }
         Some(line)
     }
@@ -369,11 +383,14 @@ impl ProfileLine {
 
     pub fn along_at_place(&self, place: f64) -> Option<f64> {
         self.places.windows(2).find_map(|pair| {
-            let ((start, first), (end, last)) = (pair[0], pair[1]);
-            let is_inside = first <= place && place < last;
-            is_inside.then_some(start + (end - start) * (place - first) / (last - first))
+            let is_inside = pair[0].1 <= place && place < pair[1].1;
+            is_inside.then(|| along_between(pair[0], pair[1], place))
         })
     }
+}
+
+fn along_between((start, first): (f64, f64), (end, last): (f64, f64), place: f64) -> f64 {
+    start + (end - start) * (place - first) / (last - first)
 }
 
 impl Piece {

@@ -151,6 +151,12 @@ impl EditorGround {
     pub fn is_loading(&self) -> bool {
         self.loader.as_ref().is_some_and(TerrainLoader::is_loading)
     }
+
+    /// Loading, or planting what is loaded.
+    pub fn is_busy(&self) -> bool {
+        let is_planting = |garden: &Garden| !garden.waiting.is_empty();
+        self.is_loading() || self.garden.as_ref().is_some_and(is_planting)
+    }
 }
 
 impl Garden {

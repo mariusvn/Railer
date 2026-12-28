@@ -2,6 +2,7 @@
 
 mod colours;
 mod comparison;
+mod contours;
 pub mod control;
 mod dialogs;
 mod fields;
@@ -51,7 +52,7 @@ use fields::FieldEdit;
 use import_window::{ImportForm, first_source_file, show_import_window};
 use layers_panel::show_layers;
 use map::MapState;
-use map_painting::paint_map;
+use map_painting::{KeptLines, paint_map};
 use problems_panel::{measure_problems, show_problems};
 use profile_view::ProfileState;
 use properties::show_properties;
@@ -366,6 +367,7 @@ pub struct EditorInterface {
     /// Escape takes the focus away before the interface runs.
     was_typing: bool,
     map: MapState,
+    kept_lines: KeptLines,
     profile: ProfileState,
     import_form: Option<ImportForm>,
     test: TestChoice,
@@ -387,6 +389,7 @@ impl EditorInterface {
             edit: None,
             was_typing: false,
             map: MapState::new(),
+            kept_lines: KeptLines::default(),
             profile: ProfileState::default(),
             import_form: None,
             test,
@@ -467,7 +470,15 @@ impl EditorInterface {
             self.profile
                 .show(ui, rect, run, &mut self.edit, &mut self.last_gesture);
         }
-        paint_map(ui, run, &frame, &self.map, &self.profile, pointer);
+        paint_map(
+            ui,
+            run,
+            &frame,
+            &self.map,
+            &self.profile,
+            pointer,
+            &mut self.kept_lines,
+        );
         if run.editor.is_blank() {
             show_blank_route(ui, places.view, run);
         }

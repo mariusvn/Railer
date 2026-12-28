@@ -233,6 +233,27 @@ fn set_kilometre_points(layers: &Layers, samples: &mut [LineSample]) -> bool {
     true
 }
 
+/// The kilometre points of the first line that has some.
+fn line_range(layers: &Layers, lines: &[SegmentLine]) -> Option<String> {
+    // Another line may start in the last station.
+    let line_of = |line: &SegmentLine| {
+        let middle = line.samples[line.samples.len() / 2].position;
+        Some(layers.kilometre_place(plan(middle))?.line)
+    };
+    let mut placed = lines.iter().filter(|line| line.has_kilometre_points);
+    let first_line = placed.next()?;
+    let name = line_of(first_line)?;
+    let (first, last) = std::iter::once(first_line)
+        .chain(placed.filter(|line| line_of(line) == Some(name)))
+        .flat_map(|line| &line.samples)
+        .fold(
+            (f64::INFINITY, f64::NEG_INFINITY),
+            |(first, last), sample| (first.min(sample.place), last.max(sample.place)),
+        );
+    let (first, last) = (kilometre_text(first), kilometre_text(last));
+    Some(format!("{name}, KP {first} to {last}"))
+}
+
 /// A line or a closed shape. Closed shapes repeat their first point.
 pub struct Outline {
     pub places: Vec<DVec3>,
@@ -467,7 +488,11 @@ pub struct Overlay {
     survey: Arc<Survey>,
     scenery: Arc<SceneryFile>,
     layers_revision: u64,
+    /// Changes with anything below, except the block.
+    revision: u64,
     pub lines: Vec<SegmentLine>,
+    /// Such as `810000, KP 96.900 to 105.500`.
+    pub line_range: Option<String>,
     pub platforms: Vec<(PlatformId, Outline)>,
     pub buildings: Vec<(SceneryId, Outline)>,
     pub vegetation: Vec<(SceneryId, Outline)>,
@@ -485,7 +510,9 @@ impl Overlay {
             survey: Arc::clone(editor.survey()),
             scenery: Arc::clone(&editor.content().scenery),
             layers_revision: editor.layers_revision(),
+            revision: 0,
             lines: Vec::new(),
+            line_range: None,
             platforms: Vec::new(),
             buildings: Vec::new(),
             vegetation: Vec::new(),
@@ -511,6 +538,9 @@ impl Overlay {
         let is_same_track = Arc::ptr_eq(&self.survey, editor.survey());
         let is_same_scenery = Arc::ptr_eq(&self.scenery, &editor.content().scenery);
         self.layers_revision = editor.layers_revision();
+        if !is_same_track || !is_same_scenery || !is_same_import {
+            self.revision += 1;
+        }
         if !is_same_track || !is_same_import {
             self.survey = Arc::clone(editor.survey());
             self.measure_track(editor);
@@ -530,6 +560,11 @@ impl Overlay {
         !is_same_track || !is_same_import
     }
 
+    /// Tells whether what was drawn from the overlay is still right, even for another route.
+    pub fn version(&self) -> (Instant, u64) {
+        (self.opened_at, self.revision)
+    }
+
     fn measure_track(&mut self, editor: &Editor) {
         let track = &editor.content().track;
         self.lines = track
@@ -537,6 +572,7 @@ impl Overlay {
             .iter()
             .filter_map(|segment| SegmentLine::new(editor, segment))
             .collect();
+        self.line_range = line_range(editor.layers(), &self.lines);
         self.platforms = track
             .platforms
             .iter()
@@ -621,6 +657,9 @@ impl Overlay {
     }
 
     pub fn mark(&self, element: &ElementId) -> Option<&TrackMark> {
+        if !matches!(element, ElementId::Signal(_) | ElementId::Sign(_)) {
+            return None;
+        }
         self.marks.iter().find(|mark| mark.element == *element)
     }
 
@@ -690,13 +729,18 @@ impl Overlay {
 
     /// On the plan. Distance along the segment, and offset from it.
     pub fn nearest_line(&self, position: DVec2) -> Option<(&SegmentLine, f64, f64)> {
-        self.lines
-            .iter()
-            .map(|line| {
-                let (distance, offset) = line.nearest(position);
-                (line, distance, offset)
-            })
-            .min_by(|first, second| first.2.abs().total_cmp(&second.2.abs()))
+        let mut nearest: Option<(&SegmentLine, f64, f64)> = None;
+        for line in &self.lines {
+            let least = nearest.map_or(f64::INFINITY, |(.., offset)| offset.abs());
+            if line.bounds.distance_to(position) > least {
+                continue;
+            }
+            let (distance, offset) = line.nearest(position);
+            if nearest.is_none() || offset.abs() < least {
+                nearest = Some((line, distance, offset));
+            }
+        }
+        nearest
     }
 
     /// The track under the pointer, at most this far from it on the screen.

@@ -6,13 +6,14 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{DeviceEvent, DeviceId, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
+use winit::event::{DeviceEvent, DeviceId, StartCause, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::window::{Fullscreen, Window, WindowId};
 
 use crate::audio::{Audio, Volumes};
 use crate::control::{self, ControlRequest, ControlServer};
-use crate::game::GameState;
+use crate::editor::Editor;
+use crate::game::{GameState, Screen};
 use crate::input::InputState;
 use crate::interface::Interface;
 use crate::renderer::{CpuStep, Renderer};
@@ -22,6 +23,9 @@ use crate::vegetation::PlantLibrary;
 const CONTROL_PORT: u16 = 4777;
 /// Without a displayed frame, nothing waits for the screen and the loop would use a whole core.
 const SKIPPED_FRAME_PAUSE: Duration = Duration::from_millis(10);
+/// Without any event for this long, the editor is drawn less often: the last image is complete.
+const IDLE_DELAY: Duration = Duration::from_secs(1);
+const IDLE_FRAME_INTERVAL: Duration = Duration::from_millis(100);
 
 pub enum AppEvent {
     Control(ControlRequest),
@@ -31,6 +35,8 @@ pub struct RunningGame {
     window: Arc<Window>,
     window_mode: WindowMode,
     last_frame_start: Instant,
+    /// From the window or from the control API.
+    last_event: Instant,
     audio: Audio,
     /// Those given to the audio engine.
     sound_settings: SoundSettings,
@@ -94,6 +100,7 @@ impl RunningGame {
         let mut game = Self {
             window_mode: WindowMode::Windowed,
             last_frame_start: Instant::now(),
+            last_event: Instant::now(),
             audio: Audio::new(Path::new("content-packs")),
             sound_settings: settings.sound,
             is_window_focused: true,
@@ -148,6 +155,18 @@ impl RunningGame {
         Ok(())
     }
 
+    /// After an event, draws at the full rate again.
+    fn wake_up(&mut self) {
+        self.last_event = Instant::now();
+        self.window.request_redraw();
+    }
+
+    fn is_idle(&self) -> bool {
+        self.state.screen == Screen::Editor
+            && self.last_event.elapsed() > IDLE_DELAY
+            && self.state.editor.as_ref().is_some_and(Editor::is_still)
+    }
+
     fn apply_sound_settings(&mut self) {
         let settings = self.sound_settings;
         let volume = |percentage: u8| f64::from(percentage) / 100.0;
@@ -174,6 +193,14 @@ impl RunningGame {
 }
 
 impl ApplicationHandler<AppEvent> for App {
+    fn new_events(&mut self, _event_loop: &ActiveEventLoop, cause: StartCause) {
+        if matches!(cause, StartCause::ResumeTimeReached { .. })
+            && let Some(game) = &self.game
+        {
+            game.window.request_redraw();
+        }
+    }
+
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.game.is_some() {
             return;
@@ -203,6 +230,7 @@ impl ApplicationHandler<AppEvent> for App {
         match event {
             AppEvent::Control(request) => {
                 control::execute(request, game);
+                game.wake_up();
             }
         }
         if game.state.quit_requested {
@@ -217,6 +245,9 @@ impl ApplicationHandler<AppEvent> for App {
         event: WindowEvent,
     ) {
         let Some(game) = &mut self.game else { return };
+        if !matches!(event, WindowEvent::RedrawRequested) {
+            game.wake_up();
+        }
         let is_for_interface =
             game.interface
                 .handle_window_event(&game.window, &event, game.state.screen);
@@ -234,7 +265,13 @@ impl ApplicationHandler<AppEvent> for App {
                 if let Err(error) = game.draw_frame() {
                     return self.fail(event_loop, error);
                 }
-                game.window.request_redraw();
+                if game.is_idle() {
+                    let next_frame = Instant::now() + IDLE_FRAME_INTERVAL;
+                    event_loop.set_control_flow(ControlFlow::WaitUntil(next_frame));
+                } else {
+                    event_loop.set_control_flow(ControlFlow::Wait);
+                    game.window.request_redraw();
+                }
             }
             _ => {}
         }

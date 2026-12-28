@@ -169,6 +169,9 @@ impl ProfileState {
         if run.view.profile.is_following && self.drag.is_none() {
             let visible = frame.visible_ground();
             let mut seen: Option<(f64, f64)> = None;
+            let wider = |range: Option<(f64, f64)>, (start, end): (f64, f64)| {
+                Some(range.map_or((start, end), |(low, high)| (low.min(start), high.max(end))))
+            };
             for id in line.segments() {
                 let Some(segment_line) = run.overlay.line(id) else {
                     continue;
@@ -176,6 +179,8 @@ impl ProfileState {
                 if !segment_line.bounds.touches(&visible) {
                     continue;
                 }
+                // Along the segment.
+                let mut seen_part: Option<(f64, f64)> = None;
                 for pair in segment_line.samples.windows(2) {
                     let places = [pair[0].position, pair[1].position];
                     let Some([from, to]) = frame.project_line(places).next() else {
@@ -185,14 +190,12 @@ impl ProfileState {
                         continue;
                     };
                     let step = pair[1].distance - pair[0].distance;
-                    for share in [first, last] {
-                        let distance = pair[0].distance + step * f64::from(share);
-                        if let Some(along) = line.along(id, distance) {
-                            seen = Some(seen.map_or((along, along), |(low, high)| {
-                                (low.min(along), high.max(along))
-                            }));
-                        }
-                    }
+                    let [first, last] =
+                        [first, last].map(|share| pair[0].distance + step * f64::from(share));
+                    seen_part = wider(seen_part, (first, last));
+                }
+                if let Some(range) = seen_part.and_then(|part| line.range(id, part)) {
+                    seen = wider(seen, range);
                 }
             }
             if let Some((first, last)) = seen {

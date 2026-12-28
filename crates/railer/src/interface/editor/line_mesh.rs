@@ -6,6 +6,8 @@ use glam::DVec3;
 use crate::editor::view::ViewFrame;
 
 const SHORTEST_LINE: f32 = 0.01;
+/// Shorter pieces of a path are joined, in points: from afar, a track has thousands of them.
+const SHORTEST_PIECE: f32 = 1.0;
 
 #[derive(Clone, Copy)]
 pub struct Dashes {
@@ -67,7 +69,23 @@ impl LineMesh {
         width: f32,
         colour: Color32,
     ) {
-        for line in frame.project_line(places) {
+        let mut joined: Option<[Pos2; 2]> = None;
+        for [start, end] in frame.project_line(places) {
+            let line = match joined.take() {
+                Some([first, last]) if last == start => [first, end],
+                Some(other) => {
+                    self.line(other, width, colour);
+                    [start, end]
+                }
+                None => [start, end],
+            };
+            if line[0].distance(line[1]) < SHORTEST_PIECE {
+                joined = Some(line);
+            } else {
+                self.line(line, width, colour);
+            }
+        }
+        if let Some(line) = joined {
             self.line(line, width, colour);
         }
     }
@@ -135,6 +153,11 @@ impl LineMesh {
             let rect = Rect::from_center_size(centre, Vec2::splat(side));
             self.mesh.add_colored_rect(rect, colour);
         }
+    }
+
+    /// To be kept, and shown several times.
+    pub fn finish(self) -> Mesh {
+        self.mesh
     }
 
     pub fn show(self, painter: &Painter) {
