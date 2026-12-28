@@ -58,6 +58,8 @@ pub enum LoopPlace {
     CabEquipment,
     /// All around the listener. Only read in the `generic` and `rain` folders.
     Surroundings,
+    /// The bell of a level crossing. Only read in the `generic` folder.
+    LevelCrossing,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
@@ -203,6 +205,14 @@ impl ContentFile for SoundsFile {
                             || (settings.pitch.is_none()
                                 && settings.level.iter().all(|curve| curve.signal == Signal::Rain)),
                         "place: Surroundings does not follow a vehicle, so level can only follow Rain, and pitch must be left out"
+                    );
+                    Ok(())
+                })
+                .and_then(|()| {
+                    ensure!(
+                        !matches!(settings.place, LoopPlace::LevelCrossing)
+                            || (settings.pitch.is_none() && settings.level.is_empty()),
+                        "place: LevelCrossing follows nothing, so level and pitch must be left out"
                     );
                     Ok(())
                 })

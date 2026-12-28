@@ -7,6 +7,7 @@ use anyhow::{Context, ensure};
 use glam::{DVec2, DVec3, Vec3};
 use railer_sim::format::route::RouteFile;
 use railer_sim::format::track::TrackFile;
+use railer_sim::level_crossing::LevelCrossing;
 use railer_sim::track::Track;
 use railer_sim::train::Train;
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,7 @@ use crate::editor::Editor;
 use crate::editor::view::{EditorAction, TOP_FIELD_OF_VIEW};
 use crate::fast_run::{FastRun, FastRunRequest};
 use crate::input::InputState;
+use crate::level_crossings::{crossing_id, flash_level, place_level_crossings};
 use crate::loading::Loading;
 use crate::night::{Darkness, lit_object};
 use crate::photo::{PhotoMode, PhotoValues};
@@ -30,9 +32,9 @@ use crate::rain::{RailSurface, RainMemory, WetCab};
 use crate::renderer::{CpuStep, DepthOfField, MeteringArea, Renderer, direction_to_sun};
 use crate::scene::{Camera, DetailFocus, ModelInstance, Scene};
 use crate::settings::UserSettings;
-use crate::signal_scenery::{SignalScenery, SignalledTrack};
+use crate::signal_scenery::{SignalScenery, SignalledTrack, show_light};
 use crate::simulation::{PlacedVehicle, Simulation, TrainRequest};
-use crate::sound_state::{Listener, RainAround, SoundState};
+use crate::sound_state::{Bell, Listener, RainAround, SoundState};
 use crate::streaming::{Streaming, Viewer, Way};
 use crate::terrain::Terrain;
 use crate::trip_request::{DEFAULT_START_TIME, TripRequest, format_clock_time, parse_clock_time};
@@ -145,6 +147,8 @@ pub struct GameState {
     pub photo: Option<PhotoMode>,
     pub photo_writer: PhotoWriter,
     pub signal_scenery: SignalScenery,
+    /// The trip whose track has its level crossings.
+    crossings_trip: Option<u32>,
     /// Kept when it is over, for its results.
     pub fast_run: Option<FastRun>,
     /// Around which everything was loaded.
@@ -192,6 +196,7 @@ impl GameState {
             photo: None,
             photo_writer: PhotoWriter::new(),
             signal_scenery: SignalScenery::default(),
+            crossings_trip: None,
             fast_run: None,
             streamed_cut_count: 0,
             cab: Err("no train is placed yet".to_owned()),
@@ -281,6 +286,7 @@ impl GameState {
         renderer.cpu_timings.record(CpuStep::Simulation);
         self.update_editor(renderer);
         self.place_signals(renderer);
+        self.place_level_crossings();
         self.advance_fast_run(frame_time, renderer);
         let placed_vehicles = self.update_view(elapsed);
         renderer.choose_profile(
@@ -369,13 +375,35 @@ impl GameState {
             instances,
             lamps,
         );
+        let crossings = &self.simulation.world.level_crossings;
+        let step_progress = self.simulation.step_progress();
+        let crossing_light = flash_level(self.simulation.displayed_seconds());
+        let mut show_object = |object: &ModelInstance| {
+            let Some(rig) = &object.light.level_crossing else {
+                instances.push(lit_object(object, darkness, lamps));
+                return;
+            };
+            // Without a train, as in the editor, it stays open.
+            let crossing = crossings
+                .iter()
+                .find(|crossing| crossing.id == crossing_id(object));
+            let lowered_share =
+                crossing.map_or(0.0, |crossing| crossing.lowered_share(step_progress));
+            instances.extend(rig.instances(object, lowered_share));
+            if crossing.is_some_and(LevelCrossing::are_lights_on) {
+                for light in rig.lights(object, crossing_light) {
+                    show_light(&light, camera_position, darkness, signal_lights, lamps);
+                }
+            }
+        };
         if let Some(route) = &self.loaded_route {
             let objects = route.objects.iter().chain(&route.furniture.instances);
-            instances.extend(objects.map(|object| lit_object(object, darkness, lamps)));
+            objects.for_each(&mut show_object);
         }
         if let Some(editor) = &self.editor {
-            let objects = editor.object_instances();
-            instances.extend(objects.map(|object| lit_object(&object, darkness, lamps)));
+            editor
+                .object_instances()
+                .for_each(|object| show_object(&object));
         }
         if self.loaded_route.is_some() || self.editor.is_some() {
             self.signal_scenery.update_lamps(
@@ -414,6 +442,22 @@ impl GameState {
             return;
         };
         self.signal_scenery.follow(&signalled, renderer);
+    }
+
+    /// Those of the scenery, once for each trip.
+    fn place_level_crossings(&mut self) {
+        let simulation = &mut self.simulation;
+        if simulation.trip.is_none() || self.crossings_trip == Some(simulation.trip_count) {
+            return;
+        }
+        let objects: Vec<ModelInstance> = match (&self.editor, &self.loaded_route) {
+            (Some(editor), _) => editor.object_instances().collect(),
+            (None, Some(route)) => route.objects.clone(),
+            (None, None) => return,
+        };
+        self.crossings_trip = Some(simulation.trip_count);
+        let world = &mut simulation.world;
+        world.level_crossings = place_level_crossings(&objects, &world.track);
     }
 
     /// Photo mode starts with the picture of the view it was opened from.
@@ -706,6 +750,7 @@ impl GameState {
             }),
         };
         let news = self.simulation.take_news();
+        self.sound.bells = list_bells(&self.simulation);
         self.sound.update(
             &self.simulation,
             placed_vehicles,
@@ -903,6 +948,7 @@ impl GameState {
         if loading.advance(self, renderer) {
             self.load_cab(renderer);
             self.place_signals(renderer);
+            self.place_level_crossings();
             self.screen = Screen::Driving;
             self.cameras.cut();
             return false;
@@ -942,6 +988,17 @@ impl GameState {
         self.input.release_scripts();
         self.sound = SoundState::default();
     }
+}
+
+fn list_bells(simulation: &Simulation) -> Vec<Bell> {
+    let crossings = simulation.world.level_crossings.iter();
+    crossings
+        .filter(|crossing| crossing.is_bell_ringing())
+        .map(|crossing| Bell {
+            crossing: crossing.id,
+            position: crossing.position,
+        })
+        .collect()
 }
 
 /// At full strength, from a place of the path. The bend is that of the curve that goes from there through

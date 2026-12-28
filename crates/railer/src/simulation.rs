@@ -420,6 +420,11 @@ impl Simulation {
         self.elapsed_seconds() + self.remaining_seconds
     }
 
+    /// Of the image between the last two steps, from 0 to 1.
+    pub fn step_progress(&self) -> f64 {
+        self.remaining_seconds / STEP_SECONDS
+    }
+
     /// The limit of the line under the train, or that of the train itself.
     pub fn speed_limit(&self) -> Option<f64> {
         let (train, trip) = (self.player_train()?, self.trip.as_ref()?);
@@ -462,7 +467,7 @@ impl Simulation {
 
     /// Between the last two steps, so that movement stays smooth at any frame rate.
     pub fn place_vehicles(&self) -> Vec<PlacedVehicle> {
-        let progress = self.remaining_seconds / STEP_SECONDS;
+        let progress = self.step_progress();
         let mut placed_vehicles = Vec::new();
         for (&train_id, train) in &self.world.trains {
             for (vehicle_index, vehicle) in train.vehicles.iter().enumerate() {
@@ -490,7 +495,7 @@ impl Simulation {
         instances: &mut Vec<ModelInstance>,
         lamps: &mut Vec<Lamp>,
     ) {
-        let progress = self.remaining_seconds / STEP_SECONDS;
+        let progress = self.step_progress();
         let mut poses = Vec::new();
         for placed in placed_vehicles {
             let vehicle_index = placed.vehicle_index;

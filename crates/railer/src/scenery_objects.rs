@@ -6,6 +6,7 @@ use std::sync::Arc;
 use glam::{DVec2, DVec3, Quat, Vec3};
 use railer_sim::format::scenery::{ObjectHeight, PlacedObject, SceneryFile};
 
+use crate::level_crossings::CrossingRig;
 use crate::night::NightLamps;
 use crate::renderer::{ModelData, Renderer, read_model_file};
 use crate::scene::{InstanceLight, ModelId, ModelInstance};
@@ -34,6 +35,7 @@ pub struct ObjectShape {
     pub minimum: [f32; 3],
     pub maximum: [f32; 3],
     pub night_lamps: Option<Arc<NightLamps>>,
+    level_crossing: Option<Arc<CrossingRig>>,
 }
 
 /// The models read so far. Nothing for those that cannot be read: their objects stay invisible.
@@ -84,6 +86,7 @@ pub fn object_instance(
         scale: Vec3::ONE,
         light: InstanceLight {
             night_lamps: shape.night_lamps.clone(),
+            level_crossing: shape.level_crossing.clone(),
             ..InstanceLight::default()
         },
     }
@@ -117,6 +120,7 @@ fn load_shape(model: &str, renderer: &mut Renderer) -> anyhow::Result<ObjectShap
     Ok(ObjectShape {
         triangles: opaque_triangles(&data),
         night_lamps: find_night_lamps(&data).map(Arc::new),
+        level_crossing: CrossingRig::of(model, &data).map(Arc::new),
         radius,
         minimum: summary.minimum,
         maximum: summary.maximum,

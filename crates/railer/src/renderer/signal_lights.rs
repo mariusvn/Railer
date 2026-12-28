@@ -10,6 +10,8 @@ use crate::scene::{Scene, SignalLight};
 /// Drawn at the same time, the nearest ones first. Must match the shader.
 const LARGEST_LIGHT_COUNT: usize = 64;
 const VERTICES_PER_LIGHT: u32 = 6;
+/// Sine of the angle behind its lens from which a wide light is still seen. Must match the shader.
+const SEEN_BEHIND: f32 = 0.3;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -20,7 +22,8 @@ struct SignalLightUniforms {
     direction: Vec3,
     level: f32,
     color: Vec3,
-    padding: f32,
+    /// 0 for a narrow beam, 1 for a light seen from its sides too.
+    wideness: f32,
 }
 
 pub struct SignalLights {
@@ -70,12 +73,13 @@ impl SignalLights {
                     direction: light.direction,
                     level: light.level,
                     color: light.color,
-                    padding: 0.0,
+                    wideness: f32::from(light.is_wide),
                 };
                 (position.length_squared(), uniforms)
             })
             .filter(|(_, light)| {
-                light.position.dot(forward) > 0.0 && light.position.dot(light.direction) < 0.0
+                let ahead = light.position.dot(light.direction) / light.position.length();
+                light.position.dot(forward) > 0.0 && ahead < SEEN_BEHIND * light.wideness
             })
             .collect();
         lights.sort_by(|(first, _), (second, _)| first.total_cmp(second));
@@ -127,6 +131,7 @@ mod tests {
     fn uniforms_have_the_layout_of_the_shader() {
         assert_eq!(std::mem::offset_of!(SignalLightUniforms, direction), 16);
         assert_eq!(std::mem::offset_of!(SignalLightUniforms, color), 32);
+        assert_eq!(std::mem::offset_of!(SignalLightUniforms, wideness), 44);
         assert_eq!(size_of::<SignalLightUniforms>(), 48);
     }
 }

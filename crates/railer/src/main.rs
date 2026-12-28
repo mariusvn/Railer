@@ -13,6 +13,7 @@ mod free_camera;
 mod game;
 mod input;
 mod interface;
+mod level_crossings;
 mod loading;
 mod night;
 mod photo;

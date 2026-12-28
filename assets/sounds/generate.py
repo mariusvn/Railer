@@ -172,6 +172,21 @@ def wind(random):
     return low + 0.2 * high
 
 
+# Struck by its hammer about three times per second. The pitch is estimated.
+BELL_MODES = [(940, 0.24, 0), (1905, 0.17, -4), (2870, 0.11, -9), (4410, 0.06, -15), (946, 0.22, -8)]
+
+
+@loop("generic/level_crossing_bell")
+def level_crossing_bell(random):
+    strikes = 6
+    signal = np.zeros(round(2.0 * SAMPLE_RATE))
+    for index in range(strikes):
+        blow = ringing(random, 2.0, BELL_MODES) + 0.25 * burst(random, 2.0, [(3200, 0.9, 0)], 0.0008, 0.004)
+        # What still rings at the end of the loop goes on at its start.
+        signal += random.uniform(0.9, 1.0) * np.roll(blow, len(signal) * index // strikes)
+    return signal
+
+
 JOINT_MODES = [(68, 0.050, 0), (142, 0.035, -3), (315, 0.022, -5), (830, 0.014, -9), (1720, 0.030, -20), (2640, 0.025, -24)]
 
 

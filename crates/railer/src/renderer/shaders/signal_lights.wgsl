@@ -12,6 +12,8 @@ struct SignalLight {
     // From 0 to 1, while the filament warms up.
     level: f32,
     color: vec3<f32>,
+    // 0 for a narrow beam, 1 for a light seen from its sides too.
+    wideness: f32,
 }
 
 // Pixels of an image of 1080 lines. A lens never gets smaller.
@@ -21,6 +23,10 @@ const LENS_LUMINANCE: f32 = 150000.0;
 // Share of it that is seen from the side, and radians from the axis where a third is left.
 const SIDE_SHARE: f32 = 0.04;
 const BEAM_WIDTH: f32 = 0.14;
+// The same share for a wide light, from everywhere in front, and sine of the angle behind the lens from
+// which it still shows.
+const WIDE_SHARE: f32 = 0.3;
+const SEEN_BEHIND: f32 = 0.3;
 // Of the exposed image. Brighter, tone mapping would turn the colours white.
 const BRIGHTEST_LENS: f32 = 6.0;
 const BRIGHTEST_HALO: f32 = 0.5;
@@ -88,8 +94,10 @@ fn vertex_signal_light(
     let distance = length(light.position);
     let facing = -dot(light.position, light.direction) / distance;
     let angle = acos(clamp(facing, -1.0, 1.0));
-    let beam = smoothstep(0.0, 0.3, facing)
+    let narrow_beam = smoothstep(0.0, 0.3, facing)
         * mix(SIDE_SHARE, 1.0, exp(-angle * angle / (BEAM_WIDTH * BEAM_WIDTH)));
+    let wide_beam = WIDE_SHARE * smoothstep(-SEEN_BEHIND, SEEN_BEHIND, facing);
+    let beam = mix(narrow_beam, wide_beam, light.wideness);
 
     let shown_lines = frame.resolution.y / frame.resolution_share;
     let pixel_size =

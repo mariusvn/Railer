@@ -159,6 +159,7 @@ impl SignalScenery {
                     color: lamp_color(lamp.name)?,
                     radius: lamp.radius,
                     level: 0.0,
+                    is_wide: false,
                 },
             })
         });
@@ -283,23 +284,34 @@ impl SignalScenery {
             part.instance.position.distance_squared(camera) < part.range * part.range
         });
         instances.extend(near_parts.map(|part| part.instance.clone()));
-        for SceneLamp { light, .. } in &self.lamps {
-            let distance = light.position.distance(camera);
-            if light.level < LEAST_LEVEL || distance > LIGHT_RANGE {
-                continue;
-            }
-            lights.push(*light);
-            if darkness.lamps > 0.0 && distance < SPILL_SEEN_RANGE {
-                lamps.push(Lamp {
-                    position: light.position + light.direction.as_dvec3() * SPILL_OFFSET,
-                    direction: (light.direction + Vec3::NEG_Y).normalize(),
-                    intensity: light.color * SPILL_INTENSITY * light.level * darkness.lamps,
-                    range: SPILL_RANGE,
-                    outer_cosine: 0.2,
-                    focus: 0.7,
-                });
-            }
+        for lamp in &self.lamps {
+            show_light(&lamp.light, camera, darkness, lights, lamps);
         }
+    }
+}
+
+/// With what it gives to the ground around it at night.
+pub fn show_light(
+    light: &SignalLight,
+    camera: DVec3,
+    darkness: Darkness,
+    lights: &mut Vec<SignalLight>,
+    lamps: &mut Vec<Lamp>,
+) {
+    let distance = light.position.distance(camera);
+    if light.level < LEAST_LEVEL || distance > LIGHT_RANGE {
+        return;
+    }
+    lights.push(*light);
+    if darkness.lamps > 0.0 && distance < SPILL_SEEN_RANGE {
+        lamps.push(Lamp {
+            position: light.position + light.direction.as_dvec3() * SPILL_OFFSET,
+            direction: (light.direction + Vec3::NEG_Y).normalize(),
+            intensity: light.color * SPILL_INTENSITY * light.level * darkness.lamps,
+            range: SPILL_RANGE,
+            outer_cosine: 0.2,
+            focus: 0.7,
+        });
     }
 }
 

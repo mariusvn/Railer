@@ -69,6 +69,7 @@
             volume_decibels: -10,
             level: [(signal: CylinderVenting, points: [(0.01, -60), (0.08, -14), (0.25, -4), (1, 0)])],
         ),
+        (file: "generic/level_crossing_bell.wav", place: LevelCrossing, volume_decibels: 0),
         (file: "generic/wind.wav", place: Surroundings, volume_decibels: -20),
     ],
     one_shots: [
