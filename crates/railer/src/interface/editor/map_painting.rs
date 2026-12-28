@@ -1,6 +1,11 @@
 //! What is drawn over the view of the route: sources, track, selection, handles and labels.
 
-use egui::{Align2, Color32, CornerRadius, Painter, Pos2, Rect, Stroke, Ui, Vec2, pos2, vec2};
+use std::sync::Arc;
+use std::time::Instant;
+
+use egui::{
+    Align2, Color32, CornerRadius, Mesh, Painter, Pos2, Rect, Shape, Stroke, Ui, Vec2, pos2, vec2,
+};
 use glam::{DVec2, DVec3};
 use railer_import::laying::edit::TURNOUTS;
 use railer_sim::format::scenery::ObjectHeight;
@@ -13,14 +18,17 @@ use super::colours::{
     BLANK_LAND, BRIDGE, BUILDING, INK, LOWERED, PLATFORM, PLATFORM_EDGE, RAIL, RAISED, SELECTED,
     VEGETATION, source_colour,
 };
+use super::contours::Contours;
 use super::layers_panel::{attribution_text, layer_colour};
 use super::line_mesh::{Dashes, LineMesh};
 use super::map::{MapDrag, MapState, TRACK_RADIUS, signed, track_handle, visible_part};
 use super::marks::MarkPlace;
 use super::names::label;
+use super::profile::MARK_STEP;
 use super::profile_view::ProfileState;
 use super::tool_row::{MOUNTS, SIGNAL_KINDS, sign_kind};
 use crate::editor::commands::EditCommand;
+use crate::editor::control::ROUTE_LAYERS;
 use crate::editor::elements::{ElementId, SCENERY_LAYER, SIGNS_LAYER, TRACK_LAYER};
 use crate::editor::layers::LayerData;
 use crate::editor::overlay::{
@@ -31,6 +39,7 @@ use crate::editor::problems::{Problem, Severity};
 use crate::editor::signals::BlockEnd;
 use crate::editor::survey::{plan, world};
 use crate::editor::view::{Bounds, Mode, Tool, ViewFrame};
+use crate::editor::workspace::LayerDisplay;
 use crate::interface::style::{DARK, text_font};
 use crate::interface::widgets::{show_text, text_width};
 
@@ -52,7 +61,7 @@ const LARGEST_SWITCH_SCALE: f64 = 4.0;
 /// Up to there, the platforms of the image are large enough.
 const LARGEST_PLATFORM_SCALE: f64 = 0.5;
 const LEAST_STATION_SCALE: f64 = 1.5;
-/// Between two kilometre points, in metres and in points.
+/// Between two kilometre points, in metres and in points. Multiples of `MARK_STEP`.
 const KILOMETRE_STEPS: [f64; 4] = [100.0, 200.0, 500.0, 1000.0];
 const LEAST_KILOMETRE_STEP: f64 = 95.0;
 /// Metres from the middle of the track to where the marks of a line start.
@@ -67,13 +76,48 @@ const SOURCE_DASHES: Dashes = Dashes {
     length: 7.0,
     gap: 5.0,
 };
-const CONTOUR_CELL: f32 = 14.0;
-const CONTOUR_STEPS: [f64; 6] = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0];
-const MOST_CONTOURS: f64 = 15.0;
 const SCALE_LENGTHS: [f64; 10] = [
     10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0,
 ];
 const LEAST_SCALE_WIDTH: f64 = 48.0;
+
+/// The lines of the route and of its sources, which are only drawn again when something changes.
+#[derive(Default)]
+pub struct KeptLines {
+    key: Option<LinesKey>,
+    mesh: Arc<Mesh>,
+    contours: Option<Contours>,
+}
+
+/// Everything these lines depend on.
+#[derive(PartialEq)]
+struct LinesKey {
+    overlay: (Instant, u64),
+    frame: ViewFrame,
+    pixels_per_point: f32,
+    mode: Mode,
+    shows_earth_moved: bool,
+    /// Of the layers of the route, then of the sources.
+    displays: Vec<LayerDisplay>,
+}
+
+impl LinesKey {
+    fn new(run: &EditorRun<'_>, frame: &ViewFrame, pixels_per_point: f32) -> Self {
+        let sources = run.editor.layers().iter().map(|(id, _)| id);
+        Self {
+            overlay: run.overlay.version(),
+            frame: *frame,
+            pixels_per_point,
+            mode: run.view.mode,
+            shows_earth_moved: run.view.shows_earth_moved,
+            displays: ROUTE_LAYERS
+                .into_iter()
+                .chain(sources)
+                .map(|id| run.editor.display(id))
+                .collect(),
+        }
+    }
+}
 
 struct Map<'a> {
     run: &'a EditorRun<'a>,
@@ -94,26 +138,36 @@ pub fn paint_map(
     map: &MapState,
     profile: &ProfileState,
     pointer: Option<Pos2>,
+    kept: &mut KeptLines,
 ) {
     let painter = ui.painter_at(frame.view);
     if run.editor.is_blank() {
         painter.rect_filled(frame.view, CornerRadius::ZERO, BLANK_LAND);
         return;
     }
+    let pixels_per_point = ui.pixels_per_point();
+    let new_mesh = || LineMesh::new(frame.view, pixels_per_point);
     let mut painting = Map {
         run,
         frame,
         visible: frame.visible_ground(),
-        mesh: LineMesh::new(frame.view, ui.pixels_per_point()),
+        mesh: new_mesh(),
         marks: Vec::new(),
         dots: Vec::new(),
         labels: Vec::new(),
     };
-    painting.add_contours();
-    painting.add_source_buildings();
-    painting.add_scenery();
-    painting.add_track();
-    painting.add_source_tracks(ui);
+    let key = LinesKey::new(run, frame, pixels_per_point);
+    if kept.key.as_ref() != Some(&key) {
+        painting.add_contours(&mut kept.contours);
+        painting.add_source_buildings();
+        painting.add_scenery();
+        painting.add_track();
+        painting.add_source_tracks();
+        kept.mesh = Arc::new(std::mem::replace(&mut painting.mesh, new_mesh()).finish());
+        kept.key = Some(key);
+    }
+    painting.add_switches();
+    painting.add_source_labels(ui);
     painting.add_marks(ui);
     painting.add_selection(ui);
     painting.add_problems(ui);
@@ -128,6 +182,9 @@ pub fn paint_map(
         labels,
         ..
     } = painting;
+    if !kept.mesh.is_empty() {
+        painter.add(Shape::mesh(Arc::clone(&kept.mesh)));
+    }
     mesh.show(&painter);
     let kept_free: Vec<Rect> = marks.iter().map(|(place, ..)| place.kept_free()).collect();
     for (place, is_selected, opacity) in marks {
@@ -233,8 +290,7 @@ impl Map<'_> {
         });
     }
 
-    /// Of the bare ground, measured on a grid of the screen.
-    fn add_contours(&mut self) {
+    fn add_contours(&mut self, kept: &mut Option<Contours>) {
         let layers = self.run.editor.layers();
         let base = source_colour(SourceLook::Contours);
         let ground_layer = layers.iter().find_map(|(id, layer)| {
@@ -247,70 +303,16 @@ impl Map<'_> {
         let Some(colour) = ground_layer else {
             return;
         };
-        let view = self.frame.view;
-        let columns = (view.width() / CONTOUR_CELL).ceil() as usize + 1;
-        let rows = (view.height() / CONTOUR_CELL).ceil() as usize + 1;
-        let mut heights: Vec<Option<(DVec3, f64)>> = Vec::with_capacity(columns * rows);
-        let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
-        for index in 0..columns * rows {
-            let cell = vec2((index % columns) as f32, (index / columns) as f32);
-            let place = self.frame.ground(view.min + cell * CONTOUR_CELL);
-            let height = place.and_then(|place| Some((place, layers.ground_height(place)?)));
-            heights.push(height.map(|(place, height)| {
-                (low, high) = (low.min(height), high.max(height));
-                (world(place, height), height)
-            }));
+        let version = self.run.overlay.version();
+        let contours = match kept.take() {
+            Some(contours) if contours.covers(version, self.frame, &self.visible) => contours,
+            _ => Contours::measure(layers, version, self.frame, &self.visible),
+        };
+        for &ends in &contours.lines {
+            self.mesh
+                .outlined_path(self.frame, ends, (1.4, 3.0), (colour, INK));
         }
-        if low >= high {
-            return;
-        }
-        let step = CONTOUR_STEPS
-            .into_iter()
-            .find(|step| (high - low) / step < MOST_CONTOURS)
-            .unwrap_or(100.0);
-        for index in 0..columns * (rows - 1) {
-            if (index + 1).is_multiple_of(columns) {
-                continue;
-            }
-            // Two triangles: each one is crossed by a straight line at most.
-            for corners in [
-                [index, index + 1, index + columns],
-                [index + 1, index + columns + 1, index + columns],
-            ] {
-                let [Some(first), Some(second), Some(third)] =
-                    corners.map(|corner| heights[corner])
-                else {
-                    continue;
-                };
-                self.add_triangle_contours([first, second, third], step, colour);
-            }
-        }
-    }
-
-    fn add_triangle_contours(&mut self, corners: [(DVec3, f64); 3], step: f64, colour: Color32) {
-        let low = corners
-            .iter()
-            .fold(f64::INFINITY, |low, corner| low.min(corner.1));
-        let high = corners
-            .iter()
-            .fold(f64::NEG_INFINITY, |high, corner| high.max(corner.1));
-        let (first, last) = ((low / step).ceil() as i64, (high / step).floor() as i64);
-        for level in first..=last {
-            let level = level as f64 * step;
-            let mut ends = Vec::with_capacity(3);
-            for (first, second) in [(0, 1), (1, 2), (2, 0)] {
-                let (start, start_height) = corners[first];
-                let (end, end_height) = corners[second];
-                if (start_height < level) != (end_height < level) {
-                    let share = (level - start_height) / (end_height - start_height);
-                    ends.push(start.lerp(end, share));
-                }
-            }
-            if ends.len() == 2 {
-                self.mesh
-                    .outlined_path(self.frame, ends, (1.4, 3.0), (colour, INK));
-            }
-        }
+        *kept = Some(contours);
     }
 
     fn add_source_buildings(&mut self) {
@@ -445,9 +447,16 @@ impl Map<'_> {
             self.mesh
                 .outlined_path(self.frame, places, (1.8, 4.0), (rail, ink));
         }
+    }
+
+    fn add_switches(&mut self) {
+        let run = self.run;
         if self.frame.viewpoint.metres_per_point > LARGEST_SWITCH_SCALE {
             return;
         }
+        let Some(rail) = layer_colour(run, TRACK_LAYER, RAIL) else {
+            return;
+        };
         for node in &run.editor.content().track.nodes {
             if let NodeKind::Switch { stem, .. } = node.kind
                 && let Some(pose) = run.editor.survey().end_pose(stem)
@@ -488,7 +497,7 @@ impl Map<'_> {
         }
     }
 
-    fn add_source_tracks(&mut self, ui: &Ui) {
+    fn add_source_tracks(&mut self) {
         let overlay = self.run.overlay;
         for source in &overlay.sources {
             let Some(colour) = layer_colour(self.run, &source.id, source_colour(source.look))
@@ -506,9 +515,6 @@ impl Map<'_> {
                 } else if track.is_drawn {
                     self.mesh.path(self.frame, places, 1.6, colour);
                 }
-                if let Some(text) = &track.label {
-                    self.add_source_label(ui, track, text.clone());
-                }
             }
             for shore in &source.shores {
                 if self.is_visible(shore) {
@@ -518,6 +524,21 @@ impl Map<'_> {
             for &(_, position) in &source.points {
                 if let Some(place) = self.frame.project(position) {
                     self.mesh.square(place, 8.0, colour, INK);
+                }
+            }
+        }
+    }
+
+    fn add_source_labels(&mut self, ui: &Ui) {
+        for source in &self.run.overlay.sources {
+            if !self.run.editor.display(&source.id).is_visible {
+                continue;
+            }
+            for (_, track) in &source.tracks {
+                if let Some(text) = &track.label
+                    && track.bounds.touches(&self.visible)
+                {
+                    self.add_source_label(ui, track, text.clone());
                 }
             }
         }
@@ -813,8 +834,9 @@ impl Map<'_> {
         for index in first..=last {
             let place = index as f64 * step;
             let Some((id, distance)) = line
-                .along_at_place(place)
-                .and_then(|along| line.track_place(along))
+                .marks
+                .get(&((place / MARK_STEP) as i64))
+                .and_then(|along| line.track_place(*along))
             else {
                 continue;
             };

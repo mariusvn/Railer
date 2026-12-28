@@ -582,7 +582,9 @@ impl Editor {
             return;
         }
         let has_same_surroundings = self.drawn_scenery.as_ref().is_some_and(|drawn| {
-            are_same(&drawn.objects, &scenery.objects) && are_same_buildings(drawn, scenery)
+            Arc::ptr_eq(drawn, scenery)
+                || (are_same(&drawn.objects, &scenery.objects)
+                    && are_same_buildings(drawn, scenery))
         });
         if !is_drawn || !has_same_surroundings {
             self.furniture

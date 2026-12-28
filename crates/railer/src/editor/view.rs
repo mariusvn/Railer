@@ -51,7 +51,7 @@ const LEAST_FRAMED_SIZE: f64 = 40.0;
 const LARGEST_MOVEMENT: f64 = 300.0;
 const NEW_ROUTE_FOLDER: &str = "new_route";
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Viewpoint {
     /// World position in the middle of the view.
     pub centre: DVec3,
@@ -171,11 +171,16 @@ impl Bounds {
     pub fn contains(&self, place: DVec2) -> bool {
         place.cmpge(self.minimum).all() && place.cmple(self.maximum).all()
     }
+
+    /// Zero inside.
+    pub fn distance_to(&self, place: DVec2) -> f64 {
+        place.distance(place.max(self.minimum).min(self.maximum))
+    }
 }
 
 /// The way from the world to the screen, for one size of the screen. The renderer fills the whole
 /// screen, and `view` is the part of it that the panels leave.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct ViewFrame {
     pub viewpoint: Viewpoint,
     pub view: Rect,
@@ -573,6 +578,14 @@ impl Editor {
 
     pub fn is_testing(&self) -> bool {
         self.camera_before_test.is_some()
+    }
+
+    /// Seen from above, nothing changes on the screen until the author does something. In the 3D
+    /// view, the wind moves the plants.
+    pub fn is_still(&self) -> bool {
+        !self.view.viewpoint.is_tilted
+            && !self.ground.is_busy()
+            && self.import.as_ref().is_none_or(|job| job.is_finished)
     }
 
     pub fn has_work_to_recover(&self) -> bool {

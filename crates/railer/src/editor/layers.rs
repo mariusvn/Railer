@@ -12,6 +12,9 @@ use railer_sim::format::route::SourceCredit;
 use super::survey::nearest_on_line;
 use crate::terrain::TileCoordinates;
 
+/// The grids of the bare ground on each tile, in the order in which they are asked for a height.
+type GroundTiles = BTreeMap<TileCoordinates, Vec<(Arc<Layer>, usize)>>;
+
 /// Metres between the places where kilometre points are computed. They are interpolated between.
 const KILOMETRE_STEP: f64 = 100.0;
 /// Further from the line, a place has no kilometre point.
@@ -37,6 +40,7 @@ pub struct Layers {
     pub area: Option<Area>,
     layers: BTreeMap<String, Arc<Layer>>,
     kilometre_lines: Arc<Vec<KilometreLine>>,
+    ground_tiles: Arc<GroundTiles>,
 }
 
 struct KilometreLine {
@@ -57,12 +61,17 @@ pub struct KilometrePlace<'a> {
 impl Layers {
     pub fn insert(&mut self, layer: Arc<Layer>) {
         self.layers.insert(layer.source.id.clone(), layer);
-        self.kilometre_lines = Arc::new(kilometre_lines(&self.all_features()));
+        self.follow_layers();
     }
 
     pub fn retain(&mut self, is_kept: impl Fn(&str) -> bool) {
         self.layers.retain(|id, _| is_kept(id));
+        self.follow_layers();
+    }
+
+    fn follow_layers(&mut self) {
         self.kilometre_lines = Arc::new(kilometre_lines(&self.all_features()));
+        self.ground_tiles = Arc::new(ground_tiles(&self.layers));
     }
 
     pub fn contains(&self, id: &str) -> bool {
@@ -110,27 +119,17 @@ impl Layers {
 
     /// The most detailed bare ground.
     pub fn ground(&self) -> &[ElevationGrid] {
-        self.grounds()
-            .min_by(|first, second| {
-                let spacing = |grids: &[ElevationGrid]| {
-                    grids.first().map_or(f64::INFINITY, |grid| grid.spacing)
-                };
-                spacing(first).total_cmp(&spacing(second))
-            })
+        finest_ground(&self.layers)
+            .map(|(_, grids)| grids)
             .unwrap_or_default()
     }
 
     /// `None` where no source has data.
     pub fn ground_height(&self, position: DVec2) -> Option<f64> {
-        height_in(self.ground(), position)
-            .or_else(|| self.grounds().find_map(|grids| height_in(grids, position)))
-    }
-
-    fn grounds(&self) -> impl Iterator<Item = &[ElevationGrid]> {
-        self.iter().filter_map(|(_, layer)| match &layer.data {
-            LayerData::Elevation(grids) if layer.source.elevation == ElevationContent::Ground => {
-                Some(grids.as_slice())
-            }
+        let tile = TileCoordinates::containing(DVec2::new(position.x, -position.y));
+        let grids = self.ground_tiles.get(&tile)?;
+        grids.iter().find_map(|(layer, index)| match &layer.data {
+            LayerData::Elevation(grids) => height_in(&grids[*index], position),
             _ => None,
         })
     }
@@ -217,27 +216,62 @@ fn kilometre_lines(features: &ImportedFeatures) -> Vec<KilometreLine> {
     lines
 }
 
-/// Bilinear. A hole next to the place makes it unknown.
-fn height_in(grids: &[ElevationGrid], position: DVec2) -> Option<f64> {
-    grids.iter().find_map(|grid| {
-        let column = (position.x - grid.west) / grid.spacing;
-        let row = (grid.north - position.y) / grid.spacing;
-        let is_covered = (0.0..=(grid.columns - 1) as f64).contains(&column)
-            && (0.0..=(grid.rows - 1) as f64).contains(&row);
-        if !is_covered {
-            return None;
+fn grounds(
+    layers: &BTreeMap<String, Arc<Layer>>,
+) -> impl Iterator<Item = (&Arc<Layer>, &[ElevationGrid])> {
+    layers.values().filter_map(|layer| match &layer.data {
+        LayerData::Elevation(grids) if layer.source.elevation == ElevationContent::Ground => {
+            Some((layer, grids.as_slice()))
         }
-        let first_column = (column as usize).min(grid.columns.saturating_sub(2));
-        let first_row = (row as usize).min(grid.rows.saturating_sub(2));
-        let sample = |row: usize, column: usize| {
-            f64::from(grid.heights[(first_row + row) * grid.columns + first_column + column])
-        };
-        let (across, down) = (column - first_column as f64, row - first_row as f64);
-        let upper = sample(0, 0) * (1.0 - across) + sample(0, 1) * across;
-        let lower = sample(1, 0) * (1.0 - across) + sample(1, 1) * across;
-        let height = upper * (1.0 - down) + lower * down;
-        height.is_finite().then_some(height)
+        _ => None,
     })
+}
+
+fn finest_ground(layers: &BTreeMap<String, Arc<Layer>>) -> Option<(&Arc<Layer>, &[ElevationGrid])> {
+    let spacing =
+        |grids: &[ElevationGrid]| grids.first().map_or(f64::INFINITY, |grid| grid.spacing);
+    grounds(layers).min_by(|(_, first), (_, second)| spacing(first).total_cmp(&spacing(second)))
+}
+
+/// The most detailed source comes first, then all of them for its holes.
+fn ground_tiles(layers: &BTreeMap<String, Arc<Layer>>) -> GroundTiles {
+    let mut tiles = GroundTiles::new();
+    for (layer, grids) in finest_ground(layers).into_iter().chain(grounds(layers)) {
+        for (index, grid) in grids.iter().enumerate() {
+            let corner = DVec2::new(grid.west, -grid.north);
+            let steps = DVec2::new((grid.columns - 1) as f64, (grid.rows - 1) as f64);
+            let first = TileCoordinates::containing(corner);
+            let last = TileCoordinates::containing(corner + steps * grid.spacing);
+            for east in first.east..=last.east {
+                for south in first.south..=last.south {
+                    let tile = tiles.entry(TileCoordinates { east, south }).or_default();
+                    tile.push((Arc::clone(layer), index));
+                }
+            }
+        }
+    }
+    tiles
+}
+
+/// Bilinear. A hole next to the place makes it unknown.
+fn height_in(grid: &ElevationGrid, position: DVec2) -> Option<f64> {
+    let column = (position.x - grid.west) / grid.spacing;
+    let row = (grid.north - position.y) / grid.spacing;
+    let is_covered = (0.0..=(grid.columns - 1) as f64).contains(&column)
+        && (0.0..=(grid.rows - 1) as f64).contains(&row);
+    if !is_covered {
+        return None;
+    }
+    let first_column = (column as usize).min(grid.columns.saturating_sub(2));
+    let first_row = (row as usize).min(grid.rows.saturating_sub(2));
+    let sample = |row: usize, column: usize| {
+        f64::from(grid.heights[(first_row + row) * grid.columns + first_column + column])
+    };
+    let (across, down) = (column - first_column as f64, row - first_row as f64);
+    let upper = sample(0, 0) * (1.0 - across) + sample(0, 1) * across;
+    let lower = sample(1, 0) * (1.0 - across) + sample(1, 1) * across;
+    let height = upper * (1.0 - down) + lower * down;
+    height.is_finite().then_some(height)
 }
 
 /// Such as `93 tracks, 41 points`.

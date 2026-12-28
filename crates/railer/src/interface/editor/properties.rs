@@ -16,9 +16,8 @@ use super::track_properties::{
 };
 use crate::editor::commands::EditCommand;
 use crate::editor::elements::ElementId;
-use crate::editor::overlay::{SegmentLine, kilometre_text, thousands};
+use crate::editor::overlay::{kilometre_text, thousands};
 use crate::editor::problems::Severity;
-use crate::editor::survey::plan;
 use crate::editor::view::{Mode, sentence};
 use crate::interface::style::DARK;
 use crate::interface::widgets::{ButtonKind, child_ui};
@@ -144,8 +143,8 @@ fn show_route(fields: &mut Fields<'_>, run: &mut EditorRun<'_>) {
         fields.show_value("Data source file", &format!("{}.ron", run.source_file));
         return;
     }
-    if let Some(range) = line_range(&run.overlay.lines, run) {
-        fields.show_value("Line", &range);
+    if let Some(range) = &run.overlay.line_range {
+        fields.show_value("Line", range);
     }
     let segments = &content.track.segments;
     let length: f64 = segments.iter().map(|segment| segment.length()).sum();
@@ -181,26 +180,6 @@ fn show_route(fields: &mut Fields<'_>, run: &mut EditorRun<'_>) {
     for credit in credits {
         fields.show_line(credit, DARK.text);
     }
-}
-
-/// Such as `810000, KP 96.900 to 105.500`.
-fn line_range(lines: &[SegmentLine], run: &EditorRun<'_>) -> Option<String> {
-    // Another line may start in the last station.
-    let line_of = |line: &SegmentLine| {
-        let middle = line.samples[line.samples.len() / 2].position;
-        Some(run.editor.layers().kilometre_place(plan(middle))?.line)
-    };
-    let placed = || lines.iter().filter(|line| line.has_kilometre_points);
-    let line = line_of(placed().next()?)?;
-    let places = || {
-        placed()
-            .filter(|other| line_of(other) == Some(line))
-            .flat_map(|line| line.samples.iter().map(|sample| sample.place))
-    };
-    let first = places().fold(f64::INFINITY, f64::min);
-    let last = places().fold(f64::NEG_INFINITY, f64::max);
-    let (first, last) = (kilometre_text(first), kilometre_text(last));
-    Some(format!("{line}, KP {first} to {last}"))
 }
 
 fn show_several(fields: &mut Fields<'_>, run: &mut EditorRun<'_>, elements: &[ElementId]) {

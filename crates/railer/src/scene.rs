@@ -13,7 +13,7 @@ use crate::weather::WeatherConditions;
 
 const MAXIMUM_PITCH: f32 = 89.9_f32.to_radians();
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Camera {
     pub position: DVec3,
     /// Radians, counter-clockwise seen from above. Zero looks north (-Z).

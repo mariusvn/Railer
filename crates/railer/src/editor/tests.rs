@@ -1,5 +1,7 @@
 use glam::DVec2;
-use railer_import::{Area, Building, ImportedFeatures, PlantedArea, Source, SourceFile};
+use railer_import::{
+    Area, Building, ElevationGrid, ImportedFeatures, PlantedArea, Source, SourceFile,
+};
 use railer_sim::format::read_file;
 use railer_sim::format::scenery::{GeneratedBuilding, ObjectHeight, SceneryId, VegetationArea};
 use railer_sim::format::signalling::SignallingFile;
@@ -523,6 +525,37 @@ fn show_features(editor: &mut Editor, source: &str, features: ImportedFeatures) 
         source: source_of_france(source),
         data: LayerData::Features(Box::new(features)),
     }));
+}
+
+#[test]
+fn the_most_detailed_ground_wins_and_the_other_fills_its_holes() {
+    let grid = |west: f64, spacing: f64, height: f32| ElevationGrid {
+        west,
+        north: 500.0,
+        spacing,
+        columns: 11,
+        rows: 11,
+        heights: vec![height; 121],
+    };
+    let mut layers = Layers::default();
+    for (source, grids) in [
+        (
+            "ign_lidar_ground",
+            vec![grid(-1500.0, 100.0, 1.0), grid(-500.0, 100.0, f32::NAN)],
+        ),
+        ("ign_rge_alti", vec![grid(-2500.0, 500.0, 2.0)]),
+    ] {
+        layers.insert(Arc::new(Layer {
+            source: source_of_france(source),
+            data: LayerData::Elevation(grids),
+        }));
+    }
+    let height = |east: f64, north: f64| layers.ground_height(DVec2::new(east, north));
+    assert_eq!(height(-1200.0, 200.0), Some(1.0));
+    assert_eq!(height(-700.0, -300.0), Some(1.0));
+    assert_eq!(height(0.0, 0.0), Some(2.0));
+    assert_eq!(height(2400.0, -4400.0), Some(2.0));
+    assert_eq!(height(2600.0, 0.0), None);
 }
 
 fn building_of(editor: &Editor, number: u32) -> Option<&GeneratedBuilding> {
