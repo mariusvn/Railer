@@ -328,5 +328,15 @@
         "car_park_panel": (surface: "terracotta", size_metres: 0.6, relief: 0.8, color: 0.7),
         "car_park_panel_pale": (surface: "terracotta", size_metres: 0.6, relief: 0.8, color: 0.7),
         "car_park_panel_dark": (surface: "terracotta", size_metres: 0.6, relief: 0.8, color: 0.7),
+
+        // Small stations around Montpellier
+        "villeneuve_station_painted": (surface: "render_wall", size_metres: 1.6, relief: 0.9, color: 0.3),
+        "render_beige": (surface: "render_wall", size_metres: 1.6, relief: 0.9, color: 0.8),
+        "wall_render_ochre": (surface: "render_wall", size_metres: 1.6, relief: 1.4, color: 1.0),
+        "wall_render_white": (surface: "render_wall", size_metres: 1.6, relief: 1.0, color: 0.8),
+        "blind_door": (surface: "render_wall", size_metres: 1.6, relief: 0.6, color: 0.6),
+        "window_bars_red": (surface: "old_paint", size_metres: 0.6, relief: 0.8, color: 0.8),
+        "shelter_metal": (surface: "painted_metal", size_metres: 0.6, relief: 0.8, color: 0.6),
+        "shelter_soffit": (surface: "wood_planks", size_metres: 1.0, relief: 0.6, color: 0.7),
     },
 )
