@@ -78,6 +78,132 @@
             ),
             heading_degrees: 168.5,
         ),
+        (
+            id: 37085,
+            model: "structures/d114_road_bridge",
+            position: (3541.03, 3963.07),
+            height: Absolute(
+                metres: 2.55,
+            ),
+            heading_degrees: 304.9,
+        ),
+        (
+            id: 37086,
+            model: "structures/d114e3_road_bridge",
+            position: (3198.23, 3393.52),
+            height: Absolute(
+                metres: 2.29,
+            ),
+            heading_degrees: 298.4,
+        ),
+        (
+            id: 37087,
+            model: "structures/d612_road_bridge",
+            position: (1472.35, 199.82),
+            height: Absolute(
+                metres: 2.01,
+            ),
+            heading_degrees: 298.4,
+        ),
+        (
+            id: 37088,
+            model: "structures/d600_road_bridge",
+            position: (-2044.35, -4612.38),
+            height: Absolute(
+                metres: 4.06,
+            ),
+            heading_degrees: 344.9,
+        ),
+        (
+            id: 37089,
+            model: "structures/d2_road_bridge",
+            position: (-4615.29, -5295.52),
+            height: Absolute(
+                metres: 3.66,
+            ),
+            heading_degrees: 348.8,
+        ),
+        (
+            id: 37090,
+            model: "structures/pn64_level_crossing",
+            position: (2039.86, 1249.99),
+            height: Absolute(
+                metres: 1.93,
+            ),
+            heading_degrees: 298.4,
+        ),
+        (
+            id: 37091,
+            model: "structures/ditch_90_52_rail_bridge",
+            position: (4086.13, 4617.53),
+            height: Absolute(
+                metres: 3.1,
+            ),
+            heading_degrees: 314.6,
+        ),
+        (
+            id: 37092,
+            model: "structures/robine_rail_bridge",
+            position: (3341.89, 3652.52),
+            height: Absolute(
+                metres: 2.39,
+            ),
+            heading_degrees: 300.5,
+        ),
+        (
+            id: 37093,
+            model: "structures/robine_flood_rail_bridge",
+            position: (3317.75, 3611.03),
+            height: Absolute(
+                metres: 2.37,
+            ),
+            heading_degrees: 299.9,
+        ),
+        (
+            id: 37094,
+            model: "structures/ditch_93_09_rail_bridge",
+            position: (2694.61, 2461.59),
+            height: Absolute(
+                metres: 1.84,
+            ),
+            heading_degrees: 298.4,
+        ),
+        (
+            id: 37095,
+            model: "structures/ditch_96_16_rail_bridge",
+            position: (1240.05, -230.03),
+            height: Absolute(
+                metres: 2.04,
+            ),
+            heading_degrees: 298.4,
+        ),
+        (
+            id: 37096,
+            model: "structures/frontignan_street_rail_bridge",
+            position: (736.99, -1616.33),
+            height: Absolute(
+                metres: 5.71,
+            ),
+            heading_degrees: 278.1,
+        ),
+        (
+            id: 37097,
+            model: "structures/d129_rail_bridge",
+            position: (704.63, -1847.88),
+            height: Absolute(
+                metres: 6.08,
+            ),
+            heading_degrees: 277.9,
+        ),
+        (
+            id: 37098,
+            model: "structures/peyrade_canal_rail_bridge",
+            position: (-2167.92, -4645.75),
+            height: Absolute(
+                metres: 4.34,
+            ),
+            heading_degrees: 344.9,
+        ),
     ],
     buildings: [],
     imported_buildings: (
