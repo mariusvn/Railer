@@ -338,5 +338,16 @@
         "window_bars_red": (surface: "old_paint", size_metres: 0.6, relief: 0.8, color: 0.8),
         "shelter_metal": (surface: "painted_metal", size_metres: 0.6, relief: 0.8, color: 0.6),
         "shelter_soffit": (surface: "wood_planks", size_metres: 1.0, relief: 0.6, color: 0.7),
+
+        // Bridges around Montpellier
+        "bridge_concrete_painted": (surface: "concrete_wall", size_metres: 2.4, relief: 0.8, color: 0.3),
+        "bridge_masonry_painted": (surface: "limestone_blocks", size_metres: 2.4, relief: 1.2, color: 0.4),
+        "viaduct_stone": (surface: "limestone_blocks", size_metres: 2.4, relief: 1.2, color: 0.9),
+        "tower_concrete": (surface: "concrete_wall", size_metres: 3.0, relief: 0.8, color: 0.7),
+        "bridge_pavement": (surface: "concrete_wall", size_metres: 1.8, relief: 0.6, color: 0.7),
+        "bridge_railing_red": (surface: "old_paint", size_metres: 0.6, relief: 0.6, color: 0.7),
+        "bridge_railing_grey": (surface: "old_paint", size_metres: 0.6, relief: 0.6, color: 0.7),
+        "bridge_steel_blue": (surface: "painted_metal", size_metres: 0.8, relief: 0.8, color: 0.7),
+        "bridge_steel_pale": (surface: "painted_metal", size_metres: 0.8, relief: 0.8, color: 0.7),
     },
 )
