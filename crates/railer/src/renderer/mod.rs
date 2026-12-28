@@ -820,7 +820,7 @@ impl Renderer {
         } else if let Some(ev100) = self
             .light_passes
             .exposure
-            .adapt(elapsed, &profile.exposure_settings())
+            .adapt(elapsed, &profile.exposure_settings(scene.direction_to_sun))
         {
             self.window_ev100 = ev100;
         }
@@ -1105,10 +1105,13 @@ impl Renderer {
             let (encoder, _) = self.encode_frame(metering_request, None);
             self.queue.submit([encoder.finish()]);
             self.light_passes.exposure.request_results();
-            ev100 = self
-                .light_passes
-                .exposure
-                .measure_now(&self.device, &self.profile.values.exposure_settings())?;
+            ev100 = self.light_passes.exposure.measure_now(
+                &self.device,
+                &self
+                    .profile
+                    .values
+                    .exposure_settings(scene.direction_to_sun),
+            )?;
         }
 
         let last_image = if self.is_pass_on(Pass::TemporalAntiAliasing) {

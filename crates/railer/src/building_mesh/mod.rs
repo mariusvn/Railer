@@ -36,7 +36,7 @@ const DISTANT_CELL_SIZE: f64 = 500.0;
 /// Metres from the nearest track.
 const DETAILED_DISTANCE: f64 = 150.0;
 const SIMPLE_DISTANCE: f64 = 500.0;
-const TRACK_POINT_SPACING: f64 = 25.0;
+pub const TRACK_POINT_SPACING: f64 = 25.0;
 
 /// Walls go this far below the lowest ground around the building.
 const FOUNDATION_DEPTH: f64 = 0.5;

@@ -7,6 +7,7 @@
 // for a route of more than 100 km.
 
 mod cache;
+mod dark_places;
 mod plan;
 mod sky_visibility;
 mod tile;

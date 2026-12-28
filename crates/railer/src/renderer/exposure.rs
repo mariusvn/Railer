@@ -36,6 +36,25 @@ const METER_LOG_CALIBRATION: f64 = 3.0;
 const ADAPTATION_TO_BRIGHT_SECONDS: f64 = 0.6;
 const ADAPTATION_TO_DARK_SECONDS: f64 = 2.5;
 
+/// Lux on an open ground under a clear sky, as base-2 logarithms, for the vertical part of the direction
+/// to the sun.
+const DAYLIGHT: [(f64, f64); 7] = [
+    (-0.2, -3.8),
+    (-0.1, 1.6),
+    (-0.05, 7.2),
+    (0.0, 9.6),
+    (0.09, 12.3),
+    (0.5, 15.7),
+    (1.0, 16.9),
+];
+/// From lux on a grey ground to its luminance: 0.2 / pi.
+const GROUND_LOG_LUMINANCE: f64 = -3.97;
+/// Stops below an open ground from which a place is dark for the time of the day. The shade of a street
+/// or an overcast sky are above.
+const DARK_PLACE_STOPS: f64 = 4.0;
+/// How much of the missing light stays visible, before `ExposureSettings::kept_darkness` limits it.
+const KEPT_DARKNESS_SHARE: f64 = 0.4;
+
 /// The part of the image that decides of the exposure: an ellipse.
 #[derive(Clone, Copy, Debug)]
 pub struct MeteringArea {
@@ -63,6 +82,10 @@ pub struct ExposureSettings {
     pub minimum_ev100: f64,
     /// Not below the minimum.
     pub maximum_ev100: f64,
+    /// Stops that a dark place keeps at most, by day, once the eyes are used to it.
+    pub kept_darkness: f64,
+    /// Vertical part of the direction to the sun.
+    pub sun_height: f64,
 }
 
 #[repr(C)]
@@ -347,8 +370,27 @@ impl Exposure {
     }
 }
 
+/// Of an open ground.
+fn daylight_ev100(sun_height: f64) -> f64 {
+    let end = DAYLIGHT
+        .iter()
+        .position(|(height, _)| *height > sun_height)
+        .unwrap_or(DAYLIGHT.len() - 1)
+        .max(1);
+    let ((low, dark), (high, bright)) = (DAYLIGHT[end - 1], DAYLIGHT[end]);
+    let share = ((sun_height - low) / (high - low)).clamp(0.0, 1.0);
+    dark + (bright - dark) * share + GROUND_LOG_LUMINANCE + METER_LOG_CALIBRATION
+}
+
 fn limited(metered_ev100: f64, settings: &ExposureSettings) -> f64 {
-    (metered_ev100 - settings.compensation)
+    let missing_stops = daylight_ev100(settings.sun_height) - DARK_PLACE_STOPS - metered_ev100;
+    let kept_darkness = if missing_stops > 0.0 && settings.kept_darkness > 0.0 {
+        let share = KEPT_DARKNESS_SHARE * missing_stops / settings.kept_darkness;
+        settings.kept_darkness * -(-share).exp_m1()
+    } else {
+        0.0
+    };
+    (metered_ev100 + kept_darkness - settings.compensation)
         .max(settings.minimum_ev100)
         .min(settings.maximum_ev100)
 }
@@ -376,6 +418,24 @@ fn average_log_luminance(counts: &[u32]) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_dark_places_by_day_stay_dark() {
+        let settings = |sun_height| ExposureSettings {
+            compensation: 1.0,
+            minimum_ev100: -3.0,
+            maximum_ev100: 16.0,
+            kept_darkness: 2.0,
+            sun_height,
+        };
+        // At noon: a street, then under a slab.
+        assert_eq!(limited(14.5, &settings(0.9)), 13.5);
+        let under_slab = limited(8.5, &settings(0.9)) - 7.5;
+        assert!((0.8..1.6).contains(&under_slab), "{under_slab}");
+        // An open landscape after sunset.
+        assert_eq!(limited(6.0, &settings(-0.03)), 5.0);
+        assert_eq!(limited(-2.0, &settings(-0.5)), -3.0);
+    }
 
     #[test]
     fn small_lamps_and_deep_shadows_do_not_change_the_exposure() {

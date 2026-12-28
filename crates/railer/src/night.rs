@@ -47,6 +47,12 @@ const DIAL_LAMP_NIGHT_INTENSITY: f32 = 0.4;
 /// Metres, from the dial towards the driver.
 const DIAL_LAMP_DISTANCE: f64 = 0.12;
 const DIAL_LAMP_RANGE: f32 = 0.2;
+/// In cd/m2 and in candelas, of the lamps of a covered place by day: there are far more of them than in
+/// a small station, and they must be seen against the daylight.
+const COVERED_LAMP_LUMINANCE: f32 = 8000.0;
+const COVERED_LAMP_INTENSITY: f32 = 1500.0;
+/// Share of the sky above from which the lamps of a train are useful by day.
+const DARK_SKY_OPENNESS: f32 = 0.1;
 /// Lamps closer than this are the same one.
 const LEAST_DIAL_SPACING: f64 = 0.05;
 
@@ -63,7 +69,6 @@ pub struct Darkness {
     /// horizon.
     pub lamps: f32,
     /// What the headlights light. They are often on by day, when nobody can see it.
-    // shortcut: a tunnel is not lit by the headlights by day, until a route has one.
     pub headlights: f32,
     /// How much the eyes are used to the night: later than the lamps, from a sun 3 degrees below the
     /// horizon to 12 degrees. See `dimmed`.
@@ -122,6 +127,17 @@ impl Darkness {
         }
     }
 
+    /// The same around a place, where the roof of a station or a tunnel can hide the sky by day.
+    /// `sky_openness` goes from 0 to 1.
+    pub fn around(self, sky_openness: f32) -> Self {
+        let share = (1.0 - sky_openness / DARK_SKY_OPENNESS).max(0.0);
+        Self {
+            lamps: self.lamps.max(share),
+            headlights: self.headlights.max(share),
+            ..self
+        }
+    }
+
     /// From the value for the dusk to the one for the night, by equal ratios.
     pub fn dimmed(self, at_dusk: f32, at_night: f32) -> f32 {
         at_dusk * (at_night / at_dusk).powf(self.depth)
@@ -169,7 +185,7 @@ pub fn add_tail_lights(pose: &TrackPose, darkness: Darkness, lamps: &mut Vec<Lam
 }
 
 /// What the windows of a lit car give to the platform and to the ground beside it.
-// shortcut: nothing by day in a tunnel, like the headlights.
+// shortcut: nothing by day in a tunnel, where the walls get the light of the headlights only.
 pub fn add_window_lights(saloon: &Saloon, darkness: Darkness, lamps: &mut Vec<Lamp>) {
     if darkness.lamps <= 0.0 {
         return;
@@ -248,15 +264,23 @@ pub fn lit_object(
     if share <= 0.0 {
         return lit;
     }
+    let (luminance, intensity) = if night_lamps.are_always_lit {
+        (
+            darkness.dimmed(COVERED_LAMP_LUMINANCE, STREET_LAMP_LUMINANCE),
+            darkness.dimmed(COVERED_LAMP_INTENSITY, STREET_LAMP_INTENSITY),
+        )
+    } else {
+        (STREET_LAMP_LUMINANCE, STREET_LAMP_INTENSITY)
+    };
     lit.light.lamps = night_lamps
         .materials
         .iter()
-        .map(|material| (*material, STREET_LAMP_LUMINANCE * share))
+        .map(|material| (*material, luminance * share))
         .collect();
     lamps.extend(night_lamps.positions.iter().map(|position| Lamp {
         position: object.position + (object.orientation * *position).as_dvec3(),
         direction: Vec3::NEG_Y,
-        intensity: WARM_WHITE * STREET_LAMP_INTENSITY * share,
+        intensity: WARM_WHITE * intensity * share,
         range: STREET_LAMP_RANGE,
         outer_cosine: 0.17,
         focus: 0.7,
