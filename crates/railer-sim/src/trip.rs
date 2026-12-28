@@ -3,10 +3,12 @@
 use anyhow::{Context, ensure};
 
 use crate::format::track::PlatformId;
-use crate::track::{Destination, Direction, Path, PathPlatform, PathSection, Track, TrackPosition};
+use crate::track::{Direction, Path, PathPlatform, PathSection, Track, TrackPosition};
 
 /// Between the front of the train and the end of the platform, when it starts.
 const START_MARGIN: f64 = 2.0;
+/// Between the front of a train and a stop signal inside the platform. Estimated.
+const SIGNAL_MARGIN: f64 = 5.0;
 /// Track kept past the last platform, for a train that stops too late.
 const OVERRUN_LENGTH: f64 = 1000.0;
 
@@ -19,9 +21,10 @@ pub struct PlatformCall {
 
 pub struct Trip {
     pub path: Path,
-    /// The origin first, the destination last. Empty when the train only follows a path.
+    /// The origin first, the destination last. Empty when the train only follows a path. A stop ends
+    /// before a stop signal that stands inside its platform, when the train has room there.
     pub stops: Vec<PathPlatform>,
-    /// All those along the path, stops or not.
+    /// All those along the path, stops or not. Stops end at the same place as in `stops`.
     pub platforms: Vec<PathPlatform>,
     pub speed_limits: Vec<PathSection<Option<f64>>>,
     pub gradients: Vec<PathSection<f64>>,
@@ -39,7 +42,7 @@ pub struct LowerLimit {
 pub struct StopAssessment {
     /// In `Trip::stops`.
     pub stop_index: usize,
-    /// Metres left between the front of the train and the end of the platform. Negative past it.
+    /// Metres left between the front of the train and the end of the stop. Negative past it.
     pub distance_to_end: f64,
     pub is_whole_train_at_platform: bool,
 }
@@ -95,6 +98,19 @@ impl Trip {
             }
         }
 
+        let protected_stops = path.protected_stops(track);
+        for stop in &mut stops {
+            let first_place = stop.start_distance + train_length + SIGNAL_MARGIN;
+            if let Some(signal_distance) = protected_stops
+                .iter()
+                .copied()
+                .filter(|distance| (first_place..=stop.end_distance).contains(distance))
+                .max_by(f64::total_cmp)
+            {
+                stop.end_distance = signal_distance - SIGNAL_MARGIN;
+            }
+        }
+
         let missing_length = train_length + START_MARGIN - stops[0].end_distance;
         let added_length = path.extend_behind(track, missing_length);
         path.extend_ahead(track, OVERRUN_LENGTH);
@@ -107,14 +123,19 @@ impl Trip {
             "the train is {train_length:.0} m long, and only {:.0} m of track lead to the end of the first platform",
             stops[0].end_distance
         );
-        path.destination = stops.last().map(|last| Destination {
-            start_distance: (last.start_distance + train_length).min(last.end_distance),
-            end_distance: last.end_distance,
-        });
-        Ok(Self {
-            stops,
-            ..Self::along(track, path)
-        })
+        path.destination = stops.last().map(|last| last.end_distance);
+        let mut trip = Self::along(track, path);
+        for stop in &stops {
+            for platform in &mut trip.platforms {
+                if platform.platform == stop.platform
+                    && (platform.start_distance - stop.start_distance).abs() < 1.0
+                {
+                    platform.end_distance = stop.end_distance;
+                }
+            }
+        }
+        trip.stops = stops;
+        Ok(trip)
     }
 
     /// Where the front of the train stands at the start.
@@ -153,7 +174,7 @@ impl Trip {
             })
     }
 
-    /// The first stop after the origin whose platform end is still ahead.
+    /// The first stop after the origin whose end is still ahead.
     pub fn next_stop(&self, front_distance: f64) -> Option<&PathPlatform> {
         self.stops
             .iter()

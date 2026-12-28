@@ -81,15 +81,10 @@ impl FollowedTrain {
                 kind: kind_of(signal),
             })
             .collect();
-        let destination = path.destination.and_then(|destination| {
-            let last_at_platform = signals
+        let destination = path.destination.and_then(|end_distance| {
+            signals
                 .iter()
-                .rposition(|met| met.is_protected() && destination.contains(met.distance));
-            last_at_platform.or_else(|| {
-                signals
-                    .iter()
-                    .position(|met| met.is_protected() && met.distance > destination.end_distance)
-            })
+                .position(|met| met.is_protected() && met.distance > end_distance)
         });
         Self {
             sections: sections.along_path(&path),

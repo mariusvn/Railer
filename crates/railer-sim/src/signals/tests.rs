@@ -256,6 +256,52 @@ fn a_trip_opens_its_way_up_to_its_last_platform() {
     assert_eq!(aspects(&world, [9]), ["Carré violet"]);
 }
 
+#[test]
+fn a_train_stops_before_the_signal_inside_its_platform() {
+    let signals_of_platforms = r#"signals: [
+        (id: 13, name: "C13", kind: ProtectedStop, segment: 1, distance: 560, direction: Forward, mount: Left),
+        (id: 15, name: "C15", kind: ProtectedStop, segment: 3, distance: 400, direction: Forward, mount: Left),"#;
+    let text = TRACK.replacen("signals: [", signals_of_platforms, 1);
+    let mut world = World::with_signalling(
+        Track::new(&parse::<TrackFile>(&text).unwrap()).unwrap(),
+        read_file(&content("signalling/france.ron")).unwrap(),
+    );
+    let calls = [1, 2].map(|platform| PlatformCall {
+        platform: PlatformId(platform),
+        is_stop: true,
+    });
+    let trip = Trip::find(&world.track, &calls, 72.8).unwrap();
+    let start_distance = trip.start_distance().unwrap();
+    let end_distance = trip.stops[1].end_distance;
+    assert!(start_distance < 560.0);
+    assert_eq!(trip.platforms[1].end_distance, end_distance);
+
+    world
+        .trains
+        .insert(NORTHBOUND, train(trip.path.clone(), start_distance));
+    let events = drive_to(&mut world, NORTHBOUND, end_distance);
+    assert_eq!(
+        passed_aspects(&world, &events),
+        [
+            "Voie libre",
+            "Voie libre",
+            "Ralentissement 30",
+            "Rappel 30 et avertissement"
+        ]
+    );
+    assert_eq!(aspects(&world, [15, 9]), ["Carré", "Carré violet"]);
+    let train = &world.trains[&NORTHBOUND];
+    let assessment = trip
+        .assess_stop(train.rear_distance(), train.front_distance())
+        .unwrap();
+    assert_eq!(assessment.stop_index, 1);
+    assert!(assessment.distance_to_end.abs() < 1.0);
+
+    // Too long to stand before the second signal: such a train uses the whole platform.
+    let long_trip = Trip::find(&world.track, &calls, 240.0);
+    assert!(long_trip.is_ok_and(|trip| trip.stops[1].end_distance == 4650.0));
+}
+
 /// Needs the signals of the real route.
 #[test]
 fn free_ways_of_the_real_route_never_slow_a_train() {

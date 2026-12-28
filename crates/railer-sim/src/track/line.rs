@@ -1,7 +1,7 @@
 //! What stands along a path: speed limits, gradients and platforms, at distances along the path.
 
 use super::{DirectedSegment, Direction, Path, Track};
-use crate::format::track::{PlatformId, Side};
+use crate::format::track::{PlatformId, Side, SignalKind};
 
 /// A stretch of a path where a value stays the same.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -117,6 +117,23 @@ impl Path {
         }
         platforms.sort_by(|first, second| first.start_distance.total_cmp(&second.start_distance));
         platforms
+    }
+
+    /// Distances of the protected stop signals that face the train, segment by segment.
+    pub(crate) fn protected_stops(&self, track: &Track) -> Vec<f64> {
+        let mut distances = Vec::new();
+        for placed in self.placed_segments(track) {
+            let DirectedSegment { segment, direction } = placed.directed_segment;
+            for signal in track.signals() {
+                if signal.kind == SignalKind::ProtectedStop
+                    && signal.segment == segment
+                    && Direction::from(signal.direction) == direction
+                {
+                    distances.push(placed.along_path(signal.distance, signal.distance).0);
+                }
+            }
+        }
+        distances
     }
 
     fn placed_segments(&self, track: &Track) -> Vec<PlacedSegment> {
