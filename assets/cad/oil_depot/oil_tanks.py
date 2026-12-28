@@ -72,9 +72,9 @@ def tank(sizes, name):
             roof(structure, sizes, radius, sides)
         if level < 2:
             # Stiffening walkway around the top, then a smaller ring.
-            hoop(structure, "tank_shell", radius - 0.01, radius + 0.75, height - 1.1, height - 0.95, sides)
+            hoop(structure, "tank_roof", radius - 0.01, radius + 0.75, height - 1.1, height - 0.95, sides)
             if radius > 12:
-                hoop(structure, "tank_shell", radius - 0.01, radius + 0.25, height * 0.62, height * 0.62 + 0.15, sides)
+                hoop(structure, "tank_roof", radius - 0.01, radius + 0.25, height * 0.62, height * 0.62 + 0.15, sides)
         if level == 0:
             hoop(structure, "tank_steel", radius + 0.7, radius + 0.74, height - 0.05, height + 0.0, sides)
             stairs(structure, radius, height - 1.0)
