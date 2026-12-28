@@ -131,6 +131,8 @@ const PORTAL_BEAM_HEIGHT: f64 = 7.2;
 const LONGEST_SUPPORT_MOVE: f64 = 12.0;
 /// Along the track, between a support and a signal or a sign.
 const SIGNAL_CLEARANCE: f64 = 3.5;
+/// The same from the middle of a level crossing, beyond its barriers and its hut.
+const LEVEL_CROSSING_CLEARANCE: f64 = 11.5;
 /// Between the middle of a post and the line from a driver to a lamp.
 const SIGHT_CLEARANCE: f64 = 0.25;
 /// Metres between the points used to find what stands near a mast.
@@ -205,7 +207,13 @@ pub struct SwitchBlade {
 }
 
 pub fn build_track_meshes(file: &TrackFile, track: &Track, scenery: &SceneryFile) -> TrackMeshes {
-    let obstacles = Obstacles::new(track);
+    let mut obstacles = Obstacles::new(track);
+    obstacles.level_crossings = scenery
+        .objects
+        .iter()
+        .filter(|object| object.model.ends_with("level_crossing"))
+        .map(|object| DVec3::new(object.position[0], 0.0, -object.position[1]))
+        .collect();
     let ceilings = LowCeilings {
         road_bridges: scenery
             .objects
@@ -872,6 +880,8 @@ struct Obstacles {
     sight_lines: Vec<SightLine>,
     /// On the tracks, beside or below each signal and sign.
     signals: Vec<DVec3>,
+    /// On one of the tracks. Their height is not known.
+    level_crossings: Vec<DVec3>,
     /// Points of all tracks.
     tracks: Vec<(SegmentId, DVec3)>,
     platforms: Vec<PlatformPoint>,
@@ -940,21 +950,27 @@ impl Obstacles {
         Self {
             sight_lines: place_signals(track).sight_lines,
             signals,
+            level_crossings: Vec::new(),
             tracks,
             platforms,
         }
     }
 
-    /// Metres along the track that bring a support there clear of the signals.
-    fn move_from_signals(&self, pose: &TrackPose) -> f64 {
-        self.signals
+    /// Metres along the track that bring a support there clear of the signals and level crossings.
+    fn move_from_obstacles(&self, pose: &TrackPose) -> f64 {
+        let signals = self.signals.iter().map(|place| (place, SIGNAL_CLEARANCE));
+        let crossings = self
+            .level_crossings
             .iter()
-            .map(|&signal| signal - pose.position)
-            .filter(|to_signal| to_signal.with_y(0.0).length() < WIDEST_PORTAL)
-            .map(|to_signal| to_signal.dot(pose.forward()))
-            .filter(|ahead| ahead.abs() < SIGNAL_CLEARANCE)
-            .min_by(|first, second| first.abs().total_cmp(&second.abs()))
-            .map_or(0.0, |ahead| ahead - SIGNAL_CLEARANCE.copysign(ahead))
+            .map(|place| (place, LEVEL_CROSSING_CLEARANCE));
+        signals
+            .chain(crossings)
+            .map(|(place, clearance)| ((*place - pose.position).with_y(0.0), clearance))
+            .filter(|(to_place, _)| to_place.length() < WIDEST_PORTAL)
+            .map(|(to_place, clearance)| (to_place.dot(pose.forward()), clearance))
+            .filter(|(ahead, clearance)| ahead.abs() < *clearance)
+            .min_by(|(first, _), (second, _)| first.abs().total_cmp(&second.abs()))
+            .map_or(0.0, |(ahead, clearance)| ahead - clearance.copysign(ahead))
     }
 
     /// How the wires of this segment are held there. `portals` holds the feet of those built so far.
@@ -1051,7 +1067,7 @@ fn support_distances(
         let is_near =
             |posts: &&[DVec3; 2]| distance_to_beam(position, posts) < LONGEST_SUPPORT_MOVE;
         let Some(posts) = portals.iter().find(is_near) else {
-            *place += obstacles.move_from_signals(&pose);
+            *place += obstacles.move_from_obstacles(&pose);
             continue;
         };
         let moved = distances(

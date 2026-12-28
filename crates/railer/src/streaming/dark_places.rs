@@ -11,7 +11,7 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use glam::{Vec2, Vec3, Vec3Swizzles};
 
 use super::sky_visibility::{
-    CELL_SIZE, Cover, ObstacleTree, RoofCell, SKY_CELLS_PER_SIDE, cell_at, cell_center, neighbours,
+    CELL_SIZE, Cover, ObstacleTree, RoofCell, cell_at, cell_center, neighbours,
 };
 
 /// Metres above the floor at which a step from one cell to the next must be free, and to each side.
