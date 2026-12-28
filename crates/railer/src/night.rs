@@ -97,13 +97,15 @@ impl SaloonLight {
     }
 }
 
-/// The lamps of a model, lit at night only.
+/// The lamps of a model, lit at night.
 #[derive(Debug, PartialEq)]
 pub struct NightLamps {
     /// Numbers of materials of the model.
     pub materials: Vec<usize>,
     /// In the axes of the model.
     pub positions: Vec<Vec3>,
+    /// By day too, as under the slab of a station.
+    pub are_always_lit: bool,
 }
 
 impl Darkness {
@@ -238,18 +240,23 @@ pub fn lit_object(
     let Some(night_lamps) = &object.light.night_lamps else {
         return lit;
     };
-    if darkness.lamps <= 0.0 {
+    let share = if night_lamps.are_always_lit {
+        1.0
+    } else {
+        darkness.lamps
+    };
+    if share <= 0.0 {
         return lit;
     }
     lit.light.lamps = night_lamps
         .materials
         .iter()
-        .map(|material| (*material, STREET_LAMP_LUMINANCE * darkness.lamps))
+        .map(|material| (*material, STREET_LAMP_LUMINANCE * share))
         .collect();
     lamps.extend(night_lamps.positions.iter().map(|position| Lamp {
         position: object.position + (object.orientation * *position).as_dvec3(),
         direction: Vec3::NEG_Y,
-        intensity: WARM_WHITE * STREET_LAMP_INTENSITY * darkness.lamps,
+        intensity: WARM_WHITE * STREET_LAMP_INTENSITY * share,
         range: STREET_LAMP_RANGE,
         outer_cosine: 0.17,
         focus: 0.7,
