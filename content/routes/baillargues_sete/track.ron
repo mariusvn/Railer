@@ -6585,12 +6585,6 @@
             kind: Bridge,
         ),
         (
-            segment: 99,
-            start_distance: 251.27068913,
-            end_distance: 408.805824047,
-            kind: Bridge,
-        ),
-        (
             segment: 40,
             start_distance: 34.056227581,
             end_distance: 39.664579478,
