@@ -34,6 +34,9 @@ const DEPTH_BELOW_UNDERSIDE: f32 = 1.0;
 /// Below this visibility, a cell is inside a closed building, which nobody sees and which must not darken
 /// the walls seen from outside, or in a dark place around the tracks: see dark_places.rs.
 const LEAST_VISIBILITY: f32 = 0.05;
+/// Light on the ground of a dark place, then from which it is only a shaded one, like a train shed.
+const DARK_GROUND_LIGHT: f32 = 0.05;
+const SHADED_GROUND_LIGHT: f32 = 0.15;
 
 /// Cells around the roofs, from which a part of the sky is hidden too.
 const EDGE_REACH: usize = 2;
@@ -79,6 +82,17 @@ pub struct SkyGrid {
     /// The same rows, or empty without any tree: thickness of the leaves, then the heights of their top
     /// and of their bottom, in centimetres.
     pub canopies: Vec<SkyCell>,
+    /// Around its dark places, see dark_places.rs.
+    pub dark_area: Option<DarkArea>,
+}
+
+/// From the corner of a tile, at its base height.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DarkArea {
+    pub low: Vec2,
+    pub high: Vec2,
+    /// Of its highest ceiling.
+    pub top: f32,
 }
 
 /// The leaves of a tree. `place` is that of its foot, and the heights are above the base of the tile.
@@ -97,6 +111,36 @@ pub struct TunnelPoint {
     pub distance_to_portal: f32,
 }
 
+impl DarkArea {
+    /// Of the cells that hardly see the sky.
+    pub fn around(cells: &[SkyCell]) -> Option<Self> {
+        cells
+            .iter()
+            .enumerate()
+            .filter(|(_, [visibility, _, _, details])| {
+                details & COVERED != 0 && stored_share(visibility & 255) < LEAST_VISIBILITY
+            })
+            .map(|(cell, [_, _, underside, _])| {
+                let center = cell_center(cell);
+                Self {
+                    low: center - CELL_SIZE / 2.0,
+                    high: center + CELL_SIZE / 2.0,
+                    top: f32::from(*underside) / STEPS_PER_METRE,
+                }
+            })
+            .reduce(|one, other| Self {
+                low: one.low.min(other.low),
+                high: one.high.max(other.high),
+                top: one.top.max(other.top),
+            })
+    }
+}
+
+/// From the byte of a cell.
+fn stored_share(byte: u16) -> f32 {
+    (f32::from(byte) / 255.0).powi(2)
+}
+
 impl SkyGrid {
     /// Share of the sky seen near the floor. `place` is in the tile, and everything above is open for
     /// a `height` in the world above what hides the sky.
@@ -111,8 +155,26 @@ impl SkyGrid {
         {
             1.0
         } else {
-            (f64::from(visibility & 255) / 255.0).powi(2)
+            stored_share(visibility & 255).into()
         }
+    }
+
+    /// Of a place that the eyes do not take for the shade of a street: from 0 to 1, in the middle of a
+    /// tunnel or of a station under a slab.
+    pub fn darkness(&self, place: Vec2, height: f64) -> f64 {
+        let Some([_, _, underside, details]) = cell_at(place).and_then(|cell| self.cells.get(cell))
+        else {
+            return 0.0;
+        };
+        if height - self.base > f64::from(*underside) / f64::from(STEPS_PER_METRE) {
+            return 0.0;
+        }
+        // It changes more slowly from one place to the next than the visibility.
+        let ground_light = stored_share(details >> 8);
+        let progress =
+            (ground_light - DARK_GROUND_LIGHT) / (SHADED_GROUND_LIGHT - DARK_GROUND_LIGHT);
+        let progress = f64::from(progress.clamp(0.0, 1.0));
+        1.0 - progress * progress * (3.0 - 2.0 * progress)
     }
 }
 
@@ -632,8 +694,7 @@ mod tests {
     /// Near the floor, near the underside, and of the light of the ground.
     fn shares_at(cells: &[SkyCell], position: Vec2) -> [f32; 3] {
         let [visibility, _, _, details] = cell_at(cells, position);
-        [visibility & 255, visibility >> 8, details >> 8]
-            .map(|share| (f32::from(share) / 255.0).powi(2))
+        [visibility & 255, visibility >> 8, details >> 8].map(stored_share)
     }
 
     #[test]
@@ -694,6 +755,22 @@ mod tests {
         assert!(brighter[1] > from_side && brighter[2] > ground_light);
         // The rain does not fall there.
         assert_eq!(cell_at(&cells, middle)[3] & COVERED, COVERED);
+        let area = DarkArea::around(&cells).unwrap();
+        assert!(
+            area.low.cmpgt(Vec2::splat(95.0)).all() && area.high.x < 205.0,
+            "{area:?}"
+        );
+        assert_eq!(area.top, 8.0);
+
+        let grid = SkyGrid {
+            base: 50.0,
+            cells,
+            canopies: Vec::new(),
+            dark_area: None,
+        };
+        assert!(grid.darkness(middle, 55.0) > 0.9);
+        assert_eq!(grid.darkness(middle, 59.0), 0.0);
+        assert_eq!(grid.darkness(Vec2::splat(20.0), 55.0), 0.0);
     }
 
     #[test]

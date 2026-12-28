@@ -95,6 +95,13 @@ fn texture_level_bias() -> f32 {
     return log2(frame.resolution_share);
 }
 
+// Light of the sky or of a sunlit ground, where only a share of it arrives: after a few bounces on walls,
+// it is grey.
+fn greyed(color: vec3<f32>, share: f32, full_color_share: f32) -> vec3<f32> {
+    let grey = vec3<f32>(dot(color, vec3<f32>(0.2126, 0.7152, 0.0722)));
+    return mix(grey, color, smoothstep(0.0, full_color_share, share));
+}
+
 // Even noise from 0 to 1, different at each frame so that temporal anti-aliasing averages it.
 // Pattern: Jimenez, 2014.
 fn interleaved_gradient_noise(pixel: vec2<f32>) -> f32 {

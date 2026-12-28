@@ -59,7 +59,7 @@ fn fragment_clouds(@builtin(position) position: vec4<f32>) -> @location(0) vec4<
     // The shapes stay visible under a grey sky, but faint.
     let relief = 0.85 + 0.3 * diffuse_transmission(depth);
     let color = mix(
-        aerial_perspective(sun_light + sky_light, direction * metres),
+        aerial_perspective(sun_light + sky_light, direction * metres, 0.0),
         fog_over_sky(overcast_sky(direction) * relief, direction),
         overcast_share,
     );

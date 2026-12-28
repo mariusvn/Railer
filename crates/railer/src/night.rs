@@ -44,6 +44,8 @@ const TAIL_LIGHT_RANGE: f32 = 12.0;
 /// second one gives about 3 lux.
 const DIAL_LAMP_INTENSITY: f32 = 4.0;
 const DIAL_LAMP_NIGHT_INTENSITY: f32 = 0.4;
+/// Added in a dark place by day.
+const DIAL_LAMP_DAY_INTENSITY: f32 = 45.0;
 /// Metres, from the dial towards the driver.
 const DIAL_LAMP_DISTANCE: f64 = 0.12;
 const DIAL_LAMP_RANGE: f32 = 0.2;
@@ -73,6 +75,8 @@ pub struct Darkness {
     /// How much the eyes are used to the night: later than the lamps, from a sun 3 degrees below the
     /// horizon to 12 degrees. See `dimmed`.
     pub depth: f32,
+    /// Part of `lamps` that is due to a dark place by day, when the eyes are used to more light.
+    pub by_day: f32,
 }
 
 /// The lamps of the passengers of a car.
@@ -124,6 +128,7 @@ impl Darkness {
             lamps: share(0.0, -0.07),
             headlights: share(0.1, 0.03),
             depth: share(-0.05, -0.2),
+            by_day: 0.0,
         }
     }
 
@@ -134,6 +139,7 @@ impl Darkness {
         Self {
             lamps: self.lamps.max(share),
             headlights: self.headlights.max(share),
+            by_day: (share - self.lamps).max(0.0),
             ..self
         }
     }
@@ -222,8 +228,9 @@ pub fn add_dial_lamps(
     if darkness.lamps <= 0.0 {
         return;
     }
-    let intensity =
-        darkness.dimmed(DIAL_LAMP_INTENSITY, DIAL_LAMP_NIGHT_INTENSITY) * darkness.lamps;
+    let intensity = (darkness.dimmed(DIAL_LAMP_INTENSITY, DIAL_LAMP_NIGHT_INTENSITY)
+        + DIAL_LAMP_DAY_INTENSITY * darkness.by_day)
+        * darkness.lamps;
     let first = lamps.len();
     for dial in dials {
         let toward_eye = (eye - dial).normalize();

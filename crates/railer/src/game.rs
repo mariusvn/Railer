@@ -45,6 +45,8 @@ use crate::weather::WeatherConditions;
 const MAXIMUM_FRAME_TIME: Duration = Duration::from_millis(100);
 /// Height of the sun, as the vertical part of its direction, below which the desk needs lighting.
 const DUSK_SUN_HEIGHT: f32 = 0.0;
+/// Metres in front of the camera, where the darkness of the place is looked for.
+const DARKNESS_DISTANCES: [f64; 3] = [0.0, 12.0, 24.0];
 /// Wide open: with a usual lens, nothing else would show at the size of a train.
 const EXTERNAL_VIEW_APERTURE: f32 = 1.4;
 const FAST_RUN_SPEEDS: std::ops::RangeInclusive<f64> = 1.0..=1000.0;
@@ -218,6 +220,7 @@ impl GameState {
                 night_share: 0.0,
                 detail_focus: DetailFocus::default(),
                 has_haze: true,
+                place_darkness: 0.0,
                 metering_area: MeteringArea::default(),
                 exposure_compensation: 0.0,
                 depth_of_field: None,
@@ -419,6 +422,7 @@ impl GameState {
                 lamps,
             );
         }
+        self.scene.place_darkness = self.place_darkness();
         self.scene.metering_area = MeteringArea::default();
         if is_cab_view {
             self.show_cab(&placed_vehicles, elapsed);
@@ -458,6 +462,25 @@ impl GameState {
         self.crossings_trip = Some(simulation.trip_count);
         let world = &mut simulation.world;
         world.level_crossings = place_level_crossings(&objects, &world.track);
+    }
+
+    /// Also ahead, so that the exposure changes before the end of a tunnel and not after.
+    fn place_darkness(&self) -> f64 {
+        let streaming = self
+            .loaded_route
+            .as_ref()
+            .and_then(|route| route.streaming.as_ref());
+        let Some(streaming) = streaming else {
+            return 0.0;
+        };
+        let camera = &self.scene.camera;
+        let forward = camera.forward().as_dvec3();
+        let ahead = DVec3::new(forward.x, 0.0, forward.z).normalize_or_zero();
+        let sum: f64 = DARKNESS_DISTANCES
+            .iter()
+            .map(|metres| streaming.darkness(camera.position + ahead * *metres))
+            .sum();
+        sum / DARKNESS_DISTANCES.len() as f64
     }
 
     /// Photo mode starts with the picture of the view it was opened from.

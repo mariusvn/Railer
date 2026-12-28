@@ -49,7 +49,7 @@ fn compute_scattering(@builtin(global_invocation_id) cell: vec3<u32>) {
     let extinction = frame.weather.fog_extinction * fog_height_term(max(height, 0.0));
     let sun_share = shadow_in_air(position) * weather_sun_share(position);
     let direction = normalize(ray);
-    let luminance = fog_luminance(direction, sun_share)
+    let luminance = fog_luminance(direction, sun_share, light_in_air(position))
         + fog_light_from_lamps(position, direction, place.xy);
     var result = vec4<f32>(luminance * extinction, extinction);
 

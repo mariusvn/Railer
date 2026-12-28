@@ -595,6 +595,7 @@ impl Pipelines {
                         "weather_model.wgsl",
                         "fog_grid.wgsl",
                         "weather_light.wgsl",
+                        "sky_visibility.wgsl",
                         "cab_space.wgsl",
                         "lamps.wgsl",
                         "shadows.wgsl",

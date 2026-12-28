@@ -2,6 +2,7 @@
 // surface that neither creates nor loses light cannot be told from the background.
 
 const UNIFORM_RADIANCE = vec3<f32>(0.3);
+const GREY_SKY_SHARE: f32 = 0.12;
 
 fn sky_radiance(direction: vec3<f32>) -> vec3<f32> {
     return UNIFORM_RADIANCE;
@@ -37,7 +38,15 @@ fn sun_color() -> vec3<f32> {
     return vec3<f32>(0.0);
 }
 
-fn aerial_perspective(color: vec3<f32>, camera_relative_position: vec3<f32>) -> vec3<f32> {
+fn dark_air(camera_relative_position: vec3<f32>, pixel: vec2<f32>) -> f32 {
+    return 0.0;
+}
+
+fn aerial_perspective(
+    color: vec3<f32>,
+    camera_relative_position: vec3<f32>,
+    dark_share: f32,
+) -> vec3<f32> {
     return color;
 }
 

@@ -11,8 +11,13 @@ fn premultiplied(
     color: vec3<f32>,
     opacity: f32,
     camera_relative_position: vec3<f32>,
+    pixel: vec2<f32>,
 ) -> vec4<f32> {
-    let seen_color = aerial_perspective(color, camera_relative_position);
+    let seen_color = aerial_perspective(
+        color,
+        camera_relative_position,
+        dark_air(camera_relative_position, pixel),
+    );
     return vec4<f32>(seen_color * opacity, opacity);
 }
 
@@ -60,6 +65,7 @@ fn fragment_thin_mesh(fragment: MeshFragment) -> ThinOutput {
         light.diffuse + light.specular + lamp_light,
         fragment.width_in_pixels,
         fragment.camera_relative_position,
+        fragment.position.xy,
     );
     output.motion = motion_from(fragment.position.xy, fragment.previous_position);
     return output;
@@ -92,5 +98,10 @@ fn fragment_glass(
     let opacity = 1.0 - (1.0 - base_color.a) * (1.0 - reflected);
     let emitted = fragment.base_color.rgb * fragment.material.z * frame.exposure;
     let color = (light.diffuse * base_color.a + light.specular + emitted) / max(opacity, 0.001);
-    return premultiplied(color, opacity, fragment.camera_relative_position);
+    return premultiplied(
+        color,
+        opacity,
+        fragment.camera_relative_position,
+        fragment.position.xy,
+    );
 }
