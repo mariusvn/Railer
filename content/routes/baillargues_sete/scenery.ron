@@ -209,7 +209,7 @@
             model: "structures/d129_lift_bridge",
             position: (675.16, -1771.48),
             height: Absolute(
-                metres: 0,
+                metres: 0.0,
             ),
             heading_degrees: 92.5,
         ),
@@ -218,7 +218,7 @@
             model: "structures/sadi_carnot_bridge",
             position: (-4642.95, -5355.59),
             height: Absolute(
-                metres: 0,
+                metres: 0.0,
             ),
             heading_degrees: 148.0,
         ),
@@ -558,8 +558,8 @@
     ],
     buildings: [],
     imported_buildings: (
-        count: 34908,
-        fingerprint: 10687438441379143263,
+        count: 93554,
+        fingerprint: 5485183085577912577,
     ),
     deleted_features: [
         (
@@ -629,8 +629,8 @@
     ],
     vegetation: [],
     imported_vegetation: (
-        count: 2161,
-        fingerprint: 1714651791169740746,
+        count: 7105,
+        fingerprint: 16026791222891330083,
     ),
     catenary: [],
 )
