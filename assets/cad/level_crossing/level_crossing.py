@@ -1,9 +1,10 @@
 """Level crossing PN 64, KP 94.465: crossing surface, two half barriers, lights and bells. Sources: REFERENCES.md.
 
-Same frame as the road bridges, see deck_shapes.py. The track is V1 at `b` 0 and V2 at 3.72. The barriers are drawn
-lowered, as a driver always sees them; each arm is a node with its origin on its axis.
+Same frame as the road bridges, see deck_shapes.py. The track is V1 at `b` 0 and V2 at 3.72. Each arm is a node
+with its origin on its axis, drawn raised.
 """
 
+import math
 import sys
 from pathlib import Path
 
@@ -27,6 +28,7 @@ HALF_ROAD = 2.55
 # Towards -b, the road is slightly skewed and goes down.
 ROAD_MIDDLE = [(0.4, -13.0, -0.35), (0.2, -9.0, -0.16), (0.0, -5.0, -0.04), (-0.1, -2.0, 0.0), (-0.6, 3.7, 0.0), (-0.8, 6.0, 0.04), (-1.1, 8.0, 0.12), (-1.4, 12.0, 0.11)]
 AXIS_HEIGHT = 0.98
+RAISED_DEGREES = 82
 
 
 def level_crossing(level):
@@ -40,8 +42,8 @@ def level_crossing(level):
         machine(structure, x, b, side, ground)
         light(structure, x - side * 0.95, b - 0.35 * (1 if b > 0 else -1), 1 if b > 0 else -1, ground)
         arms.append(arm(name, x, b, reach, side, level))
-    structure.add("render_grey", box((-7.9, -5.2), (-4.3, -3.0), (-0.9, 2.1)))
-    structure.add(CONCRETE, box((-8.05, -5.05), (-4.45, -2.85), (2.1, 2.25)))
+    structure.add("render_grey", box((-9.2, -6.5), (-7.0, -5.7), (-0.9, 2.1)))
+    structure.add(CONCRETE, box((-9.35, -6.35), (-7.15, -5.55), (2.1, 2.25)))
     return structure.assembly(*arms)
 
 
@@ -85,18 +87,28 @@ def light(structure, x, b, facing, ground):
 
 
 def arm(name, x, b, reach, side, level):
-    """Red and white bar with its counterweights, lowered."""
+    """Red and white bar with its counterweights."""
     structure = Structure(name, level)
+    turn = side * math.radians(RAISED_DEGREES)
+
+    def raised(x_range, b_range, h_range):
+        lowered = box(x_range, b_range, h_range)
+        spin = lambda along, up: (along * math.cos(turn) - up * math.sin(turn), along * math.sin(turn) + up * math.cos(turn))
+        corners = [(spin(px - x, height - AXIS_HEIGHT), pb) for px, pb, height in lowered.outline]
+        along, across, up = lowered.direction
+        (dx, dh) = spin(along, up)
+        return swept([(x + px, pb, AXIS_HEIGHT + height) for (px, height), pb in corners], (dx, across, dh))
+
     stripe = 0.42 if level < 2 else reach
     start, index = 0.35, 0
     while start < reach - 0.01:
         end = min(start + stripe, reach)
-        structure.add(("barrier_white", "barrier_red")[index % 2], box((x + side * start, x + side * end), (b - 0.035, b + 0.035), (AXIS_HEIGHT - 0.07, AXIS_HEIGHT + 0.07)), plain=True)
+        structure.add(("barrier_white", "barrier_red")[index % 2], raised((x + side * start, x + side * end), (b - 0.035, b + 0.035), (AXIS_HEIGHT - 0.07, AXIS_HEIGHT + 0.07)), plain=True)
         start, index = end, index + 1
     for plate in (-0.3, 0.3):
-        structure.add("barrier_grey", box((x - side * 0.75, x + side * 0.4), (b + plate - 0.02, b + plate + 0.02), (AXIS_HEIGHT - 0.1, AXIS_HEIGHT + 0.1)))
-        structure.add("barrier_grey", box((x - side * 0.95, x - side * 0.55), (b + plate - 0.05, b + plate + 0.05), (AXIS_HEIGHT - 0.3, AXIS_HEIGHT + 0.14)))
-    structure.add("barrier_grey", box((x + side * 0.3, x + side * 0.4), (b - 0.3, b + 0.3), (AXIS_HEIGHT - 0.06, AXIS_HEIGHT + 0.06)))
+        structure.add("barrier_grey", raised((x - side * 0.75, x + side * 0.4), (b + plate - 0.02, b + plate + 0.02), (AXIS_HEIGHT - 0.1, AXIS_HEIGHT + 0.1)))
+        structure.add("barrier_grey", raised((x - side * 0.95, x - side * 0.55), (b + plate - 0.05, b + plate + 0.05), (AXIS_HEIGHT - 0.3, AXIS_HEIGHT + 0.14)))
+    structure.add("barrier_grey", raised((x + side * 0.3, x + side * 0.4), (b - 0.3, b + 0.3), (AXIS_HEIGHT - 0.06, AXIS_HEIGHT + 0.06)))
     return structure.assembly(origin=(x, b, AXIS_HEIGHT))
 
 

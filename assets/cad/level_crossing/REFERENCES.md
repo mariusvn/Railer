@@ -7,14 +7,14 @@ Road D114E4 on the IGN map, "CD 114-5" at SNCF, KP 94.465, automatic half barrie
 
 ## Moving the barriers
 
-They are drawn lowered. Each arm is a node whose origin is on its axis, parallel to Z.
+They are drawn raised, at 82° from the horizontal. Each arm is a node whose origin is on its axis, parallel to Z.
 
-| Node | Axis | To open by an angle `a` |
+| Node | Axis | To lower it |
 |---|---|---|
-| `half_barrier_sea` | X -3.45, Y 0.98, Z -5.9 | turn by `+a` around +Z |
-| `half_barrier_town` | X 2.9, Y 0.98, Z 7.6 | turn by `-a` around +Z |
+| `half_barrier_sea` | X -3.45, Y 0.98, Z -5.9 | turn by **-82°** around +Z |
+| `half_barrier_town` | X 2.90, Y 0.98, Z 7.6 | turn by **+82°** around +Z |
 
-Real arms rise to about 80° in 6 to 8 s, and fall about 7 s after the lights and the bell start [E].
+Usual sequence of this type of crossing [E]: the red light flashes and the bell rings about 7 s, then the arms go down in 6 to 8 s and the bell stops. They are down at least 10 s before the train. After its last axle, they rise in 6 to 8 s and the light goes out when they are up.
 
 ## Photos
 
@@ -31,7 +31,7 @@ Real arms rise to about 80° in 6 to 8 s, and fall about 7 s after the lights an
 
 - Road: 5.1 m wide, slightly skewed, heights from the LiDAR: measured.
 - Barrier on the town side: seen on the 2024 orthophoto. The one on the sea side is assumed to mirror it.
-- Relay hut beside V1: place and size from the orthophoto, height estimated.
+- Relay hut: size from the orthophoto, height estimated. It stands 2.7 m further from the track than in reality, because a mast of the game is there.
 - Machines, lights, arms: estimated from the photos. The plate has no text.
 
 ## Rebuilding
