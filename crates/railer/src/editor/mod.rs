@@ -591,7 +591,7 @@ impl Editor {
         }
         if !is_drawn {
             renderer.clear_static_meshes(StaticMeshGroup::Track);
-            renderer.add_track(build_track_meshes(track, &self.survey.track));
+            renderer.add_track(build_track_meshes(track, &self.survey.track, scenery));
             for mesh in build_platform_meshes(&self.survey.track) {
                 renderer.add_static_mesh(StaticMeshGroup::Track, mesh);
             }

@@ -5,6 +5,7 @@ use std::f64::consts::TAU;
 use std::ops::Range;
 
 use glam::{DVec2, DVec3, Vec3};
+use railer_sim::format::scenery::SceneryFile;
 use railer_sim::format::track::{NodeId, NodeKind, SegmentEnd, SegmentId, Side, TrackFile};
 use railer_sim::track::{SegmentGeometry, Track, TrackPose};
 
@@ -98,6 +99,12 @@ const CATENARY_WIRE_RADIUS: f64 = 0.007;
 /// Between the two wires at a mast, and halfway to the next one.
 const WIRE_SPACING_AT_MAST: f64 = 1.4;
 const WIRE_SPACING_AT_MIDDLE: f64 = 0.35;
+/// Decks are 0.2 m or more above the contact wire.
+const WIRE_SPACING_UNDER_BRIDGE: f64 = 0.12;
+/// Metres from the middle of a road bridge to its farthest edge above a track, then those over which
+/// the wires go back to their usual spacing.
+const ROAD_BRIDGE_REACH: f64 = 23.0;
+const LOW_WIRE_RAMP: f64 = 20.0;
 /// The contact wire zigzags to wear the pantograph evenly.
 const WIRE_STAGGER: f64 = 0.2;
 const LONGEST_SPAN: f64 = 54.0;
@@ -107,6 +114,7 @@ const WIRE_PIECES_PER_SPAN: usize = 12;
 const MAST_OFFSETS: [f64; 4] = [3.1, -3.1, 5.9, -5.9];
 const MAST_HALF_WIDTH: f64 = 0.12;
 const MAST_TOP: f64 = 7.4;
+const MAST_TOP_OVER_WIRES: f64 = 0.5;
 /// A mast needs this much room from the middle of any other track.
 const MAST_CLEARANCE: f64 = 2.6;
 /// Metres from the middle of its track that a platform covers. Must hold the widest usual one, see
@@ -194,8 +202,14 @@ pub struct SwitchBlade {
     pub largest_turn: f32,
 }
 
-pub fn build_track_meshes(file: &TrackFile, track: &Track) -> TrackMeshes {
+pub fn build_track_meshes(file: &TrackFile, track: &Track, scenery: &SceneryFile) -> TrackMeshes {
     let obstacles = Obstacles::new(track);
+    let road_bridges: Vec<DVec2> = scenery
+        .objects
+        .iter()
+        .filter(|object| object.model.ends_with("_road_bridge"))
+        .map(|object| DVec2::new(object.position[0], -object.position[1]))
+        .collect();
     let mut portals = Vec::new();
     let mut meshes = TrackMeshes {
         rails: Vec::new(),
@@ -232,9 +246,13 @@ pub fn build_track_meshes(file: &TrackFile, track: &Track) -> TrackMeshes {
                 meshes.rails.push(build_plain_rails(segment, rails));
             }
         }
-        meshes
-            .equipment
-            .extend(build_catenary(id, segment, &obstacles, &mut portals));
+        meshes.equipment.extend(build_catenary(
+            id,
+            segment,
+            &obstacles,
+            &road_bridges,
+            &mut portals,
+        ));
     }
     meshes
 }
@@ -1045,10 +1063,22 @@ fn support_distances(
     places
 }
 
+/// The two wires come closer together under a road bridge.
+fn wire_spacing(usual: f64, position: DVec3, road_bridges: &[DVec2]) -> f64 {
+    let distance = road_bridges
+        .iter()
+        .map(|bridge| bridge.distance(DVec2::new(position.x, position.z)))
+        .fold(f64::INFINITY, f64::min);
+    let away = ((distance - ROAD_BRIDGE_REACH) / LOW_WIRE_RAMP).clamp(0.0, 1.0);
+    let share = away * away * (3.0 - 2.0 * away);
+    WIRE_SPACING_UNDER_BRIDGE + (usual - WIRE_SPACING_UNDER_BRIDGE) * share
+}
+
 fn build_catenary(
     id: SegmentId,
     segment: &SegmentGeometry,
     obstacles: &Obstacles,
+    road_bridges: &[DVec2],
     portals: &mut Vec<[DVec3; 2]>,
 ) -> Vec<StaticMesh> {
     let support_distances = support_distances(segment, obstacles, portals);
@@ -1059,14 +1089,16 @@ fn build_catenary(
 
         // The next segment, or nobody, holds the wires at the end of this one.
         let stagger_here = stagger(span_index);
+        let spacing_here = wire_spacing(WIRE_SPACING_AT_MAST, pose.position, road_bridges);
         match obstacles.choose_support(id, &pose, portals) {
             Some(Support::Mast { offset }) => {
-                add_post(&mut builder, &pose, offset);
-                add_mast_arms(&mut builder, &pose, offset, stagger_here);
+                let top = CONTACT_WIRE_HEIGHT + spacing_here + MAST_TOP_OVER_WIRES;
+                add_post(&mut builder, &pose, offset, top);
+                add_mast_arms(&mut builder, &pose, offset, stagger_here, spacing_here);
             }
             Some(Support::Portal { right, left }) => {
                 portals.push([right, left].map(|offset| {
-                    add_post(&mut builder, &pose, offset);
+                    add_post(&mut builder, &pose, offset, MAST_TOP);
                     pose.position + pose.orientation * DVec3::X * offset
                 }));
                 builder.add_box(
@@ -1075,9 +1107,11 @@ fn build_catenary(
                     DVec3::new(right, PORTAL_BEAM_HEIGHT - 0.15, -0.1),
                     DVec3::new(left, PORTAL_BEAM_HEIGHT + 0.15, 0.1),
                 );
-                add_portal_arms(&mut builder, &pose, stagger_here);
+                add_portal_arms(&mut builder, &pose, stagger_here, spacing_here);
             }
-            Some(Support::SharedPortal) => add_portal_arms(&mut builder, &pose, stagger_here),
+            Some(Support::SharedPortal) => {
+                add_portal_arms(&mut builder, &pose, stagger_here, spacing_here);
+            }
             None => {}
         }
 
@@ -1088,6 +1122,7 @@ fn build_catenary(
             let sag = 4.0 * progress * (1.0 - progress);
             let spacing =
                 WIRE_SPACING_AT_MAST + (WIRE_SPACING_AT_MIDDLE - WIRE_SPACING_AT_MAST) * sag;
+            let spacing = wire_spacing(spacing, pose.position, road_bridges);
             let height = CONTACT_WIRE_HEIGHT + if is_contact_wire { 0.0 } else { spacing };
             pose.position + pose.orientation * DVec3::new(sideways, height, 0.0)
         };
@@ -1149,18 +1184,24 @@ fn stagger(span_index: usize) -> f64 {
     }
 }
 
-fn add_post(builder: &mut MeshBuilder, pose: &TrackPose, offset: f64) {
+fn add_post(builder: &mut MeshBuilder, pose: &TrackPose, offset: f64, top: f64) {
     builder.add_box(
         &GALVANISED_STEEL,
         pose,
         DVec3::new(offset - MAST_HALF_WIDTH, BALLAST_FOOT.y, -MAST_HALF_WIDTH),
-        DVec3::new(offset + MAST_HALF_WIDTH, MAST_TOP, MAST_HALF_WIDTH),
+        DVec3::new(offset + MAST_HALF_WIDTH, top, MAST_HALF_WIDTH),
     );
 }
 
-fn add_mast_arms(builder: &mut MeshBuilder, pose: &TrackPose, offset: f64, stagger: f64) {
+fn add_mast_arms(
+    builder: &mut MeshBuilder,
+    pose: &TrackPose,
+    offset: f64,
+    stagger: f64,
+    wire_spacing: f64,
+) {
     let place = |x: f64, y: f64| pose.position + pose.orientation * DVec3::new(x, y, 0.0);
-    let catenary_wire_height = CONTACT_WIRE_HEIGHT + WIRE_SPACING_AT_MAST;
+    let catenary_wire_height = CONTACT_WIRE_HEIGHT + wire_spacing;
     let arm_joint = place(offset.signum() * 0.9, CONTACT_WIRE_HEIGHT + 0.35);
     for (from, to, radius) in [
         (
@@ -1181,9 +1222,9 @@ fn add_mast_arms(builder: &mut MeshBuilder, pose: &TrackPose, offset: f64, stagg
 }
 
 /// Between the beam above the tracks and the wires of one of them.
-fn add_portal_arms(builder: &mut MeshBuilder, pose: &TrackPose, stagger: f64) {
+fn add_portal_arms(builder: &mut MeshBuilder, pose: &TrackPose, stagger: f64, wire_spacing: f64) {
     let place = |x: f64, y: f64| pose.position + pose.orientation * DVec3::new(x, y, 0.0);
-    let catenary_wire_height = CONTACT_WIRE_HEIGHT + WIRE_SPACING_AT_MAST;
+    let catenary_wire_height = CONTACT_WIRE_HEIGHT + wire_spacing;
     let arm_joint = place(1.0, CONTACT_WIRE_HEIGHT + 0.35);
     for (from, to, radius) in [
         (
