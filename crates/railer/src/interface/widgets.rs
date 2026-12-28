@@ -2,10 +2,10 @@
 
 use egui::{
     Align, Align2, Button, Color32, ComboBox, CornerRadius, FontId, Layout, Pos2, Rect, Response,
-    Sense, Shadow, Slider, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2,
+    Sense, Slider, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 
-use super::style::{DESKTOP, Palette, WINDOW_BORDER, heading_font, text_font};
+use super::style::{DESKTOP, Palette, heading_font, text_font};
 
 /// Of the buttons, lists and fields.
 pub const FIELD_HEIGHT: f32 = 28.0;
@@ -13,7 +13,6 @@ pub const PRIMARY_BUTTON_WIDTH: f32 = 110.0;
 pub const FOOTER_HEIGHT: f32 = 49.0;
 /// Between the edge of a window and what it holds.
 pub const WINDOW_PADDING: f32 = 12.0;
-const CAPTION_HEIGHT: f32 = 31.0;
 const CORNER_RADIUS: CornerRadius = CornerRadius::same(2);
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -88,41 +87,72 @@ pub fn child_ui(ui: &mut Ui, position: Pos2, size: Vec2, layout: Layout) -> Ui {
     ui.new_child(UiBuilder::new().max_rect(max_rect).layout(layout))
 }
 
-/// The desktop, and a window in its middle. Returns what is left between the caption and the footer.
-pub fn show_window(ui: &Ui, size: Vec2, title: &str, palette: &Palette) -> Rect {
+/// Of the buttons and fields of the full screens.
+pub const CONTROL_HEIGHT: f32 = 24.0;
+pub const PANEL_PADDING: f32 = 8.0;
+const BAR_HEIGHT: f32 = 32.0;
+const GUTTER: f32 = 2.0;
+const SIDE_WIDTH: f32 = 280.0;
+const PANEL_HEAD_HEIGHT: f32 = 24.0;
+
+pub struct ScreenFrame {
+    pub side: Rect,
+    pub main: Rect,
+    pub bottom_bar: Rect,
+}
+
+/// A full screen: a title bar, a left column, a main panel and a bar for the buttons.
+pub fn show_screen(ui: &Ui, title: &str, palette: &Palette) -> ScreenFrame {
     let screen = ui.ctx().content_rect();
     let painter = ui.painter();
     painter.rect_filled(screen, CornerRadius::ZERO, DESKTOP);
-    let top_left = (screen.center() - size / 2.0).round();
-    let window = Rect::from_min_size(top_left, size);
-    let shadow = Shadow {
-        offset: [0, 6],
-        blur: 18,
-        spread: 0,
-        color: Color32::from_rgba_unmultiplied(20, 28, 26, 89),
-    };
-    painter.add(shadow.as_shape(window, CornerRadius::ZERO));
-    painter.rect_filled(window, CornerRadius::ZERO, palette.window);
-    painter.rect_stroke(
-        window,
-        CornerRadius::ZERO,
-        Stroke::new(1.0, WINDOW_BORDER),
-        StrokeKind::Inside,
+    let top_bar = Rect::from_min_size(screen.min, vec2(screen.width(), BAR_HEIGHT));
+    let bottom_bar = screen.with_min_y(screen.bottom() - BAR_HEIGHT);
+    let side = Rect::from_min_max(
+        pos2(screen.left(), top_bar.bottom() + GUTTER),
+        pos2(screen.left() + SIDE_WIDTH, bottom_bar.top() - GUTTER),
     );
+    let main = Rect::from_min_max(
+        pos2(side.right() + GUTTER, side.top()),
+        pos2(screen.right(), side.bottom()),
+    );
+    for bar in [top_bar, bottom_bar] {
+        painter.rect_filled(bar, CornerRadius::ZERO, palette.caption);
+    }
+    for panel in [side, main] {
+        painter.rect_filled(panel, CornerRadius::ZERO, palette.window);
+    }
+    let position = top_bar.left_center() + vec2(PANEL_PADDING, 0.0);
+    show_text_in(
+        ui,
+        position,
+        Align2::LEFT_CENTER,
+        title,
+        heading_font(),
+        palette.text,
+    );
+    ScreenFrame {
+        side,
+        main,
+        bottom_bar,
+    }
+}
 
-    let inside = window.shrink(1.0);
-    let caption = Rect::from_min_size(inside.min, vec2(inside.width(), CAPTION_HEIGHT));
-    show_caption(ui, caption, title, palette);
-    let footer_top = inside.bottom() - FOOTER_HEIGHT;
-    painter.hline(
-        inside.x_range(),
-        footer_top + 0.5,
-        Stroke::new(1.0, palette.border),
+/// The title band of a panel. Returns what is left below it.
+pub fn show_panel_head(ui: &Ui, panel: Rect, title: &str, palette: &Palette) -> Rect {
+    let head = Rect::from_min_size(panel.min, vec2(panel.width(), PANEL_HEAD_HEIGHT));
+    ui.painter()
+        .rect_filled(head, CornerRadius::ZERO, palette.caption);
+    let position = head.left_center() + vec2(PANEL_PADDING, 0.0);
+    show_text_in(
+        ui,
+        position,
+        Align2::LEFT_CENTER,
+        title,
+        heading_font(),
+        palette.text,
     );
-    Rect::from_min_max(
-        pos2(inside.left(), caption.bottom()),
-        pos2(inside.right(), footer_top),
-    )
+    panel.with_min_y(head.bottom())
 }
 
 pub fn show_caption(ui: &Ui, rect: Rect, title: &str, palette: &Palette) {
@@ -135,11 +165,6 @@ pub fn show_caption(ui: &Ui, rect: Rect, title: &str, palette: &Palette) {
     );
     let position = rect.left_center() + vec2(WINDOW_PADDING, 0.0);
     show_text(ui, position, Align2::LEFT_CENTER, title, palette.text);
-}
-
-/// Where the buttons of the footer stand, below what `show_window` returned.
-pub fn footer_button_top(content: Rect) -> f32 {
-    content.bottom() + (FOOTER_HEIGHT - FIELD_HEIGHT) / 2.0
 }
 
 pub fn show_field_frame(ui: &Ui, rect: Rect, palette: &Palette) {

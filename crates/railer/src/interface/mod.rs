@@ -6,6 +6,7 @@ mod debug_panel;
 mod driving_display;
 pub mod editor;
 mod launcher;
+mod line_map;
 mod loading_screen;
 mod options;
 mod pause_menu;

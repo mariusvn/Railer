@@ -11,6 +11,7 @@ First version, being tested.
 - Trains made by others, dropped in a folder, with their own simulation as WASM: see docs/TRAIN_AUTHORING.md.
 - Route editor with import of real data, track laying, profile, scenery and test drives.
 - Photo mode.
+- Full-screen dark menu: choice of the line, then of the trip on a map that pans and zooms, with the track, the platform and the door side of every station.
 - Detailed Z 27500, about 919,000 triangles outside and in the saloon, and a cab of about 225,000, with textures painted for it.
 - Surfaces of 37 materials (plastic, leather, fabric, metals, stone, tiles...) on trains, stations and buildings.
 - Real roads, car parks and forecourts along the line, from IGN and OpenStreetMap.

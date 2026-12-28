@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-use anyhow::Context;
+use anyhow::{Context, ensure};
 use railer_sim::format::consist::ConsistFile;
 use railer_sim::format::read_file;
 use railer_sim::format::route::RouteFile;
@@ -31,16 +31,12 @@ pub struct Catalogue {
 pub struct RouteEntry {
     /// Folder of `content/routes`.
     pub folder: String,
-    /// That of the folder when the route cannot be read.
+    /// That of the folder when `route.ron` cannot be read.
     pub name: String,
-    /// Or why it cannot be read.
-    pub content: Result<RouteContent, String>,
-}
-
-pub struct RouteContent {
-    pub track: Track,
-    /// Between its first and its last platform.
-    pub length: f64,
+    /// Of the data the route was made from, each one once.
+    pub attributions: Vec<String>,
+    /// Why `route.ron` cannot be read.
+    pub problem: Option<String>,
 }
 
 pub struct TrainEntry {
@@ -62,18 +58,7 @@ impl Catalogue {
     pub fn load() -> Self {
         let routes = content_names("content/routes")
             .into_iter()
-            .map(|folder| match load_route(&folder) {
-                Ok((name, content)) => RouteEntry {
-                    folder,
-                    name,
-                    content: Ok(content),
-                },
-                Err(error) => RouteEntry {
-                    name: folder.clone(),
-                    folder,
-                    content: Err(format!("{error:#}")),
-                },
-            })
+            .map(route_entry)
             .collect();
         let trains = content_names("content/consists")
             .into_iter()
@@ -104,16 +89,75 @@ fn content_names(directory: &str) -> Vec<String> {
     names
 }
 
-// shortcut: whole tracks are read to list the routes, until a real line makes it slow.
-fn load_route(folder: &str) -> anyhow::Result<(String, RouteContent)> {
-    let directory = Path::new("content/routes").join(folder);
-    let route: RouteFile = read_file(&directory.join("route.ron"))?;
-    let (_, track) = load_track(&directory)?;
-    let ends = track.platforms().first().zip(track.platforms().last());
-    let (first, last) = ends.context("this route has no platform")?;
-    let trip = find_trip(&track, &[first.id, last.id], 0.0)?;
-    let length = trip.stops[1].end_distance - trip.stops[0].end_distance;
-    Ok((route.name, RouteContent { track, length }))
+fn route_entry(folder: String) -> RouteEntry {
+    let path = Path::new("content/routes").join(&folder).join("route.ron");
+    match read_file::<RouteFile>(&path) {
+        Ok(route) => {
+            let mut attributions: Vec<String> = Vec::new();
+            for source in route.sources {
+                if !attributions.contains(&source.attribution) {
+                    attributions.push(source.attribution);
+                }
+            }
+            RouteEntry {
+                folder,
+                name: route.name,
+                attributions,
+                problem: None,
+            }
+        }
+        Err(error) => RouteEntry {
+            name: folder.clone(),
+            folder,
+            attributions: Vec::new(),
+            problem: Some(format!("{error:#}")),
+        },
+    }
+}
+
+/// A route ready to be planned on.
+pub struct LineTrack {
+    pub track: Track,
+    /// Metres from one end of the line to the other.
+    pub length: f64,
+    /// From one end of the line to the other.
+    pub stations: Vec<String>,
+}
+
+/// Slow for a long line: only for the one that is shown.
+pub fn load_route_track(folder: &str) -> anyhow::Result<LineTrack> {
+    let (_, track) = load_track(&Path::new("content/routes").join(folder))?;
+    let platforms = track.platforms();
+    ensure!(!platforms.is_empty(), "this route has no platform");
+
+    // The files do not order their stations: the longest trip between two platforms does.
+    let length_of = |trip: &Trip| trip.stops[1].end_distance - trip.stops[0].end_distance;
+    let longest = platforms
+        .iter()
+        .flat_map(|first| platforms.iter().map(move |last| [first, last]))
+        .filter(|[first, last]| first.station != last.station)
+        .filter_map(|[first, last]| {
+            let trip = find_trip(&track, &[first.id, last.id], 0.0).ok()?;
+            Some((length_of(&trip), trip))
+        })
+        .max_by(|(first, _), (second, _)| first.total_cmp(second));
+    let (length, trip) = longest.context("no way between two stations of this route")?;
+
+    let mut stations: Vec<String> = Vec::new();
+    let along = trip
+        .platforms
+        .iter()
+        .map(|met| track.platform(met.platform));
+    for platform in along.flatten().chain(platforms) {
+        if !stations.contains(&platform.station) {
+            stations.push(platform.station.clone());
+        }
+    }
+    Ok(LineTrack {
+        track,
+        length,
+        stations,
+    })
 }
 
 /// Names of the train folders, whether they can be read or not. None without `trains`.

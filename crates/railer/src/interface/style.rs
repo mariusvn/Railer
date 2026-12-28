@@ -55,9 +55,24 @@ pub const DARK: Palette = Palette {
     danger: Color32::from_rgb(0xf0, 0x7f, 0x70),
 };
 
+/// The menus: dark grey panels, as a desktop tool. Mockups: the `.studio` theme of style.css.
+pub const STUDIO: Palette = Palette {
+    window: Color32::from_rgb(0x2b, 0x2b, 0x2b),
+    caption: Color32::from_rgb(0x38, 0x38, 0x38),
+    field: Color32::from_rgb(0x1f, 0x1f, 0x1f),
+    hover: Color32::from_rgb(0x3a, 0x3a, 0x3a),
+    border: Color32::from_rgb(0x4a, 0x4a, 0x4a),
+    text: Color32::from_rgb(0xdd, 0xdd, 0xdd),
+    muted: Color32::from_rgb(0x99, 0x99, 0x99),
+    accent: Color32::from_rgb(0x5a, 0x9b, 0xd5),
+    accent_hover: Color32::from_rgb(0x74, 0xad, 0xd9),
+    on_accent: Color32::from_rgb(0x0b, 0x14, 0x1c),
+    warning: Color32::from_rgb(0xe0, 0xa4, 0x4a),
+    danger: Color32::from_rgb(0xf0, 0x7f, 0x70),
+};
+
 /// Behind the windows that open without a 3D view.
-pub const DESKTOP: Color32 = Color32::from_rgb(0x6f, 0x78, 0x76);
-pub const WINDOW_BORDER: Color32 = Color32::from_rgb(0x59, 0x62, 0x5f);
+pub const DESKTOP: Color32 = Color32::from_rgb(0x1d, 0x1d, 0x1d);
 
 pub const TEXT_SIZE: f32 = 14.0;
 const CODE_SIZE: f32 = 12.0;
@@ -76,7 +91,10 @@ fn heading_family() -> FontFamily {
 
 pub fn apply(context: &egui::Context) {
     context.set_fonts(load_fonts());
-    context.style_mut_of(Theme::Light, |style| apply_palette(style, &LIGHT));
+    context.style_mut_of(Theme::Light, |style| {
+        style.visuals = egui::Visuals::dark();
+        apply_palette(style, &STUDIO);
+    });
     context.style_mut_of(Theme::Dark, |style| apply_palette(style, &DARK));
 }
 

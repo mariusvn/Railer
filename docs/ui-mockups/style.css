@@ -31,6 +31,24 @@
   color-scheme: dark;
 }
 
+/* The menus: dark grey panels, as a desktop tool. */
+.studio {
+  --desktop: #1d1d1d;
+  --window: #2b2b2b;
+  --caption: #383838;
+  --field: #1f1f1f;
+  --hover: #3a3a3a;
+  --border: #4a4a4a;
+  --text: #dddddd;
+  --muted: #999999;
+  --accent: #5a9bd5;
+  --accent-hover: #74add9;
+  --on-accent: #0b141c;
+  --warning: #e0a44a;
+  --danger: #f07f70;
+  color-scheme: dark;
+}
+
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body { font: 14px/1.4 var(--font); color: var(--text); font-variant-numeric: tabular-nums; }
@@ -51,7 +69,20 @@ button.primary:hover { background: var(--accent-hover); }
 button:disabled, button.primary:disabled { background: transparent; border-color: var(--border); color: var(--muted); cursor: default; }
 input[type="checkbox"], input[type="range"] { accent-color: var(--accent); }
 
-/* Launcher, loading and options share one small window. */
+/* Full screens: title bar, left column, main panel, button bar. */
+.full-screen {
+  height: 100vh; margin: 0; overflow: hidden; background: var(--desktop); font-size: 13px;
+  display: grid; grid-template-rows: 32px minmax(0, 1fr) 32px; grid-template-columns: 280px minmax(0, 1fr); gap: 2px;
+}
+.full-screen > .bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 0 8px; background: var(--caption); }
+.full-screen h1, .full-screen h2 { margin: 0; font-size: 13px; font-weight: 600; }
+.full-screen .panel { background: var(--window); display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.full-screen .head { height: 24px; flex: none; display: flex; align-items: center; padding: 0 8px; background: var(--caption); }
+.full-screen button, .full-screen select { min-height: 24px; height: 24px; padding: 0 8px; }
+.full-screen button.primary { height: 28px; }
+.full-screen .bar .message { flex: 1; min-width: 0; }
+
+/* Small windows of the launcher. */
 .desktop { background: var(--desktop); display: grid; place-items: center; padding: 16px; }
 .window {
   width: min(880px, 100%); background: var(--window); border: 1px solid #59625f;
