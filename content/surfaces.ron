@@ -280,5 +280,23 @@
         "head_f_painted": (surface: "painted_metal", size_metres: 0.5, relief: 0.6, color: 0.2),
         "head_h_painted": (surface: "painted_metal", size_metres: 0.5, relief: 0.6, color: 0.2),
         "head_dwarf_painted": (surface: "painted_metal", size_metres: 0.5, relief: 0.6, color: 0.2),
+
+        // Bridges over and under the open line, level crossing
+        "bridge_concrete": (surface: "concrete_wall", size_metres: 2.4, relief: 1.2, color: 0.9),
+        "bridge_concrete_dark": (surface: "concrete_wall", size_metres: 2.4, relief: 1.0, color: 1.0),
+        "bridge_road": (surface: "render_wall", size_metres: 1.2, relief: 0.8, color: 0.8),
+        "bridge_road_marking": (surface: "render_wall", size_metres: 1.2, relief: 0.6, color: 0.6),
+        "bridge_paved_slope": (surface: "limestone_blocks", size_metres: 1.2, relief: 1.2, color: 0.9),
+        "bridge_railing_brown": (surface: "old_paint", size_metres: 0.6, relief: 0.6, color: 0.8),
+        "bridge_railing_beige": (surface: "old_paint", size_metres: 0.6, relief: 0.6, color: 0.8),
+        "bridge_railing_blue": (surface: "old_paint", size_metres: 0.6, relief: 0.6, color: 0.7),
+        "bridge_rust": (surface: "dirty_steel", size_metres: 1.0, relief: 1.0, color: 1.0),
+        "bridge_boardwalk": (surface: "wood_planks", size_metres: 1.0, relief: 1.2, color: 0.9),
+        "crossing_panel": (surface: "render_wall", size_metres: 0.8, relief: 1.0, color: 0.8),
+        "crossing_kerb": (surface: "concrete_wall", size_metres: 1.6, relief: 0.8, color: 0.8),
+        "barrier_grey": (surface: "painted_metal", size_metres: 0.5, relief: 1.0, color: 0.8),
+        "barrier_white": (surface: "painted_metal", size_metres: 0.5, relief: 0.6, color: 0.5),
+        "barrier_red": (surface: "painted_metal", size_metres: 0.5, relief: 0.6, color: 0.5),
+        "crossing_target_black": (surface: "painted_metal", size_metres: 0.5, relief: 0.6, color: 0.4),
     },
 )
