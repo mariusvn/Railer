@@ -1735,26 +1735,14 @@
         ),
         (
             segment: 1,
-            start_distance: 830.342994,
-            end_distance: 839.984878,
+            start_distance: 2054.2,
+            end_distance: 2062.0,
             kind: Bridge,
         ),
         (
             segment: 1,
-            start_distance: 2052.09277,
-            end_distance: 2061.957794,
-            kind: Bridge,
-        ),
-        (
-            segment: 1,
-            start_distance: 2097.891015,
-            end_distance: 2111.938369,
-            kind: Bridge,
-        ),
-        (
-            segment: 1,
-            start_distance: 7955.444179,
-            end_distance: 7960.798377,
+            start_distance: 2100.2,
+            end_distance: 2109.8,
             kind: Bridge,
         ),
         (
@@ -1765,14 +1753,14 @@
         ),
         (
             segment: 1,
-            start_distance: 8186.747427,
-            end_distance: 8196.81002,
+            start_distance: 8186.0,
+            end_distance: 8196.4,
             kind: Bridge,
         ),
         (
             segment: 6,
-            start_distance: 679.096539,
-            end_distance: 690.360338,
+            start_distance: 677.1,
+            end_distance: 692.0,
             kind: Bridge,
         ),
         (
@@ -1789,26 +1777,14 @@
         ),
         (
             segment: 14,
-            start_distance: 825.115894,
-            end_distance: 835.454475,
+            start_distance: 2051.57,
+            end_distance: 2059.37,
             kind: Bridge,
         ),
         (
             segment: 14,
-            start_distance: 2049.518576,
-            end_distance: 2059.810216,
-            kind: Bridge,
-        ),
-        (
-            segment: 14,
-            start_distance: 2095.791819,
-            end_distance: 2110.392673,
-            kind: Bridge,
-        ),
-        (
-            segment: 14,
-            start_distance: 7954.038844,
-            end_distance: 7959.416926,
+            start_distance: 2097.41,
+            end_distance: 2107.21,
             kind: Bridge,
         ),
         (
@@ -1819,14 +1795,14 @@
         ),
         (
             segment: 14,
-            start_distance: 8179.557737,
-            end_distance: 8189.997665,
+            start_distance: 8181.48,
+            end_distance: 8192.18,
             kind: Bridge,
         ),
         (
             segment: 18,
-            start_distance: 599.314419,
-            end_distance: 610.598765,
+            start_distance: 597.25,
+            end_distance: 611.75,
             kind: Bridge,
         ),
         (

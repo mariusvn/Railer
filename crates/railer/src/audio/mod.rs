@@ -32,7 +32,7 @@ use kira::track::{MainTrackBuilder, TrackBuilder, TrackHandle};
 use kira::{AudioManager, AudioManagerSettings, Capacities, Tween};
 use railer_sim::train::TrainId;
 
-use crate::sound_state::{Listener, SoundState, VehicleSound};
+use crate::sound_state::{Bell, Listener, SoundState, VehicleSound};
 use acoustics::{Ear, HIGHEST_CUTOFF, SPEED_OF_SOUND, distance_gain};
 use compressor::Compressor;
 use library::Library;
@@ -67,6 +67,8 @@ const PAUSE_FADE: Tween = Tween {
 };
 /// Of the horn and the roof equipment, in metres above the rails.
 const EQUIPMENT_HEIGHT: f64 = 3.0;
+/// Of the bell of a level crossing, in metres above the road.
+const BELL_HEIGHT: f64 = 1.8;
 
 /// From 0 to 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -145,6 +147,8 @@ struct Engine<B: Backend> {
     emitters: HashMap<EmitterKey, Emitter>,
     /// Without a position. By set and loop.
     ambient_voices: HashMap<(usize, usize), LoopVoice>,
+    /// By level crossing.
+    bells: HashMap<u32, Emitter>,
     compressor: Compressor,
     /// Those whose brake pipe is being emptied by an emergency braking.
     venting_vehicles: HashSet<(TrainId, usize)>,
@@ -201,6 +205,7 @@ where
             cab_presence: 0.0,
             emitters: HashMap::new(),
             ambient_voices: HashMap::new(),
+            bells: HashMap::new(),
             compressor: Compressor::default(),
             venting_vehicles: HashSet::new(),
             variation_count: 0,
@@ -269,6 +274,7 @@ impl<B: Backend> Engine<B> {
 
         self.update_emitters(&library, state, own_train, &ear);
         self.update_ambient_voices(&library, first_vehicle, own_train);
+        self.update_bells(&library, &state.bells, &ear);
         for one_shot in find_one_shots(state, has_compressor_stopped, &mut self.venting_vehicles) {
             self.play_one_shot(&library, &one_shot, own_train, &ear);
         }
@@ -464,6 +470,45 @@ impl<B: Backend> Engine<B> {
                         0.0,
                         |sound| track.play(sound).ok(),
                     );
+            }
+        }
+    }
+
+    fn update_bells(&mut self, library: &Library, bells: &[Bell], ear: &Ear) {
+        self.bells
+            .retain(|crossing, _| bells.iter().any(|bell| bell.crossing == *crossing));
+        let Some(generic_set) = library.generic_set() else {
+            return;
+        };
+        let loops = &library.sets[generic_set].loops;
+        for bell in bells {
+            let position = bell.position + DVec3::Y * BELL_HEIGHT;
+            let heard = ear.hear(position, DVec3::ZERO);
+            let emitter = match self.bells.entry(bell.crossing) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    let emitter = Emitter::new(
+                        &mut self.surroundings.outside,
+                        self.kira_listener.id(),
+                        heard.relative_position,
+                        loops.len(),
+                        0.0,
+                    );
+                    let Some(emitter) = emitter else {
+                        continue;
+                    };
+                    entry.insert(emitter)
+                }
+            };
+            emitter.move_to(heard.relative_position);
+            for (index, (settings, sound)) in loops.iter().enumerate() {
+                if !matches!(settings.place, LoopPlace::LevelCrossing) {
+                    continue;
+                }
+                let amplitude = settings.amplitude(|_| 0.0) * distance_gain(heard.distance);
+                emitter.voices[index].update(sound, amplitude, heard.doppler, 0.0, |sound| {
+                    emitter.track.play(sound).ok()
+                });
             }
         }
     }

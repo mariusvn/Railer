@@ -6,6 +6,7 @@ use std::sync::Arc;
 use glam::{DVec2, DVec3, Quat, Vec3};
 use railer_sim::format::scenery::{ObjectHeight, PlacedObject, SceneryFile};
 
+use crate::level_crossings::CrossingRig;
 use crate::night::NightLamps;
 use crate::renderer::{ModelData, Renderer, read_model_file};
 use crate::scene::{InstanceLight, ModelId, ModelInstance};
@@ -16,6 +17,8 @@ use crate::terrain::Terrain;
 const OBJECT_INSTANCES: u64 = 0xFFFF << 48;
 /// Name of the material of the lamps in the models.
 const LAMP_MATERIAL: &str = "lamp_glass";
+/// Of lamps that never see the day.
+const COVERED_LAMP_MATERIAL: &str = "covered_lamp";
 
 /// An object whose model is loaded.
 #[derive(Clone)]
@@ -34,6 +37,7 @@ pub struct ObjectShape {
     pub minimum: [f32; 3],
     pub maximum: [f32; 3],
     pub night_lamps: Option<Arc<NightLamps>>,
+    level_crossing: Option<Arc<CrossingRig>>,
 }
 
 /// The models read so far. Nothing for those that cannot be read: their objects stay invisible.
@@ -84,6 +88,7 @@ pub fn object_instance(
         scale: Vec3::ONE,
         light: InstanceLight {
             night_lamps: shape.night_lamps.clone(),
+            level_crossing: shape.level_crossing.clone(),
             ..InstanceLight::default()
         },
     }
@@ -117,6 +122,7 @@ fn load_shape(model: &str, renderer: &mut Renderer) -> anyhow::Result<ObjectShap
     Ok(ObjectShape {
         triangles: opaque_triangles(&data),
         night_lamps: find_night_lamps(&data).map(Arc::new),
+        level_crossing: CrossingRig::of(model, &data).map(Arc::new),
         radius,
         minimum: summary.minimum,
         maximum: summary.maximum,
@@ -127,11 +133,12 @@ fn load_shape(model: &str, renderer: &mut Renderer) -> anyhow::Result<ObjectShap
 // shortcut: one lamp in the middle of all those that a node draws, tell them apart once a model has
 // several in the same node.
 fn find_night_lamps(model: &ModelData) -> Option<NightLamps> {
-    let material = model
-        .summary
-        .materials
-        .iter()
-        .position(|name| name == LAMP_MATERIAL)?;
+    let find_material = |wanted: &str| {
+        let mut names = model.summary.materials.iter();
+        names.position(|name| name == wanted)
+    };
+    let covered_material = find_material(COVERED_LAMP_MATERIAL);
+    let material = covered_material.or_else(|| find_material(LAMP_MATERIAL))?;
     let positions: Vec<Vec3> = model
         .drawn_nodes
         .iter()
@@ -159,6 +166,7 @@ fn find_night_lamps(model: &ModelData) -> Option<NightLamps> {
     (!positions.is_empty()).then(|| NightLamps {
         materials: vec![material],
         positions,
+        are_always_lit: covered_material.is_some(),
     })
 }
 

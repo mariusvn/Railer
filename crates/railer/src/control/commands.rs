@@ -161,6 +161,14 @@ pub static COMMANDS: &[Command] = &[
     },
     Command {
         method: "GET",
+        path: "/level_crossings",
+        query_parameters: &[],
+        description: "Level crossings of the route: id of the object, state (open, closing, closed, opening), lowered_share of the arms (0 up, 1 down), whether the lights are on and the bell rings, segments that pass through it, and position in the middle of the road.",
+        example_arguments: "",
+        handler: describe_level_crossings,
+    },
+    Command {
+        method: "GET",
         path: "/cab",
         query_parameters: &[],
         description: "Parts of the cab of the leading vehicle: node, what it represents, kind (lever, button, gauge, lamp, screen), title, state as written in its label, and position (of a lever, a button or a gauge, from 0, the start of its movement, to 1). An error says why there is no cab.",
@@ -713,6 +721,28 @@ fn describe_signals(_input: &CommandInput, game: &mut RunningGame) -> CommandRes
         "switches": switches,
         "routes": routes,
     })))
+}
+
+fn describe_level_crossings(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let crossings: Vec<Value> = game
+        .state
+        .simulation
+        .world
+        .level_crossings
+        .iter()
+        .map(|crossing| {
+            json!({
+                "id": crossing.id,
+                "state": crossing.state(),
+                "lowered_share": crossing.lowered_share(1.0),
+                "are_lights_on": crossing.are_lights_on(),
+                "is_bell_ringing": crossing.is_bell_ringing(),
+                "segments": crossing.segments().collect::<Vec<_>>(),
+                "position": crossing.position,
+            })
+        })
+        .collect();
+    Ok(CommandOutput::Json(json!({ "level_crossings": crossings })))
 }
 
 #[derive(Deserialize)]

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use glam::{DVec3, Quat, Vec2, Vec3};
 use serde::Serialize;
 
+use crate::level_crossings::CrossingRig;
 use crate::night::NightLamps;
 use crate::rain::WetCab;
 use crate::renderer::{DepthOfField, MeteringArea};
@@ -107,6 +108,8 @@ pub struct InstanceLight {
     pub interior: Option<(Arc<[usize]>, f32)>,
     /// Not used by the renderer, see `night::lit_object`.
     pub night_lamps: Option<Arc<NightLamps>>,
+    /// The same, see level_crossings.rs.
+    pub level_crossing: Option<Arc<CrossingRig>>,
     pub is_highlighted: bool,
 }
 
@@ -150,6 +153,8 @@ pub struct SignalLight {
     pub radius: f32,
     /// From 0 to 1, while its filament warms up or cools down.
     pub level: f32,
+    /// Seen from the sides as from the front, instead of in a narrow beam.
+    pub is_wide: bool,
 }
 
 /// Where the train goes, seen from its front: the levels of detail are better there. It does not depend

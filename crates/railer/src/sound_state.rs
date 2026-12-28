@@ -39,6 +39,8 @@ pub struct SoundState {
     pub speed_warning: Option<SpeedWarning>,
     #[serde(skip)]
     speed_control_display: (&'static str, &'static str),
+    /// Those of the level crossings that ring now.
+    pub bells: Vec<Bell>,
     pub rain: RainSound,
     /// What happened since the last frame, in no particular order. Heard once.
     pub events: Vec<SoundEvent>,
@@ -52,6 +54,12 @@ pub enum SpeedWarning {
     Alarm,
     /// Emergency braking.
     Braking,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Bell {
+    pub crossing: u32,
+    pub position: DVec3,
 }
 
 /// What the weather does around the train, from 0 to 1.

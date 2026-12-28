@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::format::signalling::{AspectIndex, SignallingFile};
 use crate::format::track::{NodeId, SignId, SignalId};
+use crate::level_crossing::LevelCrossing;
 use crate::modules::MODULES;
 use crate::signals::{Signalling, SwitchPosition};
 use crate::track::Track;
@@ -51,6 +52,8 @@ pub struct World {
     pub track: Track,
     pub trains: BTreeMap<TrainId, Train>,
     pub signalling: Signalling,
+    /// Added from outside: they come from the scenery.
+    pub level_crossings: Vec<LevelCrossing>,
     /// Friction between wheels and rails at rest, as a share of the weight. Set from outside, before
     /// a step.
     pub rail_adhesion: f64,
@@ -74,6 +77,7 @@ impl World {
         Self {
             track,
             signalling,
+            level_crossings: Vec::new(),
             trains: BTreeMap::new(),
             rail_adhesion: DRY_RAIL_ADHESION,
             events: Vec::new(),

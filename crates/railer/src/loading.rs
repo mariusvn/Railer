@@ -287,12 +287,16 @@ fn load_route(
     state.loaded_route = None;
     renderer.clear_all_static_meshes();
     renderer.clear_terrain();
-    renderer.add_track(build_track_meshes(&content.track_file, &content.track));
+    let empty_scenery = SceneryFile::empty();
+    let scenery = content.scenery.as_ref().unwrap_or(&empty_scenery);
+    renderer.add_track(build_track_meshes(
+        &content.track_file,
+        &content.track,
+        scenery,
+    ));
     for mesh in build_platform_meshes(&content.track) {
         renderer.add_static_mesh(StaticMeshGroup::Track, mesh);
     }
-    let empty_scenery = SceneryFile::empty();
-    let scenery = content.scenery.as_ref().unwrap_or(&empty_scenery);
     let mut shapes = ObjectShapes::default();
     let objects = load_objects(scenery, &mut shapes, renderer);
     let mut furniture = PlatformFurniture::default();
