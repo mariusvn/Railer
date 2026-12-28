@@ -6,8 +6,8 @@ Four crossings of line 810000 with automatic half barriers, from one script: the
 |---|---|---|---|---|---|
 | `pn39_level_crossing` | 72.950 | 773469.6, 6281648.6 | 31.09 m | 335.8° | 8.5 m wide, 18° from square, towards Sète |
 | `pn45_level_crossing` | 86.084 | 767849.4, 6270457.8 | 3.59 m | 312.2° | 5.1 m wide, 29° from square, towards Sète |
-| `pn47_level_crossing` | 86.934 | 767257.3, 6269842.0 | 3.04 m | 314.6° | 5.1 m wide, 28° from square, towards Nîmes |
-| `pn64_level_crossing` | 94.465 | 762752.5, 6263880.7 | 1.93 m | 298.4° | 5.1 m wide, 6° from square, towards Nîmes |
+| `pn47_level_crossing` | 86.934 | 767257.3, 6269842.0 | 3.04 m | 314.6° | 5.1 m wide, 29° from square, towards Nîmes |
+| `pn64_level_crossing` | 94.465 | 762752.5, 6263880.7 | 1.93 m | 298.4° | 5.1 m wide, 4° from square, towards Nîmes |
 
 The last column says where the road goes along the line, from the left to the right of the tracks.
 
