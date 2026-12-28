@@ -670,7 +670,14 @@ impl GameState {
         let late_tile_count = streaming.map_or(0, Streaming::late_tile_count);
         let detail_bytes = streaming.map_or(0, Streaming::detail_bytes);
         let length = trip.path.length();
-        if run.advance(frame_time, length, late_tile_count, detail_bytes) {
+        let longest_step = renderer.cpu_timings.longest_step();
+        if run.advance(
+            frame_time,
+            length,
+            late_tile_count,
+            detail_bytes,
+            longest_step,
+        ) {
             run.graphics_memory[1] = renderer.graphics_memory();
         }
     }

@@ -76,6 +76,36 @@ impl GeometryBlock {
 }
 
 impl GeometryStore {
+    /// Makes room now, behind a loading screen, for what will come: a new block takes tens of
+    /// milliseconds.
+    pub fn reserve(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        vertex_count: u32,
+        index_count: u32,
+    ) {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("geometry"),
+        });
+        let has_room = |blocks: &[GeometryBlock]| {
+            let free_vertices: u32 = blocks
+                .iter()
+                .map(|block| block.vertices.free_length())
+                .sum();
+            let free_indices: u32 = blocks.iter().map(|block| block.indices.free_length()).sum();
+            free_vertices >= vertex_count && free_indices >= index_count
+        };
+        while !has_room(&self.blocks) {
+            let block = GeometryBlock::new(device, 0, 0);
+            // Also a first use: otherwise, the graphics card would only prepare the memory later.
+            encoder.clear_buffer(&block.vertex_buffer, 0, None);
+            encoder.clear_buffer(&block.index_buffer, 0, None);
+            self.blocks.push(block);
+        }
+        queue.submit([encoder.finish()]);
+    }
+
     /// The indices count from the first of these vertices.
     pub fn add(
         &mut self,

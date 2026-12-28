@@ -13,7 +13,7 @@ mod tile;
 mod workers;
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -407,6 +407,8 @@ impl Streaming {
         }
 
         let has_room = self.detail_bytes() < memory_budget;
+        let arriving_tiles: BTreeSet<TileCoordinates> =
+            self.arriving.iter().map(|arriving| arriving.tile).collect();
         let mut requests = Vec::new();
         for (tile, state) in &mut self.tiles {
             let distance = tile.distance_to(camera);
@@ -427,7 +429,7 @@ impl Streaming {
             let needs_distant = state.distant.is_none();
             let needs_details = state.details.is_none()
                 && metres_to_go.is_some_and(|metres| has_room || metres < URGENT_DISTANCE);
-            let is_arriving = self.arriving.iter().any(|arriving| arriving.tile == *tile);
+            let is_arriving = arriving_tiles.contains(tile);
             if (needs_distant || needs_details) && !state.has_failed && !is_arriving {
                 let request = TileRequest {
                     tile: *tile,
