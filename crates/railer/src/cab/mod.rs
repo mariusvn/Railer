@@ -14,6 +14,7 @@ use glam::{DVec3, Quat, Vec3};
 use railer_sim::format::read_file;
 use railer_sim::track::TrackPose;
 use railer_sim::train::Train;
+use railer_train::VehicleDeclaration;
 
 use crate::night::{Darkness, add_dial_lamps};
 use crate::renderer::{ModelData, Renderer, read_model_file};
@@ -21,6 +22,7 @@ use crate::scene::{InstanceLight, Lamp, ModelId, ModelInstance};
 use crate::simulation::Simulation;
 use crate::vehicle_animation::child_pose;
 use cab_file::{CabFile, Movement, PartSettings};
+use parts::BoundFunction;
 pub use parts::{PartFunction, PartKind};
 use pointer::HeldPart;
 use shapes::{NodeShape, spread_image};
@@ -78,7 +80,7 @@ struct CabNode {
 pub struct CabPart {
     pub node_name: String,
     node: usize,
-    pub function: PartFunction,
+    pub function: BoundFunction,
     movement: Movement,
     value_range: Option<(f64, f64)>,
     /// From 0, the start of its movement, to 1. Late on the train, like a real needle.
@@ -94,9 +96,13 @@ struct PlacedNode {
 }
 
 impl Cab {
-    /// `folder` is that of the vehicle model in the content packs.
-    pub fn load(folder: &str, renderer: &mut Renderer) -> anyhow::Result<Self> {
-        let directory = Path::new("content-packs").join(folder);
+    /// `folder` names the cab whose files are in `directory`, `declaration` is that of the vehicle.
+    pub fn load(
+        folder: &str,
+        directory: &Path,
+        declaration: &VehicleDeclaration,
+        renderer: &mut Renderer,
+    ) -> anyhow::Result<Self> {
         let file: CabFile = read_file(&directory.join("cab.ron"))?;
         let identifier = format!("{folder}/cab");
         let mut model = read_model_file(&identifier, &directory.join("cab.glb"))?;
@@ -106,11 +112,14 @@ impl Cab {
             .enumerate()
             .map(|(index, settings)| {
                 let name = settings.node.clone();
-                CabPart::new(settings, &mut model, file.eye_point)
+                CabPart::new(settings, declaration, &mut model, file.eye_point)
                     .with_context(|| format!("part {} ({name:?})", index + 1))
             })
             .collect::<anyhow::Result<Vec<CabPart>>>()
-            .with_context(|| format!("{folder}: cab.ron does not match cab.glb"))?;
+            .with_context(|| {
+                let path = directory.join("cab.ron");
+                format!("{} does not match cab.glb or its train", path.display())
+            })?;
         let nodes = build_nodes(&model, &parts)
             .with_context(|| format!("{folder}: cab.glb cannot be used"))?;
         Ok(Self {
@@ -134,6 +143,19 @@ impl Cab {
 
     pub fn folder(&self) -> &str {
         &self.folder
+    }
+
+    /// Whether another vehicle with this model can use the cab as it was loaded.
+    pub fn fits(&self, declaration: &VehicleDeclaration) -> bool {
+        self.parts.iter().all(|part| {
+            BoundFunction::new(
+                part.function.represents.clone(),
+                declaration,
+                !matches!(part.movement, Movement::None),
+                part.value_range.is_some(),
+            )
+            .is_ok_and(|function| function == part.function)
+        })
     }
 
     pub fn parts(&self) -> &[CabPart] {
@@ -192,7 +214,7 @@ impl Cab {
         instances: &mut Vec<ModelInstance>,
         lamps: &mut Vec<Lamp>,
     ) {
-        let lamp_illuminance = if train.controls.cab_light_on {
+        let lamp_illuminance = if train.controls().cab_light_on {
             darkness.dimmed(CAB_LIGHT_ILLUMINANCE, CAB_LIGHT_NIGHT_ILLUMINANCE)
         } else {
             DASHBOARD_ILLUMINANCE * darkness.lamps
@@ -264,7 +286,18 @@ impl Cab {
 }
 
 impl CabPart {
-    fn new(settings: PartSettings, model: &mut ModelData, eye_point: Vec3) -> anyhow::Result<Self> {
+    fn new(
+        settings: PartSettings,
+        declaration: &VehicleDeclaration,
+        model: &mut ModelData,
+        eye_point: Vec3,
+    ) -> anyhow::Result<Self> {
+        let function = BoundFunction::new(
+            settings.represents,
+            declaration,
+            !matches!(settings.movement, Movement::None),
+            settings.value_range.is_some(),
+        )?;
         let nodes = &model.summary.nodes;
         let node = nodes
             .iter()
@@ -273,7 +306,7 @@ impl CabPart {
                 let names: Vec<&str> = nodes.iter().map(|node| node.name.as_str()).collect();
                 format!("node: not in cab.glb, which has {}", names.join(", "))
             })?;
-        let image_size = if settings.represents.kind() == PartKind::Screen {
+        let image_size = if function.kind() == PartKind::Screen {
             let drawn_node = nodes[node]
                 .drawn_node
                 .context("node: a screen needs a mesh of its own")?;
@@ -284,7 +317,7 @@ impl CabPart {
         Ok(Self {
             node_name: settings.node,
             node,
-            function: settings.represents,
+            function,
             movement: settings.movement,
             value_range: settings.value_range,
             shown_position: 0.0,

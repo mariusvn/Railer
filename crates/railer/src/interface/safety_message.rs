@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use egui::{Align2, Context, FontId, Galley, LayerId, Rect, Stroke, Ui, pos2, vec2};
-use railer_sim::equipment::speed_control::ON_SIGHT_SPEED;
 use railer_sim::format::track::Signal;
+use railer_sim::train::ON_SIGHT_SPEED;
 
 use super::driving_display::format_distance;
 use super::pause_menu::show_dialog;
@@ -95,6 +95,9 @@ pub fn show_safety_message(
 
     let heading = match stop.reason {
         StopReason::NotAcknowledged(_) => "Train stopped by the signal repetition",
+        StopReason::Vigilance => "Train stopped by the vigilance device",
+        StopReason::PowerLost => "Train stopped by a safety system",
+        StopReason::EmergencyButton => "Train stopped by the emergency button",
         _ => "Train stopped by the speed control",
     };
     let size = vec2(WIDTH, happened_height + steps_height + FOOTER_HEIGHT);
@@ -237,6 +240,10 @@ fn describe_facts(state: &GameState, stop: &SafetyStop) -> Vec<(&'static str, St
                 ("Stopped", format!("{distance} farther")),
             ]
         }
+        StopReason::Vigilance | StopReason::PowerLost | StopReason::EmergencyButton => {
+            let distance = format_distance((stopped_distance - stop.start_distance).max(0.0));
+            vec![("Speed", speed), ("Stopped", format!("{distance} farther"))]
+        }
         StopReason::NotAcknowledged(place) => {
             let (place, distance) = match place {
                 RepeatedPlace::Signal(seen) => (("Signal", describe(seen)), seen.distance),
@@ -295,6 +302,21 @@ fn restart_steps(state: &GameState, stop: &SafetyStop) -> Vec<RestartStep> {
             Action::PassClosedSignal,
         ));
     }
+    match stop.reason {
+        StopReason::Vigilance => steps.push(with_key(
+            "Press the vigilance pedal, at a stand",
+            Action::Vigilance,
+        )),
+        StopReason::PowerLost => steps.push(with_key(
+            "Give the safety system its supply again",
+            Action::TrainSystems,
+        )),
+        StopReason::EmergencyButton => steps.push(with_key(
+            "Release the emergency button",
+            Action::TrainSystems,
+        )),
+        _ => {}
+    }
     if !is_not_acknowledged {
         steps.push(with_key("Release the air brake", Action::ReleaseAirBrake));
     }
@@ -319,6 +341,8 @@ fn restart_steps(state: &GameState, stop: &SafetyStop) -> Vec<RestartStep> {
             kilometres_per_hour,
             ..
         }) => limit_ahead(f64::from(*kilometres_per_hour)),
+        StopReason::Vigilance => "Keep using the pedal as you drive".to_owned(),
+        StopReason::PowerLost | StopReason::EmergencyButton => "Drive on".to_owned(),
     }));
     steps
 }

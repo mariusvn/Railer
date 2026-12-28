@@ -11,6 +11,7 @@ use winit::keyboard::KeyCode;
 
 use crate::actions::{ACTIONS, Action, CAMERA_KEYS, FREE_CAMERA_KEY, GamepadInput, PHOTO_MODE_KEY};
 use crate::renderer::{Quality, Upscaling};
+use crate::trip_request::{HandlingChoice, TrainState};
 
 const VERSION: u32 = 1;
 
@@ -30,6 +31,11 @@ pub struct UserSettings {
     /// Of the next trip: the signal repetition and the speed control then leave the train alone.
     #[serde(default)]
     pub are_safety_systems_isolated: bool,
+    /// Of the next trip, like the next one.
+    #[serde(default)]
+    pub train_state: TrainState,
+    #[serde(default)]
+    pub handling: HandlingChoice,
     pub sound: SoundSettings,
     /// Physical keys, named after the US layout.
     keyboard: BTreeMap<Action, KeyCode>,
@@ -69,6 +75,8 @@ impl Default for UserSettings {
             upscaling: Upscaling::default(),
             external_depth_of_field: false,
             are_safety_systems_isolated: false,
+            train_state: TrainState::default(),
+            handling: HandlingChoice::default(),
             sound: SoundSettings {
                 master_volume: 80,
                 own_train_volume: 100,
@@ -220,11 +228,12 @@ mod tests {
         settings.write(&path).unwrap();
         assert_eq!(UserSettings::read(&path).unwrap(), settings);
 
-        // A file written before the quality levels existed.
+        // A file written before the quality levels and the departure choices existed.
         let text = fs::read_to_string(&path).unwrap();
-        let is_old = |line: &&str| !line.contains("quality:") && !line.contains("upscaling:");
+        let later = ["quality:", "upscaling:", "train_state:", "handling:"];
+        let is_old = |line: &&str| !later.iter().any(|name| line.contains(name));
         let old_text: Vec<&str> = text.lines().filter(is_old).collect();
-        assert_eq!(old_text.len() + 2, text.lines().count());
+        assert_eq!(old_text.len() + later.len(), text.lines().count());
         fs::write(&path, old_text.join("\n")).unwrap();
         assert_eq!(UserSettings::read(&path).unwrap(), settings);
 

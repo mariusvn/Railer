@@ -18,7 +18,8 @@ pub struct Ray {
     pub direction: Vec3,
 }
 
-/// What a node draws, without its glass.
+/// What a node draws, without its glass: the materials that blend.
+// shortcut: clear covers stay shut and the hand goes through them, until they can be opened.
 pub struct NodeShape {
     minimum: Vec3,
     maximum: Vec3,

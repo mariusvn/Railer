@@ -7,8 +7,8 @@ use railer_sim::trip::{PlatformCall, Trip};
 use serde::Deserialize;
 
 use super::document::RouteContent;
-use crate::catalogue::load_consist;
-use crate::simulation::{LoadedVehicle, load_vehicles};
+use crate::catalogue::load_consist_vehicles;
+use crate::simulation::LoadedVehicle;
 
 /// Between the front of the train and the end of the platform, as at the start of a trip.
 const PLATFORM_MARGIN: f64 = 2.0;
@@ -19,7 +19,7 @@ const OVERRUN_LENGTH: f64 = 1000.0;
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TestDriveRequest {
-    /// File of `content/consists`, without its extension.
+    /// As `TripRequest::train`.
     pub train: String,
     pub start: TestStart,
     /// Whether the train leaves towards the end of its segment. A start and a destination that are
@@ -57,8 +57,7 @@ pub struct TestDrive {
 impl TestDrive {
     pub fn prepare(content: &RouteContent, request: &TestDriveRequest) -> anyhow::Result<Self> {
         let track = Track::new(&content.track).context("the track is not ready for a train")?;
-        let consist = load_consist(&request.train)?;
-        let vehicles = load_vehicles(consist.vehicle_names())?;
+        let (_, vehicles) = load_consist_vehicles(&request.train)?;
         let train_length = vehicles
             .iter()
             .map(|vehicle| vehicle.file.shape.length)

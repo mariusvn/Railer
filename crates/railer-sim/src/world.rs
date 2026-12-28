@@ -57,6 +57,9 @@ pub struct World {
     /// Friction between wheels and rails at rest, as a share of the weight. Set from outside, before
     /// a step.
     pub rail_adhesion: f64,
+    /// Of the overhead line, over every track. Set from outside, before a step.
+    // shortcut: every track is electrified, until routes describe their overhead line.
+    pub line_voltage_volts: f64,
     /// Sent during the current step, in order.
     pub events: Vec<Event>,
 }
@@ -80,6 +83,7 @@ impl World {
             level_crossings: Vec::new(),
             trains: BTreeMap::new(),
             rail_adhesion: DRY_RAIL_ADHESION,
+            line_voltage_volts: 1500.0,
             events: Vec::new(),
         }
     }

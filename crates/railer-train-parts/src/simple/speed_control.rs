@@ -1,15 +1,13 @@
 //! KVB: watches the speed with what the balises of the track said, and stops a train that runs too
 //! fast or passes a closed signal. Section 10 of docs/vehicles/z27500.md.
 
+use railer_train::{
+    CabLamp, SafetyStop, SignalBalises, SpeedZone, StepOutput, StopRule, TracksideMessage,
+};
 use serde::Deserialize;
 
-use super::{
-    CabLamp, Effort, Equipment, EquipmentInput, SignalBalises, SpeedZone, TracksideMessage,
-    VehicleStatus,
-};
-use crate::format::signalling::StopRule;
-use crate::format::{ensure_not_negative, ensure_positive};
-use crate::world::STEP_SECONDS;
+use super::{Equipment, EquipmentInput, VehicleStatus};
+use crate::checks::{ensure_not_negative, ensure_positive};
 
 /// Kilometres per hour, after a closed signal that may be passed.
 pub const ON_SIGHT_SPEED: f64 = 30.0;
@@ -48,7 +46,7 @@ pub struct SpeedControlState {
     pub main_display: &'static str,
     /// Lamp V and its sound.
     pub is_alarm_on: bool,
-    pub emergency_cause: Option<EmergencyCause>,
+    pub emergency_cause: Option<SafetyStop>,
     /// Of the button that lets a train pass a closed signal.
     pub pass_button_lamp: CabLamp,
 }
@@ -58,13 +56,6 @@ pub struct SpeedTarget {
     /// 0 for a signal that may be closed.
     pub kilometres_per_hour: f64,
     pub distance: f64,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum EmergencyCause {
-    TooFast,
-    BrakingTooWeak,
-    ClosedSignalPassed,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -88,7 +79,20 @@ struct Limit {
     rise_per_metre: f64,
 }
 
-struct SpeedControl {
+/// What the speed control reads at each step.
+pub struct SpeedControlInput {
+    /// Metres per second, positive along the path.
+    pub speed: f64,
+    pub step_seconds: f64,
+    /// Metres.
+    pub train_length: f64,
+    pub reads_signals: bool,
+    /// Position of the power lever.
+    pub power: f64,
+    pub pass_closed_signal: bool,
+}
+
+pub struct SpeedControl {
     settings: SpeedControlSettings,
     odometer: f64,
     train_length: f64,
@@ -101,7 +105,7 @@ struct SpeedControl {
 }
 
 impl SpeedControlSettings {
-    pub(super) fn validate(&self) -> anyhow::Result<()> {
+    pub fn validate(&self) -> anyhow::Result<()> {
         for (name, value) in [
             (
                 "maximum_speed_kilometres_per_hour",
@@ -149,7 +153,7 @@ impl SpeedControlSettings {
 }
 
 impl SpeedControl {
-    fn new(settings: SpeedControlSettings) -> Self {
+    pub fn new(settings: SpeedControlSettings) -> Self {
         Self {
             settings,
             odometer: 0.0,
@@ -184,7 +188,7 @@ impl SpeedControl {
             rise_per_metre,
         };
         if balises.stop == Some(StopRule::Absolute) && self.pass_allowance_end.is_none() {
-            self.brake(EmergencyCause::ClosedSignalPassed);
+            self.brake(SafetyStop::ClosedSignalPassed);
             self.state.pass_button_lamp = CabLamp::Flashing;
         }
         if balises.stop.is_some() {
@@ -216,7 +220,7 @@ impl SpeedControl {
         }
     }
 
-    fn brake(&mut self, cause: EmergencyCause) {
+    fn brake(&mut self, cause: SafetyStop) {
         self.state.emergency_cause = Some(cause);
         self.is_emergency_shown = true;
     }
@@ -250,23 +254,23 @@ impl SpeedControl {
             && excess > self.settings.emergency_margin_kilometres_per_hour
         {
             self.brake(if is_ahead {
-                EmergencyCause::BrakingTooWeak
+                SafetyStop::BrakingTooWeak
             } else {
-                EmergencyCause::TooFast
+                SafetyStop::TooFast
             });
         }
     }
 
     /// The emergency braking lasts until the train stands still. After a closed signal, the driver
     /// also has to press the button, which gives a few metres to pass one.
-    fn use_pass_button(&mut self, input: &EquipmentInput, is_stopped: bool) {
-        let is_pressed = is_stopped && input.controls.pass_closed_signal;
+    fn use_pass_button(&mut self, input: &SpeedControlInput, is_stopped: bool) {
+        let is_pressed = is_stopped && input.pass_closed_signal;
         if is_pressed {
             self.pass_allowance_end = Some(self.odometer + PASS_ALLOWANCE_LENGTH);
             self.state.pass_button_lamp = CabLamp::Steady;
         }
-        let needs_button = self.state.emergency_cause == Some(EmergencyCause::ClosedSignalPassed);
-        if is_stopped && input.controls.power <= 0.0 && (is_pressed || !needs_button) {
+        let needs_button = self.state.emergency_cause == Some(SafetyStop::ClosedSignalPassed);
+        if is_stopped && input.power <= 0.0 && (is_pressed || !needs_button) {
             self.state.emergency_cause = None;
         }
         if self
@@ -323,15 +327,15 @@ impl SpeedControl {
     }
 }
 
-impl Equipment for SpeedControl {
-    fn step(&mut self, input: &EquipmentInput, status: &mut VehicleStatus) -> Effort {
+impl SpeedControl {
+    /// Missing, and forgotten, while it does not read the signals.
+    pub fn update(&mut self, input: &SpeedControlInput) -> Option<SpeedControlState> {
         if !input.reads_signals {
             *self = Self::new(self.settings.clone());
-            status.speed_control = None;
-            return Effort::default();
+            return None;
         }
         self.train_length = input.train_length;
-        self.odometer += input.speed * STEP_SECONDS;
+        self.odometer += input.speed * input.step_seconds;
         let is_stopped = input.speed.abs() < STANDSTILL_SPEED;
         self.use_pass_button(input, is_stopped);
         if self.has_read_balises {
@@ -340,16 +344,37 @@ impl Equipment for SpeedControl {
             self.watch_speed(input.speed.abs() * 3.6);
             self.show(is_stopped);
         }
-        status.speed_control = Some(self.state);
-        Effort::default()
+        Some(self.state)
     }
 
-    fn receive(&mut self, message: &TracksideMessage) {
+    pub fn receive(&mut self, message: &TracksideMessage) {
         match message {
             TracksideMessage::Crocodile { .. } => return,
             TracksideMessage::SignalBalises(balises) => self.read_signal(balises),
             TracksideMessage::SpeedBalises(zone) => self.read_zone(zone),
         }
         self.has_read_balises = true;
+    }
+}
+
+impl Equipment for SpeedControl {
+    fn step(
+        &mut self,
+        input: &EquipmentInput,
+        status: &mut VehicleStatus,
+        _output: &mut StepOutput,
+    ) {
+        status.speed_control = self.update(&SpeedControlInput {
+            speed: input.speed,
+            step_seconds: input.step_seconds,
+            train_length: input.train_length,
+            reads_signals: input.reads_signals,
+            power: input.controls.power,
+            pass_closed_signal: input.controls.pass_closed_signal,
+        });
+    }
+
+    fn receive(&mut self, message: &TracksideMessage) {
+        SpeedControl::receive(self, message);
     }
 }

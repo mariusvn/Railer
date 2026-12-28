@@ -4,9 +4,13 @@
 //! World axes: X east, Y up, Z south, in metres. Everything is interpolated between two simulation
 //! steps, like the image.
 
+use std::sync::Arc;
+
 use glam::{DVec3, Quat};
 use railer_sim::format::track::Side;
-use railer_sim::train::{DoorState, HornTone, Train, TrainId};
+use railer_sim::train::{CabLamp, DoorState, HornTone, ShortText, Train, TrainId, Vehicle};
+use railer_train::Value;
+use railer_train::names::{controls, values};
 use serde::Serialize;
 
 use crate::simulation::{AxleCrossing, PlacedVehicle, Simulation, SimulationNews};
@@ -38,7 +42,7 @@ pub struct SoundState {
     /// Of the speed control.
     pub speed_warning: Option<SpeedWarning>,
     #[serde(skip)]
-    speed_control_display: (&'static str, &'static str),
+    speed_control_display: (ShortText, ShortText),
     /// Those of the level crossings that ring now.
     pub bells: Vec<Bell>,
     pub rain: RainSound,
@@ -128,6 +132,30 @@ pub struct VehicleSound {
     /// Missing on a vehicle without doors.
     pub left_doors: Option<DoorState>,
     pub right_doors: Option<DoorState>,
+    pub is_compressor_running: bool,
+    #[serde(skip)]
+    pub names: Arc<TrainNames>,
+    /// In the order of `names.values`: flags and lamps count as 0 or 1, what is missing as 0.
+    #[serde(skip)]
+    pub values: Vec<f64>,
+    /// Events that the train sent since the last frame.
+    pub events: Vec<String>,
+    /// Values that went on, or off, since the last frame.
+    pub switched: Vec<(String, bool)>,
+}
+
+/// What a vehicle declares and the sounds can use.
+#[derive(Debug, Default)]
+pub struct TrainNames {
+    pub values: Vec<String>,
+    pub events: Vec<String>,
+}
+
+impl VehicleSound {
+    pub fn value(&self, name: &str) -> f64 {
+        let index = self.names.values.iter().position(|known| known == name);
+        index.map_or(0.0, |index| self.values[index])
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -150,6 +178,10 @@ pub enum SoundEvent {
     },
     /// At either end of their sweep.
     WipersTurned,
+    CompressorStopped {
+        train: TrainId,
+        vehicle_index: usize,
+    },
     /// The driver has to acknowledge a signal.
     SignalRepeated,
     /// The speed control shows something new.
@@ -159,7 +191,7 @@ pub enum SoundEvent {
 impl SoundState {
     pub fn update(
         &mut self,
-        simulation: &Simulation,
+        simulation: &mut Simulation,
         placed_vehicles: &[PlacedVehicle],
         news: SimulationNews,
         listener: Listener,
@@ -181,8 +213,36 @@ impl SoundState {
             let previous = previous_vehicles.next().filter(|previous| {
                 previous.train == placed.train && previous.vehicle_index == placed.vehicle_index
             });
-            let vehicle = describe_vehicle(simulation, placed, previous.as_ref(), elapsed_seconds);
+            let sent_events = simulation
+                .world
+                .trains
+                .get_mut(&placed.train)
+                .map(|train| train.vehicles[placed.vehicle_index].systems.take_events())
+                .unwrap_or_default();
+            let mut vehicle =
+                describe_vehicle(simulation, placed, previous.as_ref(), elapsed_seconds);
+            // What a train sent before the first frame of a trip is not heard.
+            if !is_first_frame {
+                vehicle.events = sent_events
+                    .into_iter()
+                    .filter_map(|event| vehicle.names.events.get(event).cloned())
+                    .collect();
+            }
             if let Some(previous) = previous {
+                vehicle.switched = previous
+                    .values
+                    .iter()
+                    .zip(&vehicle.values)
+                    .zip(&vehicle.names.values)
+                    .filter(|((before, now), _)| (**before > 0.0) != (**now > 0.0))
+                    .map(|((_, now), name)| (name.clone(), *now > 0.0))
+                    .collect();
+                if previous.is_compressor_running && !vehicle.is_compressor_running {
+                    self.events.push(SoundEvent::CompressorStopped {
+                        train: placed.train,
+                        vehicle_index: placed.vehicle_index,
+                    });
+                }
                 for (side, before, now) in [
                     (Side::Left, previous.left_doors, vehicle.left_doors),
                     (Side::Right, previous.right_doors, vehicle.right_doors),
@@ -202,25 +262,27 @@ impl SoundState {
             self.vehicles.push(vehicle);
         }
 
-        let controls = simulation
+        let horn = simulation
             .player_train()
-            .map(|train| train.controls)
-            .unwrap_or_default();
-        if self.horn != controls.horn {
-            self.horn = controls.horn;
-            self.events.push(SoundEvent::HornChanged(controls.horn));
+            .and_then(|train| train.controls().horn);
+        if self.horn != horn {
+            self.horn = horn;
+            self.events.push(SoundEvent::HornChanged(horn));
         }
-        if self.is_pantograph_raised != controls.pantograph_raised {
-            self.is_pantograph_raised = controls.pantograph_raised;
-            self.events.push(SoundEvent::PantographChanged {
-                is_raised: controls.pantograph_raised,
-            });
+        let leading = simulation
+            .player_train()
+            .and_then(|train| train.vehicles.first());
+        let is_raised = leading.is_some_and(|vehicle| vehicle.flag(values::PANTOGRAPH_RAISED));
+        if self.is_pantograph_raised != is_raised {
+            self.is_pantograph_raised = is_raised;
+            self.events
+                .push(SoundEvent::PantographChanged { is_raised });
         }
-        if self.is_line_breaker_closed != controls.line_breaker_closed {
-            self.is_line_breaker_closed = controls.line_breaker_closed;
-            self.events.push(SoundEvent::LineBreakerChanged {
-                is_closed: controls.line_breaker_closed,
-            });
+        let is_closed = leading.is_some_and(|vehicle| vehicle.flag(values::LINE_BREAKER_CLOSED));
+        if self.is_line_breaker_closed != is_closed {
+            self.is_line_breaker_closed = is_closed;
+            self.events
+                .push(SoundEvent::LineBreakerChanged { is_closed });
         }
         let wipers = simulation
             .player_train()
@@ -248,14 +310,15 @@ impl SoundState {
         }
 
         let speed_control = train.and_then(Train::speed_control);
-        self.speed_warning = speed_control.and_then(|state| {
-            if state.emergency_cause.is_some() {
+        self.speed_warning = speed_control.as_ref().and_then(|state| {
+            if state.is_emergency_braking {
                 Some(SpeedWarning::Braking)
             } else {
                 state.is_alarm_on.then_some(SpeedWarning::Alarm)
             }
         });
         let speed_control_display = speed_control
+            .as_ref()
             .map(|state| (state.auxiliary_display, state.main_display))
             .unwrap_or_default();
         if speed_control_display != self.speed_control_display {
@@ -312,14 +375,34 @@ fn describe_vehicle(
     let middle_distance = placed.front_distance - vehicle.shape.length / 2.0;
     let middle = train.path.pose_at(track, middle_distance);
     let curvature = train.path.curvature_at(track, middle_distance).abs();
-    let status = &vehicle.status;
-    let brake_cylinder_bar = status.motor_cylinder_bar.max(status.trailer_cylinder_bar);
+    let number = |name: &str| vehicle.number(name).unwrap_or(0.0);
+    let sounds = simulation.sound_set(placed).to_owned();
+    let declaration = vehicle.systems.declaration();
+    let names = previous
+        .filter(|previous| {
+            previous.sounds == sounds && previous.names.values.len() == declaration.values.len()
+        })
+        .map_or_else(
+            || {
+                Arc::new(TrainNames {
+                    values: declaration
+                        .values
+                        .iter()
+                        .map(|value| value.name.clone())
+                        .collect(),
+                    events: declaration.events.clone(),
+                })
+            },
+            |previous| previous.names.clone(),
+        );
+    let brake_cylinder_bar =
+        number(values::MOTOR_CYLINDER_BAR).max(number(values::TRAILER_CYLINDER_BAR));
 
     // Several frames can show the same simulation step: the last known rate then still holds.
     let rates = match previous {
         Some(previous) if elapsed_seconds > 0.0 => (
             (brake_cylinder_bar - previous.brake_cylinder_bar) / elapsed_seconds,
-            (vehicle.brake_pipe_bar - previous.brake_pipe_bar) / elapsed_seconds,
+            (vehicle.brake_pipe_bar() - previous.brake_pipe_bar) / elapsed_seconds,
         ),
         Some(previous) if elapsed_seconds == 0.0 => (
             previous.brake_cylinder_bar_per_second,
@@ -330,15 +413,15 @@ fn describe_vehicle(
     VehicleSound {
         train: placed.train,
         vehicle_index: placed.vehicle_index,
-        sounds: simulation.vehicle_folder(placed).to_owned(),
+        sounds,
         position: middle.position,
         velocity: middle.forward() * vehicle.speed,
         speed: vehicle.speed,
-        traction_share: status.traction_share,
-        electric_brake_share: status.electric_brake_effort_share,
+        traction_share: number(values::TRACTION_SHARE),
+        electric_brake_share: number(values::ELECTRIC_BRAKE_EFFORT_SHARE),
         brake_cylinder_bar,
         brake_cylinder_bar_per_second: rates.0,
-        brake_pipe_bar: vehicle.brake_pipe_bar,
+        brake_pipe_bar: vehicle.brake_pipe_bar(),
         brake_pipe_bar_per_second: rates.1,
         is_braking: brake_cylinder_bar > BRAKING_CYLINDER_BAR,
         wheel_positions: placed
@@ -348,7 +431,36 @@ fn describe_vehicle(
             .map(|wheelset| wheelset.position)
             .collect(),
         curve_radius: (curvature > 1.0 / LARGEST_CURVE_RADIUS).then_some(1.0 / curvature),
-        left_doors: vehicle.doors.as_ref().map(|doors| doors.state(Side::Left)),
-        right_doors: vehicle.doors.as_ref().map(|doors| doors.state(Side::Right)),
+        left_doors: door_state(vehicle, controls::DOORS_LEFT, values::LEFT_DOORS),
+        right_doors: door_state(vehicle, controls::DOORS_RIGHT, values::RIGHT_DOORS),
+        is_compressor_running: vehicle.flag(values::COMPRESSOR_RUNNING),
+        values: (0..names.values.len())
+            .map(|index| as_number(vehicle.systems.read(index)))
+            .collect(),
+        names,
+        events: Vec::new(),
+        switched: Vec::new(),
     }
+}
+
+fn as_number(value: Value) -> f64 {
+    match value {
+        Value::Number(number) => number,
+        Value::Flag(is_on) => f64::from(is_on),
+        Value::Lamp(lamp) => f64::from(lamp != CabLamp::Off),
+        Value::Text(_) | Value::Missing => 0.0,
+    }
+}
+
+/// Missing on a vehicle without doors.
+fn door_state(vehicle: &Vehicle, control: &str, value: &str) -> Option<DoorState> {
+    let systems = &vehicle.systems;
+    let is_asked_open = systems.position(systems.control(control)?) == 1.0;
+    let openness = vehicle.number(value)?;
+    Some(match is_asked_open {
+        true if openness >= 1.0 => DoorState::Open,
+        true => DoorState::Opening,
+        false if openness <= 0.0 => DoorState::Closed,
+        false => DoorState::Closing,
+    })
 }

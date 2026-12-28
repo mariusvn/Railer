@@ -1,0 +1,16 @@
+[package]
+name = "railer-z27500"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+railer-train = { path = "../railer-train" }
+railer-train-parts = { path = "../railer-train-parts" }
+
+[dev-dependencies]
+railer-sim = { path = "../railer-sim" }

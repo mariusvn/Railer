@@ -85,6 +85,12 @@ pub enum OptionsPage {
 pub enum PlayerCommand {
     Press(Action),
     Hold(Action, bool),
+    /// A control of one vehicle of the player's train, as the systems panel moves it.
+    MoveControl {
+        vehicle: usize,
+        control: usize,
+        position: f64,
+    },
     ShowScreen(Screen),
     ShowOptionsPage(OptionsPage),
     CloseOptions,
@@ -118,7 +124,7 @@ pub struct LoadedRoute {
     pub streaming: Option<Streaming>,
 }
 
-/// Those opened with F1 to F3.
+/// Those opened with F1, F2, F3 and F5.
 #[derive(Clone, Copy, Serialize)]
 pub struct Panels {
     pub driving_display: bool,
@@ -126,6 +132,7 @@ pub struct Panels {
     pub driving_display_in_cab: bool,
     pub train_forces: bool,
     pub rendering_time: bool,
+    pub train_systems: bool,
 }
 
 /// Everything the control API and the interface can read or change.
@@ -185,6 +192,7 @@ impl GameState {
                 driving_display_in_cab: false,
                 train_forces: false,
                 rendering_time: false,
+                train_systems: false,
             },
             settings,
             input,
@@ -736,7 +744,7 @@ impl GameState {
             &mut self.scene.lamps,
         );
         // With the cab lit at night, the eyes get used to it instead.
-        if !(is_night && train.controls.cab_light_on) {
+        if !(is_night && train.controls().cab_light_on) {
             self.scene.metering_area = windscreen_area(&self.scene.camera, body.forward());
         }
     }
@@ -746,11 +754,15 @@ impl GameState {
         let Some(train) = self.simulation.player_train() else {
             return;
         };
-        let folder = train.vehicles[0].shape.model.clone();
+        let Some(files) = self.simulation.leading_files() else {
+            return;
+        };
+        let declaration = train.vehicles[0].systems.declaration();
         match &mut self.cab {
-            Ok(cab) if cab.folder() == folder => cab.reset(),
+            Ok(cab) if cab.folder() == files.cab_name && cab.fits(declaration) => cab.reset(),
             cab => {
-                *cab = Cab::load(&folder, renderer).map_err(|error| {
+                let loaded = Cab::load(&files.cab_name, &files.cab_folder, declaration, renderer);
+                *cab = loaded.map_err(|error| {
                     log::warn!("simple cab view, without a cab model: {error:#}");
                     format!("{error:#}")
                 });
@@ -787,7 +799,7 @@ impl GameState {
         let news = self.simulation.take_news();
         self.sound.bells = list_bells(&self.simulation);
         self.sound.update(
-            &self.simulation,
+            &mut self.simulation,
             placed_vehicles,
             news,
             listener,
@@ -823,6 +835,14 @@ impl GameState {
             PlayerCommand::Press(action) => self.press(action),
             PlayerCommand::Hold(action, is_held) => {
                 self.input.hold_by_script(action, is_held);
+                Ok(())
+            }
+            PlayerCommand::MoveControl {
+                vehicle,
+                control,
+                position,
+            } => {
+                self.simulation.move_control(vehicle, control, position);
                 Ok(())
             }
             PlayerCommand::ShowScreen(screen) => self.show_screen(screen),

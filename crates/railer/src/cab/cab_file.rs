@@ -64,7 +64,8 @@ pub enum Movement {
 }
 
 impl ContentFile for CabFile {
-    const VERSION: u32 = 1;
+    /// Version 2 adds `Control` and `Value`. Version 1 reads the same way.
+    const VERSION: u32 = 2;
 
     fn parse_version(_version: u32, text: &str) -> anyhow::Result<Self> {
         ron::Options::default()
@@ -104,6 +105,10 @@ impl PartSettings {
         self.movement.validate().context("movement")?;
         let is_moving_gauge =
             self.represents.kind() == PartKind::Gauge && !matches!(self.movement, Movement::None);
+        // What a declared value needs depends on its train: checked when the cab is loaded.
+        if matches!(self.represents, PartFunction::Value(_)) && self.value_range.is_none() {
+            return Ok(());
+        }
         match self.value_range {
             Some((start, end)) => ensure!(
                 is_moving_gauge && start.is_finite() && end.is_finite() && start != end,
@@ -182,6 +187,8 @@ mod tests {
                     value_range: (0, 2000),
                 ),
                 (node: "lamp_doors", movement: None, represents: DoorsLamp),
+                (node: "switch_battery", movement: None, represents: Control("battery")),
+                (node: "lamp_battery", movement: None, represents: Value("battery_on")),
             ],
         )"#;
         let cab = parse::<CabFile>(valid_cab).unwrap();
@@ -201,6 +208,11 @@ mod tests {
             ),
             ("represents: PowerLever", "represents: Speed", "part 1"),
             ("PowerLever", "PowerLevers", "PowerLevers"),
+            (
+                "Control(\"battery\")",
+                "Control(\"battery\"), value_range: (0, 1)",
+                "part 4 (\"switch_battery\"): value_range",
+            ),
         ] {
             assert!(valid_cab.contains(valid_text), "{valid_text}");
             let error = parse::<CabFile>(&valid_cab.replacen(valid_text, faulty_text, 1))

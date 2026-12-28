@@ -10,7 +10,7 @@ use super::status_bar::{
     show_key_button,
 };
 use super::style::{DARK, LIGHT, text_font};
-use super::tool_panel::{show_section, show_tool_panel};
+use super::tool_panel::{PANEL_WIDTH, show_section, show_tool_panel};
 use super::widgets::{
     ButtonKind, FIELD_HEIGHT, PRIMARY_BUTTON_WIDTH, allocate_row, child_ui, show_button,
     show_checkbox, show_choice, show_slider, show_text, text_width,
@@ -63,7 +63,7 @@ pub fn show_photo_mode(
     let mut values = photo.values;
     let top_right = pos2(screen.right() - VIEW_MARGIN, screen.top() + VIEW_MARGIN);
     let largest_height = bar.top() - screen.top() - 2.0 * VIEW_MARGIN;
-    let is_open = show_tool_panel(context, "Photo mode", top_right, largest_height, |ui| {
+    let show_all_values = |ui: &mut Ui| {
         show_values(ui, |ui| show_view_values(ui, &mut values));
         show_values(ui, |ui| show_lens_values(ui, &mut values));
         show_values(ui, |ui| {
@@ -71,7 +71,16 @@ pub fn show_photo_mode(
         });
         show_values(ui, |ui| show_image_size(ui, &mut values, window_size));
         show_values(ui, |ui| show_actions(ui, photo, commands));
-    });
+    };
+    let is_open = show_tool_panel(
+        context,
+        "Photo mode",
+        PANEL_WIDTH,
+        top_right,
+        largest_height,
+        |_, _| {},
+        show_all_values,
+    );
     if values != photo.values {
         commands.push(PlayerCommand::ChangePhoto(values));
     }

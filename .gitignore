@@ -1,5 +1,6 @@
 /target/
 /build/
 /content-packs/
+/trains/
 __pycache__/
 *.blend1

@@ -1,6 +1,5 @@
 //! Track, trains, brakes and signals. No GPU, audio or window dependency.
 
-pub mod equipment;
 pub mod format;
 pub mod level_crossing;
 mod modules;

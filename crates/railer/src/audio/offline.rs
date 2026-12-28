@@ -130,6 +130,11 @@ impl ScriptedTrain {
             curve_radius: None,
             left_doors: Some(DoorState::Closed),
             right_doors: Some(DoorState::Closed),
+            is_compressor_running: false,
+            names: Default::default(),
+            values: Vec::new(),
+            events: Vec::new(),
+            switched: Vec::new(),
         });
         state
     }

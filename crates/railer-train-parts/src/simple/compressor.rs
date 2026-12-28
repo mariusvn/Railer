@@ -1,11 +1,11 @@
 //! Fills the main reservoir, which supplies the brakes and the doors.
 
 use anyhow::ensure;
+use railer_train::StepOutput;
 use serde::Deserialize;
 
-use super::{Effort, Equipment, EquipmentInput, VehicleStatus};
-use crate::format::{ensure_not_negative, ensure_positive};
-use crate::world::STEP_SECONDS;
+use super::{Equipment, EquipmentInput, VehicleStatus};
+use crate::checks::{ensure_not_negative, ensure_positive};
 
 // shortcut: a reservoir that is too low does not weaken the brakes, until failures are simulated.
 #[derive(Clone, Debug, Deserialize)]
@@ -33,7 +33,7 @@ struct Compressor {
 }
 
 impl CompressorSettings {
-    pub(super) fn validate(&self) -> anyhow::Result<()> {
+    pub fn validate(&self) -> anyhow::Result<()> {
         ensure_positive("start_bar", self.start_bar)?;
         ensure!(
             self.stop_bar.is_finite() && self.stop_bar > self.start_bar,
@@ -59,7 +59,12 @@ impl CompressorSettings {
 }
 
 impl Equipment for Compressor {
-    fn step(&mut self, input: &EquipmentInput, status: &mut VehicleStatus) -> Effort {
+    fn step(
+        &mut self,
+        input: &EquipmentInput,
+        status: &mut VehicleStatus,
+        _output: &mut StepOutput,
+    ) {
         let settings = &self.settings;
         let cylinder_bar = status.motor_cylinder_bar.max(status.trailer_cylinder_bar);
         let cylinder_filling = (cylinder_bar - self.previous_cylinder_bar).max(0.0);
@@ -85,21 +90,26 @@ impl Equipment for Compressor {
         let steady_consumption = settings.leak_bar_per_second
             + settings.door_bar_per_second * f64::from(input.moving_door_sides);
         self.reservoir_bar = (self.reservoir_bar
-            + (production - steady_consumption) * STEP_SECONDS
+            + (production - steady_consumption) * input.step_seconds
             - cylinder_filling * settings.cylinder_consumption
             - pipe_filling * settings.brake_pipe_consumption)
             .max(0.0);
 
-        status.main_reservoir_bar = self.reservoir_bar;
+        status.main_reservoir_bar = Some(self.reservoir_bar);
         status.is_compressor_running = self.is_running;
-        Effort::default()
+    }
+
+    fn start(&self, status: &mut VehicleStatus) {
+        status.main_reservoir_bar = Some(self.reservoir_bar);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::train::DriverControls;
+    use railer_train::{VehicleDeclaration, WheelState};
+
+    use crate::simple::Controls;
 
     #[test]
     fn the_reservoir_cycles_between_its_two_pressures() {
@@ -113,15 +123,18 @@ mod tests {
             door_bar_per_second: 0.05,
         };
         let mut compressor = settings.build();
+        let wheels = [WheelState::default(); 2];
+        let mut output = StepOutput::new(&VehicleDeclaration::default());
         let mut input = EquipmentInput {
-            controls: DriverControls {
+            controls: Controls {
                 line_breaker_closed: true,
                 ..Default::default()
             },
             speed: 0.0,
+            step_seconds: 0.01,
+            line_voltage_volts: 1500.0,
+            wheels: &wheels,
             brake_pipe_bar: 5.0,
-            motor_axle_grip_newtons: 0.0,
-            trailer_axle_grip_newtons: 0.0,
             moving_door_sides: 0,
             train_length: 72.8,
             reads_signals: false,
@@ -135,9 +148,9 @@ mod tests {
         let mut pressures = Vec::new();
         for _ in 0..60_000 {
             let was_running = status.is_compressor_running;
-            compressor.step(&input, &mut status);
+            compressor.step(&input, &mut status, &mut output);
             start_count += u32::from(status.is_compressor_running && !was_running);
-            pressures.push(status.main_reservoir_bar);
+            pressures.extend(status.main_reservoir_bar);
         }
         // Down in 150 s and up in 30 s.
         assert!((3..=4).contains(&start_count), "{start_count}");
@@ -146,13 +159,13 @@ mod tests {
         // Without power, brakes and doors empty the reservoir.
         input.controls.line_breaker_closed = false;
         input.moving_door_sides = 1;
-        let before = status.main_reservoir_bar;
+        let before = status.main_reservoir_bar.unwrap();
         status.trailer_cylinder_bar = 3.8;
         for _ in 0..100 {
-            compressor.step(&input, &mut status);
+            compressor.step(&input, &mut status, &mut output);
         }
         assert!(!status.is_compressor_running);
-        let drop = before - status.main_reservoir_bar;
+        let drop = before - status.main_reservoir_bar.unwrap();
         assert!((drop - (0.38 + 0.05 + 0.01)).abs() < 1e-6, "{drop}");
     }
 }

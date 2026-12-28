@@ -10,7 +10,7 @@ use railer_sim::format::vehicle::{
     AnimationDriver, NodeAnimation, NodeMovement, VehicleEnd, VehicleFile,
 };
 use railer_sim::track::TrackPose;
-use railer_sim::train::{PartPositions, VehiclePlacement};
+use railer_sim::train::{PartPositions, Vehicle, VehiclePlacement};
 
 use crate::renderer::{INTERIOR_NODES, ModelSummary, NodeSummary};
 use crate::scene::ModelId;
@@ -88,6 +88,8 @@ pub struct VehicleMotion<'a> {
     /// Along the path. Turns the wheels.
     pub front_distance: f64,
     pub parts: PartPositions,
+    /// For the animations driven by a declared value.
+    pub vehicle: Option<&'a Vehicle>,
 }
 
 /// A node to draw.
@@ -256,7 +258,7 @@ impl VehicleRig {
                 } => child_pose(poses[parent], translation, rotation),
             };
             if let Some((driver, movement)) = &node.animation {
-                let (translation, rotation) = moved(movement, driver, &motion.parts);
+                let (translation, rotation) = moved(movement, driver, motion);
                 pose = child_pose(pose, translation, rotation);
             }
             poses.push(pose);
@@ -315,7 +317,7 @@ impl RigBuilder<'_> {
                          driven_by,
                          movement,
                          ..
-                     }| (*driven_by, movement.clone()),
+                     }| (driven_by.clone(), movement.clone()),
                 ),
             lamps: self.find_lamps(node),
             saloon: node
@@ -396,8 +398,9 @@ impl Lamps {
 fn moved(
     movement: &NodeMovement,
     driver: &AnimationDriver,
-    parts: &PartPositions,
+    motion: &VehicleMotion,
 ) -> (DVec3, DQuat) {
+    let parts = &motion.parts;
     let value = |first_key: f64| match driver {
         AnimationDriver::LeftDoors => parts.left_doors,
         AnimationDriver::RightDoors => parts.right_doors,
@@ -405,6 +408,12 @@ fn moved(
         AnimationDriver::Pantograph => {
             first_key + (CONTACT_WIRE_HEIGHT - first_key) * parts.pantograph
         }
+        // shortcut: not interpolated between two steps, keep the previous value when it shows.
+        AnimationDriver::Value(name) => motion.vehicle.map_or(0.0, |vehicle| {
+            vehicle
+                .number(name)
+                .unwrap_or_else(|| f64::from(vehicle.flag(name)))
+        }),
     };
     match movement {
         NodeMovement::Translation { keys } => {
@@ -526,6 +535,7 @@ mod tests {
                     pantograph: 1.0,
                     ..Default::default()
                 },
+                vehicle: None,
             };
             let mut poses = Vec::new();
             let mut placed: Vec<PlacedNode> =

@@ -86,9 +86,11 @@ With no mid-range card at hand, the working rule is: **at most 4 ms of GPU time 
 
 ## Architecture
 
-Three crates in a Cargo workspace:
+Five crates in a Cargo workspace:
 
 - `railer-sim`: track, trains, brakes, signals. No GPU, audio or window dependency. Testable without a screen.
+- `railer-train`: the contract between the game and the simulation of a train. Depends on neither.
+- `railer-train-parts`: parts to build the simulation of a train from, with a simple train described by data. Depends on the contract only.
 - `railer`: the application (window, renderer, cameras, cab, sounds, interface). The editor is a mode of this application, `railer --editor`: same rendering, and immediate test drives.
 - `railer-import`: library that downloads and converts real data for the editor. The game and the simulation never depend on it.
 

@@ -6,11 +6,13 @@ pub mod route;
 pub mod scenery;
 pub mod signalling;
 pub mod track;
+pub mod train;
 pub mod vehicle;
 
 use std::path::Path;
 
 use anyhow::{Context, bail, ensure};
+pub(crate) use railer_train_parts::checks::{ensure_not_negative, ensure_positive};
 use ron::extensions::Extensions;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -60,21 +62,5 @@ fn from_ron<T: DeserializeOwned>(text: &str) -> anyhow::Result<T> {
 
 fn ensure_finite(name: &str, value: f64) -> anyhow::Result<()> {
     ensure!(value.is_finite(), "{name}: expected a finite number");
-    Ok(())
-}
-
-pub(crate) fn ensure_not_negative(name: &str, value: f64) -> anyhow::Result<()> {
-    ensure!(
-        value.is_finite() && value >= 0.0,
-        "{name}: expected 0 or a number above it, got {value}"
-    );
-    Ok(())
-}
-
-pub(crate) fn ensure_positive(name: &str, value: f64) -> anyhow::Result<()> {
-    ensure!(
-        value.is_finite() && value > 0.0,
-        "{name}: expected a number above 0, got {value}"
-    );
     Ok(())
 }

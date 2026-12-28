@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Railer - Train messages</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body { overflow: hidden; }
+  .mock-state { width: 380px; background: var(--window); }
+  /* Only in the mockup: the driving view behind the messages. */
+  .background { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+
+  /* Bottom left of the 3D view: the alerts keep the centre, the debug tools the top right. */
+  .messages { position: absolute; left: 12px; bottom: 216px; width: 420px; background: var(--window); border: 1px solid var(--border); }
+  .messages p { padding: 5px 12px; }
+  .messages .reason { font-size: 18px; font-weight: 600; color: var(--warning); }
+  .messages .refused { font-size: 18px; border-bottom: 1px solid var(--border); }
+  .messages .handling { color: var(--muted); }
+  .messages .handling:not(:first-child) { border-top: 1px solid var(--border); }
+  .progress { height: 3px; background: var(--text); }
+</style>
+</head>
+<body class="dark">
+<iframe class="background" id="background" title="Driving view" tabindex="-1"></iframe>
+<label class="mock-state">State <select id="state"></select></label>
+<div class="messages" id="messages" role="status"></div>
+
+<script>
+const element = id => document.getElementById(id);
+/* Title, handling line, reasons that block the train, refused control, start-up progress, driving state behind. */
+const states = {
+  nothing: ["Nothing to say", "Easy handling", []],
+  doors: ["One reason", "Easy handling", ["Traction cut: doors open"]],
+  several: ["Several reasons", "Manual handling", ["Breaker open: no line voltage", "Traction cut: emergency braking", "Lever not back to zero since the emergency braking"]],
+  refused: ["Refused control", "Easy handling", [], "Doors only open below 5 km/h"],
+  startingUp: ["Easy start-up", "Easy handling. Starting up: raising the pantograph, step 3 of 6", ["Traction cut: no line voltage"], "", 3 / 6],
+  alert: ["With a signal to acknowledge", "Manual handling", ["Traction cut: doors open"], "", 0, "acknowledge"],
+};
+function show(name) {
+  const [, handling, reasons, refused, progress, driving = "clear"] = states[name];
+  const background = `driving.html?state=${driving}`;
+  if (element("background").getAttribute("src") !== background) element("background").src = background;
+  element("messages").innerHTML = (refused ? `<p class="refused">${refused}</p>` : "") +
+    reasons.map(reason => `<p class="reason">${reason}</p>`).join("") +
+    `<p class="handling">${handling}</p>` +
+    (progress ? `<div class="progress" style="width:${progress * 100}%"></div>` : "");
+}
+element("state").innerHTML = Object.entries(states).map(([name, [title]]) => `<option value="${name}">${title}</option>`).join("");
+element("state").onchange = event => show(event.target.value);
+element("state").value = new URLSearchParams(location.search).get("state") ?? "nothing";
+show(element("state").value);
+</script>
+</body>
+</html>

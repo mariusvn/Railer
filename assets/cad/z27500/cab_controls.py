@@ -4,6 +4,7 @@ import math
 
 from ..shared.facets import FacetMesh
 from .cab_dials import DIALS
+from .cab_parts import PARTS
 from .cab_desk import kvb_cap
 from .cab_shapes import along_panel, body, cap, collar, curve, disc, knob, pane, pointer, sphere, turned_to
 
@@ -96,6 +97,30 @@ def breaker():
     return along_panel("outer_left", mesh)
 
 
+def thermal_breaker():
+    """Push button of a round breaker, pushed in. It jumps out by 6 mm and shows the white ring of its stem."""
+    mesh = FacetMesh()
+    sides, face = 18, 4.8
+    collar(mesh, "satin_plastic", 0, 0, [(-8, 6.2), (-4, 6.2)], sides)
+    collar(mesh, "needle_white", 0, 0, [(-4, 6.2), (2.6, 6.2)], sides)
+    collar(mesh, "satin_plastic", 0, 0, [(2.6, 6.2), (2.6, 6.5), (face - 0.5, 6.5), (face, 6)], sides)
+    disc(mesh, "satin_plastic", 0, 0, face, 6, sides)
+    # Rating: 10 A.
+    for x0, x1, y0, y1 in ((-2.9, -2.1, -2.5, 2.5), (-0.7, 0.1, -2.5, 2.5), (2.1, 2.9, -2.5, 2.5), (0.1, 2.1, -2.5, -1.7), (0.1, 2.1, 1.7, 2.5)):
+        mesh.polygon("needle_white", [(x0, y0, face + 0.1), (x1, y0, face + 0.1), (x1, y1, face + 0.1), (x0, y1, face + 0.1)])
+    return along_panel("breakers", mesh)
+
+
+def key_barrel():
+    """Barrel of the key switch of the lever box, with its slot."""
+    mesh = FacetMesh()
+    collar(mesh, "brass", 0, 0, [(10.4, 10.4), (11.6, 10), (12.2, 9)], 30)
+    disc(mesh, "brass", 0, 0, 12.2, 9, 30)
+    disc(mesh, "joint_shadow", 0, 2.4, 12.35, 2.6, 14)
+    mesh.box("joint_shadow", (-1.1, 1.1), (-6, 3), (12.2, 12.35), without=("bottom",))
+    return along_panel("outer_left", mesh)
+
+
 def rocker():
     """Seen from the driver, a shallow V: one half sticks out in each position."""
     mesh = FacetMesh()
@@ -152,10 +177,10 @@ GLYPH_MATERIALS = {
     "lamp_line_breaker": "lamp_amber",
     "lamp_emergency_brake": "lamp_scarlet",
     "lamp_wheel_slide": "lamp_white",
-    "lamp_line_breaker_order": "lamp_unused",
-    "lamp_traction_off": "lamp_unused",
-    "lamp_brake_released": "lamp_unused",
-    "lamp_brake_applied": "lamp_unused",
+    "lamp_line_breaker_order": "lamp_amber",
+    "lamp_traction_off": "lamp_amber",
+    "lamp_brake_released": "lamp_white",
+    "lamp_brake_applied": "lamp_scarlet",
 }
 
 
@@ -250,5 +275,14 @@ def controls():
         "screen_information": screen("outer_right", 228, 174),
         "screen_kvb": screen("centre", 79, 17),
         **needles(),
+        "button_brake_test_hold": along_panel("left", cap("satin_plastic")),
+        "button_sanding": along_panel("desk", cap("gloss_plastic", radius=13, height=3)),
+        "switch_prepare": key_barrel(),
+        "switch_line_breaker_close": breaker(),
     }
+    for part in PARTS:
+        if part.node.startswith("breaker_"):
+            meshes[part.node] = thermal_breaker()
+        elif part.node.startswith(("switch_isolate_", "switch_sanding_")):
+            meshes[part.node] = along_panel("cabinet", knob(14, 18))
     return meshes | {name: glyph(name) for name in GLYPH_MATERIALS}

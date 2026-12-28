@@ -15,6 +15,8 @@ pub enum Action {
     DirectionForward,
     DirectionReverse,
     Pantograph,
+    LineBreaker,
+    Sanding,
     LeftDoors,
     RightDoors,
     HighHorn,
@@ -23,12 +25,14 @@ pub enum Action {
     Wipers,
     Acknowledge,
     PassClosedSignal,
+    Vigilance,
     CabView,
     ExternalView,
     TracksideView,
     DrivingDisplay,
     TrainForces,
     RenderingTime,
+    TrainSystems,
     PauseMenu,
 }
 
@@ -74,7 +78,7 @@ const fn describe(
     }
 }
 
-pub const ACTIONS: [ActionDescription; 23] = [
+pub const ACTIONS: [ActionDescription; 27] = [
     describe(
         Action::IncreaseTraction,
         "Increase traction",
@@ -117,6 +121,7 @@ pub const ACTIONS: [ActionDescription; 23] = [
         KeyCode::KeyC,
         None,
     ),
+    describe(Action::Vigilance, "Vigilance", KeyCode::KeyZ, None),
     describe(
         Action::DirectionForward,
         "Direction forward",
@@ -130,6 +135,8 @@ pub const ACTIONS: [ActionDescription; 23] = [
         None,
     ),
     describe(Action::Pantograph, "Pantograph", KeyCode::KeyP, None),
+    describe(Action::LineBreaker, "Line breaker", KeyCode::KeyO, None),
+    describe(Action::Sanding, "Sanding", KeyCode::KeyX, None),
     describe(
         Action::LeftDoors,
         "Doors, left side",
@@ -182,6 +189,7 @@ pub const ACTIONS: [ActionDescription; 23] = [
     describe(Action::DrivingDisplay, "Driving display", KeyCode::F1, None),
     describe(Action::TrainForces, "Train forces", KeyCode::F2, None),
     describe(Action::RenderingTime, "Rendering time", KeyCode::F3, None),
+    describe(Action::TrainSystems, "Train systems", KeyCode::F5, None),
     describe(
         Action::PauseMenu,
         "Pause menu",
@@ -219,6 +227,8 @@ impl Action {
                 | Self::LowHorn
                 | Self::Acknowledge
                 | Self::PassClosedSignal
+                | Self::Vigilance
+                | Self::Sanding
         )
     }
 }

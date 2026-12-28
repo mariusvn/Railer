@@ -45,7 +45,6 @@ pub struct OwnTrain {
     pub train: TrainId,
     pub horn: Option<HornTone>,
     pub is_powered: bool,
-    pub is_compressor_running: bool,
     pub rain: RainSound,
     pub speed_warning: Option<SpeedWarning>,
 }
@@ -120,7 +119,7 @@ pub fn find_sources<'a>(
     sources
 }
 
-pub fn signal_value(signal: Signal, vehicle: &VehicleSound, own_train: Option<OwnTrain>) -> f64 {
+pub fn signal_value(signal: &Signal, vehicle: &VehicleSound, own_train: Option<OwnTrain>) -> f64 {
     let rain = own_train
         .map(|own_train| own_train.rain)
         .unwrap_or_default();
@@ -137,9 +136,7 @@ pub fn signal_value(signal: Signal, vehicle: &VehicleSound, own_train: Option<Ow
         Signal::PipeVenting => (-vehicle.brake_pipe_bar_per_second).max(0.0),
         Signal::Curvature => vehicle.curve_radius.map_or(0.0, |radius| 1000.0 / radius),
         Signal::Powered => as_number(own_train.is_none_or(|own_train| own_train.is_powered)),
-        Signal::Compressor => {
-            as_number(own_train.is_some_and(|own_train| own_train.is_compressor_running))
-        }
+        Signal::Compressor => as_number(vehicle.is_compressor_running),
         Signal::HornLow => as_number(horn == Some(HornTone::Low)),
         Signal::HornHigh => as_number(horn == Some(HornTone::High)),
         Signal::DoorsClosing => {
@@ -152,5 +149,6 @@ pub fn signal_value(signal: Signal, vehicle: &VehicleSound, own_train: Option<Ow
         Signal::WiperSpeed => rain.wiper_speed,
         Signal::SpeedAlarm => as_number(speed_warning == Some(SpeedWarning::Alarm)),
         Signal::SpeedControlBraking => as_number(speed_warning == Some(SpeedWarning::Braking)),
+        Signal::Value(name) => vehicle.value(name),
     }
 }

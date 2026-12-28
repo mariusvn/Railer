@@ -1,7 +1,8 @@
-//! The forces on each vehicle, taken alone: equipment, running resistance, gradient and curves.
+//! The forces on each vehicle, taken alone: its systems and wheels, running resistance, gradient and
+//! curves.
 
-use crate::equipment::EquipmentInput;
-use crate::train::{BrakeHandle, Doors, Train};
+use super::wheels;
+use crate::train::{StepConditions, Train};
 use crate::world::{World, adhesion_at};
 
 const GRAVITY: f64 = 9.81;
@@ -13,41 +14,31 @@ pub fn step(world: &mut World) {
         track,
         trains,
         rail_adhesion,
+        line_voltage_volts,
         ..
     } = world;
     for train in trains.values_mut() {
-        let mut controls = train.controls;
-        if train.is_stopped_by_safety_systems() {
-            controls.brake = BrakeHandle::Emergency;
-        }
-        if !train.are_doors_closed() {
-            controls.power = controls.power.min(0.0);
-        }
+        train.pass_train_lines();
         let train_length = train.length();
-        let reads_signals = !train.are_safety_systems_isolated;
         let Train { path, vehicles, .. } = train;
         for (index, vehicle) in vehicles.iter_mut().enumerate() {
+            vehicle.systems.step(&StepConditions {
+                speed: vehicle.speed,
+                line_voltage_volts: *line_voltage_volts,
+                is_leading: index == 0,
+                train_length,
+                vehicle_mass_kilograms: vehicle.mass_kilograms,
+                pipes_bar: &vehicle.pipes_bar,
+                train_lines: &vehicle.train_lines,
+            });
             let weight = vehicle.mass_kilograms * GRAVITY;
             let kilometres_per_hour = vehicle.speed.abs() * 3.6;
-            let grip = weight * adhesion_at(*rail_adhesion, vehicle.speed);
-            let input = EquipmentInput {
-                controls,
-                speed: vehicle.speed,
-                brake_pipe_bar: vehicle.brake_pipe_bar,
-                motor_axle_grip_newtons: grip * vehicle.motor_axle_mass_share,
-                trailer_axle_grip_newtons: grip * (1.0 - vehicle.motor_axle_mass_share),
-                moving_door_sides: vehicle.doors.as_ref().map_or(0, Doors::moving_sides),
-                train_length,
-                reads_signals: reads_signals && index == 0,
-            };
-            vehicle.status.wheel_slip = 0.0;
-            let mut driving = 0.0;
-            let mut braking = 0.0;
-            for equipment in &mut vehicle.equipment {
-                let effort = equipment.step(&input, &mut vehicle.status);
-                driving += effort.driving;
-                braking += effort.braking;
-            }
+            let (driving, braking) = wheels::transmit(
+                &mut vehicle.systems,
+                weight,
+                adhesion_at(*rail_adhesion, vehicle.speed),
+                vehicle.speed,
+            );
 
             let mut gradient = 0.0;
             let mut curvature = 0.0;

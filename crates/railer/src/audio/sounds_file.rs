@@ -5,6 +5,8 @@ use railer_sim::format::ContentFile;
 use ron::extensions::Extensions;
 use serde::Deserialize;
 
+use crate::sound_state::TrainNames;
+
 /// A level curve at or below this value, in decibels, means silence whatever the other curves say.
 pub const SILENCE_DECIBELS: f64 = -60.0;
 const LOUDEST_DECIBELS: f64 = 24.0;
@@ -62,7 +64,7 @@ pub enum LoopPlace {
     LevelCrossing,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 pub enum OneShotEvent {
     Joint,
     Switch,
@@ -79,10 +81,15 @@ pub enum OneShotEvent {
     /// The driver has to acknowledge a signal.
     SignalRepetition,
     SpeedControlBeep,
+    /// A declared value goes on, then off.
+    ValueOn(String),
+    ValueOff(String),
+    /// Sent by the train.
+    Event(String),
 }
 
 /// What a curve depends on. Those without a unit are 0 or 1.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 pub enum Signal {
     /// km/h, never negative.
     Speed,
@@ -112,6 +119,8 @@ pub enum Signal {
     /// Of the speed control: too fast, then braking by itself.
     SpeedAlarm,
     SpeedControlBraking,
+    /// A declared value: a flag or a lamp counts as 0 or 1.
+    Value(String),
 }
 
 /// Straight lines between points given as (signal, value). Constant beyond the first and the last.
@@ -123,27 +132,54 @@ struct Curve {
 }
 
 impl LoopSettings {
-    pub fn amplitude(&self, signal: impl Fn(Signal) -> f64) -> f64 {
+    pub fn amplitude(&self, signal: impl Fn(&Signal) -> f64) -> f64 {
         amplitude(self.volume_decibels, &self.level, signal)
     }
 
-    pub fn pitch(&self, signal: impl Fn(Signal) -> f64) -> f64 {
+    pub fn pitch(&self, signal: impl Fn(&Signal) -> f64) -> f64 {
         self.pitch
             .as_ref()
-            .map_or(1.0, |curve| curve.value(signal(curve.signal)))
+            .map_or(1.0, |curve| curve.value(signal(&curve.signal)))
+    }
+
+    /// The first value it follows and that the vehicle does not declare.
+    pub fn unknown_name(&self, names: &TrainNames) -> Option<&str> {
+        unknown_value(self.level.iter().chain(&self.pitch), names)
     }
 }
 
 impl OneShotSettings {
-    pub fn amplitude(&self, signal: impl Fn(Signal) -> f64) -> f64 {
+    pub fn amplitude(&self, signal: impl Fn(&Signal) -> f64) -> f64 {
         amplitude(self.volume_decibels, &self.level, signal)
+    }
+
+    /// The first value or event it needs and that the vehicle does not declare.
+    pub fn unknown_name(&self, names: &TrainNames) -> Option<&str> {
+        let unknown_event = match &self.event {
+            OneShotEvent::ValueOn(name) | OneShotEvent::ValueOff(name) => {
+                (!names.values.contains(name)).then_some(name.as_str())
+            }
+            OneShotEvent::Event(name) => (!names.events.contains(name)).then_some(name.as_str()),
+            _ => None,
+        };
+        unknown_event.or_else(|| unknown_value(&self.level, names))
     }
 }
 
-fn amplitude(volume_decibels: f64, level: &[Curve], signal: impl Fn(Signal) -> f64) -> f64 {
+fn unknown_value<'a>(
+    curves: impl IntoIterator<Item = &'a Curve>,
+    names: &TrainNames,
+) -> Option<&'a str> {
+    curves.into_iter().find_map(|curve| match &curve.signal {
+        Signal::Value(name) if !names.values.contains(name) => Some(name.as_str()),
+        _ => None,
+    })
+}
+
+fn amplitude(volume_decibels: f64, level: &[Curve], signal: impl Fn(&Signal) -> f64) -> f64 {
     let mut decibels = volume_decibels;
     for curve in level {
-        let value = curve.value(signal(curve.signal));
+        let value = curve.value(signal(&curve.signal));
         if value <= SILENCE_DECIBELS {
             return 0.0;
         }

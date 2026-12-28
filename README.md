@@ -43,6 +43,8 @@ They follow the position of the keys, so the letters below are those of a QWERTY
 | Backspace | Emergency brake | 1, 2, 3, 4 | Cab, external, trackside, free camera |
 | R, F | Forward, reverse | F1, F2, F3 | Driving display, forces, rendering time |
 | P | Pantograph | F4, Esc | Photo mode, menu |
+| O | Line breaker, held to close it | F5 | Train systems |
+| Z | Vigilance pedal | X | Sanding |
 
 ## Building from source
 

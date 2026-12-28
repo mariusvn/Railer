@@ -45,7 +45,7 @@ struct PartHit {
 pub struct CabLabel {
     /// Middle of the top of the part in the image, from (0, 0) at its top left corner to (1, 1).
     pub place: Vec2,
-    pub title: &'static str,
+    pub title: String,
     /// Empty when there is nothing to say.
     pub state: String,
     pub kind: PartKind,
@@ -120,7 +120,7 @@ impl Cab {
     }
 
     fn press(&mut self, hit: &PartHit, pointer: Vec2, train: &Train) -> PartUse {
-        let function = self.parts[hit.part].function;
+        let function = self.parts[hit.part].function.clone();
         let position = function.position(train, false);
         self.held_part = Some(HeldPart {
             part: hit.part,
@@ -138,8 +138,9 @@ impl Cab {
         let Some(mut held) = self.held_part else {
             return PartUse::Nothing;
         };
-        let function = self.parts[held.part].function;
-        let is_draggable = function.kind() == PartKind::Lever || function == PartFunction::Horn;
+        let function = self.parts[held.part].function.clone();
+        let is_draggable =
+            function.kind() == PartKind::Lever || function.represents == PartFunction::Horn;
         held.is_dragged |= pointer.distance(held.start_pointer) > DRAG_START_DISTANCE;
         let mut part_use = PartUse::Nothing;
         if is_draggable && held.is_dragged {
@@ -259,7 +260,7 @@ impl GameState {
             && let Some(hit) = cab.find_part(camera, camera.ray(pointer, aspect_ratio))
         {
             cab.hovered_part = Some(hit.part);
-            let function = cab.parts[hit.part].function;
+            let function = cab.parts[hit.part].function.clone();
             let notches = input.wheel_steps().round() as i32;
             if input.is_left_button_just_pressed() {
                 cab.press(&hit, pointer, train)
@@ -280,6 +281,11 @@ impl GameState {
         match part_use {
             PartUse::Press(action) => self.press(action),
             PartUse::Change(change) => self.change_controls(change),
+            PartUse::Move { control, position } => self
+                .simulation
+                .player_train_mut()
+                .context("there is no train to drive: start a trip first")?
+                .move_control(&control, position),
             PartUse::Nothing => Ok(()),
         }
     }
@@ -292,7 +298,7 @@ impl GameState {
     /// Clicks a button, or turns the wheel over a lever.
     pub fn click_cab_part(&mut self, node_name: &str, notches: Option<i32>) -> anyhow::Result<()> {
         let cab = self.known_cab()?;
-        let function = cab.parts[cab.part_called(node_name)?].function;
+        let function = cab.parts[cab.part_called(node_name)?].function.clone();
         let train = self
             .simulation
             .player_train()
@@ -302,7 +308,7 @@ impl GameState {
             matches!(kind, PartKind::Lever | PartKind::Button),
             "node: {node_name} only shows something, it cannot be clicked"
         );
-        let held_control = match function {
+        let held_control = match function.represents {
             PartFunction::Horn => Some("horn"),
             PartFunction::Acknowledge => Some("acknowledge"),
             PartFunction::PassClosedSignal => Some("pass_closed_signal"),
@@ -319,7 +325,11 @@ impl GameState {
             (_, None) => function.click(train),
             (_, Some(_)) => anyhow::bail!("notches: only for a lever, leave this field out"),
         };
-        self.apply(part_use)
+        // A declared button gets a short press, which lasts one step.
+        let release = matches!(function.represents, PartFunction::Control(_))
+            .then(|| function.let_go(train, false));
+        self.apply(part_use)?;
+        release.map_or(Ok(()), |release| self.apply(release))
     }
 
     /// Shows the label of a part without the pointer, until it is asked otherwise.
@@ -352,7 +362,7 @@ impl GameState {
         }
         Some(CabLabel {
             place: Vec2::new((minimum.x + maximum.x) / 2.0, minimum.y),
-            title: part.function.title(),
+            title: part.function.title().to_owned(),
             state: part.function.describe(train),
             kind: part.function.kind(),
             is_held: cab.held_part.is_some(),
@@ -395,7 +405,7 @@ mod tests {
             parts: vec![CabPart {
                 node_name: "lever_power".to_owned(),
                 node: 0,
-                function: PartFunction::PowerLever,
+                function: PartFunction::PowerLever.into(),
                 movement: Movement::Rotation {
                     axis: Vec3::X,
                     start_degrees: -30.0,

@@ -32,12 +32,14 @@ struct Alert {
     time_left: Option<f64>,
 }
 
-/// `bottom` is that of the 3D view. Returns true for as long as the mouse holds the acknowledge button
-/// down.
-pub fn show_safety_alert(context: &Context, bottom: f32, state: &GameState) -> bool {
-    let Some(alert) = current_alert(state) else {
-        return false;
-    };
+/// `bottom` is that of the 3D view. Returns where the alert is, if there is one, and whether the
+/// mouse holds its acknowledge button down.
+pub fn show_safety_alert(
+    context: &Context,
+    bottom: f32,
+    state: &GameState,
+) -> Option<(Rect, bool)> {
+    let alert = current_alert(state)?;
     let painter = context.layer_painter(LayerId::background());
     let title_font = FontId::new(TITLE_SIZE, heading_font().family);
     let title = painter.layout_no_wrap(alert.title, title_font, alert.color);
@@ -88,7 +90,7 @@ pub fn show_safety_alert(context: &Context, bottom: f32, state: &GameState) -> b
             is_button_down = show_acknowledge_button(ui, button_center, state);
         }
     });
-    is_button_down
+    Some((rect, is_button_down))
 }
 
 /// Pressed, then released: only the release counts.
@@ -97,7 +99,7 @@ fn show_acknowledge_button(ui: &Ui, center: Pos2, state: &GameState) -> bool {
     let response = ui.interact(rect, ui.make_persistent_id("acknowledge"), Sense::click());
     let is_down = response.is_pointer_button_down_on();
     let train = state.simulation.player_train();
-    let is_held = is_down || train.is_some_and(|train| train.controls.acknowledge);
+    let is_held = is_down || train.is_some_and(|train| train.controls().acknowledge);
     let (fill, border) = if is_held {
         (DARK.hover, DARK.text)
     } else if response.hovered() {
@@ -185,5 +187,8 @@ pub fn describe_reason(stop: &SafetyStop) -> &'static str {
         StopReason::TooFastBeforeLimit { .. } => "Too fast before a lower limit",
         StopReason::AboveLimit => "Above the speed limit",
         StopReason::NotAcknowledged(_) => "Signal not acknowledged",
+        StopReason::Vigilance => "Vigilance pedal not used in time",
+        StopReason::PowerLost => "Safety system lost its supply",
+        StopReason::EmergencyButton => "Emergency button pressed",
     }
 }

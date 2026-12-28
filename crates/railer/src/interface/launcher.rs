@@ -12,27 +12,32 @@ use super::style::{LIGHT, TEXT_SIZE, heading_font};
 use super::widgets::{
     ButtonKind, FIELD_HEIGHT, PRIMARY_BUTTON_WIDTH, WINDOW_PADDING, allocate_row, child_ui,
     footer_button_top, show_button, show_checkbox, show_choice, show_field_frame, show_focus,
-    show_text, show_text_in, show_text_within, show_window, text_width,
+    show_paragraph, show_text, show_text_in, show_text_within, show_window, text_width,
 };
 use crate::catalogue::{Catalogue, find_trip};
 use crate::game::{PlayerCommand, Screen};
 use crate::settings::UserSettings;
 use crate::trip_request::{
-    DEFAULT_START_TIME, IntermediateCall, Season, TripRequest, Weather, parse_clock_time,
+    DEFAULT_START_TIME, HandlingChoice, IntermediateCall, Season, TrainState, TripRequest, Weather,
+    parse_clock_time,
 };
 
-const WINDOW_SIZE: Vec2 = vec2(880.0, 561.0);
+const WINDOW_SIZE: Vec2 = vec2(880.0, 663.0);
 
 // Positions from the top left of the content of the window.
-const LIST_SIZE: Vec2 = vec2(504.0, 194.0);
+const LIST_SIZE: Vec2 = vec2(504.0, 245.0);
 const ROUTE_LIST_TOP: f32 = 37.0;
-const TRAIN_LIST_TOP: f32 = 273.0;
+const TRAIN_LIST_TOP: f32 = 324.0;
 const DIVIDER_LEFT: f32 = 528.0;
 const TRIP_LEFT: f32 = 541.0;
 const TRIP_WIDTH: f32 = 325.0;
-const STATION_LIST: (f32, f32) = (115.0, 206.0);
-const CONDITIONS_TOP: f32 = 331.0;
+const STATION_LIST: (f32, f32) = (115.0, 150.0);
+const CONDITIONS_TOP: f32 = 275.0;
 const FIELD_STEP: f32 = 36.0;
+/// Of the labels of the conditions.
+const LABEL_WIDTH: f32 = 75.0;
+/// A field with the two lines of its explanation under it.
+const EXPLAINED_FIELD_STEP: f32 = 79.0;
 
 // Columns of the lists of routes and trains.
 const LIST_HEADER_HEIGHT: f32 = 29.0;
@@ -291,6 +296,8 @@ impl Launcher {
             weather: self.weather,
             weather_conditions: None,
             safety_systems_isolated: settings.are_safety_systems_isolated,
+            train_state: settings.train_state,
+            handling: settings.handling,
         })
     }
 
@@ -430,7 +437,7 @@ impl Launcher {
         );
         is_changed |= self.show_stations(ui, stations_rect);
 
-        let time_field = field(72.0, CONDITIONS_TOP);
+        let time_field = field(LABEL_WIDTH, CONDITIONS_TOP);
         show_label(ui, time_field, "Start time");
         let text_edit = TextEdit::singleline(&mut self.start_time)
             .char_limit(5)
@@ -439,7 +446,7 @@ impl Launcher {
             .min_size(time_field.size());
         is_changed |= ui.place(time_field, text_edit).changed();
 
-        let season_field = field(72.0, CONDITIONS_TOP + FIELD_STEP);
+        let season_field = field(LABEL_WIDTH, CONDITIONS_TOP + FIELD_STEP);
         show_label(ui, season_field, "Season");
         let titles = Season::ALL.map(Season::title);
         let season = show_choice(
@@ -453,7 +460,7 @@ impl Launcher {
         if let Some(index) = season {
             self.season = Season::ALL[index];
         }
-        let weather_field = field(72.0, CONDITIONS_TOP + 2.0 * FIELD_STEP);
+        let weather_field = field(LABEL_WIDTH, CONDITIONS_TOP + 2.0 * FIELD_STEP);
         show_label(ui, weather_field, "Weather");
         let titles = Weather::ALL.map(Weather::title);
         let weather = show_choice(
@@ -468,7 +475,7 @@ impl Launcher {
             self.weather = Weather::ALL[index];
         }
 
-        let safety_field = field(72.0, CONDITIONS_TOP + 3.0 * FIELD_STEP);
+        let safety_field = field(LABEL_WIDTH, CONDITIONS_TOP + 3.0 * FIELD_STEP);
         show_label(ui, safety_field, "Safety");
         let layout = egui::Layout::left_to_right(egui::Align::Center);
         let mut safety_ui = child_ui(ui, safety_field.min, safety_field.size(), layout);
@@ -477,6 +484,41 @@ impl Launcher {
         if show_checkbox(&mut safety_ui, &mut is_active, title, &LIGHT).changed() {
             let mut settings = settings.clone();
             settings.are_safety_systems_isolated = !is_active;
+            commands.push(PlayerCommand::ChangeSettings(settings));
+        }
+
+        let state_field = field(LABEL_WIDTH, CONDITIONS_TOP + 4.0 * FIELD_STEP);
+        show_label(ui, state_field, "Train state");
+        let titles = TrainState::ALL.map(TrainState::title);
+        let train_state = show_choice(
+            ui,
+            state_field,
+            "train state",
+            settings.train_state.title(),
+            &titles,
+            |_| true,
+        );
+        show_explanation(ui, state_field, settings.train_state.explanation());
+        if let Some(index) = train_state {
+            let mut settings = settings.clone();
+            settings.train_state = TrainState::ALL[index];
+            commands.push(PlayerCommand::ChangeSettings(settings));
+        }
+        let handling_field = state_field.translate(vec2(0.0, EXPLAINED_FIELD_STEP));
+        show_label(ui, handling_field, "Handling");
+        let titles = HandlingChoice::ALL.map(HandlingChoice::title);
+        let handling = show_choice(
+            ui,
+            handling_field,
+            "handling",
+            settings.handling.title(),
+            &titles,
+            |_| true,
+        );
+        show_explanation(ui, handling_field, settings.handling.explanation());
+        if let Some(index) = handling {
+            let mut settings = settings.clone();
+            settings.handling = HandlingChoice::ALL[index];
             commands.push(PlayerCommand::ChangeSettings(settings));
         }
         if is_changed {
@@ -603,6 +645,11 @@ impl Launcher {
             commands.push(PlayerCommand::StartTrip(request));
         }
     }
+}
+
+fn show_explanation(ui: &Ui, field: Rect, text: &str) {
+    let position = field.left_bottom() + vec2(0.0, 4.0);
+    show_paragraph(ui, position, field.width(), text, LIGHT.muted);
 }
 
 fn list_rect(content: Rect, top: f32) -> Rect {

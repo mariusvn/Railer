@@ -35,6 +35,7 @@ mod sound_state;
 mod streaming;
 mod terrain;
 mod track_mesh;
+mod train_modules;
 mod trip_request;
 mod vegetation;
 mod vehicle_animation;

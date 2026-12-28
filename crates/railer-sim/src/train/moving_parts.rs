@@ -1,13 +1,9 @@
 //! Parts that move without any effect on the train: only the image needs them.
 
-use super::{Doors, DriverControls, WiperSpeed};
-use crate::equipment::approach;
-use crate::format::track::Side;
+use super::WiperSpeed;
 use crate::world::STEP_SECONDS;
 
 // Estimated, like the other durations of this file.
-const PANTOGRAPH_RISE_SECONDS: f64 = 6.0;
-const PANTOGRAPH_LOWERING_SECONDS: f64 = 4.0;
 /// There and back.
 const SLOW_WIPER_CYCLE_SECONDS: f64 = 1.8;
 const FAST_WIPER_CYCLE_SECONDS: f64 = 1.1;
@@ -22,6 +18,15 @@ pub struct PartPositions {
     /// Up to the contact wire.
     pub pantograph: f64,
     pub wipers: f64,
+}
+
+/// What a vehicle publishes about its moving parts. Missing keeps the part where it is.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct PublishedParts {
+    pub left_doors: Option<f64>,
+    pub right_doors: Option<f64>,
+    /// Of the pantograph.
+    pub pantograph: Option<f64>,
 }
 
 pub struct MovingParts {
@@ -49,31 +54,20 @@ impl Default for MovingParts {
 impl MovingParts {
     pub(crate) fn step(
         &mut self,
-        controls: &DriverControls,
-        doors: Option<&Doors>,
+        published: PublishedParts,
+        wipers: WiperSpeed,
         is_leading_vehicle: bool,
     ) {
         self.previous = self.current;
-        if let Some(doors) = doors {
-            self.current.left_doors = doors.openness(Side::Left);
-            self.current.right_doors = doors.openness(Side::Right);
-        }
-
-        let (target, travel_seconds) = if controls.pantograph_raised {
-            (1.0, PANTOGRAPH_RISE_SECONDS)
-        } else {
-            (0.0, PANTOGRAPH_LOWERING_SECONDS)
-        };
-        let largest_change = STEP_SECONDS / travel_seconds;
-        self.current.pantograph = approach(self.current.pantograph, target, largest_change);
+        self.copy(published);
 
         self.seconds += STEP_SECONDS;
         // Wipers that are switched off finish their cycle.
-        let is_wiping = controls.wipers != WiperSpeed::Off && is_leading_vehicle;
+        let is_wiping = wipers != WiperSpeed::Off && is_leading_vehicle;
         let is_moving = is_wiping || self.wiper_phase > 0.0;
         if is_moving {
             self.wiper_phase += STEP_SECONDS
-                / match controls.wipers {
+                / match wipers {
                     WiperSpeed::Off | WiperSpeed::Slow => SLOW_WIPER_CYCLE_SECONDS,
                     WiperSpeed::Fast => FAST_WIPER_CYCLE_SECONDS,
                 };
@@ -113,10 +107,17 @@ impl MovingParts {
         self.wiped_at.map(|wiped_at| self.seconds - wiped_at)
     }
 
-    /// Straight to where the controls lead, for a train that was just placed.
-    pub(super) fn settle(&mut self, controls: &DriverControls) {
-        self.current.pantograph = f64::from(controls.pantograph_raised);
+    /// Straight to where the parts are, for a train that was just placed.
+    pub(super) fn settle(&mut self, published: PublishedParts) {
+        self.copy(published);
         self.previous = self.current;
+    }
+
+    fn copy(&mut self, published: PublishedParts) {
+        let current = &mut self.current;
+        current.left_doors = published.left_doors.unwrap_or(current.left_doors);
+        current.right_doors = published.right_doors.unwrap_or(current.right_doors);
+        current.pantograph = published.pantograph.unwrap_or(current.pantograph);
     }
 
     /// `progress` goes from 0, the previous step, to 1, the current one.
@@ -142,12 +143,8 @@ mod tests {
     fn wipers_leave_no_gap_and_park_when_switched_off() {
         let mut parts = MovingParts::default();
         let mut run = |wipers, seconds: f64| {
-            let controls = DriverControls {
-                wipers,
-                ..Default::default()
-            };
             for _ in 0..(seconds / STEP_SECONDS).round() as usize {
-                parts.step(&controls, None, true);
+                parts.step(PublishedParts::default(), wipers, true);
             }
             (parts.current.wipers, parts.seconds_since_wiped())
         };

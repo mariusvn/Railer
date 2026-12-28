@@ -5,7 +5,6 @@
 //! track in the first and the last group, muffled by the car body when the listener is in the cab.
 
 mod acoustics;
-mod compressor;
 mod library;
 #[cfg(test)]
 mod offline;
@@ -32,12 +31,12 @@ use kira::track::{MainTrackBuilder, TrackBuilder, TrackHandle};
 use kira::{AudioManager, AudioManagerSettings, Capacities, Tween};
 use railer_sim::train::TrainId;
 
+use crate::catalogue::TRAINS_FOLDER;
 use crate::sound_state::{Bell, Listener, SoundState, VehicleSound};
 use acoustics::{Ear, HIGHEST_CUTOFF, SPEED_OF_SOUND, distance_gain};
-use compressor::Compressor;
 use library::Library;
 use one_shots::{OneShot, find_one_shots};
-use sounds_file::{LoopPlace, OneShotEvent, SILENCE_DECIBELS};
+use sounds_file::{LoopPlace, OneShotEvent, SILENCE_DECIBELS, Signal};
 use sources::{EmitterKey, OwnTrain, Source, find_sources, signal_value};
 use voices::{Emitter, FOLLOW, LoopVoice, decibels, play_once};
 
@@ -95,7 +94,9 @@ impl Audio {
         if engine.is_some() {
             std::thread::spawn(move || {
                 // Fails when the game closes before the end.
-                let _ = library_sender.send(Library::load(&sounds_directory));
+                let mut library = Library::load(&sounds_directory);
+                library.add_train_folders(Path::new(TRAINS_FOLDER));
+                let _ = library_sender.send(library);
             });
         }
         Self { engine }
@@ -149,9 +150,10 @@ struct Engine<B: Backend> {
     ambient_voices: HashMap<(usize, usize), LoopVoice>,
     /// By level crossing.
     bells: HashMap<u32, Emitter>,
-    compressor: Compressor,
     /// Those whose brake pipe is being emptied by an emergency braking.
     venting_vehicles: HashSet<(TrainId, usize)>,
+    /// By set and vehicle folder: their names were already compared.
+    checked_sets: Vec<(usize, String)>,
     /// Never the same start or pitch twice in a row, yet always the same for the same trip.
     variation_count: u32,
 }
@@ -206,8 +208,8 @@ where
             emitters: HashMap::new(),
             ambient_voices: HashMap::new(),
             bells: HashMap::new(),
-            compressor: Compressor::default(),
             venting_vehicles: HashSet::new(),
+            checked_sets: Vec::new(),
             variation_count: 0,
         })
     }
@@ -258,25 +260,36 @@ impl<B: Backend> Engine<B> {
         // shortcut: the player's train is the first one, until `SoundState` names it for AI traffic.
         let first_vehicle = state.vehicles.first();
         let is_powered = state.is_pantograph_raised && state.is_line_breaker_closed;
-        let has_compressor_stopped = first_vehicle.is_some_and(|vehicle| {
-            let cylinder_filling = vehicle.brake_cylinder_bar_per_second.max(0.0);
-            self.compressor
-                .update(is_powered, cylinder_filling, elapsed_seconds)
-        });
         let own_train = first_vehicle.map(|vehicle| OwnTrain {
             train: vehicle.train,
             horn: state.horn,
             is_powered,
-            is_compressor_running: self.compressor.is_running,
             rain: state.rain,
             speed_warning: state.speed_warning,
         });
 
+        self.check_names(&library, &state.vehicles);
         self.update_emitters(&library, state, own_train, &ear);
         self.update_ambient_voices(&library, first_vehicle, own_train);
         self.update_bells(&library, &state.bells, &ear);
-        for one_shot in find_one_shots(state, has_compressor_stopped, &mut self.venting_vehicles) {
+        for one_shot in find_one_shots(state, &mut self.venting_vehicles) {
             self.play_one_shot(&library, &one_shot, own_train, &ear);
+        }
+    }
+
+    fn check_names(&mut self, library: &Library, vehicles: &[VehicleSound]) {
+        for vehicle in vehicles {
+            let sets = [library.set_of_vehicle(&vehicle.sounds), library.rain_set()];
+            for set in sets.into_iter().flatten() {
+                let is_checked = self
+                    .checked_sets
+                    .iter()
+                    .any(|(checked, folder)| *checked == set && *folder == vehicle.sounds);
+                if !is_checked {
+                    library.sets[set].report_unknown_names(&vehicle.sounds, &vehicle.names);
+                    self.checked_sets.push((set, vehicle.sounds.clone()));
+                }
+            }
         }
     }
 
@@ -377,9 +390,11 @@ impl<B: Backend> Engine<B> {
                 let gain = distance_gain(heard.distance);
                 direction += heard.relative_position.normalize_or_zero() * gain * gain;
                 nearest_distance = nearest_distance.min(heard.distance);
-                let signal = |signal| signal_value(signal, source.vehicle, own_train);
+                let signal = |signal: &Signal| signal_value(signal, source.vehicle, own_train);
                 for (index, (settings, _)) in loops.iter().enumerate() {
-                    if source.place.has_loop(&settings.place) {
+                    if source.place.has_loop(&settings.place)
+                        && settings.unknown_name(&source.vehicle.names).is_none()
+                    {
                         let energy = (settings.amplitude(signal) * gain).powi(2);
                         energies[index] += energy;
                         weighted_pitches[index] += energy * settings.pitch(signal) * heard.doppler;
@@ -442,10 +457,13 @@ impl<B: Backend> Engine<B> {
         let rain_set = library.rain_set();
         self.ambient_voices
             .retain(|&(set, _), _| [cab_set, generic_set, rain_set].contains(&Some(set)));
-        let signal = |signal| signal_value(signal, vehicle, own_train);
+        let signal = |signal: &Signal| signal_value(signal, vehicle, own_train);
         for (set_index, set) in library.sets.iter().enumerate() {
             for (loop_index, (settings, sound)) in set.loops.iter().enumerate() {
                 let is_of_cab = [cab_set, rain_set].contains(&Some(set_index));
+                if settings.unknown_name(&vehicle.names).is_some() {
+                    continue;
+                }
                 let (track, presence) = match settings.place {
                     LoopPlace::InsideCab if is_of_cab => {
                         (&mut self.own_train.group, self.cab_presence)
@@ -549,7 +567,10 @@ impl<B: Backend> Engine<B> {
             &self.clock,
             self.smooth_clock + SCHEDULING_DELAY_MILLISECONDS + delay_seconds * 1000.0,
         );
-        for (settings, sound) in library.sets[set_index].one_shots(one_shot.event) {
+        for (settings, sound) in library.sets[set_index].one_shots(&one_shot.event) {
+            if settings.unknown_name(&vehicle.names).is_some() {
+                continue;
+            }
             let amplitude = settings.amplitude(|signal| signal_value(signal, vehicle, own_train));
             let volume = decibels(amplitude * distance_gain(heard.distance));
             if f64::from(volume) <= SILENCE_DECIBELS {
@@ -589,7 +610,10 @@ impl<B: Backend> Engine<B> {
         let Some(set_index) = set_index else {
             return;
         };
-        for (settings, sound) in library.sets[set_index].one_shots(one_shot.event) {
+        for (settings, sound) in library.sets[set_index].one_shots(&one_shot.event) {
+            if settings.unknown_name(&one_shot.vehicle.names).is_some() {
+                continue;
+            }
             let amplitude =
                 settings.amplitude(|signal| signal_value(signal, one_shot.vehicle, own_train));
             let volume = decibels(amplitude * self.cab_presence);

@@ -10,6 +10,8 @@ const LARGEST_VEHICLE_COUNT: u32 = 200;
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConsistFile {
+    /// Left out inside `train.ron`.
+    #[serde(default)]
     pub version: u32,
     pub name: String,
     pub vehicles: Vec<ConsistEntry>,

@@ -9,7 +9,7 @@ use egui::{
 };
 
 use super::style::{DARK, heading_font};
-use super::tool_panel::{show_section, show_tool_panel};
+use super::tool_panel::{PANEL_WIDTH, show_section, show_tool_panel};
 use super::widgets::{allocate_row, child_ui, show_checkbox, show_slider, show_text};
 use crate::renderer::{
     ActiveProfile, GPU_BUDGET_MILLISECONDS, PROFILE_VALUES, Renderer, WhenOff, list_profiles,
@@ -60,12 +60,20 @@ impl DebugPanel {
         let frame_milliseconds = previous + (last_frame - previous) * SMOOTHING;
         self.frame_milliseconds = Some(frame_milliseconds);
 
-        show_tool_panel(context, "Rendering", top_right, largest_height, |ui| {
-            show_section(ui, |ui| show_passes(ui, frame_milliseconds, renderer));
-            show_section(ui, |ui| show_cpu_steps(ui, renderer));
-            show_section(ui, |ui| show_settings(ui, renderer));
-            show_problems(ui, renderer);
-        })
+        show_tool_panel(
+            context,
+            "Rendering",
+            PANEL_WIDTH,
+            top_right,
+            largest_height,
+            |_, _| {},
+            |ui| {
+                show_section(ui, |ui| show_passes(ui, frame_milliseconds, renderer));
+                show_section(ui, |ui| show_cpu_steps(ui, renderer));
+                show_section(ui, |ui| show_settings(ui, renderer));
+                show_problems(ui, renderer);
+            },
+        )
     }
 }
 

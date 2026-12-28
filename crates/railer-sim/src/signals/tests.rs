@@ -5,6 +5,7 @@ use crate::format::track::{PlatformId, SegmentId, TrackFile};
 use crate::format::vehicle::VehicleFile;
 use crate::format::{parse, read_file};
 use crate::track::{Direction, TrackPosition};
+use crate::train::{DrivenBy, Handling, StartState, TrainStart};
 use crate::trip::{PlatformCall, Trip};
 use crate::world::World;
 
@@ -89,7 +90,14 @@ fn world() -> World {
 
 fn train(path: Path, front_distance: f64) -> Train {
     let vehicle: VehicleFile = read_file(&content("vehicles/z27500/vehicle.ron")).unwrap();
-    Train::new(path, front_distance, &[&vehicle]).unwrap()
+    let start = TrainStart {
+        driven_by: DrivenBy::Player,
+        state: StartState::Cold,
+        handling: Handling::Manual,
+        speed: 0.0,
+        is_service_brake_applied: false,
+    };
+    Train::new(path, front_distance, &[&vehicle], &start).unwrap()
 }
 
 fn path(world: &World, from: u32, direction: Direction, to: u32) -> Path {

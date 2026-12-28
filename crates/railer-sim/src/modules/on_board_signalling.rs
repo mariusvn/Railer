@@ -1,13 +1,13 @@
 //! Gives a train what it reads on the track, when it passes a signal or a sign and never before. The
-//! equipment of the leading vehicle does the rest.
+//! leading vehicle does the rest.
 
-use crate::equipment::{NextSignalBalises, SignalBalises, SpeedZone, TracksideMessage};
 use crate::format::signalling::Aspect;
 use crate::format::track::SignKind;
 use crate::signals::Signalling;
 use crate::track::{Path, PathSection, Track};
 use crate::train::Train;
 use crate::world::{Event, World};
+use railer_train::{NextSignalBalises, SignalBalises, SpeedZone, TracksideMessage};
 
 /// Metres between a sign and the change of limit it goes with, at most.
 const SIGN_TOLERANCE: f64 = 100.0;
@@ -68,9 +68,7 @@ pub fn step(world: &mut World) {
 }
 
 fn send(train: &mut Train, message: &TracksideMessage) {
-    for equipment in &mut train.vehicles[0].equipment {
-        equipment.receive(message);
-    }
+    train.vehicles[0].systems.receive(message);
 }
 
 fn signal_balises(

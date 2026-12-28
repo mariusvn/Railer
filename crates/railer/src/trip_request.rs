@@ -3,7 +3,9 @@
 use anyhow::{Context, ensure};
 use railer_sim::format::route::RouteFile;
 use railer_sim::format::track::PlatformId;
+use railer_sim::train::StartState;
 use railer_sim::trip::PlatformCall;
+use railer_train::Handling;
 use serde::{Deserialize, Serialize};
 
 use crate::renderer::UniversalTime;
@@ -18,7 +20,7 @@ const YEAR: i32 = 2026;
 pub struct TripRequest {
     /// Folder of `content/routes`.
     pub route: String,
-    /// File of `content/consists`, without its extension.
+    /// File of `content/consists` without its extension, or `<train folder>/<index of the consist>`.
     pub train: String,
     pub origin: PlatformId,
     pub destination: PlatformId,
@@ -37,6 +39,28 @@ pub struct TripRequest {
     /// Turns off the signal repetition and the speed control.
     #[serde(default)]
     pub safety_systems_isolated: bool,
+    #[serde(default)]
+    pub train_state: TrainState,
+    #[serde(default)]
+    pub handling: HandlingChoice,
+}
+
+/// How the train stands when the trip starts.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrainState {
+    #[default]
+    Ready,
+    Cold,
+}
+
+/// Who does the start-up and the resets: the train, or the driver.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandlingChoice {
+    #[default]
+    Easy,
+    Manual,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -161,6 +185,56 @@ impl Weather {
             Self::Cloudy => "Cloudy",
             Self::Rain => "Rain",
             Self::Fog => "Fog",
+        }
+    }
+}
+
+impl TrainState {
+    pub const ALL: [Self; 2] = [Self::Ready, Self::Cold];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Ready => "Ready",
+            Self::Cold => "Cold",
+        }
+    }
+
+    pub fn explanation(self) -> &'static str {
+        match self {
+            Self::Ready => "The train is already started up: you can leave at once.",
+            Self::Cold => "Everything is off: the train has to be started up first.",
+        }
+    }
+
+    pub fn start_state(self) -> StartState {
+        match self {
+            Self::Ready => StartState::Ready,
+            Self::Cold => StartState::Cold,
+        }
+    }
+}
+
+impl HandlingChoice {
+    pub const ALL: [Self; 2] = [Self::Easy, Self::Manual];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Easy => "Easy",
+            Self::Manual => "Manual",
+        }
+    }
+
+    pub fn explanation(self) -> &'static str {
+        match self {
+            Self::Easy => "The train does its start-up and resets by itself.",
+            Self::Manual => "You work every switch and breaker yourself.",
+        }
+    }
+
+    pub fn handling(self) -> Handling {
+        match self {
+            Self::Easy => Handling::Easy,
+            Self::Manual => Handling::Manual,
         }
     }
 }

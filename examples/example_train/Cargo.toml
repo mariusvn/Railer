@@ -1,0 +1,15 @@
+[package]
+name = "example-train"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+# Its own workspace: it is built for WASM, apart from the game.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+railer-train = { path = "../../crates/railer-train" }
+railer-train-wasm = { path = "../../crates/railer-train-wasm" }

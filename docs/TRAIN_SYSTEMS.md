@@ -2,7 +2,7 @@
 
 Goal: each train brings **its own simulation**, made of its own classes (battery, breakers, compressor, tanks...). The game only knows a contract. Opening the breaker of the compressor then has consequences because the machinery is simulated, not because a line of the game says so.
 
-This page lists the work on the **game side**, from a reading of the code on 2026-12-28. Nothing below is written yet. The systems of the Z 27500 themselves come later, in the module of that train: see [vehicles/z27500-systems.md](vehicles/z27500-systems.md). That research changed this page: several pipes, forces by group of wheels, and sand.
+This page lists the work on the **game side**, from a reading of the code on 2026-12-28. Steps A to D are written, see [Order of work](#order-of-work); the "Today" paragraphs describe the code before them, and authors read [TRAIN_AUTHORING.md](TRAIN_AUTHORING.md). The systems of the Z 27500 themselves come later, in the module of that train: see [vehicles/z27500-systems.md](vehicles/z27500-systems.md). That research changed this page: several pipes, forces by group of wheels, and sand.
 
 ## Decisions
 
@@ -130,7 +130,7 @@ These have to move to the module of the train:
 
 The game keeps the wave that travels along the brake pipe. Today it only starts from the front: any vehicle must be able to empty its section, for an emergency valve or a broken pipe.
 
-**One pipe is not enough.** The Z 27500, like most passenger trains, also couples a main reservoir pipe, which feeds the whole train. A vehicle therefore declares its pipes by name, with their volume, and the game joins those of the same name. A wagon only has `brake_pipe`. During step B, only this one exists and it keeps its present behaviour, so that the tests stay comparable.
+**One pipe is not enough.** The Z 27500, like most passenger trains, also couples a main reservoir pipe, which feeds the whole train. A vehicle therefore declares its pipes by name, with their volume, and the game joins those of the same name. A wagon only has `brake_pipe`. During step B, only this one exists and it keeps its present behaviour, so that the tests stay comparable. One difference comes from the contract itself: a train answers through its output, so the driver's brake valve acts on the pipe one step, 10 ms, later than before. On the recorded drive that is at most 0.32 m and 0.01 m/s.
 
 **Ends of a pipe.** An end without a neighbour is closed. If a train splits, both ends are open to the air, and both halves brake. A vehicle without a pipe of that name interrupts it.
 
@@ -184,7 +184,7 @@ trains/<train>/
   simulation.wasm    only for a train with its own systems
 ```
 
-In our repository, large files stay outside git, so the packaging tool assembles this folder. A train that cannot be read is listed with its error, as today, and never prevents the game from starting.
+Our own trains stay in `content/` and `content-packs/`, and the game reads both places, so nothing has to be assembled. A train that cannot be read is listed with its error, as today, and never prevents the game from starting.
 
 ### 11. Loading the code of a train
 
@@ -194,7 +194,7 @@ In our repository, large files stay outside git, so the packaging tool assembles
 - A module that crashes or never answers is stopped, with a message that names the train. Its brakes are gone with it, so **the game itself slows the vehicle down** at a fixed rate until it stands still.
 - "Never answers" means an endless loop, which would freeze the whole game. The limit is a number of instructions, far above what any real train needs, and not a time, which would depend on the computer.
 - The same Z 27500 code, native and as WASM, must give the same results within a small tolerance. Exponentials and the like may differ in the last digits between the two.
-- **Not measured yet: the cost of WASM** at 100 steps per second. One small test comes with the contract, only to know that the technique itself is fast enough.
+- **Cost of WASM**, measured on 2026-12-28 with the simple Z 27500: 0.48 µs per step with the limit on instructions, against 0.27 µs as native code, and the same results to the last bit. A step lasts 10,000 µs.
 
 ### 12. Seeing and testing the systems
 
@@ -239,7 +239,7 @@ Two consequences for the game:
 | Step | Content | Done when |
 |---|---|---|
 | A | Contract, declared controls and values (1, 2, 3), WASM cost test | An example vehicle of a few lines pulls and brakes through the contract, one that returns nonsense is stopped cleanly, and the cost of WASM is known |
-| B | Present equipment kept as the simple version, behind the contract (13, 14). Rules of the train moved out of the game (4, 5, 8, 9). Then train lines and named pipes | The recorded drive is identical, the three existing test files pass, and the modules of `railer-sim` go through the contract only |
+| B | Present equipment kept as the simple version, behind the contract (13, 14). Rules of the train moved out of the game (4, 5, 8, 9). Then train lines and named pipes | The recorded drive is identical, apart from the 10 ms of the brake valve (see 5), the three existing test files pass, and the modules of `railer-sim` go through the contract only |
 | C | Cab, sounds, animations by name, voltage from the track, control API (6, 7, 12) | A switch and a lamp unknown to the game work with files and train code only |
 | D | Single folder and loading of WASM trains (10, 11) | A train dropped in the folder appears in the launcher and drives, without recompiling |
 

@@ -137,7 +137,8 @@ def left_instruments(level):
     for name, radius in (("main_reservoir", 48.5), ("brake_pipe", 60.5), ("brake_cylinder", 44)):
         gauge(mesh, BY_NAME[name], radius, level)
     fixed_button(mesh, -161, -94, "button_blue", level)
-    fixed_button(mesh, -39, -96, "satin_plastic", level)
+    # BP(FIEF): its cap moves.
+    bezel(mesh, -39, -96, level)
     if not level:
         mesh.add(knob().mapped(lambda p: (32 + p[0], -97 + p[1], 1.5 + p[2])))
         for u, v in ((-249, 326), (-207, -136), (200, 130), (182, -139)):
@@ -351,7 +352,9 @@ def door_buttons(mesh, left, right, square, v, moving, level):
     plate(mesh, "moulded_plastic", 25.4, 25.4, 2.4, 1, 14, square, v)
 
 
-SWITCH_ROWS = ((-76, (-88, -63, -38, -13, 12, 37)), (-140, (-84, -59, -34, 16, 41, 66)))
+SWITCH_ROWS = ((-76, (-88, -63, -38, -13, 12, 37)), (-140, (-84, -59, -34, -9, 16, 41, 66)))
+# Places of the levers that the game moves, as (v, u): BL DJ and ENCL DJ.
+MOVING_LEVERS = ((-76, -38), (-140, -9))
 
 
 def flip_switch(mesh, u, v, lean):
@@ -374,19 +377,14 @@ def switch_box(mesh, level):
         for u in places:
             frame(mesh, "satin_plastic", [(22, 43, 8), (22, 43, 9.4), (21, 42, 10.2), (16.6, 37.6, 10.2), (15.6, 36.6, 8.3)], 2.4, 2, u, v)
             pane(mesh, 15.6, 36.6, 8.3, u, v, "joint_shadow")
-            if (v, u) != (-76, -38):
+            if (v, u) not in MOVING_LEVERS:
                 flip_switch(mesh, u, v, -1)
             # Ribs of the guard between two levers.
             for side in (-1, 1):
                 mesh.box("satin_plastic", (u + side * 9.4 - 0.8, u + side * 9.4 + 0.8), (v - 14, v + 14), (10, 15), without=("bottom",))
-    for u, v in ((-9, -140), (91, -140)):
-        plate(mesh, "switch_plastic", 20, 40, 1.6, 8, 9.6, u, v)
-    # Key switch: a barrel in a milled ring.
+    plate(mesh, "switch_plastic", 20, 40, 1.6, 8, 9.6, 91, -140)
+    # Key switch: the milled ring around its barrel, which moves (switch_prepare).
     collar(mesh, "chrome", 70, -82, [(8, 14), (9.6, 14), (10.4, 13), (10.4, 10.4)], 36)
-    collar(mesh, "brass", 70, -82, [(10.4, 10.4), (11.6, 10), (12.2, 9)], 30)
-    disc(mesh, "brass", 70, -82, 12.2, 9, 30)
-    disc(mesh, "joint_shadow", 70, -79.6, 12.35, 2.6, 14)
-    mesh.box("joint_shadow", (68.9, 71.1), (-88, -79), (12.2, 12.35), without=("bottom",))
     for u, v in ((-114, -53), (100, -53), (100, -155), (-114, -155)):
         screw(mesh, u, v, 8, 3.6, "brass")
 
@@ -474,8 +472,9 @@ def desk_fittings(level):
     mesh.turned("button_white", "z", (-527, -312, 0), [(7.6, 0), (7.6, 26), (13, 25.4), (15, 23.6), (15, 0)], 40)
     for side in (-1, 1):
         screw(mesh, -527 + side * 33, -312 + side * 13, 7.6, 4.6)
-    for u, v in ((-318, -254), (-424, -398)):
-        fixed_button(mesh, u, v, "gloss_plastic", 0, 13, 3)
+    fixed_button(mesh, -318, -254, "gloss_plastic", 0, 13, 3)
+    # BP-SA: its cap moves.
+    bezel(mesh, -424, -398, 0, 18.5, 13.5)
     bezel(mesh, 313, -261, 0, 20, 14.5)
     mesh.turned("satin_plastic", "z", (310, -140, 0), [(0, 0), (0, 29), (2.4, 29), (4, 27.6), (5.6, 23), (5.6, 0)], 40)
     # Bearing of the reverser.

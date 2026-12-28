@@ -204,8 +204,12 @@ mod tests {
     use crate::format::read_file;
     use crate::format::track::{SegmentId, Side};
     use crate::format::vehicle::VehicleFile;
-    use crate::train::{BrakeHandle, DoorState, DriverControls, Reverser, Train, TrainId};
+    use crate::train::{
+        BrakeHandle, DoorState, DrivenBy, DriverControls, Handling, Reverser, StartState, Train,
+        TrainId, TrainStart,
+    };
     use crate::world::World;
+    use railer_train::names::controls;
 
     const WEST_END: u32 = 1;
     const LOOP_TRACK_1: u32 = 2;
@@ -292,9 +296,16 @@ mod tests {
             trip.path.clone(),
             trip.start_distance().unwrap(),
             &[&vehicle],
+            &TrainStart {
+                driven_by: DrivenBy::Player,
+                state: StartState::Cold,
+                handling: Handling::Manual,
+                speed: 0.0,
+                is_service_brake_applied: false,
+            },
         )
         .unwrap();
-        train.controls = DriverControls {
+        let driving = DriverControls {
             power: 1.0,
             brake: BrakeHandle::Release,
             reverser: Reverser::Forward,
@@ -302,7 +313,8 @@ mod tests {
             line_breaker_closed: true,
             ..Default::default()
         };
-        train.set_doors(Side::Left, true).unwrap();
+        train.set_controls(&driving).unwrap();
+        train.move_control(controls::DOORS_LEFT, 1.0).unwrap();
         world.trains.insert(id, train);
 
         let run = |world: &mut World, seconds: u32| {
@@ -325,10 +337,14 @@ mod tests {
         assert_eq!(assessment.stop_index, 0);
         assert!((assessment.distance_to_end - START_MARGIN).abs() < 0.01);
 
-        train.set_doors(Side::Left, false).unwrap();
+        train.move_control(controls::DOORS_LEFT, 0.0).unwrap();
         run(&mut world, 30);
         let train = world.trains.get_mut(&id).unwrap();
         assert!(train.speed() > 5.0 / 3.6, "{}", train.speed());
-        assert!(train.set_doors(Side::Right, true).is_err());
+        train.move_control(controls::DOORS_RIGHT, 1.0).unwrap();
+        run(&mut world, 1);
+        let train = world.trains.get_mut(&id).unwrap();
+        assert_eq!(train.door_state(Side::Right), Some(DoorState::Closed));
+        assert!(train.take_refusal().is_some());
     }
 }

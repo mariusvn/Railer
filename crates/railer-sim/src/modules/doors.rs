@@ -1,18 +1,14 @@
-//! Opens and closes the doors, then moves the parts that only show. `vehicle_forces` cuts the
-//! traction until all the doors are closed.
+//! Moves the parts that only show: the doors and the pantograph follow what the vehicles publish, the
+//! wipers belong to the game.
 
 use crate::world::World;
 
 pub fn step(world: &mut World) {
     for train in world.trains.values_mut() {
+        let wipers = train.vehicles[0].systems.wiper_speed();
         for (index, vehicle) in train.vehicles.iter_mut().enumerate() {
-            if let Some(doors) = &mut vehicle.doors {
-                doors.step();
-            }
-            let doors = vehicle.doors.as_ref();
-            vehicle
-                .moving_parts
-                .step(&train.controls, doors, index == 0);
+            let published = vehicle.systems.published_parts();
+            vehicle.moving_parts.step(published, wipers, index == 0);
         }
     }
 }

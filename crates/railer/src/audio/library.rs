@@ -1,13 +1,16 @@
 //! The sounds of every vehicle, read once when the game starts.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::ensure;
 use kira::sound::static_sound::StaticSoundData;
 use railer_sim::format::read_file;
 
 use super::sounds_file::{LoopSettings, OneShotEvent, OneShotSettings, SoundsFile};
+use crate::catalogue::TRAINS_FOLDER;
+use crate::simulation::ensure_content_name;
+use crate::sound_state::TrainNames;
 
 /// For the vehicles without a folder of their own, and for the surroundings.
 const GENERIC_SET: &str = "generic";
@@ -20,9 +23,10 @@ pub struct Library {
     pub sets: Vec<SoundSet>,
 }
 
-/// A folder of `content-packs/sounds`.
+/// A folder of `content-packs/sounds`, or the sounds of a train folder.
 pub struct SoundSet {
     name: String,
+    settings_path: PathBuf,
     pub loops: Vec<(LoopSettings, StaticSoundData)>,
     one_shots: Vec<(OneShotSettings, StaticSoundData)>,
 }
@@ -43,48 +47,34 @@ impl Library {
         let mut files = HashMap::new();
         let mut sets = Vec::new();
         for directory in entries.flatten().map(|entry| entry.path()) {
-            let settings_path = directory.join(SETTINGS_FILE);
-            if !settings_path.is_file() {
-                continue;
-            }
-            let settings: SoundsFile = match read_file(&settings_path) {
-                Ok(settings) => settings,
-                Err(error) => {
-                    log::warn!("sounds left out: {error:#}");
-                    continue;
-                }
-            };
-            let mut find_sound = |file: &str| {
+            let name = directory.file_name().unwrap_or_default();
+            let name = name.to_string_lossy().into_owned();
+            sets.extend(SoundSet::read(name, &directory, |file| {
                 files
                     .entry(file.to_owned())
                     .or_insert_with(|| load_sound(&sounds_directory.join(file)))
                     .clone()
-            };
-            sets.push(SoundSet {
-                name: directory
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned(),
-                loops: settings
-                    .loops
-                    .into_iter()
-                    .filter_map(|settings| {
-                        let sound = find_sound(&settings.file)?;
-                        Some((settings, sound))
-                    })
-                    .collect(),
-                one_shots: settings
-                    .one_shots
-                    .into_iter()
-                    .filter_map(|settings| {
-                        let sound = find_sound(&settings.file)?;
-                        Some((settings, sound))
-                    })
-                    .collect(),
-            });
+            }));
         }
         Self { sets }
+    }
+
+    /// Adds the set of each train folder that has one, named `trains/<train>`. Its sounds are in the
+    /// folder of the train.
+    pub fn add_train_folders(&mut self, trains_directory: &Path) {
+        let Ok(entries) = std::fs::read_dir(trains_directory) else {
+            return;
+        };
+        for directory in entries.flatten().map(|entry| entry.path()) {
+            let folder = directory.file_name().and_then(|name| name.to_str());
+            let Some(folder) = folder.filter(|folder| ensure_content_name(folder).is_ok()) else {
+                continue;
+            };
+            let name = format!("{TRAINS_FOLDER}/{folder}");
+            self.sets.extend(SoundSet::read(name, &directory, |file| {
+                load_sound(&directory.join(file))
+            }));
+        }
     }
 
     /// Index in `sets` of the sounds of a vehicle.
@@ -106,13 +96,66 @@ impl Library {
 }
 
 impl SoundSet {
-    pub fn one_shots(
-        &self,
-        event: OneShotEvent,
-    ) -> impl Iterator<Item = &(OneShotSettings, StaticSoundData)> {
+    /// None without a valid `sounds.ron` in the folder.
+    fn read(
+        name: String,
+        directory: &Path,
+        mut find_sound: impl FnMut(&str) -> Option<StaticSoundData>,
+    ) -> Option<Self> {
+        let settings_path = directory.join(SETTINGS_FILE);
+        if !settings_path.is_file() {
+            return None;
+        }
+        let settings: SoundsFile = read_file(&settings_path)
+            .inspect_err(|error| log::warn!("sounds left out: {error:#}"))
+            .ok()?;
+        Some(Self {
+            name,
+            settings_path,
+            loops: settings
+                .loops
+                .into_iter()
+                .filter_map(|settings| {
+                    let sound = find_sound(&settings.file)?;
+                    Some((settings, sound))
+                })
+                .collect(),
+            one_shots: settings
+                .one_shots
+                .into_iter()
+                .filter_map(|settings| {
+                    let sound = find_sound(&settings.file)?;
+                    Some((settings, sound))
+                })
+                .collect(),
+        })
+    }
+
+    pub fn one_shots<'a>(
+        &'a self,
+        event: &'a OneShotEvent,
+    ) -> impl Iterator<Item = &'a (OneShotSettings, StaticSoundData)> {
         self.one_shots
             .iter()
-            .filter(move |(settings, _)| settings.event == event)
+            .filter(move |(settings, _)| settings.event == *event)
+    }
+
+    /// The sounds that use these names stay silent on this vehicle.
+    pub fn report_unknown_names(&self, vehicle: &str, names: &TrainNames) {
+        let loops = self
+            .loops
+            .iter()
+            .filter_map(|(settings, _)| Some((&settings.file, settings.unknown_name(names)?)));
+        let one_shots = self
+            .one_shots
+            .iter()
+            .filter_map(|(settings, _)| Some((&settings.file, settings.unknown_name(names)?)));
+        for (file, name) in loops.chain(one_shots) {
+            log::error!(
+                "{}: {file} left out on {vehicle}, which declares no {name}",
+                self.settings_path.display()
+            );
+        }
     }
 }
 

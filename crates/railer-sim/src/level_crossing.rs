@@ -134,12 +134,12 @@ impl LevelCrossing {
         let goes_forward = if is_moving {
             speed > 0.0
         } else {
-            train.controls.reverser == Reverser::Forward
+            train.vehicles[0].systems.reverser() == Reverser::Forward
         };
         let goes_back = if is_moving {
             speed < 0.0
         } else {
-            train.controls.reverser == Reverser::Reverse
+            train.vehicles[0].systems.reverser() == Reverser::Reverse
         };
         let reach = farthest_reach(
             speed.abs(),

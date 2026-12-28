@@ -275,6 +275,19 @@ def bezel(mesh, u, v, level, radius=17.5, inner=12.5):
     disc(mesh, "joint_shadow", u, v, 0.6, inner, 24)
 
 
+def breaker_collar(mesh, x, y):
+    """Hexagonal nut and threaded collar of a thermal breaker, on the printed board (w = 2). The hole takes a button of radius 6.5."""
+    sides, nut_top, top = 12, 4.6, 6
+    circle = lambda radius, count, w: [(x + radius * math.cos(math.tau * k / count), y + radius * math.sin(math.tau * k / count), w) for k in range(count)]
+    nut, foot = circle(9.8, 6, nut_top), circle(8, sides, nut_top)
+    stack(mesh, "satin_plastic", [circle(9.8, 6, 2), nut])
+    for k in range(6):
+        following = (k + 1) % 6
+        mesh.polygon("satin_plastic", [nut[k], nut[following], foot[2 * following], foot[2 * k + 1], foot[2 * k]])
+    collar(mesh, "satin_plastic", x, y, [(nut_top, 8), (top, 8), (top, 7.1)], sides)
+    collar(mesh, "joint_shadow", x, y, [(top, 7.1), (2, 7.1)], sides)
+
+
 def cap(material, level=0, radius=12, height=9):
     """Round button in its own axes: the origin is on the panel. The top is slightly hollow."""
     mesh = FacetMesh()

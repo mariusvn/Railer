@@ -8,15 +8,16 @@ mod motion;
 mod on_board_signalling;
 mod signals;
 mod vehicle_forces;
+mod wheels;
 
 use crate::world::World;
 
 /// Run in this order. To add a module, add its line here.
 pub const MODULES: &[fn(&mut World)] = &[
-    doors::step,
     brake_pipe::step,
     vehicle_forces::step,
     motion::step,
+    doors::step,
     crossings::step,
     level_crossings::step,
     signals::step,

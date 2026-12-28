@@ -17,8 +17,15 @@ pub struct RouteFile {
     /// Clocks go forward one hour in summer.
     #[serde(default)]
     pub has_summer_time: bool,
+    /// Of the overhead line, over every track. 0 when the route has none.
+    #[serde(default = "default_line_voltage_volts")]
+    pub line_voltage_volts: f64,
     #[serde(default)]
     pub sources: Vec<SourceCredit>,
+}
+
+pub fn default_line_voltage_volts() -> f64 {
+    1500.0
 }
 
 /// Transverse Mercator centred on the route. Route coordinates are metres east and north of it.
@@ -63,6 +70,11 @@ impl ContentFile for RouteFile {
             (-12.0..=14.0).contains(&self.utc_offset_hours),
             "utc_offset_hours: expected a number from -12 to 14, got {}",
             self.utc_offset_hours
+        );
+        ensure!(
+            self.line_voltage_volts.is_finite() && self.line_voltage_volts >= 0.0,
+            "line_voltage_volts: expected a number from 0, got {}",
+            self.line_voltage_volts
         );
         Ok(())
     }

@@ -1,0 +1,41 @@
+(
+    version: 1,
+    vehicles: {
+        "example_railcar": (
+            version: 2,
+            name: "Example diesel railcar",
+            empty_mass_kilograms: 40000,
+            payload_kilograms: 5000,
+            rotating_mass_factor: 1.08,
+            motor_axle_mass_share: 0.5,
+            running_resistance: (constant_per_tonne: 15, linear_per_tonne: 0.1, quadratic: 0.4),
+            coupler: (slack_metres: 0, buffer_stiffness: 2e7, draw_stiffness: 2e7),
+            maximum_speed_kilometres_per_hour: 100,
+            // Ignored: simulation.wasm does the work.
+            equipment: [],
+            shape: (
+                // Put example_railcar.glb beside this file to see the train.
+                model: "example_railcar",
+                length: 20,
+                bogies: [
+                    (
+                        pivot_distance: 3.5,
+                        wheelbase: 1.8,
+                        wheel_diameter: 0.84,
+                        node: "bogie_1",
+                        wheelset_nodes: ("wheelset_1", "wheelset_2"),
+                    ),
+                    (
+                        pivot_distance: 16.5,
+                        wheelbase: 1.8,
+                        wheel_diameter: 0.84,
+                        node: "bogie_2",
+                        wheelset_nodes: ("wheelset_3", "wheelset_4"),
+                    ),
+                ],
+                bodies: [(front_bogie: 0, rear_bogie: 1, node: "body")],
+            ),
+        ),
+    },
+    consists: [(name: "Example railcar", vehicles: [(vehicle: "example_railcar", count: 1)])],
+)

@@ -17,6 +17,8 @@ mod status_bar;
 mod style;
 mod tool_panel;
 mod train_forces;
+mod train_messages;
+mod train_systems;
 mod widgets;
 
 use egui::{
@@ -46,6 +48,8 @@ use safety_message::show_safety_message;
 use status_bar::{STATUS_BAR_HEIGHT, show_status_bar};
 use tool_panel::PANEL_WIDTH;
 use train_forces::show_train_forces;
+use train_messages::show_train_messages;
+use train_systems::TrainSystemsPanel;
 
 /// Around the panels opened over the 3D view.
 const VIEW_MARGIN: f32 = 12.0;
@@ -59,6 +63,7 @@ pub struct Interface {
     /// Only while the options are open.
     options: Option<Options>,
     debug_panel: DebugPanel,
+    train_systems: TrainSystemsPanel,
     /// Only while a route is edited.
     editor: Option<editor::EditorInterface>,
     /// The mouse holds the acknowledge button down: now, and as the game knows it.
@@ -85,6 +90,7 @@ impl Interface {
             launcher: Launcher::new(),
             options: None,
             debug_panel: DebugPanel::default(),
+            train_systems: TrainSystemsPanel::default(),
             editor: None,
             is_acknowledge_held: false,
             was_acknowledge_held: false,
@@ -152,6 +158,7 @@ impl Interface {
             let command = PlayerCommand::Hold(Action::Acknowledge, self.is_acknowledge_held);
             commands.push(command);
         }
+        self.train_systems.push_button_commands(&mut commands);
         let platform_output = std::mem::take(&mut output.platform_output);
         self.window_state
             .handle_platform_output(window, platform_output);
@@ -193,6 +200,7 @@ impl Interface {
             self.editor = None;
         }
         self.is_acknowledge_held = false;
+        self.train_systems.begin_frame(&state.simulation);
         let mut commands = Vec::new();
         let context = self.context.clone();
         context.set_theme(match state.screen {
@@ -275,9 +283,14 @@ impl Interface {
         }
 
         // The message says the same, and more.
-        if state.screen != Screen::SafetyStop {
-            self.is_acknowledge_held = show_safety_alert(context, display_top, state);
+        let mut alert_rect = None;
+        if state.screen != Screen::SafetyStop
+            && let Some((rect, is_button_down)) = show_safety_alert(context, display_top, state)
+        {
+            alert_rect = Some(rect);
+            self.is_acknowledge_held = is_button_down;
         }
+        show_train_messages(context, display_top, alert_rect, state);
 
         let mut view_top = screen.top();
         if let Some(edited) = state.editor.as_ref().filter(|editor| editor.is_testing()) {
@@ -304,6 +317,16 @@ impl Interface {
             )
         {
             commands.push(PlayerCommand::Press(Action::RenderingTime));
+        }
+        if state.panels.rendering_time {
+            top_right.x -= PANEL_WIDTH + PANEL_SPACING;
+        }
+        if state.panels.train_systems
+            && !self
+                .train_systems
+                .show(context, top_right, largest_height, state, commands)
+        {
+            commands.push(PlayerCommand::Press(Action::TrainSystems));
         }
     }
 

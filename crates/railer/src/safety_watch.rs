@@ -1,9 +1,8 @@
 //! Remembers what the safety systems of the player's train react to, to tell the driver why they brake.
 
-use railer_sim::equipment::speed_control::EmergencyCause;
 use railer_sim::format::signalling::Aspect;
 use railer_sim::format::track::{SignKind, SignalId};
-use railer_sim::train::{Train, TrainId};
+use railer_sim::train::{SafetyStop as BrakingCause, Train, TrainId};
 use railer_sim::world::{Event, World};
 
 /// Metres per second.
@@ -39,6 +38,9 @@ pub enum StopReason {
     },
     AboveLimit,
     NotAcknowledged(RepeatedPlace),
+    Vigilance,
+    PowerLost,
+    EmergencyButton,
 }
 
 /// An emergency braking of the safety systems, from its start.
@@ -51,12 +53,6 @@ pub struct SafetyStop {
     pub start_distance: f64,
     /// Missing until the train stands still.
     pub stopped_distance: Option<f64>,
-}
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum BrakingCause {
-    NotAcknowledged,
-    SpeedControl(EmergencyCause),
 }
 
 #[derive(Default)]
@@ -78,12 +74,16 @@ impl SafetyWatch {
         self.last_repeated.as_ref()
     }
 
-    /// True once per emergency braking, when the train stands still.
+    /// True once per emergency braking that calls for the full message, when the train stands still.
+    /// A lost supply or the emergency button do not: the alert says enough.
     pub fn take_finished_stop(&mut self) -> bool {
-        let is_finished = self
-            .last_stop
-            .as_ref()
-            .is_some_and(|stop| stop.stopped_distance.is_some());
+        let is_finished = self.last_stop.as_ref().is_some_and(|stop| {
+            stop.stopped_distance.is_some()
+                && !matches!(
+                    stop.reason,
+                    StopReason::PowerLost | StopReason::EmergencyButton
+                )
+        });
         is_finished && !std::mem::replace(&mut self.is_last_stop_told, true)
     }
 
@@ -95,12 +95,10 @@ impl SafetyWatch {
         for event in &world.events {
             self.remember_place(world, id, train.front_distance(), event);
         }
-        let cause = braking_cause(train);
+        let cause = train.safety_stop();
         if cause != self.cause {
             // Passing a closed signal matters more than what made the train brake before it.
-            let closed_signal_passed = Some(BrakingCause::SpeedControl(
-                EmergencyCause::ClosedSignalPassed,
-            ));
+            let closed_signal_passed = Some(BrakingCause::ClosedSignalPassed);
             let is_new_stop = self.cause.is_none() || cause == closed_signal_passed;
             self.cause = cause;
             if let Some(cause) = cause
@@ -162,18 +160,18 @@ impl SafetyWatch {
     }
 
     fn reason(&self, cause: BrakingCause, world: &World, train: &Train) -> Option<StopReason> {
-        let emergency_cause = match cause {
+        match cause {
             BrakingCause::NotAcknowledged => {
-                return self.last_repeated.clone().map(StopReason::NotAcknowledged);
+                self.last_repeated.clone().map(StopReason::NotAcknowledged)
             }
-            BrakingCause::SpeedControl(emergency_cause) => emergency_cause,
-        };
-        match emergency_cause {
-            EmergencyCause::ClosedSignalPassed => {
+            BrakingCause::ClosedSignalPassed => {
                 self.last_signal.clone().map(StopReason::ClosedSignalPassed)
             }
-            EmergencyCause::TooFast => Some(StopReason::AboveLimit),
-            EmergencyCause::BrakingTooWeak => {
+            BrakingCause::TooFast => Some(StopReason::AboveLimit),
+            BrakingCause::Vigilance => Some(StopReason::Vigilance),
+            BrakingCause::PowerLost => Some(StopReason::PowerLost),
+            BrakingCause::EmergencyButton => Some(StopReason::EmergencyButton),
+            BrakingCause::BrakingTooWeak => {
                 let front_distance = train.front_distance();
                 let target = train.speed_control()?.target?;
                 if target.kilometres_per_hour > 0.0 {
@@ -191,19 +189,5 @@ impl SafetyWatch {
                 }))
             }
         }
-    }
-}
-
-fn braking_cause(train: &Train) -> Option<BrakingCause> {
-    let emergency_cause = train
-        .speed_control()
-        .and_then(|state| state.emergency_cause);
-    let is_unanswered = train
-        .signal_repetition()
-        .is_some_and(|state| state.is_emergency_braking);
-    if is_unanswered && emergency_cause != Some(EmergencyCause::ClosedSignalPassed) {
-        Some(BrakingCause::NotAcknowledged)
-    } else {
-        emergency_cause.map(BrakingCause::SpeedControl)
     }
 }

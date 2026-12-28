@@ -2,8 +2,9 @@
 // "Calibrated" values are estimates, adjusted until the simulation gives the times and distances of
 // section 8 of that sheet.
 (
-    version: 1,
+    version: 2,
     name: "Z 27500",
+    simulation: "z27500",
     empty_mass_kilograms: 152600,
     // Normal load, 165 t in all.
     payload_kilograms: 12400,
@@ -18,7 +19,7 @@
     // Estimated: usual for double-leaf plug doors.
     doors: (opening_seconds: 3, closing_seconds: 4),
     equipment: [
-        Pantograph(line_voltage_volts: 1500),
+        Pantograph(),
         ElectricTraction(
             starting_effort_newtons: 120000,
             // The least certain value of the sheet: other sources say 1,900 kW.
@@ -46,7 +47,7 @@
             wheel_slide_protection: true,
         ),
         // Calibrated on the emergency stops.
-        TrackBrake(force_newtons: 30000, application_seconds: 3),
+        TrackBrake(force_newtons: 32000, application_seconds: 3),
         // Estimated.
         Compressor(
             start_bar: 7.5,

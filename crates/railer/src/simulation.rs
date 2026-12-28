@@ -3,27 +3,33 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, ensure};
 use glam::{DVec3, Vec3};
-use railer_sim::equipment::EquipmentSettings;
 use railer_sim::format::read_file;
 use railer_sim::format::signalling::SignallingFile;
 use railer_sim::format::track::{NodeId, NodeKind, SegmentEnd, SegmentId, SignKind, TrackFile};
+use railer_sim::format::train::TrainFile;
 use railer_sim::format::vehicle::{VehicleEnd, VehicleFile};
 use railer_sim::signals::Signalling;
 use railer_sim::track::{Direction, Path as TrackPath, Track, TrackPosition};
-use railer_sim::train::{DriverControls, Reverser, Train, TrainId, VehiclePlacement};
+use railer_sim::train::{
+    DrivenBy, Reverser, Start, StartState, Train, TrainId, TrainStart, VehiclePlacement,
+};
 use railer_sim::trip::{StopAssessment, Trip};
 use railer_sim::world::{Event, STEP_SECONDS, World, adhesion_at};
+use railer_train::names::{controls as control_names, values};
+use railer_train::{ControlDeclaration, ControlKind, Handling};
 use serde::{Deserialize, Serialize};
 
+use crate::catalogue::TRAINS_FOLDER;
 use crate::night::{Darkness, SaloonLight, add_headlights, add_tail_lights, add_window_lights};
 use crate::rain::{CabGlass, RailSurface};
 use crate::renderer::{ModelSummary, Renderer};
 use crate::safety_watch::SafetyWatch;
 use crate::scene::{InstanceLight, Lamp, ModelId, ModelInstance};
+use crate::train_modules;
 use crate::vehicle_animation::{EndLight, VehicleMotion, VehicleRig};
 use crate::weather::WeatherConditions;
 
@@ -33,8 +39,6 @@ const PLAYER_TRAIN: TrainId = TrainId(1);
 /// In place of the number of a vehicle, in the identifiers of the instances of the cab.
 const CAB_VEHICLE_INDEX: usize = 0xFFFF;
 const GRAVITY: f64 = 9.81;
-/// To lower the brake pipe down to the full service braking.
-const SERVICE_APPLICATION_SECONDS: f64 = 6.0;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,16 +52,31 @@ pub struct TrainRequest {
     pub speed_kilometres_per_hour: f64,
 }
 
-/// A vehicle file, with the folder of `content/vehicles` it comes from.
+/// A vehicle file, with its name in the consist and the places of its other files.
 #[derive(Clone)]
 pub struct LoadedVehicle {
     pub folder: String,
     pub file: VehicleFile,
+    pub files: VehicleFiles,
+}
+
+#[derive(Clone)]
+pub struct VehicleFiles {
+    /// Names the model in the renderer: `shape.model`, after `trains/<train>/` for a train folder.
+    pub model_name: String,
+    pub model: PathBuf,
+    /// Names the cab: `shape.model`, or `trains/<train>`.
+    pub cab_name: String,
+    /// Holds `cab.ron` and `cab.glb`.
+    pub cab_folder: PathBuf,
+    pub sound_set: String,
+    /// The WASM module of the train folder.
+    pub simulation: Option<PathBuf>,
 }
 
 struct VehicleLabel {
-    folder: String,
     name: String,
+    files: VehicleFiles,
     /// Shared by the vehicles of the same folder. Missing when the model is.
     rig: Option<Arc<VehicleRig>>,
     cab_glass: Option<CabGlass>,
@@ -100,6 +119,14 @@ struct ServiceBraking {
     delay_seconds: f64,
 }
 
+/// A breaker switch of the player's train, to tell those that the train opened by itself.
+struct Breaker {
+    vehicle: usize,
+    control: usize,
+    is_tripped: bool,
+    was_closed: bool,
+}
+
 pub struct Simulation {
     pub world: World,
     pub rails: RailSurface,
@@ -111,6 +138,12 @@ pub struct Simulation {
     pub maximum_speed_kilometres_per_hour: Option<f64>,
     /// That the signal repetition of the player's train gives.
     pub acknowledge_seconds: Option<f64>,
+    /// The latest control that the player's train refused.
+    pub last_refusal: Option<String>,
+    /// When it did, in real time: the same control may be refused again.
+    pub refused_at: Option<Instant>,
+    /// Of the player's train.
+    pub handling: Handling,
     pub safety_watch: SafetyWatch,
     service_braking: ServiceBraking,
     /// One per vehicle of each train.
@@ -121,6 +154,10 @@ pub struct Simulation {
     news: SimulationNews,
     step_count: u64,
     placed_train_count: u16,
+    breakers: Vec<Breaker>,
+    /// Logged once, however often the same move is asked.
+    last_control_error: Option<String>,
+    is_failure_logged: bool,
     /// Changes when a trip starts, maybe on another track.
     pub trip_count: u32,
     /// The switches that the path of the player's train takes to their diverging track. Only used
@@ -139,6 +176,9 @@ impl Simulation {
             trip: None,
             maximum_speed_kilometres_per_hour: None,
             acknowledge_seconds: None,
+            last_refusal: None,
+            refused_at: None,
+            handling: Handling::Easy,
             safety_watch: SafetyWatch::default(),
             service_braking: ServiceBraking {
                 deceleration: 1.0,
@@ -150,6 +190,9 @@ impl Simulation {
             news: SimulationNews::default(),
             step_count: 0,
             placed_train_count: 0,
+            breakers: Vec::new(),
+            last_control_error: None,
+            is_failure_logged: false,
             trip_count: 0,
             diverging_switches: HashSet::new(),
             remaining_seconds: 0.0,
@@ -169,27 +212,43 @@ impl Simulation {
         self.trip = None;
     }
 
-    /// Replaces the player's train by one standing at the origin of the trip, ready to leave.
-    pub fn start_trip(&mut self, trip: Trip, vehicles: &[LoadedVehicle]) -> anyhow::Result<()> {
+    /// Replaces the player's train by one standing at the origin of the trip.
+    pub fn start_trip(
+        &mut self,
+        trip: Trip,
+        vehicles: &[LoadedVehicle],
+        state: StartState,
+        handling: Handling,
+    ) -> anyhow::Result<()> {
         let start_distance = trip
             .start_distance()
             .context("this trip has no origin platform")?;
-        self.start_trip_at(trip, start_distance, vehicles)
+        let start = standing_start(state, handling);
+        self.begin_trip(trip, start_distance, vehicles, &start)
     }
 
+    /// With a train ready to leave, that does its sequences by itself.
     pub fn start_trip_at(
         &mut self,
         trip: Trip,
         front_distance: f64,
         vehicles: &[LoadedVehicle],
     ) -> anyhow::Result<()> {
+        let start = standing_start(StartState::Ready, Handling::Easy);
+        self.begin_trip(trip, front_distance, vehicles, &start)
+    }
+
+    fn begin_trip(
+        &mut self,
+        trip: Trip,
+        front_distance: f64,
+        vehicles: &[LoadedVehicle],
+        start: &TrainStart,
+    ) -> anyhow::Result<()> {
         let track = &self.world.track;
         self.world.signalling = Signalling::new(track, signalling_rules(track));
         self.trip_count = self.trip_count.wrapping_add(1);
-        self.place_player_train(trip, front_distance, vehicles)?;
-        if let Some(train) = self.player_train_mut() {
-            train.apply_service_brake();
-        }
+        self.place_player_train(trip, front_distance, vehicles, start)?;
         self.step_count = 0;
         self.remaining_seconds = 0.0;
         Ok(())
@@ -209,19 +268,20 @@ impl Simulation {
             request.front_distance.is_finite() && request.speed_kilometres_per_hour.is_finite(),
             "front_distance and speed_kilometres_per_hour: expected finite numbers"
         );
-        let vehicles = load_vehicles(request.vehicles.iter().map(String::as_str))?;
+        let vehicles = load_vehicles(request.vehicles.iter().map(String::as_str), None)?;
         let path = find_path(&self.world.track, &request.segments)?;
         for vehicle in &vehicles {
-            self.load_model(&vehicle.file.shape.model, renderer);
+            self.load_model(&vehicle.files, renderer);
         }
         let trip = Trip::along(&self.world.track, path);
-        self.place_player_train(trip, request.front_distance, &vehicles)?;
-        if let Some(train) = self.player_train_mut() {
-            for vehicle in &mut train.vehicles {
-                vehicle.speed = request.speed_kilometres_per_hour / 3.6;
-            }
-        }
-        Ok(())
+        let start = TrainStart {
+            driven_by: DrivenBy::Player,
+            state: StartState::Ready,
+            handling: Handling::Easy,
+            speed: request.speed_kilometres_per_hour / 3.6,
+            is_service_brake_applied: false,
+        };
+        self.place_player_train(trip, request.front_distance, &vehicles, &start)
     }
 
     fn place_player_train(
@@ -229,35 +289,31 @@ impl Simulation {
         trip: Trip,
         front_distance: f64,
         vehicles: &[LoadedVehicle],
+        start: &TrainStart,
     ) -> anyhow::Result<()> {
-        let mut train = Train::new(
+        let train = Train::with_simulations(
             trip.path.clone(),
             front_distance,
             &vehicles
                 .iter()
                 .map(|vehicle| &vehicle.file)
                 .collect::<Vec<_>>(),
+            start,
+            &|index, start: &Start| train_modules::create(&vehicles[index], start),
         )?;
-        train.controls.reverser = Reverser::Forward;
-        train.controls.pantograph_raised = true;
-        train.controls.line_breaker_closed = true;
-        train.controls.headlights_on = true;
-        train.settle_moving_parts();
         self.maximum_speed_kilometres_per_hour = maximum_speed(vehicles);
-        self.acknowledge_seconds = vehicles.first().and_then(|leading| {
-            leading
-                .file
-                .equipment
-                .iter()
-                .find_map(|equipment| match equipment {
-                    EquipmentSettings::SignalRepetition(settings) => {
-                        Some(settings.acknowledge_seconds)
-                    }
-                    _ => None,
-                })
-        });
+        self.acknowledge_seconds = train
+            .vehicles
+            .first()
+            .and_then(|leading| leading.number(values::ACKNOWLEDGE_LIMIT_SECONDS));
+        self.last_refusal = None;
+        self.refused_at = None;
+        self.is_failure_logged = false;
+        self.handling = start.handling;
         self.safety_watch = SafetyWatch::default();
-        self.service_braking = ServiceBraking::of(vehicles);
+        self.breakers = list_breakers(&train);
+        self.last_control_error = None;
+        self.service_braking = ServiceBraking::of(&train);
         let labels = self.label_vehicles(vehicles);
         self.hidden_in_cab_view = labels
             .first()
@@ -276,18 +332,24 @@ impl Simulation {
         let mut rigs: BTreeMap<&str, Option<Arc<VehicleRig>>> = BTreeMap::new();
         vehicles
             .iter()
-            .map(|LoadedVehicle { folder, file }| {
-                let rig = rigs.entry(folder).or_insert_with(|| {
-                    let (id, model) = self.loaded_models.get(&file.shape.model)?;
-                    Some(Arc::new(VehicleRig::new(folder, file, *id, model)))
-                });
-                VehicleLabel {
-                    folder: folder.clone(),
-                    name: file.name.clone(),
-                    rig: rig.clone(),
-                    cab_glass: CabGlass::of(file),
-                }
-            })
+            .map(
+                |LoadedVehicle {
+                     folder,
+                     file,
+                     files,
+                 }| {
+                    let rig = rigs.entry(folder).or_insert_with(|| {
+                        let (id, model) = self.loaded_models.get(&files.model_name)?;
+                        Some(Arc::new(VehicleRig::new(folder, file, *id, model)))
+                    });
+                    VehicleLabel {
+                        name: file.name.clone(),
+                        files: files.clone(),
+                        rig: rig.clone(),
+                        cab_glass: CabGlass::of(file),
+                    }
+                },
+            )
             .collect()
     }
 
@@ -309,16 +371,66 @@ impl Simulation {
     }
 
     /// The simulation runs without a model that is missing or invalid.
-    pub fn load_model(&mut self, model: &str, renderer: &mut Renderer) {
+    pub fn load_model(&mut self, files: &VehicleFiles, renderer: &mut Renderer) {
+        let model = &files.model_name;
         if self.loaded_models.contains_key(model) {
             return;
         }
-        match renderer.load_model(model, &model_path(model)) {
+        match renderer.load_model(model, &files.model) {
             Ok(loaded) => {
-                self.loaded_models.insert(model.to_owned(), loaded);
+                self.loaded_models.insert(model.clone(), loaded);
             }
             Err(error) => {
                 log::warn!("vehicles stay invisible without their model {model}: {error:#}");
+            }
+        }
+    }
+
+    /// Only what moves during a step is moved by the train: the player moves controls in between.
+    fn follow_breakers(&mut self, is_after_step: bool) {
+        let Some(train) = self.world.trains.get(&PLAYER_TRAIN) else {
+            return;
+        };
+        for breaker in &mut self.breakers {
+            let systems = &train.vehicles[breaker.vehicle].systems;
+            let is_closed = systems.position(breaker.control) == 1.0;
+            if !is_after_step {
+                breaker.was_closed = is_closed;
+            } else if is_closed {
+                breaker.is_tripped = false;
+            } else if breaker.was_closed {
+                breaker.is_tripped = true;
+            }
+        }
+    }
+
+    /// The train opened it, and nobody closed it since.
+    pub fn is_tripped(&self, vehicle: usize, control: usize) -> bool {
+        self.breakers.iter().any(|breaker| {
+            breaker.is_tripped && breaker.vehicle == vehicle && breaker.control == control
+        }) && self.player_train().is_some_and(|train| {
+            train
+                .vehicles
+                .get(vehicle)
+                .is_some_and(|vehicle| vehicle.systems.position(control) == 0.0)
+        })
+    }
+
+    /// Changes with every train placed, also at the same place with the same vehicles.
+    pub fn placed_train_count(&self) -> u16 {
+        self.placed_train_count
+    }
+
+    pub fn move_control(&mut self, vehicle: usize, control: usize, position: f64) {
+        let result = self
+            .player_train_mut()
+            .and_then(|train| train.vehicles.get_mut(vehicle))
+            .map(|vehicle| vehicle.systems.move_control(control, position));
+        if let Some(Err(error)) = result {
+            let message = format!("{error:#}");
+            if self.last_control_error.as_ref() != Some(&message) {
+                log::warn!("{message}");
+                self.last_control_error = Some(message);
             }
         }
     }
@@ -328,9 +440,22 @@ impl Simulation {
         for _ in 0..step_count {
             self.rails.step();
             self.world.rail_adhesion = self.rails.adhesion();
+            self.follow_breakers(false);
             self.world.step();
+            self.follow_breakers(true);
             self.safety_watch.follow(&self.world, PLAYER_TRAIN);
             self.step_count += 1;
+        }
+        if !self.is_failure_logged
+            && let Some(failure) = self.failure_message()
+        {
+            log::error!("{failure}");
+            self.is_failure_logged = true;
+        }
+        if let Some(refusal) = self.player_train_mut().and_then(Train::take_refusal) {
+            log::info!("{refusal}");
+            self.last_refusal = Some(refusal);
+            self.refused_at = Some(Instant::now());
         }
     }
 
@@ -393,8 +518,32 @@ impl Simulation {
         }
     }
 
-    pub fn vehicle_folder(&self, placed: &PlacedVehicle) -> &str {
-        &self.vehicle_labels[&placed.train][placed.vehicle_index].folder
+    pub fn sound_set(&self, placed: &PlacedVehicle) -> &str {
+        &self.vehicle_labels[&placed.train][placed.vehicle_index]
+            .files
+            .sound_set
+    }
+
+    /// Of the leading vehicle of the player's train.
+    pub fn leading_files(&self) -> Option<&VehicleFiles> {
+        let labels = self.vehicle_labels.get(&PLAYER_TRAIN)?;
+        Some(&labels.first()?.files)
+    }
+
+    /// Why a simulation of the player's train was stopped: that of the leading vehicle, or else the
+    /// first one, with the name of its vehicle.
+    pub fn failure_message(&self) -> Option<String> {
+        let vehicles = &self.player_train()?.vehicles;
+        let (index, failure) = vehicles.iter().enumerate().find_map(|(index, vehicle)| {
+            vehicle.systems.failure().map(|failure| (index, failure))
+        })?;
+        let mut message = format!("Simulation stopped: {failure}");
+        if index > 0
+            && let Some(name) = self.vehicle_names().nth(index)
+        {
+            message = format!("{message} ({name})");
+        }
+        Some(message)
     }
 
     /// Of the vehicles of the player's train, from the front.
@@ -515,19 +664,23 @@ impl Simulation {
                 parts: train.vehicles[vehicle_index]
                     .moving_parts
                     .interpolated(progress),
+                vehicle: Some(&train.vehicles[vehicle_index]),
             };
+            let vehicle = &train.vehicles[vehicle_index];
+            let reverser = train.controls().reverser;
+            let are_headlights_lit = vehicle.flag(values::HEADLIGHTS_LIT);
             let end_light = |end| {
                 let is_end_of_train = match end {
                     VehicleEnd::Front => vehicle_index == 0,
                     VehicleEnd::Rear => vehicle_index == train.vehicles.len() - 1,
                 };
                 if is_end_of_train {
-                    light_at_end(&train.controls, end)
+                    light_at_end(are_headlights_lit, reverser, end)
                 } else {
                     EndLight::Off
                 }
             };
-            let is_powered = train.controls.pantograph_raised && train.controls.line_breaker_closed;
+            let is_saloon_lit = vehicle.flag(values::SALOON_LIT);
             for mut node in rig.place(&motion, end_light, &mut poses) {
                 // Also when the cab view hides the node.
                 if let Some(end) = &node.end {
@@ -544,12 +697,12 @@ impl Simulation {
                     continue;
                 }
                 let saloon_light = SaloonLight::new(
-                    is_powered,
+                    is_saloon_lit,
                     darkness,
                     sky_openness(node.pose.position) as f32,
                 );
                 if let Some(saloon) = &node.saloon {
-                    if is_powered {
+                    if is_saloon_lit {
                         add_window_lights(saloon, darkness, lamps);
                     }
                     let light = rig.saloon_light;
@@ -593,35 +746,40 @@ impl Simulation {
 }
 
 impl ServiceBraking {
-    fn of(vehicles: &[LoadedVehicle]) -> Self {
+    fn of(train: &Train) -> Self {
         let mut force = 0.0;
         let mut moving_mass = 0.0;
-        let mut slowest_fill_seconds = SERVICE_APPLICATION_SECONDS;
-        for LoadedVehicle { file, .. } in vehicles {
-            moving_mass +=
-                (file.empty_mass_kilograms + file.payload_kilograms) * file.rotating_mass_factor;
-            for equipment in &file.equipment {
-                if let EquipmentSettings::AirBrake(brake) = equipment {
-                    force += brake.motor_axle_force_newtons + brake.trailer_axle_force_newtons;
-                    slowest_fill_seconds = slowest_fill_seconds.max(brake.fill_seconds);
-                }
-            }
+        let mut delay_seconds: f64 = 0.0;
+        for vehicle in &train.vehicles {
+            let brake = vehicle.systems.declaration().service_brake;
+            moving_mass += vehicle.moving_mass();
+            force += brake.force_newtons;
+            delay_seconds = delay_seconds.max(brake.delay_seconds);
         }
         Self {
             deceleration: (force / moving_mass).max(0.01),
-            // The force rises steadily, which is worth half of that time without any.
-            delay_seconds: slowest_fill_seconds / 2.0,
+            delay_seconds,
         }
     }
 }
 
+fn standing_start(state: StartState, handling: Handling) -> TrainStart {
+    TrainStart {
+        driven_by: DrivenBy::Player,
+        state,
+        handling,
+        speed: 0.0,
+        is_service_brake_applied: true,
+    }
+}
+
 /// White towards the way the train is set to go, red on the other side.
-fn light_at_end(controls: &DriverControls, end: VehicleEnd) -> EndLight {
-    let leading_end = match controls.reverser {
+fn light_at_end(are_headlights_lit: bool, reverser: Reverser, end: VehicleEnd) -> EndLight {
+    let leading_end = match reverser {
         Reverser::Forward | Reverser::Neutral => VehicleEnd::Front,
         Reverser::Reverse => VehicleEnd::Rear,
     };
-    if !controls.headlights_on {
+    if !are_headlights_lit {
         EndLight::Off
     } else if end == leading_end {
         EndLight::Headlights
@@ -690,9 +848,11 @@ pub fn ensure_content_name(name: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// One file per vehicle, in order. Each file is read once.
+/// One file per vehicle, in order. Each file is read once. A train folder, given with its name, has
+/// its own vehicles, before those of `content`.
 pub fn load_vehicles<'a>(
     names: impl IntoIterator<Item = &'a str>,
+    train_folder: Option<(&str, &TrainFile)>,
 ) -> anyhow::Result<Vec<LoadedVehicle>> {
     let mut read_vehicles: BTreeMap<&str, LoadedVehicle> = BTreeMap::new();
     let mut vehicles = Vec::new();
@@ -702,15 +862,57 @@ pub fn load_vehicles<'a>(
             continue;
         }
         ensure_content_name(name).context("vehicle")?;
-        let path = Path::new("content/vehicles").join(name).join("vehicle.ron");
-        let vehicle = LoadedVehicle {
-            folder: name.to_owned(),
-            file: read_file(&path)?,
+        let own_vehicle =
+            train_folder.and_then(|(folder, train)| Some((folder, train.vehicles.get(name)?)));
+        let vehicle = match own_vehicle {
+            Some((folder, file)) => LoadedVehicle {
+                folder: name.to_owned(),
+                file: file.clone(),
+                files: VehicleFiles::of_train_folder(folder, &file.shape.model),
+            },
+            None => {
+                let path = Path::new("content/vehicles").join(name).join("vehicle.ron");
+                let file: VehicleFile =
+                    read_file(&path).with_context(|| format!("vehicle {name}"))?;
+                LoadedVehicle {
+                    folder: name.to_owned(),
+                    files: VehicleFiles::of_content(name, &file.shape.model),
+                    file,
+                }
+            }
         };
         vehicles.push(vehicle.clone());
         read_vehicles.insert(name, vehicle);
     }
     Ok(vehicles)
+}
+
+impl VehicleFiles {
+    fn of_content(vehicle: &str, model: &str) -> Self {
+        Self {
+            model_name: model.to_owned(),
+            model: model_path(model),
+            cab_name: model.to_owned(),
+            cab_folder: Path::new("content-packs").join(model),
+            sound_set: vehicle.to_owned(),
+            simulation: None,
+        }
+    }
+
+    /// `folder` and `model` are plain names, so that no path leaves the folder.
+    fn of_train_folder(folder: &str, model: &str) -> Self {
+        let train = format!("{TRAINS_FOLDER}/{folder}");
+        let directory = Path::new(TRAINS_FOLDER).join(folder);
+        let simulation = directory.join("simulation.wasm");
+        Self {
+            model_name: format!("{train}/{model}"),
+            model: directory.join(format!("{model}.glb")),
+            cab_name: train.clone(),
+            simulation: simulation.is_file().then_some(simulation),
+            cab_folder: directory,
+            sound_set: train,
+        }
+    }
 }
 
 /// Through the middle of each segment, starting in whichever direction leads to the others.
@@ -734,4 +936,54 @@ fn find_path(track: &Track, segments: &[u32]) -> anyhow::Result<TrackPath> {
         .context("segments: expected at least one")?;
     TrackPath::find(track, origin, Direction::Forward, destinations)
         .or_else(|_| TrackPath::find(track, origin, Direction::Backward, destinations))
+}
+
+/// The driving orders are left out: the train moves them to follow another cab or the easy handling.
+fn list_breakers(train: &Train) -> Vec<Breaker> {
+    let is_breaker = |control: &ControlDeclaration| {
+        matches!(&control.kind, ControlKind::Switch { positions }
+            if positions.iter().map(String::as_str).eq(["open", "closed"]))
+            && !is_common_cab_control(&control.name)
+    };
+    let mut breakers = Vec::new();
+    for (vehicle, systems) in train
+        .vehicles
+        .iter()
+        .map(|vehicle| &vehicle.systems)
+        .enumerate()
+    {
+        for (control, declared) in systems.declaration().controls.iter().enumerate() {
+            if is_breaker(declared) {
+                breakers.push(Breaker {
+                    vehicle,
+                    control,
+                    is_tripped: false,
+                    was_closed: false,
+                });
+            }
+        }
+    }
+    breakers
+}
+
+/// The driving controls that every cab has.
+pub fn is_common_cab_control(name: &str) -> bool {
+    [
+        control_names::POWER,
+        control_names::AIR_BRAKE,
+        control_names::DIRECTION,
+        control_names::PANTOGRAPH,
+        control_names::LINE_BREAKER,
+        control_names::HORN,
+        control_names::HEADLIGHTS,
+        control_names::WIPERS,
+        control_names::CAB_LIGHT,
+        control_names::ACKNOWLEDGE,
+        control_names::PASS_CLOSED_SIGNAL,
+        control_names::DOORS_LEFT,
+        control_names::DOORS_RIGHT,
+        control_names::VIGILANCE,
+        control_names::SANDING,
+    ]
+    .contains(&name)
 }

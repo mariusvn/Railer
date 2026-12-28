@@ -156,6 +156,18 @@
             level: [(signal: Compressor, points: [(0, -60), (1, 0)])],
         ),
         (
+            file: "z27500/auxiliary_compressor.wav",
+            place: Body,
+            volume_decibels: -6,
+            level: [(signal: Value("auxiliary_compressor_running"), points: [(0, -60), (1, 0)])],
+        ),
+        (
+            file: "z27500/sanding.wav",
+            place: Bogies([0]),
+            volume_decibels: -6,
+            level: [(signal: Value("sanding"), points: [(0, -60), (1, 0)])],
+        ),
+        (
             file: "z27500/door_warning.wav",
             place: Body,
             volume_decibels: 2,
@@ -206,6 +218,12 @@
             volume_decibels: 4,
             level: [(signal: SpeedControlBraking, points: [(0, -60), (1, 0)])],
         ),
+        (
+            file: "z27500/vigilance_tone.wav",
+            place: CabEquipment,
+            volume_decibels: -8,
+            level: [(signal: Value("vigilance_alarm"), points: [(0, -60), (1, 0)])],
+        ),
         // The driver's brake valve empties the brake pipe under the desk.
         (
             file: "generic/air_exhaust.wav",
@@ -238,5 +256,8 @@
         (event: SignalRepetition, file: "z27500/signal_repetition.wav", volume_decibels: -10),
         (event: SpeedControlBeep, file: "z27500/speed_control_beep.wav", volume_decibels: -14),
         (event: CompressorStop, file: "z27500/compressor_stop.wav", volume_decibels: -2),
+        (event: ValueOn("prepared_voltage"), file: "z27500/contactor.wav", volume_decibels: -4),
+        (event: ValueOff("prepared_voltage"), file: "z27500/contactor.wav", volume_decibels: -4),
+        (event: ValueOn("track_brake_down"), file: "z27500/track_brake.wav", volume_decibels: 0),
     ],
 )

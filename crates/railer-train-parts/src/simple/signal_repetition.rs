@@ -1,11 +1,11 @@
 //! Repeats the closed signals in the cab, and stops the train of a driver who does not react.
 //! Section 10 of docs/vehicles/z27500.md.
 
+use railer_train::{CabLamp, StepOutput, TracksideMessage};
 use serde::Deserialize;
 
-use super::{CabLamp, Effort, Equipment, EquipmentInput, TracksideMessage, VehicleStatus};
-use crate::format::ensure_positive;
-use crate::world::STEP_SECONDS;
+use super::{Equipment, EquipmentInput, VehicleStatus};
+use crate::checks::ensure_positive;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,40 +24,48 @@ pub struct SignalRepetitionState {
     pub is_emergency_braking: bool,
 }
 
-struct SignalRepetition {
+pub struct SignalRepetition {
     settings: SignalRepetitionSettings,
     state: SignalRepetitionState,
     was_button_held: bool,
 }
 
 impl SignalRepetitionSettings {
-    pub(super) fn validate(&self) -> anyhow::Result<()> {
+    pub fn validate(&self) -> anyhow::Result<()> {
         ensure_positive("acknowledge_seconds", self.acknowledge_seconds)
     }
 
     pub(super) fn build(&self) -> Box<dyn Equipment> {
-        Box::new(SignalRepetition {
-            settings: self.clone(),
-            state: SignalRepetitionState::default(),
-            was_button_held: false,
-        })
+        Box::new(SignalRepetition::new(self.clone()))
     }
 }
 
-impl Equipment for SignalRepetition {
-    fn step(&mut self, input: &EquipmentInput, status: &mut VehicleStatus) -> Effort {
-        let is_button_held = input.controls.acknowledge;
+impl SignalRepetition {
+    pub fn new(settings: SignalRepetitionSettings) -> Self {
+        Self {
+            settings,
+            state: SignalRepetitionState::default(),
+            was_button_held: false,
+        }
+    }
+
+    /// Missing, and forgotten, while it does not read the signals.
+    pub fn update(
+        &mut self,
+        is_button_held: bool,
+        reads_signals: bool,
+        step_seconds: f64,
+    ) -> Option<SignalRepetitionState> {
         let is_button_released = self.was_button_held && !is_button_held;
         self.was_button_held = is_button_held;
-        if !input.reads_signals {
+        if !reads_signals {
             self.state = SignalRepetitionState::default();
-            status.signal_repetition = None;
-            return Effort::default();
+            return None;
         }
 
         let state = &mut self.state;
         if let Some(seconds) = &mut state.seconds_to_acknowledge {
-            *seconds = (*seconds - STEP_SECONDS).max(0.0);
+            *seconds = (*seconds - step_seconds).max(0.0);
             state.is_emergency_braking |= *seconds == 0.0;
             if is_button_held {
                 state.lamp = CabLamp::Steady;
@@ -70,11 +78,10 @@ impl Equipment for SignalRepetition {
                 };
             }
         }
-        status.signal_repetition = Some(*state);
-        Effort::default()
+        Some(*state)
     }
 
-    fn receive(&mut self, message: &TracksideMessage) {
+    pub fn receive(&mut self, message: &TracksideMessage) {
         match message {
             TracksideMessage::Crocodile {
                 is_signal_closed: true,
@@ -87,5 +94,28 @@ impl Equipment for SignalRepetition {
             } if self.state.seconds_to_acknowledge.is_none() => self.state.lamp = CabLamp::Off,
             _ => {}
         }
+    }
+}
+
+impl Equipment for SignalRepetition {
+    fn step(
+        &mut self,
+        input: &EquipmentInput,
+        status: &mut VehicleStatus,
+        _output: &mut StepOutput,
+    ) {
+        status.signal_repetition = self.update(
+            input.controls.acknowledge,
+            input.reads_signals,
+            input.step_seconds,
+        );
+    }
+
+    fn start(&self, status: &mut VehicleStatus) {
+        status.acknowledge_limit_seconds = Some(self.settings.acknowledge_seconds);
+    }
+
+    fn receive(&mut self, message: &TracksideMessage) {
+        SignalRepetition::receive(self, message);
     }
 }

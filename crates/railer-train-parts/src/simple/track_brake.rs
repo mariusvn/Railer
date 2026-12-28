@@ -1,11 +1,10 @@
 //! Electromagnets pressed on the rails in an emergency. They do not depend on wheel adhesion.
 
+use railer_train::StepOutput;
 use serde::Deserialize;
 
-use super::{Effort, Equipment, EquipmentInput, VehicleStatus, approach};
-use crate::format::ensure_positive;
-use crate::train::BrakeHandle;
-use crate::world::STEP_SECONDS;
+use super::{Brake, Equipment, EquipmentInput, VehicleStatus};
+use crate::checks::{approach, ensure_positive};
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -21,7 +20,7 @@ struct TrackBrake {
 }
 
 impl TrackBrakeSettings {
-    pub(super) fn validate(&self) -> anyhow::Result<()> {
+    pub fn validate(&self) -> anyhow::Result<()> {
         ensure_positive("force_newtons", self.force_newtons)?;
         ensure_positive("application_seconds", self.application_seconds)
     }
@@ -35,18 +34,21 @@ impl TrackBrakeSettings {
 }
 
 impl Equipment for TrackBrake {
-    fn step(&mut self, input: &EquipmentInput, _status: &mut VehicleStatus) -> Effort {
+    fn step(
+        &mut self,
+        input: &EquipmentInput,
+        _status: &mut VehicleStatus,
+        output: &mut StepOutput,
+    ) {
         let settings = &self.settings;
-        let target = if input.controls.brake == BrakeHandle::Emergency {
+        let target = if input.controls.brake == Brake::Emergency {
             settings.force_newtons
         } else {
             0.0
         };
-        let largest_change = settings.force_newtons / settings.application_seconds * STEP_SECONDS;
+        let largest_change =
+            settings.force_newtons / settings.application_seconds * input.step_seconds;
         self.force_newtons = approach(self.force_newtons, target, largest_change);
-        Effort {
-            driving: 0.0,
-            braking: self.force_newtons,
-        }
+        output.track_brake_newtons += self.force_newtons;
     }
 }

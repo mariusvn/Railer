@@ -3,10 +3,11 @@
 
 mod common;
 
-use common::{train, train_mut, vehicle_file, world_with_train};
+use common::{train, train_mut, vehicle_file, world_with_start, world_with_train};
 use railer_sim::format::vehicle::VehicleFile;
-use railer_sim::train::{BrakeHandle, DriverControls, Reverser};
+use railer_sim::train::{BrakeHandle, DriverControls, Reverser, StartState};
 use railer_sim::world::{STEP_SECONDS, World};
+use railer_train::names::values;
 
 const WAGON_COUNT: usize = 40;
 const PRESSURE_WAVE_SPEED: f64 = 250.0;
@@ -28,14 +29,17 @@ fn step_and_check(world: &mut World) {
 }
 
 fn brake_to_a_standstill(world: &mut World, brake: BrakeHandle) {
-    let controls = &mut train_mut(world).controls;
+    let mut controls = train(world).controls();
     controls.power = 0.0;
     controls.brake = brake;
+    train_mut(world).set_controls(&controls).unwrap();
     let mut braking_starts = [None; WAGON_COUNT];
     for step in 0..6_000 {
         step_and_check(world);
         for (start, wagon) in braking_starts.iter_mut().zip(&train(world).vehicles[1..]) {
-            if start.is_none() && wagon.status.trailer_cylinder_bar >= BRAKING_CYLINDER_BAR {
+            if start.is_none()
+                && wagon.number(values::TRAILER_CYLINDER_BAR) >= Some(BRAKING_CYLINDER_BAR)
+            {
                 *start = Some(f64::from(step) * STEP_SECONDS);
             }
         }
@@ -74,13 +78,14 @@ fn a_long_freight_train_stays_stable_and_brakes_later_at_the_rear() {
     vehicle_files[0] = &locomotive;
 
     let mut world = world_with_train(0.0, &vehicle_files);
-    train_mut(&mut world).controls = DriverControls {
+    let full_power = DriverControls {
         power: 1.0,
         reverser: Reverser::Forward,
         pantograph_raised: true,
         line_breaker_closed: true,
         ..Default::default()
     };
+    train_mut(&mut world).set_controls(&full_power).unwrap();
     let target_speed = 30.0 / 3.6;
     for _ in 0..12_000 {
         step_and_check(&mut world);
@@ -91,9 +96,6 @@ fn a_long_freight_train_stays_stable_and_brakes_later_at_the_rear() {
     assert!(train(&world).vehicles[WAGON_COUNT].speed >= target_speed);
     brake_to_a_standstill(&mut world, BrakeHandle::Apply);
 
-    let mut world = world_with_train(0.0, &vehicle_files);
-    for vehicle in &mut train_mut(&mut world).vehicles {
-        vehicle.speed = 80.0 / 3.6;
-    }
+    let mut world = world_with_start(0.0, &vehicle_files, StartState::Ready, 80.0 / 3.6);
     brake_to_a_standstill(&mut world, BrakeHandle::Emergency);
 }

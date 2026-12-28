@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use super::track::{Side, SignalKind};
 use super::{ContentFile, ensure_positive, from_ron};
 
+pub use railer_train::StopRule;
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SignallingFile {
@@ -53,14 +55,6 @@ pub struct Lamp {
     pub name: String,
     #[serde(default)]
     pub is_flashing: bool,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub enum StopRule {
-    /// Never pass it without an order.
-    Absolute,
-    /// Stop, then go on slowly enough to stop before anything seen on the track.
-    ThenOnSight,
 }
 
 /// In `SignallingFile::aspects`.

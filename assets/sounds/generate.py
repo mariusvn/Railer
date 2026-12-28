@@ -286,6 +286,15 @@ def compressor(random):
     return pump * (0.3 + stroke) + 0.6 * machine
 
 
+@loop("z27500/auxiliary_compressor")
+def auxiliary_compressor(random):
+    axis = time_axis(3.0)
+    stroke = 0.5 + 0.5 * np.sin(2.0 * np.pi * 36.0 * axis) ** 3
+    pump = noise(random, 3.0, [(200, 0.4, 0), (560, 0.5, -4), (1800, 0.6, -10), (4800, 0.7, -17)])
+    machine = lines(random, 3.0, [(36, -5), (72, -2), (108, -8), (216, -12), (1400, -22)], vibrato=0.1)
+    return pump * (0.3 + stroke) + 0.6 * machine
+
+
 @one_shot("z27500/compressor_stop")
 def compressor_stop(random):
     rundown = noise(random, 1.8, [(110, 0.5, 0), (350, 0.5, -5)]) * envelope(1.8, [(0, 0), (0.01, 0.5), (0.5, 0), (1.8, 0)])
@@ -418,6 +427,36 @@ def speed_control_alarm(random):
 @loop("z27500/speed_control_emergency")
 def speed_control_emergency(random):
     return buzzer(random, 1.0, 1600.0)
+
+
+@loop("z27500/vigilance_tone")
+def vigilance_tone(random):
+    first = lines(random, 1.0, [(520, 0), (1040, -14)])
+    second = lines(random, 1.0, [(660, 0), (1320, -14)])
+    first_gain = envelope(1.0, [(0, 0), (0.01, 1), (0.48, 1), (0.5, 0), (1.0, 0)])
+    second_gain = envelope(1.0, [(0, 0), (0.5, 0), (0.51, 1), (0.99, 1), (1.0, 0)])
+    return first * first_gain + second * second_gain
+
+
+@loop("z27500/sanding")
+def sanding(random):
+    air = noise(random, 4.0, [(900, 0.8, -6), (2600, 0.8, -2), (6000, 0.7, 0), (11000, 0.5, -6)])
+    grain = noise(random, 4.0, [(3800, 0.12, 0), (7600, 0.12, -4)])
+    return air * slow_variation(random, 4.0, 0.25, 6.0) + 0.6 * grain
+
+
+@one_shot("z27500/contactor")
+def contactor(random):
+    clack = ringing(random, 0.25, [(640, 0.012, 0), (1450, 0.008, -6), (2900, 0.005, -12)])
+    snap = burst(random, 0.25, [(1800, 0.6, 0), (4500, 0.6, -6)], 0.0008, 0.004)
+    return clack + 0.5 * snap
+
+
+@one_shot("z27500/track_brake")
+def track_brake(random):
+    clang = ringing(random, 0.8, [(180, 0.09, 0), (420, 0.06, -4), (1100, 0.035, -9), (2300, 0.02, -15)])
+    clank = burst(random, 0.8, [(900, 0.8, 0), (3000, 0.7, -5)], 0.0015, 0.02)
+    return clang + 0.6 * clank
 
 
 # Rain. The levels of a drop spread over a wide range, as their sizes do.

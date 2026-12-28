@@ -163,6 +163,9 @@ The positions of the cameras and of 70 points were solved together from six phot
 | Ceiling, reading lamp, loudspeaker, bulkhead, door, left cupboard, extinguisher, hooks, handrails, conduits, floor trap, roller of the blinds, footrest, pedal, inside of the leg space | **estimated, no photo**. The red folding object and the guide wires are on the photos |
 | Two sheets of paper (reminder, line sheet) | our own drawings. A sheet at the place of the reminder is on the photo of the B 81500; the line sheet on the document box is an addition. Its times are left blank |
 | Angles of the handles and switches | estimated, order of the positions read on the stickers |
+| Cabinet controls | **read on the photo of the B 81500 cabinet** (DSCI0035): round push breakers in rows, black knobs with red seals, one white button. **Estimated**: which breaker is where; the short names Q-BA, ECL, CVS, OND 1, OND 2, COMP, COMP AUX, FEM, SABL, KVB, RS, VACMA, PORTES (ours, on the second row); the 6 mm a tripped breaker comes out; which knob is turned by the game |
+| Lever box controls | prepare is the key switch, the only control under the name BATTERIE (no lever stands there). ENCL DJ, our name, is a lever in the place of a blank plate. Which switch does what is **estimated** |
+| Lamps of the indicator box now lit by the game | which square and which colour are **estimated** |
 
 Differences between the sisters: the radio is the GSM-R one of the B 82500, as on the picture of the Z 27500 in the manual. The B 82500 has one more red button on the left panel, not modelled.
 
@@ -191,7 +194,7 @@ Axes of the engine. The movement starts from the pose of the model. Written by `
 | `lever_power` | PowerLever | Rotation(axis: (1, 0, 0), start_degrees: -28, end_degrees: 28) |  | measured | continuous, zero notch in the middle; traction forwards as on the sticker; angles estimated |
 | `lever_brake` | BrakeLever | Rotation(axis: (0.925, 0, -0.373), start_degrees: 20, end_degrees: -20) |  | measured | release, running, apply, emergency from the front to the rear, 13.3 degrees apart; angles estimated |
 | `lever_reverser` | Reverser | Rotation(axis: (1, 0, 0), start_degrees: -18, end_degrees: 18) |  | measured | reverse, neutral, forward; angles estimated |
-| `button_emergency_brake` | EmergencyBrake | Translation(axis: (0, -1, 0), start_metres: 0, end_metres: 0.01) |  | measured | mushroom, pushed down |
+| `button_emergency_brake` | Control("emergency_button") | Translation(axis: (0, -1, 0), start_metres: 0, end_metres: 0.01) |  | measured | emergency button BP(URG), pushed down |
 | `button_horn` | Horn | Rotation(axis: (1, 0, 0), start_degrees: -14, end_degrees: 14) |  | measured | joystick: low towards the driver, high forwards; directions estimated |
 | `button_doors_left` | LeftDoors | Translation(axis: (0.8091, -0.4139, 0.4172), start_metres: 0, end_metres: 0.004) |  | measured | pressed in |
 | `button_doors_right` | RightDoors | Translation(axis: (-0.8091, -0.4139, 0.4172), start_metres: 0, end_metres: 0.004) |  | measured | pressed in |
@@ -222,12 +225,33 @@ Axes of the engine. The movement starts from the pose of the model. Written by `
 | `lamp_kvb_train` | KvbTrainLamp | None |  | measured | PANNE ENGIN: failure on the train |
 | `button_kvb_pass` | PassClosedSignal | Translation(axis: (0, -0.4299, 0.9029), start_metres: 0, end_metres: 0.0025) |  | measured | chequered button BP(FC), pressed in; the travel is estimated |
 | `lamp_kvb_pass` | KvbPassLamp | None |  | measured | face of this button, white and red; it moves with it |
-| `lamp_line_breaker_order` | nothing yet | None |  | estimated | on the indicator box; which square is a guess |
-| `lamp_traction_off` | nothing yet | None |  | estimated | on the indicator box; which square is a guess |
-| `lamp_brake_released` | nothing yet | None |  | estimated | on the indicator box; which square is a guess |
-| `lamp_brake_applied` | nothing yet | None |  | estimated | on the indicator box; which square is a guess |
+| `lamp_line_breaker_order` | Value("line_breaker_order") | None |  | estimated | on the indicator box; which square is a guess |
+| `lamp_traction_off` | Value("traction_cut") | None |  | estimated | on the indicator box; which square is a guess |
+| `lamp_brake_released` | Value("brake_released") | None |  | estimated | on the indicator box; which square is a guess |
+| `lamp_brake_applied` | Value("brake_applied") | None |  | estimated | on the indicator box; which square is a guess |
+| `button_brake_test_hold` | Control("brake_test_hold") | Translation(axis: (0.4008, -0.436, 0.8058), start_metres: 0, end_metres: 0.004) |  | measured | BP(FIEF), pressed in; the travel is estimated |
+| `button_sanding` | Control("sanding") | Translation(axis: (0, -1, 0), start_metres: 0, end_metres: 0.002) |  | measured | BP-SA, pressed in; the travel is estimated |
+| `switch_prepare` | Control("prepare") | Rotation(axis: (-0.8091, 0.4139, -0.4172), start_degrees: 0, end_degrees: -45) |  | measured | key switch under BATTERIE, turns clockwise while held; the angle is estimated |
+| `switch_line_breaker_close` | Control("line_breaker_close") | Rotation(axis: (-0.4583, 0, 0.8888), start_degrees: 26, end_degrees: -26) |  | estimated | lever under ENCL DJ, our name, in the place of a blank plate |
+| `breaker_prepare` | Control("breaker_prepare") | Translation(axis: (1, 0, 0), start_metres: 0.006, end_metres: 0) |  | estimated | round breaker, out when open; which one is where and the 6 mm travel are estimated |
+| `breaker_cab_lighting` | Control("breaker_cab_lighting") | Translation(axis: (1, 0, 0), start_metres: 0.006, end_metres: 0) |  | estimated | round breaker, out when open; which one is where and the 6 mm travel are estimated |
+| `breaker_converter` | Control("breaker_converter") | Translation(axis: (1, 0, 0), start_metres: 0.006, end_metres: 0) |  | estimated | round breaker, out when open; which one is where and the 6 mm travel are estimated |
+| `breaker_inverter_1` | Control("breaker_inverter_1") | Translation(axis: (1, 0, 0), start_metres: 0.006, end_metres: 0) |  | estimated | round breaker, out when open; which one is where and the 6 mm travel are estimated |
+| `breaker_inverter_2` | Control("breaker_inverter_2") | Translation(axis: (1, 0, 0), start_metres: 0.006, end_metres: 0) |  | estimated | round breaker, out when open; which one is where and the 6 mm travel are estimated |
+| `breaker_compressor` | Control("breaker_compressor") | Translation(axis: (1, 0, 0), start_metres: 0.006, end_metres: 0) |  | estimated | round breaker, out when open; which one is where and the 6 mm travel are estimated |
+| `breaker_auxiliary_compressor` | Control("breaker_auxiliary_compressor") | Translation(axis: (1, 0, 0), start_metres: 0.006, end_metres: 0) |  | estimated | round breaker, out when open; which one is where and the 6 mm travel are estimated |
+| `breaker_track_brake` | Control("breaker_track_brake") | Translation(axis: (1, 0, 0), start_metres: 0.006, end_metres: 0) |  | estimated | round breaker, out when open; which one is where and the 6 mm travel are estimated |
+| `breaker_sanding` | Control("breaker_sanding") | Translation(axis: (1, 0, 0), start_metres: 0.006, end_metres: 0) |  | estimated | round breaker, out when open; which one is where and the 6 mm travel are estimated |
+| `breaker_speed_control` | Control("breaker_speed_control") | Translation(axis: (1, 0, 0), start_metres: 0.006, end_metres: 0) |  | estimated | round breaker, out when open; which one is where and the 6 mm travel are estimated |
+| `breaker_signal_repetition` | Control("breaker_signal_repetition") | Translation(axis: (1, 0, 0), start_metres: 0.006, end_metres: 0) |  | estimated | round breaker, out when open; which one is where and the 6 mm travel are estimated |
+| `breaker_vigilance` | Control("breaker_vigilance") | Translation(axis: (1, 0, 0), start_metres: 0.006, end_metres: 0) |  | estimated | round breaker, out when open; which one is where and the 6 mm travel are estimated |
+| `breaker_doors` | Control("breaker_doors") | Translation(axis: (1, 0, 0), start_metres: 0.006, end_metres: 0) |  | estimated | round breaker, out when open; which one is where and the 6 mm travel are estimated |
+| `switch_isolate_vigilance` | Control("isolate_vigilance") | Rotation(axis: (0.7071, 0.7071, 0), start_degrees: 52, end_degrees: -52) |  | measured | sealed knob, between N and IS |
+| `switch_isolate_speed_control` | Control("isolate_speed_control") | Rotation(axis: (0.7071, 0.7071, 0), start_degrees: 52, end_degrees: -52) |  | measured | sealed knob, between N and IS |
+| `switch_isolate_signal_repetition` | Control("isolate_signal_repetition") | Rotation(axis: (0.7071, 0.7071, 0), start_degrees: 52, end_degrees: -52) |  | measured | sealed knob, between N and IS |
+| `switch_sanding_automatic` | Control("sanding_automatic") | Rotation(axis: (0.7071, 0.7071, 0), start_degrees: -52, end_degrees: 52) |  | measured | sealed knob, between N and IS |
 
-The two bar indicators are ribbons that slide out from behind the panel: a `Scale` would need a tilted node. The parts marked "nothing yet" are not in `cab.ron`. The other rows of the indicator box are printed. The lamp materials of `EMISSIVE` in `cab_materials.py` give light: the engine sets how much, dark at rest. `lamp_kvb_pass` is a child of `button_kvb_pass` and moves with it.
+The two bar indicators are ribbons that slide out from behind the panel: a `Scale` would need a tilted node. The other rows of the indicator box are printed. The lamp materials of `EMISSIVE` in `cab_materials.py` give light: the engine sets how much, dark at rest. `lamp_kvb_pass` is a child of `button_kvb_pass` and moves with it.
 
 ## Saloon
 

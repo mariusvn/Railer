@@ -2,10 +2,11 @@
 
 use egui::{Align2, Color32, Context, Pos2, Rect, Stroke, Ui, vec2};
 use railer_sim::train::Reverser;
+use railer_train::names::values;
 
 use super::driving_display::{one_decimal, without_negative_zero};
 use super::style::DARK;
-use super::tool_panel::show_tool_panel;
+use super::tool_panel::{PANEL_WIDTH, show_tool_panel};
 use super::widgets::{allocate_row, show_text, show_text_within};
 use crate::simulation::Simulation;
 
@@ -25,9 +26,15 @@ pub fn show_train_forces(
     largest_height: f32,
     simulation: &Simulation,
 ) -> bool {
-    show_tool_panel(context, "Train forces", top_right, largest_height, |ui| {
-        show_forces(ui, simulation);
-    })
+    show_tool_panel(
+        context,
+        "Train forces",
+        PANEL_WIDTH,
+        top_right,
+        largest_height,
+        |_, _| {},
+        |ui| show_forces(ui, simulation),
+    )
 }
 
 fn show_forces(ui: &mut Ui, simulation: &Simulation) {
@@ -50,11 +57,13 @@ fn show_forces(ui: &mut Ui, simulation: &Simulation) {
         .zip(simulation.vehicle_names())
         .enumerate()
     {
-        let status = &vehicle.status;
-        let effort = one_decimal(
-            (status.traction_effort_newtons - status.electric_brake_effort_newtons) / 1000.0,
+        let number = |name: &str| vehicle.number(name).unwrap_or(0.0);
+        let traction_effort = number(values::TRACTION_EFFORT_NEWTONS);
+        let effort =
+            one_decimal((traction_effort - number(values::ELECTRIC_BRAKE_EFFORT_NEWTONS)) / 1000.0);
+        let cylinder = one_decimal(
+            number(values::MOTOR_CYLINDER_BAR).max(number(values::TRAILER_CYLINDER_BAR)),
         );
-        let cylinder = one_decimal(status.motor_cylinder_bar.max(status.trailer_cylinder_bar));
         // Nothing hangs behind the last one.
         let coupler = if index + 1 < vehicle_count {
             one_decimal(vehicle.rear_coupler_force / 1000.0)
@@ -73,10 +82,10 @@ fn show_forces(ui: &mut Ui, simulation: &Simulation) {
                 + running.quadratic * kilometres_per_hour.powi(2);
             net_force -= vehicle.braking_force * vehicle.speed.signum();
         }
-        let traction = match train.controls.reverser {
-            Reverser::Forward => status.traction_effort_newtons,
+        let traction = match train.controls().reverser {
+            Reverser::Forward => traction_effort,
             Reverser::Neutral => 0.0,
-            Reverser::Reverse => -status.traction_effort_newtons,
+            Reverser::Reverse => -traction_effort,
         };
         gradient += vehicle.driving_force - traction;
         net_force += vehicle.driving_force;

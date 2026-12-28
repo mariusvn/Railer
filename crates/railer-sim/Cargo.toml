@@ -11,5 +11,7 @@ workspace = true
 [dependencies]
 anyhow = "1"
 glam = "0.34"
+railer-train = { path = "../railer-train" }
+railer-train-parts = { path = "../railer-train-parts" }
 ron = "0.12"
 serde = { version = "1", features = ["derive", "rc"] }

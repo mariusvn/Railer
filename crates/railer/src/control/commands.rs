@@ -1,5 +1,6 @@
 //! The commands of the control API. To add one, write its handler and add a line to `COMMANDS`.
 
+use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -7,7 +8,9 @@ use std::time::Duration;
 use glam::{DVec3, Vec2};
 use railer_sim::format::track::{Side, SignalId, TravelDirection};
 use railer_sim::track::{DirectedSegment, Direction, PathPlatform};
-use railer_sim::train::{Train, Vehicle};
+use railer_sim::train::{SafetyStop, Train, Vehicle};
+use railer_train::names::{controls as control_names, values};
+use railer_train::{ControlDeclaration, ControlKind, Value as ValueReading, ValueKind};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -123,7 +126,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/trip",
         query_parameters: &[],
-        description: "Loads a trip and starts it, whatever the screen. Fields: route (folder of content/routes), train (file of content/consists), origin and destination (platform ids of the route), and if needed between (platforms on the way, in order, which choose the branches; stop is true unless given), start_time (HH:MM), season (spring, summer, autumn, winter), weather (clear, cloudy, rain, fog), weather_conditions (replaces those of weather: cloud_coverage, fog_density and wind, all needed, then rain and wetness, 0 unless given, see /weather), safety_systems_isolated (true turns off the signal repetition and the speed control).",
+        description: "Loads a trip and starts it, whatever the screen. Fields: route (folder of content/routes), train (file of content/consists, or <folder of trains>/<index of the consist>), origin and destination (platform ids of the route), and if needed between (platforms on the way, in order, which choose the branches; stop is true unless given), start_time (HH:MM), season (spring, summer, autumn, winter), weather (clear, cloudy, rain, fog), weather_conditions (replaces those of weather: cloud_coverage, fog_density and wind, all needed, then rain and wetness, 0 unless given, see /weather), safety_systems_isolated (true turns off the signal repetition and the speed control), train_state (ready unless given, cold: everything is off), handling (easy unless given: the train does its start-up and resets by itself, manual).",
         example_arguments: r#"-d '{"route":"test_route","train":"z27500_4_cars","origin":1,"destination":4,"between":[{"platform":3,"stop":true}],"start_time":"08:30"}'"#,
         handler: start_trip,
     },
@@ -139,7 +142,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/action",
         query_parameters: &[],
-        description: "Does what a key does. Fields: action (increase_traction, increase_electric_brake, apply_air_brake, release_air_brake, emergency_brake, direction_forward, direction_reverse, pantograph, left_doors, right_doors, high_horn, low_horn, headlights, wipers, acknowledge, pass_closed_signal, cab_view, external_view, trackside_view, driving_display, train_forces, rendering_time, pause_menu), and held (true, then false) for the first four, the two horns, acknowledge and pass_closed_signal.",
+        description: "Does what a key does. Fields: action (increase_traction, increase_electric_brake, apply_air_brake, release_air_brake, emergency_brake, direction_forward, direction_reverse, pantograph, line_breaker, left_doors, right_doors, high_horn, low_horn, headlights, wipers, acknowledge, pass_closed_signal, vigilance, sanding, cab_view, external_view, trackside_view, driving_display, train_forces, rendering_time, train_systems, pause_menu), and held (true, then false) for the first four, the two horns, acknowledge, pass_closed_signal, vigilance and sanding.",
         example_arguments: r#"-d '{"action":"left_doors"}'"#,
         handler: perform_action,
     },
@@ -214,6 +217,22 @@ pub static COMMANDS: &[Command] = &[
         description: "For tests: replaces the train by one placed anywhere on the loaded route, without a trip. Fields, all needed: vehicles (names, from the front), segments (numbers it goes through, in order), front_distance (metres from the entrance of the first segment), speed_kilometres_per_hour.",
         example_arguments: r#"-d '{"vehicles":["eaos_wagon"],"segments":[1,2,4],"front_distance":100,"speed_kilometres_per_hour":50}'"#,
         handler: place_train,
+    },
+    Command {
+        method: "GET",
+        path: "/train/systems",
+        query_parameters: &[],
+        description: "Systems of each vehicle of the player's train, from the front: model, failure (why its simulation was stopped, or null), controls (name, title, group, fed_by, kind with its bounds or position names, position, is_in_cab), values (name, title, group, fed_by, unit for a number, and value: a number, true or false, Off, Steady or Flashing, text, or null when missing), pipes (name, bar), and train_lines (name, value). Then activity (what the train does by itself) and blocked_by (why it does not pull).",
+        example_arguments: "",
+        handler: describe_train_systems,
+    },
+    Command {
+        method: "POST",
+        path: "/train/systems/change",
+        query_parameters: &[],
+        description: "Moves controls of one vehicle of the player's train, then replies like the GET. Fields: vehicle (counted from 0 at the front, 0 unless given), and controls: an object from the name of each control to its position, a number, or the name of a position for a switch. Everything is checked before anything moves.",
+        example_arguments: r#"-d '{"vehicle":0,"controls":{"line_breaker":"closed","power":0.5}}'"#,
+        handler: change_train_systems,
     },
     Command {
         method: "POST",
@@ -423,7 +442,7 @@ fn describe_controls(state: &GameState) -> Value {
     let Some(train) = state.simulation.player_train() else {
         return Value::Null;
     };
-    let controls = &train.controls;
+    let controls = train.controls();
     json!({
         "power": controls.power,
         "air_brake": controls.brake,
@@ -439,6 +458,9 @@ fn describe_controls(state: &GameState) -> Value {
         "acknowledge": controls.acknowledge,
         "pass_closed_signal": controls.pass_closed_signal,
         "safety_systems": describe_safety_systems(train),
+        "last_refusal": state.simulation.last_refusal,
+        "blocked_by": train.blocked_by().collect::<Vec<_>>(),
+        "activity": train.activity().map(|(text, activity)| json!({"text": text, "step": activity.step, "step_count": activity.step_count})),
     })
 }
 
@@ -450,6 +472,12 @@ fn describe_safety_systems(train: &Train) -> Value {
             "is_emergency_braking": state.is_emergency_braking,
         })
     });
+    let speed_cause = train.safety_stop().filter(|cause| {
+        matches!(
+            cause,
+            SafetyStop::ClosedSignalPassed | SafetyStop::TooFast | SafetyStop::BrakingTooWeak
+        )
+    });
     let speed_control = train.speed_control().map(|state| {
         json!({
             "permitted_kilometres_per_hour": state.permitted_kilometres_per_hour,
@@ -458,14 +486,16 @@ fn describe_safety_systems(train: &Train) -> Value {
                 "kilometres_per_hour": target.kilometres_per_hour,
                 "distance": target.distance,
             })),
-            "display": [state.auxiliary_display, state.main_display],
+            "display": [state.auxiliary_display.as_str(), state.main_display.as_str()],
             "is_alarm_on": state.is_alarm_on,
-            "emergency_cause": state.emergency_cause.map(|cause| format!("{cause:?}")),
+            "emergency_cause": speed_cause
+                .filter(|_| state.is_emergency_braking)
+                .map(|cause| format!("{cause:?}")),
             "pass_button_lamp": format!("{:?}", state.pass_button_lamp),
         })
     });
     json!({
-        "are_isolated": train.are_safety_systems_isolated,
+        "are_isolated": train.position(control_names::SAFETY_ISOLATION) == Some(1.0),
         "signal_repetition": repetition,
         "speed_control": speed_control,
     })
@@ -549,20 +579,217 @@ fn describe_simulation(simulation: &Simulation) -> Value {
 }
 
 fn describe_vehicle(vehicle: &Vehicle) -> Value {
-    let status = &vehicle.status;
+    let number = |name: &str| vehicle.number(name).unwrap_or(0.0);
     json!({
         "model": vehicle.shape.model,
-        "line_voltage_volts": status.line_voltage_volts,
-        "line_current_amperes": status.line_current_amperes,
-        "traction_effort_newtons": status.traction_effort_newtons,
-        "electric_brake_effort_newtons": status.electric_brake_effort_newtons,
-        "brake_pipe_bar": vehicle.brake_pipe_bar,
-        "motor_cylinder_bar": status.motor_cylinder_bar,
-        "trailer_cylinder_bar": status.trailer_cylinder_bar,
-        "wheel_slip_metres_per_second": status.wheel_slip,
-        "main_reservoir_bar": status.main_reservoir_bar,
-        "is_compressor_running": status.is_compressor_running,
+        "line_voltage_volts": number(values::LINE_VOLTAGE_VOLTS),
+        "line_current_amperes": number(values::LINE_CURRENT_AMPERES),
+        "traction_effort_newtons": number(values::TRACTION_EFFORT_NEWTONS),
+        "electric_brake_effort_newtons": number(values::ELECTRIC_BRAKE_EFFORT_NEWTONS),
+        "brake_pipe_bar": vehicle.brake_pipe_bar(),
+        "motor_cylinder_bar": number(values::MOTOR_CYLINDER_BAR),
+        "trailer_cylinder_bar": number(values::TRAILER_CYLINDER_BAR),
+        "wheel_slip_metres_per_second": number(values::WHEEL_SLIP),
+        "main_reservoir_bar": number(values::MAIN_RESERVOIR_BAR),
+        "is_compressor_running": vehicle.flag(values::COMPRESSOR_RUNNING),
         "rear_coupler_force_newtons": vehicle.rear_coupler_force,
+    })
+}
+
+fn no_train() -> ControlError {
+    ControlError::new(400, "there is no train to drive: start a trip first")
+}
+
+fn describe_systems(train: &Train) -> Value {
+    json!({
+        "activity": train.activity().map(|(text, activity)| json!({ "text": text, "step": activity.step, "step_count": activity.step_count })),
+        "blocked_by": train.blocked_by().collect::<Vec<_>>(),
+        "vehicles": train
+            .vehicles
+            .iter()
+            .enumerate()
+            .map(|(index, vehicle)| describe_vehicle_systems(index, vehicle))
+            .collect::<Vec<_>>(),
+    })
+}
+
+fn describe_vehicle_systems(index: usize, vehicle: &Vehicle) -> Value {
+    let systems = &vehicle.systems;
+    let declaration = systems.declaration();
+    json!({
+        "index": index,
+        "model": vehicle.shape.model,
+        "failure": systems.failure(),
+        "step_microseconds": systems.step_microseconds(),
+        "controls": declaration
+            .controls
+            .iter()
+            .enumerate()
+            .map(|(control, declared)| json!({
+                "name": declared.name,
+                "title": declared.title,
+                "group": declared.group,
+                "fed_by": declared.fed_by,
+                "kind": describe_control_kind(&declared.kind),
+                "position": systems.position(control),
+                "is_in_cab": declared.is_in_cab,
+            }))
+            .collect::<Vec<_>>(),
+        "values": declaration
+            .values
+            .iter()
+            .enumerate()
+            .map(|(value, declared)| json!({
+                "name": declared.name,
+                "title": declared.title,
+                "group": declared.group,
+                "fed_by": declared.fed_by,
+                "unit": match &declared.kind {
+                    ValueKind::Number { unit } => Some(unit),
+                    _ => None,
+                },
+                "value": describe_reading(systems.read(value)),
+            }))
+            .collect::<Vec<_>>(),
+        "pipes": declaration
+            .pipes
+            .iter()
+            .map(|pipe| json!({ "name": pipe.name, "bar": vehicle.pipe_bar(&pipe.name) }))
+            .collect::<Vec<_>>(),
+        "train_lines": declaration
+            .train_lines
+            .iter()
+            .zip(&systems.output().train_lines)
+            .map(|(name, number)| json!({ "name": name, "value": number }))
+            .collect::<Vec<_>>(),
+    })
+}
+
+fn describe_control_kind(kind: &ControlKind) -> Value {
+    match kind {
+        ControlKind::Lever { lowest, highest } => {
+            json!({ "type": "lever", "lowest": lowest, "highest": highest })
+        }
+        ControlKind::Switch { positions } => json!({ "type": "switch", "positions": positions }),
+        ControlKind::Button => json!({ "type": "button" }),
+    }
+}
+
+fn describe_reading(reading: ValueReading) -> Value {
+    match reading {
+        ValueReading::Missing => Value::Null,
+        ValueReading::Number(number) => json!(number),
+        ValueReading::Flag(is_on) => json!(is_on),
+        ValueReading::Lamp(lamp) => json!(format!("{lamp:?}")),
+        ValueReading::Text(text) => json!(text.as_str()),
+    }
+}
+
+fn describe_train_systems(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let train = game.state.simulation.player_train().ok_or_else(no_train)?;
+    Ok(CommandOutput::Json(describe_systems(train)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SystemsRequest {
+    #[serde(default)]
+    vehicle: usize,
+    #[serde(default)]
+    controls: BTreeMap<String, Value>,
+}
+
+fn change_train_systems(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let request: SystemsRequest = parse_body(input)?;
+    let state = &mut game.state;
+    let train = state.simulation.player_train_mut().ok_or_else(no_train)?;
+    let moves = checked_moves(train, &request)?;
+    for (control, position) in moves {
+        train.vehicles[request.vehicle]
+            .systems
+            .move_control(control, position)
+            .map_err(refused)?;
+    }
+    state.update_view(Duration::ZERO);
+    let train = state.simulation.player_train().ok_or_else(no_train)?;
+    Ok(CommandOutput::Json(describe_systems(train)))
+}
+
+/// Finds every control and position of the request before one of them moves.
+fn checked_moves(
+    train: &Train,
+    request: &SystemsRequest,
+) -> Result<Vec<(usize, f64)>, ControlError> {
+    let Some(vehicle) = train.vehicles.get(request.vehicle) else {
+        return Err(ControlError::new(
+            400,
+            format!(
+                "vehicle: expected a number below {}, got {}",
+                train.vehicles.len(),
+                request.vehicle
+            ),
+        ));
+    };
+    let systems = &vehicle.systems;
+    let declaration = systems.declaration();
+    request
+        .controls
+        .iter()
+        .map(|(name, value)| -> Result<(usize, f64), ControlError> {
+            let control = systems.control(name).ok_or_else(|| {
+                let known: Vec<&str> = declaration
+                    .controls
+                    .iter()
+                    .map(|control| control.name.as_str())
+                    .collect();
+                ControlError::new(
+                    400,
+                    format!(
+                        "controls: no control named {name}, expected one of: {}",
+                        known.join(", ")
+                    ),
+                )
+            })?;
+            let position = position_of(&declaration.controls[control], value)?;
+            Ok((control, position))
+        })
+        .collect()
+}
+
+fn position_of(control: &ControlDeclaration, value: &Value) -> Result<f64, ControlError> {
+    let position = match (&control.kind, value) {
+        (ControlKind::Switch { positions }, Value::String(name)) => positions
+            .iter()
+            .position(|known| known == name)
+            .map(|index| index as f64),
+        (_, Value::Number(number)) => number.as_f64(),
+        _ => None,
+    };
+    let is_valid = |position: &f64| match &control.kind {
+        ControlKind::Lever { lowest, highest } => (*lowest..=*highest).contains(position),
+        ControlKind::Switch { positions } => {
+            position.fract() == 0.0 && (0.0..positions.len() as f64).contains(position)
+        }
+        ControlKind::Button => *position == 0.0 || *position == 1.0,
+    };
+    position.filter(is_valid).ok_or_else(|| {
+        let expected = match &control.kind {
+            ControlKind::Lever { lowest, highest } => {
+                format!("a number from {lowest} to {highest}")
+            }
+            ControlKind::Switch { positions } => format!(
+                "the name of a position ({}) or its number",
+                positions.join(", ")
+            ),
+            ControlKind::Button => "0 or 1".to_owned(),
+        };
+        ControlError::new(
+            400,
+            format!(
+                "controls.{}: expected {expected}, got {value}",
+                control.name
+            ),
+        )
     })
 }
 

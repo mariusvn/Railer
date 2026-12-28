@@ -1,6 +1,6 @@
 # Z 27500: systems to simulate
 
-Plan of the simulation module of the Z 27500, 4 cars, Occitanie version (1,500 V only). It relies on the contract of [TRAIN_SYSTEMS.md](../TRAIN_SYSTEMS.md). Dimensions, efforts and brake timings stay in the [data sheet](z27500.md). It runs when the player drives. When the game says that an AI drives, our module answers with the simple version instead, with the present values of `vehicle.ron`: a choice of this train, not a rule of the game. Nothing below is coded yet. Written 2026-12-28.
+Plan of the simulation module of the Z 27500, 4 cars, Occitanie version (1,500 V only). It relies on the contract of [TRAIN_SYSTEMS.md](../TRAIN_SYSTEMS.md). Dimensions, efforts and brake timings stay in the [data sheet](z27500.md). It runs when the player drives. When the game says that an AI drives, our module answers with the simple version instead, with the present values of `vehicle.ron`: a choice of this train, not a rule of the game. Written 2026-12-28, and coded the same day in `crates/railer-z27500`. Differences: with a broken main pipe, the pantograph stays up, since a check valve and the auxiliary compressor keep its tank full; the parking brake only sets under 1 m/s; only the breaker of the compressor can trip by itself, on its simulated fault.
 
 **Status**: *confirmed* (the source is about this series or the AGC family), *weak* (forum, or simulator manual), *estimated* (our choice, reason given).
 

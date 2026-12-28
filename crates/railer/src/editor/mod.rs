@@ -30,7 +30,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, ensure};
 use glam::{DVec2, DVec3};
 use railer_sim::format::ContentFile;
-use railer_sim::format::route::{Projection, RouteFile};
+use railer_sim::format::route::{Projection, RouteFile, default_line_voltage_volts};
 use railer_sim::format::scenery::SceneryFile;
 use railer_sim::format::track::TrackFile;
 use railer_sim::world::World;
@@ -649,6 +649,7 @@ impl NewRoute {
                 },
                 utc_offset_hours: self.utc_offset_hours,
                 has_summer_time: self.has_summer_time,
+                line_voltage_volts: default_line_voltage_volts(),
                 sources: Vec::new(),
             }),
             track: Arc::new(TrackFile {
@@ -768,8 +769,7 @@ impl GameState {
         let editor = self.editor.as_mut().context("no route is being edited")?;
         let test = TestDrive::prepare(editor.content(), request)?;
         for vehicle in &test.vehicles {
-            self.simulation
-                .load_model(&vehicle.file.shape.model, renderer);
+            self.simulation.load_model(&vehicle.files, renderer);
         }
         // Another test may already be running.
         let camera = editor.camera_before_test.unwrap_or(self.scene.camera);

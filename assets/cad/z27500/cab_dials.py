@@ -380,7 +380,7 @@ def draw_radio(canvas):
 
 def draw_switch_names(canvas):
     canvas.box(0, 0, canvas.item.width, canvas.item.height, BLACK)
-    names = (("LS ESSAI", "BL VENT", "BL DJ", "BL CHAUF", "BL CLIM", "BL PORTES", "BATTERIE"), ("FEUX R", "FEUX B", "PHARE", "", "CABINE", "SALLE", "VEILLE"))
+    names = (("LS ESSAI", "BL VENT", "BL DJ", "BL CHAUF", "BL CLIM", "BL PORTES", "BATTERIE"), ("FEUX R", "FEUX B", "PHARE", "ENCL DJ", "CABINE", "SALLE", "VEILLE"))
     for row, line in enumerate(names):
         for index, name in enumerate(line):
             x, y = -78 + index * 26, 5 - row * 10
@@ -498,6 +498,17 @@ def breaker_places(width=390, height=500):
                 yield -width / 2 + 34 + index * (width - 68) / 14, height / 2 - 84 - row * 120, row, index
 
 
+# Breakers of the second row that the game moves, by index: control name after "breaker_" and short printed name (ours).
+NAMED_BREAKER_ROW = 1
+NAMED_BREAKERS = (
+    ("prepare", "Q-BA"), ("cab_lighting", "ECL"), ("converter", "CVS"), ("inverter_1", "OND 1"), ("inverter_2", "OND 2"),
+    ("compressor", "COMP"), ("auxiliary_compressor", "COMP\nAUX"), ("track_brake", "FEM"), ("sanding", "SABL"),
+    ("speed_control", "KVB"), ("signal_repetition", "RS"), ("vigilance", "VACMA"), ("doors", "PORTES"),
+)  # fmt: skip
+# Isolating switches that the game turns: (row, index) of the board, and control name.
+MOVING_ISOLATING_SWITCHES = {(0, 0): "isolate_vigilance", (0, 1): "isolate_speed_control", (0, 2): "isolate_signal_repetition", (1, 5): "sanding_automatic"}
+
+
 def draw_breakers(canvas):
     item = canvas.item
     canvas.box(0, 0, item.width, item.height, (206, 201, 184))
@@ -505,7 +516,12 @@ def draw_breakers(canvas):
         canvas.box(x, y + 40, 18, 44, (226, 223, 212), (112, 110, 102), 0.6)
         for line in range(3):
             canvas.box(x, y + 52 - line * 8, 11, 2, (92, 90, 84))
-        canvas.text(x, y + 23.5, f"D{row + 1}{index + 1:02}", 3.4)
+        if row == NAMED_BREAKER_ROW and index < len(NAMED_BREAKERS):
+            name = NAMED_BREAKERS[index][1]
+            size = min(3.4, 15.5 / 0.86 / max(map(len, name.split("\n"))))
+            canvas.text(x, y + 23.5 + 2 * name.count("\n"), name, size)
+        else:
+            canvas.text(x, y + 23.5, f"D{row + 1}{index + 1:02}", 3.4)
         canvas.disc(x, y, 9.5, (120, 116, 106))
     for row in range(4):
         canvas.box(0, item.height / 2 - 14 - row * 120, item.width - 24, 1.2, (122, 118, 108))

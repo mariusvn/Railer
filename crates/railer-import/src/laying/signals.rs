@@ -134,8 +134,7 @@ pub fn add_signals(track: &TrackFile, features: &ImportedFeatures) -> anyhow::Re
             .iter()
             .any(|signal| signal.kind == kind && placer.is_same_place(place, place_of(signal)))
     };
-    let is_main =
-        |kind: SignalKind| matches!(kind, SignalKind::Block | SignalKind::ProtectedStop);
+    let is_main = |kind: SignalKind| matches!(kind, SignalKind::Block | SignalKind::ProtectedStop);
     let mut main_signals: Vec<Place> = track
         .signals
         .iter()

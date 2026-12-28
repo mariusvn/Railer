@@ -9,12 +9,12 @@ from ..shared.facets import FacetMesh
 from .body_shape import front_panel, half_width
 from .cab_bulkhead import bulkhead
 from .cab_desk import OUTER_FOOT, OUTER_HEAD
-from .cab_dials import breaker_places, isolating_switch_places
+from .cab_dials import MOVING_ISOLATING_SWITCHES, NAMED_BREAKER_ROW, NAMED_BREAKERS, breaker_places, isolating_switch_places
 from .cab_frame import BULKHEAD, CEILING, DESK_FOOT, DESK_HEIGHT, FLOOR, OUTER_JOINT, OVERHEAD_EDGE, PANELS, Panel, cross, subtract
 from .cab_letters import letters
 from .cab_seat import seat
 from .cab_shapes import (
-    at_height, collar, curve, disc, facing, fixed_button, flat_normal, frame, knob, louvres, on_panel, pane, panel_plate, plate, prints,
+    at_height, breaker_collar, collar, curve, disc, facing, fixed_button, flat_normal, frame, knob, louvres, on_panel, pane, panel_plate, plate, prints,
     round_corners, rounded, screw, slab, socket_screw, square_frame, tilted,
 )  # fmt: skip
 from .train_dimensions import CAB_WINDOW
@@ -491,11 +491,14 @@ def cabinet_doors():
     frame(right, "rubber_seal", [(404, 514, 14), (402, 512, 16.4), (394, 504, 16.4), (391, 501, 12)], 6, 4)
     pane(right, 392, 502, 13.4, material="clear_cover")
     for x, y, row, index in breaker_places():
-        collar(right, "satin_plastic", x, y, [(2, 8.6), (7, 8.6), (8.4, 7.6)], 14)
-        disc(right, "satin_plastic", x, y, 8.4, 7.6, 14)
+        breaker_collar(right, x, y)
+        if row == NAMED_BREAKER_ROW and index < len(NAMED_BREAKERS):
+            continue
+        collar(right, "satin_plastic", x, y, [(2, 6.5), (6.3, 6.5), (6.8, 6)], 14)
+        disc(right, "satin_plastic", x, y, 6.8, 6, 14)
         if (row + index) % 5 == 0:
-            collar(right, "button_red", x, y, [(8.4, 4), (11, 4), (11.6, 3)], 10)
-            disc(right, "button_red", x, y, 11.6, 3, 10)
+            collar(right, "button_red", x, y, [(6.8, 4), (9.4, 4), (10, 3)], 10)
+            disc(right, "button_red", x, y, 10, 3, 10)
     for v in (-230, 230):
         right.turned("brushed_steel", "y", (-246, 0, 10), [(v - 34, 0), (v - 34, 6), (v + 34, 6), (v + 34, 0)], 14)
         for k in (-22, 22):
@@ -509,7 +512,8 @@ def cabinet_doors():
         if (row, index) == (1, 6):
             fixed_button(cover, x, y, "button_white", 0, 11)
             continue
-        cover.add(tilted(knob(14, 18), x, y, -52 if (row + index) % 6 else 52).moved(z=1.5))
+        if (row, index) not in MOVING_ISOLATING_SWITCHES:
+            cover.add(tilted(knob(14, 18), x, y, -52 if (row + index) % 6 else 52).moved(z=1.5))
         # Lead seal on its red thread.
         thread = [(x + 5, y - 9, 13), (x + 11, y - 17, 15), (x + 13, y - 25, 8), (x + 9, y - 21, 3)]
         cover.bar("button_red", curve(thread, 3), 1.1, 5)

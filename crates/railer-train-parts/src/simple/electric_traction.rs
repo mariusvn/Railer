@@ -1,13 +1,12 @@
 //! Electric motors: they pull with power from the line, and brake without needing it.
 
 use anyhow::{Context, ensure};
+use railer_train::StepOutput;
 use serde::Deserialize;
 
-use super::wheel_grip::WheelGrip;
-use super::{Effort, Equipment, EquipmentInput, VehicleStatus, approach};
-use crate::format::{ensure_not_negative, ensure_positive};
-use crate::train::{BrakeHandle, Reverser};
-use crate::world::STEP_SECONDS;
+use super::slip_protection::SlipProtection;
+use super::{Brake, Equipment, EquipmentInput, MOTOR_AXLES, VehicleStatus};
+use crate::checks::{approach, ensure_not_negative, ensure_positive};
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,11 +38,11 @@ struct ElectricTraction {
     /// Asked of the wheels. Positive when pulling, negative when braking.
     effort_newtons: f64,
     /// Inverters always limit the slip.
-    wheels: WheelGrip,
+    protection: SlipProtection,
 }
 
 impl ElectricTractionSettings {
-    pub(super) fn validate(&self) -> anyhow::Result<()> {
+    pub fn validate(&self) -> anyhow::Result<()> {
         ensure_positive("starting_effort_newtons", self.starting_effort_newtons)?;
         ensure_positive("maximum_power_watts", self.maximum_power_watts)?;
         ensure_positive("effort_rise_seconds", self.effort_rise_seconds)?;
@@ -64,7 +63,7 @@ impl ElectricTractionSettings {
         Box::new(ElectricTraction {
             settings: self.clone(),
             effort_newtons: 0.0,
-            wheels: WheelGrip::new(true),
+            protection: SlipProtection::new(true),
         })
     }
 }
@@ -87,7 +86,7 @@ impl ElectricBrakeSettings {
     }
 
     /// From 0 to 1.
-    fn available_share(&self, speed: f64) -> f64 {
+    pub fn available_share(&self, speed: f64) -> f64 {
         ((speed * 3.6 - self.none_below_kilometres_per_hour)
             / (self.full_above_kilometres_per_hour - self.none_below_kilometres_per_hour))
             .clamp(0.0, 1.0)
@@ -95,14 +94,18 @@ impl ElectricBrakeSettings {
 }
 
 impl Equipment for ElectricTraction {
-    fn step(&mut self, input: &EquipmentInput, status: &mut VehicleStatus) -> Effort {
+    fn step(
+        &mut self,
+        input: &EquipmentInput,
+        status: &mut VehicleStatus,
+        output: &mut StepOutput,
+    ) {
         let settings = &self.settings;
         let controls = input.controls;
         let speed = input.speed.abs();
         let is_supplied = status.line_voltage_volts > 0.0 && controls.line_breaker_closed;
-        let can_pull = is_supplied
-            && controls.reverser != Reverser::Neutral
-            && controls.brake != BrakeHandle::Emergency;
+        let can_pull =
+            is_supplied && controls.direction != 0.0 && controls.brake != Brake::Emergency;
         if !can_pull {
             self.effort_newtons = self.effort_newtons.min(0.0);
         }
@@ -127,24 +130,29 @@ impl Equipment for ElectricTraction {
             0.0
         };
         let largest_change =
-            settings.starting_effort_newtons / settings.effort_rise_seconds * STEP_SECONDS;
+            settings.starting_effort_newtons / settings.effort_rise_seconds * input.step_seconds;
         self.effort_newtons = approach(self.effort_newtons, target, largest_change);
 
         let is_braking = self.effort_newtons < 0.0;
-        let transmitted = self.wheels.transmit(
-            self.effort_newtons.abs(),
-            input.motor_axle_grip_newtons,
-            speed,
-            if is_braking { speed } else { f64::INFINITY },
-        );
-        status.wheel_slip = status.wheel_slip.max(self.wheels.slip_speed);
+        let wheels = input.wheels[MOTOR_AXLES];
+        self.protection
+            .update(wheels.slip_speed, speed, input.step_seconds);
+        let asked = self.effort_newtons.abs() * self.protection.effort_share;
+        // While the wheels slip, only what the rails passed on counts.
+        let passed_on = if wheels.slip_speed == 0.0 {
+            asked
+        } else if is_braking {
+            wheels.braking_newtons.min(asked)
+        } else {
+            wheels.driving_newtons.abs().min(asked)
+        };
         (
             status.traction_effort_newtons,
             status.electric_brake_effort_newtons,
         ) = if is_braking {
-            (0.0, transmitted)
+            (0.0, passed_on)
         } else {
-            (transmitted, 0.0)
+            (passed_on, 0.0)
         };
         status.traction_share = status.traction_effort_newtons / settings.starting_effort_newtons;
         status.electric_brake_effort_share =
@@ -158,14 +166,10 @@ impl Equipment for ElectricTraction {
         } else {
             0.0
         };
-        let direction = match controls.reverser {
-            Reverser::Forward => 1.0,
-            Reverser::Neutral => 0.0,
-            Reverser::Reverse => -1.0,
-        };
-        Effort {
-            driving: direction * status.traction_effort_newtons,
-            braking: status.electric_brake_effort_newtons,
+        if is_braking {
+            output.wheels[MOTOR_AXLES].braking_newtons += asked;
+        } else {
+            output.wheels[MOTOR_AXLES].driving_newtons += controls.direction * asked;
         }
     }
 }

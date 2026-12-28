@@ -89,7 +89,7 @@ impl CabScreens {
             return;
         };
         for (index, part) in cab.parts().iter().enumerate() {
-            let draw_image: fn(&Painter, Rect, &GameState) = match part.function {
+            let draw_image: fn(&Painter, Rect, &GameState) = match part.function.represents {
                 PartFunction::InformationScreen => draw_information,
                 PartFunction::KvbScreen => draw_kvb,
                 _ => continue,
@@ -123,12 +123,15 @@ fn draw_kvb(painter: &Painter, rect: Rect, state: &GameState) {
         .simulation
         .player_train()
         .and_then(|train| train.speed_control());
-    let (auxiliary, main) = speed_control.map_or(("", ""), |state| {
-        (state.auxiliary_display, state.main_display)
-    });
+    let (auxiliary, main) = speed_control
+        .map(|state| (state.auxiliary_display, state.main_display))
+        .unwrap_or_default();
     let unit = (rect.size() / KVB_SCREEN_SIZE).min_elem();
     let origin = rect.center() - KVB_SCREEN_SIZE * unit / 2.0;
-    for (window, code) in [(AUXILIARY_WINDOW, auxiliary), (MAIN_WINDOW, main)] {
+    for (window, code) in [
+        (AUXILIARY_WINDOW, auxiliary.as_str()),
+        (MAIN_WINDOW, main.as_str()),
+    ] {
         let glass = Rect::from_min_size(
             origin + vec2(window.left, KVB_WINDOW_MARGIN) * unit,
             vec2(window.width, KVB_SCREEN_SIZE.y - 2.0 * KVB_WINDOW_MARGIN) * unit,

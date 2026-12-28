@@ -24,7 +24,6 @@ pub struct OneShot<'a> {
 /// `venting_vehicles` are those whose brake pipe is being emptied by an emergency braking.
 pub fn find_one_shots<'a>(
     state: &'a SoundState,
-    has_compressor_stopped: bool,
     venting_vehicles: &mut HashSet<(TrainId, usize)>,
 ) -> Vec<OneShot<'a>> {
     let at_vehicle = |event, vehicle: &'a VehicleSound| OneShot {
@@ -41,21 +40,18 @@ pub fn find_one_shots<'a>(
     };
     let own_train = state.vehicles.first().map(|vehicle| vehicle.train);
     // A sound missing from the set of a vehicle is not played: a wagon has no pantograph.
-    let on_own_train = |event| {
+    let on_own_train = |event: OneShotEvent| {
         state
             .vehicles
             .iter()
             .filter(move |vehicle| Some(vehicle.train) == own_train)
-            .map(move |vehicle| at_vehicle(event, vehicle))
+            .map(move |vehicle| at_vehicle(event.clone(), vehicle))
     };
     let in_cab = |event| {
         let leading = state.vehicles.first();
         leading.map(|vehicle| at_vehicle(event, vehicle))
     };
     let mut one_shots = Vec::new();
-    if has_compressor_stopped {
-        one_shots.extend(on_own_train(OneShotEvent::CompressorStop));
-    }
     for event in &state.events {
         match event {
             SoundEvent::PantographChanged { is_raised } => {
@@ -67,6 +63,16 @@ pub fn find_one_shots<'a>(
             }
             SoundEvent::LineBreakerChanged { .. } => {
                 one_shots.extend(on_own_train(OneShotEvent::LineBreaker));
+            }
+            SoundEvent::CompressorStopped {
+                train,
+                vehicle_index,
+            } => {
+                let vehicle = find_vehicle(*train, *vehicle_index)
+                    .filter(|vehicle| Some(vehicle.train) == own_train);
+                one_shots.extend(
+                    vehicle.map(|vehicle| at_vehicle(OneShotEvent::CompressorStop, vehicle)),
+                );
             }
             SoundEvent::WipersTurned => one_shots.extend(in_cab(OneShotEvent::WiperTurn)),
             SoundEvent::SignalRepeated => {
@@ -111,6 +117,18 @@ pub fn find_one_shots<'a>(
         }
     }
     for vehicle in &state.vehicles {
+        let sent = vehicle
+            .events
+            .iter()
+            .map(|name| OneShotEvent::Event(name.clone()));
+        let switched = vehicle.switched.iter().map(|(name, is_on)| {
+            if *is_on {
+                OneShotEvent::ValueOn(name.clone())
+            } else {
+                OneShotEvent::ValueOff(name.clone())
+            }
+        });
+        one_shots.extend(sent.chain(switched).map(|event| at_vehicle(event, vehicle)));
         let key = (vehicle.train, vehicle.vehicle_index);
         let venting = -vehicle.brake_pipe_bar_per_second;
         if venting > EMERGENCY_VENTING {

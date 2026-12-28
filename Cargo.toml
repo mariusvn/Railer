@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/railer", "crates/railer-sim", "crates/railer-import"]
+members = ["crates/railer", "crates/railer-sim", "crates/railer-train", "crates/railer-train-wasm", "crates/railer-train-parts", "crates/railer-z27500", "crates/railer-import"]
 
 [workspace.package]
 version = "0.0.1"

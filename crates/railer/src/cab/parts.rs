@@ -1,9 +1,11 @@
 //! What the parts of a cab stand for: their position and their state, read from the train, and what
 //! they do when they are used.
 
-use railer_sim::equipment::CabLamp;
+use anyhow::{Context, bail, ensure};
 use railer_sim::format::track::Side;
-use railer_sim::train::{BrakeHandle, DoorState, HornTone, Reverser, Train, WiperSpeed};
+use railer_sim::train::{BrakeHandle, CabLamp, DoorState, HornTone, Reverser, Train, WiperSpeed};
+use railer_train::names::values;
+use railer_train::{ControlKind, Value, ValueKind, VehicleDeclaration};
 use serde::{Deserialize, Serialize};
 
 use crate::actions::Action;
@@ -16,7 +18,7 @@ const ZERO_NOTCH: f64 = 0.02;
 const LIT_WHEEL_SLIP: f64 = 0.3;
 
 /// The names of `represents` in `cab.ron`.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum PartFunction {
     PowerLever,
     BrakeLever,
@@ -56,6 +58,10 @@ pub enum PartFunction {
     KvbPassLamp,
     InformationScreen,
     KvbScreen,
+    /// A control that the train declares.
+    Control(String),
+    /// A value that the train declares.
+    Value(String),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -71,16 +77,21 @@ pub enum PartKind {
 }
 
 /// What using a part does, through the same functions as the keys and the control API.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum PartUse {
     Press(Action),
     Change(ControlChange),
+    /// Moves a declared control of the leading vehicle.
+    Move {
+        control: String,
+        position: f64,
+    },
     /// Nothing to act on yet.
     Nothing,
 }
 
 impl PartFunction {
-    pub fn kind(self) -> PartKind {
+    pub fn kind(&self) -> PartKind {
         match self {
             Self::PowerLever | Self::BrakeLever | Self::Reverser => PartKind::Lever,
             Self::EmergencyBrake
@@ -113,10 +124,13 @@ impl PartFunction {
             | Self::KvbTrainLamp
             | Self::KvbPassLamp => PartKind::Lamp,
             Self::InformationScreen | Self::KvbScreen => PartKind::Screen,
+            // Only the train knows: see `BoundFunction`.
+            Self::Control(_) => PartKind::Button,
+            Self::Value(_) => PartKind::Gauge,
         }
     }
 
-    pub fn title(self) -> &'static str {
+    pub fn title(&self) -> &str {
         match self {
             Self::PowerLever => "Power and brake",
             Self::BrakeLever => "Air brake",
@@ -149,6 +163,7 @@ impl PartFunction {
             Self::PassClosedSignal | Self::KvbPassLamp => "Pass closed signal",
             Self::InformationScreen => "Information screen",
             Self::KvbScreen => "Speed control (KVB)",
+            Self::Control(name) | Self::Value(name) => name,
         }
     }
 
@@ -157,8 +172,8 @@ impl PartFunction {
     /// Power lever: full electric brake to full traction. Brake lever: release, hold, apply,
     /// emergency. Reverser: reverse to forward. Horn: low to high, at rest in the middle. Wipers: off,
     /// slow, fast. Buttons and switches: off to on, raised pantograph and closed line breaker being on.
-    pub fn position(self, train: &Train, is_held: bool) -> f64 {
-        let controls = &train.controls;
+    pub fn position(&self, train: &Train, is_held: bool) -> f64 {
+        let controls = train.controls();
         match self {
             Self::PowerLever => (controls.power + 1.0) / 2.0,
             Self::BrakeLever => match controls.brake {
@@ -189,8 +204,8 @@ impl PartFunction {
     }
 
     /// Of a button, a switch or a lamp.
-    pub fn is_on(self, train: &Train) -> bool {
-        let controls = &train.controls;
+    pub fn is_on(&self, train: &Train) -> bool {
+        let controls = train.controls();
         let are_doors_asked_open = |side| {
             matches!(
                 train.door_state(side),
@@ -211,8 +226,14 @@ impl PartFunction {
             Self::CabLight => controls.cab_light_on,
             Self::DoorsLamp => !train.are_doors_closed(),
             // It asks for the breaker to be closed.
-            Self::LineBreakerLamp => !controls.line_breaker_closed,
-            Self::WheelSlideLamp => train.vehicles[0].status.wheel_slip > LIT_WHEEL_SLIP,
+            Self::LineBreakerLamp => {
+                let systems = &train.vehicles[0].systems;
+                let breaker = systems.value(values::LINE_BREAKER_CLOSED);
+                breaker.map(|value| systems.read(value)) == Some(Value::Flag(false))
+            }
+            Self::WheelSlideLamp => train.vehicles[0]
+                .number(values::WHEEL_SLIP)
+                .is_some_and(|slip| slip > LIT_WHEEL_SLIP),
             Self::ClosedSignalLamp
             | Self::KvbSpeedLamp
             | Self::KvbBrakeLamp
@@ -225,12 +246,12 @@ impl PartFunction {
     }
 
     /// Of a lamp that can flash.
-    pub fn is_flashing(self, train: &Train) -> bool {
+    pub fn is_flashing(&self, train: &Train) -> bool {
         self.safety_lamp(train) == CabLamp::Flashing
     }
 
     /// Off for the parts that are not one of these lamps.
-    fn safety_lamp(self, train: &Train) -> CabLamp {
+    fn safety_lamp(&self, train: &Train) -> CabLamp {
         let speed_control = train.speed_control();
         let lit = |is_on: bool| if is_on { CabLamp::Steady } else { CabLamp::Off };
         match self {
@@ -239,7 +260,7 @@ impl PartFunction {
                 .map_or(CabLamp::Off, |state| state.lamp),
             Self::KvbSpeedLamp => lit(speed_control.is_some_and(|state| state.is_alarm_on)),
             Self::KvbBrakeLamp => {
-                lit(speed_control.is_some_and(|state| state.emergency_cause.is_some()))
+                lit(speed_control.is_some_and(|state| state.is_emergency_braking))
             }
             Self::KvbPassLamp => speed_control.map_or(CabLamp::Off, |state| state.pass_button_lamp),
             _ => CabLamp::Off,
@@ -247,20 +268,22 @@ impl PartFunction {
     }
 
     /// Shown by a gauge: km/h, bar, volts, and kN for the effort, negative with the electric brake.
-    pub fn value(self, train: &Train) -> f64 {
+    pub fn value(&self, train: &Train) -> f64 {
         let vehicle = &train.vehicles[0];
-        let status = &vehicle.status;
+        let number = |name: &str| vehicle.number(name).unwrap_or(0.0);
         match self {
             Self::Speed => train.speed().abs() * 3.6,
-            Self::MainReservoirPressure => status.main_reservoir_bar,
-            Self::BrakePipePressure => vehicle.brake_pipe_bar,
-            Self::EqualisingReservoirPressure => train.equalising_reservoir_bar,
+            Self::MainReservoirPressure => number(values::MAIN_RESERVOIR_BAR),
+            Self::BrakePipePressure => vehicle.brake_pipe_bar(),
+            Self::EqualisingReservoirPressure => number(values::EQUALISING_RESERVOIR_BAR),
             Self::BrakeCylinderPressure => {
-                status.motor_cylinder_bar.max(status.trailer_cylinder_bar)
+                number(values::MOTOR_CYLINDER_BAR).max(number(values::TRAILER_CYLINDER_BAR))
             }
-            Self::LineVoltage => status.line_voltage_volts,
+            Self::LineVoltage => number(values::LINE_VOLTAGE_VOLTS),
             Self::Effort => {
-                (status.traction_effort_newtons - status.electric_brake_effort_newtons) / 1000.0
+                (number(values::TRACTION_EFFORT_NEWTONS)
+                    - number(values::ELECTRIC_BRAKE_EFFORT_NEWTONS))
+                    / 1000.0
             }
             // There is no cruise control yet, and the other parts show no value.
             _ => 0.0,
@@ -268,8 +291,8 @@ impl PartFunction {
     }
 
     /// Written in the label of the part. Empty when there is nothing to say.
-    pub fn describe(self, train: &Train) -> String {
-        let controls = &train.controls;
+    pub fn describe(&self, train: &Train) -> String {
+        let controls = train.controls();
         let doors = |side| match train.door_state(side) {
             None => "None on this train",
             Some(DoorState::Closed) => "Closed",
@@ -342,14 +365,16 @@ impl PartFunction {
             Self::Acknowledge
             | Self::PassClosedSignal
             | Self::InformationScreen
-            | Self::KvbScreen => "",
+            | Self::KvbScreen
+            | Self::Control(_)
+            | Self::Value(_) => "",
         };
         text.to_owned()
     }
 
     /// Of a button or a switch.
-    pub fn click(self, train: &Train) -> PartUse {
-        let controls = &train.controls;
+    pub fn click(&self, train: &Train) -> PartUse {
+        let controls = train.controls();
         match self {
             Self::EmergencyBrake if self.is_on(train) => PartUse::Change(ControlChange {
                 air_brake: Some(BrakeHandle::Hold),
@@ -377,7 +402,7 @@ impl PartFunction {
     }
 
     /// Dragged to this position, from 0 to 1.
-    pub fn drag(self, position: f64) -> PartUse {
+    pub fn drag(&self, position: f64) -> PartUse {
         let position = self.snap(position);
         PartUse::Change(match self {
             Self::PowerLever => ControlChange {
@@ -408,7 +433,7 @@ impl PartFunction {
     }
 
     /// The nearest place where the part can stay.
-    pub fn snap(self, position: f64) -> f64 {
+    pub fn snap(&self, position: f64) -> f64 {
         match self {
             Self::PowerLever if (position - 0.5).abs() < ZERO_NOTCH => 0.5,
             // One percent on each side.
@@ -421,7 +446,7 @@ impl PartFunction {
     }
 
     /// The position after some notches of the wheel, positive away from the driver.
-    pub fn turn(self, train: &Train, notches: i32) -> f64 {
+    pub fn turn(&self, train: &Train, notches: i32) -> f64 {
         let notch_count = match self {
             // A tenth of the traction or of the electric brake at a time.
             Self::PowerLever => 20.0,
@@ -433,8 +458,8 @@ impl PartFunction {
     }
 
     /// When the player lets go: what springs back by itself, as when a key is released.
-    pub fn let_go(self, train: &Train, was_moved: bool) -> PartUse {
-        let brake = train.controls.brake;
+    pub fn let_go(&self, train: &Train, was_moved: bool) -> PartUse {
+        let brake = train.controls().brake;
         match self {
             Self::Horn => PartUse::Change(horn_change(HornChange::Off)),
             Self::Acknowledge => PartUse::Change(acknowledge_change(false)),
@@ -449,6 +474,282 @@ impl PartFunction {
             }
             _ => PartUse::Nothing,
         }
+    }
+}
+
+/// A `PartFunction` with what the train declares about its control or value.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct BoundFunction {
+    pub represents: PartFunction,
+    /// Missing for the parts that the game knows by itself.
+    #[serde(skip)]
+    declared: Option<Declared>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Declared {
+    Control {
+        name: String,
+        title: String,
+        kind: ControlKind,
+    },
+    Lamp {
+        name: String,
+        title: String,
+    },
+    Gauge {
+        name: String,
+        title: String,
+        unit: String,
+    },
+}
+
+impl From<PartFunction> for BoundFunction {
+    fn from(represents: PartFunction) -> Self {
+        Self {
+            represents,
+            declared: None,
+        }
+    }
+}
+
+impl BoundFunction {
+    /// Fails on a name that the train does not declare, or a part that cannot show it.
+    pub fn new(
+        represents: PartFunction,
+        declaration: &VehicleDeclaration,
+        is_moving: bool,
+        has_value_range: bool,
+    ) -> anyhow::Result<Self> {
+        let declared = match &represents {
+            PartFunction::Control(name) => {
+                let control = declaration
+                    .controls
+                    .iter()
+                    .find(|control| control.name == *name)
+                    .with_context(|| format!("represents: the train has no control {name}"))?;
+                Some(Declared::Control {
+                    name: name.clone(),
+                    title: control.title.clone(),
+                    kind: control.kind.clone(),
+                })
+            }
+            PartFunction::Value(name) => {
+                let value = declaration
+                    .values
+                    .iter()
+                    .find(|value| value.name == *name)
+                    .with_context(|| format!("represents: the train has no value {name}"))?;
+                let (name, title) = (name.clone(), value.title.clone());
+                Some(match &value.kind {
+                    ValueKind::Flag | ValueKind::Lamp => {
+                        ensure!(!has_value_range, "value_range: {name} is not a number");
+                        Declared::Lamp { name, title }
+                    }
+                    ValueKind::Number { unit } => {
+                        ensure!(
+                            is_moving,
+                            "movement: {name} is a number, shown by a gauge that moves"
+                        );
+                        ensure!(
+                            has_value_range,
+                            "value_range: expected the values at both ends of the movement, as (start, end)"
+                        );
+                        Declared::Gauge {
+                            name,
+                            title,
+                            unit: unit.clone(),
+                        }
+                    }
+                    ValueKind::Text => {
+                        bail!("represents: {name} is a text, which no part can show")
+                    }
+                })
+            }
+            _ => None,
+        };
+        Ok(Self {
+            represents,
+            declared,
+        })
+    }
+
+    pub fn kind(&self) -> PartKind {
+        match &self.declared {
+            None => self.represents.kind(),
+            Some(Declared::Control { kind, .. }) => match kind {
+                ControlKind::Lever { .. } => PartKind::Lever,
+                ControlKind::Switch { positions } if positions.len() > 2 => PartKind::Lever,
+                ControlKind::Switch { .. } | ControlKind::Button => PartKind::Button,
+            },
+            Some(Declared::Lamp { .. }) => PartKind::Lamp,
+            Some(Declared::Gauge { .. }) => PartKind::Gauge,
+        }
+    }
+
+    pub fn title(&self) -> &str {
+        match &self.declared {
+            None => self.represents.title(),
+            Some(
+                Declared::Control { title, .. }
+                | Declared::Lamp { title, .. }
+                | Declared::Gauge { title, .. },
+            ) => title,
+        }
+    }
+
+    pub fn position(&self, train: &Train, is_held: bool) -> f64 {
+        match &self.declared {
+            None => self.represents.position(train, is_held),
+            Some(Declared::Control { name, kind, .. }) => {
+                let position = train.position(name).unwrap_or(0.0);
+                match kind {
+                    ControlKind::Lever { lowest, highest } if highest > lowest => {
+                        (position - lowest) / (highest - lowest)
+                    }
+                    ControlKind::Lever { .. } => 0.0,
+                    ControlKind::Switch { positions } => position / last_notch(positions),
+                    ControlKind::Button if is_held => 1.0,
+                    ControlKind::Button => position,
+                }
+            }
+            Some(_) => f64::from(self.is_on(train)),
+        }
+    }
+
+    pub fn is_on(&self, train: &Train) -> bool {
+        match &self.declared {
+            None => self.represents.is_on(train),
+            Some(Declared::Control { .. }) => self.position(train, false) > 0.0,
+            Some(Declared::Lamp { name, .. }) => {
+                let vehicle = &train.vehicles[0];
+                vehicle.flag(name) || vehicle.lamp(name) != CabLamp::Off
+            }
+            Some(Declared::Gauge { .. }) => false,
+        }
+    }
+
+    pub fn is_flashing(&self, train: &Train) -> bool {
+        match &self.declared {
+            None => self.represents.is_flashing(train),
+            Some(Declared::Lamp { name, .. }) => train.vehicles[0].lamp(name) == CabLamp::Flashing,
+            Some(_) => false,
+        }
+    }
+
+    pub fn value(&self, train: &Train) -> f64 {
+        match &self.declared {
+            None => self.represents.value(train),
+            Some(Declared::Gauge { name, .. }) => train.vehicles[0].number(name).unwrap_or(0.0),
+            Some(_) => 0.0,
+        }
+    }
+
+    pub fn describe(&self, train: &Train) -> String {
+        match &self.declared {
+            None => self.represents.describe(train),
+            Some(Declared::Control { name, kind, .. }) => match kind {
+                ControlKind::Lever { .. } => {
+                    format!("{:.0} %", self.position(train, false) * 100.0)
+                }
+                ControlKind::Switch { positions } => {
+                    let index = train.position(name).unwrap_or(0.0) as usize;
+                    let mut letters = positions.get(index).map_or("", String::as_str).chars();
+                    letters.next().map_or_else(String::new, |first| {
+                        first.to_uppercase().chain(letters).collect()
+                    })
+                }
+                ControlKind::Button => String::new(),
+            },
+            Some(Declared::Lamp { .. }) => if self.is_on(train) { "On" } else { "Off" }.to_owned(),
+            Some(Declared::Gauge { unit, .. }) => {
+                format!("{} {unit}", one_decimal(self.value(train)))
+            }
+        }
+    }
+
+    pub fn click(&self, train: &Train) -> PartUse {
+        match &self.declared {
+            None => self.represents.click(train),
+            Some(Declared::Control { name, kind, .. }) => {
+                let position = match kind {
+                    ControlKind::Button => 1.0,
+                    ControlKind::Switch { positions } if positions.len() == 2 => {
+                        1.0 - train.position(name).unwrap_or(0.0)
+                    }
+                    _ => return PartUse::Nothing,
+                };
+                move_to(name, position)
+            }
+            Some(_) => PartUse::Nothing,
+        }
+    }
+
+    pub fn drag(&self, position: f64) -> PartUse {
+        match &self.declared {
+            None => self.represents.drag(position),
+            Some(Declared::Control { name, kind, .. }) => match kind {
+                ControlKind::Lever { lowest, highest } => {
+                    let target = lowest + position * (highest - lowest);
+                    move_to(name, target.clamp(*lowest, *highest))
+                }
+                ControlKind::Switch { positions } => {
+                    move_to(name, (position * last_notch(positions)).round())
+                }
+                ControlKind::Button => PartUse::Nothing,
+            },
+            Some(_) => PartUse::Nothing,
+        }
+    }
+
+    pub fn snap(&self, position: f64) -> f64 {
+        match &self.declared {
+            None => self.represents.snap(position),
+            Some(Declared::Control {
+                kind: ControlKind::Switch { positions },
+                ..
+            }) => (position * last_notch(positions)).round() / last_notch(positions),
+            Some(_) => position,
+        }
+    }
+
+    pub fn turn(&self, train: &Train, notches: i32) -> f64 {
+        let notch_count = match &self.declared {
+            None => return self.represents.turn(train, notches),
+            Some(Declared::Control {
+                kind: ControlKind::Switch { positions },
+                ..
+            }) => last_notch(positions),
+            // A twentieth of the travel of a lever.
+            Some(_) => 20.0,
+        };
+        let notch = (self.position(train, false) * notch_count).round() + f64::from(notches);
+        (notch / notch_count).clamp(0.0, 1.0)
+    }
+
+    pub fn let_go(&self, train: &Train, was_moved: bool) -> PartUse {
+        match &self.declared {
+            None => self.represents.let_go(train, was_moved),
+            Some(Declared::Control {
+                name,
+                kind: ControlKind::Button,
+                ..
+            }) => move_to(name, 0.0),
+            Some(_) => PartUse::Nothing,
+        }
+    }
+}
+
+/// Of a switch, never zero so that it can divide.
+fn last_notch(positions: &[String]) -> f64 {
+    positions.len().saturating_sub(1).max(1) as f64
+}
+
+fn move_to(control: &str, position: f64) -> PartUse {
+    PartUse::Move {
+        control: control.to_owned(),
+        position,
     }
 }
 

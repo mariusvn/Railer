@@ -3,12 +3,13 @@
 
 mod common;
 
-use common::{START_DISTANCE, train, train_mut, vehicle_file, world_with_train};
-use railer_sim::equipment::EquipmentSettings;
-use railer_sim::equipment::electric_traction::ElectricTractionSettings;
+use common::{START_DISTANCE, train, train_mut, vehicle_file, world_with_start, world_with_train};
 use railer_sim::format::vehicle::VehicleFile;
-use railer_sim::train::{BrakeHandle, DriverControls, Reverser, Vehicle};
+use railer_sim::train::{BrakeHandle, DriverControls, StartState, Vehicle};
 use railer_sim::world::{STEP_SECONDS, World};
+use railer_train::names::values;
+use railer_train_parts::simple::EquipmentSettings;
+use railer_train_parts::simple::electric_traction::ElectricTractionSettings;
 
 const DRY_RAILS: f64 = 0.33;
 const WET_RAILS: f64 = 0.15;
@@ -67,6 +68,12 @@ fn set_speed(world: &mut World, kilometres_per_hour: f64) {
     train_mut(world).vehicles[0].speed = kilometres_per_hour / 3.6;
 }
 
+fn change_controls(world: &mut World, change: impl FnOnce(&mut DriverControls)) {
+    let mut controls = train(world).controls();
+    change(&mut controls);
+    train_mut(world).set_controls(&controls).unwrap();
+}
+
 fn kilometres_per_hour(world: &World) -> f64 {
     vehicle(world).speed * 3.6
 }
@@ -83,14 +90,9 @@ fn seconds_until(world: &mut World, is_reached: impl Fn(&World) -> bool) -> f64 
 
 /// Held at a speed until the traction effort is established.
 fn world_at_full_power(file: &VehicleFile, per_mille: f64, held_kilometres_per_hour: f64) -> World {
-    let mut world = world_with_train(per_mille, &[file]);
-    train_mut(&mut world).controls = DriverControls {
-        power: 1.0,
-        reverser: Reverser::Forward,
-        pantograph_raised: true,
-        line_breaker_closed: true,
-        ..Default::default()
-    };
+    let speed = held_kilometres_per_hour / 3.6;
+    let mut world = world_with_start(per_mille, &[file], StartState::Ready, speed);
+    change_controls(&mut world, |controls| controls.power = 1.0);
     for _ in 0..300 {
         set_speed(&mut world, held_kilometres_per_hour);
         world.step();
@@ -143,10 +145,10 @@ fn stop(
     initial_kilometres_per_hour: f64,
     rail_adhesion: f64,
 ) -> (f64, f64) {
-    let mut world = world_with_train(0.0, &[file]);
+    let speed = initial_kilometres_per_hour / 3.6;
+    let mut world = world_with_start(0.0, &[file], StartState::Ready, speed);
     world.rail_adhesion = rail_adhesion;
-    train_mut(&mut world).controls.brake = brake;
-    set_speed(&mut world, initial_kilometres_per_hour);
+    change_controls(&mut world, |controls| controls.brake = brake);
     let seconds = seconds_until(&mut world, |world| vehicle(world).speed == 0.0);
     (vehicle(&world).front_distance - START_DISTANCE, seconds)
 }
@@ -165,9 +167,8 @@ fn with_traction(
 }
 
 fn check_blending(report: &mut Report, file: &VehicleFile) {
-    let mut world = world_with_train(0.0, &[file]);
-    train_mut(&mut world).controls.brake = BrakeHandle::Apply;
-    set_speed(&mut world, 60.0);
+    let mut world = world_with_start(0.0, &[file], StartState::Ready, 60.0 / 3.6);
+    change_controls(&mut world, |controls| controls.brake = BrakeHandle::Apply);
     let mut largest_electric_effort: f64 = 0.0;
     let mut largest_cylinder_pressure: f64 = 0.0;
     let mut largest_jerk: f64 = 0.0;
@@ -177,11 +178,14 @@ fn check_blending(report: &mut Report, file: &VehicleFile) {
         world.step();
         let vehicle = vehicle(&world);
         if speed * 3.6 < 15.0 {
-            largest_electric_effort =
-                largest_electric_effort.max(vehicle.status.electric_brake_effort_newtons);
+            largest_electric_effort = largest_electric_effort.max(
+                vehicle
+                    .number(values::ELECTRIC_BRAKE_EFFORT_NEWTONS)
+                    .unwrap_or(0.0),
+            );
         } else if speed * 3.6 > 20.0 {
-            largest_cylinder_pressure =
-                largest_cylinder_pressure.max(vehicle.status.motor_cylinder_bar);
+            largest_cylinder_pressure = largest_cylinder_pressure
+                .max(vehicle.number(values::MOTOR_CYLINDER_BAR).unwrap_or(0.0));
         }
         if vehicle.speed == 0.0 {
             break;
@@ -372,7 +376,8 @@ fn wheels_only_slip_and_slide_on_wet_rails() {
         let mut largest_slip: f64 = 0.0;
         for _ in 0..2_000 {
             world.step();
-            largest_slip = largest_slip.max(vehicle(&world).status.wheel_slip);
+            largest_slip =
+                largest_slip.max(vehicle(&world).number(values::WHEEL_SLIP).unwrap_or(0.0));
         }
         (largest_slip, vehicle(&world).speed)
     };

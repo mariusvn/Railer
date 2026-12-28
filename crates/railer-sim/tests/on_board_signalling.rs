@@ -2,15 +2,18 @@
 
 mod common;
 
-use common::{START_DISTANCE, train, train_mut, vehicle_file, world_with_train};
-use railer_sim::equipment::speed_control::EmergencyCause;
-use railer_sim::equipment::{CabLamp, SignalBalises, TracksideMessage};
+use common::{START_DISTANCE, train, train_mut, vehicle_file, world_with_start};
 use railer_sim::format::parse;
 use railer_sim::format::signalling::StopRule;
 use railer_sim::format::track::{SegmentId, TrackFile};
 use railer_sim::track::{Direction, Path, Track, TrackPosition};
-use railer_sim::train::{Reverser, Train, TrainId};
+use railer_sim::train::{
+    CabLamp, DrivenBy, DriverControls, Handling, Reverser, SafetyStop, StartState, Train, TrainId,
+    TrainStart,
+};
 use railer_sim::world::{STEP_SECONDS, World};
+use railer_train::names::{controls, values};
+use railer_train::{SignalBalises, TracksideMessage};
 
 const SIGN_DISTANCE: f64 = START_DISTANCE + 100.0;
 const ZONE_START: f64 = SIGN_DISTANCE + 2000.0;
@@ -23,15 +26,18 @@ fn run(world: &mut World, seconds: f64) {
 }
 
 fn send(world: &mut World, message: TracksideMessage) {
-    for equipment in &mut train_mut(world).vehicles[0].equipment {
-        equipment.receive(&message);
-    }
+    train_mut(world).vehicles[0].systems.receive(&message);
 }
 
 fn world_at(kilometres_per_hour: f64) -> World {
-    let mut world = world_with_train(0.0, &[&vehicle_file("z27500")]);
-    train_mut(&mut world).vehicles[0].speed = kilometres_per_hour / 3.6;
-    world
+    let speed = kilometres_per_hour / 3.6;
+    world_with_start(0.0, &[&vehicle_file("z27500")], StartState::Ready, speed)
+}
+
+fn change_controls(world: &mut World, change: impl FnOnce(&mut DriverControls)) {
+    let mut controls = train(world).controls();
+    change(&mut controls);
+    train_mut(world).set_controls(&controls).unwrap();
 }
 
 /// 160 km/h, then a zone of 90 km/h that a sign announces.
@@ -68,8 +74,14 @@ fn world_before_a_slow_zone() -> World {
         distance: 0.0,
     };
     let path = Path::find(&track, origin, Direction::Forward, &[]).unwrap();
-    let mut train = Train::new(path, START_DISTANCE, &[&vehicle_file("z27500")]).unwrap();
-    train.vehicles[0].speed = 140.0 / 3.6;
+    let start = TrainStart {
+        driven_by: DrivenBy::Player,
+        state: StartState::Ready,
+        handling: Handling::Easy,
+        speed: 140.0 / 3.6,
+        is_service_brake_applied: false,
+    };
+    let train = Train::new(path, START_DISTANCE, &[&vehicle_file("z27500")], &start).unwrap();
     let mut world = World::new(track);
     world.trains.insert(TrainId(1), train);
     world
@@ -78,7 +90,7 @@ fn world_before_a_slow_zone() -> World {
 /// So that only the speed control acts.
 fn acknowledge(world: &mut World) {
     for is_held in [true, false] {
-        train_mut(world).controls.acknowledge = is_held;
+        change_controls(world, |controls| controls.acknowledge = is_held);
         run(world, 0.3);
     }
 }
@@ -96,15 +108,19 @@ fn a_closed_signal_that_is_not_acknowledged_stops_the_train() {
     let state = train(&world).signal_repetition().unwrap();
     assert_eq!(state.lamp, CabLamp::Steady);
     assert!(!train(&world).is_stopped_by_safety_systems());
-    assert_eq!(train(&world).vehicles[0].status.brake_demand, 0.0);
+    assert_eq!(
+        train(&world).vehicles[0].number(values::BRAKE_DEMAND),
+        Some(0.0)
+    );
 
     // Holding the button down is not enough, and traction does not help.
-    let controls = &mut train_mut(&mut world).controls;
-    controls.acknowledge = true;
-    controls.power = 1.0;
-    controls.reverser = Reverser::Forward;
-    controls.pantograph_raised = true;
-    controls.line_breaker_closed = true;
+    change_controls(&mut world, |controls| {
+        controls.acknowledge = true;
+        controls.power = 1.0;
+        controls.reverser = Reverser::Forward;
+        controls.pantograph_raised = true;
+        controls.line_breaker_closed = true;
+    });
     send(&mut world, closed);
     run(&mut world, 3.5);
     assert!(!train(&world).is_stopped_by_safety_systems());
@@ -112,12 +128,14 @@ fn a_closed_signal_that_is_not_acknowledged_stops_the_train() {
     assert!(train(&world).is_stopped_by_safety_systems());
     assert_eq!(train(&world).speed(), 0.0);
 
-    train_mut(&mut world).controls.acknowledge = false;
+    change_controls(&mut world, |controls| controls.acknowledge = false);
     run(&mut world, 40.0);
     assert!(!train(&world).is_stopped_by_safety_systems());
     assert!(train(&world).speed() > 0.0);
 
-    train_mut(&mut world).are_safety_systems_isolated = true;
+    train_mut(&mut world)
+        .move_control(controls::SAFETY_ISOLATION, 1.0)
+        .unwrap();
     send(&mut world, closed);
     run(&mut world, 10.0);
     assert!(train(&world).signal_repetition().is_none());
@@ -135,16 +153,16 @@ fn a_closed_signal_passed_stops_the_train_until_the_button_is_pressed() {
     run(&mut world, 30.0);
     let state = train(&world).speed_control().unwrap();
     assert_eq!(
-        state.emergency_cause,
-        Some(EmergencyCause::ClosedSignalPassed)
+        train(&world).safety_stop(),
+        Some(SafetyStop::ClosedSignalPassed)
     );
-    assert_eq!(state.main_display, "FU");
+    assert_eq!(state.main_display.as_str(), "FU");
     assert_eq!(state.pass_button_lamp, CabLamp::Flashing);
     assert_eq!(train(&world).speed(), 0.0);
 
-    train_mut(&mut world).controls.pass_closed_signal = true;
+    change_controls(&mut world, |controls| controls.pass_closed_signal = true);
     run(&mut world, 0.5);
-    train_mut(&mut world).controls.pass_closed_signal = false;
+    change_controls(&mut world, |controls| controls.pass_closed_signal = false);
     run(&mut world, 30.0);
     assert!(!train(&world).is_stopped_by_safety_systems());
 
@@ -154,8 +172,8 @@ fn a_closed_signal_passed_stops_the_train_until_the_button_is_pressed() {
     send(&mut world, closed);
     run(&mut world, 1.0);
     let state = train(&world).speed_control().unwrap();
-    assert_eq!(state.emergency_cause, None);
-    assert_eq!(state.main_display, "00");
+    assert!(!state.is_emergency_braking);
+    assert_eq!(state.main_display.as_str(), "00");
     assert_eq!(state.permitted_kilometres_per_hour, Some(30.0));
 }
 
@@ -168,12 +186,16 @@ fn a_train_that_does_not_slow_down_is_warned_then_stopped() {
     while !train(&world).is_stopped_by_safety_systems() {
         world.step();
         let state = train(&world).speed_control().unwrap();
-        has_heard_alarm |= state.is_alarm_on && state.emergency_cause.is_none();
+        has_heard_alarm |= state.is_alarm_on && !state.is_emergency_braking;
         assert!(train(&world).front_distance() < ZONE_START, "{state:?}");
     }
     let state = train(&world).speed_control().unwrap();
     assert!(has_heard_alarm);
-    assert_eq!(state.emergency_cause, Some(EmergencyCause::BrakingTooWeak));
+    assert!(state.is_emergency_braking);
+    assert_eq!(
+        train(&world).safety_stop(),
+        Some(SafetyStop::BrakingTooWeak)
+    );
 
     while train(&world).front_distance() < ZONE_START && train(&world).speed() > 0.0 {
         world.step();
@@ -211,10 +233,12 @@ fn a_driver_who_respects_the_speeds_hears_nothing() {
     let mut permitted_in_zone = None;
     while train(&world).front_distance() < ZONE_END + train_length + 10.0 {
         let is_too_fast = train(&world).speed() * 3.6 > 88.0;
-        train_mut(&mut world).controls.power = if is_too_fast { -1.0 } else { 0.0 };
+        change_controls(&mut world, |controls| {
+            controls.power = if is_too_fast { -1.0 } else { 0.0 };
+        });
         world.step();
         let state = train(&world).speed_control().unwrap();
-        assert!(!state.is_alarm_on && state.emergency_cause.is_none());
+        assert!(!state.is_alarm_on && !state.is_emergency_braking);
         if train(&world).rear_distance() < ZONE_END - 10.0
             && train(&world).front_distance() > ZONE_START + 10.0
         {

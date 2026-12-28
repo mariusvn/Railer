@@ -1,6 +1,6 @@
 //! Prepares a trip a little at a time, one piece per frame, so that the loading screen stays alive.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fs;
 use std::thread;
 use std::time::Duration;
@@ -14,15 +14,16 @@ use railer_sim::format::track::{PlatformId, TrackFile};
 use railer_sim::track::Track;
 use railer_sim::trip::Trip;
 use railer_sim::world::World;
+use railer_train::names::controls;
 
-use crate::catalogue::load_consist;
+use crate::catalogue::load_consist_vehicles;
 use crate::editor::{RouteFolders, finish_interrupted_save};
 use crate::game::{CurrentTrip, GameState, LoadedRoute};
 use crate::platform_furniture::PlatformFurniture;
 use crate::platform_mesh::build_platform_meshes;
 use crate::renderer::{Renderer, StaticMeshGroup, TrackPart};
 use crate::scenery_objects::{ObjectShapes, load_objects};
-use crate::simulation::{LoadedVehicle, ensure_content_name, load_track, load_vehicles};
+use crate::simulation::{LoadedVehicle, VehicleFiles, ensure_content_name, load_track};
 use crate::streaming::{Streaming, Viewer};
 use crate::terrain::Terrain;
 use crate::track_mesh::build_track_meshes;
@@ -78,7 +79,8 @@ struct TripContent {
     track: Track,
     scenery: Option<SceneryFile>,
     vehicles: Vec<LoadedVehicle>,
-    models: Vec<String>,
+    /// The files of one vehicle per model.
+    models: Vec<VehicleFiles>,
     /// Seconds since midnight.
     start_time: f64,
 }
@@ -180,13 +182,13 @@ impl Loading {
         );
         self.track_step.total_count = track_file.segments.len();
 
-        let consist = load_consist(&self.request.train)?;
-        self.train_name.clone_from(&consist.name);
-        let vehicles = load_vehicles(consist.vehicle_names())?;
-        let models: BTreeSet<String> = vehicles
+        let (train_name, vehicles) = load_consist_vehicles(&self.request.train)?;
+        self.train_name = train_name;
+        let models: BTreeMap<&str, &VehicleFiles> = vehicles
             .iter()
-            .map(|vehicle| vehicle.file.shape.model.clone())
+            .map(|vehicle| (vehicle.files.model_name.as_str(), &vehicle.files))
             .collect();
+        let models: Vec<VehicleFiles> = models.into_values().cloned().collect();
         self.train_step.total_count = models.len();
         Ok(TripContent {
             route,
@@ -194,7 +196,7 @@ impl Loading {
             track,
             scenery,
             vehicles,
-            models: models.into_iter().collect(),
+            models,
             start_time,
         })
     }
@@ -253,10 +255,19 @@ impl Loading {
             .map(|vehicle| vehicle.file.shape.length)
             .sum();
         let trip = Trip::find(&content.track, &self.request.calls(), train_length)?;
-        state.simulation.world = World::new(content.track);
-        state.simulation.start_trip(trip, &content.vehicles)?;
-        if let Some(train) = state.simulation.player_train_mut() {
-            train.are_safety_systems_isolated = self.request.safety_systems_isolated;
+        let mut world = World::new(content.track);
+        world.line_voltage_volts = content.route.line_voltage_volts;
+        state.simulation.world = world;
+        state.simulation.start_trip(
+            trip,
+            &content.vehicles,
+            self.request.train_state.start_state(),
+            self.request.handling.handling(),
+        )?;
+        if self.request.safety_systems_isolated
+            && let Some(train) = state.simulation.player_train_mut()
+        {
+            train.move_control(controls::SAFETY_ISOLATION, 1.0)?;
         }
         state.current_trip = Some(CurrentTrip {
             request: self.request.clone(),

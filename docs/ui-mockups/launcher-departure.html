@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Railer - Departure and handling</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .panes { display: grid; grid-template-columns: 1fr 350px; min-height: 480px; }
+  .selection { padding: 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .selection h2:not(:first-child) { margin-top: 10px; }
+  .trip { padding: 12px; border-left: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
+
+  .list { background: var(--field); border: 1px solid var(--border); flex: 1; min-height: 150px; overflow: auto; }
+  .row { display: grid; grid-template-columns: 1fr 64px 92px; gap: 24px; padding: 4px 8px; }
+  .row > :nth-last-child(2) { text-align: right; }
+  .row.header { color: var(--muted); border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--field); }
+  label.row { cursor: pointer; }
+  label.row:hover { background: var(--hover); }
+  label.row:has(:checked) { background: var(--accent); color: var(--on-accent); }
+  label.row:has(:focus-visible) { outline: 2px solid var(--text); outline-offset: -2px; }
+  .row input { position: absolute; opacity: 0; pointer-events: none; }
+
+  .stations { flex: 1; min-height: 150px; overflow: auto; background: var(--field); border: 1px solid var(--border); list-style: none; }
+  .station { display: grid; grid-template-columns: 16px 1fr 36px 48px; gap: 8px; align-items: center; height: 30px; padding: 0 8px; }
+  .station .distance { text-align: right; }
+  .station > :last-child { padding-left: 8px; }
+  .station .stop { display: flex; gap: 5px; align-items: center; }
+  .station.header { color: var(--muted); border-bottom: 1px solid var(--border); }
+  .station select { min-height: 24px; width: 84px; padding: 0 4px; float: right; }
+  .check { display: flex; gap: 6px; align-items: center; min-height: 28px; white-space: nowrap; }
+  .check input { margin: 0; }
+  .note { color: var(--muted); padding-left: 14px; }
+  label.row:has(:checked) .note { color: var(--on-accent); }
+  .track { align-self: stretch; position: relative; }
+  .track::before { content: ""; position: absolute; left: 6px; width: 4px; top: 0; bottom: 0; background: var(--accent); }
+  .track::after { content: ""; position: absolute; left: 2px; top: 9px; width: 12px; height: 12px; border: 3px solid var(--accent); border-radius: 50%; background: var(--field); }
+  .station:not(.stopping) .track::after { left: 3px; top: 13px; width: 10px; height: 4px; border: 0; border-radius: 0; background: var(--accent); }
+  .station:nth-child(2) .track::before { top: 15px; }
+  .station:last-child .track::before { bottom: 15px; }
+
+  .explanation { grid-column: 2; margin-top: -4px; color: var(--muted); min-height: 2.8em; }
+
+  @media (max-width: 720px) {
+    .desktop { place-items: start center; }
+    .panes { grid-template-columns: 1fr; }
+    .trip { border-left: 0; border-top: 1px solid var(--border); }
+    .footer { flex-wrap: wrap; }
+  }
+</style>
+</head>
+<body class="desktop">
+<form class="window" id="launcher">
+  <h1 class="caption">Railer</h1>
+  <div class="panes">
+    <div class="selection">
+      <h2 id="route-heading">Route</h2>
+      <div class="list" id="routes" role="radiogroup" aria-labelledby="route-heading"></div>
+      <h2 id="train-heading">Train</h2>
+      <div class="list" id="trains" role="radiogroup" aria-labelledby="train-heading"></div>
+    </div>
+    <div class="trip">
+      <h2>Trip</h2>
+      <div class="settings">
+        <label for="origin">From</label><select id="origin"></select>
+        <label for="destination">To</label><select id="destination"></select>
+      </div>
+      <ul class="stations" id="stations" aria-label="Stations on the path"></ul>
+      <div class="settings">
+        <label for="time">Start time</label><input type="text" id="time" value="08:30" required maxlength="5" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" title="24-hour time, HH:MM">
+        <label for="season">Season</label>
+        <select id="season"><option>Spring</option><option selected>Summer</option><option>Autumn</option><option>Winter</option></select>
+        <label for="weather">Weather</label>
+        <select id="weather"><option>Clear</option><option>Cloudy</option><option>Rain</option><option>Fog</option></select>
+        <label for="safety">Safety</label>
+        <span class="check"><input type="checkbox" id="safety" checked><label for="safety">Speed control and signal repetition</label></span>
+        <label for="departure">Train state</label>
+        <select id="departure" aria-describedby="departure-explanation"><option>Ready</option><option>Cold</option></select>
+        <p class="explanation" id="departure-explanation"></p>
+        <label for="handling">Handling</label>
+        <select id="handling" aria-describedby="handling-explanation"><option>Easy</option><option>Manual</option></select>
+        <p class="explanation" id="handling-explanation"></p>
+      </div>
+    </div>
+  </div>
+  <div class="footer">
+    <button type="button" id="options">Options</button>
+    <p class="message" id="message" role="status"></p>
+    <button class="primary" id="start">Start</button>
+  </div>
+</form>
+<script>
+const routes = [
+  { name: "Vic-Mireval - Sète", content: "Installed", stations: [["Vic-Mireval", 0], ["Frontignan", 7.6], ["Sète", 13.6]] },
+  { name: "Montpellier - Sète", content: "Not installed", folder: "content-packs/routes/montpellier-sete",
+    stations: [["Montpellier Saint-Roch", 0], ["Villeneuve-lès-Maguelone", 8.1], ["Vic-Mireval", 14.2], ["Frontignan", 21.8], ["Sète", 27.8]] },
+  { name: "Switch test track", content: "Installed", stations: [["West end", 0], ["Loop", 1.4, ["1", "2"]], ["East end", 3.2]] },
+];
+const trains = [
+  { name: "Z 27500, 3 cars", length: 57, speed: 160 },
+  { name: "Z 27500, 4 cars", length: 73, speed: 160 },
+  { name: "2 × Z 27500, 3 cars", length: 115, speed: 160 },
+  { name: "Freight, 40 wagons", length: 618, speed: 100, isModelMissing: true },
+];
+const element = id => document.getElementById(id);
+let selectedRoute = routes[0];
+let selectedTrain = trains[0];
+
+function fillList(id, headers, items, columns, onSelect) {
+  element(id).innerHTML = `<div class="row header">${headers.map(header => `<span>${header}</span>`).join("")}</div>` +
+    items.map((item, index) => `<label class="row"><span><input type="radio" name="${id}" value="${index}" ${index ? "" : "checked"}>${item.name}${item.isModelMissing ? `<span class="note">no 3D model</span>` : ""}</span>` +
+      columns(item).map(value => `<span>${value}</span>`).join("") + "</label>").join("");
+  element(id).addEventListener("change", event => onSelect(items[event.target.value]));
+}
+
+function showRoute() {
+  const choices = selectedRoute.stations.map(([name], index) => `<option value="${index}">${name}</option>`).join("");
+  element("origin").innerHTML = element("destination").innerHTML = choices;
+  element("destination").value = selectedRoute.stations.length - 1;
+  showPath();
+}
+
+function showPath() {
+  const origin = Number(element("origin").value);
+  const destination = Number(element("destination").value);
+  const path = selectedRoute.stations.slice(Math.min(origin, destination), Math.max(origin, destination) + 1);
+  if (origin > destination) path.reverse();
+  element("stations").innerHTML = `<li class="station header"><span></span><span>Station</span><span class="distance">km</span><span>Stop</span></li>` +
+    (origin === destination ? "" : path.map(([name, position, tracks], index) => {
+      const isEnd = index === 0 || index === path.length - 1;
+      return `<li class="station stopping"><span class="track"></span><span>${name}${tracks ? `<select aria-label="Track at ${name}">${tracks.map(track => `<option>Track ${track}</option>`).join("")}</select>` : ""}</span>` +
+        `<span class="distance">${Math.abs(position - path[0][1]).toFixed(1)}</span>` +
+        `<span class="stop">${isEnd ? (index ? "End" : "Start") : `<input type="checkbox" checked aria-label="Stop at ${name}">`}</span></li>`;
+    }).join(""));
+  showProblem();
+}
+
+function showProblem() {
+  const problem = selectedRoute.folder ? `Content pack missing: ${selectedRoute.folder}`
+    : element("origin").value === element("destination").value ? "Choose two different stations." : "";
+  element("message").textContent = problem;
+  element("message").classList.toggle("problem", problem !== "");
+  element("start").disabled = problem !== "";
+}
+
+fillList("routes", ["Name", "Length", "Content"], routes,
+  route => [`${route.stations.at(-1)[1].toFixed(1)} km`, route.content], route => { selectedRoute = route; showRoute(); });
+fillList("trains", ["Name", "Length", "Max. speed"], trains,
+  train => [`${train.length} m`, `${train.speed} km/h`], train => { selectedTrain = train; });
+showRoute();
+
+element("origin").onchange = element("destination").onchange = showPath;
+element("stations").onchange = event => event.target.type === "checkbox" && event.target.closest(".station").classList.toggle("stopping", event.target.checked);
+const explanations = {
+  departure: { Ready: "The train is already started up: you can leave at once.", Cold: "Everything is off: the train has to be started up first." },
+  handling: { Easy: "The train does its start-up and resets by itself.", Manual: "You work every switch and breaker yourself." },
+};
+for (const [id, texts] of Object.entries(explanations)) {
+  element(id).onchange = () => element(`${id}-explanation`).textContent = texts[element(id).value];
+  element(id).value = new URLSearchParams(location.search).get(id) ?? element(id).value;
+  element(id).onchange();
+}
+element("options").onclick = () => location.href = "options.html";
+element("launcher").onsubmit = event => {
+  event.preventDefault();
+  const stationName = id => element(id).selectedOptions[0].text;
+  location.href = "loading.html?" + new URLSearchParams({
+    route: selectedRoute.name, train: selectedTrain.name, from: stationName("origin"), to: stationName("destination"),
+    conditions: `${element("time").value}, ${element("season").value.toLowerCase()}, ${element("weather").value.toLowerCase()}`,
+  });
+};
+</script>
+</body>
+</html>

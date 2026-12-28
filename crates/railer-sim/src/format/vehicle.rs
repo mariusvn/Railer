@@ -2,11 +2,12 @@
 
 use anyhow::{Context, ensure};
 use glam::DVec3;
+use railer_train::{ValueKind, VehicleDeclaration};
+use railer_train_parts::simple::{DoorSettings, EquipmentSettings, SimpleVehicleSettings};
 use serde::Deserialize;
 
 use super::{ContentFile, ensure_not_negative, ensure_positive, from_ron};
-use crate::equipment::EquipmentSettings;
-use crate::train::{DoorSettings, VehicleShape};
+use crate::train::VehicleShape;
 use crate::world::STEP_SECONDS;
 
 /// Stiffness of a coupler times the square of the step, divided by the mass of the vehicle. The
@@ -16,6 +17,8 @@ const LARGEST_STIFFNESS_RATIO: f64 = 0.25;
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VehicleFile {
+    /// Left out inside `train.ron`.
+    #[serde(default)]
     pub version: u32,
     pub name: String,
     pub empty_mass_kilograms: f64,
@@ -33,6 +36,9 @@ pub struct VehicleFile {
     /// Missing on a vehicle without passenger doors.
     #[serde(default)]
     pub doors: Option<DoorSettings>,
+    /// Native module of the game that simulates the vehicle, instead of the simple version.
+    #[serde(default)]
+    pub simulation: Option<String>,
     /// Runs in this order.
     pub equipment: Vec<EquipmentSettings>,
     pub shape: VehicleShape,
@@ -84,7 +90,7 @@ pub struct NodeAnimation {
 }
 
 /// Gives the value that `NodeMovement` starts from.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 pub enum AnimationDriver {
     /// From 0, closed, to 1, open.
     LeftDoors,
@@ -94,6 +100,8 @@ pub enum AnimationDriver {
     Pantograph,
     /// From 0, parked, to 1, the other side of the glass.
     Wipers,
+    /// A number that the train declares, or a flag as 0 or 1.
+    Value(String),
 }
 
 /// From the place of the node in the model, in its own axes. The keys are pairs of a value of the
@@ -151,10 +159,17 @@ pub struct CouplerSettings {
 }
 
 impl ContentFile for VehicleFile {
-    const VERSION: u32 = 1;
+    /// Version 2 drops the voltage of the pantograph, which belongs to the line. Version 1 reads the
+    /// same way, and ignores it.
+    const VERSION: u32 = 2;
 
-    fn parse_version(_version: u32, text: &str) -> anyhow::Result<Self> {
-        from_ron(text)
+    fn parse_version(version: u32, text: &str) -> anyhow::Result<Self> {
+        let file: Self = from_ron(text)?;
+        ensure!(
+            version >= 2 || file.simulation.is_none(),
+            "simulation: needs version 2"
+        );
+        Ok(file)
     }
 
     fn validate(&self) -> anyhow::Result<()> {
@@ -196,6 +211,35 @@ impl ContentFile for VehicleFile {
         }
         if let Some(windows) = &self.cab_windows {
             windows.validate().context("cab_windows")?;
+        }
+        Ok(())
+    }
+}
+
+impl VehicleFile {
+    pub fn simple_settings(&self) -> SimpleVehicleSettings<'_> {
+        SimpleVehicleSettings {
+            length: self.shape.length,
+            motor_axle_mass_share: self.motor_axle_mass_share,
+            doors: self.doors,
+            equipment: &self.equipment,
+        }
+    }
+
+    /// For when the simulation of the vehicle has declared its values.
+    pub fn check_animation_values(&self, declaration: &VehicleDeclaration) -> anyhow::Result<()> {
+        for animation in &self.animations {
+            let AnimationDriver::Value(name) = &animation.driven_by else {
+                continue;
+            };
+            let is_usable = declaration.values.iter().any(|value| {
+                value.name == *name
+                    && matches!(value.kind, ValueKind::Number { .. } | ValueKind::Flag)
+            });
+            ensure!(
+                is_usable,
+                "vehicle.ron: driven_by: the train declares no number or flag named {name}"
+            );
         }
         Ok(())
     }

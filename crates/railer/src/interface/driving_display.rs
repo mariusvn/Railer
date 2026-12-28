@@ -4,11 +4,12 @@
 use std::ops::RangeInclusive;
 
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Stroke, Ui, pos2, vec2};
-use railer_sim::equipment::air_brake::{FULL_SERVICE_PIPE_BAR, RELEASED_PIPE_BAR};
 use railer_sim::format::track::Side;
 use railer_sim::track::{PathPlatform, PathSection};
 use railer_sim::train::{BrakeHandle, DoorState, Reverser, Train};
 use railer_sim::trip::Trip;
+use railer_train::names::pipes::{FULL_SERVICE_PIPE_BAR, RELEASED_PIPE_BAR};
+use railer_train::names::{controls as control_names, values};
 
 use super::signals::{aspect_order, aspect_title, find_signal, has_signals, show_signal_target};
 use super::style::{DARK, heading_font, text_font};
@@ -256,10 +257,12 @@ fn show_next_signal(ui: &Ui, rect: Rect, simulation: &Simulation, train: &Train)
 /// What the speed control read at the last balises, not what the line has.
 fn show_speed_control(ui: &Ui, rect: Rect, train: &Train) {
     let state = train.speed_control();
-    let (title, color) = match state {
-        None if train.are_safety_systems_isolated => ("Isolated", DARK.warning),
+    let (title, color) = match &state {
+        None if train.position(control_names::SAFETY_ISOLATION) == Some(1.0) => {
+            ("Isolated", DARK.warning)
+        }
         None => ("None", DARK.text),
-        Some(state) if state.emergency_cause.is_some() => ("Emergency", DARK.danger),
+        Some(state) if state.is_emergency_braking => ("Emergency", DARK.danger),
         Some(state) if state.is_alarm_on => ("Too fast", DARK.danger),
         Some(state) if state.permitted_kilometres_per_hour.is_none() => {
             ("No data yet", DARK.warning)
@@ -268,9 +271,10 @@ fn show_speed_control(ui: &Ui, rect: Rect, train: &Train) {
     };
     let nothing = || "-".to_owned();
     let limit = state
+        .as_ref()
         .and_then(|state| state.limit_kilometres_per_hour)
         .map_or_else(nothing, |limit| format!("{limit:.0} km/h"));
-    let target = state.and_then(|state| state.target);
+    let target = state.as_ref().and_then(|state| state.target);
     let (next_limit, next_limit_color) = match target {
         Some(target) if target.kilometres_per_hour == 0.0 => ("Stop".to_owned(), DARK.warning),
         Some(target) => (
@@ -293,7 +297,7 @@ fn show_speed_control(ui: &Ui, rect: Rect, train: &Train) {
 }
 
 /// Names and values, spread over the height of the column.
-fn show_rows(ui: &Ui, column: Rect, rows: &[(&str, String, Color32); 4]) {
+fn show_rows(ui: &Ui, column: Rect, rows: &[(&str, String, Color32)]) {
     let row_step = (column.height() - LINE_HEIGHT) / 3.0;
     for (row_index, (name, value, color)) in rows.iter().enumerate() {
         let y = column.top() + LINE_HEIGHT / 2.0 + row_index as f32 * row_step;
@@ -305,7 +309,7 @@ fn show_rows(ui: &Ui, column: Rect, rows: &[(&str, String, Color32); 4]) {
 }
 
 fn show_levers(ui: &Ui, rect: Rect, train: &Train) {
-    let controls = &train.controls;
+    let controls = train.controls();
     let percentage = (controls.power.abs() * 100.0).round();
     let power_text = if percentage == 0.0 {
         "Off".to_owned()
@@ -330,7 +334,10 @@ fn show_levers(ui: &Ui, rect: Rect, train: &Train) {
         Stroke::new(1.0, DARK.muted),
     );
 
-    let reduction = RELEASED_PIPE_BAR - train.equalising_reservoir_bar;
+    let Some(equalising_bar) = train.vehicles[0].number(values::EQUALISING_RESERVOIR_BAR) else {
+        return;
+    };
+    let reduction = RELEASED_PIPE_BAR - equalising_bar;
     let service_share = reduction / (RELEASED_PIPE_BAR - FULL_SERVICE_PIPE_BAR);
     let brake_text = if controls.brake == BrakeHandle::Emergency {
         "Emergency".to_owned()
@@ -339,8 +346,7 @@ fn show_levers(ui: &Ui, rect: Rect, train: &Train) {
     } else {
         format!("Applied {:.0} %", service_share.min(1.0) * 100.0)
     };
-    let emergency_share =
-        (FULL_SERVICE_PIPE_BAR - train.equalising_reservoir_bar) / FULL_SERVICE_PIPE_BAR;
+    let emergency_share = (FULL_SERVICE_PIPE_BAR - equalising_bar) / FULL_SERVICE_PIPE_BAR;
     let share = if service_share <= 1.0 {
         service_share * FULL_SERVICE_SHARE
     } else {
@@ -395,43 +401,62 @@ fn show_lever(
 
 fn show_states(ui: &Ui, rect: Rect, train: &Train) {
     let leading = &train.vehicles[0];
-    let status = &leading.status;
-    let effort: f64 = train
+    let effort = train
         .vehicles
         .iter()
-        .map(|vehicle| {
-            vehicle.status.traction_effort_newtons - vehicle.status.electric_brake_effort_newtons
+        .filter_map(|vehicle| {
+            let traction = vehicle.number(values::TRACTION_EFFORT_NEWTONS)?;
+            let brake = vehicle.number(values::ELECTRIC_BRAKE_EFFORT_NEWTONS);
+            Some(traction - brake.unwrap_or(0.0))
         })
-        .sum();
-    let direction = match train.controls.reverser {
+        .reduce(|total, effort| total + effort);
+    let controls = train.controls();
+    let direction = match controls.reverser {
         Reverser::Forward => "Forward",
         Reverser::Neutral => "Neutral",
         Reverser::Reverse => "Reverse",
     };
-    let pantograph = if train.controls.pantograph_raised {
+    let pantograph = if leading.flag(values::PANTOGRAPH_RAISED) {
         "Raised"
     } else {
         "Lowered"
     };
-    let cylinder_bar = status.motor_cylinder_bar.max(status.trailer_cylinder_bar);
+    let has_pantograph = leading.number(values::PANTOGRAPH_HEIGHT).is_some();
+    let cylinder_bar = [values::MOTOR_CYLINDER_BAR, values::TRAILER_CYLINDER_BAR]
+        .into_iter()
+        .filter_map(|name| leading.number(name))
+        .reduce(f64::max);
     let columns = [
         [
-            ("Direction", direction.to_owned()),
-            ("Pantograph", pantograph.to_owned()),
+            ("Direction", Some(direction.to_owned())),
+            ("Pantograph", has_pantograph.then(|| pantograph.to_owned())),
             (
                 "Line voltage",
-                format!("{} V", with_thousands(status.line_voltage_volts)),
+                leading
+                    .number(values::LINE_VOLTAGE_VOLTS)
+                    .map(|volts| format!("{} V", with_thousands(volts))),
             ),
             (
                 "Line current",
-                format!("{} A", with_thousands(status.line_current_amperes)),
+                leading
+                    .number(values::LINE_CURRENT_AMPERES)
+                    .map(|amperes| format!("{} A", with_thousands(amperes))),
             ),
         ],
         [
-            ("Brake pipe", format!("{:.1} bar", leading.brake_pipe_bar)),
-            ("Brake cylinder", format!("{cylinder_bar:.1} bar")),
-            ("Effort", format!("{} kN", one_decimal(effort / 1000.0))),
-            ("Doors", describe_doors(train)),
+            (
+                "Brake pipe",
+                Some(format!("{:.1} bar", leading.brake_pipe_bar())),
+            ),
+            (
+                "Brake cylinder",
+                cylinder_bar.map(|bar| format!("{bar:.1} bar")),
+            ),
+            (
+                "Effort",
+                effort.map(|effort| format!("{} kN", one_decimal(effort / 1000.0))),
+            ),
+            ("Doors", Some(describe_doors(train))),
         ],
     ];
     let column_gap = 24.0;
@@ -439,7 +464,10 @@ fn show_states(ui: &Ui, rect: Rect, train: &Train) {
     for (column_index, rows) in columns.into_iter().enumerate() {
         let left = rect.left() + column_index as f32 * (column_width + column_gap);
         let column = Rect::from_x_y_ranges(left..=left + column_width, rect.y_range());
-        let rows = rows.map(|(name, value)| (name, value, DARK.text));
+        let rows: Vec<_> = rows
+            .into_iter()
+            .filter_map(|(name, value)| Some((name, value?, DARK.text)))
+            .collect();
         show_rows(ui, column, &rows);
     }
 }

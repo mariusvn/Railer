@@ -2,10 +2,10 @@
 //! docs/ui-mockups/signal-target.js.
 
 use egui::{Color32, CornerRadius, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
-use railer_sim::equipment::speed_control::ON_SIGHT_SPEED;
 use railer_sim::format::signalling::{Aspect, Lamp, StopRule};
 use railer_sim::format::track::{Signal, SignalId, SignalKind};
 use railer_sim::track::Track;
+use railer_sim::train::ON_SIGHT_SPEED;
 
 use crate::simulation::Simulation;
 
