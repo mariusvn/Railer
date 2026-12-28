@@ -555,11 +555,155 @@
             ),
             heading_degrees: 185.5,
         ),
+        (
+            id: 100737,
+            model: "structures/montpellier_station",
+            position: (10526.23, 16083.35),
+            height: Absolute(
+                metres: 26.2,
+            ),
+            heading_degrees: 315.35,
+        ),
+        (
+            id: 100738,
+            model: "structures/montpellier_slab",
+            position: (10526.23, 16083.35),
+            height: Absolute(
+                metres: 26.2,
+            ),
+            heading_degrees: 315.35,
+        ),
+        (
+            id: 100739,
+            model: "structures/montpellier_concourse",
+            position: (10526.23, 16083.35),
+            height: Absolute(
+                metres: 26.2,
+            ),
+            heading_degrees: 315.35,
+        ),
+        (
+            id: 100740,
+            model: "structures/montpellier_platform_equipment",
+            position: (10526.23, 16083.35),
+            height: Absolute(
+                metres: 26.2,
+            ),
+            heading_degrees: 315.35,
+        ),
+        (
+            id: 100741,
+            model: "structures/montpellier_street_bridge",
+            position: (10526.23, 16083.35),
+            height: Absolute(
+                metres: 26.2,
+            ),
+            heading_degrees: 315.35,
+        ),
+        (
+            id: 100742,
+            model: "structures/montpellier_walkway",
+            position: (10526.23, 16083.35),
+            height: Absolute(
+                metres: 26.2,
+            ),
+            heading_degrees: 315.35,
+        ),
+        (
+            id: 100743,
+            model: "structures/montpellier_car_park",
+            position: (10526.23, 16083.35),
+            height: Absolute(
+                metres: 26.2,
+            ),
+            heading_degrees: 315.35,
+        ),
+        (
+            id: 100744,
+            model: "structures/montpellier_covered_section",
+            position: (10526.23, 16083.35),
+            height: Absolute(
+                metres: 26.55,
+            ),
+            heading_degrees: 315.35,
+        ),
+        (
+            id: 100745,
+            model: "structures/baillargues_shelter",
+            position: (20787.13, 21522.26),
+            height: Absolute(
+                metres: 25.43,
+            ),
+            heading_degrees: 333.3,
+        ),
+        (
+            id: 100746,
+            model: "structures/baillargues_shelter",
+            position: (20851.02, 21576.48),
+            height: Absolute(
+                metres: 25.35,
+            ),
+            heading_degrees: 153.2,
+        ),
+        (
+            id: 100747,
+            model: "structures/saint_aunes_shelter",
+            position: (17206.98, 19520.41),
+            height: Absolute(
+                metres: 31.21,
+            ),
+            heading_degrees: 184.9,
+        ),
+        (
+            id: 100748,
+            model: "structures/saint_aunes_shelter",
+            position: (17213.59, 19506.9),
+            height: Absolute(
+                metres: 31.2,
+            ),
+            heading_degrees: 4.3,
+        ),
+        (
+            id: 100749,
+            model: "structures/saint_aunes_wall",
+            position: (17226.88, 19517.26),
+            height: Absolute(
+                metres: 31.1,
+            ),
+            heading_degrees: 184.9,
+        ),
+        (
+            id: 100750,
+            model: "structures/villeneuve_station",
+            position: (8080.22, 9301.65),
+            height: Absolute(
+                metres: 6.95,
+            ),
+            heading_degrees: 295.7,
+        ),
+        (
+            id: 100751,
+            model: "structures/vic_mireval_shelter_left",
+            position: (8083.45, 9313.75),
+            height: Absolute(
+                metres: 6.85,
+            ),
+            heading_degrees: 295.7,
+        ),
+        (
+            id: 100752,
+            model: "structures/vic_mireval_shelter",
+            position: (8060.32, 9302.59),
+            height: Absolute(
+                metres: 6.8,
+            ),
+            heading_degrees: 115.7,
+        ),
     ],
     buildings: [],
     imported_buildings: (
-        count: 93554,
-        fingerprint: 5485183085577912577,
+        count: 93533,
+        fingerprint: 8586852708648482769,
     ),
     deleted_features: [
         (
@@ -625,6 +769,38 @@
         (
             source: "ign_buildings",
             feature: "BATIMENT0000000335254604",
+        ),
+        (
+            source: "ign_buildings",
+            feature: "BATIMENT0000000044556665",
+        ),
+        (
+            source: "ign_buildings",
+            feature: "BATIMENT0000000207346634",
+        ),
+        (
+            source: "ign_buildings",
+            feature: "BATIMENT0000000207346635",
+        ),
+        (
+            source: "ign_buildings",
+            feature: "BATIMENT0000000207346636",
+        ),
+        (
+            source: "ign_buildings",
+            feature: "BATIMENT0000000207346637",
+        ),
+        (
+            source: "ign_buildings",
+            feature: "BATIMENT0000000207346638",
+        ),
+        (
+            source: "ign_buildings",
+            feature: "BATIMENT0000000207346769",
+        ),
+        (
+            source: "ign_buildings",
+            feature: "BATIMENT0000000207346772",
         ),
     ],
     vegetation: [],
