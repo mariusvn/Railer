@@ -254,7 +254,7 @@ Not estimated yet: these are split into tasks once v0.1 is done, with real figur
 
 | Work | Needs | Can run in parallel with |
 |---|---|---|
-| Sète - Montpellier - Baillargues, in high detail: new route `baillargues_sete` ([survey](survey/baillargues-vic-mireval.md)). Track, platforms, signals and landscape done, station models placed next. To check: in the game, and the bridges of the open line are not modelled yet | v0.1 | Everything below |
+| Sète - Montpellier - Baillargues, in high detail: new route `baillargues_sete` ([survey](survey/baillargues-vic-mireval.md)). Done: 7 stations, signals tried with 316 simulated trips, 52 bridges, 4 level crossings, light under slabs and in tunnels. Left: a few buildings and pylons beside the line, false warnings of the editor on objects over the track | v0.1 | Everything below |
 | Baillargues - Nîmes, in high detail | the line above | Everything below |
 | Nîmes - Avignon and Sète - Port-Bou, in normal detail | v0.1 | Everything below |
 | Stage 8: signals. Done on Vic-Mireval - Sète, see [SIGNALS.md](SIGNALS.md) | v0.1 | Lines, rolling stock |
