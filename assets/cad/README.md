@@ -75,3 +75,23 @@ Without a directory, both write in `build/look/vehicles/z27500/`.
 - `cab_paint.py` takes about 6 minutes. It paints the wear of the large finishes with TextureCraft and writes one `<material>.painted` for each. Run it after every other `cab_build.py`: the textures follow the unwrapping of the model. Needs TextureCraft, numpy, scipy and Pillow.
 - The strength of each kind of wear is the table `WEAR` of `cab_paint.py`; the places that are touched or kicked are in `cab_wear.py`. To look at the layers, open `build/look/texturecraft/cab.tcraft` in TextureCraft. The script it was made with is `texturecraft/steps.json`.
 - `cab_parts.py` alone also prints the table of `REFERENCES.md`.
+
+## Weathered walls
+
+The upright faces of the bridges, tanks and silos share painted sheets, so that rain and rust run down from the top of each wall. After building one of these models:
+
+```powershell
+python assets/cad/weathering/paint_sheets.py
+
+& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --factory-startup --python assets/cad/weathering/weathered_sides.py -- content-packs/structures/d114_road_bridge/model.glb bridge_concrete:8
+```
+
+The first command paints the sheets once, in `build/weathering/<sheet>/<size>/`. It needs TextureCraft, NumPy, SciPy, Pillow and `nvcompress`. The second one changes the model. Then copy `<sheet>_painted.painted` beside it.
+
+| Models | Argument of `weathered_sides.py` | Size of the sheet |
+|---|---|---|
+| Road bridges | `bridge_concrete:8` | 1024 |
+| Rail bridges | `bridge_concrete:8` | 512 |
+| Oil tanks | `tank_shell:43:0` | 512 |
+| `d129_lift_bridge` | `tower_render:5:10.5` | 1024 |
+| `grain_silo` | `silo_concrete:24:52` | 512 |
