@@ -35,6 +35,7 @@ struct Frame {
     /// Along the path.
     distance: f64,
     milliseconds: f64,
+    longest_step: (&'static str, f64),
 }
 
 pub struct FastRun {
@@ -77,6 +78,8 @@ pub struct FastRunSummary {
 #[derive(Debug, Serialize)]
 pub struct SlowFrame {
     pub milliseconds: f64,
+    /// On the processor, with its milliseconds.
+    pub longest_step: (&'static str, f64),
     pub distance: f64,
     pub position: DVec3,
 }
@@ -97,13 +100,15 @@ impl FastRun {
         }
     }
 
-    /// Runs once per frame, with the time that the previous one took. Returns true at the end.
+    /// Runs once per frame, with the time that the previous one took and its longest step. Returns true
+    /// at the end.
     pub fn advance(
         &mut self,
         frame_time: Duration,
         path_length: f64,
         late_tile_count: usize,
         detail_bytes: u64,
+        longest_step: (&'static str, f64),
     ) -> bool {
         if self.warm_up_frame_count < WARM_UP_FRAME_COUNT {
             self.warm_up_frame_count += 1;
@@ -114,6 +119,7 @@ impl FastRun {
         self.frames.push(Frame {
             distance: self.distance,
             milliseconds: frame_time.as_secs_f64() * 1000.0,
+            longest_step,
         });
         self.late_tile_count = late_tile_count;
         self.largest_detail_bytes = self.largest_detail_bytes.max(detail_bytes);
@@ -157,6 +163,7 @@ impl FastRun {
                 .iter()
                 .map(|frame| SlowFrame {
                     milliseconds: frame.milliseconds,
+                    longest_step: frame.longest_step,
                     distance: frame.distance,
                     position: path.pose_at(track, frame.distance).position,
                 })
@@ -190,12 +197,12 @@ mod tests {
         };
         let mut run = FastRun::new(&request, path.length(), None);
         for _ in 0..WARM_UP_FRAME_COUNT {
-            assert!(!run.advance(Duration::from_secs(5), path.length(), 4, 0));
+            assert!(!run.advance(Duration::from_secs(5), path.length(), 4, 0, ("", 0.0)));
         }
         for index in 0..100 {
             let milliseconds = if index == 50 { 100 } else { 10 };
             let frame_time = Duration::from_millis(milliseconds);
-            assert!(!run.advance(frame_time, path.length(), 5, 0));
+            assert!(!run.advance(frame_time, path.length(), 5, 0, ("", 0.0)));
         }
         let summary = run.summary(&path, &track);
         assert_eq!(summary.frame_count, 100);
