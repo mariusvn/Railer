@@ -1141,7 +1141,8 @@ impl Renderer {
         let resolution = Vec2::new(drawn_size.0 as f32, drawn_size.1 as f32);
         let resolution_share = resolution.y / height as f32;
         let mut weather = scene.weather;
-        if !self.is_pass_on(Pass::Clouds) || self.is_material_test_shown {
+        // Nor on a map, where the shadows of the clouds would be dark stains.
+        if !self.is_pass_on(Pass::Clouds) || self.is_material_test_shown || !scene.has_haze {
             weather.cloud_coverage = 0.0;
         }
         if !self.is_pass_on(Pass::Fog) || self.is_material_test_shown {
