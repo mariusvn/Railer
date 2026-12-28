@@ -254,7 +254,8 @@ Not estimated yet: these are split into tasks once v0.1 is done, with real figur
 
 | Work | Needs | Can run in parallel with |
 |---|---|---|
-| Sète - Montpellier, then Montpellier - Nîmes, in high detail | v0.1 | Everything below |
+| Sète - Montpellier - Baillargues, in high detail: surveyed and laid as a new route, `baillargues_sete` ([survey](survey/baillargues-vic-mireval.md)). Signals, landscape and models in progress | v0.1 | Everything below |
+| Baillargues - Nîmes, in high detail | the line above | Everything below |
 | Nîmes - Avignon and Sète - Port-Bou, in normal detail | v0.1 | Everything below |
 | Stage 8: signals. Done on Vic-Mireval - Sète, see [SIGNALS.md](SIGNALS.md) | v0.1 | Lines, rolling stock |
 | Stage 9: AI traffic and timetables | Stage 8 | Lines, rolling stock |

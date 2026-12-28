@@ -136,8 +136,11 @@ The ground cannot be read under the covered section (KP 76.38 to 76.83), under t
 - A and V2 have no platform between them, C and V1 neither, EE and FF neither.
 - Platform height: 0.7 to 0.8 m above the ground between the rails, so probably 0.55 m above rail. NGF 26.7 to 27.0 [E, LID].
 - Island widths: first 6 to 7 m, second 5 to 6 m, both narrowing to 1.5 m at the south end [E, OSM, LID].
-- **Slab**: KP 76.899 to 77.148. Floor at 33.0 NGF, about 6.8 m above the rails. On it, blocks with brown roofs at 37.3 NGF, separated by open wells above the tracks. Underneath: dark, rows of columns on the islands, concrete beams.
-- **North pit**: open air between the Pont de Lattes (KP 76.832) and the slab (KP 76.899). High walls, black lattice portals, catenary equipment. A raised walkway follows track A.
+- Track centres: 1.7 m from the platform edges of the LiDAR. Spacing between A and V2 3.3 m at the north end of the slab and 4.1 m at its south end, between C and V1 3.5 m, between EE and FF 3.7 m [E, LID]. Close, as in the photos.
+- **Position letters** go up towards Sète: R and S at the north end, T to W under the slab, X, Y and Z in the open to the south [C, photos provided by the user, not published].
+- **Wires under the slab hang from the ceiling**, no masts [C, same photos].
+- **Slab**: KP 76.899 to 77.148. Floor at 33.0 NGF, about 6.8 m above the rails. On it, blocks with brown roofs at 37.3 NGF, separated by open wells above the tracks. Underneath: dark, ribbed rough concrete ceiling, flat beams, rows of square columns on the islands painted grey, white and yellow, pipes along the beams, stairs and lifts down from the slab through the wells, white sides to the wells [C, same photos].
+- **North pit**: open air between the Pont de Lattes (KP 76.832) and the slab (KP 76.899). High walls, black lattice portals, catenary equipment. A raised walkway follows track A. From the slab to the dark mouths of the covered section: 67 m. The platforms end in between. Retaining wall with stone arcades on one side [C, same photos].
 - **Building**, right side: 1844 front, enlarged in 1868-1871 and 1905, central part listed as a historic monument since 1984 [C, Wikipedia]. Pale limestone, portico of ten smooth columns in the centre, semicircular bays behind, entablature with triglyphs, stone garlands, **clock in a carved frame** on the axis. Low wings with pilasters and rectangular bays. Behind and above, a set-back strip of grey glazing, then the vault.
 - **Vault**, 2013-2014: pointed arch section 14 m wide, 195 m long, over the walk on the slab. White steel arches in a lattice, pale translucent cushions, reflections of metal. Glazed gables. Inside, white tree-like struts.
 - **Platforms in the open air** (KP 77.148 to 77.42): grey asphalt, white strip, worn concrete edges, small glass shelters, lamp posts, signal and catenary portals in grey riveted or box steel with round holes. Stopping boards "TGV 2 / 12 V".
@@ -283,7 +286,9 @@ All links are for looking only. "Good" means the photo was opened and shows the 
 | [BB 7260](https://commons.wikimedia.org/wiki/File:BB7260_et_Corails_à_Villeneuve-lès-Maguelone_par_Cramos.JPG) | Platform edges and walls. Good | 15 Aug. 2017 | CC BY-SA 4.0 |
 | [Category Gare de Montpellier-Saint-Roch](https://commons.wikimedia.org/wiki/Category:Gare_de_Montpellier-Saint-Roch) | about 70 files, and sub-categories: inside, trains, car park Saint-Roch, streets. Listed | 2007 to 2024 | mostly CC BY-SA |
 
-**Missing**: Lez and Mosson viaducts, flyover, Montels cut, motorway bridges, both ends of the covered section today, under the slab after 2014, platform F, all level crossings, Baillargues right shelter and subway.
+| Nine photos provided by the user, not published | Montpellier: south end from the slab, platforms and tracks under the slab towards both ends, north pit, vault, slab roofs, car park. Good, **the best ones for the station today**. For looking only | recent | not published |
+
+**Missing**: Lez and Mosson viaducts, flyover, Montels cut, motorway bridges, both ends of the covered section today, platform F, all level crossings, Baillargues right shelter and subway.
 
 ## 5. Landscape
 
@@ -309,7 +314,7 @@ All links are for looking only. "Good" means the photo was opened and shows the 
 
 From public places only, never from the tracks.
 
-1. Montpellier: under the slab from platforms B-C and D-E, towards both ends: columns, ceiling, lamps.
+1. Montpellier: under the slab from platform D-E towards F. The rest of the underside is covered by the photos provided by the user.
 2. Montpellier: the mouths of the covered section from the north end of platform A.
 3. Montpellier: platform F, whole length, and its back wall.
 4. Montpellier: the south end from the Vieussens bridge, both directions.
