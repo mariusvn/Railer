@@ -18,6 +18,8 @@ One script for the four small models of these stations. No photo is stored in th
 
 BD TOPO buildings to remove: `BATIMENT0000002000320072` and `BATIMENT0000000044548276` (Baillargues), `BATIMENT0000000208650186` (Villeneuve). **Keep** `BATIMENT0000000208570083` at Saint-Aunès: it is a tiled outbuilding behind the platform, not the shelter.
 
+`baillargues_shelter` has a concrete base 3 m deep: behind the left platform the ground falls to 22.6 m NGF.
+
 ## Photos
 
 On Wikimedia Commons, opened once. Our tools no longer request that site.

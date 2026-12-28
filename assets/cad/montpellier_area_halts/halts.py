@@ -38,6 +38,8 @@ def baillargues_shelter(level):
     left, right, back, front = -6.65, 6.65, -1.75, 1.85
     metal = "shelter_metal"
     slope = lambda b: 3.85 + (b - back) * 0.11
+    # Base down to the ground, which falls away behind the left platform. Just under the paving, to stay out of it.
+    structure.add("concrete", box((left - 0.1, right + 0.1), (back - 0.25, front), (-3.0, -0.015)))
     structure.add(metal, prism("x", [(back - 0.1, slope(back)), (front, slope(front)), (front, slope(front) + 0.3), (back - 0.1, slope(back) + 0.42)], (left, right)))
     structure.add("shelter_soffit", prism("x", [(back, slope(back) - 0.02), (front - 0.08, slope(front) - 0.02), (front - 0.08, slope(front) + 0.02), (back, slope(back) + 0.02)], (left + 0.08, right - 0.08)))
     structure.add(metal, prism("x", [(back, 0), (0.55, 0), (0.55, slope(0.55)), (back, slope(back))], (left, left + 0.16)))
