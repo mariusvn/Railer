@@ -173,7 +173,7 @@ fn describe_next_stop(state: &GameState) -> String {
         } else {
             "past"
         };
-        return format!("Stopped at {station}, {distance} {place} the platform end");
+        return format!("Stopped at {station}, {distance} {place} the stopping point");
     }
     match trip.next_stop(train.front_distance()) {
         Some(stop) => {
