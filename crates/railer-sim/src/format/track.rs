@@ -199,7 +199,7 @@ impl Side {
     }
 }
 
-/// Where the terrain does not follow the track.
+/// Where the track is not simply on the ground, in the open.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct StructureSection {
@@ -213,6 +213,9 @@ pub struct StructureSection {
 pub enum StructureKind {
     Bridge,
     Tunnel,
+    /// Under a slab, as in a covered station: the terrain follows the track, and the ceiling holds
+    /// the wires.
+    Covered,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

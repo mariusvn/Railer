@@ -37,10 +37,11 @@ const GRADIENT_TOLERANCE: f64 = 0.3;
 const SAME_DISTANCE: f64 = 1e-3;
 /// Metres from a point of the track to the line of a source that says something about it.
 const SOURCE_RADIUS: f64 = 5.0;
-const STRUCTURES: [(Option<StructureKind>, &str); 3] = [
+const STRUCTURES: [(Option<StructureKind>, &str); 4] = [
     (None, "On the ground"),
     (Some(StructureKind::Bridge), "Bridge"),
     (Some(StructureKind::Tunnel), "Tunnel"),
+    (Some(StructureKind::Covered), "Covered"),
 ];
 
 fn show_range(fields: &mut Fields<'_>, line: &SegmentLine, start: f64, end: f64) {
@@ -608,6 +609,9 @@ pub fn show_track_section(
         None => "The terrain is raised to the rail.",
         Some(StructureKind::Bridge) => "The terrain does not move under a bridge.",
         Some(StructureKind::Tunnel) => "The terrain does not move above a tunnel.",
+        Some(StructureKind::Covered) => {
+            "The terrain follows the rail, and the ceiling holds the wires."
+        }
     };
     fields.show_note(note, DARK.muted);
 

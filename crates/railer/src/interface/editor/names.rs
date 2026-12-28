@@ -44,6 +44,7 @@ pub fn structure_name(kind: StructureKind) -> &'static str {
     match kind {
         StructureKind::Bridge => "Bridge",
         StructureKind::Tunnel => "Tunnel",
+        StructureKind::Covered => "Covered section",
     }
 }
 

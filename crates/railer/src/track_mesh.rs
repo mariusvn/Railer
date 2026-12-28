@@ -6,7 +6,9 @@ use std::ops::Range;
 
 use glam::{DVec2, DVec3, Vec3};
 use railer_sim::format::scenery::SceneryFile;
-use railer_sim::format::track::{NodeId, NodeKind, SegmentEnd, SegmentId, Side, TrackFile};
+use railer_sim::format::track::{
+    NodeId, NodeKind, SegmentEnd, SegmentId, Side, StructureKind, StructureSection, TrackFile,
+};
 use railer_sim::track::{SegmentGeometry, Track, TrackPose};
 
 use crate::renderer::{
@@ -204,12 +206,20 @@ pub struct SwitchBlade {
 
 pub fn build_track_meshes(file: &TrackFile, track: &Track, scenery: &SceneryFile) -> TrackMeshes {
     let obstacles = Obstacles::new(track);
-    let road_bridges: Vec<DVec2> = scenery
-        .objects
-        .iter()
-        .filter(|object| object.model.ends_with("_road_bridge"))
-        .map(|object| DVec2::new(object.position[0], -object.position[1]))
-        .collect();
+    let ceilings = LowCeilings {
+        road_bridges: scenery
+            .objects
+            .iter()
+            .filter(|object| object.model.ends_with("_road_bridge"))
+            .map(|object| DVec2::new(object.position[0], -object.position[1]))
+            .collect(),
+        covered: file
+            .structures
+            .iter()
+            .filter(|structure| structure.kind != StructureKind::Bridge)
+            .copied()
+            .collect(),
+    };
     let mut portals = Vec::new();
     let mut meshes = TrackMeshes {
         rails: Vec::new(),
@@ -250,7 +260,7 @@ pub fn build_track_meshes(file: &TrackFile, track: &Track, scenery: &SceneryFile
             id,
             segment,
             &obstacles,
-            &road_bridges,
+            &ceilings,
             &mut portals,
         ));
     }
@@ -1063,22 +1073,46 @@ fn support_distances(
     places
 }
 
-/// The two wires come closer together under a road bridge.
-fn wire_spacing(usual: f64, position: DVec3, road_bridges: &[DVec2]) -> f64 {
-    let distance = road_bridges
-        .iter()
-        .map(|bridge| bridge.distance(DVec2::new(position.x, position.z)))
-        .fold(f64::INFINITY, f64::min);
-    let away = ((distance - ROAD_BRIDGE_REACH) / LOW_WIRE_RAMP).clamp(0.0, 1.0);
-    let share = away * away * (3.0 - 2.0 * away);
-    WIRE_SPACING_UNDER_BRIDGE + (usual - WIRE_SPACING_UNDER_BRIDGE) * share
+/// What brings the two wires closer together.
+struct LowCeilings {
+    /// As x and z in the world.
+    road_bridges: Vec<DVec2>,
+    /// Tunnels and covered sections.
+    covered: Vec<StructureSection>,
+}
+
+impl LowCeilings {
+    /// Metres along the track to the nearest covered section. Zero inside.
+    fn distance_to_cover(&self, segment: SegmentId, distance: f64) -> f64 {
+        self.covered
+            .iter()
+            .filter(|section| section.segment == segment)
+            .map(|section| {
+                (section.start_distance - distance)
+                    .max(distance - section.end_distance)
+                    .max(0.0)
+            })
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    fn wire_spacing(&self, usual: f64, segment: SegmentId, distance: f64, position: DVec3) -> f64 {
+        let to_bridge = self
+            .road_bridges
+            .iter()
+            .map(|bridge| bridge.distance(DVec2::new(position.x, position.z)) - ROAD_BRIDGE_REACH)
+            .fold(f64::INFINITY, f64::min);
+        let nearest = to_bridge.min(self.distance_to_cover(segment, distance));
+        let away = (nearest / LOW_WIRE_RAMP).clamp(0.0, 1.0);
+        let share = away * away * (3.0 - 2.0 * away);
+        WIRE_SPACING_UNDER_BRIDGE + (usual - WIRE_SPACING_UNDER_BRIDGE) * share
+    }
 }
 
 fn build_catenary(
     id: SegmentId,
     segment: &SegmentGeometry,
     obstacles: &Obstacles,
-    road_bridges: &[DVec2],
+    ceilings: &LowCeilings,
     portals: &mut Vec<[DVec3; 2]>,
 ) -> Vec<StaticMesh> {
     let support_distances = support_distances(segment, obstacles, portals);
@@ -1089,8 +1123,15 @@ fn build_catenary(
 
         // The next segment, or nobody, holds the wires at the end of this one.
         let stagger_here = stagger(span_index);
-        let spacing_here = wire_spacing(WIRE_SPACING_AT_MAST, pose.position, road_bridges);
-        match obstacles.choose_support(id, &pose, portals) {
+        let spacing_here = ceilings.wire_spacing(WIRE_SPACING_AT_MAST, id, span[0], pose.position);
+        let is_covered = ceilings.distance_to_cover(id, span[0]) <= 0.0;
+        let support = if is_covered {
+            add_ceiling_support(&mut builder, &pose, stagger_here);
+            None
+        } else {
+            obstacles.choose_support(id, &pose, portals)
+        };
+        match support {
             Some(Support::Mast { offset }) => {
                 let top = CONTACT_WIRE_HEIGHT + spacing_here + MAST_TOP_OVER_WIRES;
                 add_post(&mut builder, &pose, offset, top);
@@ -1117,12 +1158,13 @@ fn build_catenary(
 
         let wire_point = |piece: usize, is_contact_wire: bool| {
             let progress = piece as f64 / WIRE_PIECES_PER_SPAN as f64;
-            let pose = segment.pose_at(span[0] + (span[1] - span[0]) * progress);
+            let distance = span[0] + (span[1] - span[0]) * progress;
+            let pose = segment.pose_at(distance);
             let sideways = stagger_here * (1.0 - 2.0 * progress);
             let sag = 4.0 * progress * (1.0 - progress);
             let spacing =
                 WIRE_SPACING_AT_MAST + (WIRE_SPACING_AT_MIDDLE - WIRE_SPACING_AT_MAST) * sag;
-            let spacing = wire_spacing(spacing, pose.position, road_bridges);
+            let spacing = ceilings.wire_spacing(spacing, id, distance, pose.position);
             let height = CONTACT_WIRE_HEIGHT + if is_contact_wire { 0.0 } else { spacing };
             pose.position + pose.orientation * DVec3::new(sideways, height, 0.0)
         };
@@ -1219,6 +1261,22 @@ fn add_mast_arms(
     ] {
         builder.add_rod(&GALVANISED_STEEL, from, to, radius);
     }
+}
+
+/// A bar under a ceiling, with an insulator on each side of the wires.
+fn add_ceiling_support(builder: &mut MeshBuilder, pose: &TrackPose, stagger: f64) {
+    let wire_top = CONTACT_WIRE_HEIGHT + WIRE_SPACING_UNDER_BRIDGE;
+    let mut add_box = |left: f64, right: f64, bottom: f64, top: f64| {
+        builder.add_box(
+            &GALVANISED_STEEL,
+            pose,
+            DVec3::new(stagger + left, bottom, -0.03),
+            DVec3::new(stagger + right, top, 0.03),
+        );
+    };
+    add_box(-0.35, 0.35, wire_top, wire_top + 0.03);
+    add_box(-0.3, -0.22, wire_top + 0.03, wire_top + 0.13);
+    add_box(0.22, 0.3, wire_top + 0.03, wire_top + 0.13);
 }
 
 /// Between the beam above the tracks and the wires of one of them.
