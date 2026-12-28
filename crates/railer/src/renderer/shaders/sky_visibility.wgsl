@@ -67,13 +67,15 @@ fn surroundings_in_cell(cell: vec2<i32>, height: f32) -> vec3<f32> {
         let heights = vec2<f32>(values.yz) * 0.01;
         let middle = heights.y + f32(values.w & 127u) * 0.2;
         if height_above_base <= middle {
-            let near_floor = f32(values.x & 255u) / 255.0;
-            let near_underside = f32(values.x >> 8u) / 255.0;
+            // Stored as their square roots.
+            let roots =
+                vec3<f32>(vec3<u32>(values.x & 255u, values.x >> 8u, values.w >> 8u)) / 255.0;
+            let stored = roots * roots;
             let climb = (height_above_base - heights.x) / max(heights.y - heights.x, 0.01);
             let is_covered = (values.w & 128u) != 0u;
             shares = vec3<f32>(
-                mix(near_floor, near_underside, saturate(climb)),
-                f32(values.w >> 8u) / 255.0,
+                mix(stored.x, stored.y, saturate(climb)),
+                stored.z,
                 select(1.0, 0.0, is_covered),
             );
         }

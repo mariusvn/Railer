@@ -51,7 +51,10 @@ fn ambient_irradiance(normal: vec3<f32>, sky_seen: f32, ground_light: f32) -> ve
     let open_ground = sky_irradiance(down);
     let from_open_ground = open_ground * (1.0 - above);
     let from_sky = max(sky_irradiance(normal) - from_open_ground, vec3<f32>(0.0));
-    let from_ground = open_ground * ground_light
+    // In the shade, the light of the blue sky takes the place of that of the sun: the ground is greyer.
+    let grey_ground = vec3<f32>(dot(open_ground, vec3<f32>(0.2126, 0.7152, 0.0722)));
+    let ground = mix(grey_ground, open_ground, smoothstep(0.0, 0.25, ground_light));
+    let from_ground = ground * ground_light
         * (1.0 - above + HIDING_REFLECTANCE * (1.0 - sky_seen) * above);
     return from_sky * sky_seen + from_ground;
 }

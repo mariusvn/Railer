@@ -533,7 +533,10 @@ impl Simulation {
                 if let Some(end) = &node.end {
                     match end.light {
                         EndLight::Off => {}
-                        EndLight::Headlights => add_headlights(&end.pose, darkness, lamps),
+                        EndLight::Headlights => {
+                            let openness = sky_openness(end.pose.position) as f32;
+                            add_headlights(&end.pose, darkness.around(openness), lamps);
+                        }
                         EndLight::TailLights => add_tail_lights(&end.pose, darkness, lamps),
                     }
                 }

@@ -693,10 +693,15 @@ impl GameState {
             running_water: self.rain.running_water,
             seconds_since_wiped: train.vehicles[0].moving_parts.seconds_since_wiped(),
         });
+        let openness = self
+            .loaded_route
+            .as_ref()
+            .and_then(|route| route.streaming.as_ref())
+            .map_or(1.0, |streaming| streaming.sky_openness(body.position));
         cab.add_instances(
             &self.simulation,
             train,
-            Darkness::under(self.scene.direction_to_sun),
+            Darkness::under(self.scene.direction_to_sun).around(openness as f32),
             &mut self.scene.instances,
             &mut self.scene.lamps,
         );

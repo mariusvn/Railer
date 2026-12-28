@@ -4,6 +4,7 @@ use std::ops::RangeInclusive;
 use std::path::Path;
 
 use anyhow::ensure;
+use glam::Vec3;
 use railer_sim::format::{self, ContentFile};
 use serde::Deserialize;
 
@@ -27,6 +28,7 @@ pub struct RenderingProfile {
     exposure_compensation: f64,
     minimum_ev100: f64,
     maximum_ev100: f64,
+    kept_darkness: f64,
     aerosol_optical_depth: f64,
     bloom_intensity: f64,
     motion_blur_intensity: f64,
@@ -49,11 +51,13 @@ impl RenderingProfile {
         self.exposure_ev100
     }
 
-    pub fn exposure_settings(&self) -> ExposureSettings {
+    pub fn exposure_settings(&self, direction_to_sun: Vec3) -> ExposureSettings {
         ExposureSettings {
             compensation: self.exposure_compensation,
             minimum_ev100: self.minimum_ev100,
             maximum_ev100: self.maximum_ev100,
+            kept_darkness: self.kept_darkness,
+            sun_height: direction_to_sun.y.into(),
         }
     }
 
@@ -125,7 +129,7 @@ pub struct ProfileValue {
     field: fn(&mut RenderingProfile) -> &mut f64,
 }
 
-pub static PROFILE_VALUES: [ProfileValue; 14] = [
+pub static PROFILE_VALUES: [ProfileValue; 15] = [
     ProfileValue {
         name: "exposure_ev100",
         title: "Fixed exposure",
@@ -157,6 +161,14 @@ pub static PROFILE_VALUES: [ProfileValue; 14] = [
         step: 0.1,
         decimals: 1,
         field: |profile| &mut profile.maximum_ev100,
+    },
+    ProfileValue {
+        name: "kept_darkness",
+        title: "Auto, kept darkness",
+        range: 0.0..=6.0,
+        step: 0.1,
+        decimals: 1,
+        field: |profile| &mut profile.kept_darkness,
     },
     ProfileValue {
         name: "aerosol_optical_depth",

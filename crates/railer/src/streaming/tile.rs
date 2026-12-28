@@ -17,7 +17,7 @@ use super::sky_visibility::{
     SKY_CELLS_PER_SIDE, SkyCell, SkyGrid, Tree, Triangle, TunnelPoint, compute_canopies,
     compute_cells,
 };
-use crate::building_mesh;
+use crate::building_mesh::{self, TRACK_POINT_SPACING};
 use crate::renderer::{
     PlantUploader, PlantedTile, PreparedMesh, StaticMesh, TileUploader, UploadBudget, UploadedTile,
 };
@@ -28,12 +28,14 @@ use crate::terrain::{
 use crate::vegetation::{GroundPhoto, HEIGHT_STEPS, Planter, TileGrass, TilePlants};
 
 /// To be increased when the sky visibility is computed or stored in another way.
-const SKY_VERSION: u64 = 2;
+const SKY_VERSION: u64 = 3;
 /// Metres around a tile, or around what hides the sky, where other things can hide it too.
 const SKY_REACH: f64 = 60.0;
 /// Metres around a tile where a building can share a wall with one of the tile.
 const NEIGHBOUR_REACH: f64 = 60.0;
 const TUNNEL_POINT_SPACING: f64 = 2.0;
+/// Between two of the `track_points`, so that no dark place is missed.
+const STEPS_BETWEEN_TRACK_POINTS: u32 = 10;
 /// Metres of paved ground around a structure.
 const PAVED_MARGIN: f32 = 5.0;
 
@@ -306,8 +308,22 @@ impl TileSource {
                 .filter(|[first, ..]| first.xz().cmpge(low).all() && first.xz().cmple(high).all()),
         );
 
+        let tracks: Vec<Vec2> = self
+            .track_points
+            .windows(2)
+            .filter(|pair| tile.distance_to(horizontal(pair[0])) < TRACK_POINT_SPACING)
+            .filter(|pair| pair[0].distance(pair[1]) < TRACK_POINT_SPACING + 1.0)
+            .flat_map(|pair| {
+                (0..STEPS_BETWEEN_TRACK_POINTS).map(move |step| {
+                    let share = f64::from(step) / f64::from(STEPS_BETWEEN_TRACK_POINTS);
+                    (pair[0].lerp(pair[1], share) - corner).as_vec3().xz()
+                })
+            })
+            .collect();
+
         let mut hasher = DefaultHasher::new();
         hasher.write_u64(SKY_VERSION);
+        hasher.write(bytemuck::cast_slice(&tracks));
         hasher.write(bytemuck::cast_slice(&triangles));
         hasher.write(bytemuck::cast_slice(&ground.heights));
         for TunnelPoint {
@@ -320,7 +336,7 @@ impl TileSource {
         let name = format!("sky_{}_{}.bin", tile.east, tile.south);
         let bytes = self.cache.read_or_compute(&name, hasher.finish(), || {
             let start = Instant::now();
-            let cells = compute_cells(triangles, cover_count, &tunnels, |position| {
+            let cells = compute_cells(triangles, cover_count, &tunnels, &tracks, |position| {
                 let place = tile.corner() + position.as_dvec2();
                 (height_at(ground, place) - ground.base) as f32
             });

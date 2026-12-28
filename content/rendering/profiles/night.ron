@@ -7,6 +7,8 @@
     exposure_compensation: 0.5,
     minimum_ev100: 1.5,
     maximum_ev100: 16.0,
+    // Stops that a tunnel or a station under a slab keeps by day, once the eyes are used to it.
+    kept_darkness: 0.0,
     // Used when the automatic exposure is off.
     exposure_ev100: 4.0,
     // How much dust and droplets dim the light.
