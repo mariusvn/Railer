@@ -806,6 +806,7 @@ fn paint_structures(
         let name = match kind {
             StructureKind::Bridge => "Not on a bridge",
             StructureKind::Tunnel => "Not in a tunnel",
+            StructureKind::Covered => "Not covered",
         };
         paint(start, end, name.to_owned(), is_chosen, true);
     }

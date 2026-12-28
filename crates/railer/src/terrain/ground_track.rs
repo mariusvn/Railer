@@ -129,7 +129,9 @@ impl GroundTrack {
             let mut structures: Vec<Range<f64>> = file
                 .structures
                 .iter()
-                .filter(|structure| structure.segment == id)
+                .filter(|structure| {
+                    structure.segment == id && structure.kind != StructureKind::Covered
+                })
                 .map(|structure| structure.start_distance..structure.end_distance)
                 .collect();
             structures.sort_by(|first, second| first.start.total_cmp(&second.start));

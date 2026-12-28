@@ -433,7 +433,7 @@ impl Map<'_> {
                             (bridge, ink),
                         );
                     }
-                    StructureKind::Tunnel => {
+                    StructureKind::Tunnel | StructureKind::Covered => {
                         self.mesh
                             .dashed_path(self.frame, edge, 2.0, bridge, SOURCE_DASHES);
                     }

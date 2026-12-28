@@ -100,7 +100,8 @@ fn building_place(building: &GeneratedBuilding) -> DVec2 {
 // shortcut: bridges are known from the name of their model. Say it in the format of the scenery when
 // another structure must keep its natural ground.
 pub fn paved_outline(LoadedObject { object, shape }: &LoadedObject) -> Option<Vec<DVec2>> {
-    if object.model.ends_with("bridge") || object.model.ends_with("crossing") {
+    const UNPAVED: [&str; 4] = ["bridge", "crossing", "mast", "tank"];
+    if UNPAVED.iter().any(|kind| object.model.ends_with(kind)) {
         return None;
     }
     let instance = object_instance(object, shape, |_| 0.0);

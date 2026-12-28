@@ -333,6 +333,7 @@ impl EditCommand {
             Self::SetStructure { kind, .. } => match kind {
                 Some(StructureKind::Bridge) => "Bridge added",
                 Some(StructureKind::Tunnel) => "Tunnel added",
+                Some(StructureKind::Covered) => "Covered section added",
                 None => "Track put on the ground",
             },
             Self::AddPlatform { .. } => "Platform added",

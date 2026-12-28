@@ -423,6 +423,7 @@ impl Finder<'_> {
                 title: match kind {
                     StructureKind::Bridge => "Make it a bridge".to_owned(),
                     StructureKind::Tunnel => "Make it a tunnel".to_owned(),
+                    StructureKind::Covered => "Make it a covered section".to_owned(),
                 },
                 command: EditCommand::SetStructure {
                     segment,
