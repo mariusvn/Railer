@@ -349,8 +349,54 @@ def platform_arcade(level):
     return structure
 
 
+def annex(level):
+    """Low offices between the front and the Pont de Lattes: a flat roof, then a tiled one."""
+    structure = Structure("station_annex", level)
+    cream, near, far = "render_pale_cream", -4.6, -15.0
+    structure.add(cream, box((-98.6, START), (far, near), (FOOT, 7.75)), box((-98.7, START), (far - 0.12, near + 0.12), (7.75, 8.0)))
+    structure.add("flat_roof_dark", box((-98.4, START - 0.2), (far + 0.2, near - 0.2), (8.0, 8.02)))
+    structure.add(cream, prism("x", [(far, FOOT), (near, FOOT), (near, 6.95), (-9.6, 8.35), (far, 6.95)], (-123.4, -98.6)))
+    for eave in (far - 0.3, near + 0.3):
+        structure.add("roof_tiles", prism("x", [(-9.6, 8.55), (eave, 6.98), (eave, 6.85), (-9.6, 8.4)], (-123.7, -98.7)))
+    if level == 2:
+        return structure
+    for index in range(16):
+        x = -121.4 + index * 3.2
+        for base in (1.4, 4.7):
+            for plane, side in ((near, 1), (far, -1)):
+                structure.add("window_dark", box((x - 0.55, x + 0.55), sorted((plane, plane + side * 0.02)), (base, base + 1.7)))
+                if level == 0:
+                    outline = [(x - 0.72, base - 0.12), (x + 0.72, base - 0.12), (x + 0.72, base + 1.88), (x - 0.72, base + 1.88)]
+                    hole = [(x - 0.55, base), (x + 0.55, base), (x + 0.55, base + 1.7), (x - 0.55, base + 1.7)]
+                    structure.add(CARVED, prism("b", outline, sorted((plane, plane + side * 0.05)), [hole]), plain=True)
+    structure.add(CARVED, box((-123.4, START), (near, near + 0.08), (4.0, 4.2)))
+    return structure
+
+
+def blind_arcade(level):
+    """Stone wall with tall blind arches behind platform A, in the open air."""
+    structure = Structure("station_blind_arcade", level)
+    start, end, plane, top = -139.0, -89.6, -15.5, 6.75
+    count = round((end - start) / 2.05)
+    pitch = (end - start) / count
+    centres = [start + (index + 0.5) * pitch for index in range(count)]
+    arch = (0.52, PLATFORM + 0.05, 4.75)
+    steps = 10 if level == 0 else 5
+    outline = [(start, FOOT), (end, FOOT), (end, top), (start, top)]
+    holes = [arched(centre, *arch, steps) for centre in centres] if level < 2 else ()
+    structure.add(STONE, prism("b", outline, (plane, plane + 0.34), holes), plain=True)
+    structure.add("window_dark", box((start, end), (plane + 0.34, plane + 0.4), (FOOT, 5.2)) if level < 2 else box((start, end), (plane - 0.01, plane), (PLATFORM + 0.4, 4.4)))
+    if level:
+        return structure
+    for centre in centres:
+        structure.add(CARVED, prism("b", arch_ring(centre, arch[0], arch[2] - arch[0], arch[2], 0.2, steps), (plane - 0.05, plane + 0.05)), plain=True)
+        structure.add(CARVED, box((centre - pitch / 2 - 0.42, centre - pitch / 2 + 0.42), (plane - 0.09, plane), (FOOT, 1.0)), plain=True)
+    structure.add(CARVED, box((start, end), (plane - 0.1, plane), (5.35, 5.6)), box((start, end), (plane - 0.14, plane + 0.34), (top, top + 0.14)))
+    return structure
+
+
 def station(level):
-    return front(level).assembly(rear(level), platform_arcade(level))
+    return front(level).assembly(rear(level), platform_arcade(level), annex(level), blind_arcade(level))
 
 
 MODELS = {"montpellier_station": station}

@@ -11,7 +11,7 @@ from structure_shapes import Structure, beam, between, box, loft, prism, round_b
 # Across the bridge: b, height of the street, and the two edges in x.
 STATIONS = [(-58, 6.3, 139, 157.0), (-45, 6.4, 139, 157.8), (-28, 6.4, 139, 159.5), (-8, 6.2, 139, 160.5), (6, 5.65, 139.5, 161), (27, 5.05, 140.3, 161)]
 CARRIAGEWAY = (141.6, 153.6)
-THICKNESS = 0.55
+THICKNESS = 0.5
 # Flights back under the bridge: middle in b, outer end, and height there. The way out runs beside each of them.
 STAIRS = ((ISLANDS[0], 164.6, 5.9), (ISLANDS[1], 162.9, 5.9), (-16.1, 167.8, 5.1))
 FLIGHT_WIDTH = 1.5
@@ -30,13 +30,14 @@ def deck(structure, level):
         for x in (147.55, 147.75):
             structure.add("sign_letters", strip([(b, top, x - 0.05, x + 0.05) for b, top, _, _ in STATIONS], 0.006, 0.02))
     if level < 2:
-        for index in range(12 if level == 0 else 6):
-            x = 140 + index * (1.6 if level == 0 else 3.2)
-            structure.add("station_concrete", box((x - 0.25, x + 0.25), (-58, -8), (5.05, 5.7)), plain=True)
+        # Low enough to be seen, and still above the contact wire of the game, 5.5 m over the rail.
+        for index in range(18 if level == 0 else 9):
+            x = 139.7 + index * (1.05 if level == 0 else 2.1)
+            structure.add("station_concrete", box((x - 0.2, x + 0.2), (-45, -8), (5.62, 5.75)), plain=True)
     railing(structure, [(x1 - 0.15, b, top) for b, top, _, x1 in STATIONS], level)
     railing(structure, [(x0 + 0.15, b, top) for b, top, x0, _ in STATIONS[3:]], level)
     for row in (*ISLANDS, -17.6):
-        structure.add("station_concrete", box((139, 158.6), (row - 0.42, row + 0.42), (4.75, 5.3)))
+        structure.add("station_concrete", box((139, 158.6), (row - 0.42, row + 0.42), (4.75, 5.72)))
         for x in (142, 149, 156.5):
             structure.add("station_concrete", box((x - 0.6, x + 0.6), (row - 0.5, row + 0.5), (PLATFORM - 0.6, 4.75)))
     structure.add("station_concrete", box((139, 157), (-58.4, -57.9), (-0.4, 5.75)), box((139.5, 160.8), (-8.6, -8), (-0.4, 5.5)), box((140.5, 161), (26.4, 27), (-0.4, 4.5)))

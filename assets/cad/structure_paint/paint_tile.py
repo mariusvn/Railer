@@ -20,7 +20,7 @@ from paint_structure import ROOT, TEXTURECRAFT
 # Colour of the clean surface, share of each kind of dirt, and joints of the formwork in a tile (across, up).
 TILES = {
     "station_concrete_painted": ("#A6A197", {"clouds": 0.35, "damp": 0.3, "runs": 0.45, "lime": 0.3}, (3, 3)),
-    "soffit_concrete_painted": ("#827C72", {"clouds": 0.45, "damp": 0.55, "runs": 0.3, "lime": 0.45}, (6, 2)),
+    "soffit_concrete_painted": ("#9B9486", {"clouds": 0.45, "damp": 0.55, "runs": 0.3, "lime": 0.45}, (6, 2)),
     "bridge_concrete_painted": ("#B1AA9C", {"clouds": 0.35, "damp": 0.35, "runs": 0.6, "lime": 0.2}, (3, 3)),
     "bridge_masonry_painted": ("#A39478", {"clouds": 0.5, "damp": 0.4, "runs": 0.5, "lime": 0.25}, (0, 0)),
 }
