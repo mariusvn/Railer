@@ -23,6 +23,9 @@ TILES = {
     "soffit_concrete_painted": ("#9B9486", {"clouds": 0.45, "damp": 0.55, "runs": 0.3, "lime": 0.45}, (6, 2)),
     "bridge_concrete_painted": ("#B1AA9C", {"clouds": 0.35, "damp": 0.35, "runs": 0.6, "lime": 0.2}, (3, 3)),
     "bridge_masonry_painted": ("#A39478", {"clouds": 0.5, "damp": 0.4, "runs": 0.5, "lime": 0.25}, (0, 0)),
+    "tunnel_lining_painted": ("#4A453E", {"clouds": 0.5, "damp": 0.65, "runs": 0.6, "lime": 0.35}, (0, 0)),
+    "shed_ceiling_painted": ("#8E8A80", {"clouds": 0.3, "damp": 0.3, "runs": 0.55, "lime": 0.0}, (6, 0)),
+    "shed_ceiling_brown_painted": ("#6B584A", {"clouds": 0.35, "damp": 0.35, "runs": 0.5, "lime": 0.05}, (6, 0)),
 }
 COLOURS = {"clouds": "#8D8676", "damp": "#4B473F", "runs": "#49443B", "lime": "#CFCBC0", "joints": "#4B473F"}
 

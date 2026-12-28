@@ -4,6 +4,7 @@
 pub mod commands;
 pub mod control;
 mod document;
+mod drawing;
 pub mod elements;
 mod ground;
 pub mod import;
@@ -41,19 +42,18 @@ use crate::driving::LeverMemory;
 use crate::game::{GameState, LoadedRoute, Screen};
 use crate::loading::track_points;
 use crate::platform_furniture::PlatformFurniture;
-use crate::platform_mesh::build_platform_meshes;
 use crate::renderer::{Renderer, StaticMeshGroup};
 use crate::scene::{Camera, ModelInstance};
 use crate::scenery_objects::{ObjectShapes, object_instance};
 use crate::simulation::ensure_content_name;
 use crate::sound_state::SoundState;
 use crate::terrain::{Terrain, terrain_directory};
-use crate::track_mesh::build_track_meshes;
 use crate::vegetation::GrassField;
 use commands::{EditCommand, EditOutcome};
 use document::{Document, RouteContent};
+use drawing::{TrackDrawing, Version};
 use elements::{ElementId, Hit, Picker, Pointer};
-use ground::{EditorGround, FollowedTrack};
+use ground::{EditorGround, FollowedTrack, GroundViewer};
 use import::{ImportJob, ImportPlan};
 use layers::Layers;
 use problems::{Problem, ProblemFinder, ProblemKey};
@@ -64,9 +64,7 @@ use test_drive::{TestDrive, TestDriveRequest};
 use workspace::{ImportRequest, LayerDisplay, Workspace};
 
 const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(60);
-/// While the track is dragged, its meshes are built again at most this often.
-// shortcut: they are all built again. Only build the changed segments when a drag on a long route
-// is not smooth.
+/// While a building is dragged, all of them are built again at most this often.
 const DRAWING_INTERVAL: Duration = Duration::from_millis(250);
 
 /// What a new route starts from.
@@ -119,16 +117,14 @@ pub struct Editor {
     /// Work of an earlier session that was not saved, until the author keeps or drops it.
     recovery: Option<SystemTime>,
     autosave: Autosave,
-    /// Track whose meshes are on the graphics card.
-    drawn_track: Option<Arc<TrackFile>>,
-    /// The same for its buildings.
+    drawing: TrackDrawing,
+    /// Whose buildings are on the graphics card.
     drawn_scenery: Option<Arc<SceneryFile>>,
     ground: EditorGround,
     opened_at: Instant,
     last_drawing: Instant,
     /// Of the placed objects and of the furniture.
     shapes: ObjectShapes,
-    furniture: PlatformFurniture,
     /// During a test drive: where the camera goes back to.
     camera_before_test: Option<Camera>,
 }
@@ -218,13 +214,12 @@ impl Editor {
             problem_finder: ProblemFinder::default(),
             recovery,
             autosave,
-            drawn_track: None,
+            drawing: TrackDrawing::default(),
             drawn_scenery: None,
             ground: EditorGround::default(),
             opened_at: Instant::now(),
             last_drawing: Instant::now(),
             shapes: ObjectShapes::default(),
-            furniture: PlatformFurniture::default(),
             camera_before_test: None,
             view: view::EditorView::default(),
         };
@@ -546,10 +541,10 @@ impl Editor {
         self.problem_finder.problems()
     }
 
-    /// Gives the renderer what it is missing. During a drag, `is_urgent` skips the wait between two
-    /// versions of the track.
+    /// Gives the renderer what it is missing. The track is built on other threads, and `is_urgent` waits
+    /// for them.
     fn draw(&mut self, is_urgent: bool, viewer: DVec3, renderer: &mut Renderer) {
-        let RouteContent { track, scenery, .. } = self.document.content();
+        let RouteContent { scenery, .. } = self.document.content();
         for object in &scenery.objects {
             if !self.shapes.contains(&object.model)
                 && let Some(shape) = self.shapes.load(&object.model, renderer)
@@ -558,47 +553,37 @@ impl Editor {
                     .set_model_box(&object.model, shape.minimum, shape.maximum);
             }
         }
-        let is_drawn = self
-            .drawn_track
-            .as_ref()
-            .is_some_and(|drawn| Arc::ptr_eq(drawn, track));
-        let must_wait = !is_urgent && self.last_drawing.elapsed() < DRAWING_INTERVAL;
-        if is_drawn || !must_wait {
+        let version = Version {
+            survey: Arc::clone(&self.survey),
+            scenery: Arc::clone(scenery),
+        };
+        self.drawing
+            .update(&version, is_urgent, &mut self.shapes, renderer);
+        let metres_per_point = if self.is_testing() {
+            0.0
+        } else {
+            self.view.viewpoint.metres_per_point
+        };
+        // It moves together with the track.
+        if let Some(shown) = self.drawing.shown() {
             // Every frame, to receive the tiles that are ready.
             self.ground.update(
                 &terrain_directory(&self.folder),
                 &FollowedTrack {
-                    file: track,
-                    track: &self.survey.track,
-                    slope_degrees: scenery.earthworks.slope_degrees,
-                    scenery,
+                    survey: &shown.survey,
+                    slope_degrees: shown.scenery.earthworks.slope_degrees,
+                    scenery: &shown.scenery,
                 },
                 self.import.as_ref().is_some_and(|job| !job.is_finished),
-                viewer,
+                &GroundViewer {
+                    position: viewer,
+                    metres_per_point,
+                },
                 renderer,
             );
         }
-        if must_wait {
+        if !is_urgent && self.last_drawing.elapsed() < DRAWING_INTERVAL {
             return;
-        }
-        let has_same_surroundings = self.drawn_scenery.as_ref().is_some_and(|drawn| {
-            Arc::ptr_eq(drawn, scenery)
-                || (are_same(&drawn.objects, &scenery.objects)
-                    && are_same_buildings(drawn, scenery))
-        });
-        if !is_drawn || !has_same_surroundings {
-            self.furniture
-                .place(&self.survey.track, scenery, &mut self.shapes, renderer);
-            self.last_drawing = Instant::now();
-        }
-        if !is_drawn {
-            renderer.clear_static_meshes(StaticMeshGroup::Track);
-            renderer.add_track(build_track_meshes(track, &self.survey.track, scenery));
-            for mesh in build_platform_meshes(&self.survey.track) {
-                renderer.add_static_mesh(StaticMeshGroup::Track, mesh);
-            }
-            self.drawn_track = Some(Arc::clone(track));
-            self.last_drawing = Instant::now();
         }
         let has_new_scenery = self
             .drawn_scenery
@@ -624,6 +609,11 @@ impl Editor {
         }
     }
 
+    /// The track on the screen is not the last version yet.
+    pub fn is_drawing(&self) -> bool {
+        self.drawing.is_running()
+    }
+
     pub fn grass(&self) -> Option<(&Terrain, &GrassField)> {
         self.ground.grass()
     }
@@ -642,7 +632,7 @@ impl Editor {
                 elements::ground_height(content, &self.layers, position)
             }))
         });
-        objects.chain(self.furniture.instances.iter().cloned())
+        objects.chain(self.drawing.furniture.instances.iter().cloned())
     }
 }
 
@@ -726,6 +716,8 @@ impl GameState {
         self.cameras.cut();
         self.editor = Some(editor);
         self.screen = Screen::Editor;
+        // Of the last trip, or of the route that was edited before.
+        renderer.clear_static_meshes(StaticMeshGroup::Track);
         self.draw_editor(true, renderer);
         Ok(())
     }

@@ -22,6 +22,8 @@ from train_maps import filled, fractal, rasterized, save_grey  # noqa: E402
 
 TEXTURECRAFT = Path(os.environ.get("TEXTURECRAFT", "C:/Program Files/TextureCraft/texturecraft-cli.exe"))
 THREADS = "5"
+# Mouldings go a little into their wall: the buried part of their thin sides is black, and spreads to the part one sees.
+LEAST_OCCLUSION = 0.45
 MASKS = ("runs", "splash", "clouds", "ledges")
 
 
@@ -77,6 +79,15 @@ def recipe(name):
     ]  # fmt: skip
 
 
+def lightened(path, folder, name):
+    """The packed map with its occlusion, in red, brought between LEAST_OCCLUSION and 1."""
+    image = np.array(Image.open(path).convert("RGB"))
+    image[..., 0] = np.round(255 * LEAST_OCCLUSION + image[..., 0] * (1 - LEAST_OCCLUSION))
+    result = folder / f"{name}_orm.png"
+    Image.fromarray(image).save(result)
+    return result
+
+
 def paint(name, pixels, folder, output, ground):
     draw_masks(name, pixels, folder, ground)
     project = f"{name}.tcraft"
@@ -98,6 +109,7 @@ def paint(name, pixels, folder, output, ground):
         if done.returncode:
             raise SystemExit(f"{done.stdout[-800:]}\n{done.stderr[-1500:]}")
     maps = {key: next((folder / f"{name}_maps").glob(f"*{pattern}*.png")) for key, pattern in (("--color", "aseColor"), ("--normal", "ormal"), ("--orm", "oughness"))}
+    maps["--orm"] = lightened(maps["--orm"], folder, name)
     arguments = [part for key, path in maps.items() for part in (key, str(path))]
     subprocess.run([sys.executable, str(ROOT / "assets/materials/pack_painted.py"), *arguments, "--output", str(output / f"{name}.painted")], check=True)
 

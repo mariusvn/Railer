@@ -307,12 +307,16 @@ impl Interface {
         }
     }
 
-    fn build_frame(&self, output: FullOutput) -> InterfaceFrame {
+    fn build_frame(&mut self, output: FullOutput) -> InterfaceFrame {
         InterfaceFrame {
             textures: output.textures_delta,
             primitives: self
                 .context
                 .tessellate(output.shapes, output.pixels_per_point),
+            map_lines: self
+                .editor
+                .as_mut()
+                .and_then(|editor| editor.map_lines.take()),
             pixels_per_point: output.pixels_per_point,
         }
     }

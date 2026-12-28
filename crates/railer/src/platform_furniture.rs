@@ -86,7 +86,7 @@ struct PieceSize {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct PlacedPiece {
+pub struct PlacedPiece {
     platform: PlatformId,
     piece: Piece,
     /// On the platform.
@@ -155,12 +155,26 @@ impl PlatformFurniture {
     ) {
         let chords = list_chords(track);
         let signal_feet = place_signals(track).feet;
+        let pieces: Vec<Vec<PlacedPiece>> = track
+            .platforms()
+            .iter()
+            .map(|platform| place_pieces(track, &chords, platform, scenery, shapes, &signal_feet))
+            .collect();
+        self.show(track, &pieces, shapes, renderer);
+    }
+
+    /// `pieces` has a list for each platform of the track.
+    pub fn show(
+        &mut self,
+        track: &Track,
+        pieces: &[Vec<PlacedPiece>],
+        shapes: &mut ObjectShapes,
+        renderer: &mut Renderer,
+    ) {
         self.instances.clear();
-        for platform in track.platforms() {
-            let mut obstacles = list_obstacles(track, &chords, platform, scenery, shapes);
-            obstacles.extend(signal_feet.iter().flat_map(|foot| signal_box(*foot)));
+        for (platform, pieces) in track.platforms().iter().zip(pieces) {
             let mut instances = Vec::new();
-            for placed in furnish(track, &chords, platform, &obstacles) {
+            for placed in pieces {
                 let Some(shape) = shapes.load(placed.piece.model(), renderer) else {
                     continue;
                 };
@@ -230,6 +244,21 @@ impl PlacedPiece {
             light: InstanceLight::default(),
         }
     }
+}
+
+/// Any thread can do it. The shapes of the placed objects must be loaded: the others are not avoided.
+/// `chords` and `signal_feet` are those of the whole track.
+pub fn place_pieces(
+    track: &Track,
+    chords: &[TrackChord],
+    platform: &Platform,
+    scenery: &SceneryFile,
+    shapes: &ObjectShapes,
+    signal_feet: &[DVec3],
+) -> Vec<PlacedPiece> {
+    let mut obstacles = list_obstacles(track, chords, platform, scenery, shapes);
+    obstacles.extend(signal_feet.iter().flat_map(|foot| signal_box(*foot)));
+    furnish(track, chords, platform, &obstacles)
 }
 
 /// The pieces and their places, in metres from the middle of the platform. Both halves mirror each

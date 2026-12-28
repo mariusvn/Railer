@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 use glam::{DVec2, Vec2, Vec3};
 
 use super::noise::smooth_noise;
-use super::obstacles::{Obstacles, bounds, distance_to_line, edges};
+use super::obstacles::{Obstacles, distance_to_line, edges};
 use super::placement::{PlantedArea, water_depth};
 use crate::terrain::{
     AerialImage, DisplayedTile, TILE_SIZE, TileCoordinates, TilePaving, levels, surface_height,
@@ -76,7 +76,8 @@ pub struct TileGrass {
     pub photo: Option<Arc<GroundPhoto>>,
     pub(super) paving: Option<Arc<TilePaving>>,
     pub(super) obstacles: Obstacles,
-    areas: Arc<[PlantedArea]>,
+    /// Those that touch the tile.
+    areas: Vec<Arc<PlantedArea>>,
     map: OnceLock<CoverMap>,
 }
 
@@ -146,13 +147,14 @@ impl SeenGround {
 }
 
 impl TileGrass {
-    /// `obstacles` are those around the tile, up to `TOWN_REACH`. The cover itself is computed the
+    /// `obstacles` are those around the tile, up to `TOWN_REACH`, and `areas` those that touch it: the
+    /// whole route has thousands, and each cell of the cover looks for its own. The cover itself is computed the
     /// first time it is needed.
     pub(super) fn new(
         tile: &DisplayedTile,
         photo: Option<Arc<GroundPhoto>>,
         obstacles: Obstacles,
-        areas: Arc<[PlantedArea]>,
+        areas: Vec<Arc<PlantedArea>>,
     ) -> Self {
         let finest = levels(tile.intervals)
             .next()
@@ -413,8 +415,8 @@ pub(super) fn town_shares(
         .outlines()
         .iter()
         .map(|outline| {
-            let (low, high) = bounds(outline);
-            let area = edges(outline)
+            let (low, high) = (outline.low, outline.high);
+            let area = edges(&outline.points)
                 .map(|(start, end)| (start - low).perp_dot(end - low))
                 .sum::<f64>()
                 .abs()

@@ -1,6 +1,8 @@
 //! Draws the ballast at three distances: real stones around the camera, a relief simulated in the
 //! texture, then the plain texture. Also draws the sleepers, which end up in the texture too.
 
+use std::collections::BTreeMap;
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::time::Instant;
 
@@ -15,8 +17,9 @@ use super::fullscreen_pass::create_bind_group;
 use super::passes::{
     BASE_COLOR_FORMAT, DEPTH_FORMAT, MATERIAL_FORMAT, MOTION_FORMAT, NORMAL_FORMAT,
 };
+use super::range_allocator::RangeAllocator;
 use super::scene_drawer::FrameContent;
-use super::static_mesh::Frustum;
+use super::static_mesh::{Frustum, TrackPart};
 
 // Metres from the camera. These must match shaders/ballast.wgsl.
 const SLEEPER_RANGE: f32 = 250.0;
@@ -34,6 +37,8 @@ const LEAST_STONE_SHARE: f32 = 0.1;
 const SPEED_SMOOTHING: f64 = 0.5;
 /// Metres in one frame. Beyond, the camera did not move but jumped somewhere else.
 const LARGEST_MOVEMENT: f64 = 30.0;
+/// Doubles when the track gets longer.
+const LEAST_CHUNK_CAPACITY: u32 = 2048;
 
 /// A stretch of track. Positions are relative to its origin.
 pub struct BedChunk {
@@ -45,6 +50,23 @@ pub struct BedChunk {
     /// Slices of ballast around the rails of a track that lies on the sleepers of another one, in a
     /// switch.
     pub shared_slices: Vec<Sleeper>,
+}
+
+impl Hash for BedChunk {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let Self {
+            origin,
+            vertices,
+            indices,
+            sleepers,
+            shared_slices,
+        } = self;
+        origin.to_array().map(f64::to_bits).hash(state);
+        bytemuck::cast_slice::<BedVertex, u8>(vertices).hash(state);
+        indices.hash(state);
+        bytemuck::cast_slice::<Sleeper, u8>(sleepers).hash(state);
+        bytemuck::cast_slice::<Sleeper, u8>(shared_slices).hash(state);
+    }
 }
 
 #[repr(C)]
@@ -63,7 +85,7 @@ pub struct BedVertex {
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct Sleeper {
     pub position: [f32; 3],
-    /// Number of its chunk, set by the drawer.
+    /// Place of the origin of its chunk, set by the drawer.
     pub chunk: u32,
     /// Quaternion, from track axes to the world.
     pub orientation: [f32; 4],
@@ -138,13 +160,23 @@ struct RepeatedShapes {
     stone_variants: Vec<MeshPart>,
 }
 
+/// Of one part of the track.
 struct Bed {
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
     sleeper_buffer: wgpu::Buffer,
-    origin_buffer: wgpu::Buffer,
-    bind_group: wgpu::BindGroup,
     chunks: Vec<UploadedChunk>,
+    /// One per chunk, among the origins.
+    places: Range<u32>,
+    visible: VisibleBallast,
+}
+
+/// Of the chunks of all the beds: a single write per frame.
+struct ChunkOrigins {
+    /// Relative to the camera.
+    values: Vec<Vec4>,
+    buffer: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
 }
 
 struct UploadedChunk {
@@ -161,9 +193,10 @@ struct UploadedChunk {
     slice_positions: Vec<Vec3>,
 }
 
-/// What the current frame draws.
+/// What the current frame draws of a bed.
 #[derive(Default)]
 struct VisibleBallast {
+    /// Places in its list.
     chunks: Vec<usize>,
     /// Instances.
     sleepers: Vec<Range<u32>>,
@@ -175,10 +208,9 @@ struct VisibleBallast {
 pub struct BallastDrawer {
     chunk_layout: wgpu::BindGroupLayout,
     shapes: RepeatedShapes,
-    bed: Option<Bed>,
-    visible: VisibleBallast,
-    /// Relative to the camera, for the chunks of the bed.
-    origins: Vec<Vec4>,
+    beds: BTreeMap<TrackPart, Bed>,
+    origins: ChunkOrigins,
+    free_places: RangeAllocator,
     last_view: Option<(DVec3, Instant)>,
     /// Of the camera, in metres per second.
     speed: f64,
@@ -186,24 +218,25 @@ pub struct BallastDrawer {
 
 impl BallastDrawer {
     pub fn new(device: &wgpu::Device) -> Self {
+        let chunk_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("ballast chunks"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
         Self {
-            chunk_layout: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("ballast chunks"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                }],
-            }),
+            origins: ChunkOrigins::new(device, &chunk_layout, LEAST_CHUNK_CAPACITY),
+            free_places: RangeAllocator::new(LEAST_CHUNK_CAPACITY),
+            chunk_layout,
             shapes: RepeatedShapes::new(device),
-            bed: None,
-            visible: VisibleBallast::default(),
-            origins: Vec::new(),
+            beds: BTreeMap::new(),
             last_view: None,
             speed: 0.0,
         }
@@ -304,57 +337,90 @@ impl BallastDrawer {
         }
     }
 
-    /// Replaces the ballast of the previous route. An empty list removes it.
-    pub fn set_chunks(&mut self, device: &wgpu::Device, chunks: &[BedChunk]) {
-        self.visible = VisibleBallast::default();
-        self.bed = (!chunks.is_empty()).then(|| Bed::new(device, &self.chunk_layout, chunks));
+    /// Replaces the ballast of a part of the track. An empty list removes it.
+    pub fn set_chunks(&mut self, device: &wgpu::Device, part: TrackPart, chunks: &[BedChunk]) {
+        if let Some(previous) = self.beds.remove(&part) {
+            self.free_places.release(previous.places);
+        }
+        if chunks.is_empty() {
+            return;
+        }
+        let places = loop {
+            if let Some(places) = self.free_places.allocate(chunks.len() as u32) {
+                break places;
+            }
+            // Every origin is written again before the next image.
+            let capacity = self.origins.values.len() as u32;
+            self.origins = ChunkOrigins::new(device, &self.chunk_layout, capacity * 2);
+            self.free_places.release(capacity..capacity * 2);
+        };
+        self.beds.insert(part, Bed::new(device, chunks, places));
+    }
+
+    pub fn clear(&mut self) {
+        for bed in std::mem::take(&mut self.beds).into_values() {
+            self.free_places.release(bed.places);
+        }
     }
 
     /// Chooses what the passes of the frame will draw.
     pub fn prepare_frame(&mut self, queue: &wgpu::Queue, content: &FrameContent<'_>) {
-        self.visible.clear();
         let camera = &content.scene.camera;
         if content.is_remembered {
             self.measure_speed(camera.position);
         }
-        let Some(bed) = &self.bed else { return };
+        if self.beds.is_empty() {
+            return;
+        }
         let frustum = Frustum::new(
             camera.orientation(),
             camera.vertical_field_of_view,
             content.resolution.x / content.resolution.y,
         );
         let stone_share = stone_share(self.speed);
-        self.origins.clear();
-        for (index, chunk) in bed.chunks.iter().enumerate() {
-            let origin = (chunk.origin - camera.position).as_vec3();
-            self.origins.push(origin.extend(stone_share));
-            let sphere_center = origin + chunk.sphere_center;
-            if content.is_material_test
-                || !frustum.touches_sphere(sphere_center, chunk.sphere_radius)
-            {
-                continue;
-            }
-            self.visible.chunks.push(index);
-            let distance = sphere_center.length() - chunk.sphere_radius;
-            if distance < SLEEPER_RANGE {
-                self.visible.sleepers.push(chunk.sleepers.clone());
-            }
-            if distance < FASTENING_RANGE {
-                self.visible.fastenings.push(chunk.slices.clone());
-            }
-            if distance < STONE_RANGE && !self.shapes.stone_variants.is_empty() {
-                for (instance, position) in chunk.slices.clone().zip(&chunk.slice_positions) {
-                    let center = origin + *position;
-                    if center.length() < STONE_RANGE + SLICE_RADIUS
-                        && frustum.touches_sphere(center, SLICE_RADIUS)
-                    {
-                        let variant = instance as usize % self.shapes.stone_variants.len();
-                        self.visible.stones.push((variant, instance));
+        for bed in self.beds.values_mut() {
+            let Bed {
+                chunks,
+                places,
+                visible,
+                ..
+            } = bed;
+            visible.clear();
+            for (index, (chunk, place)) in chunks.iter().zip(places.clone()).enumerate() {
+                let origin = (chunk.origin - camera.position).as_vec3();
+                self.origins.values[place as usize] = origin.extend(stone_share);
+                let sphere_center = origin + chunk.sphere_center;
+                if content.is_material_test
+                    || !frustum.touches_sphere(sphere_center, chunk.sphere_radius)
+                {
+                    continue;
+                }
+                visible.chunks.push(index);
+                let distance = sphere_center.length() - chunk.sphere_radius;
+                if distance < SLEEPER_RANGE {
+                    visible.sleepers.push(chunk.sleepers.clone());
+                }
+                if distance < FASTENING_RANGE {
+                    visible.fastenings.push(chunk.slices.clone());
+                }
+                if distance < STONE_RANGE && !self.shapes.stone_variants.is_empty() {
+                    for (instance, position) in chunk.slices.clone().zip(&chunk.slice_positions) {
+                        let center = origin + *position;
+                        if center.length() < STONE_RANGE + SLICE_RADIUS
+                            && frustum.touches_sphere(center, SLICE_RADIUS)
+                        {
+                            let variant = instance as usize % self.shapes.stone_variants.len();
+                            visible.stones.push((variant, instance));
+                        }
                     }
                 }
             }
         }
-        queue.write_buffer(&bed.origin_buffer, 0, bytemuck::cast_slice(&self.origins));
+        queue.write_buffer(
+            &self.origins.buffer,
+            0,
+            bytemuck::cast_slice(&self.origins.values),
+        );
     }
 
     fn measure_speed(&mut self, position: DVec3) {
@@ -376,36 +442,50 @@ impl BallastDrawer {
         render_pass: &mut wgpu::RenderPass<'_>,
         pipelines: &BallastPipelines,
     ) {
-        let Some(bed) = &self.bed else { return };
+        if self.beds.is_empty() {
+            return;
+        }
         let shapes = &self.shapes;
-        render_pass.set_bind_group(1, &bed.bind_group, &[]);
-        render_pass.set_vertex_buffer(1, bed.sleeper_buffer.slice(..));
+        render_pass.set_bind_group(1, &self.origins.bind_group, &[]);
 
         render_pass.set_pipeline(&pipelines.sleepers);
         render_pass.set_vertex_buffer(0, shapes.sleeper_vertices.slice(..));
         render_pass.set_index_buffer(shapes.sleeper_indices.slice(..), wgpu::IndexFormat::Uint16);
-        for instances in &self.visible.sleepers {
-            render_pass.draw_indexed(shapes.concrete.clone(), 0, instances.clone());
-        }
-        for instances in &self.visible.fastenings {
-            render_pass.draw_indexed(shapes.fastenings.clone(), 0, instances.clone());
+        for bed in self.beds.values() {
+            // The fastenings are only seen where the sleepers are.
+            if bed.visible.sleepers.is_empty() {
+                continue;
+            }
+            render_pass.set_vertex_buffer(1, bed.sleeper_buffer.slice(..));
+            for instances in &bed.visible.sleepers {
+                render_pass.draw_indexed(shapes.concrete.clone(), 0, instances.clone());
+            }
+            for instances in &bed.visible.fastenings {
+                render_pass.draw_indexed(shapes.fastenings.clone(), 0, instances.clone());
+            }
         }
 
-        if !self.visible.stones.is_empty() {
+        let has_stones = |bed: &&Bed| !bed.visible.stones.is_empty();
+        if self.beds.values().any(|bed| has_stones(&bed)) {
             render_pass.set_pipeline(&pipelines.stones);
             render_pass.set_vertex_buffer(0, shapes.stone_vertices.slice(..));
             render_pass.set_index_buffer(shapes.stone_indices.slice(..), wgpu::IndexFormat::Uint16);
-            for &(variant, instance) in &self.visible.stones {
-                let MeshPart {
-                    indices,
-                    base_vertex,
-                } = &shapes.stone_variants[variant];
-                render_pass.draw_indexed(indices.clone(), *base_vertex, instance..instance + 1);
+            for bed in self.beds.values().filter(has_stones) {
+                render_pass.set_vertex_buffer(1, bed.sleeper_buffer.slice(..));
+                for &(variant, instance) in &bed.visible.stones {
+                    let MeshPart {
+                        indices,
+                        base_vertex,
+                    } = &shapes.stone_variants[variant];
+                    render_pass.draw_indexed(indices.clone(), *base_vertex, instance..instance + 1);
+                }
             }
         }
 
         render_pass.set_pipeline(&pipelines.bed);
-        bed.draw(render_pass, self.visible.chunks.iter().copied());
+        for bed in self.beds.values() {
+            bed.draw(render_pass, bed.visible.chunks.iter().copied());
+        }
     }
 
     /// The caller sets the projection of the shadow map in group 0 and the materials in group 2.
@@ -415,19 +495,25 @@ impl BallastDrawer {
         pipelines: &BallastPipelines,
         volume: &Frustum,
     ) {
-        let Some(bed) = &self.bed else { return };
+        if self.beds.is_empty() {
+            return;
+        }
         render_pass.set_pipeline(&pipelines.bed_shadow);
-        render_pass.set_bind_group(1, &bed.bind_group, &[]);
-        let casters = bed
-            .chunks
-            .iter()
-            .zip(&self.origins)
-            .enumerate()
-            .filter(|(_, (chunk, origin))| {
-                volume.touches_sphere(origin.truncate() + chunk.sphere_center, chunk.sphere_radius)
-            })
-            .map(|(index, _)| index);
-        bed.draw(render_pass, casters);
+        render_pass.set_bind_group(1, &self.origins.bind_group, &[]);
+        for bed in self.beds.values() {
+            let origins = &self.origins.values[bed.places.start as usize..bed.places.end as usize];
+            let casters = bed
+                .chunks
+                .iter()
+                .zip(origins)
+                .enumerate()
+                .filter(|(_, (chunk, origin))| {
+                    let center = origin.truncate() + chunk.sphere_center;
+                    volume.touches_sphere(center, chunk.sphere_radius)
+                })
+                .map(|(index, _)| index);
+            bed.draw(render_pass, casters);
+        }
     }
 }
 
@@ -492,17 +578,36 @@ impl RepeatedShapes {
     }
 }
 
+impl ChunkOrigins {
+    fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, capacity: u32) -> Self {
+        let values = vec![Vec4::ZERO; capacity as usize];
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ballast chunks"),
+            size: size_of_val(values.as_slice()) as wgpu::BufferAddress,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self {
+            bind_group: create_bind_group(
+                device,
+                "ballast chunks",
+                layout,
+                &[buffer.as_entire_binding()],
+            ),
+            values,
+            buffer,
+        }
+    }
+}
+
 impl Bed {
-    fn new(
-        device: &wgpu::Device,
-        chunk_layout: &wgpu::BindGroupLayout,
-        chunks: &[BedChunk],
-    ) -> Self {
+    /// `places` has one origin for each chunk.
+    fn new(device: &wgpu::Device, chunks: &[BedChunk], places: Range<u32>) -> Self {
         let mut vertices: Vec<BedVertex> = Vec::new();
         let mut indices: Vec<u32> = Vec::new();
         let mut sleepers: Vec<Sleeper> = Vec::new();
         let mut uploaded = Vec::new();
-        for (index, chunk) in chunks.iter().enumerate() {
+        for (chunk, place) in chunks.iter().zip(places.clone()) {
             let positions = || {
                 chunk
                     .vertices
@@ -520,7 +625,7 @@ impl Bed {
             let first_sleeper = sleepers.len() as u32;
             let slices = chunk.sleepers.iter().chain(&chunk.shared_slices);
             sleepers.extend(slices.clone().map(|sleeper| Sleeper {
-                chunk: index as u32,
+                chunk: place,
                 ..*sleeper
             }));
             uploaded.push(UploadedChunk {
@@ -544,12 +649,6 @@ impl Bed {
                 usage,
             })
         };
-        let origin_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("ballast chunks"),
-            size: (uploaded.len() * size_of::<Vec4>()) as wgpu::BufferAddress,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         Self {
             vertex_buffer: create_buffer(
                 bytemuck::cast_slice(&vertices),
@@ -560,24 +659,23 @@ impl Bed {
                 bytemuck::cast_slice(&sleepers),
                 wgpu::BufferUsages::VERTEX,
             ),
-            bind_group: create_bind_group(
-                device,
-                "ballast chunks",
-                chunk_layout,
-                &[origin_buffer.as_entire_binding()],
-            ),
-            origin_buffer,
             chunks: uploaded,
+            places,
+            visible: VisibleBallast::default(),
         }
     }
 
     /// The caller sets the pipeline. The instance number tells the shader which chunk it draws.
     fn draw(&self, render_pass: &mut wgpu::RenderPass<'_>, chunks: impl Iterator<Item = usize>) {
+        let mut chunks = chunks.peekable();
+        if chunks.peek().is_none() {
+            return;
+        }
         render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
         render_pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
         for index in chunks {
             let chunk = &self.chunks[index];
-            let instance = index as u32;
+            let instance = self.places.start + index as u32;
             render_pass.draw_indexed(
                 chunk.indices.clone(),
                 chunk.base_vertex,

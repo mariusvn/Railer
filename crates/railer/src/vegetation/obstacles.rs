@@ -1,6 +1,8 @@
 //! Where nothing may grow: tracks, platforms and buildings.
 
+use std::collections::HashSet;
 use std::ops::Range;
+use std::sync::Arc;
 
 use glam::{DVec2, DVec3};
 use railer_sim::format::scenery::SceneryFile;
@@ -25,7 +27,7 @@ const CROWN_TO_SIGHT: f64 = 0.5;
 /// Share of a crown that may go over a wall or a platform.
 const OVERHANG: f64 = 0.5;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
 enum PathKind {
     Track,
     Platform,
@@ -35,18 +37,49 @@ enum PathKind {
 
 /// A straight piece of something long.
 #[derive(Clone, Copy)]
-struct PathPiece {
+pub(super) struct PathPiece {
     start: DVec2,
     end: DVec2,
     half_width: f64,
     kind: PathKind,
 }
 
+/// Of a building.
+#[derive(Clone)]
+pub struct Outline {
+    pub points: Arc<[DVec2]>,
+    /// The box around it.
+    pub low: DVec2,
+    pub high: DVec2,
+}
+
 /// Positions are x and z in the world.
 #[derive(Clone, Default)]
 pub struct Obstacles {
     pieces: Vec<PathPiece>,
-    outlines: Vec<Vec<DVec2>>,
+    outlines: Vec<Outline>,
+}
+
+impl PathPiece {
+    /// The box around its axis.
+    pub(super) fn bounds(&self) -> (DVec2, DVec2) {
+        (self.start.min(self.end), self.start.max(self.end))
+    }
+
+    pub(super) fn is_track(&self) -> bool {
+        self.kind == PathKind::Track
+    }
+
+    fn key(&self) -> ([u64; 5], PathKind) {
+        let numbers = [
+            self.start.x,
+            self.start.y,
+            self.end.x,
+            self.end.y,
+            self.half_width,
+        ];
+        (numbers.map(f64::to_bits), self.kind)
+    }
 }
 
 impl Obstacles {
@@ -56,7 +89,12 @@ impl Obstacles {
             outlines: scenery
                 .buildings
                 .iter()
-                .map(|building| building.footprint.iter().copied().map(to_world).collect())
+                .map(|building| {
+                    let points: Arc<[DVec2]> =
+                        building.footprint.iter().copied().map(to_world).collect();
+                    let (low, high) = bounds(&points);
+                    Outline { points, low, high }
+                })
                 .collect(),
         };
         for (id, segment) in track.segments() {
@@ -133,29 +171,50 @@ impl Obstacles {
         }
     }
 
+    /// Metres around a box where something matters, for plants whose crown has at most this radius.
+    pub(super) fn reach(largest_crown: f64) -> f64 {
+        largest_crown + TRACK_CLEARANCE + CROWN_TO_TRACK + PLATFORM_REACH
+    }
+
     /// Those that matter in a box, for plants whose crown has at most this radius.
+    // shortcut: looks at the box of each building, share them by tile once a route has several
+    // hundred thousand.
     pub fn near(&self, low: DVec2, high: DVec2, largest_crown: f64) -> Self {
-        let margin = largest_crown + TRACK_CLEARANCE + CROWN_TO_TRACK + PLATFORM_REACH;
-        let touches = |first: DVec2, last: DVec2| {
+        let margin = Self::reach(largest_crown);
+        let touches = |(first, last): (DVec2, DVec2)| {
             last.cmpge(low - margin).all() && first.cmple(high + margin).all()
         };
         Self {
             pieces: self
                 .pieces
                 .iter()
-                .filter(|piece| touches(piece.start.min(piece.end), piece.start.max(piece.end)))
+                .filter(|piece| touches(piece.bounds()))
                 .copied()
                 .collect(),
             outlines: self
                 .outlines
                 .iter()
-                .filter(|outline| {
-                    let (first, last) = bounds(outline);
-                    touches(first, last)
-                })
+                .filter(|outline| touches((outline.low, outline.high)))
                 .cloned()
                 .collect(),
         }
+    }
+
+    /// The pieces that only one of the two has.
+    pub(super) fn changed_pieces<'a>(&'a self, other: &'a Self) -> Vec<&'a PathPiece> {
+        let keys = |obstacles: &Self| -> HashSet<_> {
+            obstacles.pieces.iter().map(PathPiece::key).collect()
+        };
+        let (own_keys, other_keys) = (keys(self), keys(other));
+        let removed = self
+            .pieces
+            .iter()
+            .filter(|piece| !other_keys.contains(&piece.key()));
+        let added = other
+            .pieces
+            .iter()
+            .filter(|piece| !own_keys.contains(&piece.key()));
+        removed.chain(added).collect()
     }
 
     /// Whether a track is within this many metres of a box.
@@ -181,7 +240,7 @@ impl Obstacles {
     }
 
     /// Those of the buildings.
-    pub fn outlines(&self) -> &[Vec<DVec2>] {
+    pub fn outlines(&self) -> &[Outline] {
         &self.outlines
     }
 
@@ -209,8 +268,8 @@ impl Obstacles {
         });
         !is_near_path
             && !self.outlines.iter().any(|outline| {
-                contains(outline, position)
-                    || edges(outline)
+                contains(&outline.points, position)
+                    || edges(&outline.points)
                         .any(|(start, end)| distance_to_line(position, start, end) < from_others)
             })
     }

@@ -15,3 +15,6 @@ First version, being tested.
 - Light of the cab through its windows, shade under trees and roofs, darker nights with lit dials.
 - Sharper reflections at High and Ultra, without false contacts around thin things.
 - Loading a trip no longer freezes the other programs, and the game keeps to the performance cores of the processor.
+- Much faster route editor: a whole line stays smooth with every layer shown, dragging the track no longer freezes, and routes open twice as fast.
+- Models of the next section, Sète - Narbonne, ready to be placed: seven stations, the bridges over the Hérault, the Orb and the Aude, the Malpas tunnel, the cathedral of Béziers and the top of Mont Saint-Clair.
+- Models of Baillargues - Nîmes, ready to be placed: Nîmes station with its shed and viaduct, six other stations, the viaducts of Saint-Brès, the Vidourle and La Cubelle, and both crossings of the high-speed line.

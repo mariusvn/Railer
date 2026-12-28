@@ -1,10 +1,12 @@
 //! Loads terrain tiles on several threads, the nearest ones first.
 
 use std::collections::{BTreeSet, VecDeque};
+use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
 
+use anyhow::anyhow;
 use glam::DVec2;
 
 use super::{GroundTrack, LoadedTile, TILE_SIZE, TerrainSource, TileCoordinates};
@@ -37,11 +39,11 @@ pub struct TerrainLoader {
 
 impl TerrainLoader {
     /// Starts loading the whole terrain.
-    pub fn new(directory: PathBuf, track: GroundTrack, viewer: DVec2) -> anyhow::Result<Self> {
+    pub fn new(directory: PathBuf, track: Arc<GroundTrack>, viewer: DVec2) -> anyhow::Result<Self> {
         let source = TerrainSource::open(directory.clone(), &track)?;
         let mut loader = Self {
             directory,
-            track: Arc::new(track),
+            track,
             missing: source.tiles().collect(),
             source: Arc::new(source),
             job: None,
@@ -50,10 +52,14 @@ impl TerrainLoader {
         Ok(loader)
     }
 
-    /// Only computes again the tiles that the change touches.
-    pub fn change_track(&mut self, track: GroundTrack, viewer: DVec2) -> anyhow::Result<()> {
-        let changed = self.track.changed_tiles(&track);
-        self.track = Arc::new(track);
+    /// Only computes again the tiles that the change touches, from `GroundTrack::changed_tiles`.
+    pub fn change_track(
+        &mut self,
+        track: Arc<GroundTrack>,
+        changed: BTreeSet<TileCoordinates>,
+        viewer: DVec2,
+    ) -> anyhow::Result<()> {
+        self.track = track;
         if changed.is_empty() {
             return Ok(());
         }
@@ -84,8 +90,9 @@ impl TerrainLoader {
         });
         let expected_count = tiles.len();
         let queue = Arc::new(Mutex::new(VecDeque::from(tiles)));
-        let (sender, receiver) = mpsc::channel();
         let thread_count = loading_thread_count().min(expected_count);
+        // Tiles take tens of megabytes: the threads wait for those that are ready to be taken.
+        let (sender, receiver) = mpsc::sync_channel(thread_count);
         for _ in 0..thread_count {
             let (queue, source, track, sender) = (
                 Arc::clone(&queue),
@@ -101,7 +108,11 @@ impl TerrainLoader {
                         .unwrap_or_else(PoisonError::into_inner)
                         .pop_front();
                     let Some(tile) = next else { break };
-                    if sender.send(source.load(tile, &track)).is_err() {
+                    // The editor would wait forever for a tile whose thread is gone.
+                    let loaded =
+                        panic::catch_unwind(AssertUnwindSafe(|| source.load(tile, &track)))
+                            .unwrap_or_else(|_| Err(anyhow!("its preparation stopped")));
+                    if sender.send(loaded).is_err() {
                         break;
                     }
                 }
@@ -140,5 +151,10 @@ impl TerrainLoader {
 
     pub fn is_loading(&self) -> bool {
         self.job.is_some()
+    }
+
+    /// Whether a new version of this tile is on its way.
+    pub fn is_expected(&self, tile: TileCoordinates) -> bool {
+        self.is_loading() && self.missing.contains(&tile)
     }
 }

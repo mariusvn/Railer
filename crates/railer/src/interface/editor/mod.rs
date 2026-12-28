@@ -13,6 +13,7 @@ mod map;
 mod map_painting;
 mod marks;
 mod names;
+mod outline_grid;
 mod problems_panel;
 mod profile;
 mod profile_view;
@@ -46,6 +47,7 @@ use crate::editor::view::{
 };
 use crate::editor::{ApplyRequest, Editor};
 use crate::game::PlayerCommand;
+use crate::renderer::MapLines;
 use crate::scene::Camera;
 use dialogs::show_dialog;
 use fields::FieldEdit;
@@ -363,6 +365,8 @@ pub struct EditorInterface {
     source_file: String,
     /// Of the last run, for the renderer.
     camera: Option<Camera>,
+    /// Of the last run too, until the renderer gets them.
+    pub map_lines: Option<MapLines>,
     edit: Option<FieldEdit>,
     /// Escape takes the focus away before the interface runs.
     was_typing: bool,
@@ -386,6 +390,7 @@ impl EditorInterface {
             catalogue: Some(catalogue),
             source_file: first_source_file(),
             camera: None,
+            map_lines: None,
             edit: None,
             was_typing: false,
             map: MapState::new(),
@@ -470,7 +475,7 @@ impl EditorInterface {
             self.profile
                 .show(ui, rect, run, &mut self.edit, &mut self.last_gesture);
         }
-        paint_map(
+        self.map_lines = paint_map(
             ui,
             run,
             &frame,

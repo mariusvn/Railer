@@ -2,6 +2,7 @@
 //! axes: X left, Y up from the top of the rails, Z forward.
 
 use std::f64::consts::TAU;
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
 use glam::{DVec2, DVec3, Vec3};
@@ -12,7 +13,8 @@ use railer_sim::format::track::{
 use railer_sim::track::{SegmentGeometry, Track, TrackPose};
 
 use crate::renderer::{
-    BedChunk, BedVertex, RAIL_PERIOD, Sleeper, StaticMesh, StaticMeshPart, Surface, Vertex,
+    BedChunk, BedVertex, PreparedMesh, RAIL_PERIOD, Sleeper, StaticMesh, StaticMeshPart, Surface,
+    Vertex,
 };
 use crate::signal_placement::{SightLine, place_signals};
 
@@ -183,12 +185,13 @@ static GALVANISED_STEEL: Material = Material {
     surface: Some(Surface::new("galvanised_steel", 0.5, 1.0, 1.0)),
 };
 
-/// Everything the renderer draws for the tracks of a route.
+/// Everything the renderer draws for one part of the track.
+#[derive(Default, Hash)]
 pub struct TrackMeshes {
     /// Their texture goes around them.
-    pub rails: Vec<StaticMesh>,
-    /// Catenary and point machines.
-    pub equipment: Vec<StaticMesh>,
+    pub rails: Vec<PreparedMesh>,
+    /// Catenary and point machines, or a platform.
+    pub equipment: Vec<PreparedMesh>,
     pub ballast: Vec<BedChunk>,
     pub blades: Vec<SwitchBlade>,
 }
@@ -206,43 +209,138 @@ pub struct SwitchBlade {
     pub largest_turn: f32,
 }
 
-pub fn build_track_meshes(file: &TrackFile, track: &Track, scenery: &SceneryFile) -> TrackMeshes {
-    let mut obstacles = Obstacles::new(track);
-    obstacles.level_crossings = scenery
-        .objects
+impl Hash for SwitchBlade {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let Self {
+            mesh,
+            node,
+            is_diverging,
+            axis,
+            largest_turn,
+        } = self;
+        (mesh, node, is_diverging).hash(state);
+        axis.to_array().map(f32::to_bits).hash(state);
+        largest_turn.to_bits().hash(state);
+    }
+}
+
+/// One after the other. The editor uses several threads, see editor/drawing.rs.
+pub fn build_track_meshes(
+    file: &TrackFile,
+    track: &Track,
+    scenery: &SceneryFile,
+) -> Vec<(SegmentId, TrackMeshes)> {
+    let builder = TrackBuilder::new(file, track, scenery);
+    builder
+        .place_supports()
         .iter()
-        .filter(|object| object.model.ends_with("level_crossing"))
-        .map(|object| DVec3::new(object.position[0], 0.0, -object.position[1]))
-        .collect();
-    let ceilings = LowCeilings {
-        road_bridges: scenery
+        .map(|segment| (segment.id, builder.build(segment)))
+        .collect()
+}
+
+/// What the meshes of every segment depend on.
+pub struct TrackBuilder<'a> {
+    file: &'a TrackFile,
+    track: &'a Track,
+    obstacles: Obstacles,
+    ceilings: LowCeilings,
+}
+
+/// A segment and what holds its wires.
+pub struct SupportedSegment<'a> {
+    pub id: SegmentId,
+    geometry: &'a SegmentGeometry,
+    /// With the distance of each one along the segment, up to its end.
+    supports: Vec<(f64, Option<Support>)>,
+}
+
+impl<'a> TrackBuilder<'a> {
+    pub fn new(file: &'a TrackFile, track: &'a Track, scenery: &SceneryFile) -> Self {
+        let mut obstacles = Obstacles::new(track);
+        obstacles.level_crossings = scenery
             .objects
             .iter()
-            .filter(|object| object.model.ends_with("_road_bridge"))
-            .map(|object| DVec2::new(object.position[0], -object.position[1]))
-            .collect(),
-        covered: file
-            .structures
-            .iter()
-            .filter(|structure| structure.kind != StructureKind::Bridge)
-            .copied()
-            .collect(),
-    };
-    let mut portals = Vec::new();
-    let mut meshes = TrackMeshes {
-        rails: Vec::new(),
-        equipment: Vec::new(),
-        ballast: Vec::new(),
-        blades: Vec::new(),
-    };
-    for (id, segment) in track.segments() {
-        let branches = switch_branches(file, track, id, segment);
+            .filter(|object| object.model.ends_with("level_crossing"))
+            .map(|object| DVec3::new(object.position[0], 0.0, -object.position[1]))
+            .collect();
+        let ceilings = LowCeilings {
+            road_bridges: scenery
+                .objects
+                .iter()
+                .filter(|object| object.model.ends_with("_road_bridge"))
+                .map(|object| DVec2::new(object.position[0], -object.position[1]))
+                .collect(),
+            covered: file
+                .structures
+                .iter()
+                .filter(|structure| structure.kind != StructureKind::Bridge)
+                .copied()
+                .collect(),
+        };
+        Self {
+            file,
+            track,
+            obstacles,
+            ceilings,
+        }
+    }
+
+    /// In the order of the segments: the wires of each one can hang from the portals of those before
+    /// it.
+    pub fn place_supports(&self) -> Vec<SupportedSegment<'a>> {
+        let mut portals: Vec<[DVec3; 2]> = Vec::new();
+        let mut segments = Vec::new();
+        for (id, geometry) in self.track.segments() {
+            let distances = support_distances(geometry, &self.obstacles, &portals);
+            let last = distances.len() - 1;
+            let mut supports = Vec::with_capacity(distances.len());
+            for &distance in &distances[..last] {
+                let support = self.choose_support(id, geometry, distance, &mut portals);
+                supports.push((distance, support));
+            }
+            // The next segment, or nobody, holds the wires at the end of this one.
+            supports.push((distances[last], None));
+            segments.push(SupportedSegment {
+                id,
+                geometry,
+                supports,
+            });
+        }
+        segments
+    }
+
+    fn choose_support(
+        &self,
+        id: SegmentId,
+        segment: &SegmentGeometry,
+        distance: f64,
+        portals: &mut Vec<[DVec3; 2]>,
+    ) -> Option<Support> {
+        if self.ceilings.distance_to_cover(id, distance) <= 0.0 {
+            return Some(Support::Ceiling);
+        }
+        let pose = segment.pose_at(distance);
+        let support = self.obstacles.choose_support(id, &pose, portals);
+        if let Some(Support::Portal { right, left }) = support {
+            portals.push(
+                [right, left].map(|offset| pose.position + pose.orientation * DVec3::X * offset),
+            );
+        }
+        support
+    }
+
+    /// Any thread can do it, in any order.
+    pub fn build(&self, supported: &SupportedSegment<'_>) -> TrackMeshes {
+        let segment = supported.geometry;
+        let mut meshes = TrackMeshes::default();
+        let branches = switch_branches(self.file, self.track, supported.id, segment);
         let mut plain_rails = 0.0..segment.length();
         for branch in &branches {
-            meshes.rails.push(branch.build_rails());
+            meshes.rails.extend(PreparedMesh::new(branch.build_rails()));
             meshes.blades.extend(branch.build_blade());
             if !branch.is_diverging {
-                meshes.equipment.push(branch.build_point_machine());
+                let machine = branch.build_point_machine();
+                meshes.equipment.extend(PreparedMesh::new(machine));
             }
             if branch.starts_segment {
                 plain_rails.start = branch.reach;
@@ -261,18 +359,16 @@ pub fn build_track_meshes(file: &TrackFile, track: &Track, scenery: &SceneryFile
                 .push(build_ballast(segment, &branches, start, end));
             let rails = start.max(plain_rails.start)..end.min(plain_rails.end);
             if rails.start < rails.end {
-                meshes.rails.push(build_plain_rails(segment, rails));
+                let rails = build_plain_rails(segment, rails);
+                meshes.rails.extend(PreparedMesh::new(rails));
             }
         }
-        meshes.equipment.extend(build_catenary(
-            id,
-            segment,
-            &obstacles,
-            &ceilings,
-            &mut portals,
-        ));
+        let catenary = build_catenary(supported, &self.ceilings);
+        meshes
+            .equipment
+            .extend(catenary.into_iter().filter_map(PreparedMesh::new));
+        meshes
     }
-    meshes
 }
 
 /// Evenly spaced from `start` to `end` included, at most `largest_step` apart.
@@ -896,6 +992,7 @@ struct PlatformPoint {
 }
 
 /// What holds the wires at one place.
+#[derive(Clone, Copy)]
 enum Support {
     /// Metres from its track to the left.
     Mast { offset: f64 },
@@ -903,6 +1000,8 @@ enum Support {
     Portal { right: f64, left: f64 },
     /// The portal already built for another track.
     SharedPortal,
+    /// Of a tunnel or of a covered section.
+    Ceiling,
 }
 
 impl Obstacles {
@@ -1124,29 +1223,17 @@ impl LowCeilings {
     }
 }
 
-fn build_catenary(
-    id: SegmentId,
-    segment: &SegmentGeometry,
-    obstacles: &Obstacles,
-    ceilings: &LowCeilings,
-    portals: &mut Vec<[DVec3; 2]>,
-) -> Vec<StaticMesh> {
-    let support_distances = support_distances(segment, obstacles, portals);
+fn build_catenary(supported: &SupportedSegment<'_>, ceilings: &LowCeilings) -> Vec<StaticMesh> {
+    let (id, segment) = (supported.id, supported.geometry);
     let mut meshes = Vec::new();
-    for (span_index, span) in support_distances.windows(2).enumerate() {
-        let pose = segment.pose_at(span[0]);
+    for (span_index, span) in supported.supports.windows(2).enumerate() {
+        let (start, support) = span[0];
+        let (end, _) = span[1];
+        let pose = segment.pose_at(start);
         let mut builder = MeshBuilder::new(pose.position);
 
-        // The next segment, or nobody, holds the wires at the end of this one.
         let stagger_here = stagger(span_index);
-        let spacing_here = ceilings.wire_spacing(WIRE_SPACING_AT_MAST, id, span[0], pose.position);
-        let is_covered = ceilings.distance_to_cover(id, span[0]) <= 0.0;
-        let support = if is_covered {
-            add_ceiling_support(&mut builder, &pose, stagger_here);
-            None
-        } else {
-            obstacles.choose_support(id, &pose, portals)
-        };
+        let spacing_here = ceilings.wire_spacing(WIRE_SPACING_AT_MAST, id, start, pose.position);
         match support {
             Some(Support::Mast { offset }) => {
                 let top = CONTACT_WIRE_HEIGHT + spacing_here + MAST_TOP_OVER_WIRES;
@@ -1154,10 +1241,9 @@ fn build_catenary(
                 add_mast_arms(&mut builder, &pose, offset, stagger_here, spacing_here);
             }
             Some(Support::Portal { right, left }) => {
-                portals.push([right, left].map(|offset| {
+                for offset in [right, left] {
                     add_post(&mut builder, &pose, offset, MAST_TOP);
-                    pose.position + pose.orientation * DVec3::X * offset
-                }));
+                }
                 builder.add_box(
                     &GALVANISED_STEEL,
                     &pose,
@@ -1169,12 +1255,13 @@ fn build_catenary(
             Some(Support::SharedPortal) => {
                 add_portal_arms(&mut builder, &pose, stagger_here, spacing_here);
             }
+            Some(Support::Ceiling) => add_ceiling_support(&mut builder, &pose, stagger_here),
             None => {}
         }
 
         let wire_point = |piece: usize, is_contact_wire: bool| {
             let progress = piece as f64 / WIRE_PIECES_PER_SPAN as f64;
-            let distance = span[0] + (span[1] - span[0]) * progress;
+            let distance = start + (end - start) * progress;
             let pose = segment.pose_at(distance);
             let sideways = stagger_here * (1.0 - 2.0 * progress);
             let sag = 4.0 * progress * (1.0 - progress);
@@ -1227,7 +1314,7 @@ pub fn catenary_posts(track: &Track) -> Vec<DVec3> {
                     posts.extend(feet);
                     portals.push(feet);
                 }
-                Some(Support::SharedPortal) | None => {}
+                Some(Support::SharedPortal | Support::Ceiling) | None => {}
             }
         }
     }

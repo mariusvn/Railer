@@ -22,6 +22,7 @@ mod ground_materials;
 mod interface_painter;
 mod lamps;
 mod local_exposure;
+mod map_lines;
 mod material_test;
 mod material_textures;
 mod model;
@@ -66,7 +67,7 @@ use crate::scene::{DetailFocus, ModelId, Scene};
 use crate::streaming::SkyGrid;
 use crate::terrain::{LoadedTile, Terrain, TileCoordinates};
 use crate::track_mesh::TrackMeshes;
-use crate::vegetation::{Air, GrassField, PlantLibrary, TilePlants};
+use crate::vegetation::{Air, GrassField, PlantLibrary};
 use ambient_occlusion::AmbientOcclusionPass;
 use atmosphere::AtmosphereParameters;
 pub use atmosphere::{UniversalTime, direction_to_sun};
@@ -84,6 +85,7 @@ pub use ground_materials::RAIL_PERIOD;
 pub use interface_painter::InterfaceFrame;
 use interface_painter::InterfacePainter;
 use local_exposure::LocalExposureSettings;
+pub use map_lines::{MapLineLayer, MapLines, MapSegment, MapView};
 use material_textures::{
     SCREEN_DRAWING_FORMAT, TEXTURE_ARRAY_FEATURES, TEXTURE_ARRAY_LENGTH, WHITE_TEXTURE,
     encode_mipmaps,
@@ -104,7 +106,10 @@ use shaders::ShaderSources;
 use shadows::ShadowView;
 use signal_lights::SignalLightPass;
 pub use sky_visibility::SKY_RANGE;
-pub use static_mesh::{MeshBatch, PreparedMesh, StaticMesh, StaticMeshGroup, StaticMeshPart};
+use static_mesh::BatchKey;
+pub use static_mesh::{
+    MeshBatch, PreparedMesh, StaticMesh, StaticMeshGroup, StaticMeshPart, TrackPart,
+};
 use temporal::{TemporalAntiAliasing, TemporalHistory, TemporalPass};
 pub use terrain_drawer::{TileUploader, UploadedTile};
 use texture_pool::{TextureKey, TexturePool};
@@ -458,19 +463,12 @@ impl Renderer {
             .load_plants(&self.device, &self.queue, library);
     }
 
-    /// Replaces the plants of the tile.
-    pub fn upload_tile_plants(&mut self, plants: TilePlants) {
-        let plants = self.plant_uploader().upload(plants, None);
-        self.replace_tile_plants(plants);
-    }
-
     /// For the threads that prepare tiles.
     pub fn plant_uploader(&self) -> PlantUploader {
         self.light_passes.vegetation.uploader.clone()
     }
 
-    /// The same as `upload_tile_plants`, for plants already on the graphics card. Returns the previous
-    /// ones.
+    /// Replaces the plants of a tile by others already on the graphics card. Returns the previous ones.
     pub fn replace_tile_plants(&mut self, plants: PlantedTile) -> PlantedTile {
         self.light_passes.vegetation.replace_tile(plants)
     }
@@ -539,34 +537,43 @@ impl Renderer {
         self.scene_drawer.clear_static_meshes(group);
         if group == StaticMeshGroup::Track {
             self.scene_drawer.clear_blades();
-            self.light_passes.terrain.set_ballast(&self.device, &[]);
+            self.light_passes.terrain.clear_ballast();
         }
     }
 
-    /// To be called after `clear_static_meshes`: only the ballast is replaced.
-    pub fn add_track(&mut self, track: TrackMeshes) {
+    /// Its previous version must have been removed.
+    pub fn add_track_part(&mut self, part: TrackPart, track: TrackMeshes) {
         for (meshes, texture) in [
             (track.rails, self.rail_texture),
             (track.equipment, WHITE_TEXTURE),
         ] {
-            for mesh in meshes.into_iter().filter_map(PreparedMesh::new) {
+            for mesh in meshes {
                 self.scene_drawer.add_static_mesh(
                     &self.device,
                     &self.queue,
                     StaticMeshGroup::Track,
                     mesh,
                     texture,
-                    None,
+                    Some(BatchKey::Track(part)),
                 );
             }
         }
         for blade in track.blades {
             self.scene_drawer
-                .add_blade(&self.device, &self.queue, blade, self.rail_texture);
+                .add_blade(&self.device, &self.queue, part, blade, self.rail_texture);
         }
         self.light_passes
             .terrain
-            .set_ballast(&self.device, &track.ballast);
+            .set_ballast(&self.device, part, &track.ballast);
+    }
+
+    pub fn remove_track_part(&mut self, part: TrackPart) {
+        self.scene_drawer
+            .remove_mesh_batch(StaticMeshGroup::Track, BatchKey::Track(part));
+        self.scene_drawer.remove_blades(part);
+        self.light_passes
+            .terrain
+            .set_ballast(&self.device, part, &[]);
     }
 
     /// Before each image, from 0 for the main track of a switch to 1 for the diverging one.
@@ -612,17 +619,19 @@ impl Renderer {
             group,
             mesh,
             WHITE_TEXTURE,
-            Some(batch),
+            Some(BatchKey::Tile(batch)),
         );
     }
 
     /// Also decides for the meshes that are added to it later. Batches are shown until they are hidden.
     pub fn show_mesh_batch(&mut self, group: StaticMeshGroup, batch: MeshBatch, is_shown: bool) {
-        self.scene_drawer.show_mesh_batch(group, batch, is_shown);
+        self.scene_drawer
+            .show_mesh_batch(group, BatchKey::Tile(batch), is_shown);
     }
 
     pub fn remove_mesh_batch(&mut self, group: StaticMeshGroup, batch: MeshBatch) {
-        self.scene_drawer.remove_mesh_batch(group, batch);
+        self.scene_drawer
+            .remove_mesh_batch(group, BatchKey::Tile(batch));
     }
 
     pub fn window_size(&self) -> (u32, u32) {

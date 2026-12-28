@@ -41,7 +41,7 @@ pub struct ObjectShape {
 }
 
 /// The models read so far. Nothing for those that cannot be read: their objects stay invisible.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ObjectShapes(BTreeMap<String, Option<Arc<ObjectShape>>>);
 
 impl ObjectShapes {

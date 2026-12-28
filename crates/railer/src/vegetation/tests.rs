@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use railer_import::SourceFile;
 use railer_sim::format::scenery::{SceneryFile, VegetationArea};
+use railer_sim::format::track::{StructureKind, StructureSection};
 use railer_sim::format::{parse, read_file};
 
 use super::grass::grow_patch;
@@ -210,6 +211,88 @@ fn plants_are_the_same_each_time_and_keep_clear_of_obstacles() {
         let is_in_building =
             (-60.0..-40.0).contains(&position.x) && (-220.0..-200.0).contains(&position.y);
         assert!(!is_on_platform && !is_in_building, "{position}");
+    }
+}
+
+#[test]
+fn a_change_only_touches_the_tiles_where_plants_change() {
+    let (track_file, track, ground_track) = test_route();
+    let old_scenery = scenery(
+        "(id: 1, outline: [(-1900, -900), (1900, -900), (1900, 900), (-1900, 900)], plants: [\"garrigue\"],
+            plants_per_hectare: 200, source: (source: \"ign_vegetation\", feature: \"1\")),
+         (id: 2, outline: [(300, -400), (400, -400), (400, -300), (300, -300)], plants: [\"olive_grove\"],
+            plants_per_hectare: 278)",
+    );
+    let mut with_building = old_scenery.clone();
+    with_building
+        .buildings
+        .extend(scenery("").buildings.into_iter().map(|mut building| {
+            let moved = Arc::make_mut(&mut building);
+            moved.footprint = vec![
+                [500.0, 500.0],
+                [560.0, 500.0],
+                [560.0, 560.0],
+                [500.0, 560.0],
+            ];
+            building
+        }));
+    let mut without_grove = old_scenery.clone();
+    without_grove.vegetation.pop();
+    // Only the last segment, in the north-east, stays in the open.
+    let mut underground = track_file.clone();
+    underground.structures = track
+        .segments()
+        .take(4)
+        .map(|(segment, geometry)| StructureSection {
+            segment,
+            start_distance: 0.0,
+            end_distance: geometry.length(),
+            kind: StructureKind::Tunnel,
+        })
+        .collect();
+
+    let tiles: Vec<_> = (-1..=0)
+        .flat_map(|south| (-2..=1).map(move |east| TileCoordinates { east, south }))
+        .map(|coordinates| displayed_tile(coordinates, &ground_track))
+        .collect();
+    let old = Planter::new(
+        &old_scenery.vegetation,
+        Obstacles::new(&track_file, &track, &old_scenery),
+    );
+    for (file, new_scenery, touched) in [
+        (
+            &track_file,
+            &with_building,
+            TileCoordinates { east: 0, south: -1 },
+        ),
+        (
+            &track_file,
+            &without_grove,
+            TileCoordinates { east: 0, south: 0 },
+        ),
+        // Too far from the open track for its bushes, but not from the old one.
+        (
+            &underground,
+            &old_scenery,
+            TileCoordinates {
+                east: -2,
+                south: -1,
+            },
+        ),
+    ] {
+        let new = old.renewed(
+            &new_scenery.vegetation,
+            Obstacles::new(file, &track, new_scenery),
+        );
+        let changed = old.changed_tiles(&new, &old_scenery.buildings, &new_scenery.buildings);
+        for tile in &tiles {
+            let (before, after) = (old.plant(tile, None), new.plant(tile, None));
+            let is_different = before.instances != after.instances
+                || before.grass.is_some() != after.grass.is_some();
+            assert!(!is_different || changed.contains(tile.coordinates));
+            assert!(is_different || tile.coordinates != touched);
+        }
+        assert!(!changed.contains(TileCoordinates { east: 5, south: 5 }));
     }
 }
 

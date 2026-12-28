@@ -23,7 +23,7 @@ use super::test_drive::TestDriveRequest;
 use super::workspace::{ImportRequest, LayerDisplay};
 use super::{ApplyRequest, Editor, NewRoute};
 use crate::game::GameState;
-use crate::renderer::Renderer;
+use crate::renderer::{MapView, Renderer};
 use crate::scene::Camera;
 
 /// Narrow, so that heights hardly move what is seen from above.
@@ -278,6 +278,19 @@ impl ViewFrame {
             }
             Some([self.on_screen(start), self.on_screen(end)])
         })
+    }
+
+    /// The same projection, for the lines that the renderer draws.
+    pub fn map_view(&self) -> MapView {
+        MapView {
+            camera: self.camera.position,
+            camera_axes: DVec3::AXES.map(|axis| (self.orientation * axis).as_vec3()),
+            focal_length: self.focal_length as f32,
+            nearest_depth: NEAREST_DEPTH as f32,
+            screen_centre: self.screen.center(),
+            area: self.view,
+            is_tilted: self.viewpoint.is_tilted,
+        }
     }
 
     /// Metres for one point of the screen, at the distance of this place.
@@ -585,6 +598,7 @@ impl Editor {
     pub fn is_still(&self) -> bool {
         !self.view.viewpoint.is_tilted
             && !self.ground.is_busy()
+            && !self.is_drawing()
             && self.import.as_ref().is_none_or(|job| job.is_finished)
     }
 

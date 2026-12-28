@@ -13,12 +13,12 @@ use railer_sim::format::track::{
     SignKind, SignalId, SignalKind, SignalMount, TravelDirection,
 };
 
-use super::Editor;
 use super::elements::{ElementId, PLATFORM_EDGES, ground_height};
 use super::layers::Layers;
 use super::signals::{Block, signalling_rules};
 use super::survey::{Survey, plan, world};
 use super::view::{Bounds, ViewFrame};
+use super::{Editor, are_same};
 use crate::track_mesh::BALLAST_FOOT;
 
 const SAMPLE_STEP: f64 = 10.0;
@@ -292,6 +292,10 @@ impl Outline {
     }
 }
 
+fn corners(outline: &[[f64; 2]]) -> Vec<DVec2> {
+    outline.iter().copied().map(DVec2::from_array).collect()
+}
+
 #[derive(Clone, Debug)]
 pub enum MarkLook {
     Signal(SignalKind),
@@ -490,6 +494,10 @@ pub struct Overlay {
     layers_revision: u64,
     /// Changes with anything below, except the block.
     revision: u64,
+    /// The version of the overlay when each of them was last measured.
+    pub buildings_version: (Instant, u64),
+    pub vegetation_version: (Instant, u64),
+    pub sources_version: (Instant, u64),
     pub lines: Vec<SegmentLine>,
     /// Such as `810000, KP 96.900 to 105.500`.
     pub line_range: Option<String>,
@@ -505,12 +513,17 @@ pub struct Overlay {
 
 impl Overlay {
     pub fn new(editor: &Editor) -> Self {
+        let opened_at = editor.view.opened_at;
+        let version = (opened_at, 0);
         let mut overlay = Self {
-            opened_at: editor.view.opened_at,
+            opened_at,
             survey: Arc::clone(editor.survey()),
             scenery: Arc::clone(&editor.content().scenery),
             layers_revision: editor.layers_revision(),
             revision: 0,
+            buildings_version: version,
+            vegetation_version: version,
+            sources_version: version,
             lines: Vec::new(),
             line_range: None,
             platforms: Vec::new(),
@@ -521,7 +534,8 @@ impl Overlay {
             block: None,
         };
         overlay.measure_track(editor);
-        overlay.measure_scenery(editor);
+        overlay.measure_buildings(editor);
+        overlay.measure_vegetation(editor);
         overlay.measure_sources(editor);
         overlay.find_block(editor);
         overlay
@@ -545,12 +559,19 @@ impl Overlay {
             self.survey = Arc::clone(editor.survey());
             self.measure_track(editor);
         }
-        if !is_same_scenery || !is_same_import {
-            self.scenery = Arc::clone(&editor.content().scenery);
-            self.measure_scenery(editor);
-        }
         // Without a source for the ground, heights come from the first track.
-        if !is_same_import || was_track_empty != self.lines.is_empty() {
+        let are_heights_changed = !is_same_import || was_track_empty != self.lines.is_empty();
+        if !is_same_scenery || are_heights_changed {
+            let scenery = Arc::clone(&editor.content().scenery);
+            let previous = std::mem::replace(&mut self.scenery, scenery);
+            if are_heights_changed || !are_same(&previous.buildings, &self.scenery.buildings) {
+                self.measure_buildings(editor);
+            }
+            if are_heights_changed || !are_same(&previous.vegetation, &self.scenery.vegetation) {
+                self.measure_vegetation(editor);
+            }
+        }
+        if are_heights_changed {
             self.measure_sources(editor);
         }
         if !is_same_track {
@@ -680,10 +701,8 @@ impl Overlay {
         Some(Outline::new(places))
     }
 
-    fn measure_scenery(&mut self, editor: &Editor) {
-        let corners = |outline: &[[f64; 2]]| -> Vec<DVec2> {
-            outline.iter().copied().map(DVec2::from_array).collect()
-        };
+    fn measure_buildings(&mut self, editor: &Editor) {
+        self.buildings_version = self.version();
         self.buildings = self
             .scenery
             .buildings
@@ -694,6 +713,10 @@ impl Overlay {
                 (building.id, outline)
             })
             .collect();
+    }
+
+    fn measure_vegetation(&mut self, editor: &Editor) {
+        self.vegetation_version = self.version();
         self.vegetation = self
             .scenery
             .vegetation
@@ -708,6 +731,7 @@ impl Overlay {
     }
 
     fn measure_sources(&mut self, editor: &Editor) {
+        self.sources_version = self.version();
         let looks: Vec<(&str, SourceLook)> = editor
             .layers()
             .iter()

@@ -18,7 +18,7 @@ use super::passes::{
     BASE_COLOR_FORMAT, DEPTH_FORMAT, MATERIAL_FORMAT, MOTION_FORMAT, NORMAL_FORMAT,
 };
 use super::scene_drawer::FrameContent;
-use super::static_mesh::Frustum;
+use super::static_mesh::{Frustum, TrackPart};
 use super::upload_budget::{UploadBudget, create_texture};
 use crate::terrain::{
     BLOCK_QUADS, COARSEST_LEVEL, DisplayedTile, LevelLayout, LoadedTile, RoadPiece, SAMPLE_SPACING,
@@ -365,9 +365,13 @@ impl TerrainDrawer {
         self.blocks.clear();
     }
 
-    /// Replaces the ballast and the sleepers of the whole route.
-    pub fn set_ballast(&mut self, device: &wgpu::Device, chunks: &[BedChunk]) {
-        self.ballast.set_chunks(device, chunks);
+    /// Replaces the ballast and the sleepers of a part of the track. An empty list removes them.
+    pub fn set_ballast(&mut self, device: &wgpu::Device, part: TrackPart, chunks: &[BedChunk]) {
+        self.ballast.set_chunks(device, part, chunks);
+    }
+
+    pub fn clear_ballast(&mut self) {
+        self.ballast.clear();
     }
 
     /// Returns the previous version of the tile, if any.

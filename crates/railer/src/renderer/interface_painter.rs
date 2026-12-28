@@ -1,16 +1,21 @@
 //! The interface pass: draws what egui produced over the image.
 
+use super::map_lines::{MapLinePainter, MapLines};
+
 /// One image of the interface, ready to be drawn.
 pub struct InterfaceFrame {
     /// Has to reach the graphics card even when the frame is not drawn.
     pub textures: egui::TexturesDelta,
     pub primitives: Vec<egui::ClippedPrimitive>,
+    /// Drawn first, under the primitives. Only in the route editor.
+    pub map_lines: Option<MapLines>,
     pub pixels_per_point: f32,
 }
 
 pub struct InterfacePainter {
     egui_renderer: egui_wgpu::Renderer,
     textures_to_free: Vec<egui::TextureId>,
+    map_line_painter: MapLinePainter,
 }
 
 impl InterfacePainter {
@@ -22,6 +27,7 @@ impl InterfacePainter {
                 egui_wgpu::RendererOptions::default(),
             ),
             textures_to_free: Vec::new(),
+            map_line_painter: MapLinePainter::new(display_format),
         }
     }
 
@@ -77,6 +83,13 @@ impl InterfacePainter {
                 ..Default::default()
             })
             .forget_lifetime();
+        self.map_line_painter.paint(
+            device,
+            queue,
+            &mut render_pass,
+            frame.map_lines.as_ref(),
+            &screen,
+        );
         self.egui_renderer
             .render(&mut render_pass, &frame.primitives, &screen);
     }

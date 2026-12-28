@@ -30,7 +30,8 @@ use super::model::{DetailLevel, DrawnNode, Material, ModelData, ModelSummary};
 use super::model_surfaces::{IS_HIGHLIGHTED, SurfaceTable};
 use super::pipelines::{BindGroupLayouts, GeometryPipelines, Pipelines, TransparentPipelines};
 use super::static_mesh::{
-    Frustum, MeshBatch, PreparedMesh, STATIC_MESH_GROUP_COUNT, StaticMeshGroup, UploadedStaticMesh,
+    BatchKey, Frustum, PreparedMesh, STATIC_MESH_GROUP_COUNT, StaticMeshGroup, TrackPart,
+    UploadedStaticMesh,
 };
 use crate::scene::{InstanceLight, ModelId, ModelInstance, Scene};
 use crate::track_mesh::SwitchBlade;
@@ -130,7 +131,7 @@ struct KnownInstance {
 #[derive(Default)]
 struct StaticMeshes {
     meshes: Vec<GroupedMesh>,
-    hidden_batches: BTreeSet<MeshBatch>,
+    hidden_batches: BTreeSet<BatchKey>,
 }
 
 struct GroupedMesh {
@@ -148,6 +149,7 @@ struct StaticDraws {
 }
 
 struct Blade {
+    part: TrackPart,
     mesh: UploadedStaticMesh,
     node: NodeId,
     is_diverging: bool,
@@ -403,10 +405,18 @@ impl SceneDrawer {
         self.are_blades_outdated = true;
     }
 
+    pub fn remove_blades(&mut self, part: TrackPart) {
+        for blade in self.blades.extract_if(.., |blade| blade.part == part) {
+            self.geometry_store.remove(blade.mesh.geometry);
+            self.are_blades_outdated = true;
+        }
+    }
+
     pub fn add_blade(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        part: TrackPart,
         blade: SwitchBlade,
         texture: u32,
     ) {
@@ -415,6 +425,7 @@ impl SceneDrawer {
         };
         let store = &mut self.geometry_store;
         self.blades.push(Blade {
+            part,
             mesh: UploadedStaticMesh::new(device, queue, store, mesh, texture, None),
             node: blade.node,
             is_diverging: blade.is_diverging,
@@ -454,7 +465,7 @@ impl SceneDrawer {
         group: StaticMeshGroup,
         mesh: PreparedMesh,
         texture: u32,
-        batch: Option<MeshBatch>,
+        batch: Option<BatchKey>,
     ) {
         let store = &mut self.geometry_store;
         let mesh = UploadedStaticMesh::new(device, queue, store, mesh, texture, batch);
@@ -477,7 +488,7 @@ impl SceneDrawer {
     }
 
     /// Also for a batch that has no mesh yet.
-    pub fn show_mesh_batch(&mut self, group: StaticMeshGroup, batch: MeshBatch, is_shown: bool) {
+    pub fn show_mesh_batch(&mut self, group: StaticMeshGroup, batch: BatchKey, is_shown: bool) {
         let static_meshes = &mut self.static_meshes[group as usize];
         let has_changed = if is_shown {
             static_meshes.hidden_batches.remove(&batch)
@@ -493,7 +504,7 @@ impl SceneDrawer {
         }
     }
 
-    pub fn remove_mesh_batch(&mut self, group: StaticMeshGroup, batch: MeshBatch) {
+    pub fn remove_mesh_batch(&mut self, group: StaticMeshGroup, batch: BatchKey) {
         let static_meshes = &mut self.static_meshes[group as usize];
         static_meshes.hidden_batches.remove(&batch);
         for GroupedMesh { mesh, draws } in static_meshes
@@ -915,7 +926,7 @@ impl StaticDraws {
 }
 
 impl StaticMeshes {
-    fn shows(&self, batch: Option<MeshBatch>) -> bool {
+    fn shows(&self, batch: Option<BatchKey>) -> bool {
         batch.is_none_or(|batch| !self.hidden_batches.contains(&batch))
     }
 }

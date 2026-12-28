@@ -108,8 +108,7 @@ pub fn build_platform_meshes(track: &Track) -> Vec<StaticMesh> {
     track
         .platforms()
         .iter()
-        .filter_map(|platform| Some((platform, track.segment(platform.segment)?)))
-        .flat_map(|(platform, segment)| build_platform(track, &chords, platform, segment))
+        .flat_map(|platform| build_platform(track, &chords, platform))
         .collect()
 }
 
@@ -139,12 +138,15 @@ pub fn list_chords(track: &Track) -> Vec<TrackChord> {
     chords
 }
 
-fn build_platform(
+/// `chords` are those of the whole track.
+pub fn build_platform(
     track: &Track,
     chords: &[TrackChord],
     platform: &Platform,
-    segment: &SegmentGeometry,
 ) -> Vec<StaticMesh> {
+    let Some(segment) = track.segment(platform.segment) else {
+        return Vec::new();
+    };
     let ramp_length = (platform.height - RAMP_FOOT) / RAMP_STEEPNESS;
     let start = (platform.start_distance - ramp_length).max(0.0);
     let end = (platform.end_distance + ramp_length).min(segment.length());

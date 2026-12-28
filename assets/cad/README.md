@@ -6,7 +6,7 @@ A group becomes a moving part when it contains `origin_marker()`, placed on its 
 
 `shared/` holds the helpers used by several vehicles. `assets/`, `assets/cad/` and the vehicle folders are Python packages, so that the scripts can import it.
 
-Stations, bridges and platform furniture are not built with `cad run`: see "Rebuilding" in the `REFERENCES.md` of each.
+Stations, bridges and landmarks are written with the shapes of `sete_station/structure_shapes.py`: see "Rebuilding" in the `REFERENCES.md` of each. From the section Sète - Narbonne on, they go through `cad run` with `shared/structure_document.py`, which checks that every solid is closed and gives whole faces to Blender, then through `shared/trim_overlaps.py`, which cuts every face covered by another one in the same plane: no z-fighting is left inside a model. The older ones are read by Blender directly.
 
 ## Eaos wagon
 

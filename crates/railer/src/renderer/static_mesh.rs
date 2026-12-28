@@ -1,8 +1,10 @@
 //! Meshes built by the game, such as the track, that never move once added.
 
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
 use glam::{DVec3, Mat3, Quat, Vec3, Vec4};
+use railer_sim::format::track::{PlatformId, SegmentId};
 
 use super::geometry_store::{GeometryStore, StoredGeometry};
 use super::model::Vertex;
@@ -24,6 +26,19 @@ pub const STATIC_MESH_GROUP_COUNT: usize = 2;
 pub struct MeshBatch {
     pub tile: TileCoordinates,
     pub is_detailed: bool,
+}
+
+/// What is replaced at once in the track, with its blades and its ballast.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum TrackPart {
+    Segment(SegmentId),
+    Platform(PlatformId),
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum BatchKey {
+    Tile(MeshBatch),
+    Track(TrackPart),
 }
 
 /// Single-sided, triangles counter-clockwise seen from outside.
@@ -49,6 +64,47 @@ pub struct StaticMeshPart {
     pub surface: Option<Surface>,
 }
 
+// To tell two versions of a mesh apart.
+impl Hash for StaticMesh {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let Self {
+            origin,
+            vertices,
+            indices,
+            parts,
+        } = self;
+        origin.to_array().map(f64::to_bits).hash(state);
+        bytemuck::cast_slice::<Vertex, u8>(vertices).hash(state);
+        indices.hash(state);
+        parts.hash(state);
+    }
+}
+
+impl Hash for StaticMeshPart {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let Self {
+            index_range,
+            base_color: [red, green, blue],
+            metallic,
+            roughness,
+            night_luminance,
+            casts_shadow,
+            surface,
+        } = self;
+        (index_range, casts_shadow).hash(state);
+        [red, green, blue, metallic, roughness, night_luminance]
+            .map(|value| value.to_bits())
+            .hash(state);
+        surface.map(|surface| surface.record(true)).hash(state);
+    }
+}
+
+impl Hash for PreparedMesh {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.mesh.hash(state);
+    }
+}
+
 /// A mesh and what the renderer has to know about it, which any thread can find.
 pub struct PreparedMesh {
     mesh: StaticMesh,
@@ -60,7 +116,7 @@ pub struct PreparedMesh {
 }
 
 pub struct UploadedStaticMesh {
-    pub batch: Option<MeshBatch>,
+    pub batch: Option<BatchKey>,
     pub origin: DVec3,
     pub geometry: StoredGeometry,
     /// Among the material textures.
@@ -125,7 +181,7 @@ impl UploadedStaticMesh {
         geometry_store: &mut GeometryStore,
         prepared: PreparedMesh,
         texture: u32,
-        batch: Option<MeshBatch>,
+        batch: Option<BatchKey>,
     ) -> Self {
         let PreparedMesh {
             mesh,

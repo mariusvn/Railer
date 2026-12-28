@@ -120,10 +120,6 @@ impl Terrain {
         self.tiles.get(&coordinates)
     }
 
-    pub fn loaded_tiles(&self) -> impl Iterator<Item = TileCoordinates> {
-        self.tiles.keys().copied()
-    }
-
     /// What is seen from close by, surface of the water included. Nothing outside the loaded tiles.
     pub fn ground_height(&self, east: f64, north: f64) -> Option<f64> {
         let position = DVec2::new(east, -north);

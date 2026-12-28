@@ -27,6 +27,17 @@ impl RouteContent {
         self.scenery.validate_on(&self.track).context("scenery")
     }
 
+    /// The same, for a change of a valid content: a hundred thousand buildings that stayed the same
+    /// are not checked again at each step of a drag.
+    fn validate_change_of(&self, valid: &Self) -> anyhow::Result<()> {
+        if !Arc::ptr_eq(&self.scenery, &valid.scenery) {
+            return self.validate();
+        }
+        self.route.validate().context("route")?;
+        self.track.validate().context("track")?;
+        self.scenery.validate_on(&self.track).context("scenery")
+    }
+
     pub fn is_empty(&self) -> bool {
         self.track.segments.is_empty() && self.scenery.ids().next().is_none()
     }
@@ -112,7 +123,7 @@ impl Document {
         let base = started_step.map_or(&self.current, |step| &step.other);
         let mut content = base.content.clone();
         edit(&mut content)?;
-        content.validate()?;
+        content.validate_change_of(&base.content)?;
 
         self.last_revision += 1;
         let changed = Version {

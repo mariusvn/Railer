@@ -117,7 +117,7 @@ Three levels, from the simplest to the most powerful:
 
 1. **Through data, without coding.** Routes, trains, consists, data sources, a country's signalling rules: `.ron` files.
 2. **Through a Rust module.** One folder per topic (`track`, `brakes`, `traction`, `signals`, `weather`...). Adding a module means creating its folder and adding **one line** to the module list.
-3. **Through external mods, after 1.0.** Code loaded without recompiling, probably WASM, isolated from the rest. Not before, because it needs a stable interface.
+3. **Through external mods, after 1.0.** Code loaded without recompiling, probably WASM, isolated from the rest. Not before, because it needs a stable interface. **Exception: trains**, whose own simulation is loaded as WASM earlier, through the contract of [TRAIN_SYSTEMS.md](TRAIN_SYSTEMS.md).
 
 Module rules:
 

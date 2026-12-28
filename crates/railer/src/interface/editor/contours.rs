@@ -1,6 +1,7 @@
 //! The contour lines of the bare ground, measured on a grid that is a little larger than the view, so
 //! that they are kept while it moves.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use egui::vec2;
@@ -9,6 +10,7 @@ use glam::{DVec2, DVec3};
 use crate::editor::layers::Layers;
 use crate::editor::survey::{plan, world};
 use crate::editor::view::{Bounds, ViewFrame};
+use crate::renderer::MapSegment;
 
 /// Side of the cells of the grid, in points.
 const CELL: f32 = 14.0;
@@ -24,12 +26,13 @@ const EVERYWHERE: Bounds = Bounds {
 };
 
 pub struct Contours {
-    /// Of the overlay.
+    /// Of the sources in the overlay.
     version: (Instant, u64),
     /// Side of the cells, in metres. The 3D view has none: its grid is that of the screen.
     cell: Option<f64>,
     area: Bounds,
-    pub lines: Vec<[DVec3; 2]>,
+    pub origin: DVec3,
+    pub segments: Arc<Vec<MapSegment>>,
 }
 
 impl Contours {
@@ -51,11 +54,18 @@ impl Contours {
                 Some(world(place, layers.ground_height(place)?))
             })
             .collect();
+        let origin = frame.viewpoint.centre;
+        let segments = contour_lines(&heights, columns, height_step(&heights, visible, &area))
+            .into_iter()
+            // However short, they are never left out.
+            .map(|ends| MapSegment::new(origin, ends, 0.0, f32::MAX.into()))
+            .collect();
         Self {
             version,
             cell,
             area,
-            lines: contour_lines(&heights, columns, height_step(&heights, visible, &area)),
+            origin,
+            segments: Arc::new(segments),
         }
     }
 

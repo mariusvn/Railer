@@ -108,6 +108,7 @@ impl CabScreens {
                 primitives: self
                     .context
                     .tessellate(output.shapes, output.pixels_per_point),
+                map_lines: None,
                 pixels_per_point: output.pixels_per_point,
             };
             renderer.draw_screen(index, part.image_size, frame);

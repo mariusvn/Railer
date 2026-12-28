@@ -4,13 +4,14 @@
 //! neighbours have neither a gap nor the same plant twice along their common edge.
 
 use std::cmp::Reverse;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::f64::consts::TAU;
 use std::ops::Range;
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use glam::DVec2;
-use railer_sim::format::scenery::VegetationArea;
+use railer_sim::format::scenery::{GeneratedBuilding, VegetationArea};
 
 use super::grass::GRASS_CORRIDOR;
 use super::grass_cover::{GroundPhoto, TOWN_REACH, TileGrass, town_shares};
@@ -98,6 +99,7 @@ struct PlantGroup {
 }
 
 pub(super) struct PlantedArea {
+    origin: Arc<VegetationArea>,
     id: i64,
     /// Otherwise, drawn by hand.
     is_imported: bool,
@@ -115,8 +117,14 @@ pub(super) struct PlantedArea {
 /// Knows the areas and the obstacles of a route.
 pub struct Planter {
     /// Where an imported area is under another one, the first of the list is planted.
-    areas: Arc<[PlantedArea]>,
+    areas: Arc<[Arc<PlantedArea>]>,
     obstacles: Obstacles,
+}
+
+/// What a change of the route touches.
+pub enum ChangedTiles {
+    All,
+    Only(BTreeSet<TileCoordinates>),
 }
 
 struct Candidate {
@@ -130,9 +138,32 @@ struct Candidate {
 impl Planter {
     /// Kinds of plants that do not exist are reported and left out.
     pub fn new(areas: &[Arc<VegetationArea>], obstacles: Obstacles) -> Self {
-        let mut planted: Vec<_> = areas
+        Self::with_known_areas(areas, obstacles, &[])
+    }
+
+    /// For another version of the same route. The areas that did not change are shared.
+    pub fn renewed(&self, areas: &[Arc<VegetationArea>], obstacles: Obstacles) -> Self {
+        Self::with_known_areas(areas, obstacles, &self.areas)
+    }
+
+    fn with_known_areas(
+        areas: &[Arc<VegetationArea>],
+        obstacles: Obstacles,
+        known_areas: &[Arc<PlantedArea>],
+    ) -> Self {
+        let known_areas: HashMap<*const VegetationArea, &Arc<PlantedArea>> = known_areas
             .iter()
-            .filter_map(|area| Some((area, PlantedArea::new(area)?)))
+            .map(|area| (Arc::as_ptr(&area.origin), area))
+            .collect();
+        let mut planted: Vec<(&Arc<VegetationArea>, Arc<PlantedArea>)> = areas
+            .iter()
+            .filter_map(|area| {
+                let planted = match known_areas.get(&Arc::as_ptr(area)) {
+                    Some(known) => Arc::clone(known),
+                    None => Arc::new(PlantedArea::new(area)?),
+                };
+                Some((area, planted))
+            })
             .collect();
         // The work of the author, then the priority of the sources, then the smallest.
         planted.sort_by(|(first, first_planted), (second, second_planted)| {
@@ -161,19 +192,17 @@ impl Planter {
     /// Without a photo, the grass is spread at random.
     pub fn plant(&self, tile: &DisplayedTile, photo: Option<Arc<GroundPhoto>>) -> TilePlants {
         let corner = tile.coordinates.corner();
-        let largest_crown = SPECIES
-            .iter()
-            .map(|species| species.crown_radius * species.largest_scale)
-            .fold(0.0, f64::max);
+        let largest_crown = largest_crown();
         let obstacles = self
             .obstacles
             .near(corner, corner + TILE_SIZE, largest_crown);
-        let areas: Vec<&PlantedArea> = self
+        let areas: Vec<Arc<PlantedArea>> = self
             .areas
             .iter()
             .filter(|area| {
                 area.high.cmpge(corner).all() && area.low.cmple(corner + TILE_SIZE).all()
             })
+            .cloned()
             .collect();
 
         // Among all the buildings of a village, a plant only looks at those of its cell.
@@ -189,10 +218,7 @@ impl Planter {
                 })
                 .collect()
         };
-        let has_low_plants = self.obstacles.is_empty()
-            || self
-                .obstacles
-                .has_track_near(corner, corner + TILE_SIZE, LOW_PLANT_REACH);
+        let has_low_plants = self.has_low_plants(tile.coordinates);
 
         let mut plants = Vec::new();
         for (index, area) in areas.iter().enumerate() {
@@ -204,7 +230,7 @@ impl Planter {
                 .filter(|other| {
                     area.is_imported && other.high.cmpge(low).all() && other.low.cmple(high).all()
                 })
-                .copied()
+                .map(Arc::as_ref)
                 .collect();
             let is_planted =
                 |species: usize| has_low_plants || !area.is_imported || SPECIES[species].is_tall;
@@ -220,12 +246,8 @@ impl Planter {
             }
         }
         let (instances, cells) = sort_into_cells(plants);
-        let has_grass = self
-            .obstacles
-            .has_track_near(corner, corner + TILE_SIZE, GRASS_CORRIDOR);
-        let grass = has_grass.then(|| {
+        let grass = self.has_grass(tile.coordinates).then(|| {
             let obstacles = self.obstacles.near(corner, corner + TILE_SIZE, TOWN_REACH);
-            let areas = Arc::clone(&self.areas);
             Arc::new(TileGrass::new(tile, photo, obstacles, areas))
         });
         TilePlants {
@@ -239,11 +261,71 @@ impl Planter {
 }
 
 impl Planter {
+    /// In the imported areas.
+    fn has_low_plants(&self, tile: TileCoordinates) -> bool {
+        self.obstacles.is_empty() || self.has_track_near(tile, LOW_PLANT_REACH)
+    }
+
+    fn has_grass(&self, tile: TileCoordinates) -> bool {
+        self.has_track_near(tile, GRASS_CORRIDOR)
+    }
+
+    fn has_track_near(&self, tile: TileCoordinates, reach: f64) -> bool {
+        let corner = tile.corner();
+        self.obstacles
+            .has_track_near(corner, corner + TILE_SIZE, reach)
+    }
+
+    /// The tiles where `new`, made by `renewed`, can plant something else. With the buildings of both.
+    pub fn changed_tiles(
+        &self,
+        new: &Self,
+        buildings: &[Arc<GeneratedBuilding>],
+        new_buildings: &[Arc<GeneratedBuilding>],
+    ) -> ChangedTiles {
+        let (areas, is_same_order) = compare(&self.areas, &new.areas);
+        if !is_same_order || self.obstacles.is_empty() != new.obstacles.is_empty() {
+            return ChangedTiles::All;
+        }
+        let mut tiles = BTreeSet::new();
+        for area in areas {
+            tiles.extend(tiles_around((area.low, area.high), 0.0));
+        }
+        let reach = Obstacles::reach(largest_crown().max(TOWN_REACH));
+        let (buildings, _) = compare(buildings, new_buildings);
+        for building in buildings {
+            let outline: Vec<DVec2> = building.footprint.iter().copied().map(to_world).collect();
+            tiles.extend(tiles_around(bounds(&outline), reach));
+        }
+        let mut around_tracks = BTreeSet::new();
+        for piece in self.obstacles.changed_pieces(&new.obstacles) {
+            tiles.extend(tiles_around(piece.bounds(), reach));
+            if piece.is_track() {
+                around_tracks.extend(tiles_around(piece.bounds(), LOW_PLANT_REACH));
+            }
+        }
+        // Farther away, a track only decides which kinds of plants there are.
+        tiles.extend(around_tracks.into_iter().filter(|tile| {
+            self.has_low_plants(*tile) != new.has_low_plants(*tile)
+                || self.has_grass(*tile) != new.has_grass(*tile)
+        }));
+        ChangedTiles::Only(tiles)
+    }
+
     /// How much each place of a tile is between houses, for `TileTextures::set_town_shares`.
     pub fn town_shares(&self, tile: TileCoordinates) -> Vec<f32> {
         let corner = tile.corner();
         let obstacles = self.obstacles.near(corner, corner + TILE_SIZE, TOWN_REACH);
         town_shares(corner, &obstacles, TOWN_SIDE - 1, LARGEST_PAVED_BUILDING)
+    }
+}
+
+impl ChangedTiles {
+    pub fn contains(&self, tile: TileCoordinates) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only(tiles) => tiles.contains(&tile),
+        }
     }
 }
 
@@ -288,7 +370,7 @@ impl PlantInstance {
 }
 
 impl PlantedArea {
-    fn new(area: &VegetationArea) -> Option<Self> {
+    fn new(area: &Arc<VegetationArea>) -> Option<Self> {
         let outline: Vec<DVec2> = area.outline.iter().copied().map(to_world).collect();
         let (low, high) = bounds(&outline);
         let height = high.y - low.y;
@@ -349,6 +431,7 @@ impl PlantedArea {
             });
         }
         (!groups.is_empty()).then_some(Self {
+            origin: Arc::clone(area),
             id: i64::from(area.id.0),
             is_imported: area.source.is_some(),
             outline,
@@ -465,6 +548,43 @@ impl PlantGroup {
         }
         self.mix[0].0
     }
+}
+
+/// Metres. Of all the plants.
+fn largest_crown() -> f64 {
+    SPECIES
+        .iter()
+        .map(|species| species.crown_radius * species.largest_scale)
+        .fold(0.0, f64::max)
+}
+
+/// The elements that only one of two lists has, and whether the others are in the same order.
+fn compare<'a, T>(first: &'a [Arc<T>], second: &'a [Arc<T>]) -> (Vec<&'a Arc<T>>, bool) {
+    let pointers =
+        |list: &[Arc<T>]| -> HashSet<*const T> { list.iter().map(Arc::as_ptr).collect() };
+    let (first_pointers, second_pointers) = (pointers(first), pointers(second));
+    let (first_shared, mut changed): (Vec<&Arc<T>>, Vec<&Arc<T>>) = first
+        .iter()
+        .partition(|element| second_pointers.contains(&Arc::as_ptr(element)));
+    let (second_shared, added): (Vec<&Arc<T>>, Vec<&Arc<T>>) = second
+        .iter()
+        .partition(|element| first_pointers.contains(&Arc::as_ptr(element)));
+    changed.extend(added);
+    let is_same_order = first_shared.len() == second_shared.len()
+        && first_shared
+            .iter()
+            .zip(&second_shared)
+            .all(|(first, second)| Arc::ptr_eq(first, second));
+    (changed, is_same_order)
+}
+
+/// Those that touch a box, widened by `margin`.
+fn tiles_around((low, high): (DVec2, DVec2), margin: f64) -> impl Iterator<Item = TileCoordinates> {
+    let first = TileCoordinates::containing(low - margin);
+    let last = TileCoordinates::containing(high + margin);
+    (first.south..=last.south).flat_map(move |south| {
+        (first.east..=last.east).map(move |east| TileCoordinates { east, south })
+    })
 }
 
 /// Chance for a candidate to grow here: wild plants gather and leave clearings.

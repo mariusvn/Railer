@@ -20,7 +20,7 @@ use crate::editor::{RouteFolders, finish_interrupted_save};
 use crate::game::{CurrentTrip, GameState, LoadedRoute};
 use crate::platform_furniture::PlatformFurniture;
 use crate::platform_mesh::build_platform_meshes;
-use crate::renderer::{Renderer, StaticMeshGroup};
+use crate::renderer::{Renderer, StaticMeshGroup, TrackPart};
 use crate::scenery_objects::{ObjectShapes, load_objects};
 use crate::simulation::{LoadedVehicle, ensure_content_name, load_track, load_vehicles};
 use crate::streaming::{Streaming, Viewer};
@@ -289,11 +289,9 @@ fn load_route(
     renderer.clear_terrain();
     let empty_scenery = SceneryFile::empty();
     let scenery = content.scenery.as_ref().unwrap_or(&empty_scenery);
-    renderer.add_track(build_track_meshes(
-        &content.track_file,
-        &content.track,
-        scenery,
-    ));
+    for (segment, meshes) in build_track_meshes(&content.track_file, &content.track, scenery) {
+        renderer.add_track_part(TrackPart::Segment(segment), meshes);
+    }
     for mesh in build_platform_meshes(&content.track) {
         renderer.add_static_mesh(StaticMeshGroup::Track, mesh);
     }
