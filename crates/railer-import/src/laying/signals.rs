@@ -128,16 +128,24 @@ pub fn add_signals(track: &TrackFile, features: &ImportedFeatures) -> anyhow::Re
         }
         true
     });
-    let main_signals: Vec<Place> = placed
+    let is_on_track = |kind: SignalKind, place: Place| {
+        track
+            .signals
+            .iter()
+            .any(|signal| signal.kind == kind && placer.is_same_place(place, place_of(signal)))
+    };
+    let is_main =
+        |kind: SignalKind| matches!(kind, SignalKind::Block | SignalKind::ProtectedStop);
+    let mut main_signals: Vec<Place> = track
+        .signals
         .iter()
-        .filter(|found| {
-            matches!(
-                found.kind,
-                Kind::Signal(SignalKind::Block | SignalKind::ProtectedStop)
-            )
-        })
-        .map(|found| found.place)
+        .filter(|signal| is_main(signal.kind))
+        .map(place_of)
         .collect();
+    main_signals.extend(placed.iter().filter_map(|found| match found.kind {
+        Kind::Signal(kind) if is_main(kind) && !is_on_track(kind, found.place) => Some(found.place),
+        _ => None,
+    }));
 
     let mut result = track.clone();
     let signal_ids = track.signals.iter().map(|signal| signal.id.0);
@@ -153,15 +161,7 @@ pub fn add_signals(track: &TrackFile, features: &ImportedFeatures) -> anyhow::Re
         } = found.place;
         match found.kind {
             Kind::Signal(kind) => {
-                let is_known = track.signals.iter().any(|signal| {
-                    let place = Place {
-                        segment: signal.segment,
-                        distance: signal.distance,
-                        direction: signal.direction,
-                    };
-                    signal.kind == kind && placer.is_same_place(found.place, place)
-                });
-                if is_known {
+                if is_on_track(kind, found.place) {
                     known_count += 1;
                     continue;
                 }
@@ -215,6 +215,14 @@ pub fn add_signals(track: &TrackFile, features: &ImportedFeatures) -> anyhow::Re
         left_out,
         track: result,
     })
+}
+
+fn place_of(signal: &Signal) -> Place {
+    Place {
+        segment: signal.segment,
+        distance: signal.distance,
+        direction: signal.direction,
+    }
 }
 
 fn warning(point: &RailwayPoint, reason: &str) -> LayingWarning {
@@ -454,7 +462,8 @@ impl<'a> Placer<'a> {
         }
     }
 
-    /// On tracks of the same name, that a switch may have cut between the two.
+    /// On the same track, that a switch may have cut between the two. Its segments may have no name:
+    /// the sources of this import can stop before their end.
     fn is_same_place(&self, first: Place, second: Place) -> bool {
         let pose = |place: Place| {
             let (_, curve) = self.curves.iter().find(|(id, _)| *id == place.segment)?;
@@ -467,8 +476,9 @@ impl<'a> Placer<'a> {
         let (Some(first_pose), Some(second_pose)) = (pose(first), pose(second)) else {
             return false;
         };
-        self.names.get(&first.segment) == self.names.get(&second.segment)
-            && first_pose.position.distance(second_pose.position) <= SAME_PLACE
+        let gap = second_pose.position - first_pose.position;
+        gap.length() <= SAME_PLACE
+            && gap.dot(first_pose.right()).abs() <= LARGEST_NAME_OFFSET
             && first_pose.forward().dot(second_pose.forward()) > 0.0
     }
 }
@@ -830,5 +840,13 @@ mod tests {
         let again = add_signals(&import.track, &features).unwrap();
         assert_eq!((again.signal_count, again.sign_count), (0, 0));
         assert_eq!(again.known_count, 6);
+
+        // Between it and the switch stand two signals of the first import.
+        let first_signal = ImportedFeatures {
+            points: vec![record("S", "V1", true, 100.0)],
+            ..features.clone()
+        };
+        let later = add_signals(&import.track, &first_signal).unwrap();
+        assert_eq!(later.track.signals[3].shows_reduced_speed, None);
     }
 }
