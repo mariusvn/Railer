@@ -128,11 +128,14 @@ impl Bloom {
     }
 
     /// Adds the halo to the image in place. `intensity` is the share of the light that goes to it.
+    /// The halo is that of `steady_light`, as large as the image, or of the image without it.
+    #[allow(clippy::too_many_arguments)]
     pub fn encode(
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         pipelines: &BloomPipelines,
+        steady_light: Option<&wgpu::TextureView>,
         color_view: &wgpu::TextureView,
         intensity: f64,
         timer: Option<PassTimer<'_>>,
@@ -146,7 +149,7 @@ impl Bloom {
 
         let mut steps = vec![Step {
             pipeline: &pipelines.first_halving,
-            source: color_view,
+            source: steady_light.unwrap_or(color_view),
             output: &views[0],
             share: 1.0,
         }];

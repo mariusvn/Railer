@@ -16,6 +16,10 @@ struct TemporalOutput {
     // The same, kept for the next image while the next passes change the colour. Its alpha is the
     // average of the squared luma, which tells how much this pixel usually changes.
     @location(1) history: vec4<f32>,
+    // For bloom: the average of the light itself. That of the compressed colours is steady to look
+    // at, but a lamp of a few pixels goes from 20 to 10000 when one more image contains it, and its
+    // halo would flash.
+    @location(2) light: vec4<f32>,
 }
 
 @group(1) @binding(0) var color_image: texture_2d<f32>;
@@ -25,6 +29,7 @@ struct TemporalOutput {
 @group(1) @binding(4) var history_depth_image: texture_depth_2d;
 @group(1) @binding(5) var history_sampler: sampler;
 @group(1) @binding(6) var<uniform> temporal: TemporalUniforms;
+@group(1) @binding(7) var history_light_image: texture_2d<f32>;
 
 // Old colours are pulled within this many standard deviations of the new ones around them.
 const CLIPPING_DEVIATIONS: f32 = 1.25;
@@ -32,6 +37,8 @@ const CLIPPING_DEVIATIONS: f32 = 1.25;
 const SAMPLE_FALLOFF: f32 = 16.0;
 // How much further the usual changes of the pixel let them go, for luma then chroma.
 const USUAL_CHANGE_SHARES = vec3<f32>(2.0, 0.5, 0.5);
+// Exposed light. A white wall in the sun is about 1.
+const LEAST_GLARE: f32 = 1.5;
 
 // Averages are taken on compressed values, otherwise a single very bright pixel would flicker.
 fn compress(color: vec3<f32>) -> vec3<f32> {
@@ -42,9 +49,17 @@ fn expand(color: vec3<f32>) -> vec3<f32> {
     return color / max(1.0 - max(color.r, max(color.g, color.b)), 0.00001);
 }
 
-fn temporal_output(compressed_color: vec3<f32>, squared_luma: f32) -> TemporalOutput {
+fn temporal_output(
+    compressed_color: vec3<f32>,
+    squared_luma: f32,
+    light: vec3<f32>,
+) -> TemporalOutput {
     let color = expand(compressed_color);
-    return TemporalOutput(vec4<f32>(color, 1.0), vec4<f32>(color, squared_luma));
+    return TemporalOutput(
+        vec4<f32>(color, 1.0),
+        vec4<f32>(color, squared_luma),
+        vec4<f32>(light, 1.0),
+    );
 }
 
 fn to_luma_chroma(color: vec3<f32>) -> vec3<f32> {
@@ -160,7 +175,8 @@ fn fragment_temporal(@builtin(position) position: vec4<f32>) -> TemporalOutput {
             }
         }
     }
-    let current = to_luma_chroma(compress(textureLoad(color_image, pixel, 0).rgb));
+    let current_light = textureLoad(color_image, pixel, 0).rgb;
+    let current = to_luma_chroma(compress(current_light));
     // Where there is no past yet, the drawn pixels must not show as large squares.
     var first_color = current;
     if any(temporal.output_size != frame.resolution) {
@@ -190,7 +206,11 @@ fn fragment_temporal(@builtin(position) position: vec4<f32>) -> TemporalOutput {
         || any(history_uv < vec2<f32>(0.0))
         || any(history_uv > vec2<f32>(1.0))
     {
-        return temporal_output(from_luma_chroma(first_color), first_color.x * first_color.x);
+        return temporal_output(
+            from_luma_chroma(first_color),
+            first_color.x * first_color.x,
+            current_light,
+        );
     }
     // Nearer than this, something else was in front in the previous image.
     let nearer_limit = expected_distance * 0.9 - 0.3;
@@ -199,7 +219,11 @@ fn fragment_temporal(@builtin(position) position: vec4<f32>) -> TemporalOutput {
     if old_distances.x < nearer_limit {
         // Just uncovered: a single sample is grainy, so the pixels around help until there is a past.
         let first = mix(first_color, mean, 0.6);
-        return temporal_output(max(from_luma_chroma(first), vec3<f32>(0.0)), first.x * first.x);
+        return temporal_output(
+            max(from_luma_chroma(first), vec3<f32>(0.0)),
+            first.x * first.x,
+            current_light,
+        );
     }
 
     let deviation = sqrt(max(sum_of_squares / 9.0 - mean * mean, vec3<f32>(0.0)));
@@ -213,8 +237,16 @@ fn fragment_temporal(@builtin(position) position: vec4<f32>) -> TemporalOutput {
         squared_luma = 0.0;
     }
     // Near the camera nothing is that thin: a change there is a moving shadow, which must not trail.
+    // Except lamps and glints, brighter than what a shadow usually crosses.
+    let old_light = temporal.history_scale
+        * textureSampleLevel(history_light_image, history_sampler, history_uv, 0.0).rgb;
+    let glare = smoothstep(
+        LEAST_GLARE,
+        LEAST_GLARE * 2.0,
+        max(old_light.r, max(old_light.g, old_light.b)),
+    );
     let usual_change = sqrt(max(squared_luma - old_color.x * old_color.x, 0.0))
-        * smoothstep(0.15, 0.35, surface_per_pixel(pixel));
+        * max(smoothstep(0.04, 0.12, surface_per_pixel(pixel)), glare);
     let largest_offset =
         max(deviation * CLIPPING_DEVIATIONS + usual_change * USUAL_CHANGE_SHARES, vec3<f32>(0.0001));
     let offset = old_color - mean;
@@ -229,6 +261,7 @@ fn fragment_temporal(@builtin(position) position: vec4<f32>) -> TemporalOutput {
     return temporal_output(
         max(from_luma_chroma(result), vec3<f32>(0.0)),
         mix(squared_luma, current.x * current.x, current_weight),
+        mix(old_light, current_light, current_weight),
     );
 }
 
@@ -236,7 +269,12 @@ fn fragment_temporal(@builtin(position) position: vec4<f32>) -> TemporalOutput {
 @fragment
 fn fragment_accumulation(@builtin(position) position: vec4<f32>) -> TemporalOutput {
     let pixel = vec2<i32>(position.xy);
-    let current = compress(textureLoad(color_image, pixel, 0).rgb);
+    let current_light = textureLoad(color_image, pixel, 0).rgb;
+    let old_light = textureLoad(history_light_image, pixel, 0).rgb;
     let history = compress(textureLoad(history_color_image, pixel, 0).rgb);
-    return temporal_output(mix(history, current, temporal.current_weight), 0.0);
+    return temporal_output(
+        mix(history, compress(current_light), temporal.current_weight),
+        0.0,
+        mix(old_light, current_light, temporal.current_weight),
+    );
 }

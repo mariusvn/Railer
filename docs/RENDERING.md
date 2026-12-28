@@ -153,7 +153,7 @@ A material can also have textures of its own, for what is unique to an object: w
 | 4 | Depth of field | Photo mode and external views only | Yes |
 | 5 | Motion blur | Per object and per camera, scaled by shutter speed. The dashboard stays sharp | Intensity |
 | 6 | Rain, then drops on the windows | Only when it rains. After the passes above, which would smear what does not move like the landscape | No |
-| 7 | Bloom | Soft halo around lamps and reflections, without a harsh threshold | Intensity |
+| 7 | Bloom | Soft halo around lamps and reflections, without a harsh threshold. Made from the average light that temporal anti-aliasing keeps for it, or the halo of a lamp of a few pixels would flash | Intensity |
 | 8 | Local exposure | Keeps both the dark cab and the bright landscape readable | No |
 | 9 | Colour grading | Colour mood, deliberately light. Before tone mapping, whose result only has 8 bits, so that it can be switched off and timed on its own | No |
 | 10 | Tone mapping | Brings real light down to screen colours | No |

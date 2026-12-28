@@ -25,6 +25,8 @@ struct TemporalUniforms {
 pub struct TemporalHistory {
     /// As large as the image shown.
     pub color: wgpu::TextureView,
+    /// Of the same size: the average light, which bloom spreads.
+    pub light: wgpu::TextureView,
     /// As large as the image drawn.
     pub depth: wgpu::TextureView,
     /// Already applied to the colour.
@@ -34,6 +36,7 @@ pub struct TemporalHistory {
 impl TemporalHistory {
     pub fn release(self, texture_pool: &mut TexturePool) {
         texture_pool.release(&self.color);
+        texture_pool.release(&self.light);
         texture_pool.release(&self.depth);
     }
 }
@@ -58,6 +61,7 @@ pub struct TemporalPass<'a> {
     pub output: &'a wgpu::TextureView,
     /// Receives the same image as the output.
     pub new_history: &'a wgpu::TextureView,
+    pub new_light: &'a wgpu::TextureView,
     pub timer: Option<PassTimer<'a>>,
 }
 
@@ -102,9 +106,9 @@ impl TemporalAntiAliasing {
         queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
 
         // Without a history, something must still be bound: the shader does not use it.
-        let (history_color, history_depth) = match pass.history {
-            Some(history) => (&history.color, &history.depth),
-            None => (pass.color, pass.depth),
+        let (history_color, history_light, history_depth) = match pass.history {
+            Some(history) => (&history.color, &history.light, &history.depth),
+            None => (pass.color, pass.color, pass.depth),
         };
         let bind_group = create_bind_group(
             device,
@@ -118,13 +122,14 @@ impl TemporalAntiAliasing {
                 wgpu::BindingResource::TextureView(history_depth),
                 wgpu::BindingResource::Sampler(&self.sampler),
                 self.uniform_buffer.as_entire_binding(),
+                wgpu::BindingResource::TextureView(history_light),
             ],
         );
         FullscreenPass {
             label: "temporal anti-aliasing",
             pipeline,
             bind_groups: &[pass.frame_bind_group, &bind_group],
-            outputs: &[pass.output, pass.new_history],
+            outputs: &[pass.output, pass.new_history, pass.new_light],
             timestamp_writes: pass.timer.and_then(|timer| timer.render(true, true)),
         }
         .encode(encoder);

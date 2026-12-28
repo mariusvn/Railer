@@ -124,14 +124,20 @@ fn vertex_signal_light(
 
     let center = frame.view_projection * vec4<f32>(light.position, 1.0);
     let center_place = drawn_position(center.xy / center.w * vec2<f32>(0.5, -0.5) + 0.5);
+    // The jitter moves the edge in front of a light by up to a pixel: with fewer samples, or too
+    // near one another, the whole halo would come and go.
     let spacing = 0.7 * max(radius_in_pixels * frame.resolution_share, 1.0);
-    var seen_count = 0.0;
-    for (var row = -1; row <= 1; row++) {
-        for (var column = -1; column <= 1; column++) {
-            let place = center_place + vec2<f32>(f32(column), f32(row)) * spacing;
-            seen_count += is_seen(place, axis_distance);
+    var seen_share = 0.0;
+    var total_weight = 0.0;
+    for (var row = -3; row <= 3; row++) {
+        for (var column = -3; column <= 3; column++) {
+            let offset = vec2<f32>(f32(column), f32(row));
+            let weight = exp(-0.25 * dot(offset, offset));
+            seen_share += weight * is_seen(center_place + offset * spacing, axis_distance);
+            total_weight += weight;
         }
     }
+    seen_share /= total_weight;
 
     fragment.position = frame.view_projection * vec4<f32>(corner, 1.0);
     fragment.offset = offset;
@@ -143,7 +149,7 @@ fn vertex_signal_light(
     fragment.halo = halo;
     fragment.transmittance = transmittance;
     // A wire one pixel wide in front of a distant light does not hide it.
-    fragment.visibility = smoothstep(0.0, 0.6, seen_count / 9.0);
+    fragment.visibility = smoothstep(0.0, 0.8, seen_share);
     return fragment;
 }
 

@@ -1513,6 +1513,7 @@ impl Renderer {
                         format: COLOR_FORMAT,
                     };
                     let history_color = self.texture_pool.acquire(&self.device, history_key);
+                    let history_light = self.texture_pool.acquire(&self.device, history_key);
                     let depth = images.read(FrameImage::Depth);
                     self.temporal_anti_aliasing.encode(
                         &self.device,
@@ -1533,12 +1534,14 @@ impl Renderer {
                             exposure: request.exposure,
                             output: &outputs[0],
                             new_history: &history_color,
+                            new_light: &history_light,
                             timer,
                         },
                     );
                     self.texture_pool.retain(depth);
                     let new_history = TemporalHistory {
                         color: history_color,
+                        light: history_light,
                         depth: depth.clone(),
                         exposure: request.exposure,
                     };
@@ -1635,6 +1638,7 @@ impl Renderer {
                     &self.device,
                     &mut encoder,
                     &self.pipelines.bloom,
+                    history.as_ref().map(|history| &history.light),
                     images.read(description.updates[0]),
                     request.profile.bloom_intensity(),
                     timer,

@@ -173,6 +173,7 @@ impl BindGroupLayouts {
                     DEPTH_IMAGE,
                     SAMPLER,
                     UNIFORMS,
+                    COLOR_IMAGE,
                 ],
             ),
             depth_of_field: create_layout(
@@ -792,13 +793,13 @@ impl Pipelines {
                 &temporal_files,
                 "fragment_temporal",
                 &temporal_layout,
-                &[COLOR_FORMAT; 2],
+                &[COLOR_FORMAT; 3],
             ),
             accumulation: create_fullscreen(
                 &temporal_files,
                 "fragment_accumulation",
                 &temporal_layout,
-                &[COLOR_FORMAT; 2],
+                &[COLOR_FORMAT; 3],
             ),
             exposure: exposure.create_pipeline(device, &create_module(&["exposure.wgsl"])),
             depth_of_field: DepthOfFieldPipelines {
