@@ -136,7 +136,7 @@ The ground cannot be read under the covered section (KP 76.38 to 76.83), under t
 - A and V2 have no platform between them, C and V1 neither, EE and FF neither.
 - Platform height: 0.7 to 0.8 m above the ground between the rails, so probably 0.55 m above rail. NGF 26.7 to 27.0 [E, LID].
 - Island widths: first 6 to 7 m, second 5 to 6 m, both narrowing to 1.5 m at the south end [E, OSM, LID].
-- Track centres: 1.7 m from the platform edges of the LiDAR. Spacing between A and V2 3.3 m at the north end of the slab and 4.1 m at its south end, between C and V1 3.5 m, between EE and FF 3.7 m [E, LID]. Close, as in the photos.
+- Track centres: 1.7 m from the platform edges of the LiDAR, also seen through the openings of the slab for A, V2 and EE. C, V1 and FF are not seen under it: placed from the width of the island and the spacing measured outside. Spacing between A and V2 3.3 m at the north end of the slab and 4.1 m at its south end, between C and V1 3.5 m, between EE and FF 3.7 m [E, LID]. Close, as in the photos.
 - **Position letters** go up towards Sète: R and S at the north end, T to W under the slab, X, Y and Z in the open to the south [C, photos provided by the user, not published].
 - **Wires under the slab hang from the ceiling**, no masts [C, same photos].
 - **Slab**: KP 76.899 to 77.148. Floor at 33.0 NGF, about 6.8 m above the rails. On it, blocks with brown roofs at 37.3 NGF, separated by open wells above the tracks. Underneath: dark, ribbed rough concrete ceiling, flat beams, rows of square columns on the islands painted grey, white and yellow, pipes along the beams, stairs and lifts down from the slab through the wells, white sides to the wells [C, same photos].
@@ -352,6 +352,8 @@ Not legal advice.
 - **SNCF rail bridge list, 2018**: does not have the bridge that replaced PN 33 at Baillargues.
 - **LiDAR ground** goes over the covers (Triangle, Montels, streets) and shows the platforms, not the tracks, under the slab. The profile is interpolated there.
 - **Shelters at Saint-Aunès**: 2013 photos and BD TOPO disagree.
+- **Signals**: the list of 2018 has none on the high-speed branch that joins V1 (KP 82.206). The one of the route is estimated, and has no name.
+- **Covered section, KP 76.376 to 76.817**: the ground is above the box only at both ends (to KP 76.47, and from 76.775). Between them the streets are at the level of the rails.
 - Reports on the Baillargues works, and two articles on the vault, refused automated reading. Their dimensions are not used.
 
 ## 9. Sources
