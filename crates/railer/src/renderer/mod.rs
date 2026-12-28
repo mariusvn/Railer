@@ -820,7 +820,7 @@ impl Renderer {
         } else if let Some(ev100) = self
             .light_passes
             .exposure
-            .adapt(elapsed, &profile.exposure_settings(scene.direction_to_sun))
+            .adapt(elapsed, &profile.exposure_settings(scene.place_darkness))
         {
             self.window_ev100 = ev100;
         }
@@ -1107,10 +1107,7 @@ impl Renderer {
             self.light_passes.exposure.request_results();
             ev100 = self.light_passes.exposure.measure_now(
                 &self.device,
-                &self
-                    .profile
-                    .values
-                    .exposure_settings(scene.direction_to_sun),
+                &self.profile.values.exposure_settings(scene.place_darkness),
             )?;
         }
 

@@ -74,5 +74,6 @@ fn fragment_lighting(@builtin(position) position: vec4<f32>) -> @location(0) vec
         color += base_color * decode_luminance(material.z) * frame.exposure
             * room_light(flags, normal, ambient_occlusion);
     }
-    return vec4<f32>(aerial_perspective(color, surface_position), 1.0);
+    let dark_share = dark_air(surface_position, position.xy);
+    return vec4<f32>(aerial_perspective(color, surface_position, dark_share), 1.0);
 }

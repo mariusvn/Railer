@@ -2,7 +2,7 @@
 //! shaders/sky_visibility.wgsl.
 
 use bytemuck::{Pod, Zeroable};
-use glam::{DVec2, DVec3, IVec2, Vec2};
+use glam::{DVec2, DVec3, IVec2, Vec2, Vec3};
 
 use crate::streaming::{SKY_CELLS_PER_SIDE, SkyCell, SkyGrid};
 use crate::terrain::TileCoordinates;
@@ -15,6 +15,12 @@ const TILE_COUNT: usize = (TILES_PER_SIDE * TILES_PER_SIDE) as usize;
 pub const SKY_RANGE: f64 = 1500.0;
 const HAS_ROOFS: u32 = 1;
 const HAS_CANOPIES: u32 = 2;
+/// Those near the camera, whose air is dark. Must match the shader.
+const MOST_DARK_AREAS: usize = 4;
+/// Metres from the camera to an area. Farther, its air cannot be told from the haze in front of it.
+const DARK_AREA_RANGE: f64 = 1000.0;
+/// Metres. The areas go down to below any ground.
+const DARK_AREA_DEPTH: f64 = 1000.0;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -27,14 +33,35 @@ struct SkyTile {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
+struct DarkAreaUniforms {
+    low: Vec3,
+    padding_0: f32,
+    high: Vec3,
+    padding_1: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
 struct SkyWindow {
     camera_tile: IVec2,
     camera_in_tile: Vec2,
     tiles: [SkyTile; TILE_COUNT],
+    dark_areas: [DarkAreaUniforms; MOST_DARK_AREAS],
+    dark_area_count: u32,
+    padding: [u32; 3],
+}
+
+/// A box in the world.
+#[derive(Clone, Copy)]
+struct WorldArea {
+    low: DVec3,
+    high: DVec3,
 }
 
 pub struct SkyVisibility {
     window: SkyWindow,
+    /// Of the shown tiles, in the same order.
+    dark_areas: [Option<WorldArea>; TILE_COUNT],
     pub uniform_buffer: wgpu::Buffer,
     cell_texture: wgpu::Texture,
     pub cells: wgpu::TextureView,
@@ -70,6 +97,7 @@ impl SkyVisibility {
         let canopy_texture = create_texture("canopies");
         Self {
             window: SkyWindow::zeroed(),
+            dark_areas: [None; TILE_COUNT],
             uniform_buffer: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("sky visibility"),
                 size: size_of::<SkyWindow>() as wgpu::BufferAddress,
@@ -86,6 +114,7 @@ impl SkyVisibility {
     /// For a change of route.
     pub fn clear(&mut self) {
         self.window = SkyWindow::zeroed();
+        self.dark_areas = [None; TILE_COUNT];
     }
 
     /// Does nothing for a tile that is already there.
@@ -112,6 +141,19 @@ impl SkyVisibility {
             base: grid.base as f32,
             content,
         };
+        let corner = tile.corner();
+        self.dark_areas[layer as usize] = grid.dark_area.map(|area| WorldArea {
+            low: DVec3::new(
+                corner.x + f64::from(area.low.x),
+                grid.base - DARK_AREA_DEPTH,
+                corner.y + f64::from(area.low.y),
+            ),
+            high: DVec3::new(
+                corner.x + f64::from(area.high.x),
+                grid.base + f64::from(area.top),
+                corner.y + f64::from(area.high.y),
+            ),
+        });
     }
 
     pub fn prepare_frame(&mut self, queue: &wgpu::Queue, camera: DVec3) {
@@ -119,6 +161,21 @@ impl SkyVisibility {
         let tile = TileCoordinates::containing(position);
         self.window.camera_tile = IVec2::new(tile.east, tile.south);
         self.window.camera_in_tile = (position - tile.corner()).as_vec2();
+
+        let mut near_areas: Vec<(f64, WorldArea)> = self
+            .dark_areas
+            .iter()
+            .flatten()
+            .map(|area| (camera.clamp(area.low, area.high).distance(camera), *area))
+            .filter(|(distance, _)| *distance < DARK_AREA_RANGE)
+            .collect();
+        near_areas.sort_by(|(first, _), (second, _)| first.total_cmp(second));
+        near_areas.truncate(MOST_DARK_AREAS);
+        self.window.dark_area_count = near_areas.len() as u32;
+        for (shown, (_, area)) in self.window.dark_areas.iter_mut().zip(near_areas) {
+            shown.low = (area.low - camera).as_vec3();
+            shown.high = (area.high - camera).as_vec3();
+        }
         queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&self.window));
     }
 }

@@ -4,7 +4,6 @@ use std::ops::RangeInclusive;
 use std::path::Path;
 
 use anyhow::ensure;
-use glam::Vec3;
 use railer_sim::format::{self, ContentFile};
 use serde::Deserialize;
 
@@ -51,13 +50,13 @@ impl RenderingProfile {
         self.exposure_ev100
     }
 
-    pub fn exposure_settings(&self, direction_to_sun: Vec3) -> ExposureSettings {
+    /// `place_darkness` goes from 0 to 1, see `Scene`.
+    pub fn exposure_settings(&self, place_darkness: f64) -> ExposureSettings {
         ExposureSettings {
             compensation: self.exposure_compensation,
             minimum_ev100: self.minimum_ev100,
             maximum_ev100: self.maximum_ev100,
-            kept_darkness: self.kept_darkness,
-            sun_height: direction_to_sun.y.into(),
+            kept_darkness: self.kept_darkness * place_darkness,
         }
     }
 

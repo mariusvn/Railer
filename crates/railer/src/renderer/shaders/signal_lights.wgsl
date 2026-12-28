@@ -106,8 +106,8 @@ fn vertex_signal_light(
     let radius = max(light.radius, least_radius);
     let radius_in_pixels = light.radius / pixel_size;
 
-    let lit = aerial_perspective(vec3<f32>(1.0), light.position);
-    let unlit = aerial_perspective(vec3<f32>(0.0), light.position);
+    let lit = aerial_perspective(vec3<f32>(1.0), light.position, 0.0);
+    let unlit = aerial_perspective(vec3<f32>(0.0), light.position, 0.0);
     let transmittance = saturate(lit.g - unlit.g);
     // The veil in the eye: 10 cd/m2 per lux at one degree, by the square of the angle (CIE).
     let intensity = LENS_LUMINANCE * beam * light.level * PI * light.radius * light.radius;

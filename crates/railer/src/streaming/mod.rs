@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use glam::DVec3;
+use glam::{DVec3, Vec2};
 use railer_sim::format::scenery::SceneryFile;
 use railer_sim::format::track::TrackFile;
 use railer_sim::track::Track;
@@ -232,14 +232,22 @@ impl Streaming {
 
     /// From 0, deep in a tunnel, to 1, where nothing hides the sky or the details are not loaded.
     pub fn sky_openness(&self, position: DVec3) -> f64 {
+        self.sky_at(position)
+            .map_or(1.0, |(sky, place)| sky.openness(place, position.y))
+    }
+
+    /// From 0 to 1, in a tunnel or a station under a slab.
+    pub fn darkness(&self, position: DVec3) -> f64 {
+        self.sky_at(position)
+            .map_or(0.0, |(sky, place)| sky.darkness(place, position.y))
+    }
+
+    /// With the place in the tile.
+    fn sky_at(&self, position: DVec3) -> Option<(&SkyGrid, Vec2)> {
         let place = horizontal(position);
         let tile = TileCoordinates::containing(place);
-        self.tiles
-            .get(&tile)
-            .and_then(|state| state.details.as_ref()?.sky.as_ref())
-            .map_or(1.0, |sky| {
-                sky.openness((place - tile.corner()).as_vec2(), position.y)
-            })
+        let sky = self.tiles.get(&tile)?.details.as_ref()?.sky.as_ref()?;
+        Some((sky, (place - tile.corner()).as_vec2()))
     }
 
     /// Where the grass grows on the detailed tiles.

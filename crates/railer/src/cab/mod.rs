@@ -197,7 +197,8 @@ impl Cab {
         } else {
             DASHBOARD_ILLUMINANCE * darkness.lamps
         };
-        let dimming = NIGHT_DIMMING.powf((darkness.lamps + darkness.depth) / 2.0);
+        let dimming =
+            NIGHT_DIMMING.powf((darkness.lamps - 0.5 * darkness.by_day + darkness.depth) / 2.0);
         let dials = self
             .parts
             .iter()

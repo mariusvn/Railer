@@ -201,6 +201,8 @@ pub struct Scene {
     pub detail_focus: DetailFocus,
     /// Off in the plan of the editor, seen from far above the air.
     pub has_haze: bool,
+    /// How dark it is around the camera and just ahead, from 0 to 1 in a tunnel or a station under a slab.
+    pub place_darkness: f64,
     /// Decides of the exposure.
     pub metering_area: MeteringArea,
     /// Stops added to it. Positive makes the image brighter.

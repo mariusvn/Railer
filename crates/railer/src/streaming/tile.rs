@@ -14,7 +14,7 @@ use railer_sim::track::Track;
 use super::cache::RouteCache;
 use super::plan::horizontal;
 use super::sky_visibility::{
-    SKY_CELLS_PER_SIDE, SkyCell, SkyGrid, Tree, Triangle, TunnelPoint, compute_canopies,
+    DarkArea, SKY_CELLS_PER_SIDE, SkyCell, SkyGrid, Tree, Triangle, TunnelPoint, compute_canopies,
     compute_cells,
 };
 use crate::building_mesh::{self, TRACK_POINT_SPACING};
@@ -275,6 +275,7 @@ impl TileSource {
         let canopies = compute_canopies(&trees);
         (!cells.is_empty() || !canopies.is_empty()).then_some(SkyGrid {
             base: ground.base,
+            dark_area: DarkArea::around(&cells),
             cells,
             canopies,
         })

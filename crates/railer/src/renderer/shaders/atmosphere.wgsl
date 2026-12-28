@@ -116,7 +116,12 @@ fn equivalent_distance(climb: f32, distance: f32, scale_height: f32) -> f32 {
 // Adds the haze between the camera and a surface. The light received by the air is taken as the same
 // all along the ray: within 2% of the full computation up to 10 km with a high sun, 5% with a sun
 // 5 degrees high.
-fn haze_over(color: vec3<f32>, camera_relative_position: vec3<f32>) -> vec3<f32> {
+// `dark_share` of the ray is in the dark, not far from the camera, and only dims what is behind it.
+fn haze_over(
+    color: vec3<f32>,
+    camera_relative_position: vec3<f32>,
+    dark_share: f32,
+) -> vec3<f32> {
     let metres = length(camera_relative_position);
     if atmosphere.is_enabled == 0u {
         let fade = smoothstep(SIMPLE_FADE_START, SIMPLE_FADE_END, metres);
@@ -137,6 +142,9 @@ fn haze_over(color: vec3<f32>, camera_relative_position: vec3<f32>) -> vec3<f32>
     let optical_depth = atmosphere.air_scattering.rgb * air_distance
         + atmosphere.aerosol_extinction.rgb * aerosol_distance;
     let transmittance = exp(-optical_depth);
-    return color * transmittance
-        + gained * (1.0 - transmittance) / max(optical_depth, vec3<f32>(1e-9)) * frame.exposure;
+    let lit_share = max(
+        (1.0 - transmittance) / max(optical_depth, vec3<f32>(1e-9)) - dark_share,
+        vec3<f32>(0.0),
+    );
+    return color * transmittance + gained * lit_share * frame.exposure;
 }

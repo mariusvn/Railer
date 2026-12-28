@@ -41,6 +41,8 @@ fn sky_irradiance(normal: vec3<f32>) -> vec3<f32> {
 
 // What hides the sky, such as a roof or leaves, sends back this share of the light of the ground.
 const HIDING_REFLECTANCE: f32 = 0.3;
+// Where less of the sky is seen, a part of this light came by the walls.
+const GREY_SKY_SHARE: f32 = 0.12;
 
 // The same light, where only a share of the sky is seen, and where the ground around only receives a
 // share of what lights an open ground.
@@ -51,12 +53,9 @@ fn ambient_irradiance(normal: vec3<f32>, sky_seen: f32, ground_light: f32) -> ve
     let open_ground = sky_irradiance(down);
     let from_open_ground = open_ground * (1.0 - above);
     let from_sky = max(sky_irradiance(normal) - from_open_ground, vec3<f32>(0.0));
-    // In the shade, the light of the blue sky takes the place of that of the sun: the ground is greyer.
-    let grey_ground = vec3<f32>(dot(open_ground, vec3<f32>(0.2126, 0.7152, 0.0722)));
-    let ground = mix(grey_ground, open_ground, smoothstep(0.0, 0.25, ground_light));
-    let from_ground = ground * ground_light
+    let from_ground = greyed(open_ground, ground_light, 0.25) * ground_light
         * (1.0 - above + HIDING_REFLECTANCE * (1.0 - sky_seen) * above);
-    return from_sky * sky_seen + from_ground;
+    return greyed(from_sky, sky_seen, GREY_SKY_SHARE) * sky_seen + from_ground;
 }
 
 fn sky_reflection(direction: vec3<f32>, roughness: f32) -> vec3<f32> {
@@ -73,12 +72,13 @@ fn fog_phase(cosine: f32) -> f32 {
     return mix(phase_functions(cosine).y, EVEN_PHASE, 0.3);
 }
 
-// Luminance of a thick fog. `direction` goes away from the camera.
-fn fog_luminance(direction: vec3<f32>, sun_share: f32) -> vec3<f32> {
+// Luminance of a thick fog. `direction` goes away from the camera, and `sky_share` is that of the sky
+// that the fog receives.
+fn fog_luminance(direction: vec3<f32>, sun_share: f32, sky_share: f32) -> vec3<f32> {
     let phase = fog_phase(dot(direction, frame.direction_to_sun.xyz));
     let from_everywhere = (sky_irradiance(vec3<f32>(0.0, 1.0, 0.0))
         + sky_irradiance(vec3<f32>(0.0, -1.0, 0.0))) / (2.0 * PI);
-    return sun_color() * sun_share * phase + from_everywhere;
+    return sun_color() * sun_share * phase + from_everywhere * sky_share;
 }
 
 fn fog_height_term(climb: f32) -> f32 {
@@ -107,7 +107,7 @@ fn fog_over(color: vec3<f32>, direction: vec3<f32>, metres: f32) -> vec3<f32> {
     if metres > grid_end {
         // Beyond the grid, the fog has no shadows but those of the average weather.
         let remaining = exp(-fog_optical_depth(direction.y, grid_end, metres));
-        seen = mix(fog_luminance(direction, frame.weather.direct_sun_share), seen, remaining);
+        seen = mix(fog_luminance(direction, frame.weather.direct_sun_share, 1.0), seen, remaining);
     }
     let end = direction * min(metres, grid_end);
     let clip = frame.view_projection * vec4<f32>(end, 1.0);
@@ -128,12 +128,17 @@ fn fog_over_sky(color: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
     return fog_over(color + night_radiance(1.0), direction, SKY_FOG_DISTANCE);
 }
 
-// Adds the haze and the fog between the camera and a surface.
-fn aerial_perspective(color: vec3<f32>, camera_relative_position: vec3<f32>) -> vec3<f32> {
+// Adds the haze and the fog between the camera and a surface. `dark_share` is that of `dark_air`. It does
+// not matter for a difference between two colours at the same place.
+fn aerial_perspective(
+    color: vec3<f32>,
+    camera_relative_position: vec3<f32>,
+    dark_share: f32,
+) -> vec3<f32> {
     if frame.has_haze == 0u {
         return color;
     }
     let metres = length(camera_relative_position);
-    let hazy_color = haze_over(color, camera_relative_position);
+    let hazy_color = haze_over(color, camera_relative_position, dark_share);
     return fog_over(hazy_color, camera_relative_position / max(metres, 1e-6), metres);
 }

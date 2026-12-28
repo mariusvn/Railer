@@ -46,8 +46,8 @@ fn read_surface(pixel: vec2<i32>, depth: f32) -> LitSurface {
 // Share of the light of a surface that the haze and the fog let through.
 fn air_transmittance(camera_relative_position: vec3<f32>) -> vec3<f32> {
     return max(
-        aerial_perspective(vec3<f32>(1.0), camera_relative_position)
-            - aerial_perspective(vec3<f32>(0.0), camera_relative_position),
+        aerial_perspective(vec3<f32>(1.0), camera_relative_position, 0.0)
+            - aerial_perspective(vec3<f32>(0.0), camera_relative_position, 0.0),
         vec3<f32>(0.0),
     );
 }

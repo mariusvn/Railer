@@ -97,8 +97,9 @@ fn reflected_surroundings(
             from_walls,
         ) * reflection_visibility(normal_dot_camera, ambient_occlusion, roughness);
     }
-    let visible = ambient_occlusion * surroundings_towards(direction, around);
-    return sky_reflection(direction, roughness)
+    let share = surroundings_towards(direction, around);
+    let visible = ambient_occlusion * share;
+    return greyed(sky_reflection(direction, roughness), share, GREY_SKY_SHARE)
         * reflection_visibility(normal_dot_camera, visible, roughness);
 }
 

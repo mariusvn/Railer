@@ -195,8 +195,8 @@ fn cab_reflection(
 ) -> vec3<f32> {
     // The rougher the surface, the wider the part of the window that it reflects.
     let seen = share_through_windows(place, direction, roughness * roughness);
-    let landscape =
-        sky_reflection(direction, roughness) * surroundings_towards(direction, outside);
+    let share = surroundings_towards(direction, outside);
+    let landscape = greyed(sky_reflection(direction, roughness), share, GREY_SKY_SHARE) * share;
     let room = mix(cab_room_color(place, direction), CAB_AVERAGE_COLOR, saturate(roughness * 2.0));
     return mix(
         bounce * room / PI,
