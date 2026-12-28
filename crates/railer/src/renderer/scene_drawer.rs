@@ -72,16 +72,19 @@ struct GroundUniforms {
     padding: [u32; 2],
 }
 
-// Places in the list of draw groups. Those of the static meshes come after, in the order of
-// `StaticMeshGroup`.
+// Places in the list of draw groups.
 /// Written at every frame.
 const MOVING_INSTANCES: usize = 0;
 /// Written when one of them starts or stops moving, or changes its level of detail.
 const RESTING_INSTANCES: usize = 1;
-const FIRST_STATIC_MESHES: usize = 2;
 /// Written while one of them moves.
-const SWITCH_BLADES: usize = FIRST_STATIC_MESHES + STATIC_MESH_GROUP_COUNT;
-const GROUP_COUNT: usize = SWITCH_BLADES + 1;
+const SWITCH_BLADES: usize = 2;
+/// The next ones are those of `StaticDraws`, in the same order.
+const FIRST_STATIC_MESHES: usize = 3;
+
+/// A tile that arrives or leaves writes again every record of the draw groups that its meshes are in. A
+/// route has a hundred thousand of them.
+const RECORDS_PER_STATIC_GROUP: usize = 4096;
 
 struct Model {
     summary: Arc<ModelSummary>,
@@ -126,9 +129,22 @@ struct KnownInstance {
 
 #[derive(Default)]
 struct StaticMeshes {
-    meshes: Vec<UploadedStaticMesh>,
+    meshes: Vec<GroupedMesh>,
     hidden_batches: BTreeSet<MeshBatch>,
-    are_draws_outdated: bool,
+}
+
+struct GroupedMesh {
+    mesh: UploadedStaticMesh,
+    /// Among the `StaticDraws`.
+    draws: usize,
+}
+
+/// A draw group shared by static meshes of any kind.
+#[derive(Default)]
+struct StaticDraws {
+    /// Hidden ones included.
+    record_count: usize,
+    are_outdated: bool,
 }
 
 struct Blade {
@@ -165,11 +181,12 @@ pub struct SceneDrawer {
     are_resting_draws_outdated: bool,
     frame_number: u32,
     static_meshes: [StaticMeshes; STATIC_MESH_GROUP_COUNT],
+    static_draws: Vec<StaticDraws>,
     blades: Vec<Blade>,
     are_blades_outdated: bool,
     material_test_sphere: Option<UploadedStaticMesh>,
     is_material_test: bool,
-    groups: [DrawGroup; GROUP_COUNT],
+    groups: Vec<DrawGroup>,
     culling: Culling,
     /// Of the frame.
     camera_view: CullView,
@@ -215,9 +232,12 @@ impl SceneDrawer {
             are_resting_draws_outdated: false,
             frame_number: 0,
             static_meshes: Default::default(),
+            static_draws: Vec::new(),
             blades: Vec::new(),
             are_blades_outdated: false,
-            groups: std::array::from_fn(|_| DrawGroup::new(device, &layouts.draw_group)),
+            groups: (0..FIRST_STATIC_MESHES)
+                .map(|_| DrawGroup::new(device, &layouts.draw_group))
+                .collect(),
             culling: Culling::new(device, layouts),
             camera_view: CullView::zeroed(),
         }
@@ -357,11 +377,23 @@ impl SceneDrawer {
 
     pub fn clear_static_meshes(&mut self, group: StaticMeshGroup) {
         let static_meshes = &mut self.static_meshes[group as usize];
-        for mesh in static_meshes.meshes.drain(..) {
+        for GroupedMesh { mesh, draws } in static_meshes.meshes.drain(..) {
+            self.static_draws[draws].forget(&mesh);
             self.geometry_store.remove(mesh.geometry);
         }
         static_meshes.hidden_batches.clear();
-        static_meshes.are_draws_outdated = true;
+    }
+
+    /// Before the meshes of a route arrive one by one.
+    pub fn reserve_geometry(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        vertex_count: u32,
+        index_count: u32,
+    ) {
+        self.geometry_store
+            .reserve(device, queue, vertex_count, index_count);
     }
 
     pub fn clear_blades(&mut self) {
@@ -424,36 +456,51 @@ impl SceneDrawer {
         texture: u32,
         batch: Option<MeshBatch>,
     ) {
+        let store = &mut self.geometry_store;
+        let mesh = UploadedStaticMesh::new(device, queue, store, mesh, texture, batch);
+        let has_room = |draws: &StaticDraws| {
+            draws.record_count == 0
+                || draws.record_count + mesh.parts.len() <= RECORDS_PER_STATIC_GROUP
+        };
+        let place = self.static_draws.iter().position(has_room);
+        let place = place.unwrap_or_else(|| {
+            self.static_draws.push(StaticDraws::default());
+            self.static_draws.len() - 1
+        });
         let static_meshes = &mut self.static_meshes[group as usize];
-        static_meshes.are_draws_outdated |= static_meshes.shows(batch);
-        static_meshes.meshes.push(UploadedStaticMesh::new(
-            device,
-            queue,
-            &mut self.geometry_store,
-            mesh,
-            texture,
-            batch,
-        ));
+        let draws = &mut self.static_draws[place];
+        draws.record_count += mesh.parts.len();
+        draws.are_outdated |= static_meshes.shows(batch);
+        static_meshes
+            .meshes
+            .push(GroupedMesh { mesh, draws: place });
     }
 
     /// Also for a batch that has no mesh yet.
     pub fn show_mesh_batch(&mut self, group: StaticMeshGroup, batch: MeshBatch, is_shown: bool) {
         let static_meshes = &mut self.static_meshes[group as usize];
-        static_meshes.are_draws_outdated |= if is_shown {
+        let has_changed = if is_shown {
             static_meshes.hidden_batches.remove(&batch)
         } else {
             static_meshes.hidden_batches.insert(batch)
         };
+        if has_changed {
+            for grouped in &static_meshes.meshes {
+                if grouped.mesh.batch == Some(batch) {
+                    self.static_draws[grouped.draws].are_outdated = true;
+                }
+            }
+        }
     }
 
     pub fn remove_mesh_batch(&mut self, group: StaticMeshGroup, batch: MeshBatch) {
         let static_meshes = &mut self.static_meshes[group as usize];
-        static_meshes.are_draws_outdated |= static_meshes.shows(Some(batch));
         static_meshes.hidden_batches.remove(&batch);
-        for mesh in static_meshes
+        for GroupedMesh { mesh, draws } in static_meshes
             .meshes
-            .extract_if(.., |mesh| mesh.batch == Some(batch))
+            .extract_if(.., |grouped| grouped.mesh.batch == Some(batch))
         {
+            self.static_draws[draws].forget(&mesh);
             self.geometry_store.remove(mesh.geometry);
         }
     }
@@ -499,8 +546,12 @@ impl SceneDrawer {
                 self.known_instances = known_instances;
                 self.are_resting_draws_outdated = true;
             }
-            for index in 0..STATIC_MESH_GROUP_COUNT {
-                if std::mem::take(&mut self.static_meshes[index].are_draws_outdated) {
+            for index in 0..self.static_draws.len() {
+                if self.groups.len() == FIRST_STATIC_MESHES + index {
+                    self.groups
+                        .push(DrawGroup::new(device, &layouts.draw_group));
+                }
+                if std::mem::take(&mut self.static_draws[index].are_outdated) {
                     self.collect_static_meshes(index);
                     self.groups[FIRST_STATIC_MESHES + index].upload(
                         device,
@@ -653,13 +704,12 @@ impl SceneDrawer {
     fn collect_static_meshes(&mut self, index: usize) {
         let group = &mut self.groups[FIRST_STATIC_MESHES + index];
         group.clear();
-        let static_meshes = &self.static_meshes[index];
-        let shown_meshes = static_meshes
-            .meshes
-            .iter()
-            .filter(|mesh| static_meshes.shows(mesh.batch));
-        for mesh in shown_meshes {
-            self.library.collect_mesh(mesh, [Mat4::IDENTITY; 2], group);
+        for static_meshes in &self.static_meshes {
+            for GroupedMesh { mesh, draws } in &static_meshes.meshes {
+                if *draws == index && static_meshes.shows(mesh.batch) {
+                    self.library.collect_mesh(mesh, [Mat4::IDENTITY; 2], group);
+                }
+            }
         }
     }
 
@@ -707,7 +757,7 @@ impl SceneDrawer {
         if self.is_material_test {
             MOVING_INSTANCES + 1
         } else {
-            GROUP_COUNT
+            self.groups.len()
         }
     }
 
@@ -854,6 +904,13 @@ impl Model {
         for (material, name) in self.materials.iter_mut().zip(&self.summary.materials) {
             material.surface = table.surface_of(name);
         }
+    }
+}
+
+impl StaticDraws {
+    fn forget(&mut self, mesh: &UploadedStaticMesh) {
+        self.record_count -= mesh.parts.len();
+        self.are_outdated = true;
     }
 }
 

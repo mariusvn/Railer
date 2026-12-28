@@ -15,6 +15,14 @@ impl RangeAllocator {
         }
     }
 
+    /// In as many pieces as it may be.
+    pub fn free_length(&self) -> u32 {
+        self.free_ranges
+            .iter()
+            .map(|(start, end)| end - start)
+            .sum()
+    }
+
     /// The first place that is large enough, if any.
     pub fn allocate(&mut self, length: u32) -> Option<Range<u32>> {
         let (start, free_end) = self

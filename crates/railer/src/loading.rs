@@ -297,6 +297,7 @@ fn load_route(
     for mesh in build_platform_meshes(&content.track) {
         renderer.add_static_mesh(StaticMeshGroup::Track, mesh);
     }
+    renderer.reserve_buildings(scenery.buildings.len());
     let mut shapes = ObjectShapes::default();
     let objects = load_objects(scenery, &mut shapes, renderer);
     let mut furniture = PlatformFurniture::default();

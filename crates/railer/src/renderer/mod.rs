@@ -116,6 +116,9 @@ use weather_uniforms::WeatherUniforms;
 
 /// Of the images asked for while the window is minimised.
 const MINIMISED_WINDOW_IMAGE_SIZE: (u32, u32) = (1280, 720);
+// Estimated: walls of seven sides, and a roof with two slopes.
+const VERTICES_PER_DISTANT_BUILDING: u32 = 50;
+const INDICES_PER_DISTANT_BUILDING: u32 = 90;
 const RELOAD_CHECK_INTERVAL: Duration = Duration::from_millis(500);
 /// Metres in one frame. Beyond, the camera did not move but jumped somewhere else.
 const CAMERA_CUT_DISTANCE: f64 = 30.0;
@@ -575,6 +578,18 @@ impl Renderer {
         for group in [StaticMeshGroup::Track, StaticMeshGroup::Buildings] {
             self.clear_static_meshes(group);
         }
+    }
+
+    /// Room for the simplified version of all the buildings of a route, which arrive while the train
+    /// runs.
+    pub fn reserve_buildings(&mut self, building_count: usize) {
+        let count = building_count as u32;
+        self.scene_drawer.reserve_geometry(
+            &self.device,
+            &self.queue,
+            count * VERTICES_PER_DISTANT_BUILDING,
+            count * INDICES_PER_DISTANT_BUILDING,
+        );
     }
 
     pub fn add_static_mesh(&mut self, group: StaticMeshGroup, mesh: StaticMesh) {

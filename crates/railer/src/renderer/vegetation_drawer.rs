@@ -62,7 +62,7 @@ const SPEED_SMOOTHING: f64 = 1.5;
 /// models.
 const SMALLEST_ZOOM: f32 = 0.35;
 
-const MOST_TILES: usize = 2048;
+const MOST_TILES: usize = 4096;
 const INITIAL_NEAR_CAPACITY: u64 = 4096;
 const ANISOTROPY: u16 = 4;
 /// Metres added around a square of plants for their crowns and the wind.
@@ -173,6 +173,9 @@ struct UploadedTile {
     base: f64,
     instances: Vec<PlantInstance>,
     cells: Vec<PlantCell>,
+    /// Around the spheres of all the cells, from the origin of the tile.
+    sphere_center: Vec3,
+    sphere_radius: f32,
     buffer: wgpu::Buffer,
 }
 
@@ -813,6 +816,14 @@ impl VegetationDrawer {
             };
             let origin = tile.origin(camera);
             self.tile_origins.push(origin.extend(0.0));
+            // Most tiles of a route have nothing to draw: their cells are not even looked at.
+            let center = origin + tile.sphere_center;
+            let nearest = (center.length() - tile.sphere_radius).max(0.0);
+            let is_seen = nearest * zoom.visibility < tall_range.max(low_range)
+                && frustum.touches_sphere(center, tile.sphere_radius);
+            if nearest >= model_reach && !is_seen {
+                continue;
+            }
             for (index, cell) in tile.cells.iter().enumerate() {
                 let Some(space) = CellSpace::new(index, cell, origin) else {
                     continue;
@@ -925,6 +936,9 @@ impl VegetationDrawer {
         // The origins are those of the last frame, which is the one being drawn.
         for (place, (tile, origin)) in self.tiles.iter().zip(&self.tile_origins).enumerate() {
             let Some(tile) = tile else { continue };
+            if !volume.touches_sphere(origin.truncate() + tile.sphere_center, tile.sphere_radius) {
+                continue;
+            }
             for (index, cell) in tile.cells.iter().enumerate() {
                 let is_touched =
                     CellSpace::new(index, cell, origin.truncate()).is_some_and(|space| {
@@ -1031,10 +1045,13 @@ impl PlantUploader {
                 contents,
                 usage: wgpu::BufferUsages::VERTEX,
             });
+            let (sphere_center, sphere_radius) = sphere_around(&cells);
             UploadedTile {
                 coordinates,
                 place,
                 base,
+                sphere_center,
+                sphere_radius,
                 buffer,
                 instances,
                 cells,
@@ -1232,6 +1249,25 @@ impl CellSpace {
             half_extents: Vec3::new(side / 2.0, half_height, side / 2.0) + CELL_MARGIN,
         })
     }
+}
+
+/// Around the spheres of all these cells, from the origin of their tile.
+fn sphere_around(cells: &[PlantCell]) -> (Vec3, f32) {
+    let spaces = || {
+        cells
+            .iter()
+            .enumerate()
+            .filter_map(|(index, cell)| CellSpace::new(index, cell, Vec3::ZERO))
+    };
+    let lowest = spaces().fold(Vec3::INFINITY, |lowest, space| lowest.min(space.middle));
+    let highest = spaces().fold(Vec3::NEG_INFINITY, |highest, space| {
+        highest.max(space.middle)
+    });
+    let center = (lowest + highest) * 0.5;
+    let radius = spaces()
+        .map(|space| space.middle.distance(center) + space.half_extents.length())
+        .fold(0.0, f32::max);
+    (center, radius)
 }
 
 /// The plants that are left at a distance, given as a share of the visible range. Same as
