@@ -14,7 +14,7 @@ The other P1 objects of `docs/survey/sete-narbonne.md`. No photo is stored in th
 
 ## Placing the models
 
-No route exists yet for this section, so there is no "plane of the route" column. Headings are from the grid north of Lambert-93.
+Placed on the route `avignon_narbonne`, by projecting these positions on its plane. Headings are from the grid north of Lambert-93.
 
 | Model | Lambert-93 | Heading of +Z | Height, NGF |
 |---|---|---|---|

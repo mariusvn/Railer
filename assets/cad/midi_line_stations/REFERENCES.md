@@ -18,7 +18,7 @@ The mesh shelters of Vias and Marseillan-Plage are of the same kind as `saint_au
 
 ## Placing the models
 
-No route exists yet for this section, so there is no "plane of the route" column. **+Z looks at the tracks.** `Y` 0 is the platform. Headings are from the grid north of Lambert-93.
+Placed on the route `avignon_narbonne`, by projecting these positions on its plane. **+Z looks at the tracks.** `Y` 0 is the platform. Headings are from the grid north of Lambert-93.
 
 | Model | Lambert-93 | Heading of +Z | Height, NGF |
 |---|---|---|---|

@@ -128,8 +128,8 @@ class Wall(Facade):
             self.plate(self.stone, [outline[0], hole[0], hole[3], hole[2], hole[1], *outline[1:]], proud, 0.3)
         if fill != "glass":
             self.slab(fill, (centre - half, centre + half), (low, high), -0.12, 0.2, plain=True)
-            if self.level == 0:
-                # Two leaves with their panels.
+            if self.level == 0 and not fill.startswith("render"):
+                # Two leaves with their panels. An opening filled with render is walled up.
                 for side in (-1, 1):
                     across = sorted((centre + side * 0.03, centre + side * (half - 0.05)))
                     middle = low + (high - low) * 0.42

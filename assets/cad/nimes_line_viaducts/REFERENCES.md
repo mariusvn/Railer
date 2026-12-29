@@ -26,7 +26,7 @@ Same frame as `../montpellier_line_bridges`: origin on track **V2** at the top o
 
 **Cubelle**: seven equal sections of four arches, 32.28 m each, follow the curve. The end piece is used twice, turned round towards Nîmes. The track structure must be a bridge from KP 48.485 to 48.750.
 
-**Nîmes viaduct**, KP 26.29 to 27.86, laid by hand, one section every 40.5 m:
+**Nîmes viaduct**, KP 26.29 to 27.86. On the route `avignon_narbonne`, one section every 40.5 m follows the track outside the station. Which sections are open is **not** taken from the streets yet:
 
 | Model | Where |
 |---|---|
