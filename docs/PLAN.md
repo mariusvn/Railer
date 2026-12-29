@@ -149,13 +149,14 @@ curl localhost:4777/state                                        camera, trains,
 curl localhost:4777/screenshot -o view.png                       rendered image
 curl localhost:4777/camera -d '{"position":[0,3,20],"target":[0,1,0]}'
 curl localhost:4777/time -d '{"paused":true,"steps":600}'        advance by an exact number of steps
+curl localhost:4777/batch -d '{"commands":[{"path":"/wait"},{"path":"/screenshot","save_to":"build/view.png"}]}'
 curl localhost:4777/quit -X POST
 ```
 
 - **The API describes itself**: `/` is enough to know how to use it. An error says which field is wrong and what was expected.
 - **Each module adds its commands** (throttle, brake, path, weather). The game's buttons and the API go through the same actions: what gets tested is what the player uses.
 - **Reliable results**: a command runs between two frames, and the reply is sent once the effect is applied. With time paused and an exact number of steps, a braking test always gives the same result.
-- The screenshot is rendered offscreen, so it works even when the window is hidden.
+- The screenshot is rendered offscreen, so it works even when the window is hidden. It is drawn once, without anti-aliasing, unless `anti_aliasing=true` is asked for.
 - **Security**: listens on `127.0.0.1` only, rejects requests coming from a web page, and has no command that runs code or writes a file chosen by the caller.
 - On by default in development builds. In the released version, only with `--control`.
 

@@ -227,7 +227,7 @@ impl GameState {
             Some([width, height]) => (width, height),
             None => renderer.window_image_size(),
         };
-        match renderer.take_screenshot(&self.scene, width, height, None) {
+        match renderer.take_screenshot(&self.scene, width, height, None, true) {
             Ok(image) => {
                 self.photo_writer.write(image, reply_sender);
                 Ok(())

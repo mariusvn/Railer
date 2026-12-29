@@ -12,6 +12,64 @@ This is one of the main rules: do not over-test.
 - Write few automated tests, only for logic that can break silently.
 - If a build or test fails, fix everything it reports before running it again.
 
+## Crates
+
+A change only compiles its own crate again, then those that use it. From the bottom up:
+
+| Crate | What |
+|---|---|
+| `railer-sim`, `railer-train*`, `railer-z27500` | Track, physics and file formats. Contract, parts and systems of the trains |
+| `railer-import` | Import of real data, track laying |
+| `railer-scenery` | Ground, plants, buildings, track: tiles and meshes, on the processor |
+| `railer-renderer` | Renderer, shaders (`src/renderer/shaders`), scene, weather |
+| `railer-play` | A trip without its screens: simulation, cameras, keys, settings, streaming |
+| `railer-audio` | Sounds |
+| `railer-editor` | Core of the route editor |
+| `railer-game` | `GameState`: cab, driving, photo mode, loading, opening the editor |
+| `railer-widgets`, `railer-editor-interface`, `railer-interface` | Shared controls, screens of the editor, screens of the game |
+| `railer` | Window, main loop, control API |
+
+- Put new code as high as it can go, in the crate that uses it. Something that two crates need goes to the lower one.
+- While writing, `cargo check -p <crate>` and `cargo test -p <crate>` are enough. The whole workspace is for the big test pass.
+
+## Control API
+
+A development build, or `--control`, listens on `http://localhost:4777`. `curl localhost:4777/` lists every command with its fields and an example: read the entry of a command before its first use, since the list is long.
+
+```sh
+curl -s localhost:4777/ | jq -r '.commands[] | "\(.method) \(.path)"'                    # names only
+curl -s localhost:4777/ | jq '.commands[] | select(.path == "/trip")'                     # one of them
+```
+
+| Commands | For |
+|---|---|
+| `GET /state`, `/signals`, `/level_crossings`, `/sound`, `/cab`, `/train/systems` | Read the game. `/state` is long: filter it with `jq` |
+| `/trip`, `/train`, `/time`, `/weather`, `/screen`, `/view`, `/camera`, `/signals/look` | Put the game in a situation. `/time` can pause and advance by steps of 10 ms |
+| `/controls`, `/action`, `/cab/click`, `/cab/hover`, `/train/systems/change` | Drive |
+| `GET /screenshot?width=1280&height=720&interface=true` | PNG image of any size, the window can be minimised |
+| `/wait` | Replies once everything around the camera is loaded |
+| `/batch` | Several commands in one request |
+| `/passes`, `/quality`, `/profile`, `/display` | Rendering |
+| `/photo`, `/photo/save`, `/photo/close`, `/fast_run`, `GET /fast_run/result` | Photo mode, and frame times along a whole trip |
+| `/editor/open`, `/editor/apply`, `/editor/view`, `GET /editor`, `GET /editor/content?part=track`, `GET /editor/problems`, `/editor/test`, `/editor/save`, `/editor/close`... | The route editor |
+| `/quit` | Close the game |
+
+All the others are `POST` with a JSON body, `{}` when there is nothing to say.
+
+- **Batch**: use it as soon as there are two commands. They run in order, with frames drawn between them. It stops at the first failure, whose status and message it gives, unless `keep_going` is true. `quiet` only replies with the last result. An image goes to the file of `save_to`, from the folder of the game: `build/` is ignored by git.
+
+  ```sh
+  curl -s localhost:4777/batch -d '{"quiet": true, "commands": [
+    {"path": "/trip", "body": {"route": "test_route", "train": "z27500_4_cars", "origin": 1, "destination": 4}},
+    {"path": "/view", "body": {"view": "external", "car": 1}},
+    {"path": "/wait"},
+    {"path": "/screenshot?width=1280&height=720", "save_to": "build/view.png"}]}'
+  ```
+
+- **Screenshots** are drawn once, without anti-aliasing: jagged edges and noise in them are not faults. Add `anti_aliasing=true` only to judge the final look: it averages 16 images.
+- Check logic with `/state`, `/editor/content` and `/editor/problems` rather than with images.
+- To add a command: its handler and its entry in `crates/railer/src/control/commands.rs`, `editor.rs` or `editor_view.rs`. Its description there is its documentation. Update the table above only for a new kind of command.
+
 ## Subagents
 
 When subagents are used, whether you chose to start them or the user asked for them, you are the orchestrator and project manager.

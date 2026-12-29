@@ -254,6 +254,21 @@ impl GameState {
         self.simulation.is_paused || self.screen != Screen::Driving
     }
 
+    /// What is shown now does not change any more by itself, whatever the screen.
+    pub fn is_everything_loaded(&self) -> bool {
+        if self.screen == Screen::Loading {
+            return false;
+        }
+        if let Some(editor) = &self.editor {
+            return !editor.is_loading_terrain() && !editor.is_busy();
+        }
+        let streaming = self
+            .loaded_route
+            .as_ref()
+            .and_then(|route| route.streaming.as_ref());
+        streaming.is_none_or(|streaming| streaming.missing_count(self.scene.camera.position) == 0)
+    }
+
     /// Runs once per frame.
     pub fn update(&mut self, frame_time: Duration, renderer: &mut Renderer) {
         self.frame_time = frame_time;

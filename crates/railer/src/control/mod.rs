@@ -1,5 +1,6 @@
 //! Local HTTP API used by scripts to act on the game and check the result.
 
+mod batch;
 pub mod commands;
 pub mod editor;
 pub mod editor_view;
@@ -11,7 +12,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use anyhow::anyhow;
-use serde_json::json;
+use railer_renderer::Screenshot;
+use serde_json::{Value, json};
 use tiny_http::{Header, Request, Response, Server};
 use winit::event_loop::EventLoopProxy;
 
@@ -21,19 +23,15 @@ use commands::{Command, CommandInput, CommandOutput, CommandResult, ControlError
 const MAXIMUM_BODY_LENGTH: usize = 64 * 1024;
 /// Above this announced length, a request is abandoned without a reply. See `refuse_large_body`.
 const MAXIMUM_DISCARDED_LENGTH: usize = 16 * 1024 * 1024;
+/// Between two looks at what a command waits for.
+const WAIT_INTERVAL: Duration = Duration::from_millis(20);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// A command waiting to run on the main thread, between two frames.
-pub struct ControlRequest {
-    command: &'static Command,
-    input: CommandInput,
-    reply_sender: mpsc::Sender<CommandResult>,
-}
+/// What a command does, waiting to run on the main thread, between two frames.
+pub struct ControlRequest(Box<dyn FnOnce(&mut RunningGame) + Send>);
 
 pub fn execute(request: ControlRequest, game: &mut RunningGame) {
-    let result = (request.command.handler)(&request.input, game);
-    // Fails only when the worker is gone, and then nobody is waiting for the reply.
-    let _ = request.reply_sender.send(result);
+    (request.0)(game);
 }
 
 pub struct ControlServer {
@@ -111,41 +109,82 @@ fn run_command(
 ) -> CommandResult {
     check_sender(request.headers())?;
 
-    let url = request.url();
-    let (path, query) = url.split_once('?').unwrap_or((url, ""));
-    let Some(command) = all_commands().find(|command| command.path == path) else {
-        return Err(ControlError::new(
-            404,
-            format!("unknown path {path}, see the list of commands at /"),
-        ));
-    };
+    let (command, query) = find_command(request.url())?;
     if request.method().as_str() != command.method {
         return Err(ControlError::new(
             405,
             format!(
-                "{path}: expected method {}, got {}",
+                "{}: expected method {}, got {}",
+                command.path,
                 command.method,
                 request.method()
             ),
         ));
     }
-    let query = parse_query(query, command)?;
     let body = read_body(request)?;
+    let input = CommandInput { port, query, body };
+    if command.path == batch::PATH {
+        batch::run_batch(&input, |command, input| run(command, input, event_proxy))
+    } else {
+        run(command, input, event_proxy)
+    }
+}
 
-    let (reply_sender, reply_receiver) = mpsc::channel();
-    let control_request = ControlRequest {
-        command,
-        input: CommandInput { port, query, body },
-        reply_sender,
+/// From the address, with its parameters.
+fn find_command(url: &str) -> Result<(&'static Command, Vec<(String, String)>), ControlError> {
+    let (path, query) = url.split_once('?').unwrap_or((url, ""));
+    let command = all_commands()
+        .find(|command| command.path == path)
+        .ok_or_else(|| {
+            ControlError::new(
+                404,
+                format!("unknown path {path}, see the list of commands at /"),
+            )
+        })?;
+    Ok((command, parse_query(query, command)?))
+}
+
+/// Blocks until the main thread has applied the command, and what it waits for has happened.
+fn run(
+    command: &'static Command,
+    input: CommandInput,
+    event_proxy: &EventLoopProxy<AppEvent>,
+) -> CommandResult {
+    let result = on_main_thread(event_proxy, move |game| (command.handler)(&input, game))?;
+    let Ok(CommandOutput::Waiting(waiting)) = result else {
+        return result;
     };
+    let deadline = Instant::now() + waiting.longest;
+    let is_over = waiting.is_over;
+    loop {
+        if let Some(result) = on_main_thread(event_proxy, move |game| is_over(game))? {
+            return result;
+        }
+        if Instant::now() > deadline {
+            return Err(ControlError::new(
+                504,
+                format!("still waiting after {} s", waiting.longest.as_secs()),
+            ));
+        }
+        thread::sleep(WAIT_INTERVAL);
+    }
+}
+
+fn on_main_thread<T: Send + 'static>(
+    event_proxy: &EventLoopProxy<AppEvent>,
+    work: impl FnOnce(&mut RunningGame) -> T + Send + 'static,
+) -> Result<T, ControlError> {
+    let (reply_sender, reply_receiver) = mpsc::channel();
+    let request = ControlRequest(Box::new(move |game| {
+        // Fails only when the worker is gone, and then nobody is waiting for the reply.
+        let _ = reply_sender.send(work(game));
+    }));
     let game_is_closing = || ControlError::new(503, "the game is closing");
     event_proxy
-        .send_event(AppEvent::Control(control_request))
+        .send_event(AppEvent::Control(request))
         .map_err(|_| game_is_closing())?;
     // The event loop drops the requests it did not run, which ends this wait.
-    reply_receiver
-        .recv()
-        .unwrap_or_else(|_| Err(game_is_closing()))
+    reply_receiver.recv().map_err(|_| game_is_closing())
 }
 
 /// Refuses web pages. A page on another site carries `Origin` or `Sec-Fetch-Site`; one that
@@ -233,33 +272,30 @@ fn read_body(request: &mut Request) -> Result<Vec<u8>, ControlError> {
     Ok(body)
 }
 
+/// Encoded on the worker thread, so that the game does not freeze meanwhile.
+fn encode_image(image: &Screenshot) -> Result<Vec<u8>, ControlError> {
+    let mut png_file = Vec::new();
+    image
+        .write_png(&mut png_file)
+        .map_err(|error| ControlError::new(500, format!("cannot encode the image: {error}")))?;
+    Ok(png_file)
+}
+
 fn build_response(result: CommandResult) -> Response<Cursor<Vec<u8>>> {
     let encoded = result.and_then(|output| match output {
-        CommandOutput::Json(value) => Ok(("application/json", format!("{value:#}\n").into_bytes())),
-        // Encoded here, on the worker thread, so that the game does not freeze meanwhile.
-        CommandOutput::Image(screenshot) => {
-            let mut png_file = Vec::new();
-            match screenshot.write_png(&mut png_file) {
-                Ok(()) => Ok(("image/png", png_file)),
-                Err(error) => Err(ControlError::new(
-                    500,
-                    format!("cannot encode the image: {error}"),
-                )),
-            }
-        }
-        CommandOutput::SavedPhoto(result_receiver) => match result_receiver.recv() {
-            Ok(Ok(path)) => Ok((
-                "application/json",
-                format!("{:#}\n", json!({ "path": path.display().to_string() })).into_bytes(),
-            )),
-            Ok(Err(problem)) => Err(ControlError::new(500, problem)),
-            Err(_) => Err(ControlError::new(500, "the image was not written")),
-        },
+        CommandOutput::Image(image) => Ok(("image/png", encode_image(&image)?)),
+        output => Ok((
+            "application/json",
+            format!("{:#}\n", output.into_json()?).into_bytes(),
+        )),
     });
     let (status, content_type, body) = match encoded {
         Ok((content_type, body)) => (200, content_type, body),
         Err(error) => {
-            let description = json!({ "error": error.message });
+            let mut description = json!({ "error": error.message });
+            if let Some(results) = error.results {
+                description["results"] = Value::Array(results);
+            }
             (
                 error.status,
                 "application/json",

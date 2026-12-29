@@ -875,19 +875,24 @@ impl Renderer {
         Ok(true)
     }
 
-    /// Independent of the window, which can be minimised. Goes through the same passes, but averages
-    /// several images, so that it does not depend on the previous frames.
+    /// Independent of the window, which can be minimised. Goes through the same passes, but does not
+    /// depend on the previous frames: when `is_smoothed`, it averages several images instead, and
+    /// otherwise it has no anti-aliasing.
     pub fn take_screenshot(
         &mut self,
         scene: &Scene,
         width: u32,
         height: u32,
         interface: Option<InterfaceFrame>,
+        is_smoothed: bool,
     ) -> anyhow::Result<Screenshot> {
         // Otherwise wgpu stops the game when the memory is full.
         let memory_scope = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation_scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let anti_aliasing = Pass::TemporalAntiAliasing as usize;
+        let was_on = std::mem::replace(&mut self.are_passes_on[anti_aliasing], is_smoothed);
         let result = self.render_screenshot(scene, width, height, interface);
+        self.are_passes_on[anti_aliasing] = was_on;
         let validation_error = pollster::block_on(validation_scope.pop());
         let memory_error = pollster::block_on(memory_scope.pop());
         if memory_error.is_some() || validation_error.is_some() {

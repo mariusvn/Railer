@@ -16,6 +16,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use crate::app::RunningGame;
+use crate::control::batch::BATCH_COMMANDS;
 use crate::control::editor::EDITOR_COMMANDS;
 use crate::control::editor_view::EDITOR_VIEW_COMMANDS;
 use railer_game::cab::PartKind;
@@ -39,6 +40,7 @@ use railer_scenery::signal_placement::driver_eye;
 
 const FIELD_OF_VIEW_DEGREES: RangeInclusive<f64> = 5.0..=120.0;
 const MAXIMUM_STEP_COUNT: u64 = 100_000;
+const LONGEST_WAIT_SECONDS: u64 = 1000;
 
 pub struct Command {
     pub method: &'static str,
@@ -62,12 +64,39 @@ pub enum CommandOutput {
     Image(Screenshot),
     /// Waits for the result, on the thread of the control API, and replies with the path of the image.
     SavedPhoto(mpsc::Receiver<SaveResult>),
+    /// Asks the game again until it is over, and frames are drawn meanwhile.
+    Waiting(Waiting),
+}
+
+pub struct Waiting {
+    /// Runs on the main thread. Gives the reply once there is nothing left to wait for.
+    pub is_over: fn(&mut RunningGame) -> Option<CommandResult>,
+    pub longest: Duration,
+}
+
+impl CommandOutput {
+    /// On the thread of the control API: a photo may still have to be written.
+    pub fn into_json(self) -> Result<Value, ControlError> {
+        match self {
+            Self::Json(value) => Ok(value),
+            Self::Image(_) | Self::Waiting(_) => {
+                Err(ControlError::new(500, "this reply is not a description"))
+            }
+            Self::SavedPhoto(result_receiver) => match result_receiver.recv() {
+                Ok(Ok(path)) => Ok(json!({ "path": path.display().to_string() })),
+                Ok(Err(problem)) => Err(ControlError::new(500, problem)),
+                Err(_) => Err(ControlError::new(500, "the image was not written")),
+            },
+        }
+    }
 }
 
 #[derive(Debug)]
 pub struct ControlError {
     pub status: u16,
     pub message: String,
+    /// Of a batch, up to the command that failed.
+    pub results: Option<Vec<Value>>,
 }
 
 impl ControlError {
@@ -75,7 +104,19 @@ impl ControlError {
         Self {
             status,
             message: message.into(),
+            results: None,
         }
+    }
+
+    /// Says which command of a batch failed, counted from 0.
+    pub fn within(mut self, index: usize, path: &str) -> Self {
+        self.message = format!("command {index}, {path}: {}", self.message);
+        self
+    }
+
+    pub fn with_results(mut self, results: Vec<Value>) -> Self {
+        self.results = Some(results);
+        self
     }
 }
 
@@ -101,10 +142,18 @@ pub static COMMANDS: &[Command] = &[
     Command {
         method: "GET",
         path: "/screenshot",
-        query_parameters: &["width", "height", "interface"],
-        description: "PNG image rendered offscreen, at the window size unless ?width=1920&height=1080 is given (quote the address in a shell). The interface is left out unless ?interface=true is given.",
+        query_parameters: &["width", "height", "interface", "anti_aliasing"],
+        description: "PNG image rendered offscreen, at the window size unless ?width=1920&height=1080 is given (quote the address in a shell). The interface is left out unless ?interface=true is given. Drawn once, without anti-aliasing: ?anti_aliasing=true averages 16 images, much slower, only to judge the final look.",
         example_arguments: "-o view.png",
         handler: take_screenshot,
+    },
+    Command {
+        method: "POST",
+        path: "/wait",
+        query_parameters: &[],
+        description: "Replies once everything around the camera is loaded: the trip, the surroundings of the train, or the ground, the track and the buildings of the editor. Fields, all optional: seconds (then gives up, 120 unless given, at most 1000).",
+        example_arguments: "-d '{}'",
+        handler: wait_for_loading,
     },
     Command {
         method: "POST",
@@ -335,6 +384,7 @@ pub static COMMANDS: &[Command] = &[
 pub fn all_commands() -> impl Iterator<Item = &'static Command> {
     COMMANDS
         .iter()
+        .chain(BATCH_COMMANDS)
         .chain(EDITOR_COMMANDS)
         .chain(EDITOR_VIEW_COMMANDS)
 }
@@ -818,11 +868,7 @@ fn start_trip(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
     request.weather_conditions().check().map_err(refused)?;
     game.state.begin_trip(request);
     while game.state.advance_loading(&mut game.renderer) {}
-    let error = game.state.loading.as_ref().and_then(|loading| {
-        let error = loading.error.as_ref()?;
-        Some(format!("{}: {}", error.title, error.causes.join(": ")))
-    });
-    if let Some(error) = error {
+    if let Some(error) = loading_problem(&game.state) {
         game.state.show_screen(Screen::Launcher).map_err(refused)?;
         return Err(ControlError::new(400, error));
     }
@@ -1303,10 +1349,11 @@ fn take_screenshot(input: &CommandInput, game: &mut RunningGame) -> CommandResul
     let (default_width, default_height) = renderer.window_image_size();
     let width = pixel_count(input, "width")?.unwrap_or(default_width);
     let height = pixel_count(input, "height")?.unwrap_or(default_height);
+    let is_smoothed = is_asked(input, "anti_aliasing")?;
     state.update_streaming(renderer);
     state.update_view(Duration::ZERO);
     game_interface.cab_screens.draw(state, renderer);
-    let interface = is_interface_included(input)?
+    let interface = is_asked(input, "interface")?
         .then(|| game_interface.run_for_screenshot(width, height, state, renderer));
     // The camera of the editor depends on the size of the image and on the panels.
     if interface.is_some()
@@ -1317,7 +1364,7 @@ fn take_screenshot(input: &CommandInput, game: &mut RunningGame) -> CommandResul
     }
     state.prepare_image(renderer);
     renderer
-        .take_screenshot(&state.scene, width, height, interface)
+        .take_screenshot(&state.scene, width, height, interface, is_smoothed)
         .map(CommandOutput::Image)
         .map_err(|error| {
             // When the size is ours, the caller did nothing wrong.
@@ -1346,16 +1393,62 @@ fn pixel_count(input: &CommandInput, name: &str) -> Result<Option<u32>, ControlE
     })
 }
 
-fn is_interface_included(input: &CommandInput) -> Result<bool, ControlError> {
-    let parameter = input.query.iter().find(|(name, _)| name == "interface");
+/// False when the parameter is not given.
+fn is_asked(input: &CommandInput, name: &str) -> Result<bool, ControlError> {
+    let parameter = input.query.iter().find(|(given, _)| given == name);
     match parameter.map(|(_, value)| value.as_str()) {
         None | Some("false") => Ok(false),
         Some("true") => Ok(true),
         Some(value) => Err(ControlError::new(
             400,
-            format!("interface: expected true or false, got \"{value}\""),
+            format!("{name}: expected true or false, got \"{value}\""),
         )),
     }
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct WaitRequest {
+    seconds: u64,
+}
+
+impl Default for WaitRequest {
+    fn default() -> Self {
+        Self { seconds: 120 }
+    }
+}
+
+fn wait_for_loading(input: &CommandInput, _game: &mut RunningGame) -> CommandResult {
+    let request = if input.body.is_empty() {
+        WaitRequest::default()
+    } else {
+        parse_body(input)?
+    };
+    if request.seconds > LONGEST_WAIT_SECONDS {
+        return Err(ControlError::new(
+            400,
+            format!(
+                "seconds: expected at most {LONGEST_WAIT_SECONDS}, got {}",
+                request.seconds
+            ),
+        ));
+    }
+    Ok(CommandOutput::Waiting(Waiting {
+        is_over: |game| {
+            if let Some(problem) = loading_problem(&game.state) {
+                return Some(Err(ControlError::new(400, problem)));
+            }
+            game.state
+                .is_everything_loaded()
+                .then(|| Ok(CommandOutput::Json(json!({ "screen": game.state.screen }))))
+        },
+        longest: Duration::from_secs(request.seconds),
+    }))
+}
+
+fn loading_problem(state: &GameState) -> Option<String> {
+    let error = state.loading.as_ref()?.error.as_ref()?;
+    Some(format!("{}: {}", error.title, error.causes.join(": ")))
 }
 
 fn move_camera(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
