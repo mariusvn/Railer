@@ -19,11 +19,12 @@ struct MeshVertex {
     @location(12) material: vec4<f32>,
     // The transforms start from the corner of this cube of the world.
     @location(13) cell: vec3<i32>,
-    // Places of the colour, of the painted details and of the painted occlusion, see
-    // `MaterialTextures::record`. Zero for those that a material does not have.
+    // Places of the colour and of the painted details, see `MaterialTextures::record`. Zero for those
+    // that a material does not have.
     @location(14) texture_index: u32,
     // See `Surface::record` in model_surfaces.rs: the layer plus one and a flag, the repetitions per
-    // metre, then the relief and the colour. Zeros without a surface.
+    // metre, then the relief and the colour. Zeros without a surface. The 16 upper bits of the first
+    // number are the place of the painted occlusion.
     @location(15) surface: vec3<u32>,
 }
 
@@ -31,8 +32,8 @@ struct MeshVertex {
 const SURFACE_IS_MAPPED: u32 = 256u;
 const SURFACE_IS_IN_SALOON: u32 = 512u;
 const SURFACE_IS_HIGHLIGHTED: u32 = 1024u;
-const TEXTURE_PLACE_BITS: u32 = 10u;
-const TEXTURE_PLACE_MASK: u32 = 1023u;
+const TEXTURE_PLACE_BITS: u32 = 16u;
+const TEXTURE_PLACE_MASK: u32 = 0xffffu;
 
 struct MeshFragment {
     @builtin(position) position: vec4<f32>,

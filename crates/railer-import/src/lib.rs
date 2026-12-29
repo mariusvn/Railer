@@ -21,8 +21,11 @@ pub use features::{
 };
 pub use kilometre_point::{KilometreReference, parse_kilometre_point};
 pub use projection::{Area, Converter};
-pub use raster::{ElevationGrid, ImageTile, import_elevation, import_image, raster_addresses};
+pub use raster::{
+    ElevationGrid, ImageTile, LandCoverGrid, import_elevation, import_image, import_land_cover,
+    raster_addresses,
+};
 pub use source::{
-    ElevationContent, FeatureContent, Field, Meaning, Paving, Planting, Source, SourceFile,
-    SourceKind, Surface,
+    ElevationContent, FeatureContent, Field, LandCover, Meaning, Paving, Planting, Source,
+    SourceFile, SourceKind, Surface,
 };

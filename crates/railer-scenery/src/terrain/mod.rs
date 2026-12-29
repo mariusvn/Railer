@@ -7,6 +7,7 @@ mod displayed;
 mod distant;
 mod files;
 mod ground_track;
+mod land;
 mod layer_shapes;
 mod layers;
 mod loader;
@@ -32,6 +33,7 @@ pub use displayed::{DisplayedTile, LevelLayout, TrackGround, finest_level, level
 pub use distant::DISTANT_RANGE;
 pub use files::TerrainFolder;
 pub use ground_track::{EarthworkSlopes, GroundTrack};
+pub use land::{KnownTree, LAND_FADE, LAND_SIDE, LandKind, TileLand};
 pub use layer_shapes::{CurvePlace, effect_outline, outline, path_curve};
 pub use layers::TerrainLayers;
 pub use loader::TerrainLoader;

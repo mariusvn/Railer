@@ -42,6 +42,7 @@ impl LoadedTile {
                 water_depths: kept_depths,
                 openings: displayed.openings.clone(),
                 paving: None,
+                land: None,
             },
             textures: TileTextures {
                 side: textures.side.min(DISTANT_INTERVALS),
@@ -57,6 +58,8 @@ impl LoadedTile {
                     blocks: Vec::new(),
                 }),
                 town_shares: Vec::new(),
+                ground_shares: Vec::new(),
+                ground_materials: Vec::new(),
             },
             earthworks: Vec::new(),
             paint: None,

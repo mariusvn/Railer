@@ -258,12 +258,13 @@ impl Obstacles {
         self.pieces.is_empty()
     }
 
-    /// For the trunk of a plant whose crown has this radius.
-    pub fn is_free(&self, position: DVec2, crown_radius: f64) -> bool {
+    /// For the trunk of a plant whose crown has this radius, of which walls and platforms only see
+    /// `radius_at_walls`.
+    pub fn is_free(&self, position: DVec2, crown_radius: f64, radius_at_walls: f64) -> bool {
         self.is_clear(
             position,
             TRACK_CLEARANCE.max(crown_radius + CROWN_TO_TRACK),
-            WALL_CLEARANCE + crown_radius * OVERHANG,
+            WALL_CLEARANCE + radius_at_walls * OVERHANG,
         )
     }
 

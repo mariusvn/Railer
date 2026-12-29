@@ -77,9 +77,9 @@ struct TunnelOpening {
 struct TerrainTile {
     openings: array<TunnelOpening, MOST_OPENINGS>,
     opening_count: u32,
-    padding_0: u32,
-    padding_1: u32,
-    padding_2: u32,
+    tile_east: i32,
+    tile_south: i32,
+    padding: u32,
 }
 
 // See `RoadPiece` in terrain/paving.rs.
@@ -117,6 +117,11 @@ struct RoadPiece {
 // The smaller levels of the aerial texture. Not compressed near the camera: the materials are chosen
 // from ratios between colours, which BC1 moves towards grey.
 @group(1) @binding(11) var tint_texture: texture_2d<f32>;
+// See `TileTextures::ground_shares`.
+@group(1) @binding(12) var ground_share_texture: texture_2d<f32>;
+// See `TileTextures::ground_materials`: material, 0 without opinion, then the direction of the rows
+// in sixteenths of a half turn, from east towards south, then how worn it is.
+@group(1) @binding(13) var ground_material_texture: texture_2d<u32>;
 
 struct TerrainBlock {
     // Base of the corner of the tile, from the corner of the tile of the camera and the whole metre
@@ -296,9 +301,12 @@ struct GroundCover {
     second_share: f32,
 }
 
+// The materials that the shader chooses by itself, and that can be painted, are all below this.
+const CHOSEN_COUNT: u32 = PAVING_STONES + 1u;
+
 // The two strongest materials. The third one is subtracted from both, so that nothing jumps when it
 // takes the place of the second.
-fn strongest_materials(weights: array<f32, MATERIAL_COUNT>) -> GroundCover {
+fn strongest_materials(weights: array<f32, CHOSEN_COUNT>) -> GroundCover {
     var strengths = weights;
     var first = DRY_GRASS;
     var second = DRY_GRASS;
@@ -340,6 +348,14 @@ struct Surroundings {
     town: f32,
     // From 0 to 1 along a road, where dust and gravel gather.
     roadside: f32,
+    // Plants, scrub, open ground and hard ground: see `TileGrass::ground_shares`.
+    ground: vec4<f32>,
+}
+
+// Share of bare rock on a slope, away from the track.
+fn cliff_share(steepness: f32, patches: f32, track_distance: f32) -> f32 {
+    return smoothstep(0.75, 1.1, steepness + patches * 0.3)
+        * smoothstep(0.7, 1.0, track_distance / TRACK_REACH);
 }
 
 fn choose_cover(place: Surroundings) -> GroundCover {
@@ -347,43 +363,192 @@ fn choose_cover(place: Surroundings) -> GroundCover {
     let darkest = min(place.image.r, min(place.image.g, place.image.b));
     let saturation = (brightest - darkest) / max(brightest, 0.001);
     let greenness = place.image.g / max(max(place.image.r, place.image.b), 0.001);
-    // Limits measured on the aerial image of the line: grass and trees are above 1.2, dry fields and
-    // sand below 0.9, roads at 1.0 and hardly coloured.
-    let seen_plants = smoothstep(0.92, 1.12, greenness);
-    let guessed_plants = (0.75 - place.patches * 1.2) * (1.0 - 0.8 * place.town);
-    let plants = mix(guessed_plants, seen_plants, place.image.a);
+    // A narrow limit: half soil and half grass over a whole field looks like waste ground.
+    let plants = smoothstep(0.25, 0.55, place.ground.x + place.patches * 0.2);
+    let scrub = place.ground.y;
+    // What is known to be open ground is not paved, and is not a yard between houses.
+    let open = place.ground.z;
+    let town = place.town * (1.0 - open);
     // What is much bluer than asphalt is a shadow.
     let shadow = smoothstep(1.1, 1.3, place.image.b / max(place.image.r, 0.001));
     let paved = (1.0 - smoothstep(0.10, 0.24, saturation + place.patches * 0.08))
         * smoothstep(0.06, 0.12, brightest) * (1.0 - shadow)
-        * (1.0 - smoothstep(1.02, 1.18, greenness)) * place.image.a;
-    let bare_or_paved = saturate(1.0 - plants);
+        * (1.0 - smoothstep(1.02, 1.18, greenness)) * place.image.a * (1.0 - open);
+    let bare_or_paved = 1.0 - plants;
     // Between houses, hardly any ground is left bare.
-    let bare = bare_or_paved * (1.0 - place.town);
+    let bare = bare_or_paved * (1.0 - town);
 
-    let hills = smoothstep(12.0, 28.0, place.altitude + place.patches * 12.0);
     let low = 1.0 - smoothstep(0.9, 1.9, place.altitude + place.patches);
     let shore = low * smoothstep(0.02, 0.2, place.near_water + place.patches * 0.05);
     let bright = smoothstep(0.17, 0.28, brightest) * place.image.a;
-    let cliff = smoothstep(0.75, 1.1, place.steepness + place.patches * 0.3)
-        * smoothstep(0.7, 1.0, place.track_distance / TRACK_REACH);
+    let cliff = cliff_share(place.steepness, place.patches, place.track_distance);
     let platform =
         1.0 - smoothstep(GRAVEL_REACH - 0.7, GRAVEL_REACH + 0.7, place.track_distance + place.patches);
 
-    var weights: array<f32, MATERIAL_COUNT>;
-    weights[DRY_GRASS] = 0.1 + plants * (1.0 - shore) * (1.0 - 0.4 * hills);
-    weights[GARRIGUE_SOIL] = hills * (0.45 * plants + 0.8 * bare);
-    weights[LIMESTONE] = cliff * 3.0 + hills * bare * bright * 1.2;
+    var weights: array<f32, CHOSEN_COUNT>;
+    weights[DRY_GRASS] = 0.1 + plants * (1.0 - shore) * (1.0 - 0.4 * scrub);
+    weights[GARRIGUE_SOIL] = scrub * (0.45 * plants + 0.8 * bare);
+    weights[LIMESTONE] = cliff * 3.0 + scrub * bare * bright * 1.2;
     weights[SAND] = shore * bare * bright * 1.6;
     weights[SALT_MARSH] = shore * (plants + bare * (1.0 - bright));
-    weights[FIELD_SOIL] = bare * (1.0 - hills) * (1.0 - shore);
+    weights[FIELD_SOIL] = bare * (1.0 - scrub) * (1.0 - shore);
     // Beside the tracks of a station.
     let yard = place.town * (1.0 - smoothstep(0.5, 0.9, place.track_distance / TRACK_REACH));
     let roadside = place.roadside * (1.0 - place.town);
     weights[GRAVEL_PATH] = max(platform * 4.0, max(roadside * 2.0, yard * 1.5));
     // The roads are imported: what else looks paved is a yard, seldom new.
-    weights[OLD_ASPHALT] = max(paved * 1.6, bare_or_paved * place.town * 1.4) * (1.0 - cliff);
+    let yard_paving = max(paved * 1.6, bare_or_paved * town * 1.4);
+    weights[OLD_ASPHALT] = max(yard_paving, place.ground.w * 1.6) * (1.0 - cliff);
     return strongest_materials(weights);
+}
+
+fn has_rows(material: u32) -> bool {
+    return material == PLOUGHED_SOIL || material == CROP_ROWS;
+}
+
+// Those that can meet at one place, and those that are drawn there.
+const MOST_COVERS: u32 = 12u;
+const DRAWN_COVERS: u32 = 4u;
+
+// Every material of a place with its share. They are only put together at the end: with fewer of them
+// along the way, one would jump where it takes the place of another.
+struct CoverMix {
+    // Material and direction of its rows, see `near_cover`.
+    covers: array<vec2<u32>, MOST_COVERS>,
+    shares: array<f32, MOST_COVERS>,
+    count: u32,
+}
+
+fn add_cover(cover_mix: ptr<function, CoverMix>, cover: vec2<u32>, share: f32) {
+    if share <= 0.0 {
+        return;
+    }
+    var slot = 0u;
+    while slot < (*cover_mix).count && any((*cover_mix).covers[slot] != cover) {
+        slot++;
+    }
+    // More than that never meet, or their share is too small to be seen.
+    if slot == MOST_COVERS {
+        return;
+    }
+    if slot == (*cover_mix).count {
+        (*cover_mix).covers[slot] = cover;
+        (*cover_mix).shares[slot] = 0.0;
+        (*cover_mix).count++;
+    }
+    (*cover_mix).shares[slot] += share;
+}
+
+// Puts the materials given to the cells around a place where the chosen ones are soft. Gravel, shore,
+// rock and paving stay, and so does what was chosen where the cells have no opinion. Limits are about
+// 4 m wide: numbers cannot be filtered, so 16 texels are weighed here, like those of a cubic filter.
+fn mix_covers(chosen: GroundCover, position: vec2<f32>, cliff: f32) -> CoverMix {
+    var result: CoverMix;
+    let first_share = 1.0 - chosen.second_share;
+    let first_soft = first_share * softness(chosen.first, cliff);
+    let second_soft = chosen.second_share * softness(chosen.second, cliff);
+    let soft_share = first_soft + second_soft;
+    add_cover(&result, vec2<u32>(chosen.first, 0u), first_share - first_soft);
+    add_cover(&result, vec2<u32>(chosen.second, 0u), chosen.second_share - second_soft);
+    if soft_share <= 0.0 {
+        return result;
+    }
+
+    let side = vec2<i32>(textureDimensions(ground_material_texture));
+    let texel_position = position / TILE_SIZE * vec2<f32>(side) - 0.5;
+    let first_texel = floor(texel_position);
+    let after = texel_position - first_texel;
+    let middle = near_cover(first_texel, 5u, side);
+    let worn = mix(
+        mix(f32(middle.z), f32(near_cover(first_texel, 6u, side).z), after.x),
+        mix(
+            f32(near_cover(first_texel, 9u, side).z),
+            f32(near_cover(first_texel, 10u, side).z),
+            after.x,
+        ),
+        after.y,
+    ) / 255.0;
+    var near: CoverMix;
+    // Most of the ground is far from any limit.
+    if all(near_cover(first_texel, 0u, side).xy == middle.xy)
+        && all(near_cover(first_texel, 3u, side).xy == middle.xy)
+        && all(near_cover(first_texel, 12u, side).xy == middle.xy)
+        && all(near_cover(first_texel, 15u, side).xy == middle.xy)
+    {
+        add_cover(&near, middle.xy, 1.0);
+    } else {
+        let before = 1.0 - after;
+        let weights = array<vec2<f32>, 4>(
+            before * before * before / 6.0,
+            2.0 / 3.0 - 0.5 * after * after * (2.0 - after),
+            2.0 / 3.0 - 0.5 * before * before * (2.0 - before),
+            after * after * after / 6.0,
+        );
+        for (var index = 0u; index < 16u; index++) {
+            let weight = weights[index % 4u].x * weights[index / 4u].y;
+            add_cover(&near, near_cover(first_texel, index, side).xy, weight);
+        }
+    }
+    for (var index = 0u; index < near.count; index++) {
+        let cover = near.covers[index];
+        let share = near.shares[index];
+        if cover.x == 0u {
+            add_cover(&result, vec2<u32>(chosen.first, 0u), share * first_soft);
+            add_cover(&result, vec2<u32>(chosen.second, 0u), share * second_soft);
+        } else {
+            add_cover(&result, cover, share * soft_share * (1.0 - worn));
+            let under = vec2<u32>(material_under(cover.x), 0u);
+            add_cover(&result, under, share * soft_share * worn);
+        }
+    }
+    return result;
+}
+
+// What shows where a material is worn or overgrown. None has rows.
+fn material_under(material: u32) -> u32 {
+    switch material {
+        case GREEN_GRASS, PLOUGHED_SOIL, STONY_SOIL, GRAVEL_PATH: {
+            return MEADOW;
+        }
+        case MEADOW, PINE_LITTER, GARRIGUE_SOIL: {
+            return WITHERED_GRASS;
+        }
+        case WITHERED_GRASS, CROP_ROWS, LEAF_LITTER: {
+            return FIELD_SOIL;
+        }
+        default: {
+            return material;
+        }
+    }
+}
+
+// Material, direction and how worn it is, of one of the 16 texels around a place, row after row.
+fn near_cover(first_texel: vec2<f32>, index: u32, side: vec2<i32>) -> vec3<u32> {
+    let corner = vec2<i32>(vec2<u32>(index % 4u, index / 4u)) - 1;
+    let texel = clamp(vec2<i32>(first_texel) + corner, vec2<i32>(0), side - 1);
+    let cell = textureLoad(ground_material_texture, texel, 0).rgb;
+    let material = min(cell.x, MATERIAL_COUNT - 1u);
+    return vec3<u32>(material, select(0u, cell.y, has_rows(material)), cell.z);
+}
+
+fn rows_direction(cell: vec2<u32>) -> vec2<f32> {
+    if !has_rows(cell.x) {
+        return vec2<f32>(0.0);
+    }
+    let angle = f32(cell.y) * radians(180.0) / 16.0;
+    return vec2<f32>(cos(angle), sin(angle));
+}
+
+// Share of a material that the cells replace.
+fn softness(material: u32, cliff: f32) -> f32 {
+    if material == LIMESTONE {
+        return 1.0 - smoothstep(0.0, 0.2, cliff);
+    }
+    return select(
+        0.0,
+        1.0,
+        material == DRY_GRASS || material == GARRIGUE_SOIL || material == FIELD_SOIL,
+    );
 }
 
 struct CoverSample {
@@ -391,6 +556,14 @@ struct CoverSample {
     average: vec3<f32>,
     // Share of asphalt, concrete and stones.
     hardness: f32,
+    // Share of the materials of the fields, which keep more of their own colour.
+    field_share: f32,
+}
+
+// Grass takes more of the colour of the photo than the other new materials.
+fn is_field(material: u32) -> f32 {
+    let is_grass = material >= MEADOW && material <= GREEN_GRASS;
+    return select(0.0, 1.0, material >= PLOUGHED_SOIL && !is_grass);
 }
 
 fn is_hard(material: u32) -> f32 {
@@ -401,6 +574,14 @@ fn is_hard(material: u32) -> f32 {
 // random, and each row of stones starts anywhere in one of the eight rows.
 fn variation_of(material: u32, position: vec2<f32>, variation: Variation) -> Variation {
     let place = max(position, vec2<f32>(0.0)) / material_sizes[material].x;
+    // Moved along the rows only, which would break otherwise.
+    if has_rows(material) {
+        return Variation(
+            vec2<f32>(variation.first_offset.x, 0.0),
+            vec2<f32>(variation.second_offset.x, 0.0),
+            variation.second_share,
+        );
+    }
     if material == CONCRETE_SLABS {
         let slab = vec2<u32>(place * 2.0);
         let chosen = vec2<f32>(random_value(slab), random_value(slab + vec2<u32>(7919u, 104729u)));
@@ -419,19 +600,225 @@ fn variation_of(material: u32, position: vec2<f32>, variation: Variation) -> Var
     return variation;
 }
 
+// The small relief of the ground, near the camera only: it is drawn on flat triangles. Set once for each
+// pixel, before the materials are read.
+struct Relief {
+    // Metres along the tile for each metre up, towards the camera and towards the sun.
+    to_camera: vec2<f32>,
+    to_sun: vec2<f32>,
+    // From 0 to 1, how much of each effect is left at this distance.
+    parallax: f32,
+    shadow: f32,
+}
+var<private> relief: Relief;
+
+// Metres from the camera between which the effects fade away.
+const PARALLAX_END = vec2<f32>(9.0, 18.0);
+const SMALL_SHADOW_END = vec2<f32>(22.0, 45.0);
+const CAVITY_END = vec2<f32>(40.0, 90.0);
+const SMALL_SHADOW_STEPS: u32 = 4u;
+// Share of the colour that a small shadow takes. The sky still lights it.
+const SMALL_SHADOW_STRENGTH: f32 = 0.5;
+
+fn relief_from(camera_relative_position: vec3<f32>, normal: vec3<f32>) -> Relief {
+    let view_distance = length(camera_relative_position);
+    let to_camera = -camera_relative_position / view_distance;
+    let sun = frame.direction_to_sun.xyz;
+    let sun_height = dot(sun, normal);
+    // Stretched at a grazing angle, both would show their steps.
+    return Relief(
+        to_camera.xz / max(dot(to_camera, normal), 0.2),
+        sun.xz / max(sun_height, 0.2),
+        1.0 - smoothstep(PARALLAX_END.x, PARALLAX_END.y, view_distance),
+        (1.0 - smoothstep(SMALL_SHADOW_END.x, SMALL_SHADOW_END.y, view_distance))
+            * smoothstep(0.02, 0.12, sun_height),
+    );
+}
+
+// Moves the place to what the camera sees of the relief, and returns how much of the sun is hidden
+// from it. `turn` takes a vector of the tile to the axes of the texture.
+fn follow_relief(
+    material: u32,
+    turn: mat2x2<f32>,
+    place: ptr<function, SurfacePlace>,
+    variation: Variation,
+) -> f32 {
+    let sizes = material_sizes[material];
+    if sizes.y <= 0.0 || relief.shadow <= 0.0 {
+        return 0.0;
+    }
+    // Only the copy of the texture that is seen the most.
+    let offset =
+        select(variation.first_offset, variation.second_offset, variation.second_share > 0.5);
+    let texel_count = f32(textureDimensions(material_colors).x) / sizes.x;
+    let texels = max(
+        min(length((*place).change_x), length((*place).change_y)) * texel_count,
+        1.0,
+    );
+    let level = log2(texels);
+    if relief.parallax > 0.0 {
+        let along = turn * relief.to_camera * sizes.y * relief.parallax;
+        let step_count = mix(4.0, 10.0, saturate(length(relief.to_camera) / 3.0));
+        // From half the relief above the triangles to half of it below.
+        var ray_height = 1.0;
+        var last_gap = 1.0;
+        for (var index = 0u; index < 10u; index++) {
+            let next_height = max(ray_height - 1.0 / step_count, 0.0);
+            let position = (*place).position + along * (next_height - 0.5);
+            let height = height_at(material, position / sizes.x + offset, level);
+            let gap = next_height - height;
+            if gap <= 0.0 {
+                ray_height = mix(next_height, ray_height, -gap / max(last_gap - gap, 0.0001));
+                break;
+            }
+            ray_height = next_height;
+            last_gap = gap;
+            if ray_height <= 0.0 {
+                break;
+            }
+        }
+        (*place).position += along * (ray_height - 0.5);
+    }
+    let height = height_at(material, (*place).position / sizes.x + offset, level);
+    let towards_sun = turn * relief.to_sun * sizes.y;
+    var hidden = 0.0;
+    for (var index = 1u; index <= SMALL_SHADOW_STEPS; index++) {
+        let rise = (1.0 - height) * f32(index) / f32(SMALL_SHADOW_STEPS + 1u);
+        let position = (*place).position + towards_sun * rise;
+        let higher = height_at(material, position / sizes.x + offset, level) - height - rise;
+        hidden = max(hidden, higher);
+    }
+    // Where both copies of the texture are seen, the shadows of one would stain the other.
+    let copy_share = abs(2.0 * saturate(variation.second_share) - 1.0);
+    return smoothstep(0.0, 0.18, hidden) * relief.shadow * copy_share;
+}
+
+fn height_at(material: u32, uv: vec2<f32>, level: f32) -> f32 {
+    return textureSampleLevel(material_colors, material_sampler, uv, material, level).a;
+}
+
+// Turns a material with rows so that its +u goes along them.
+fn sample_ground(
+    material: u32,
+    rows: vec2<f32>,
+    place: SurfacePlace,
+    variation: Variation,
+) -> MaterialSample {
+    let varied = variation_of(material, place.position, variation);
+    if all(rows == vec2<f32>(0.0)) {
+        var seen = place;
+        let shadow = follow_relief(material, mat2x2<f32>(1.0, 0.0, 0.0, 1.0), &seen, varied);
+        var plain = sample_material(material, seen, varied);
+        plain.color *= 1.0 - SMALL_SHADOW_STRENGTH * shadow;
+        return plain;
+    }
+    // Takes a vector of the tile to the axes of the texture: along the rows, then across.
+    let turn = mat2x2<f32>(rows.x, -rows.y, rows.y, rows.x);
+    let period = material_sizes[material].x;
+    // Of the corner of the tile, without the whole periods that would cost precision.
+    let corner = vec2<f32>(f32(terrain_tile.tile_east), f32(terrain_tile.tile_south)) * TILE_SIZE;
+    var turned = SurfacePlace(
+        turn * place.position + fract(turn * corner / period) * period,
+        turn * place.change_x,
+        turn * place.change_y,
+    );
+    let shadow = follow_relief(material, turn, &turned, varied);
+    var sampled = sample_material(material, turned, varied);
+    sampled.color *= 1.0 - SMALL_SHADOW_STRENGTH * shadow;
+    sampled.slope = sampled.slope * turn;
+    return sampled;
+}
+
 fn sample_cover(cover: GroundCover, place: SurfacePlace, variation: Variation) -> CoverSample {
-    let first = sample_material(cover.first, place, variation_of(cover.first, place.position, variation));
+    let first = sample_ground(cover.first, vec2<f32>(0.0), place, variation);
     let first_average = average_color(cover.first);
     if cover.second_share <= 0.01 {
-        return CoverSample(first, first_average, is_hard(cover.first));
+        return CoverSample(first, first_average, is_hard(cover.first), is_field(cover.first));
     }
-    let second = sample_material(cover.second, place, variation_of(cover.second, place.position, variation));
+    let second = sample_ground(cover.second, vec2<f32>(0.0), place, variation);
     let share = share_by_height(first.height, second.height, cover.second_share);
     return CoverSample(
         mix_samples(first, second, share),
         mix(first_average, average_color(cover.second), cover.second_share),
         mix(is_hard(cover.first), is_hard(cover.second), cover.second_share),
+        mix(is_field(cover.first), is_field(cover.second), cover.second_share),
     );
+}
+
+// The strongest materials, of which the highest shows, as in `share_by_height`.
+fn sample_mix(
+    cover_mix: ptr<function, CoverMix>,
+    place: SurfacePlace,
+    variation: Variation,
+) -> CoverSample {
+    // The strongest ones go first.
+    let drawn_count = min((*cover_mix).count, DRAWN_COVERS);
+    for (var index = 0u; index < drawn_count; index++) {
+        var strongest = index;
+        for (var other = index + 1u; other < (*cover_mix).count; other++) {
+            if (*cover_mix).shares[other] > (*cover_mix).shares[strongest] {
+                strongest = other;
+            }
+        }
+        let cover = (*cover_mix).covers[strongest];
+        let share = (*cover_mix).shares[strongest];
+        (*cover_mix).covers[strongest] = (*cover_mix).covers[index];
+        (*cover_mix).shares[strongest] = (*cover_mix).shares[index];
+        (*cover_mix).covers[index] = cover;
+        (*cover_mix).shares[index] = share;
+    }
+    // The first one that is left out is taken away from all the others: they do not jump when it comes
+    // in.
+    var left_out = 0.0;
+    for (var index = drawn_count; index < (*cover_mix).count; index++) {
+        left_out = max(left_out, (*cover_mix).shares[index]);
+    }
+    var total = 0.0;
+    for (var index = 0u; index < drawn_count; index++) {
+        total += (*cover_mix).shares[index] - left_out;
+    }
+
+    var samples: array<MaterialSample, DRAWN_COVERS>;
+    var shares: array<f32, DRAWN_COVERS>;
+    var highest = 0.0;
+    var result = CoverSample(
+        MaterialSample(vec3<f32>(0.0), 0.0, vec2<f32>(0.0), 0.0),
+        vec3<f32>(0.0),
+        0.0,
+        0.0,
+    );
+    for (var index = 0u; index < drawn_count; index++) {
+        let share = ((*cover_mix).shares[index] - left_out) / max(total, 0.0001);
+        shares[index] = share;
+        if share <= 0.004 {
+            continue;
+        }
+        let cover = (*cover_mix).covers[index];
+        samples[index] = sample_ground(cover.x, rows_direction(cover), place, variation);
+        highest = max(highest, samples[index].height + share);
+        result.average += average_color(cover.x) * share;
+        result.hardness += is_hard(cover.x) * share;
+        result.field_share += is_field(cover.x) * share;
+    }
+    var part_sum = 0.0;
+    for (var index = 0u; index < drawn_count; index++) {
+        let share = shares[index];
+        if share <= 0.004 {
+            continue;
+        }
+        let part = max(samples[index].height + share - highest + 0.25, 0.0) * share;
+        result.soil.color += samples[index].color * part;
+        result.soil.height += samples[index].height * part;
+        result.soil.slope += samples[index].slope * part;
+        result.soil.roughness += samples[index].roughness * part;
+        part_sum += part;
+    }
+    let scale = 1.0 / max(part_sum, 0.0001);
+    result.soil.color *= scale;
+    result.soil.height *= scale;
+    result.soil.slope *= scale;
+    result.soil.roughness *= scale;
+    return result;
 }
 
 // `surface` is a `GroundSurface` of terrain/paving.rs.
@@ -506,14 +893,14 @@ fn read_paint(texture_position: vec2<f32>) -> GroundPaint {
     let first_texel = floor(texel_position - 0.5);
     let after = texel_position - 0.5 - first_texel;
     let last_texel = vec2<i32>(side) - vec2<i32>(1);
-    var strengths: array<f32, MATERIAL_COUNT>;
+    var strengths: array<f32, CHOSEN_COUNT>;
     for (var index = 0u; index < 4u; index++) {
         let corner = vec2<f32>(f32(index & 1u), f32(index >> 1u));
         let texel = clamp(vec2<i32>(first_texel + corner), vec2<i32>(0), last_texel);
         let value = textureLoad(paint_texture, texel, 0);
         let weight = mix(1.0 - after, after, corner);
         let strength = f32(value.g) / 255.0 * weight.x * weight.y;
-        strengths[min(value.r, MATERIAL_COUNT - 1u)] += strength;
+        strengths[min(value.r, CHOSEN_COUNT - 1u)] += strength;
         painting.strength += strength;
         painting.covers_roads += strength * f32(value.b) / 255.0;
     }
@@ -653,6 +1040,9 @@ fn fragment_terrain(fragment: TerrainFragment) -> GeometryOutput {
     var color = image_color;
     var detail_slope = vec2<f32>(0.0);
     var roughness = 0.95;
+    // Of the hollows, by the sky.
+    var visibility = 1.0;
+    relief = relief_from(fragment.camera_relative_position, normal);
     if image_share < 1.0 {
         let fine_noise = tile_noise(horizontal_position, 4.0);
         let patches = tile_noise(horizontal_position, 20.0) * 0.65 + fine_noise * 0.35 - 0.5;
@@ -675,6 +1065,13 @@ fn fragment_terrain(fragment: TerrainFragment) -> GeometryOutput {
             (texture_position * (TOWN_SIDE - 1.0) + 0.5) / TOWN_SIDE,
             0.0,
         ).r;
+        // Barely moved: the limits between fields are straight.
+        let ground = textureSampleLevel(
+            ground_share_texture,
+            terrain_sampler,
+            texture_position + shift / (3.0 * TILE_SIZE),
+            0.0,
+        );
         // Near the track, the image shows the real track, which is not exactly where ours is.
         let is_away_from_track = smoothstep(0.35, 0.7, track_distance / TRACK_REACH);
 
@@ -713,20 +1110,24 @@ fn fragment_terrain(fragment: TerrainFragment) -> GeometryOutput {
         if paved_share < 1.0 {
             // Full paint hides the ground, which is then not read.
             if paint_share < 0.999 {
-                covered = sample_cover(
-                    choose_cover(Surroundings(
-                        length(slope),
-                        fragment.camera_relative_position.y + frame.camera_height_metres,
-                        track_distance,
-                        near_water,
-                        vec4<f32>(tint_color, blurred_image.a * is_away_from_track),
-                        patches,
-                        town,
-                        is_hard_road * smoothstep(-1.0, -0.2, edge_distances.x + patches * 0.6),
-                    )),
-                    place,
-                    variation,
+                let chosen = choose_cover(Surroundings(
+                    length(slope),
+                    altitude,
+                    track_distance,
+                    near_water,
+                    vec4<f32>(tint_color, blurred_image.a * is_away_from_track),
+                    patches,
+                    town,
+                    is_hard_road * smoothstep(-1.0, -0.2, edge_distances.x + patches * 0.6),
+                    ground,
+                ));
+                // Moved by a metre or so: the limits wander.
+                var cover_mix = mix_covers(
+                    chosen,
+                    horizontal_position + shift * 0.8,
+                    cliff_share(length(slope), patches, track_distance),
                 );
+                covered = sample_mix(&cover_mix, place, variation);
             }
             if paint_share > 0.0 {
                 let painted = sample_cover(painting.cover, place, variation);
@@ -736,6 +1137,7 @@ fn fragment_terrain(fragment: TerrainFragment) -> GeometryOutput {
                         mix_samples(covered.soil, painted.soil, share),
                         mix(covered.average, painted.average, paint_share),
                         mix(covered.hardness, painted.hardness, paint_share),
+                        mix(covered.field_share, painted.field_share, paint_share),
                     );
                 } else {
                     covered = painted;
@@ -762,6 +1164,7 @@ fn fragment_terrain(fragment: TerrainFragment) -> GeometryOutput {
                     mix_samples(covered.soil, paving.soil, paved_share),
                     mix(covered.average, paving.average, paved_share),
                     mix(covered.hardness, paving.hardness, paved_share),
+                    mix(covered.field_share, paving.field_share, paved_share),
                 );
             } else {
                 covered = paving;
@@ -773,7 +1176,8 @@ fn fragment_terrain(fragment: TerrainFragment) -> GeometryOutput {
         // never blue, unlike the shadows of the image, and nor is any other ground. Paint keeps its
         // own colour like paving: the image shows what was there before.
         let tint_hardness = mix(covered.hardness, 1.0, paint_share * (1.0 - paved_share));
-        let nearest_strength = mix(0.6, 0.25, tint_hardness);
+        let nearest_strength =
+            mix(mix(0.6, 0.45, covered.field_share), 0.25, tint_hardness);
         let tint_strength =
             mix(nearest_strength, 1.0, smoothstep(40.0, IMAGE_START, view_distance))
             * blurred_image.a * is_away_from_track;
@@ -812,6 +1216,9 @@ fn fragment_terrain(fragment: TerrainFragment) -> GeometryOutput {
         color = mix(material_color, image_color, image_share);
         detail_slope = covered.soil.slope * (1.0 - image_share);
         roughness = mix(covered.soil.roughness, 0.95, image_share);
+        let cavity = (1.0 - smoothstep(CAVITY_END.x, CAVITY_END.y, view_distance))
+            * (1.0 - covered.hardness);
+        visibility = 1.0 - 0.6 * cavity * (1.0 - smoothstep(0.0, 0.55, covered.soil.height));
     }
 
     // Damp sand and mud along the shore, then the water itself: 0.25 is the water line. It comes from
@@ -853,7 +1260,11 @@ fn fragment_terrain(fragment: TerrainFragment) -> GeometryOutput {
     color = mix(color, CONTOUR_COLOR, contours);
     output.base_color = vec4<f32>(mix(color, GRID_COLOR, lines), 0.0);
     output.normal = encode_normal(normalize(vec3<f32>(-seen_slope.x, 1.0, -seen_slope.y)));
-    output.material = vec4<f32>(roughness, 0.0, 0.0, 0.0);
+    let flags = occlusion_flags(
+        mix(visibility, 1.0, wetness),
+        interleaved_gradient_noise(fragment.position.xy),
+    );
+    output.material = vec4<f32>(roughness, 0.0, 0.0, f32(flags) / 255.0);
     output.motion = motion_from(fragment.position.xy, fragment.previous_position);
     return output;
 }

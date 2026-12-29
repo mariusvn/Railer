@@ -964,10 +964,12 @@ impl ModelLibrary {
                 if instance.light.is_highlighted {
                     record.surface[0] |= IS_HIGHLIGHTED;
                 }
+                let [texture, occlusion] = self.textures.record(places);
+                record.surface[0] |= occlusion;
                 group.push(
                     key,
                     DrawRecord {
-                        texture: self.textures.record(places),
+                        texture,
                         sphere_center: sphere_center.to_array(),
                         sphere_radius,
                         first_index: model.geometry.indices.start + range.start,

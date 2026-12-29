@@ -28,6 +28,9 @@ First version, being tested.
 - The check of a route in the editor takes seconds on long lines, not minutes.
 - New route Avignon - Narbonne, 196 km: Avignon, Tarascon, Nîmes, Montpellier, Sète, Béziers and Narbonne, with its platforms, signals, landscape and models. The tool that lays lines takes sections of any length.
 - The window opens at once and always answers: the start of the game and the loading of a trip are done in the background.
+- Fields, meadows, vineyards and woods where they really are, from a land cover map, and the real trees and hedges with their heights, from LiDAR. Without such data, in other countries, the aerial photo decides. For now between Narbonne and Béziers and around Villeneuve-lès-Maguelone.
+- New grounds seen from close by: ploughed fields with their furrows, stubble in rows, green and dry grass, litter under the trees, with relief, small shadows and soft limits between them.
+- Models no longer stay partly white on long routes.
 - Trips load several times faster on long lines, and start as soon as the surroundings of the platform are there. The rest arrives while the train leaves.
 - Choosing a long line in the menu no longer freezes it.
 - Models of Sète - Narbonne: seven stations, the bridges over the Hérault, the Orb and the Aude, the Malpas tunnel, the cathedral of Béziers and the top of Mont Saint-Clair.

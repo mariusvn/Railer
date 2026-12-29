@@ -10,7 +10,7 @@ use std::time::Duration;
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec2, DVec3};
 
-use super::grass_cover::{GroundPhoto, TileGrass, smooth_step};
+use super::grass_cover::{GroundPhoto, ROW_DIRECTIONS, STUBBLE, TileGrass, smooth_step};
 use super::grass_shapes::{MEADOW, OATS, TUSSOCK, WEED};
 use super::noise::{RandomValues, hash, smooth_noise};
 use crate::terrain::{TILE_SIZE, TileCoordinates};
@@ -97,8 +97,17 @@ const BALLAST_EDGE: f64 = 2.7;
 /// Metres from the axis of a track to the end of the gravel beside it, where only weeds grow.
 const GRAVEL_EDGE: f64 = 4.8;
 const WALL_CLEARANCE: f64 = 0.3;
+/// Metres from the axis of a track from which the fields are sown.
+const CROP_EDGE: f64 = GRAVEL_EDGE + 2.0;
+/// Metres between two rows of a crop, and from a row to its farthest tuft.
+const ROW_SPACING: f64 = 0.5;
+const ROW_JITTER: f64 = 0.03;
+/// Of a place of a crop to have a tuft, for each level.
+const CROP_CHANCES: [f32; 4] = [0.9, 0.85, 0.7, 0.55];
 /// Metres of the edge of a road or of a car park that the grass covers.
 const PAVING_OVERGROWTH: f64 = 0.1;
+/// Metres.
+const CROP_EDGE_WIDTH: f64 = 4.0;
 const GROWING_THREADS: usize = 2;
 /// Only to notice that a thread is gone.
 const LONGEST_GROWTH: Duration = Duration::from_secs(2);
@@ -256,8 +265,11 @@ impl GrassGrower {
 /// metres, with bare ground between them where it is sparse.
 fn clustered(density: f32, position: DVec2) -> f32 {
     let noise = smooth_noise(position, 2.6, 5) * 0.65 + smooth_noise(position, 1.0, 6) * 0.35;
+    // A dense meadow has no hole.
+    let filling = 0.3 * smooth_step(0.5, 0.8, density);
     // Without the last factor, the highest peaks of the noise would grow on roads.
-    smooth_step(0.0, 0.25, noise as f32 - (1.0 - density) * 0.75) * smooth_step(0.0, 0.12, density)
+    smooth_step(0.0, 0.25, noise as f32 - (1.0 - density) * 0.75 + filling)
+        * smooth_step(0.0, 0.12, density)
 }
 
 /// The first shape whose limit is above `value`.
@@ -289,9 +301,31 @@ pub fn grow_patch(patch: PatchCoordinates, ground: &Arc<TileGrass>) -> GrassPatc
             (index % TUFTS_PER_SIDE) as f64,
             (index / TUFTS_PER_SIDE) as f64,
         );
-        let offset = (cell + DVec2::new(random.draw(), random.draw())) * spacing;
-        let position = corner + offset;
-        let in_tile = position - tile_corner;
+        let mut offset = (cell + DVec2::new(random.draw(), random.draw())) * spacing;
+        let mut position = corner + offset;
+        let mut in_tile = position - tile_corner;
+        // The plants of two fields mix over the same width as their soils.
+        let stray = (DVec2::new(random.draw(), random.draw()) * 2.0 - 1.0) * CROP_EDGE_WIDTH / 2.0;
+        let crop = ground
+            .crop_at(in_tile + stray)
+            .filter(|_| obstacles.track_distance(position) > CROP_EDGE);
+        // The 2 finest levels stand in the rows, measured from the corner of the tile so that the
+        // levels agree.
+        if let Some((_, direction, _)) = crop
+            && patch.level < 2
+        {
+            let angle = f64::from(direction) * std::f64::consts::PI / ROW_DIRECTIONS as f64;
+            let across = DVec2::new(-angle.sin(), angle.cos());
+            let distance = in_tile.dot(across);
+            let row = (distance / ROW_SPACING).round() * ROW_SPACING;
+            let jitter = (random.draw() * 2.0 - 1.0) * ROW_JITTER;
+            offset += across * (row + jitter - distance);
+            if offset.min_element() < 0.0 || offset.max_element() >= size {
+                continue;
+            }
+            position = corner + offset;
+            in_tile = position - tile_corner;
+        }
 
         let track_distance = obstacles.track_distance(position);
         if track_distance < BALLAST_EDGE + reach * 0.8
@@ -308,7 +342,10 @@ pub fn grow_patch(patch: PatchCoordinates, ground: &Arc<TileGrass>) -> GrassPatc
         }
         let (cover, kept) = ground.painted_cover_at(in_tile, reach * 0.6);
         let is_weed = track_distance < GRAVEL_EDGE;
-        let chance = if is_weed {
+        let chance = if let Some((_, _, worn)) = crop {
+            let density = 0.75 + 0.25 * smooth_noise(position, 18.0, 11) as f32;
+            CROP_CHANCES[patch.level] * density * kept * (1.0 - 0.8 * worn)
+        } else if is_weed {
             // A few groups of weeds at the edge of the ballast.
             0.3 * smooth_step(0.55, 0.75, smooth_noise(position, 3.5, 7) as f32) * kept
         } else {
@@ -319,18 +356,31 @@ pub fn grow_patch(patch: PatchCoordinates, ground: &Arc<TileGrass>) -> GrassPatc
             continue;
         }
 
-        let dryness = cover.dryness + (random.draw() as f32 - 0.5) * 0.25;
+        let variation = random.draw() as f32;
         let kind = random.draw();
-        let shape = if is_weed {
-            shape_among([(WEED, 0.7), (OATS, 0.85)], MEADOW, kind)
-        } else if dryness < 0.45 {
-            shape_among([(TUSSOCK, 0.5), (MEADOW, 0.9)], WEED, kind)
-        } else {
-            shape_among([(MEADOW, 0.45), (OATS, 0.82)], TUSSOCK, kind)
+        let size_draw = random.draw() as f32;
+        let (dryness, shape, tuft_size) = match crop {
+            Some((STUBBLE, ..)) => (
+                0.95 + 0.05 * variation,
+                shape_among([(TUSSOCK, 0.7), (MEADOW, 1.0)], MEADOW, kind),
+                0.10 + 0.06 * size_draw,
+            ),
+            Some(_) => (0.15 * variation, MEADOW, 0.3 + 0.12 * size_draw),
+            None => {
+                let dryness = cover.dryness + (variation - 0.5) * 0.25;
+                let shape = if is_weed {
+                    shape_among([(WEED, 0.7), (OATS, 0.85)], MEADOW, kind)
+                } else if dryness < 0.45 {
+                    shape_among([(TUSSOCK, 0.5), (MEADOW, 0.9)], WEED, kind)
+                } else {
+                    shape_among([(MEADOW, 0.45), (OATS, 0.82)], TUSSOCK, kind)
+                };
+                // Taller in the middle of the clusters.
+                let height = if is_weed { 0.35 } else { cover.height };
+                let size = height * (0.6 + 0.4 * chance) * (0.75 + 0.5 * size_draw);
+                (dryness, shape, size)
+            }
         };
-        // Taller in the middle of the clusters.
-        let height = if is_weed { 0.35 } else { cover.height };
-        let tuft_size = height * (0.6 + 0.4 * chance) * (0.75 + 0.5 * random.draw() as f32);
         let slope = ground.slope_at(in_tile);
         let to_byte = |share: f32| (share.clamp(0.0, 1.0) * 255.0).round() as u8;
         let tint = ground.tint_at(in_tile);

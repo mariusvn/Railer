@@ -8,6 +8,7 @@ use glam::dvec2;
 use railer_import::{
     Area, Downloader, FeatureContent, ImportedFeatures, KilometreReference, RunningDirection, Side,
     Source, SourceFile, SourceKind, import_elevation, import_features, import_image,
+    import_land_cover,
 };
 use railer_sim::format::route::Projection;
 use railer_sim::format::{parse, read_file};
@@ -298,6 +299,11 @@ fn france_answers_then_works_offline() {
                     let grid = import_elevation(&downloader, &source, &ROUTE, &area, 1.0).unwrap();
                     let known = grid.heights.iter().filter(|height| !height.is_nan());
                     assert!(known.count() > grid.heights.len() / 2, "{}", source.id);
+                }
+                SourceKind::WmsLandCover { .. } => {
+                    let map = import_land_cover(&downloader, &source, &ROUTE, &area, 2.0).unwrap();
+                    let known = map.pixels.iter().flatten();
+                    assert!(known.count() > map.pixels.len() / 2, "{}", source.id);
                 }
                 SourceKind::WmsImage { .. } => {
                     let image = import_image(&downloader, &source, &ROUTE, &area, 1.0).unwrap();

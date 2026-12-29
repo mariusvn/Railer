@@ -10,7 +10,7 @@ use super::grass::grow_patch;
 use super::species::{KINDS, first_variant, species_index};
 use super::*;
 use crate::terrain::test_support::{displayed_tile, test_route};
-use crate::terrain::{AerialImage, TILE_SIZE, TerrainLayers, TileCoordinates};
+use crate::terrain::{AerialImage, KnownTree, TILE_SIZE, TerrainLayers, TileCoordinates, TileLand};
 
 const TILES_AROUND_ORIGIN: [TileCoordinates; 4] = [
     TileCoordinates {
@@ -150,6 +150,76 @@ fn imported_areas_share_the_ground_and_keep_their_holes() {
     let share = f64::from(vine_count) / expected;
     assert!((share - 1.0).abs() < 0.03, "{vine_count} of {expected}");
     assert!(other_count > 100);
+}
+
+#[test]
+fn known_trees_replace_the_random_ones_of_an_imported_wood() {
+    let scenery = scenery(
+        "(id: 1, outline: [(-400, 100), (-100, 100), (-100, 400), (-400, 400)], plants: [\"pine_wood\"],
+            plants_per_hectare: 500, source: (source: \"ign_vegetation\", feature: \"1\"))",
+    );
+    let (_, _, ground_track) = test_route();
+    let coordinates = TileCoordinates {
+        east: -1,
+        south: -1,
+    };
+    let trees = [
+        (650.0, 700.0, 8.0),
+        (700.0, 700.0, 12.0),
+        (750.0, 800.0, 1.5),
+    ]
+    .map(|(east, south, height)| KnownTree {
+        position: glam::Vec2::new(east, south),
+        height,
+    });
+    let mut tile = displayed_tile(coordinates, &ground_track);
+    tile.land = Some(Arc::new(TileLand {
+        trees: Some(trees.to_vec()),
+        ..TileLand::default()
+    }));
+    let planter = Planter::new(&scenery.vegetation, Obstacles::default());
+    let plants = planter.plant(&tile, None).instances;
+
+    assert_eq!(plants.len(), trees.len());
+    let heights: Vec<f64> = SPECIES
+        .iter()
+        .flat_map(|species| species.heights)
+        .copied()
+        .collect();
+    for tree in trees {
+        let plant = plants
+            .iter()
+            .find(|plant| plant.position().distance(tree.position.as_dvec2()) < 0.02)
+            .expect("a known tree is missing");
+        let height = heights[usize::from(plant.variant)] * f64::from(plant.scale());
+        assert!(
+            (height / f64::from(tree.height) - 1.0).abs() < 0.15,
+            "{height} of {}",
+            tree.height
+        );
+    }
+}
+
+#[test]
+fn a_known_tree_does_not_hang_over_the_track() {
+    let (track_file, track, ground_track) = test_route();
+    let obstacles = Obstacles::new(&track_file, &track, &SceneryFile::empty());
+    let planter = Planter::new(&[], obstacles);
+    // The first track runs along the western edge of the tile.
+    let mut tile = displayed_tile(TileCoordinates { east: 0, south: -1 }, &ground_track);
+    let mut count_at = |east: f32| {
+        let tree = KnownTree {
+            position: glam::Vec2::new(east, 780.0),
+            height: 15.0,
+        };
+        tile.land = Some(Arc::new(TileLand {
+            trees: Some(vec![tree]),
+            ..TileLand::default()
+        }));
+        planter.plant(&tile, None).instances.len()
+    };
+    assert_eq!(count_at(5.0), 0);
+    assert_eq!(count_at(30.0), 1);
 }
 
 #[test]
@@ -471,6 +541,7 @@ fn grass_follows_the_photo_and_leaves_roads_and_ballast_bare() {
             DVec2::new(62.5, -187.5),
         );
         assert_eq!(count_between(&beside_track, 0.0, 2.65), 0);
-        assert!(count_between(&beside_track, 8.0, 60.0) > 20);
+        // Beyond the verge, so even a ground is a field.
+        assert!(count_between(&beside_track, 8.0, 14.0) > 5);
     }
 }

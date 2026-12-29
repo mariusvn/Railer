@@ -6,6 +6,7 @@ use texpresso::{Algorithm, Format, Params};
 
 use super::displayed::DisplayedTile;
 use super::ground_track::Piece;
+use super::land::LAND_SIDE;
 use super::{SAMPLE_SPACING, finest_level, for_each_row};
 
 /// Metres. The water looks the same beyond.
@@ -32,6 +33,13 @@ pub struct TileTextures {
     pub image: Option<AerialImage>,
     /// From 0 in the country to 1 between houses. Empty until `set_town_shares`.
     pub town_shares: Vec<u8>,
+    /// Plants, scrub, open and hard ground, `LAND_SIDE` rows from north to south. Empty until
+    /// `set_ground_shares`.
+    pub ground_shares: Vec<[u8; 4]>,
+    /// Material and direction of the rows, `LAND_SIDE` rows from north to south, one level only.
+    /// How worn it is comes last but one: see `TileGrass::ground_materials`. Empty until
+    /// `set_ground_materials`.
+    pub ground_materials: Vec<[u8; 4]>,
 }
 
 pub struct AerialImage {
@@ -142,6 +150,8 @@ impl TileTextures {
             surroundings,
             image,
             town_shares: Vec::new(),
+            ground_shares: Vec::new(),
+            ground_materials: Vec::new(),
         }
     }
 
@@ -154,6 +164,21 @@ impl TileTextures {
                     (texels.iter().copied().map(u32::from).sum::<u32>() / 4) as u8
                 });
         }
+    }
+
+    /// From `TileGrass::ground_materials`.
+    pub fn set_ground_materials(&mut self, materials: &[[u8; 4]]) {
+        self.ground_materials = materials.to_vec();
+    }
+
+    /// From `TileGrass::ground_shares`: what the ground is depends on the areas and the buildings too.
+    pub fn set_ground_shares(&mut self, shares: &[[u8; 4]]) {
+        self.ground_shares = with_smaller_levels(shares.to_vec(), LAND_SIDE, |texels| {
+            [0, 1, 2, 3].map(|channel| {
+                let sum: u32 = texels.iter().map(|texel| u32::from(texel[channel])).sum();
+                (sum / 4) as u8
+            })
+        });
     }
 }
 

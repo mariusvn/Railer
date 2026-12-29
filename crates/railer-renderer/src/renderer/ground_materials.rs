@@ -22,6 +22,9 @@ struct Layer {
     name: &'static str,
     /// Metres that the texture covers. A whole number of them fits in a tile of 1 km.
     period: f32,
+    /// Metres between its lowest and its highest points, for the parallax and the small shadows of the
+    /// ground. 0 without them.
+    relief: f32,
     /// The average colour in sRGB, shown when the textures are missing.
     plain_color: [u8; 3],
 }
@@ -30,27 +33,42 @@ const fn layer(name: &'static str, period: f32, plain_color: [u8; 3]) -> Layer {
     Layer {
         name,
         period,
+        relief: 0.0,
         plain_color,
     }
 }
 
+impl Layer {
+    const fn with_relief(self, relief: f32) -> Self {
+        Self { relief, ..self }
+    }
+}
+
 /// The order must match shaders/ground_materials.wgsl, and the periods generate.py.
-const LAYERS: [Layer; 15] = [
+const LAYERS: [Layer; 23] = [
     layer("ballast", 2.0, [113, 111, 107]),
     layer("concrete_sleeper", 1.0, [162, 154, 143]),
     layer("rail", 5.0, [203, 203, 203]),
-    layer("dry_grass", 2.5, [113, 107, 82]),
-    layer("garrigue_soil", 4.0, [142, 121, 101]),
-    layer("limestone", 5.0, [155, 151, 143]),
+    layer("dry_grass", 2.5, [113, 107, 82]).with_relief(0.04),
+    layer("garrigue_soil", 4.0, [142, 121, 101]).with_relief(0.06),
+    layer("limestone", 5.0, [155, 151, 143]).with_relief(0.12),
     layer("sand", 2.0, [170, 158, 137]),
-    layer("salt_marsh", 5.0, [110, 105, 92]),
-    layer("field_soil", 4.0, [141, 125, 106]),
-    layer("gravel_path", 2.0, [142, 136, 125]),
+    layer("salt_marsh", 5.0, [110, 105, 92]).with_relief(0.05),
+    layer("field_soil", 4.0, [141, 125, 106]).with_relief(0.08),
+    layer("gravel_path", 2.0, [142, 136, 125]).with_relief(0.025),
     layer("asphalt", 2.5, [99, 98, 96]),
     layer("old_asphalt", 5.0, [126, 123, 117]),
     layer("concrete_slabs", 4.0, [164, 159, 149]),
     layer("paving_stones", 2.5, [150, 143, 132]),
     layer("water_ripples", 5.0, [39, 39, 39]),
+    layer("ploughed_soil", 4.0, [120, 104, 88]).with_relief(0.13),
+    layer("crop_rows", 2.5, [150, 134, 104]).with_relief(0.05),
+    layer("meadow", 2.5, [112, 108, 76]).with_relief(0.04),
+    layer("withered_grass", 2.0, [140, 126, 98]).with_relief(0.04),
+    layer("green_grass", 1.25, [88, 96, 62]).with_relief(0.04),
+    layer("leaf_litter", 2.5, [96, 84, 64]).with_relief(0.04),
+    layer("pine_litter", 2.0, [116, 94, 72]).with_relief(0.03),
+    layer("stony_soil", 3.125, [136, 120, 100]).with_relief(0.07),
 ];
 const RAIL_LAYER: u32 = 2;
 
@@ -79,7 +97,7 @@ impl GroundMaterials {
             MaterialLayers::load(device, "the ground", Path::new(DIRECTORY), &layers)
                 .upload(device, queue);
         let sampler = create_material_sampler(device);
-        let sizes = LAYERS.map(|layer| [layer.period, 0.0, 0.0, 0.0]);
+        let sizes = LAYERS.map(|layer| [layer.period, layer.relief, 0.0, 0.0]);
         let size_buffer = device.create_buffer_init(&BufferInitDescriptor {
             label: Some("ground materials"),
             contents: bytemuck::cast_slice(&sizes),

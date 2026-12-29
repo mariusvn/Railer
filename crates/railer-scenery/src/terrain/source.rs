@@ -158,6 +158,15 @@ impl TerrainSource {
         if displayed.intervals == FINEST_INTERVALS {
             displayed.paving = self.paving.of_tile(coordinates, layers).map(Arc::new);
         }
+        // A tile stays usable without its maps.
+        displayed.land = self
+            .folder
+            .read_land(coordinates)
+            .unwrap_or_else(|error| {
+                log::error!("the photo replaces the land cover: {error:#}");
+                None
+            })
+            .map(Arc::new);
         let earthworks = if self.is_flat {
             Vec::new()
         } else {

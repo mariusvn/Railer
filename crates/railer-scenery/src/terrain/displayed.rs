@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use glam::DVec2;
 
 use super::ground_track::{Contact, EarthworkSlopes, GroundTrack, INFLUENCE, Piece, TunnelOpening};
+use super::land::TileLand;
 use super::layers::TerrainLayers;
 use super::natural::{NaturalTile, natural_heights};
 use super::paving::TilePaving;
@@ -73,6 +74,8 @@ pub struct DisplayedTile {
     pub openings: Vec<TunnelOpening>,
     /// Only for the most detailed tiles.
     pub paving: Option<Arc<TilePaving>>,
+    /// Nothing where no map was imported.
+    pub land: Option<Arc<TileLand>>,
 }
 
 /// Where the samples and the blocks of one level of detail are.
@@ -197,6 +200,7 @@ impl DisplayedTile {
             water_depths,
             openings: Vec::new(),
             paving: None,
+            land: None,
         }
     }
 

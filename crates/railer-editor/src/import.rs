@@ -10,11 +10,11 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 
 use anyhow::{Context, ensure};
-use glam::{DVec2, dvec2};
+use glam::{DVec2, Vec2, dvec2};
 use railer_import::{
     Area, Converter, Downloader, ElevationContent, ElevationGrid, FeatureContent, ImportedFeatures,
-    Source, SourceFile, SourceKind, Surface, import_elevation, import_features, import_image,
-    is_downloaded, raster_addresses,
+    LandCover, Source, SourceFile, SourceKind, Surface, import_elevation, import_features,
+    import_image, import_land_cover, is_downloaded, raster_addresses,
 };
 use railer_sim::format::read_file;
 use railer_sim::format::route::Projection;
@@ -25,8 +25,9 @@ use super::layers::{Layer, LayerData, found_text, short_reason};
 use super::workspace::ImportRequest;
 use railer_play::simulation::ensure_content_name;
 use railer_scenery::terrain::{
-    Elevation, FINEST_INTERVALS, GroundSurface, PavedArea, PavedSource, Road, TILE_SIZE,
-    TerrainFolder, TileCoordinates, WaterShapes, build_natural_tiles,
+    Elevation, FINEST_INTERVALS, GroundSurface, KnownTree, LAND_SIDE, LandKind, PavedArea,
+    PavedSource, Road, TILE_SIZE, TerrainFolder, TileCoordinates, TileLand, WaterShapes,
+    build_natural_tiles,
 };
 
 const SOURCE_FOLDER: &str = "content/sources";
@@ -72,6 +73,18 @@ const OLD_ROAD_IMPORTANCE: u8 = 5;
 /// Bytes per pixel.
 const ELEVATION_SIZE: f64 = 4.0;
 const IMAGE_SIZE: f64 = 0.22;
+/// A few flat colours compress well.
+const LAND_COVER_SIZE: f64 = 0.05;
+/// Metres above the ground. Lower is not a tree, higher is a mast or a crane.
+const TREE_HEIGHTS: std::ops::RangeInclusive<f32> = 1.2..=35.0;
+/// Metres. A top that differs this little from all around it is a roof or a bridge deck.
+const FLAT_DIFFERENCE: f32 = 0.25;
+/// Radius of the crown of the plant models, as a share of their height, and its limits in metres.
+const CROWN_SHARE: f32 = 0.45;
+const SMALLEST_CROWN: f32 = 2.0;
+const LARGEST_CROWN: f32 = 5.5;
+/// Real crowns can be this many times wider, with lower edges.
+const CROWN_EDGE: f64 = 1.5;
 /// Before the track is laid, tiles are counted along a straight line, which is shorter.
 const STRAIGHT_LINE_EXCESS: f64 = 1.2;
 
@@ -353,7 +366,9 @@ fn downloaded_sources(cache: &Path) -> BTreeSet<String> {
 fn is_wms(source: &Source) -> bool {
     matches!(
         source.kind,
-        SourceKind::WmsImage { .. } | SourceKind::WmsElevation { .. }
+        SourceKind::WmsImage { .. }
+            | SourceKind::WmsLandCover { .. }
+            | SourceKind::WmsElevation { .. }
     )
 }
 
@@ -373,6 +388,19 @@ fn is_raster(source: &Source) -> bool {
 
 fn is_detailed_elevation(source: &Source) -> bool {
     matches!(source.kind, SourceKind::WmsElevation { pixel_size, .. } if pixel_size < LARGEST_DETAILED_PIXEL)
+}
+
+/// Along one side of a tile, for the maps that are written to its land file.
+fn land_steps(source: &Source) -> Option<usize> {
+    match source.kind {
+        SourceKind::WmsLandCover { .. } => Some(LAND_SIDE),
+        SourceKind::WmsElevation { .. } | SourceKind::GeoTiffElevation
+            if source.elevation == ElevationContent::HeightAboveGround =>
+        {
+            Some(FINEST_INTERVALS)
+        }
+        _ => None,
+    }
 }
 
 /// Of data that is downloaded in one piece or by pages. `None` when nothing tells.
@@ -417,8 +445,9 @@ fn raster_megabytes(
     projection: &Projection,
     reads: &[RasterRead],
 ) -> anyhow::Result<f64> {
-    let (SourceKind::WmsImage { tile_pixels, .. } | SourceKind::WmsElevation { tile_pixels, .. }) =
-        source.kind
+    let (SourceKind::WmsImage { tile_pixels, .. }
+    | SourceKind::WmsLandCover { tile_pixels, .. }
+    | SourceKind::WmsElevation { tile_pixels, .. }) = source.kind
     else {
         return Ok(0.0);
     };
@@ -435,6 +464,8 @@ fn raster_megabytes(
     addresses.retain(|address| !is_downloaded(cache, address));
     let bytes_per_pixel = if is_image(source) {
         IMAGE_SIZE
+    } else if matches!(source.kind, SourceKind::WmsLandCover { .. }) {
+        LAND_COVER_SIZE
     } else {
         ELEVATION_SIZE
     };
@@ -538,7 +569,7 @@ impl RasterRead {
     }
 }
 
-/// Everything the terrain needs from an image or an elevation, the most detailed first.
+/// Everything the terrain needs from an image, a map or an elevation, the most detailed first.
 fn raster_reads(
     source: &Source,
     tiles: &BTreeMap<TileCoordinates, f64>,
@@ -547,12 +578,15 @@ fn raster_reads(
     if !is_raster(source) {
         return Vec::new();
     }
-    if is_detailed_elevation(source) {
-        return tiles_within(tiles, TRACKSIDE)
+    let one_per_tile = land_steps(source)
+        .map(|steps_per_tile| (corridor, steps_per_tile))
+        .or_else(|| is_detailed_elevation(source).then_some((TRACKSIDE, FINEST_INTERVALS)));
+    if let Some((largest_distance, steps_per_tile)) = one_per_tile {
+        return tiles_within(tiles, largest_distance)
             .into_iter()
             .map(|tile| RasterRead {
                 tiles: vec![tile],
-                steps_per_tile: FINEST_INTERVALS,
+                steps_per_tile,
             })
             .collect();
     }
@@ -844,6 +878,19 @@ impl Worker {
             self.read_all(index, &reads, |read| self.read_images(source, read))?;
             return Ok(LayerData::Images(tiles.keys().copied().collect()));
         }
+        if matches!(source.kind, SourceKind::WmsLandCover { .. }) {
+            let mapped = self.read_all(index, &reads, |read| self.read_land_cover(source, read))?;
+            return Ok(LayerData::LandCover(
+                mapped.into_iter().filter(|&is_mapped| is_mapped).count(),
+            ));
+        }
+        if land_steps(source).is_some() {
+            let tree_counts = self.read_all(index, &reads, |read| self.read_trees(source, read))?;
+            return Ok(LayerData::Trees {
+                tile_count: tree_counts.iter().flatten().count(),
+                tree_count: tree_counts.iter().flatten().sum(),
+            });
+        }
         let grids = self.read_all(index, &reads, |read| {
             import_elevation(
                 &self.downloader,
@@ -881,6 +928,63 @@ impl Worker {
             folder.write_image(tile, side as u32, &pixels)?;
         }
         Ok(())
+    }
+
+    /// Whether the map says something of the tile. Assumed when nothing has to be written.
+    fn read_land_cover(&self, source: &Source, read: &RasterRead) -> anyhow::Result<bool> {
+        let Some(folder) = &self.terrain_folder else {
+            return Ok(true);
+        };
+        let tile = read.tiles[0];
+        let grid = import_land_cover(
+            &self.downloader,
+            source,
+            &self.plan.projection,
+            &tile_area(tile),
+            read.spacing(),
+        )?;
+        let is_mapped = grid.pixels.iter().any(Option::is_some);
+        let kinds = if is_mapped {
+            grid.pixels.into_iter().map(land_kind).collect()
+        } else {
+            Vec::new()
+        };
+        let existing = folder.read_land(tile)?;
+        if is_mapped || existing.is_some() {
+            let land = TileLand {
+                kinds,
+                ..existing.unwrap_or_default()
+            };
+            folder.write_land(tile, &land)?;
+        }
+        Ok(is_mapped)
+    }
+
+    /// The number of trees of the tile, `None` when its heights are mostly unknown.
+    fn read_trees(&self, source: &Source, read: &RasterRead) -> anyhow::Result<Option<usize>> {
+        let Some(folder) = &self.terrain_folder else {
+            return Ok(Some(0));
+        };
+        let tile = read.tiles[0];
+        let grid = import_elevation(
+            &self.downloader,
+            source,
+            &self.plan.projection,
+            &tile_area(tile),
+            read.spacing(),
+        )?;
+        let hole_count = grid.heights.iter().filter(|height| height.is_nan()).count();
+        if hole_count > grid.heights.len() / 2 {
+            return Ok(None);
+        }
+        let trees = find_trees(&grid);
+        let tree_count = trees.len();
+        let land = TileLand {
+            trees: Some(trees),
+            ..folder.read_land(tile)?.unwrap_or_default()
+        };
+        folder.write_land(tile, &land)?;
+        Ok(Some(tree_count))
     }
 
     /// Several places at once, so that one slow answer does not hold back all the others.
@@ -946,6 +1050,102 @@ fn enclosing_area(tiles: &[TileCoordinates]) -> Area {
             north: first.north.max(second.north),
         })
         .expect("data is read for one tile or more")
+}
+
+fn land_kind(cover: Option<LandCover>) -> LandKind {
+    match cover {
+        None => LandKind::Unknown,
+        Some(LandCover::Crop) => LandKind::Crop,
+        Some(LandCover::PloughedField) => LandKind::PloughedField,
+        Some(LandCover::Grass) => LandKind::Grass,
+        Some(LandCover::Vineyard) => LandKind::Vineyard,
+        Some(LandCover::Scrub) => LandKind::Scrub,
+        Some(LandCover::Broadleaved) => LandKind::Broadleaved,
+        Some(LandCover::Conifer) => LandKind::Conifer,
+        Some(LandCover::BareGround) => LandKind::BareGround,
+        Some(LandCover::Sealed) => LandKind::Sealed,
+        Some(LandCover::Water) => LandKind::Water,
+    }
+}
+
+/// Enough trees for their crowns to cover what stands above the ground of one tile, the highest
+/// first. The tops alone would leave gaps: the crowns of a real wood are wider than those of the
+/// models.
+// shortcut: a crown cut by an edge of the tile can give a second tree in the next one; read a margin
+// around the tile if it shows.
+fn find_trees(grid: &ElevationGrid) -> Vec<KnownTree> {
+    let (columns, rows) = (grid.columns, grid.rows);
+    let height_at = |index: usize| {
+        let height = grid.heights[index];
+        if TREE_HEIGHTS.contains(&height) {
+            height
+        } else {
+            0.0
+        }
+    };
+    let [one_metre, two_metres] =
+        [1.0, 2.0].map(|metres: f64| (metres / grid.spacing).round().max(1.0) as isize);
+    // Roofs and bridge decks.
+    let is_flat = |column: usize, row: usize, top: f32| {
+        [one_metre, two_metres].into_iter().all(|reach| {
+            [(-reach, 0), (reach, 0), (0, -reach), (0, reach)]
+                .into_iter()
+                .all(|(across, down)| {
+                    let near_column = column.saturating_add_signed(across).min(columns - 1);
+                    let near_row = row.saturating_add_signed(down).min(rows - 1);
+                    (height_at(near_row * columns + near_column) - top).abs() < FLAT_DIFFERENCE
+                })
+        })
+    };
+
+    // The east and south edges belong to the next tiles.
+    let mut candidates: Vec<usize> = (0..rows - 1)
+        .flat_map(|row| (0..columns - 1).map(move |column| row * columns + column))
+        .filter(|&index| height_at(index) > 0.0)
+        .collect();
+    candidates.sort_by(|&first, &second| {
+        height_at(second)
+            .total_cmp(&height_at(first))
+            .then(first.cmp(&second))
+    });
+    let mut is_covered = vec![false; grid.heights.len()];
+    let mut trees = Vec::new();
+    for index in candidates {
+        if is_covered[index] {
+            continue;
+        }
+        let (row, column) = (index / columns, index % columns);
+        let top = height_at(index);
+        let is_plate = is_flat(column, row, top);
+        let crown =
+            f64::from((CROWN_SHARE * top).clamp(SMALLEST_CROWN, LARGEST_CROWN)) / grid.spacing;
+        let reach = (crown * CROWN_EDGE) as usize;
+        let mut touches_plate = false;
+        for near_row in row.saturating_sub(reach)..(row + reach + 1).min(rows) {
+            for near_column in column.saturating_sub(reach)..(column + reach + 1).min(columns) {
+                let near = near_row * columns + near_column;
+                let (across, down) = (near_column.abs_diff(column), near_row.abs_diff(row));
+                let distance = ((across * across + down * down) as f64).sqrt();
+                // The low edge of a wide crown is not another tree.
+                if distance <= crown
+                    || distance <= crown * CROWN_EDGE && height_at(near) < 0.6 * top
+                {
+                    is_covered[near] = true;
+                }
+                // The corner of a roof is not flat: the flat places near it tell.
+                touches_plate |= distance <= crown * CROWN_EDGE
+                    && (height_at(near) - top).abs() < FLAT_DIFFERENCE
+                    && is_flat(near_column, near_row, top);
+            }
+        }
+        if !is_plate && !touches_plate {
+            trees.push(KnownTree {
+                position: Vec2::new(column as f32, row as f32) * grid.spacing as f32,
+                height: top,
+            });
+        }
+    }
+    trees
 }
 
 /// In the axes of the world.
@@ -1061,4 +1261,42 @@ fn write_natural_terrain(
     build_natural_tiles(&elevations, water, &wanted, |tile, content| {
         folder.write_natural(tile, &content)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trees_are_found_and_roofs_are_not() {
+        let side = 25;
+        let heights = (0..side * side)
+            .map(|index| {
+                let place = dvec2((index % side) as f64, (index / side) as f64);
+                let crown = 8.0 - 1.5 * place.distance(dvec2(5.0, 5.0));
+                if (12.0..=20.0).contains(&place.x) && (12.0..=20.0).contains(&place.y) {
+                    6.0
+                } else if place == dvec2(20.0, 4.0) {
+                    50.0
+                } else if place == dvec2(4.0, 20.0) {
+                    f32::NAN
+                } else {
+                    crown.max(0.0) as f32
+                }
+            })
+            .collect();
+        let grid = ElevationGrid {
+            west: 0.0,
+            north: 0.0,
+            spacing: 1.0,
+            columns: side,
+            rows: side,
+            heights,
+        };
+        let tree = KnownTree {
+            position: Vec2::new(5.0, 5.0),
+            height: 8.0,
+        };
+        assert_eq!(find_trees(&grid), [tree]);
+    }
 }

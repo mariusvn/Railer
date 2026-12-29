@@ -262,10 +262,13 @@ def halved(values):
 def images_of(name):
     """The colour and the surface images of each level, on 8 bits."""
     draw, period_metres, relief_metres, _ = materials[name]
-    color, height, roughness = draw(np.random.default_rng(zlib.crc32(name.encode())))
-    if relief_metres is None:
-        relief_metres, height = np.ptp(height), spread(height)
-    normal = surface_normals(height, period_metres, relief_metres)
+    color, height, roughness, *scanned_normal = draw(np.random.default_rng(zlib.crc32(name.encode())))
+    if scanned_normal:
+        normal = scanned_normal[0]
+    else:
+        if relief_metres is None:
+            relief_metres, height = np.ptp(height), spread(height)
+        normal = surface_normals(height, period_metres, relief_metres)
     color_images, surface_images = [], []
     while True:
         length = np.linalg.norm(normal, axis=-1, keepdims=True)

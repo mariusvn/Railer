@@ -18,9 +18,12 @@ use super::grass::GRASS_CORRIDOR;
 use super::grass_cover::{GroundPhoto, TOWN_REACH, TileGrass, town_shares};
 use super::noise::{RandomValues, hash, smooth_noise};
 use super::obstacles::{Obstacles, bounds, edges, is_surrounded, to_world};
-use super::species::{KINDS, PlantKind, SPECIES, first_variant, species_index};
+use super::species::{
+    KINDS, PlantKind, SPECIES, TREES_BY_LAND, UNSEEN_BY_HEIGHT_MAPS, first_variant, species_index,
+};
 use crate::terrain::{
-    DisplayedTile, TILE_SIZE, TOWN_SIDE, TerrainLayers, TileCoordinates, TilePaving, finest_level,
+    DisplayedTile, KnownTree, LandKind, TILE_SIZE, TOWN_SIDE, TerrainLayers, TileCoordinates,
+    TileLand, TilePaving, finest_level,
 };
 
 /// Along one side of a tile. Cells are what the renderer draws or skips at once.
@@ -46,6 +49,15 @@ const MOST_BANDS: f64 = 1024.0;
 const LARGEST_PAVED_BUILDING: f64 = 2000.0;
 /// Between the plants of a species named directly.
 const USUAL_GRASS_SHARE: f64 = 0.7;
+/// Metres. Walls only see this much of the crown of a real tree: those beside houses stay. The tracks
+/// and the view of the signals see it whole.
+const WIDEST_KNOWN_CROWN: f64 = 1.5;
+/// Scales of a model that still look like the plant.
+const NATURAL_SCALES: (f64, f64) = (0.6, 1.45);
+/// Metres. Higher on paved ground, a height map has found a roof, a bridge or a mast.
+const TALLEST_STREET_TREE: f64 = 20.0;
+/// Metres. Lower in a vineyard, a height map has found the vine itself.
+const LOWEST_VINEYARD_TREE: f64 = 2.5;
 
 /// One plant, as the graphics card reads it. Must match shaders/vegetation.wgsl.
 #[repr(C)]
@@ -222,8 +234,13 @@ impl Planter {
             .cloned()
             .collect();
 
+        let known_land = tile
+            .land
+            .as_deref()
+            .and_then(|land| Some((land, land.trees.as_deref()?)));
+
         // Among all the buildings of a village, a plant only looks at those of its cell.
-        let cell_obstacles: Vec<Obstacles> = if areas.is_empty() {
+        let cell_obstacles: Vec<Obstacles> = if areas.is_empty() && known_land.is_none() {
             Vec::new()
         } else {
             (0..PLANT_CELLS_PER_SIDE.pow(2))
@@ -241,6 +258,15 @@ impl Planter {
             .has_clearing(ClearedKind::Plants)
             .then_some(&*self.layers);
 
+        // At random, unless the trees of the tile are known.
+        let is_planted = |area: &PlantedArea, group: &PlantGroup, species: usize| {
+            (has_low_plants || !area.is_imported || SPECIES[species].is_tall)
+                && (known_land.is_none()
+                    || !area.is_imported
+                    || group.row_spacing.is_some()
+                    || UNSEEN_BY_HEIGHT_MAPS.contains(&SPECIES[species].name))
+        };
+
         let mut plants = Vec::new();
         for (index, area) in areas.iter().enumerate() {
             let low = area.low.max(corner);
@@ -253,14 +279,16 @@ impl Planter {
                 })
                 .map(Arc::as_ref)
                 .collect();
-            let is_planted =
-                |species: usize| has_low_plants || !area.is_imported || SPECIES[species].is_tall;
             for (group_index, group) in (0..).zip(&area.groups) {
-                if !group.mix.iter().any(|(species, _)| is_planted(*species)) {
+                if !group
+                    .mix
+                    .iter()
+                    .any(|(species, _)| is_planted(area, group, *species))
+                {
                     continue;
                 }
                 area.candidates(group, group_index, low, high, |candidate| {
-                    if is_planted(candidate.species) {
+                    if is_planted(area, group, candidate.species) {
                         plants.extend(place(
                             candidate,
                             area,
@@ -271,6 +299,29 @@ impl Planter {
                         ));
                     }
                 });
+            }
+        }
+        if let Some((land, trees)) = known_land {
+            for tree in trees {
+                let position = corner + tree.position.as_dvec2();
+                let area = areas.iter().find(|area| area.contains(position));
+                // What is still planted there already stands for its trees.
+                let is_taken = area.is_some_and(|area| {
+                    area.groups.iter().any(|group| {
+                        group
+                            .mix
+                            .iter()
+                            .any(|(species, _)| is_planted(area, group, *species))
+                    })
+                });
+                if is_taken {
+                    continue;
+                }
+                plants.extend(
+                    known_tree(tree, land, area.map(Arc::as_ref), tile)
+                        .filter(|plant| has_low_plants || SPECIES[plant.species].is_tall)
+                        .and_then(|plant| grow(plant, tile, &cell_obstacles, clearing)),
+                );
             }
         }
         let (instances, cells) = sort_into_cells(plants);
@@ -625,9 +676,24 @@ fn clumping(position: DVec2, seed: i64) -> f64 {
     progress * progress * (3.0 - 2.0 * progress)
 }
 
-/// Nothing when it falls in another tile, out of the area, in one that covers it, in water, on
-/// paved ground, on an obstacle or where `clearing` removes plants. There are obstacles for each cell
-/// of the tile.
+/// A plant of which only the place remains to be checked.
+struct Sapling {
+    position: DVec2,
+    species: usize,
+    /// Among those of the species.
+    variant: usize,
+    scale: f64,
+    /// Metres.
+    crown_radius: f64,
+    /// Metres of it that walls and platforms see.
+    radius_at_walls: f64,
+    /// Radians, when it is not free.
+    heading: Option<f64>,
+    random: RandomValues,
+}
+
+/// Nothing when it falls in another tile, out of the area, in one that covers it, or where `grow`
+/// refuses it.
 fn place(
     candidate: Candidate,
     area: &PlantedArea,
@@ -648,6 +714,121 @@ fn place(
     {
         return None;
     }
+    let species = &SPECIES[index];
+    let scale =
+        species.smallest_scale + (species.largest_scale - species.smallest_scale) * random.draw();
+    let sapling = Sapling {
+        position,
+        species: index,
+        variant: (random.draw() * species.variant_count as f64) as usize,
+        scale,
+        crown_radius: species.crown_radius * scale,
+        radius_at_walls: species.crown_radius * scale,
+        heading,
+        random,
+    };
+    grow(sapling, tile, obstacles, clearing)
+}
+
+/// The model and the size that look the most like a tree of a height map. `area` is the imported one
+/// that contains it, if any. Nothing when what was found is not a tree.
+fn known_tree(
+    tree: &KnownTree,
+    land: &TileLand,
+    area: Option<&PlantedArea>,
+    tile: &DisplayedTile,
+) -> Option<Sapling> {
+    let from_corner = tree.position.as_dvec2();
+    let height = f64::from(tree.height);
+    let kind = land.kind_at(from_corner);
+    match kind {
+        LandKind::Water => return None,
+        LandKind::Sealed if height > TALLEST_STREET_TREE => return None,
+        LandKind::Vineyard if height < LOWEST_VINEYARD_TREE => return None,
+        _ => {}
+    }
+    let listed = |wanted: LandKind| {
+        let (_, mix) = TREES_BY_LAND.iter().find(|(kind, _)| *kind == wanted)?;
+        let species = mix
+            .iter()
+            .filter_map(|&(name, share)| Some((species_index(name)?, share)));
+        Some(species.collect::<Vec<_>>())
+    };
+    let of_area = || {
+        let groups = area?.groups.iter();
+        Some(groups.flat_map(|group| group.mix.iter().copied()).collect())
+    };
+    let mix = (kind != LandKind::Unknown)
+        .then(|| listed(kind))
+        .flatten()
+        .or_else(of_area)
+        .or_else(|| listed(LandKind::Unknown))?;
+
+    let centimetres = (from_corner * 100.0).round();
+    let mut random = RandomValues::new(hash([
+        i64::from(tile.coordinates.east),
+        i64::from(tile.coordinates.south),
+        centimetres.x as i64,
+        centimetres.y as i64,
+    ]));
+    // Index of the species, of its variant, the scale that gives the height, and the share.
+    let models: Vec<(usize, usize, f64, f64)> = mix
+        .iter()
+        .flat_map(|&(index, share)| {
+            let heights = SPECIES[index].heights;
+            (0..).zip(heights).map(move |(variant, model)| {
+                (index, variant, height / model, share / heights.len() as f64)
+            })
+        })
+        .collect();
+    let (smallest, largest) = NATURAL_SCALES;
+    let distortion = |scale: f64| (scale - scale.clamp(smallest, largest)).abs();
+    let fitting: Vec<_> = models
+        .iter()
+        .filter(|model| (smallest..=largest).contains(&model.2))
+        .collect();
+    let mut remaining = random.draw() * fitting.iter().map(|model| model.3).sum::<f64>();
+    let drawn = fitting.into_iter().find(|model| {
+        remaining -= model.3;
+        remaining < 0.0
+    });
+    let &(index, variant, scale, _) = drawn.or_else(|| {
+        models
+            .iter()
+            .min_by(|first, second| distortion(first.2).total_cmp(&distortion(second.2)))
+    })?;
+    let scale = scale.clamp(0.5, 1.5);
+    let crown_radius = SPECIES[index].crown_radius * scale;
+    Some(Sapling {
+        position: tile.coordinates.corner() + from_corner,
+        species: index,
+        variant,
+        scale,
+        crown_radius,
+        radius_at_walls: crown_radius.min(WIDEST_KNOWN_CROWN),
+        heading: None,
+        random,
+    })
+}
+
+/// Nothing in water, on paved ground, on an obstacle or where `clearing` removes plants. There are
+/// obstacles for each cell of the tile.
+fn grow(
+    sapling: Sapling,
+    tile: &DisplayedTile,
+    obstacles: &[Obstacles],
+    clearing: Option<&TerrainLayers>,
+) -> Option<PlantInstance> {
+    let Sapling {
+        position,
+        species: index,
+        variant,
+        scale,
+        crown_radius,
+        radius_at_walls,
+        heading,
+        mut random,
+    } = sapling;
     let from_corner = position - tile.coordinates.corner();
     let is_paved = |paving: &Arc<TilePaving>| paving.edge_distance(from_corner) > 0.0;
     if tile.paving.as_ref().is_some_and(is_paved) {
@@ -656,19 +837,19 @@ fn place(
     let [column, row] = (from_corner / PLANT_CELL_SIZE)
         .to_array()
         .map(|cell| (cell as usize).min(PLANT_CELLS_PER_SIDE - 1));
-    let species = &SPECIES[index];
-    let scale =
-        species.smallest_scale + (species.largest_scale - species.smallest_scale) * random.draw();
-    if water_depth(tile, position) > species.deepest_water
-        || !obstacles[row * PLANT_CELLS_PER_SIDE + column]
-            .is_free(position, species.crown_radius * scale)
+    if water_depth(tile, position) > SPECIES[index].deepest_water
+        || !obstacles[row * PLANT_CELLS_PER_SIDE + column].is_free(
+            position,
+            crown_radius,
+            radius_at_walls,
+        )
         || clearing.is_some_and(|layers| layers.clears(ClearedKind::Plants, position))
     {
         return None;
     }
     let height = tile.height_at(finest_level(tile.intervals), position)? - tile.base;
     let to_byte = |share: f64| (share * 256.0) as u8;
-    let variant = first_variant(index) + (random.draw() * species.variant_count as f64) as usize;
+    let variant = first_variant(index) + variant;
     let rank = to_byte(random.draw());
     let turn = heading.map_or_else(|| random.draw(), |angle| (angle / TAU).rem_euclid(1.0));
     Some(PlantInstance {

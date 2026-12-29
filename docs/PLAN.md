@@ -219,6 +219,8 @@ Any other format is first converted to GeoTIFF or GeoJSON. A source file sometim
 | Ordinary buildings | IGN, BD TOPO | Footprint and height |
 | Woods, hedges, garrigue, vineyards, orchards | IGN, BD TOPO | 1,056 areas in 56 km² around Frontignan. No marshes |
 | Reed beds and salt marshes | OpenStreetMap, wetlands | 66 areas between Sète and Palavas |
+| What covers the ground | IGN, CoSIA | Drawn by AI from aerial photos: fields, vineyards, grass, scrub, woods, bare and sealed ground. Written in `tile_*.land`. Without it, or in a country that has none, the photo decides |
+| Each tree and bush | IGN, LiDAR HD MNH | Place and height, in the same files. Without it, woods and hedges are planted at random |
 | Roads and paths | IGN, BD TOPO | About 10,100 in 111 km² from Vic-Mireval to Sète, with width, lanes and importance. Those on bridges and in tunnels are left out |
 | Car parks | IGN, BD TOPO, and OpenStreetMap | 76 and about 270 in the same area. Neither gives the direction of the bays |
 | Forecourts and squares | OpenStreetMap | Often with their surface: the forecourt of Sète is in concrete. The quays are not mapped |

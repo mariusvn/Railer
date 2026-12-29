@@ -1,4 +1,4 @@
-//! Elevation and images, resampled to a regular grid of the route.
+//! Elevation, images and land cover maps, resampled to a regular grid of the route.
 
 use std::collections::BTreeSet;
 use std::io::Cursor;
@@ -13,7 +13,7 @@ use tiff::tags::Tag;
 
 use crate::download::Downloader;
 use crate::projection::{Area, Converter};
-use crate::source::{Location, Source, SourceKind};
+use crate::source::{LandCover, Location, Source, SourceKind};
 
 /// Kept low out of respect for public servers.
 const PARALLEL_DOWNLOADS: usize = 4;
@@ -27,6 +27,8 @@ const PLAUSIBLE_ELEVATIONS: std::ops::RangeInclusive<f32> = -1000.0..=10_000.0;
 const CONTROL_STEP: usize = 32;
 /// Below this, a pixel is considered outside the interpolation.
 const LEAST_WEIGHT: f64 = 1e-6;
+/// Per channel, between a pixel of a land cover map and a declared colour.
+const COLOUR_TOLERANCE: u8 = 6;
 /// GeoTIFF key and value stating that coordinates are those of the pixel centres.
 const RASTER_TYPE_KEY: u16 = 1025;
 const PIXEL_IS_POINT: u16 = 2;
@@ -56,6 +58,19 @@ pub struct ImageTile {
     pub rows: usize,
     /// Red, green, blue, alpha. Fully transparent where the source has no data.
     pub pixels: Vec<[u8; 4]>,
+}
+
+/// A land cover map whose pixels fill the area, rows from north to south.
+#[derive(Clone, Debug)]
+pub struct LandCoverGrid {
+    /// North-west corner of the first pixel.
+    pub west: f64,
+    pub north: f64,
+    pub pixel_size: f64,
+    pub columns: usize,
+    pub rows: usize,
+    /// `None` where the source has no data, or a colour without a meaning.
+    pub pixels: Vec<Option<LandCover>>,
 }
 
 /// The points of the route to sample, rows from north to south.
@@ -119,12 +134,7 @@ pub fn import_image(
             ),
             "kind: expected an image"
         );
-        let points = Points {
-            first: dvec2(area.west + 0.5 * pixel_size, area.north - 0.5 * pixel_size),
-            spacing: pixel_size,
-            columns: steps(area.width(), pixel_size)?,
-            rows: steps(area.height(), pixel_size)?,
-        };
+        let points = pixel_centres(area, pixel_size)?;
         let pixels = resample(downloader, source, route, area, &points)?;
         Ok(ImageTile {
             west: area.west,
@@ -136,6 +146,101 @@ pub fn import_image(
         })
     };
     import().with_context(|| format!("source `{}`", source.id))
+}
+
+/// When the area is not a multiple of `pixel_size`, the map goes a little beyond its south-east.
+pub fn import_land_cover(
+    downloader: &Downloader,
+    source: &Source,
+    route: &Projection,
+    area: &Area,
+    pixel_size: f64,
+) -> anyhow::Result<LandCoverGrid> {
+    let import = || -> anyhow::Result<LandCoverGrid> {
+        area.validate()?;
+        ensure!(
+            matches!(source.kind, SourceKind::WmsLandCover { .. }),
+            "kind: expected a land cover map"
+        );
+        let palette = source.palette()?;
+        let points = pixel_centres(area, pixel_size)?;
+        let words: Vec<Word> = resample(downloader, source, route, area, &points)?;
+        Ok(LandCoverGrid {
+            west: area.west,
+            north: area.north,
+            pixel_size,
+            columns: points.columns,
+            rows: points.rows,
+            pixels: without_blends(&words, &palette, points.columns),
+        })
+    };
+    import().with_context(|| format!("source `{}`", source.id))
+}
+
+/// The nearest declared colour, if it is near enough.
+fn match_colour(palette: &[([u8; 3], LandCover)], pixel: [u8; 4]) -> Option<LandCover> {
+    let [red, green, blue, alpha] = pixel;
+    if alpha == 0 {
+        return None;
+    }
+    palette
+        .iter()
+        .map(|&(colour, cover)| {
+            let differences = [
+                colour[0].abs_diff(red),
+                colour[1].abs_diff(green),
+                colour[2].abs_diff(blue),
+            ];
+            (differences, cover)
+        })
+        .filter(|(differences, _)| differences.iter().all(|&gap| gap <= COLOUR_TOLERANCE))
+        .min_by_key(|(differences, _)| differences.iter().map(|&gap| u16::from(gap)).sum::<u16>())
+        .map(|(_, cover)| cover)
+}
+
+/// Services blend colours along the limits when they reduce a map: such a pixel takes the word that
+/// most of its neighbours have. An unknown colour that covers more stays without a word.
+fn without_blends(
+    words: &[Word],
+    palette: &[([u8; 3], LandCover)],
+    columns: usize,
+) -> Vec<Option<LandCover>> {
+    const PASSES: usize = 2;
+    let mut covers: Vec<Option<LandCover>> = words
+        .iter()
+        .map(|word| match_colour(palette, word.0))
+        .collect();
+    let rows = words.len() / columns;
+    for _ in 0..PASSES {
+        let known = covers.clone();
+        for (index, cover) in covers.iter_mut().enumerate() {
+            if cover.is_some() || words[index].is_hole() {
+                continue;
+            }
+            let (row, column) = (index / columns, index % columns);
+            let neighbours: Vec<LandCover> = (row.saturating_sub(1)..(row + 2).min(rows))
+                .flat_map(|row| {
+                    (column.saturating_sub(1)..(column + 2).min(columns))
+                        .map(move |column| row * columns + column)
+                })
+                .filter_map(|near| known[near])
+                .collect();
+            *cover = neighbours
+                .iter()
+                .copied()
+                .max_by_key(|wanted| neighbours.iter().filter(|near| *near == wanted).count());
+        }
+    }
+    covers
+}
+
+fn pixel_centres(area: &Area, pixel_size: f64) -> anyhow::Result<Points> {
+    Ok(Points {
+        first: dvec2(area.west + 0.5 * pixel_size, area.north - 0.5 * pixel_size),
+        spacing: pixel_size,
+        columns: steps(area.width(), pixel_size)?,
+        rows: steps(area.height(), pixel_size)?,
+    })
 }
 
 fn steps(length: f64, spacing: f64) -> anyhow::Result<usize> {
@@ -277,6 +382,41 @@ impl Sample for [u8; 4] {
             .into_rgba8();
         let (columns, rows) = image.dimensions();
         Ok((columns, rows, image.pixels().map(|pixel| pixel.0).collect()))
+    }
+}
+
+/// A pixel of a land cover map. Its colour is a word: the nearest pixel is taken, never a blend.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Word([u8; 4]);
+
+impl Sample for Word {
+    const HOLE: Self = Self([0; 4]);
+
+    fn blend(corners: [Self; 4], weights: [f64; 4]) -> Self {
+        let (nearest, _) = corners
+            .into_iter()
+            .zip(weights)
+            .max_by(|(_, first), (_, second)| first.total_cmp(second))
+            .expect("there are four corners");
+        nearest
+    }
+
+    fn is_hole(&self) -> bool {
+        self.0.is_hole()
+    }
+
+    fn from_tiff(
+        samples: DecodingResult,
+        color_type: ColorType,
+        no_data: Option<f64>,
+    ) -> anyhow::Result<Vec<Self>> {
+        let pixels = <[u8; 4]>::from_tiff(samples, color_type, no_data)?;
+        Ok(pixels.into_iter().map(Self).collect())
+    }
+
+    fn decode_wms_tile(bytes: &[u8], kind: SourceKind) -> anyhow::Result<(u32, u32, Vec<Self>)> {
+        let (columns, rows, pixels) = <[u8; 4]>::decode_wms_tile(bytes, kind)?;
+        Ok((columns, rows, pixels.into_iter().map(Self).collect()))
     }
 }
 
@@ -425,6 +565,10 @@ impl<S: Sample> Mosaic<S> {
     ) -> anyhow::Result<Self> {
         match source.kind {
             SourceKind::WmsImage {
+                pixel_size,
+                tile_pixels,
+            }
+            | SourceKind::WmsLandCover {
                 pixel_size,
                 tile_pixels,
             }
@@ -604,6 +748,10 @@ pub fn raster_addresses(
         pixel_size,
         tile_pixels,
     }
+    | SourceKind::WmsLandCover {
+        pixel_size,
+        tile_pixels,
+    }
     | SourceKind::WmsElevation {
         pixel_size,
         tile_pixels,
@@ -736,6 +884,38 @@ mod tests {
         assert!(mosaic.sample(dvec2(2.0, 2.0)).is_nan());
         // Exactly on the last column of pixels before the hole.
         assert_eq!(mosaic.sample(dvec2(1.5, 2.0)), 16.0);
+    }
+
+    #[test]
+    fn colours_are_matched_and_never_blended() {
+        let (crop, water) = (Word([222, 207, 85, 255]), Word([51, 117, 161, 255]));
+        let mosaic = Mosaic {
+            corner: dvec2(0.0, 1.0),
+            pixel_size: DVec2::ONE,
+            tile_columns: 2,
+            tile_rows: 1,
+            tiles_across: 1,
+            tiles: vec![vec![crop, water]],
+        };
+        assert_eq!(mosaic.sample(dvec2(0.9, 0.5)), crop);
+        assert_eq!(mosaic.sample(dvec2(1.1, 0.5)), water);
+
+        let palette = [([222, 207, 85], LandCover::Crop)];
+        let matched = |pixel| match_colour(&palette, pixel);
+        assert_eq!(matched([218, 210, 85, 255]), Some(LandCover::Crop));
+        assert_eq!(matched([215, 207, 85, 255]), None);
+        assert_eq!(matched([222, 207, 85, 0]), None);
+
+        let blend = Word([136, 162, 123, 255]);
+        let known = Some(LandCover::Crop);
+        assert_eq!(
+            without_blends(&[crop, blend, crop], &palette, 3),
+            [known; 3]
+        );
+        assert_eq!(
+            without_blends(&[Word::HOLE, crop], &palette, 2),
+            [None, known]
+        );
     }
 
     #[test]

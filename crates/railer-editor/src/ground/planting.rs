@@ -19,7 +19,7 @@ pub struct NewGround {
 
 pub enum GroundToPlant {
     /// With all its details, which are left out if they are not wanted.
-    New(NewGround),
+    New(Box<NewGround>),
     /// Already shown, with its photo.
     Shown(DisplayedTile, Option<Arc<GroundPhoto>>),
 }
@@ -98,10 +98,11 @@ impl PlantingOrder {
     fn plant(self, uploader: &PlantUploader) -> PlantedGround {
         let planter = self.planter;
         let (new_ground, mut plants) = match self.ground {
-            GroundToPlant::New(NewGround {
-                mut tile,
-                is_detailed,
-            }) => {
+            GroundToPlant::New(ground) => {
+                let NewGround {
+                    mut tile,
+                    is_detailed,
+                } = *ground;
                 if is_detailed {
                     let shares = planter.town_shares(tile.displayed.coordinates);
                     tile.textures.set_town_shares(&shares);
@@ -111,6 +112,10 @@ impl PlantingOrder {
                 let photo = tile.textures.image.as_ref();
                 let photo = photo.map(|image| Arc::new(GroundPhoto::new(image)));
                 let plants = planter.plant(&tile.displayed, photo);
+                if is_detailed && let Some(grass) = &plants.grass {
+                    tile.textures.set_ground_shares(grass.ground_shares());
+                    tile.textures.set_ground_materials(grass.ground_materials());
+                }
                 if let Some(image) = &mut tile.textures.image {
                     image.encode();
                 }

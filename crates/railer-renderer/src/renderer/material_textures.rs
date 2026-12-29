@@ -20,14 +20,15 @@ const ANISOTROPY: u16 = 16;
 pub const TEXTURE_ARRAY_FEATURES: wgpu::Features = wgpu::Features::TEXTURE_BINDING_ARRAY
     .union(wgpu::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING)
     .union(wgpu::Features::PARTIALLY_BOUND_BINDING_ARRAY);
-/// When they are bound at once.
-pub const TEXTURE_ARRAY_LENGTH: u32 = 1024;
+/// When they are bound at once. A route of 200 km with all its stations needs more than 1024.
+pub const TEXTURE_ARRAY_LENGTH: u32 = 4096;
 
 /// Place of the texture of the materials that have none.
 pub const WHITE_TEXTURE: u32 = 0;
 
 /// Of each place in `MaterialTextures::record`. Must match shaders/mesh.wgsl.
-const PLACE_BITS: u32 = TEXTURE_ARRAY_LENGTH.ilog2();
+const PLACE_BITS: u32 = 16;
+const _: () = assert!(TEXTURE_ARRAY_LENGTH <= 1 << PLACE_BITS);
 
 /// Those of a material.
 #[derive(Clone, Copy, Default)]
@@ -149,12 +150,16 @@ impl MaterialTextures {
         }
     }
 
-    /// For the shader.
-    pub fn record(&self, places: TexturePlaces) -> u32 {
+    /// For the shader: the colour and the details, then the occlusion, to be added to the first number
+    /// of the surface, which leaves these bits free.
+    pub fn record(&self, places: TexturePlaces) -> [u32; 2] {
         if self.is_array {
-            places.color | (places.details << PLACE_BITS) | (places.occlusion << (2 * PLACE_BITS))
+            [
+                places.color | (places.details << PLACE_BITS),
+                places.occlusion << PLACE_BITS,
+            ]
         } else {
-            WHITE_TEXTURE
+            [WHITE_TEXTURE, 0]
         }
     }
 

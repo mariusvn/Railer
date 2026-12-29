@@ -47,6 +47,13 @@ pub enum LayerData {
     Elevation(Vec<ElevationGrid>),
     /// Drawn with the terrain, from the files written during the import.
     Images(Vec<TileCoordinates>),
+    /// The number of tiles with a land cover map, written like the images.
+    LandCover(usize),
+    /// Heights above the ground: only the trees they show are kept, written like the images.
+    Trees {
+        tile_count: usize,
+        tree_count: usize,
+    },
 }
 
 /// Cloned to work on another thread: the data is shared.
@@ -390,6 +397,11 @@ pub fn found_text(data: &LayerData) -> String {
         ],
         LayerData::Elevation(grids) => vec![(grids.len(), "ground tile")],
         LayerData::Images(tiles) => vec![(tiles.len(), "image")],
+        LayerData::LandCover(tile_count) => vec![(*tile_count, "land cover tile")],
+        LayerData::Trees {
+            tile_count,
+            tree_count,
+        } => vec![(*tile_count, "height tile"), (*tree_count, "tree")],
     };
     let texts: Vec<String> = counts
         .into_iter()

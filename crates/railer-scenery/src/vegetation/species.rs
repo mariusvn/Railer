@@ -1,10 +1,14 @@
 //! The plants that exist, and the kinds that vegetation areas can ask for.
 
+use crate::terrain::LandKind;
+
 /// In the order of `SPECIES` in `assets/plants/species.py`.
 pub struct Species {
     /// Folder of `content-packs/plants`.
     pub name: &'static str,
     pub variant_count: usize,
+    /// Metres, of the model of each variant.
+    pub heights: &'static [f64],
     /// Metres, from the trunk, for the widest variant.
     pub crown_radius: f64,
     pub smallest_scale: f64,
@@ -27,10 +31,11 @@ pub struct Species {
 pub const LOW_PLANT_RANGE: f64 = 900.0;
 
 impl Species {
-    const fn tree(name: &'static str, variant_count: usize, crown_radius: f64) -> Self {
+    const fn tree(name: &'static str, heights: &'static [f64], crown_radius: f64) -> Self {
         Self {
             name,
-            variant_count,
+            variant_count: heights.len(),
+            heights,
             crown_radius,
             smallest_scale: 0.75,
             largest_scale: 1.2,
@@ -42,10 +47,16 @@ impl Species {
         }
     }
 
-    const fn shrub(name: &'static str, crown_radius: f64, visible_range: f32) -> Self {
+    const fn shrub(
+        name: &'static str,
+        heights: &'static [f64],
+        crown_radius: f64,
+        visible_range: f32,
+    ) -> Self {
         Self {
             name,
-            variant_count: 2,
+            variant_count: heights.len(),
+            heights,
             crown_radius,
             smallest_scale: 0.7,
             largest_scale: 1.3,
@@ -59,33 +70,33 @@ impl Species {
 }
 
 pub static SPECIES: [Species; 11] = [
-    Species::tree("stone_pine", 3, 5.8),
-    Species::tree("aleppo_pine", 3, 4.3),
+    Species::tree("stone_pine", &[7.8, 8.8, 12.5], 5.8),
+    Species::tree("aleppo_pine", &[9.2, 12.0, 8.4], 4.3),
     Species {
         flexibility: 0.35,
         // Its leaves are so dark that the shade would be black.
         brightness: 1.35,
-        ..Species::tree("cypress", 2, 2.2)
+        ..Species::tree("cypress", &[11.0, 9.0], 2.2)
     },
-    Species::tree("plane", 2, 5.8),
+    Species::tree("plane", &[15.0, 12.5], 5.8),
     Species {
         ranges: [50.0, 190.0, 2500.0],
-        ..Species::tree("tamarisk", 2, 2.3)
+        ..Species::tree("tamarisk", &[3.8, 3.0], 2.3)
     },
     Species {
         ranges: [50.0, 190.0, 2500.0],
         flexibility: 0.12,
-        ..Species::tree("olive", 2, 2.7)
+        ..Species::tree("olive", &[4.6, 4.0], 2.7)
     },
-    Species::shrub("kermes_oak", 1.0, 600.0),
+    Species::shrub("kermes_oak", &[0.85, 1.25], 1.0, 600.0),
     Species {
         ranges: [32.0, 130.0, 800.0],
-        ..Species::shrub("mastic", 1.6, 800.0)
+        ..Species::shrub("mastic", &[1.4, 2.0], 1.6, 800.0)
     },
     Species {
         smallest_scale: 0.95,
         largest_scale: 1.05,
-        ..Species::shrub("vine", 1.0, 900.0)
+        ..Species::shrub("vine", &[1.55, 1.4], 1.0, 900.0)
     },
     Species {
         smallest_scale: 0.8,
@@ -93,13 +104,13 @@ pub static SPECIES: [Species; 11] = [
         deepest_water: 0.6,
         ranges: [36.0, 120.0, 900.0],
         flexibility: 0.45,
-        ..Species::shrub("reed", 1.2, 900.0)
+        ..Species::shrub("reed", &[2.7, 2.2], 1.2, 900.0)
     },
     Species {
         deepest_water: 0.05,
         ranges: [16.0, 65.0, 350.0],
         flexibility: 0.03,
-        ..Species::shrub("glasswort", 0.65, 350.0)
+        ..Species::shrub("glasswort", &[0.38, 0.5], 0.65, 350.0)
     },
 ];
 
@@ -162,6 +173,40 @@ pub static KINDS: [PlantKind; 7] = [
         row_spacing: Some(10.0),
         grass_share: 0.7,
     },
+];
+
+/// Species that a height map does not see.
+pub static UNSEEN_BY_HEIGHT_MAPS: [&str; 2] = ["reed", "glasswort"];
+
+const BROADLEAVED_TREES: &[(&str, f64)] = &[("plane", 0.4), ("olive", 0.35), ("tamarisk", 0.25)];
+
+/// Species, and their share, of a tree that a height map found on this cover. `Unknown` is for
+/// covers without their own list, out of any area. Another climate takes another table.
+pub static TREES_BY_LAND: [(LandKind, &[(&str, f64)]); 6] = [
+    (
+        LandKind::Conifer,
+        &[
+            ("aleppo_pine", 0.6),
+            ("stone_pine", 0.25),
+            ("cypress", 0.15),
+        ],
+    ),
+    (LandKind::Broadleaved, BROADLEAVED_TREES),
+    (
+        LandKind::Scrub,
+        &[("mastic", 0.5), ("kermes_oak", 0.35), ("olive", 0.15)],
+    ),
+    (LandKind::Sealed, BROADLEAVED_TREES),
+    (LandKind::Vineyard, BROADLEAVED_TREES),
+    (
+        LandKind::Unknown,
+        &[
+            ("mastic", 0.3),
+            ("olive", 0.25),
+            ("plane", 0.15),
+            ("aleppo_pine", 0.3),
+        ],
+    ),
 ];
 
 pub fn species_index(name: &str) -> Option<usize> {

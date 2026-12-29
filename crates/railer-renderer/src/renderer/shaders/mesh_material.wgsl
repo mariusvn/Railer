@@ -36,10 +36,10 @@ fn mesh_material(fragment: MeshFragment) -> MeshMaterial {
     material.visibility = 1.0;
     var roughness = fragment.material.y;
     var gradient = vec3<f32>(0.0);
-    let details_index = (fragment.texture_index >> TEXTURE_PLACE_BITS) & TEXTURE_PLACE_MASK;
+    let details_index = fragment.texture_index >> TEXTURE_PLACE_BITS;
     if details_index != 0u {
         // Another image can replace the painted colour, but not the occlusion that comes with it.
-        let occlusion_index = fragment.texture_index >> (2u * TEXTURE_PLACE_BITS);
+        let occlusion_index = fragment.surface.x >> TEXTURE_PLACE_BITS;
         material.visibility = texture_color.a;
         if occlusion_index != color_index {
             material.visibility = sample_painted(occlusion_index, uv, uv_change_x, uv_change_y).a;

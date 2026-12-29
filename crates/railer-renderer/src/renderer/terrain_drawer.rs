@@ -22,9 +22,9 @@ use super::static_mesh::Frustum;
 use super::upload_budget::{UploadBudget, create_texture};
 use railer_scenery::mesh::{BedChunk, TrackPart};
 use railer_scenery::terrain::{
-    BLOCK_QUADS, COARSEST_LEVEL, DisplayedTile, FINEST_INTERVALS, LevelLayout, LoadedTile,
-    RoadPiece, SAMPLE_SPACING, TILE_SIZE, TOWN_SIDE, TileCoordinates, levels, surface_height,
-    texture_level_count,
+    BLOCK_QUADS, COARSEST_LEVEL, DisplayedTile, FINEST_INTERVALS, LAND_SIDE, LevelLayout,
+    LoadedTile, RoadPiece, SAMPLE_SPACING, TILE_SIZE, TOWN_SIDE, TileCoordinates, levels,
+    surface_height, texture_level_count,
 };
 
 /// Metres. Must match shaders/terrain.wgsl, which also says when a level turns into the next one: it
@@ -95,7 +95,9 @@ struct OpeningUniforms {
 struct TileUniforms {
     openings: [OpeningUniforms; MOST_OPENINGS],
     opening_count: u32,
-    padding: [u32; 3],
+    /// East then south, so that the rows of the fields go on from one tile to the next.
+    coordinates: [i32; 2],
+    padding: u32,
 }
 
 /// To be created again when the shaders change.
@@ -140,6 +142,10 @@ pub struct TileUploader {
     no_roads: wgpu::Buffer,
     no_town: wgpu::TextureView,
     no_paint: wgpu::TextureView,
+    /// Some grass, in the country.
+    no_ground_shares: wgpu::TextureView,
+    /// No opinion.
+    no_ground_materials: wgpu::TextureView,
 }
 
 /// A square of `BLOCK_QUADS` quads on each side, at one level of detail.
@@ -242,6 +248,15 @@ impl TerrainDrawer {
                     },
                 ),
                 fragment_entry(11, texture_type),
+                fragment_entry(12, texture_type),
+                fragment_entry(
+                    13,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                ),
             ],
         });
         let materials = GroundMaterials::new(device, queue);
@@ -268,6 +283,8 @@ impl TerrainDrawer {
                 no_roads: create_road_buffer(device, &[RoadPiece::zeroed()]),
                 no_town: create_texel(wgpu::TextureFormat::R8Unorm, &[0]),
                 no_paint: create_texel(wgpu::TextureFormat::Rgba8Uint, &[0; 4]),
+                no_ground_shares: create_texel(wgpu::TextureFormat::Rgba8Unorm, &[153, 0, 0, 0]),
+                no_ground_materials: create_texel(wgpu::TextureFormat::Rgba8Uint, &[0; 4]),
             },
             ballast: BallastDrawer::new(device),
             materials,
@@ -604,6 +621,24 @@ impl TileUploader {
                 &textures.town_shares,
             )
         };
+        let ground_shares_view = if textures.ground_shares.is_empty() {
+            self.no_ground_shares.clone()
+        } else {
+            upload(
+                wgpu::TextureFormat::Rgba8Unorm,
+                LAND_SIDE,
+                bytemuck::cast_slice(&textures.ground_shares),
+            )
+        };
+        let ground_materials_view = if textures.ground_materials.is_empty() {
+            self.no_ground_materials.clone()
+        } else {
+            upload(
+                wgpu::TextureFormat::Rgba8Uint,
+                LAND_SIDE,
+                bytemuck::cast_slice(&textures.ground_materials),
+            )
+        };
         let mut paving_edges_view = self.no_paving_edges.clone();
         let mut paving_covers_view = self.no_paving_covers.clone();
         let mut road_buffer = self.no_roads.clone();
@@ -662,6 +697,8 @@ impl TileUploader {
                     wgpu::BindingResource::TextureView(&town_view),
                     wgpu::BindingResource::TextureView(&paint_view),
                     wgpu::BindingResource::TextureView(&tint_view),
+                    wgpu::BindingResource::TextureView(&ground_shares_view),
+                    wgpu::BindingResource::TextureView(&ground_materials_view),
                 ],
             ),
             shape: TileShape::new(displayed),
@@ -670,6 +707,8 @@ impl TileUploader {
                 + size_of_val(textures.slopes.as_slice())
                 + size_of_val(textures.surroundings.as_slice())
                 + textures.town_shares.len()
+                + size_of_val(textures.ground_shares.as_slice())
+                + size_of_val(textures.ground_materials.as_slice())
                 + paving_bytes
                 + paint_bytes) as u64,
         }
@@ -835,6 +874,7 @@ impl TileUniforms {
             };
         }
         uniforms.opening_count = tile.openings.len().min(MOST_OPENINGS) as u32;
+        uniforms.coordinates = [tile.coordinates.east, tile.coordinates.south];
         uniforms
     }
 }

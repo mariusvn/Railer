@@ -1,6 +1,6 @@
 # Ground, track and surface materials: references
 
-Every texture and stone here is drawn by `generate.py`, with `surfaces.py` for the trains and the buildings. No photo or third-party texture is used in them. The photos below were opened on 27 December 2026 and are for looking only.
+Every texture and stone here is drawn by `generate.py`, with `surfaces.py` for the trains and the buildings, without any photo or third-party texture. The only exceptions are the grounds of fields and woods, made by `library.py` from CC0 scans: see [Scanned grounds](#scanned-grounds). The photos below were opened on 27 December 2026 and are for looking only.
 
 ## Track
 
@@ -38,6 +38,21 @@ One type of sleeper is modelled, the two-block one. Long sleepers, under switche
 | [Voie ferrée depuis la Gardiole](https://commons.wikimedia.org/wiki/File:Vic-la-Gardiole_voie_ferrée.JPG), CC BY-SA 4.0 | The line and the marsh from above | Distribution of the marsh, fields and garrigue |
 
 **From the orthophoto to an albedo.** An old road measures (0.166, 0.211, 0.240) in linear colour on the image. Old asphalt reflects about 12 % of the light, without colour. Hence the gain (0.68, 0.60, 0.52) used by the terrain shader. The position of the sun during the flight is estimated.
+
+## Scanned grounds
+
+Used under CC0 1.0, which allows any use and asks for no credit. `library.py` downloads them once into `build/material_sources/`, which git ignores. Average colours are **estimated** for the coast of Languedoc in summer.
+
+| Layer | Period | Source | Used for |
+|---|---|---|---|
+| `ploughed_soil` | 4 m | [Farm Soil](https://polyhaven.com/a/farm_soil), Poly Haven. The furrows, 50 cm apart, are drawn | Ploughed fields |
+| `crop_rows` | 2.5 m | [Ground 104](https://ambientcg.com/view?id=Ground104), ambientCG | Harvested fields and young crops |
+| `meadow` | 2.5 m | [Grass Ground](https://polyhaven.com/a/grass_ground), Poly Haven | Half-green grass |
+| `withered_grass` | 2 m | [Withered Grass](https://polyhaven.com/a/withered_grass), Poly Haven | Dry grass |
+| `green_grass` | 1.25 m | [Grass 004](https://ambientcg.com/view?id=Grass004), ambientCG | Green grass |
+| `leaf_litter` | 2.5 m | [Forest Leaves 03](https://polyhaven.com/a/forest_leaves_03), Poly Haven | Under broadleaved trees |
+| `pine_litter` | 2 m | [Forest Ground 03](https://polyhaven.com/a/forrest_ground_03), Poly Haven | Under pines |
+| `stony_soil` | 3.125 m | [Forest Ground 04](https://polyhaven.com/a/forest_ground_04), Poly Haven | Vineyards |
 
 ## Forecourts and streets
 

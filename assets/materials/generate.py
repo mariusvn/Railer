@@ -22,7 +22,8 @@ import numpy as np
 from PIL import Image
 from scipy.spatial import ConvexHull
 
-import surfaces  # noqa: F401  It adds its own to the materials.
+import library  # noqa: F401  Both add their own to the materials.
+import surfaces  # noqa: F401
 from drawing import (
     SIDE,
     blocks,

@@ -333,7 +333,7 @@ impl EditorGround {
             self.outdated.remove(&coordinates);
             self.plant(
                 coordinates,
-                GroundToPlant::New(NewGround { tile, is_detailed }),
+                GroundToPlant::New(Box::new(NewGround { tile, is_detailed })),
             );
         }
     }

@@ -72,6 +72,10 @@ pub struct Source {
     /// The other words are treated as for `vegetation`.
     #[serde(default)]
     pub paving: BTreeMap<String, Paving>,
+    /// What each colour of a land cover map means, written `#RRGGBB`. The pixels of another colour
+    /// are left out.
+    #[serde(default)]
+    pub land_cover: BTreeMap<String, LandCover>,
     /// Announced before the download, for files that do not depend on the area.
     #[serde(default)]
     pub approximate_megabytes: Option<f64>,
@@ -113,6 +117,21 @@ pub enum Surface {
     Gravel,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+pub enum LandCover {
+    Crop,
+    PloughedField,
+    Grass,
+    Vineyard,
+    Scrub,
+    Broadleaved,
+    Conifer,
+    BareGround,
+    /// Roads, yards and buildings.
+    Sealed,
+    Water,
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
 pub enum ElevationContent {
     #[default]
@@ -128,6 +147,11 @@ pub enum ElevationContent {
 pub enum SourceKind {
     /// Answers in PNG or JPEG.
     WmsImage {
+        pixel_size: f64,
+        tile_pixels: u32,
+    },
+    /// Like `WmsImage`, but the answer is a map whose colours are words, listed in `land_cover`.
+    WmsLandCover {
         pixel_size: f64,
         tile_pixels: u32,
     },
@@ -301,6 +325,10 @@ impl Source {
                 pixel_size,
                 tile_pixels,
             }
+            | SourceKind::WmsLandCover {
+                pixel_size,
+                tile_pixels,
+            }
             | SourceKind::WmsElevation {
                 pixel_size,
                 tile_pixels,
@@ -348,6 +376,7 @@ impl Source {
         self.location(&self.address)?;
         self.validate_vegetation()?;
         self.validate_paving()?;
+        self.validate_land_cover()?;
         self.validate_fields()
     }
 
@@ -411,6 +440,40 @@ impl Source {
             );
         }
         Ok(())
+    }
+
+    fn validate_land_cover(&self) -> anyhow::Result<()> {
+        let is_required = matches!(self.kind, SourceKind::WmsLandCover { .. });
+        ensure!(
+            !(is_required && self.land_cover.is_empty()),
+            "land_cover: required for this kind of source"
+        );
+        ensure!(
+            is_required || self.land_cover.is_empty(),
+            "land_cover: not used by this kind of source"
+        );
+        self.palette()?;
+        Ok(())
+    }
+
+    /// The colours of `land_cover`, as red, green and blue.
+    pub(crate) fn palette(&self) -> anyhow::Result<Vec<([u8; 3], LandCover)>> {
+        self.land_cover
+            .iter()
+            .map(|(word, &cover)| {
+                let colour = word
+                    .strip_prefix('#')
+                    .filter(|digits| {
+                        digits.len() == 6 && digits.bytes().all(|digit| digit.is_ascii_hexdigit())
+                    })
+                    .and_then(|digits| u32::from_str_radix(digits, 16).ok())
+                    .with_context(|| {
+                        format!("land_cover: expected a colour written `#RRGGBB`, got {word:?}")
+                    })?;
+                let [_, red, green, blue] = colour.to_be_bytes();
+                Ok(([red, green, blue], cover))
+            })
+            .collect()
     }
 
     pub(crate) fn paving(&self, word: &str) -> anyhow::Result<Paving> {
@@ -622,6 +685,7 @@ mod tests {
             meanings: BTreeMap::new(),
             vegetation: BTreeMap::new(),
             paving: BTreeMap::new(),
+            land_cover: BTreeMap::new(),
             approximate_megabytes: None,
             elevation: ElevationContent::Ground,
             reaches_horizon: false,

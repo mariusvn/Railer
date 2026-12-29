@@ -17,6 +17,9 @@
 //! `tile_<east>_<south>.jpg`: aerial image of the tile, square, with a side that is a power of 2.
 //! `tile_<east>_<south>.png` instead when some pixels are transparent.
 //!
+//! `tile_<east>_<south>.land`: `RLLD`, the version on 4 bytes, then what `TileLand::encode` gives, as a
+//! zlib stream.
+//!
 //! `paving.bin`, beside the folder: see `paving.rs`.
 
 use std::collections::BTreeMap;
@@ -31,6 +34,7 @@ use flate2::write::ZlibEncoder;
 use image::codecs::jpeg::{JpegDecoder, JpegEncoder};
 use image::{ExtendedColorType, ImageDecoder};
 
+use super::land::{LAND_SIDE, TileLand};
 use super::natural::{NaturalTile, Water};
 use super::paving::Paving;
 use super::textures::AerialImage;
@@ -39,6 +43,10 @@ use super::{BLOCK_QUADS, FINEST_INTERVALS, TileCoordinates};
 const SIGNATURE: [u8; 4] = *b"RLTR";
 const VERSION: u32 = 2;
 const HEADER_SIZE: usize = 20;
+const LAND_SIGNATURE: [u8; 4] = *b"RLLD";
+const LAND_VERSION: u32 = 1;
+/// Limits what a file can make the game allocate.
+const LARGEST_LAND: u64 = (LAND_SIDE * LAND_SIDE) as u64 + 16_000_000;
 const PAVING_FILE: &str = "paving.bin";
 const JPEG_QUALITY: u8 = 85;
 /// Limits what a file can make the game allocate.
@@ -173,6 +181,51 @@ impl TerrainFolder {
         let path = self.tile_path(coordinates, "terrain");
         encode_natural(tile)
             .and_then(|bytes| replace_file(&path, &bytes))
+            .with_context(|| format!("cannot write {}", path.display()))
+    }
+
+    /// Nothing without any map. Says which direct neighbours have a file, not what is in it.
+    pub fn read_land(&self, coordinates: TileCoordinates) -> anyhow::Result<Option<TileLand>> {
+        let path = self.tile_path(coordinates, "land");
+        if !path.exists() {
+            return Ok(None);
+        }
+        let read = || {
+            let bytes = fs::read(&path)?;
+            let (header, content) = bytes
+                .split_first_chunk::<8>()
+                .context("the file is too short")?;
+            let [signature, version] =
+                [0, 4].map(|first| [0, 1, 2, 3].map(|byte| header[first + byte]));
+            ensure!(signature == LAND_SIGNATURE, "this is not a land file");
+            let version = u32::from_le_bytes(version);
+            ensure!(
+                version == LAND_VERSION,
+                "version: this game reads version {LAND_VERSION}, got {version}"
+            );
+            let mut content_bytes = Vec::new();
+            ZlibDecoder::new(content)
+                .take(LARGEST_LAND)
+                .read_to_end(&mut content_bytes)
+                .context("the compressed data is damaged")?;
+            let mut land = TileLand::decode(&content_bytes)?;
+            land.has_neighbours = coordinates
+                .direct_neighbours()
+                .map(|neighbour| self.tile_path(neighbour, "land").exists());
+            Ok(Some(land))
+        };
+        read().with_context(|| format!("invalid file {}", path.display()))
+    }
+
+    pub fn write_land(&self, coordinates: TileCoordinates, land: &TileLand) -> anyhow::Result<()> {
+        let path = self.tile_path(coordinates, "land");
+        let mut bytes = LAND_SIGNATURE.to_vec();
+        bytes.extend(LAND_VERSION.to_le_bytes());
+        compress(&land.encode())
+            .and_then(|content| {
+                bytes.extend(content);
+                replace_file(&path, &bytes)
+            })
             .with_context(|| format!("cannot write {}", path.display()))
     }
 

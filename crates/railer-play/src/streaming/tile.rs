@@ -216,6 +216,12 @@ impl TileSource {
             loaded
                 .textures
                 .set_town_shares(&self.planter.town_shares(request.tile));
+            if let Some(grass) = &plants.grass {
+                loaded.textures.set_ground_shares(grass.ground_shares());
+                loaded
+                    .textures
+                    .set_ground_materials(grass.ground_materials());
+            }
             versions.push(self.build_version(loaded, plants, true));
         }
         Ok(versions)

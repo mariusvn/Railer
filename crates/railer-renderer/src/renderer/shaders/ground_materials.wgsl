@@ -16,14 +16,23 @@ const OLD_ASPHALT: u32 = 11u;
 const CONCRETE_SLABS: u32 = 12u;
 const PAVING_STONES: u32 = 13u;
 const WATER_RIPPLES: u32 = 14u;
-const MATERIAL_COUNT: u32 = 15u;
+// Only given by the ground of the fields: see `TileTextures::ground_materials`.
+const PLOUGHED_SOIL: u32 = 15u;
+const CROP_ROWS: u32 = 16u;
+const MEADOW: u32 = 17u;
+const WITHERED_GRASS: u32 = 18u;
+const GREEN_GRASS: u32 = 19u;
+const LEAF_LITTER: u32 = 20u;
+const PINE_LITTER: u32 = 21u;
+const STONY_SOIL: u32 = 22u;
+const MATERIAL_COUNT: u32 = 23u;
 
 // Linear colour, and height from 0 to 1 in the alpha.
 @group(2) @binding(0) var material_colors: texture_2d_array<f32>;
 // Normal towards +u and +v from 0 to 1, then the roughness.
 @group(2) @binding(1) var material_surfaces: texture_2d_array<f32>;
 @group(2) @binding(2) var material_sampler: sampler;
-// x: metres that the texture covers.
+// Metres that the texture covers, then metres between its lowest and its highest points.
 @group(2) @binding(3) var<uniform> material_sizes: array<vec4<f32>, MATERIAL_COUNT>;
 
 struct MaterialSample {
