@@ -86,7 +86,14 @@ cargo run --release -p railer -- --editor vic_mireval_sete
 
 | Folder | Content |
 |---|---|
-| `crates/railer` | The game: renderer, cab, interface, sound, editor |
+| `crates/railer` | The application: the window and the control API |
+| `crates/railer-scenery` | Ground, plants, buildings and track, computed as meshes and tiles, without graphics |
+| `crates/railer-renderer` | Everything that is drawn with the graphics card, and the shaders |
+| `crates/railer-play` | A trip without its screens: train, cameras, keys, loading of the surroundings |
+| `crates/railer-game` | State of the game: screens, cab, driving, photo mode, loading of a trip |
+| `crates/railer-editor` | Core of the route editor, without interface |
+| `crates/railer-interface`, `crates/railer-editor-interface`, `crates/railer-widgets` | Screens of the game, of the editor, and what they share |
+| `crates/railer-audio` | Sounds |
 | `crates/railer-sim` | Track, trains and physics, without graphics, and the file formats |
 | `crates/railer-import` | Import of real data, and track laying |
 | `crates/railer-train*`, `crates/railer-z27500` | Interface for trains made as WASM, and the systems of the Z 27500 |

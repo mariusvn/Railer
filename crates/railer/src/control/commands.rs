@@ -15,27 +15,27 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
-use crate::actions::Action;
 use crate::app::RunningGame;
-use crate::cab::PartKind;
-use crate::cameras::{View, car_count};
-use crate::driving::ControlChange;
-use crate::editor::control::EDITOR_COMMANDS;
-use crate::fast_run::FastRunRequest;
-use crate::game::{GameState, OptionsPage, Screen};
-use crate::interface::editor::control::EDITOR_VIEW_COMMANDS;
-use crate::photo::{FIELDS_OF_VIEW, PhotoValues};
-use crate::photo_file::SaveResult;
-use crate::renderer::{
+use crate::control::editor::EDITOR_COMMANDS;
+use crate::control::editor_view::EDITOR_VIEW_COMMANDS;
+use railer_game::cab::PartKind;
+use railer_game::driving::ControlChange;
+use railer_game::game::{GameState, OptionsPage, Screen};
+use railer_game::photo::{FIELDS_OF_VIEW, PhotoValues};
+use railer_play::actions::Action;
+use railer_play::cameras::{View, car_count};
+use railer_play::fast_run::FastRunRequest;
+use railer_play::simulation::{Simulation, TrainRequest};
+use railer_play::streaming::Streaming;
+use railer_play::trip_request::{TripRequest, format_clock_time, parse_clock_time};
+use railer_renderer::photo_file::SaveResult;
+use railer_renderer::scene::Camera;
+use railer_renderer::weather::WeatherConditions;
+use railer_renderer::{
     ActiveProfile, GPU_BUDGET_MILLISECONDS, ModelSummary, PASSES, PROFILE_VALUES, Quality,
     Renderer, Screenshot, Upscaling, WhenOff, list_profiles,
 };
-use crate::scene::Camera;
-use crate::signal_placement::driver_eye;
-use crate::simulation::{Simulation, TrainRequest};
-use crate::streaming::Streaming;
-use crate::trip_request::{TripRequest, format_clock_time, parse_clock_time};
-use crate::weather::WeatherConditions;
+use railer_scenery::signal_placement::driver_eye;
 
 const FIELD_OF_VIEW_DEGREES: RangeInclusive<f64> = 5.0..=120.0;
 const MAXIMUM_STEP_COUNT: u64 = 100_000;

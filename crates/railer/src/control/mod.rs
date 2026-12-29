@@ -1,6 +1,8 @@
 //! Local HTTP API used by scripts to act on the game and check the result.
 
 pub mod commands;
+pub mod editor;
+pub mod editor_view;
 
 use std::io::{Cursor, Read};
 use std::net::Ipv4Addr;

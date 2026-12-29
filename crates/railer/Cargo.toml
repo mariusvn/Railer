@@ -9,32 +9,21 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-anyhow = "1"
-bytemuck = { version = "1.25", features = ["derive", "extern_crate_alloc"] }
-egui = { version = "0.38.1", default-features = false, features = ["default_fonts"] }
-egui-wgpu = { version = "0.38.1", default-features = false }
-egui-winit = { version = "0.38.1", default-features = false }
-env_logger = "0.11"
-# The game creates it after the window: both initialise COM on Windows.
-gilrs = "0.11.2"
-glam = { version = "0.34", features = ["bytemuck", "serde"] }
-gltf = { version = "1.4", default-features = false, features = ["import", "names", "utils", "KHR_materials_emissive_strength"] }
-kira = { version = "0.12.6", default-features = false, features = ["cpal", "cpal-realtime", "ogg", "vorbis", "wav", "pcm"] }
-log = "0.4"
-png = "0.18"
-pollster = "1"
-railer-import = { path = "../railer-import" }
+anyhow.workspace = true
+env_logger.workspace = true
+glam.workspace = true
+log.workspace = true
+railer-audio = { path = "../railer-audio" }
+railer-editor = { path = "../railer-editor" }
+railer-editor-interface = { path = "../railer-editor-interface" }
+railer-game = { path = "../railer-game" }
+railer-interface = { path = "../railer-interface" }
+railer-play = { path = "../railer-play" }
+railer-renderer = { path = "../railer-renderer" }
+railer-scenery = { path = "../railer-scenery" }
 railer-sim = { path = "../railer-sim" }
 railer-train = { path = "../railer-train" }
-railer-train-parts = { path = "../railer-train-parts" }
-railer-train-wasm = { path = "../railer-train-wasm" }
-railer-z27500 = { path = "../railer-z27500" }
-ron = "0.12"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-tiny_http = "0.12"
-# No import is given to train modules. "std" is needed to run on Windows.
-wasmtime = { version = "52.0.1", default-features = false, features = ["cranelift", "runtime", "std"] }
-# wgpu and winit are pinned to the versions required by egui-wgpu 0.38.
-wgpu = { version = "30", default-features = false, features = ["std", "vulkan", "wgsl", "parking_lot"] }
-winit = { version = "0.30", features = ["serde"] }
+serde.workspace = true
+serde_json.workspace = true
+tiny_http.workspace = true
+winit.workspace = true

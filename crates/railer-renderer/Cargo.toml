@@ -1,0 +1,26 @@
+[package]
+name = "railer-renderer"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytemuck.workspace = true
+egui.workspace = true
+egui-wgpu.workspace = true
+glam.workspace = true
+gltf.workspace = true
+log.workspace = true
+png.workspace = true
+pollster.workspace = true
+railer-scenery = { path = "../railer-scenery" }
+railer-sim = { path = "../railer-sim" }
+ron.workspace = true
+serde.workspace = true
+wgpu.workspace = true
+winit.workspace = true

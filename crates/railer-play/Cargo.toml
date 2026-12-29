@@ -1,0 +1,30 @@
+[package]
+name = "railer-play"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytemuck.workspace = true
+egui.workspace = true
+gilrs.workspace = true
+glam.workspace = true
+gltf.workspace = true
+log.workspace = true
+railer-renderer = { path = "../railer-renderer" }
+railer-scenery = { path = "../railer-scenery" }
+railer-sim = { path = "../railer-sim" }
+railer-train = { path = "../railer-train" }
+railer-train-parts = { path = "../railer-train-parts" }
+railer-train-wasm = { path = "../railer-train-wasm" }
+railer-z27500 = { path = "../railer-z27500" }
+ron.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+wasmtime.workspace = true
+winit.workspace = true

@@ -3,7 +3,7 @@
 python assets/cad/z27500/cab_parts.py [CAB.ron]
 
 Writes `cab.ron` beside the model and prints the table of REFERENCES.md. The engine reads the file
-with crates/railer/src/cab/cab_file.rs. Its axes are x to the left, y upwards, z to the front.
+with crates/railer-game/src/cab/cab_file.rs. Its axes are x to the left, y upwards, z to the front.
 """
 
 import sys

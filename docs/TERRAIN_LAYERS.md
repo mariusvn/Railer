@@ -147,10 +147,10 @@ In the Terrain function of the editor. The mockup computes its ground from the l
 | What | Where |
 |---|---|
 | File format | `railer-sim/src/format/terrain_layers.rs` |
-| Shapes, curves, heights, paint and clearing of a tile | `railer/src/terrain/layer_shapes.rs`, `layers.rs` |
-| Commands, groups | `railer/src/editor/terrain_layers.rs` |
-| Interface: list, properties, map and 3D handles, profile of a path | `railer/src/interface/editor/terrain_list.rs`, `terrain_properties.rs`, `terrain_map.rs`, `path_profile.rs` |
-| Tests with the mouse, without a window | `railer/src/editor/gesture_tests.rs` |
+| Shapes, curves, heights, paint and clearing of a tile | `railer-scenery/src/terrain/layer_shapes.rs`, `layers.rs` |
+| Commands, groups | `railer-editor/src/terrain_layers.rs` |
+| Interface: list, properties, map and 3D handles, profile of a path | `railer-editor-interface/src/terrain_list.rs`, `terrain_properties.rs`, `terrain_map.rs`, `path_profile.rs` |
+| Tests with the mouse, without a window | `railer-editor-interface/src/gesture_tests.rs` |
 
 ## Measured
 

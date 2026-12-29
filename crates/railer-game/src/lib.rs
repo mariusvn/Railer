@@ -1,0 +1,9 @@
+//! The state of the game and everything that can be asked of it. The interface and the control API are
+//! built on top.
+
+pub mod cab;
+pub mod driving;
+mod editing;
+pub mod game;
+pub mod loading;
+pub mod photo;

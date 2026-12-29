@@ -86,13 +86,23 @@ With no mid-range card at hand, the working rule is: **at most 4 ms of GPU time 
 
 ## Architecture
 
-Five crates in a Cargo workspace:
+A Cargo workspace. The libraries that know nothing of the game:
 
 - `railer-sim`: track, trains, brakes, signals. No GPU, audio or window dependency. Testable without a screen.
 - `railer-train`: the contract between the game and the simulation of a train. Depends on neither.
 - `railer-train-parts`: parts to build the simulation of a train from, with a simple train described by data. Depends on the contract only.
-- `railer`: the application (window, renderer, cameras, cab, sounds, interface). The editor is a mode of this application, `railer --editor`: same rendering, and immediate test drives.
-- `railer-import`: library that downloads and converts real data for the editor. The game and the simulation never depend on it.
+- `railer-import`: library that downloads and converts real data for the editor. The simulation never depends on it, and the game only through the editor.
+
+The game itself, each crate using only those above it. They are small so that a change compiles again quickly:
+
+- `railer-scenery`: ground, plants, buildings and track, computed on the processor as tiles and meshes.
+- `railer-renderer`: the renderer, its shaders, and the scene it draws.
+- `railer-play`: a trip without its screens: train, train modules, cameras, keys, settings, streaming.
+- `railer-audio`: sounds.
+- `railer-editor`: core of the route editor.
+- `railer-game`: `GameState`, and everything that can be asked of it: cab, driving, photo mode, loading, opening the editor.
+- `railer-widgets`, `railer-editor-interface`, `railer-interface`: what the screens share, those of the editor, those of the game.
+- `railer`: the application: window, main loop, control API. The editor is a mode of it, `railer --editor`: same rendering, and immediate test drives.
 
 Principles:
 

@@ -1,0 +1,23 @@
+[package]
+name = "railer-editor"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+egui.workspace = true
+glam.workspace = true
+log.workspace = true
+railer-import = { path = "../railer-import" }
+railer-play = { path = "../railer-play" }
+railer-renderer = { path = "../railer-renderer" }
+railer-scenery = { path = "../railer-scenery" }
+railer-sim = { path = "../railer-sim" }
+ron.workspace = true
+serde.workspace = true
+serde_json.workspace = true

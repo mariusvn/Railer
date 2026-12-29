@@ -10,15 +10,15 @@ use winit::event::{DeviceEvent, DeviceId, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::window::{Fullscreen, Window, WindowId};
 
-use crate::audio::{Audio, Volumes};
 use crate::control::{self, ControlRequest, ControlServer};
-use crate::editor::Editor;
-use crate::game::{GameState, Screen};
-use crate::input::InputState;
-use crate::interface::Interface;
-use crate::renderer::{CpuStep, Renderer};
-use crate::settings::{FrameRateLimit, SoundSettings, UserSettings, WindowMode};
-use crate::vegetation::PlantLibrary;
+use railer_audio::{Audio, Volumes};
+use railer_editor::Editor;
+use railer_game::game::{GameState, Screen};
+use railer_interface::Interface;
+use railer_play::input::InputState;
+use railer_play::settings::{FrameRateLimit, SoundSettings, UserSettings, WindowMode};
+use railer_renderer::{CpuStep, Renderer};
+use railer_scenery::vegetation::PlantLibrary;
 
 const CONTROL_PORT: u16 = 4777;
 /// Without a displayed frame, nothing waits for the screen and the loop would use a whole core.

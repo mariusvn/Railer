@@ -1,0 +1,26 @@
+[package]
+name = "railer-game"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+glam.workspace = true
+log.workspace = true
+railer-editor = { path = "../railer-editor" }
+railer-play = { path = "../railer-play" }
+railer-renderer = { path = "../railer-renderer" }
+railer-scenery = { path = "../railer-scenery" }
+railer-sim = { path = "../railer-sim" }
+railer-train = { path = "../railer-train" }
+ron.workspace = true
+serde.workspace = true
+winit.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

@@ -2869,30 +2869,90 @@ name = "railer"
 version = "0.0.1"
 dependencies = [
  "anyhow",
- "bytemuck",
- "egui",
- "egui-wgpu",
- "egui-winit",
  "env_logger",
- "gilrs",
  "glam",
- "gltf",
- "kira",
  "log",
- "png",
- "pollster",
- "railer-import",
+ "railer-audio",
+ "railer-editor",
+ "railer-editor-interface",
+ "railer-game",
+ "railer-interface",
+ "railer-play",
+ "railer-renderer",
+ "railer-scenery",
  "railer-sim",
  "railer-train",
- "railer-train-parts",
- "railer-train-wasm",
- "railer-z27500",
- "ron",
  "serde",
  "serde_json",
  "tiny_http",
- "wasmtime",
- "wgpu",
+ "winit",
+]
+
+[[package]]
+name = "railer-audio"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "glam",
+ "kira",
+ "log",
+ "railer-play",
+ "railer-sim",
+ "ron",
+ "serde",
+]
+
+[[package]]
+name = "railer-editor"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "egui",
+ "glam",
+ "log",
+ "railer-import",
+ "railer-play",
+ "railer-renderer",
+ "railer-scenery",
+ "railer-sim",
+ "ron",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "railer-editor-interface"
+version = "0.0.1"
+dependencies = [
+ "egui",
+ "glam",
+ "log",
+ "railer-editor",
+ "railer-import",
+ "railer-play",
+ "railer-renderer",
+ "railer-scenery",
+ "railer-sim",
+ "railer-widgets",
+ "serde_json",
+]
+
+[[package]]
+name = "railer-game"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "glam",
+ "log",
+ "railer-editor",
+ "railer-play",
+ "railer-renderer",
+ "railer-scenery",
+ "railer-sim",
+ "railer-train",
+ "ron",
+ "serde",
+ "serde_json",
  "winit",
 ]
 
@@ -2912,6 +2972,88 @@ dependencies = [
  "tiff",
  "ureq",
  "url",
+]
+
+[[package]]
+name = "railer-interface"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "egui",
+ "egui-winit",
+ "glam",
+ "log",
+ "railer-editor",
+ "railer-editor-interface",
+ "railer-game",
+ "railer-play",
+ "railer-renderer",
+ "railer-sim",
+ "railer-train",
+ "railer-widgets",
+ "winit",
+]
+
+[[package]]
+name = "railer-play"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "egui",
+ "gilrs",
+ "glam",
+ "gltf",
+ "log",
+ "railer-renderer",
+ "railer-scenery",
+ "railer-sim",
+ "railer-train",
+ "railer-train-parts",
+ "railer-train-wasm",
+ "railer-z27500",
+ "ron",
+ "serde",
+ "serde_json",
+ "wasmtime",
+ "winit",
+]
+
+[[package]]
+name = "railer-renderer"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "egui",
+ "egui-wgpu",
+ "glam",
+ "gltf",
+ "log",
+ "png",
+ "pollster",
+ "railer-scenery",
+ "railer-sim",
+ "ron",
+ "serde",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
+name = "railer-scenery"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "glam",
+ "gltf",
+ "log",
+ "png",
+ "railer-import",
+ "railer-sim",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2949,6 +3091,13 @@ dependencies = [
  "railer-train",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "railer-widgets"
+version = "0.0.1"
+dependencies = [
+ "egui",
 ]
 
 [[package]]

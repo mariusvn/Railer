@@ -25,7 +25,7 @@ In `content-packs/plants/<species>/`:
 ## Adding a species
 
 1. Look at photos, and add them to `REFERENCES.md`.
-2. Add an entry at the end of `SPECIES` in `species.py`, and the same one in `crates/railer/src/vegetation/species.rs`: same name, same order, same number of variants.
+2. Add an entry at the end of `SPECIES` in `species.py`, and the same one in `crates/railer-scenery/src/vegetation/species.rs`: same name, same order, same number of variants.
 
 ## How it works
 

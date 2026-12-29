@@ -1,0 +1,23 @@
+[package]
+name = "railer-scenery"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytemuck.workspace = true
+glam.workspace = true
+gltf.workspace = true
+log.workspace = true
+png.workspace = true
+railer-sim = { path = "../railer-sim" }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+railer-import = { path = "../railer-import" }
