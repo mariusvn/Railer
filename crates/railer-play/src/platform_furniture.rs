@@ -2,9 +2,10 @@
 //! alone, so that the editor and the game show the same.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use glam::{DVec2, DVec3, Mat4, Quat, Vec3, dvec3};
-use railer_sim::format::scenery::SceneryFile;
+use railer_sim::format::scenery::{GeneratedBuilding, SceneryFile};
 use railer_sim::format::track::{Platform, PlatformId};
 use railer_sim::track::Track;
 
@@ -13,8 +14,9 @@ use crate::sign_painter::{STATION_COLORS, SignPainter};
 use railer_renderer::scene::{InstanceLight, ModelId, ModelInstance};
 use railer_renderer::{ModelData, Renderer};
 use railer_scenery::platform_mesh::{
-    KERB_WIDTH, LINE_END, Section, TrackChord, island_middle, list_chords, section_at,
+    KERB_WIDTH, LINE_END, Section, TrackChords, island_middle, section_at,
 };
+use railer_scenery::processor_cores::map_in_parallel;
 use railer_scenery::signal_placement::place_signals;
 
 /// Apart from the instances of trains and of placed objects.
@@ -153,13 +155,9 @@ impl PlatformFurniture {
         shapes: &mut ObjectShapes,
         renderer: &mut Renderer,
     ) {
-        let chords = list_chords(track);
+        let chords = TrackChords::new(track);
         let signal_feet = place_signals(track).feet;
-        let pieces: Vec<Vec<PlacedPiece>> = track
-            .platforms()
-            .iter()
-            .map(|platform| place_pieces(track, &chords, platform, scenery, shapes, &signal_feet))
-            .collect();
+        let pieces = place_all_pieces(track, &chords, scenery, shapes, &signal_feet);
         self.show(track, &pieces, shapes, renderer);
     }
 
@@ -246,17 +244,62 @@ impl PlacedPiece {
     }
 }
 
-/// Any thread can do it. The shapes of the placed objects must be loaded: the others are not avoided.
-/// `chords` and `signal_feet` are those of the whole track.
-pub fn place_pieces(
+/// Around the footprint of each building: its lowest x and z in the world, then its highest ones.
+pub struct BuildingAreas(Vec<[DVec2; 2]>);
+
+impl BuildingAreas {
+    pub fn new(scenery: &SceneryFile) -> Self {
+        let area = |building: &Arc<GeneratedBuilding>| {
+            let corners = || corners_of(building);
+            [
+                corners().fold(DVec2::INFINITY, DVec2::min),
+                corners().fold(DVec2::NEG_INFINITY, DVec2::max),
+            ]
+        };
+        Self(scenery.buildings.iter().map(area).collect())
+    }
+}
+
+/// As x and z in the world.
+fn corners_of(building: &GeneratedBuilding) -> impl Iterator<Item = DVec2> + Clone {
+    let corners = building.footprint.iter();
+    corners.map(|[east, north]| DVec2::new(*east, -*north))
+}
+
+/// A list for each platform of the track. Like `place_pieces`, on several threads.
+pub fn place_all_pieces(
     track: &Track,
-    chords: &[TrackChord],
-    platform: &Platform,
+    chords: &TrackChords,
     scenery: &SceneryFile,
     shapes: &ObjectShapes,
     signal_feet: &[DVec3],
+) -> Vec<Vec<PlacedPiece>> {
+    let areas = BuildingAreas::new(scenery);
+    map_in_parallel(track.platforms(), |platform| {
+        place_pieces(
+            track,
+            chords,
+            platform,
+            scenery,
+            &areas,
+            shapes,
+            signal_feet,
+        )
+    })
+}
+
+/// Any thread can do it. The shapes of the placed objects must be loaded: the others are not avoided.
+/// `chords` and `signal_feet` are those of the whole track, and `areas` those of the whole scenery.
+pub fn place_pieces(
+    track: &Track,
+    chords: &TrackChords,
+    platform: &Platform,
+    scenery: &SceneryFile,
+    areas: &BuildingAreas,
+    shapes: &ObjectShapes,
+    signal_feet: &[DVec3],
 ) -> Vec<PlacedPiece> {
-    let mut obstacles = list_obstacles(track, chords, platform, scenery, shapes);
+    let mut obstacles = list_obstacles(track, chords, platform, scenery, areas, shapes);
     obstacles.extend(signal_feet.iter().flat_map(|foot| signal_box(*foot)));
     furnish(track, chords, platform, &obstacles)
 }
@@ -308,7 +351,7 @@ fn rank_from_middle(offset: f64, spacing: f64) -> usize {
 /// `obstacles` are those near this platform, in the world.
 fn furnish(
     track: &Track,
-    chords: &[TrackChord],
+    chords: &TrackChords,
     platform: &Platform,
     obstacles: &[Triangle],
 ) -> Vec<PlacedPiece> {
@@ -466,9 +509,10 @@ fn signal_box(foot: DVec3) -> [Triangle; 4] {
 /// The placed models and the walls of the generated buildings around a platform.
 fn list_obstacles(
     track: &Track,
-    chords: &[TrackChord],
+    chords: &TrackChords,
     platform: &Platform,
     scenery: &SceneryFile,
+    areas: &BuildingAreas,
     shapes: &ObjectShapes,
 ) -> Vec<Triangle> {
     let Some(segment) = track
@@ -513,13 +557,8 @@ fn list_obstacles(
         });
         obstacles.extend(triangles.filter(|triangle| is_near_box(triangle, low, high)));
     }
-    for building in &scenery.buildings {
-        let footprint = || {
-            let corners = building.footprint.iter();
-            corners.map(|[east, north]| DVec2::new(*east, -*north))
-        };
-        let first = footprint().fold(DVec2::INFINITY, DVec2::min);
-        let last = footprint().fold(DVec2::NEG_INFINITY, DVec2::max);
+    for (building, [first, last]) in scenery.buildings.iter().zip(&areas.0) {
+        let footprint = || corners_of(building);
         if !touches(
             dvec3(first.x, low.y, first.y),
             dvec3(last.x, high.y, last.y),
@@ -547,7 +586,7 @@ mod tests {
     /// The first platform runs north from (0, 120) to (0, 280), on the left of its track.
     fn places(track: &Track, obstacles: &[Triangle]) -> Vec<(Piece, DVec2)> {
         let platform = &track.platforms()[0];
-        furnish(track, &list_chords(track), platform, obstacles)
+        furnish(track, &TrackChords::new(track), platform, obstacles)
             .into_iter()
             .map(|placed| {
                 assert!((placed.position.y - 0.55).abs() < 1e-9);

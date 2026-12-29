@@ -15,13 +15,16 @@ use glam::{DVec2, DVec3};
 use railer_sim::format::scenery::{GeneratedBuilding, PlacedObject, SceneryFile, changed_parts};
 use railer_sim::format::track::{Platform, PlatformId, SegmentId};
 
+use super::are_same;
 use super::ground::GroundViewer;
 use super::survey::Survey;
-use railer_play::platform_furniture::{PlacedPiece, PlatformFurniture, place_pieces};
+use railer_play::platform_furniture::{
+    BuildingAreas, PlacedPiece, PlatformFurniture, place_pieces,
+};
 use railer_play::scenery_objects::ObjectShapes;
 use railer_renderer::Renderer;
 use railer_scenery::mesh::{PreparedMesh, TrackPart};
-use railer_scenery::platform_mesh::{TrackChord, build_platform, list_chords};
+use railer_scenery::platform_mesh::{TrackChords, build_platform};
 use railer_scenery::processor_cores::{give_way, loading_thread_count};
 use railer_scenery::signal_placement::place_signals;
 use railer_scenery::track_mesh::{
@@ -101,7 +104,8 @@ struct Prepared {
     parts: BTreeMap<TrackPart, Part>,
     supports: Arc<BTreeMap<SegmentId, SupportedSegment>>,
     level_crossings: Vec<[f64; 2]>,
-    chords: Arc<Vec<TrackChord>>,
+    chords: Arc<TrackChords>,
+    building_areas: Arc<BuildingAreas>,
     signal_feet: Arc<Vec<DVec3>>,
 }
 
@@ -486,10 +490,16 @@ impl Prepared {
             None => {
                 let placed = placement.insert(place_signals(track));
                 (
-                    Arc::new(list_chords(track)),
+                    Arc::new(TrackChords::new(track)),
                     Arc::new(std::mem::take(&mut placed.feet)),
                 )
             }
+        };
+        let same_buildings =
+            old.filter(|old| are_same(&old.version.scenery.buildings, &version.scenery.buildings));
+        let building_areas = match same_buildings {
+            Some(old) => Arc::clone(&old.building_areas),
+            None => Arc::new(BuildingAreas::new(scenery)),
         };
         let supports = match known_supports {
             Some(old) => Arc::clone(&old.supports),
@@ -570,6 +580,7 @@ impl Prepared {
             supports,
             level_crossings,
             chords,
+            building_areas,
             signal_feet,
         }
     }
@@ -607,6 +618,7 @@ impl Prepared {
                     &self.chords,
                     platform,
                     scenery,
+                    &self.building_areas,
                     &self.shapes,
                     &self.signal_feet,
                 );
@@ -815,7 +827,12 @@ mod tests {
         assert_eq!(first.parts.len(), 9, "5 segments and 4 platforms");
         // The game builds the same, without threads.
         let survey = &before.survey;
-        for (part, meshes) in build_track_meshes(&survey.file, &survey.track, &before.scenery) {
+        for (part, meshes) in build_track_meshes(
+            &survey.file,
+            &survey.track,
+            &before.scenery,
+            place_signals(&survey.track).sight_lines,
+        ) {
             let built = first.build(part).0;
             assert_eq!(fingerprint(&built), fingerprint(&meshes), "{part:?}");
         }

@@ -18,7 +18,8 @@ use crate::mesh::{
     BedChunk, BedVertex, PreparedMesh, RAIL_PERIOD, Sleeper, StaticMesh, StaticMeshPart, Surface,
     TrackPart, Vertex,
 };
-use crate::signal_placement::{SightLine, place_signals};
+use crate::processor_cores::map_in_parallel;
+use crate::signal_placement::SightLine;
 
 /// Each mesh covers this length of track, so that the renderer can skip those out of view.
 const CHUNK_LENGTH: f64 = 100.0;
@@ -234,20 +235,24 @@ pub fn build_track_meshes(
     file: &TrackFile,
     track: &Track,
     scenery: &SceneryFile,
+    sight_lines: Vec<SightLine>,
 ) -> Vec<(TrackPart, TrackMeshes)> {
     let builder = TrackBuilder::new(file, track, scenery);
-    let mut parts = Vec::new();
-    for supported in builder.place_supports(place_signals(track).sight_lines) {
-        let segment = supported.id;
+    let supports = builder.place_supports(sight_lines);
+    let mut blocks = Vec::new();
+    for supported in &supports {
         let length = track
-            .segment(segment)
+            .segment(supported.id)
             .map_or(0.0, |geometry| geometry.length());
-        for block in 0..block_count(length) {
-            let meshes = builder.build_block(&supported, block);
-            parts.push((TrackPart::Segment { segment, block }, meshes));
-        }
+        blocks.extend((0..block_count(length)).map(|block| (supported, block)));
     }
-    parts
+    map_in_parallel(&blocks, |&(supported, block)| {
+        let segment = supported.id;
+        (
+            TrackPart::Segment { segment, block },
+            builder.build_block(supported, block),
+        )
+    })
 }
 
 /// How many chunks a segment has, and their length.
@@ -1457,7 +1462,10 @@ fn build_catenary(
 /// The feet of the masts and of the portals.
 #[cfg(test)]
 pub fn catenary_posts(track: &Track) -> Vec<DVec3> {
-    let obstacles = Obstacles::new(track, place_signals(track).sight_lines);
+    let obstacles = Obstacles::new(
+        track,
+        crate::signal_placement::place_signals(track).sight_lines,
+    );
     let mut portals = Vec::new();
     let mut posts = Vec::new();
     for (id, segment) in track.segments() {
@@ -1823,6 +1831,7 @@ mod tests {
     use railer_sim::format::track::{LayoutElement, Node, ProfileElement};
 
     use super::*;
+    use crate::signal_placement::place_signals;
     use crate::terrain::test_support::test_route;
 
     #[test]

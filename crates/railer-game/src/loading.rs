@@ -25,7 +25,8 @@ use railer_play::simulation::{LoadedVehicle, VehicleFiles, ensure_content_name, 
 use railer_play::streaming::{Streaming, Viewer};
 use railer_play::trip_request::{TripRequest, parse_clock_time};
 use railer_renderer::{Renderer, StaticMeshGroup};
-use railer_scenery::platform_mesh::build_platform_meshes;
+use railer_scenery::platform_mesh::{TrackChords, build_platform_meshes};
+use railer_scenery::signal_placement::place_signals;
 use railer_scenery::terrain::{Terrain, TerrainLayers};
 use railer_scenery::track_mesh::build_track_meshes;
 
@@ -302,10 +303,15 @@ fn load_route(
     let scenery = content.scenery.as_ref().unwrap_or(&empty_scenery);
     // What the terrain layers clear is left out of everything that follows.
     let scenery = &TerrainLayers::new(scenery).shown_scenery(scenery);
-    for (part, meshes) in build_track_meshes(&content.track_file, &content.track, scenery) {
+    for (part, meshes) in build_track_meshes(
+        &content.track_file,
+        &content.track,
+        scenery,
+        place_signals(&content.track).sight_lines,
+    ) {
         renderer.add_track_part(part, meshes);
     }
-    for mesh in build_platform_meshes(&content.track) {
+    for mesh in build_platform_meshes(&content.track, &TrackChords::new(&content.track)) {
         renderer.add_static_mesh(StaticMeshGroup::Track, mesh);
     }
     renderer.reserve_buildings(scenery.buildings.len());

@@ -1,11 +1,14 @@
 //! Station platforms, generated along the track. Their surface stays level across, even where the
 //! track is canted.
 
+use std::collections::HashMap;
+
 use glam::{DVec2, DVec3};
 use railer_sim::format::track::{Platform, SegmentId, Side};
 use railer_sim::track::{SegmentGeometry, Track, TrackPose};
 
 use crate::mesh::{StaticMesh, Surface};
+use crate::processor_cores::map_in_parallel;
 use crate::track_mesh::{Material, MeshBuilder};
 
 /// Metres of platform in one mesh.
@@ -73,6 +76,14 @@ static TACTILE_STRIP: Material = matte(SMOOTH_CONCRETE, 0.60, 0.59, 0.55);
 static WHITE_LINE: Material = matte(ASPHALT_GRAIN, 0.75, 0.75, 0.73);
 static ASPHALT: Material = matte(ASPHALT_GRAIN, 0.075, 0.075, 0.078);
 
+/// Metres from the edge of a platform. A track further away changes nothing: the platform has its usual
+/// width, and is not an island.
+const FACING_RANGE: f64 = 40.0;
+const _: () = assert!(FACING_RANGE > WIDEST_ISLAND + 2.0 * EDGE_OFFSET);
+const _: () = assert!(FACING_RANGE > USUAL_WIDTH + BACK_CLEARANCE);
+/// Side of the squares that sort the tracks, in metres.
+const SQUARE_SIZE: f64 = 50.0;
+
 /// A cross-section of a platform.
 pub struct Section {
     /// Top of the edge, on the side of the track.
@@ -94,8 +105,7 @@ struct FacingTrack {
     gap: f64,
 }
 
-/// Straight pieces of all tracks, to find the ones beside a platform.
-pub struct TrackChord {
+struct TrackChord {
     segment: SegmentId,
     start_distance: f64,
     end_distance: f64,
@@ -103,13 +113,14 @@ pub struct TrackChord {
     end: DVec3,
 }
 
-pub fn build_platform_meshes(track: &Track) -> Vec<StaticMesh> {
-    let chords = list_chords(track);
-    track
-        .platforms()
-        .iter()
-        .flat_map(|platform| build_platform(track, &chords, platform))
-        .collect()
+/// `chords` are those of this track.
+pub fn build_platform_meshes(track: &Track, chords: &TrackChords) -> Vec<StaticMesh> {
+    map_in_parallel(track.platforms(), |platform| {
+        build_platform(track, chords, platform)
+    })
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// From the middle of the track to the edge of a platform. `curvature` is in 1/m.
@@ -117,7 +128,50 @@ fn edge_offset(curvature: f64) -> f64 {
     EDGE_OFFSET + CURVE_WIDENING * curvature.abs()
 }
 
-pub fn list_chords(track: &Track) -> Vec<TrackChord> {
+/// Straight pieces of all tracks, to find the ones beside a platform.
+pub struct TrackChords {
+    all: Vec<TrackChord>,
+    /// The places in `all` of those that touch each square of the ground.
+    squares: HashMap<[i32; 2], Vec<u32>>,
+}
+
+impl TrackChords {
+    pub fn new(track: &Track) -> Self {
+        let all = list_chords(track);
+        let mut squares: HashMap<[i32; 2], Vec<u32>> = HashMap::new();
+        for (index, chord) in (0..).zip(&all) {
+            for square in squares_between(plan(chord.start), plan(chord.end)) {
+                squares.entry(square).or_default().push(index);
+            }
+        }
+        Self { all, squares }
+    }
+
+    /// Those that can cross the line between two places, and others, in the order of the tracks.
+    fn near(&self, first: DVec2, last: DVec2) -> impl Iterator<Item = &TrackChord> {
+        let mut indices: Vec<u32> = squares_between(first, last)
+            .filter_map(|square| self.squares.get(&square))
+            .flatten()
+            .copied()
+            .collect();
+        indices.sort_unstable();
+        indices.dedup();
+        indices.into_iter().map(|index| &self.all[index as usize])
+    }
+}
+
+/// Those that touch the rectangle around two places.
+fn squares_between(first: DVec2, last: DVec2) -> impl Iterator<Item = [i32; 2]> {
+    let square = |place: DVec2| (place / SQUARE_SIZE).floor().as_ivec2();
+    let (low, high) = (square(first.min(last)), square(first.max(last)));
+    (low.x..=high.x).flat_map(move |x| (low.y..=high.y).map(move |y| [x, y]))
+}
+
+fn plan(position: DVec3) -> DVec2 {
+    DVec2::new(position.x, position.z)
+}
+
+fn list_chords(track: &Track) -> Vec<TrackChord> {
     const LENGTH: f64 = 5.0;
     let mut chords = Vec::new();
     for (id, segment) in track.segments() {
@@ -139,11 +193,7 @@ pub fn list_chords(track: &Track) -> Vec<TrackChord> {
 }
 
 /// `chords` are those of the whole track.
-pub fn build_platform(
-    track: &Track,
-    chords: &[TrackChord],
-    platform: &Platform,
-) -> Vec<StaticMesh> {
+pub fn build_platform(track: &Track, chords: &TrackChords, platform: &Platform) -> Vec<StaticMesh> {
     let Some(segment) = track.segment(platform.segment) else {
         return Vec::new();
     };
@@ -197,7 +247,7 @@ fn towards_platform(pose: &TrackPose, side: Side) -> DVec3 {
 
 pub fn section_at(
     track: &Track,
-    chords: &[TrackChord],
+    chords: &TrackChords,
     platform: &Platform,
     segment: &SegmentGeometry,
     distance: f64,
@@ -224,7 +274,7 @@ pub fn section_at(
 /// The usual width when there is room for it, half of an island when another platform is behind.
 fn width_at(
     track: &Track,
-    chords: &[TrackChord],
+    chords: &TrackChords,
     platform: &Platform,
     edge: DVec3,
     outward: DVec3,
@@ -251,7 +301,7 @@ fn width_at(
 /// Where the middle of another platform faces this one, when they are the two sides of an island.
 pub fn island_middle(
     track: &Track,
-    chords: &[TrackChord],
+    chords: &TrackChords,
     other: &Platform,
     platform: &Platform,
 ) -> Option<f64> {
@@ -266,16 +316,17 @@ pub fn island_middle(
     is_behind.then_some(facing.distance)
 }
 
+/// Closer than `FACING_RANGE`, or a little further.
 fn nearest_facing_track(
-    chords: &[TrackChord],
+    chords: &TrackChords,
     own_segment: SegmentId,
     edge: DVec3,
     outward: DVec3,
 ) -> Option<FacingTrack> {
-    let plan = |vector: DVec3| DVec2::new(vector.x, vector.z);
     let direction = plan(outward);
+    let start = plan(edge);
     chords
-        .iter()
+        .near(start, start + direction * FACING_RANGE)
         .filter(|chord| chord.segment != own_segment)
         .filter_map(|chord| {
             let along = plan(chord.end - chord.start);
@@ -431,7 +482,7 @@ mod tests {
                 .collect();
 
             let mut nearest = f64::INFINITY;
-            for mesh in build_platform_meshes(&track) {
+            for mesh in build_platform_meshes(&track, &TrackChords::new(&track)) {
                 for vertex in &mesh.vertices {
                     let point = DVec3::from_array(vertex.position.map(f64::from)) + mesh.origin;
                     let pose = poses

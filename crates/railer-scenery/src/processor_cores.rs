@@ -3,12 +3,14 @@
 //! performance cores free, so that the other programs, such as a video player, do not freeze.
 
 use std::collections::BTreeSet;
+use std::panic;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 /// Performance cores left free, on a processor that has at least twice as many.
 const SPARE_CORES: usize = 2;
-/// Left free when the cores are not known.
+/// Left free when the cores are not known, but never more than half of them.
 const SPARE_THREADS: usize = 4;
 
 /// What runs one thread: a core has two of them with hyper-threading.
@@ -34,8 +36,10 @@ pub fn use_performance_cores() {
 /// How many threads can load at the same time.
 pub fn loading_thread_count() -> usize {
     match loading_processors().len() {
-        0 => thread::available_parallelism()
-            .map_or(1, |count| count.get().saturating_sub(SPARE_THREADS).max(1)),
+        0 => thread::available_parallelism().map_or(1, |count| {
+            let count = count.get();
+            (count - SPARE_THREADS.min(count / 2)).max(1)
+        }),
         count => count,
     }
 }
@@ -47,6 +51,43 @@ pub fn give_way() {
     if !processors.is_empty() {
         system::stay_on(processors);
     }
+}
+
+/// The results are in the order of the items. For work that takes milliseconds or more per item, away
+/// from the thread of the frames: this one waits for the end.
+pub fn map_in_parallel<Item: Sync, Output: Send>(
+    items: &[Item],
+    work: impl Fn(&Item) -> Output + Sync,
+) -> Vec<Output> {
+    let next_index = AtomicUsize::new(0);
+    let thread_count = loading_thread_count().min(items.len());
+    let mut outputs: Vec<(usize, Output)> = thread::scope(|scope| {
+        let workers: Vec<_> = (0..thread_count)
+            .map(|_| {
+                scope.spawn(|| {
+                    give_way();
+                    let mut outputs = Vec::new();
+                    loop {
+                        let index = next_index.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = items.get(index) else {
+                            return outputs;
+                        };
+                        outputs.push((index, work(item)));
+                    }
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| {
+                worker
+                    .join()
+                    .unwrap_or_else(|panic| panic::resume_unwind(panic))
+            })
+            .collect()
+    });
+    outputs.sort_unstable_by_key(|(index, _)| *index);
+    outputs.into_iter().map(|(_, output)| output).collect()
 }
 
 /// Empty when they are not known: Windows then chooses.
@@ -235,6 +276,19 @@ mod tests {
         );
         assert_eq!(choose_loading_processors(&processors(&[(0, 2)])).len(), 2);
         assert!(choose_loading_processors(&[]).is_empty());
+    }
+
+    #[test]
+    fn parallel_results_keep_the_order_of_the_items() {
+        let items: Vec<u64> = (0..1000).collect();
+        let doubled = map_in_parallel(&items, |item| item * 2);
+        assert!(
+            doubled
+                .iter()
+                .zip(&items)
+                .all(|(output, item)| *output == item * 2)
+        );
+        assert!(map_in_parallel(&[] as &[u64], |item| *item).is_empty());
     }
 
     #[cfg(windows)]
