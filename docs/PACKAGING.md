@@ -17,7 +17,7 @@ A command that fails, or a `check` that finds a difference, ends with exit code 
 - One per pack: `materials`, `plants`, `sounds`, `structures`, `vehicles`, and one per folder of `content-packs/routes/`. The `cache`, `editor` and `replaced` folders are never archived.
 - The same content always gives the same SHA-256: names are sorted, dates are fixed, and nothing is compressed, since the result of zlib depends on its version. Compression would save about a fifth.
 - The version of a pack goes up by one when its content changes. The manifest gives the file name, version, size, SHA-256, changes since the previous version, and the hash of each file.
-- An archive of 2 GiB or more is refused, and the manifest is left as it was. **`avignon_narbonne` is over that size**, so it cannot be packed yet: to be decided before a release.
+- An archive of 2 GiB or more is refused, and the manifest is left as it was. The largest one, `structures`, is at 1.4 GB.
 
 Do not run `pack` while the editor or a script is writing in `content-packs/`: the archive would hold unfinished files.
 

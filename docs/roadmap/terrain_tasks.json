@@ -1,0 +1,27 @@
+{
+  "title": "Railer: smaller terrain",
+  "document": "TERRAIN_MEMORY_PLAN.md",
+  "chart": "terrain_gantt.svg",
+  "blocks": ["summary", "critical", "tasks", "inputs"],
+  "seconds_per_thousand_tokens": 7.25,
+  "parallel_agents": 2,
+  "stages": [
+    {"id": "A", "name": "Video memory"},
+    {"id": "B", "name": "Disk"}
+  ],
+  "tasks": [
+    {"id": "GA0", "stage": "A", "status": "done", "stream": "Gate", "kind": "gate", "name": "GATE A0: figures and views before the change", "tokens": 15, "machine_minutes": 10, "after": []},
+    {"id": "A1", "stage": "A", "status": "done", "stream": "Streaming", "kind": "agent", "name": "Distant tiles only within 40 km", "tokens": 35, "machine_minutes": 0, "after": []},
+    {"id": "A2", "stage": "A", "status": "done", "stream": "Rendering", "kind": "agent", "name": "Photos encoded in BC1 while loading", "tokens": 45, "machine_minutes": 0, "after": []},
+    {"id": "GA", "stage": "A", "status": "done", "stream": "Gate", "kind": "gate", "name": "GATE A: memory, horizon, hitches, budgets", "tokens": 50, "machine_minutes": 25, "after": ["GA0", "A1", "A2"]},
+    {"id": "B1", "stage": "B", "status": "done", "stream": "Terrain files", "kind": "agent", "name": "Photos read and written as JPEG", "tokens": 20, "machine_minutes": 0, "after": []},
+    {"id": "B2", "stage": "B", "status": "done", "stream": "Terrain files", "kind": "agent", "name": "Heights compressed, version 2 of the format", "tokens": 25, "machine_minutes": 0, "after": ["B1"]},
+    {"id": "B3", "stage": "B", "status": "done", "stream": "Terrain files", "kind": "agent", "name": "Converter that checks what it writes", "tokens": 20, "machine_minutes": 0, "after": ["B2"]},
+    {"id": "GB", "stage": "B", "status": "done", "stream": "Gate", "kind": "gate", "name": "GATE B: three routes converted and compared", "tokens": 40, "machine_minutes": 25, "after": ["GA", "B3"]},
+    {"id": "GC", "stage": "B", "status": "in progress", "stream": "Gate", "kind": "gate", "name": "GATE C: archives, documents, old files removed", "tokens": 10, "machine_minutes": 5, "after": ["GB"]}
+  ],
+  "user_inputs": [
+    {"id": "U1", "name": "Look approved: horizon, BC1 or BC7", "needed_by": "GB", "without_it": "The routes are not converted, and stage A stays on its branch"},
+    {"id": "U2", "name": "Agreement to delete the old files", "needed_by": "GC", "without_it": "They stay in `content-packs/replaced/`, 5.9 GB, and nothing else waits"}
+  ]
+}

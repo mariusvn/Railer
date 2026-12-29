@@ -223,7 +223,7 @@ impl TileSource {
 
     fn build_version(
         &self,
-        tile: LoadedTile,
+        mut tile: LoadedTile,
         mut plants: TilePlants,
         is_detailed: bool,
     ) -> TileVersion {
@@ -233,6 +233,9 @@ impl TileSource {
         } else {
             None
         };
+        if let Some(image) = &mut tile.textures.image {
+            image.encode();
+        }
         TileVersion {
             is_detailed,
             ground: self.uploader.upload(&tile, u64::MAX, Some(&self.budget)),

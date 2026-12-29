@@ -261,6 +261,7 @@ Not estimated yet: these are split into tasks once v0.1 is done, with real figur
 | Stage 9: AI traffic and timetables | Stage 8 | Lines, rolling stock |
 | Stage 10: activities, save and resume | Stage 8, and stage 9 for traffic | Lines, rolling stock |
 | Terrain layers in the editor: areas and 3D paths that change heights, ground materials and what stands there. Done, and used on the Avignon - Narbonne route, see [TERRAIN_LAYERS.md](TERRAIN_LAYERS.md) | - | Lines, rolling stock |
+| Smaller terrain, on disk and in video memory. Done, see [TERRAIN_MEMORY_PLAN.md](TERRAIN_MEMORY_PLAN.md) | - | Lines, rolling stock |
 | Stage 11: Régio 2N, Régiolis, then diesel, freight, steam | v0.1 | Lines, stages 8 to 10 |
 
 The critical path is now AI traffic, then activities.

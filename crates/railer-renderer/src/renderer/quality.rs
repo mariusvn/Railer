@@ -132,7 +132,7 @@ pub static QUALITY_LEVELS: [QualityLevel; 4] = [
             focused_grass_density: 0.7,
         },
         focus: USUAL_FOCUS,
-        detail_memory_budget: 512 << 20,
+        detail_memory_budget: 320 << 20,
     },
     QualityLevel {
         quality: Quality::Medium,
@@ -156,7 +156,7 @@ pub static QUALITY_LEVELS: [QualityLevel; 4] = [
             focused_grass_density: 0.7,
         },
         focus: USUAL_FOCUS,
-        detail_memory_budget: 1024 << 20,
+        detail_memory_budget: 640 << 20,
     },
     QualityLevel {
         quality: Quality::High,
@@ -183,7 +183,7 @@ pub static QUALITY_LEVELS: [QualityLevel; 4] = [
             sides: 2.0,
             ..USUAL_FOCUS
         },
-        detail_memory_budget: 1536 << 20,
+        detail_memory_budget: 960 << 20,
     },
     QualityLevel {
         quality: Quality::Ultra,
@@ -210,7 +210,7 @@ pub static QUALITY_LEVELS: [QualityLevel; 4] = [
             sides: 1.7,
             ..USUAL_FOCUS
         },
-        detail_memory_budget: 3072 << 20,
+        detail_memory_budget: 1792 << 20,
     },
 ];
 

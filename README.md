@@ -99,7 +99,7 @@ cargo run --release -p railer -- --editor vic_mireval_sete
 | `crates/railer-train*`, `crates/railer-z27500` | Interface for trains made as WASM, and the systems of the Z 27500 |
 | `content` | Routes, vehicles and trains, as text files |
 | `assets` | Scripts that make the models, plants, textures and sounds |
-| `docs` | [Plan](docs/PLAN.md), [roadmap](docs/ROADMAP.md), [rendering](docs/RENDERING.md), [signals](docs/SIGNALS.md), [terrain layers](docs/TERRAIN_LAYERS.md), [making a train](docs/TRAIN_AUTHORING.md), [packaging](docs/PACKAGING.md), survey of the line, interface mockups |
+| `docs` | [Plan](docs/PLAN.md), [roadmap](docs/ROADMAP.md), [rendering](docs/RENDERING.md), [signals](docs/SIGNALS.md), [terrain layers](docs/TERRAIN_LAYERS.md), [terrain memory](docs/TERRAIN_MEMORY.md), [making a train](docs/TRAIN_AUTHORING.md), [packaging](docs/PACKAGING.md), survey of the line, interface mockups |
 | `tools` | Packaging |
 
 To report a bug or help, see [CONTRIBUTING.md](CONTRIBUTING.md). Most of the code is written with Claude, Anthropic's AI model, under the rules in [CLAUDE.md](CLAUDE.md).

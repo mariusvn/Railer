@@ -114,6 +114,9 @@ struct RoadPiece {
 // See `TilePaint` in terrain/layers.rs: material, strength, covers roads. A single empty texel
 // without paint.
 @group(1) @binding(10) var paint_texture: texture_2d<u32>;
+// The smaller levels of the aerial texture. Not compressed near the camera: the materials are chosen
+// from ratios between colours, which BC1 moves towards grey.
+@group(1) @binding(11) var tint_texture: texture_2d<f32>;
 
 struct TerrainBlock {
     // Base of the corner of the tile, from the corner of the tile of the camera and the whole metre
@@ -259,7 +262,7 @@ fn color_from_image(image_color: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
 // A cubic filter made of four linear ones, after Sigg and Hadwiger, 2005. Large texels read with a
 // linear filter would show the star shape of each one, once compared with a limit.
 fn smooth_image(texture_position: vec2<f32>, level: u32) -> vec4<f32> {
-    let side = vec2<f32>(textureDimensions(aerial_texture, level));
+    let side = vec2<f32>(textureDimensions(tint_texture, level));
     let place = texture_position * side - 0.5;
     let texel = floor(place);
     let after = place - texel;
@@ -272,18 +275,18 @@ fn smooth_image(texture_position: vec2<f32>, level: u32) -> vec4<f32> {
     let low = (texel - 0.5 + second_share / low_share) / side;
     let high = (texel + 1.5 + fourth_share / high_share) / side;
     let detail = f32(level);
-    let north = low_share.x * textureSampleLevel(aerial_texture, terrain_sampler, low, detail)
+    let north = low_share.x * textureSampleLevel(tint_texture, terrain_sampler, low, detail)
         + high_share.x
-            * textureSampleLevel(aerial_texture, terrain_sampler, vec2<f32>(high.x, low.y), detail);
+            * textureSampleLevel(tint_texture, terrain_sampler, vec2<f32>(high.x, low.y), detail);
     let south = low_share.x
-        * textureSampleLevel(aerial_texture, terrain_sampler, vec2<f32>(low.x, high.y), detail)
-        + high_share.x * textureSampleLevel(aerial_texture, terrain_sampler, high, detail);
+        * textureSampleLevel(tint_texture, terrain_sampler, vec2<f32>(low.x, high.y), detail)
+        + high_share.x * textureSampleLevel(tint_texture, terrain_sampler, high, detail);
     return low_share.y * north + high_share.y * south;
 }
 
 // The level of the aerial image whose texels have about this size, in metres.
 fn image_level(texel_size: f32) -> u32 {
-    let side = f32(textureDimensions(aerial_texture).x);
+    let side = f32(textureDimensions(tint_texture).x);
     return u32(max(round(log2(texel_size * side / TILE_SIZE)), 0.0));
 }
 
@@ -823,7 +826,7 @@ fn fragment_terrain(fragment: TerrainFragment) -> GeometryOutput {
         let clear_color = mix(SHALLOW_WATER_COLOR, DEEP_WATER_COLOR, depth);
         // Algae and mud colour the lagoons. The reflections of the image are left out.
         let blurred_water = textureSampleLevel(
-            aerial_texture,
+            tint_texture,
             terrain_sampler,
             texture_position,
             f32(image_level(WATER_TINT_SIZE)),

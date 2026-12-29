@@ -54,6 +54,7 @@ impl LoadedTile {
                 image: textures.image.as_ref().map(|image| AerialImage {
                     side: image.side.min(DISTANT_IMAGE_SIDE),
                     texels: smaller_levels(&image.texels, image.side, DISTANT_IMAGE_SIDE),
+                    blocks: Vec::new(),
                 }),
                 town_shares: Vec::new(),
             },

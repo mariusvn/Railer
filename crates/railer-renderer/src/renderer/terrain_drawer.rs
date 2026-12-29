@@ -24,6 +24,7 @@ use railer_scenery::mesh::{BedChunk, TrackPart};
 use railer_scenery::terrain::{
     BLOCK_QUADS, COARSEST_LEVEL, DisplayedTile, FINEST_INTERVALS, LevelLayout, LoadedTile,
     RoadPiece, SAMPLE_SPACING, TILE_SIZE, TOWN_SIDE, TileCoordinates, levels, surface_height,
+    texture_level_count,
 };
 
 /// Metres. Must match shaders/terrain.wgsl, which also says when a level turns into the next one: it
@@ -44,6 +45,8 @@ const INDEX_COUNT: u32 = (BLOCK_QUADS * BLOCK_QUADS * 6) as u32;
 const ANISOTROPY: u16 = 8;
 /// For the aerial images of all the tiles together. Beyond, tiles get smaller images.
 const IMAGE_MEMORY_BUDGET: u64 = 1280 << 20;
+/// Texels along one side of `tint_texture` in terrain.wgsl: about 4 m each, its `TINT_TEXEL_SIZE`.
+const TINT_SIDE: usize = 256;
 const INITIAL_BLOCK_CAPACITY: u64 = 4096;
 /// Seconds after which the waves are back at their first place.
 const WAVE_PERIOD: f64 = 1000.0;
@@ -238,6 +241,7 @@ impl TerrainDrawer {
                         multisampled: false,
                     },
                 ),
+                fragment_entry(11, texture_type),
             ],
         });
         let materials = GroundMaterials::new(device, queue);
@@ -544,20 +548,43 @@ impl TileUploader {
         };
 
         let mut image_view = self.no_image.clone();
+        let mut tint_view = self.no_image.clone();
         let mut image_bytes = 0;
         if let Some(image) = &textures.image {
-            let mut texels = image.texels.as_slice();
+            // Block textures have sides that are multiples of 4.
+            let is_compressed = !image.blocks.is_empty()
+                && image.side >= 4
+                && device
+                    .features()
+                    .contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
+            let (format, mut texels): (_, &[u8]) = if is_compressed {
+                (wgpu::TextureFormat::Bc1RgbaUnormSrgb, &image.blocks)
+            } else {
+                (
+                    wgpu::TextureFormat::Rgba8UnormSrgb,
+                    bytemuck::cast_slice(&image.texels),
+                )
+            };
+            let block_side = format.block_dimensions().0 as usize;
+            let block_size = format.block_copy_size(None).unwrap_or(1) as usize;
             let mut side = image.side;
-            while side > 1 && size_of_val(texels) as u64 > largest_image_bytes {
-                texels = &texels[side * side..];
+            while side > block_side && texels.len() as u64 > largest_image_bytes {
+                texels = &texels[side.div_ceil(block_side).pow(2) * block_size..];
                 side /= 2;
             }
-            image_bytes = size_of_val(texels) as u64;
-            image_view = upload(
-                wgpu::TextureFormat::Rgba8UnormSrgb,
-                side,
-                bytemuck::cast_slice(texels),
-            );
+            image_bytes = texels.len() as u64;
+            image_view = upload(format, side, texels);
+            tint_view = image_view.clone();
+            if is_compressed && image.side > TINT_SIDE {
+                let level_count = texture_level_count(TINT_SIDE);
+                let tint_size: usize = (0..level_count)
+                    .map(|level| (TINT_SIDE >> level).pow(2))
+                    .sum();
+                let tint: &[u8] =
+                    bytemuck::cast_slice(&image.texels[image.texels.len() - tint_size..]);
+                image_bytes += tint.len() as u64;
+                tint_view = upload(wgpu::TextureFormat::Rgba8UnormSrgb, TINT_SIDE, tint);
+            }
         }
         let surroundings_view = if textures.surroundings.is_empty() {
             self.no_surroundings.clone()
@@ -634,6 +661,7 @@ impl TileUploader {
                     road_buffer.as_entire_binding(),
                     wgpu::BindingResource::TextureView(&town_view),
                     wgpu::BindingResource::TextureView(&paint_view),
+                    wgpu::BindingResource::TextureView(&tint_view),
                 ],
             ),
             shape: TileShape::new(displayed),

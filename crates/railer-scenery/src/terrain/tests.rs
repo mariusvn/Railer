@@ -343,11 +343,72 @@ fn bodies_that_touch_share_one_level_across_tiles_and_survive_the_disk() {
     assert_eq!(folder.read_natural(far_away).unwrap(), hills);
     let image = folder.read_image(west).unwrap().unwrap();
     assert_eq!((image.side, image.texels.len()), (4, 16 + 4 + 1));
-    assert_eq!(image.texels[20], [200, 100, 50, 255]);
+    // JPEG rounds the colours a little.
+    let [red, green, blue, alpha] = image.texels[20];
+    assert!(red.abs_diff(200) <= 2 && green.abs_diff(100) <= 2 && blue.abs_diff(50) <= 2);
+    assert_eq!(alpha, 255);
     assert!(folder.read_image(far_away).unwrap().is_none());
 
     std::fs::write(folder.path.join("tile_3_-7.terrain"), b"RLTR").unwrap();
     assert!(folder.list().is_err());
+    std::fs::remove_dir_all(&folder.path).unwrap();
+}
+
+#[test]
+fn files_keep_every_height_and_read_the_first_version() {
+    let intervals = 64;
+    let sample_count = (intervals + 1) * (intervals + 1);
+    let mut random = 0x2545_f491_u32;
+    let mut steps: Vec<u16> = (0..sample_count)
+        .map(|_| {
+            random ^= random << 13;
+            random ^= random >> 17;
+            random ^= random << 5;
+            (random >> 16) as u16
+        })
+        .collect();
+    (steps[0], steps[1]) = (0, u16::MAX);
+    let tile = NaturalTile {
+        intervals,
+        heights: steps
+            .iter()
+            .map(|&step| -100.0 + f32::from(step) / 64.0)
+            .collect(),
+        water: Some(Water {
+            levels: vec![1.5, -3.25],
+            bodies: (0..sample_count).map(|sample| (sample % 3) as u8).collect(),
+            shares: Vec::new(),
+        }),
+    };
+    let folder = TerrainFolder {
+        path: std::env::temp_dir().join(format!("railer-format-test-{}", std::process::id())),
+    };
+    let coordinates = TileCoordinates { east: 1, south: 2 };
+    let check = || {
+        assert_eq!(folder.list().unwrap()[&coordinates], intervals);
+        assert_eq!(folder.read_natural(coordinates).unwrap(), tile);
+        assert_eq!(folder.read_water(coordinates).unwrap(), tile.water);
+    };
+    folder.write_natural(coordinates, &tile).unwrap();
+    check();
+
+    let mut bytes = b"RLTR".to_vec();
+    for field in [1, intervals as i32, -100, 2] {
+        bytes.extend(field.to_le_bytes());
+    }
+    bytes.extend(steps.iter().flat_map(|step| step.to_le_bytes()));
+    bytes.extend([96_i32, -208].into_iter().flat_map(i32::to_le_bytes));
+    bytes.extend(&tile.water.as_ref().unwrap().bodies);
+    std::fs::write(folder.path.join("tile_1_2.terrain"), bytes).unwrap();
+    check();
+
+    let mut pixels = [[200, 100, 50, 255]; 16];
+    folder.write_image(coordinates, 4, &pixels).unwrap();
+    pixels[5] = [1, 2, 3, 0];
+    folder.write_image(coordinates, 4, &pixels).unwrap();
+    assert!(!folder.path.join("tile_1_2.jpg").exists());
+    let image = folder.read_image(coordinates).unwrap().unwrap();
+    assert_eq!(image.texels[..16], pixels);
     std::fs::remove_dir_all(&folder.path).unwrap();
 }
 

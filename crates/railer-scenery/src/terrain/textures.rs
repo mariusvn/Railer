@@ -2,6 +2,7 @@
 //! levels one after the other, down to one texel.
 
 use glam::DVec2;
+use texpresso::{Algorithm, Format, Params};
 
 use super::displayed::DisplayedTile;
 use super::ground_track::Piece;
@@ -38,6 +39,8 @@ pub struct AerialImage {
     pub side: usize,
     /// Red, green, blue in sRGB, and alpha.
     pub texels: Vec<[u8; 4]>,
+    /// All the levels in BC1, for the graphics card. Empty until `encode`.
+    pub blocks: Vec<u8>,
 }
 
 impl AerialImage {
@@ -46,6 +49,34 @@ impl AerialImage {
         Self {
             side,
             texels: with_smaller_levels(texels, side, average_colors),
+            blocks: Vec::new(),
+        }
+    }
+
+    /// Fills `blocks`. Not on the thread of the frames.
+    pub fn encode(&mut self) {
+        // The fastest fit: photos of 2048 texels are encoded while driving.
+        let params = Params {
+            algorithm: Algorithm::RangeFit,
+            ..Params::default()
+        };
+        let mut remaining = self.texels.as_slice();
+        let mut side = self.side;
+        self.blocks.clear();
+        while !remaining.is_empty() {
+            let (level, smaller) = remaining.split_at(side * side);
+            let first = self.blocks.len();
+            self.blocks
+                .resize(first + Format::Bc1.compressed_size(side, side), 0);
+            Format::Bc1.compress(
+                level.as_flattened(),
+                side,
+                side,
+                params,
+                &mut self.blocks[first..],
+            );
+            remaining = smaller;
+            side /= 2;
         }
     }
 }
@@ -221,6 +252,24 @@ fn half_float(value: f32) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn photos_are_encoded_in_bc1_down_to_one_texel() {
+        for color in [[90, 80, 60, 255], [0, 0, 0, 0]] {
+            let mut image = AerialImage::new(16, vec![color; 16 * 16]);
+            image.encode();
+            // Levels of 16, 8, 4, 2 and 1 texels.
+            assert_eq!(image.blocks.len(), 128 + 32 + 8 + 8 + 8);
+            let mut decoded = [0; 16 * 16 * 4];
+            Format::Bc1.decompress(&image.blocks[..128], 16, 16, &mut decoded);
+            for texel in decoded.as_chunks::<4>().0 {
+                assert_eq!(texel[3], color[3]);
+                for (value, expected) in texel.iter().zip(color) {
+                    assert!(value.abs_diff(expected) <= 4, "{texel:?}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn half_floats_match_known_values() {

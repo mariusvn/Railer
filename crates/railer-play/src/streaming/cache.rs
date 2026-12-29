@@ -67,7 +67,7 @@ mod tests {
     #[test]
     fn a_file_is_used_until_a_source_changes() {
         let cache = RouteCache {
-            directory: std::env::temp_dir().join(format!("railer_cache_::{}", std::process::id())),
+            directory: std::env::temp_dir().join(format!("railer_cache_{}", std::process::id())),
         };
         let read = |key, content: &[u8]| cache.read_or_compute("tile", key, || content.to_vec());
         assert_eq!(read(1, b"first"), b"first");

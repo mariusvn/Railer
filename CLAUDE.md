@@ -7,10 +7,12 @@ Train simulator in Rust with a homemade engine. Read `docs/PLAN.md` and `docs/RO
 This is one of the main rules: do not over-test.
 
 - Build only when it is really necessary, not after every small edit.
-- Finish a whole section first, then run one big test pass that covers it: build, tests, lints, and a check in the running game.
+- Finish a whole section first, then run one big test pass that covers it: build, tests, lints, and a check in the running game. Do not overtest, only test if necessary, because the tests are taking too long and slows the iterative process.
 - Group everything to verify into that single pass. Prefer one large test over many small ones.
 - Write few automated tests, only for logic that can break silently.
 - If a build or test fails, fix everything it reports before running it again.
+- If the test does not need a real 150km route, use the dummy route that loads faster
+- When testing and performance is not the point, please set `opt-level` to 0 or so.
 
 ## Crates
 
@@ -99,6 +101,7 @@ Every 3D model is based on photos of the real equipment or building. Never model
 - When the model is done, compare renders with the photos from the same angles and fix the differences.
 - Photos are for looking only: do not commit them or turn them into textures unless their licence allows it.
 - If good references cannot be found, say so and ask the user for photos instead of inventing.
+- If its a bridge or a level crossing, check the alignment and angle of the real one, don't just use a 90 degrees angle and forget about it. Also check if its not mirrored (it happened a few time that you just used a mirrored angle).
 
 ## Language
 

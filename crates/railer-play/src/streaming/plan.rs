@@ -1,4 +1,5 @@
-//! Chooses the tiles that are needed with all their details, and those whose details are forgotten.
+//! Chooses the tiles that are needed with all their details, those whose details are forgotten, and
+//! how far the distant ones are kept.
 
 use std::collections::BTreeMap;
 
@@ -15,6 +16,10 @@ const LEAST_PATH_LENGTH: f64 = 2000.0;
 const POINT_SPACING: f64 = 100.0;
 /// Metres that a camera away from the path can move before it needs other tiles.
 const CAMERA_MARGIN: f64 = 1000.0;
+/// Metres from the camera. Farther, the distant tiles cost more memory than they show.
+const DISTANT_LOAD_RADIUS: f64 = 40_000.0;
+/// Beyond the load radius, so that a tile is not loaded and forgotten in turn.
+const DISTANT_FORGET_RADIUS: f64 = 45_000.0;
 
 /// What the details follow: always the camera, and the way it will go when it is known.
 pub struct Viewer<'a> {
@@ -33,6 +38,16 @@ pub struct Way<'a> {
 
 pub fn horizontal(position: DVec3) -> DVec2 {
     DVec2::new(position.x, position.z)
+}
+
+/// Whether the distant version of a tile is to be there, `distance` metres from the camera.
+pub fn keeps_distant(is_loaded: bool, distance: f64) -> bool {
+    let radius = if is_loaded {
+        DISTANT_FORGET_RADIUS
+    } else {
+        DISTANT_LOAD_RADIUS
+    };
+    distance < radius
 }
 
 /// Metres to go before the details of each needed tile can be seen. A tile that never comes closer
@@ -162,6 +177,14 @@ mod tests {
         assert_eq!(metres_to(-11), 0.0);
         assert!(metres_to(-13) < metres_to(-14));
         assert!(metres_to(-14) < metres_to(-17));
+    }
+
+    #[test]
+    fn distant_tiles_are_not_loaded_and_forgotten_in_turn() {
+        assert!(keeps_distant(false, 39_000.0));
+        assert!(!keeps_distant(false, 42_000.0));
+        assert!(keeps_distant(true, 42_000.0));
+        assert!(!keeps_distant(true, 46_000.0));
     }
 
     #[test]

@@ -1,12 +1,18 @@
-"""Compute the schedule from tasks.json, then refresh gantt.svg and the generated parts of ROADMAP.md."""
+"""Compute the schedule from tasks.json, then refresh gantt.svg and the generated parts of ROADMAP.md.
+
+Another plan can be given instead, such as terrain_tasks.json: it says its title, document, chart and blocks.
+"""
 import json
+import sys
 from html import escape
 from pathlib import Path
 
 FOLDER = Path(__file__).resolve().parent
-ROADMAP_FILE = FOLDER.parent / "ROADMAP.md"
 
-data = json.loads((FOLDER / "tasks.json").read_text(encoding="utf-8"))
+data = json.loads((FOLDER / (sys.argv[1] if len(sys.argv) > 1 else "tasks.json")).read_text(encoding="utf-8"))
+TITLE = data.get("title", "Railer: work left to v0.1")
+DOCUMENT_FILE = FOLDER.parent / data.get("document", "ROADMAP.md")
+CHART_FILE = FOLDER / data.get("chart", "gantt.svg")
 all_tasks = {task["id"]: task for task in data["tasks"]}
 assert len(all_tasks) == len(data["tasks"]), "duplicate task id"
 STATUSES = ("done", "to check", "in progress", "to do")
@@ -113,10 +119,10 @@ def build_svg():
     x = lambda minutes: left + (right - left) * minutes / total
     out = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="12">',
-        "<title>Railer: work left to v0.1</title>",
+        f"<title>{escape(TITLE)}</title>",
         f"<desc>Gantt chart of {len(tasks)} tasks. Critical chain: {', '.join(critical)}.</desc>",
         f'<rect width="{width}" height="{height}" fill="#ffffff"/>',
-        f'<text x="16" y="26" font-size="17" font-weight="600" fill="{ink}">Railer: work left to v0.1</text>',
+        f'<text x="16" y="26" font-size="17" font-weight="600" fill="{ink}">{escape(TITLE)}</text>',
         f'<text x="16" y="45" fill="{muted}">Hours of Claude working time from now, {data["parallel_agents"]} agents in parallel. Waiting for the user is not counted.</text>',
     ]
     legend_x = 16
@@ -152,7 +158,7 @@ def build_svg():
             if i not in critical:
                 out.append(f'<path d="M{begin + length:.1f} {y + 10}H{x(finish[i] + slack[i]):.1f}" stroke="{colour}" stroke-width="2"/>')
             out.append(f'<rect x="{begin:.1f}" y="{y + 4}" width="{length:.1f}" height="12" rx="3" fill="{colour}"><title>{escape(item["name"])}: {clock(start[i])} to {clock(finish[i])}</title></rect>')
-    (FOLDER / "gantt.svg").write_text("\n".join(out) + "\n</svg>\n", encoding="utf-8", newline="\n")
+    CHART_FILE.write_text("\n".join(out) + "\n</svg>\n", encoding="utf-8", newline="\n")
 
 
 def table(header, lines):
@@ -201,14 +207,16 @@ def generated_blocks():
 
 
 build_svg()
-if ROADMAP_FILE.exists():
-    text = ROADMAP_FILE.read_text(encoding="utf-8")
-    for name, content in generated_blocks().items():
+if DOCUMENT_FILE.exists():
+    text = DOCUMENT_FILE.read_text(encoding="utf-8")
+    blocks = generated_blocks()
+    for name in data.get("blocks", blocks):
+        content = blocks[name]
         opening, closing = f"<!-- generated:{name} -->", f"<!-- end:{name} -->"
         assert text.count(opening) == 1 and text.count(closing) == 1, f"missing block {name}"
         before, rest = text.split(opening)
         text = before + opening + "\n" + content + "\n" + closing + rest.split(closing)[1]
-    ROADMAP_FILE.write_text(text, encoding="utf-8", newline="\n")
+    DOCUMENT_FILE.write_text(text, encoding="utf-8", newline="\n")
 
 print(f"serial {clock(serial)}, planned {clock(total)}, limit {clock(max(PRIORITY.values()))}")
 print("critical:", " > ".join(critical))

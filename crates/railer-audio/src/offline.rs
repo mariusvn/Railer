@@ -151,7 +151,7 @@ fn largest_step(samples: &[f32]) -> f32 {
 #[test]
 fn loops_have_no_seam_and_joints_land_on_time() {
     let content_directory: PathBuf =
-        std::env::temp_dir().join(format!("railer_audio_test_::{}", std::process::id()));
+        std::env::temp_dir().join(format!("railer_audio_test_{}", std::process::id()));
     let sounds_directory = content_directory.join("sounds/generic");
     std::fs::create_dir_all(&sounds_directory).unwrap();
     std::fs::write(

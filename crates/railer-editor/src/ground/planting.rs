@@ -111,6 +111,9 @@ impl PlantingOrder {
                 let photo = tile.textures.image.as_ref();
                 let photo = photo.map(|image| Arc::new(GroundPhoto::new(image)));
                 let plants = planter.plant(&tile.displayed, photo);
+                if let Some(image) = &mut tile.textures.image {
+                    image.encode();
+                }
                 (Some(NewGround { tile, is_detailed }), plants)
             }
             GroundToPlant::Shown(tile, photo) => (None, planter.plant(&tile, photo)),

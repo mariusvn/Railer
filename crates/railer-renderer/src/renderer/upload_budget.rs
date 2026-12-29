@@ -89,8 +89,10 @@ pub fn create_texture(
         height: height as u32,
         depth_or_array_layers: 1,
     };
-    let texel_size = format.block_copy_size(None).unwrap_or(1) as usize;
-    let level_count = if texels.len() == side * side * texel_size {
+    // One texel for the formats without blocks. Blocks are square.
+    let block_side = format.block_dimensions().0 as usize;
+    let block_size = format.block_copy_size(None).unwrap_or(1) as usize;
+    let level_count = if texels.len() == side.div_ceil(block_side).pow(2) * block_size {
         1
     } else {
         texture_level_count(side)
@@ -107,11 +109,12 @@ pub fn create_texture(
     });
     let mut remaining = texels;
     for mip_level in 0..level_count {
-        let level_side = side >> mip_level;
-        let row_size = level_side * texel_size;
+        // A level smaller than a block is copied as a whole block. Rows are rows of blocks.
+        let blocks_per_side = (side >> mip_level).div_ceil(block_side);
+        let row_size = blocks_per_side * block_size;
         let rows_per_band = (BYTES_PER_BAND / row_size).max(1);
-        for first_row in (0..level_side).step_by(rows_per_band) {
-            let row_count = rows_per_band.min(level_side - first_row);
+        for first_row in (0..blocks_per_side).step_by(rows_per_band) {
+            let row_count = rows_per_band.min(blocks_per_side - first_row);
             let (band, rest) = remaining.split_at(row_count * row_size);
             remaining = rest;
             if let Some(budget) = budget {
@@ -123,7 +126,7 @@ pub fn create_texture(
                     mip_level,
                     origin: wgpu::Origin3d {
                         x: 0,
-                        y: first_row as u32,
+                        y: (first_row * block_side) as u32,
                         z: 0,
                     },
                     aspect: wgpu::TextureAspect::All,
@@ -134,7 +137,7 @@ pub fn create_texture(
                     bytes_per_row: Some(row_size as u32),
                     rows_per_image: None,
                 },
-                extent(level_side, row_count),
+                extent(blocks_per_side * block_side, row_count * block_side),
             );
         }
     }

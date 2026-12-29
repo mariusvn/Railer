@@ -3,20 +3,33 @@
 //! `tile_<east>_<south>.terrain`, little-endian:
 //! - `RLTR`, then the version, the number of intervals, the base height in whole metres and the
 //!   number of bodies of water, on 4 bytes each;
-//! - for each sample, its height above the base on 2 bytes, in 1/64 m: at most 8 mm of error;
-//! - with water only: the level of each body on 4 bytes, in 1/64 m, then the body of each sample on 1
-//!   byte, 0 when it is dry.
+//! - the size in bytes of the compressed heights, on 4 bytes;
+//! - the compressed heights: for each sample, its height above the base in 1/64 m (at most 8 mm of
+//!   error) on 2 bytes, minus the one predicted from its neighbours, west + north - north-west, where
+//!   a missing neighbour counts as 0 and, on the first row and column, only the one there is used.
+//!   All the low bytes come first, then all the high bytes;
+//! - with water only, compressed apart: the level of each body on 4 bytes, in 1/64 m, then the body
+//!   of each sample on 1 byte, 0 when it is dry.
 //!
-//! `tile_<east>_<south>.png`: aerial image of the tile, square, with a side that is a power of 2.
+//! Compressed means a zlib stream. Version 1, which is still read, has no size and no compression,
+//! and the heights are stored as they are.
+//!
+//! `tile_<east>_<south>.jpg`: aerial image of the tile, square, with a side that is a power of 2.
+//! `tile_<east>_<south>.png` instead when some pixels are transparent.
 //!
 //! `paving.bin`, beside the folder: see `paving.rs`.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::{BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{BufReader, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, ensure};
+use flate2::Compression;
+use flate2::read::ZlibDecoder;
+use flate2::write::ZlibEncoder;
+use image::codecs::jpeg::{JpegDecoder, JpegEncoder};
+use image::{ExtendedColorType, ImageDecoder};
 
 use super::natural::{NaturalTile, Water};
 use super::paving::Paving;
@@ -24,9 +37,12 @@ use super::textures::AerialImage;
 use super::{BLOCK_QUADS, FINEST_INTERVALS, TileCoordinates};
 
 const SIGNATURE: [u8; 4] = *b"RLTR";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const HEADER_SIZE: usize = 20;
 const PAVING_FILE: &str = "paving.bin";
+const JPEG_QUALITY: u8 = 85;
+/// Limits what a file can make the game allocate.
+const LARGEST_IMAGE_SIDE: u32 = 8192;
 /// Steps between two heights in one metre. All tiles round to the same ones, so that the samples
 /// shared by two neighbours stay equal.
 pub const HEIGHT_STEPS: f64 = 64.0;
@@ -36,6 +52,7 @@ pub struct TerrainFolder {
 }
 
 struct Header {
+    version: u32,
     intervals: usize,
     base: i32,
     body_count: usize,
@@ -48,8 +65,8 @@ impl Header {
         ensure!(signature == SIGNATURE, "this is not a terrain tile");
         let version = u32::from_le_bytes(version);
         ensure!(
-            version == VERSION,
-            "version: this game reads version {VERSION}, got {version}"
+            (1..=VERSION).contains(&version),
+            "version: this game reads versions 1 to {VERSION}, got {version}"
         );
         let intervals = u32::from_le_bytes(intervals) as usize;
         ensure!(
@@ -63,6 +80,7 @@ impl Header {
             u8::MAX
         );
         Ok(Self {
+            version,
             intervals,
             base: i32::from_le_bytes(base),
             body_count,
@@ -71,6 +89,15 @@ impl Header {
 
     fn sample_count(&self) -> usize {
         (self.intervals + 1).pow(2)
+    }
+
+    /// Before compression.
+    fn water_size(&self) -> usize {
+        if self.body_count > 0 {
+            self.body_count * 4 + self.sample_count()
+        } else {
+            0
+        }
     }
 }
 
@@ -123,7 +150,14 @@ impl TerrainFolder {
             let header = Header::decode(&header)?;
             let mut bytes = Vec::new();
             if header.body_count > 0 {
-                file.seek(SeekFrom::Current(header.sample_count() as i64 * 2))?;
+                let heights_size = if header.version == 1 {
+                    header.sample_count() as i64 * 2
+                } else {
+                    let mut size = [0; 4];
+                    file.read_exact(&mut size)?;
+                    u32::from_le_bytes(size).into()
+                };
+                file.seek(SeekFrom::Current(heights_size))?;
                 file.read_to_end(&mut bytes)?;
             }
             decode_water(&header, &bytes)
@@ -167,37 +201,16 @@ impl TerrainFolder {
 
     /// Nothing when the tile has no image.
     pub fn read_image(&self, coordinates: TileCoordinates) -> anyhow::Result<Option<AerialImage>> {
-        let path = self.tile_path(coordinates, "png");
-        if !path.exists() {
-            return Ok(None);
+        let mut path = self.tile_path(coordinates, "jpg");
+        let is_jpeg = path.exists();
+        if !is_jpeg {
+            path = self.tile_path(coordinates, "png");
+            if !path.exists() {
+                return Ok(None);
+            }
         }
-        let read = || {
-            let mut reader = png::Decoder::new(BufReader::new(File::open(&path)?)).read_info()?;
-            let mut pixels = vec![
-                0;
-                reader
-                    .output_buffer_size()
-                    .context("the image is too large")?
-            ];
-            let frame = reader.next_frame(&mut pixels)?;
-            ensure!(
-                (frame.color_type, frame.bit_depth) == (png::ColorType::Rgba, png::BitDepth::Eight),
-                "expected red, green, blue and alpha on 8 bits, got {:?} on {:?}",
-                frame.color_type,
-                frame.bit_depth
-            );
-            ensure!(
-                frame.width == frame.height && frame.width.is_power_of_two(),
-                "expected a square image whose side is a power of 2, got {}x{}",
-                frame.width,
-                frame.height
-            );
-            Ok(AerialImage::new(
-                frame.width as usize,
-                pixels.as_chunks::<4>().0.to_vec(),
-            ))
-        };
-        read()
+        let read = if is_jpeg { read_jpeg } else { read_png };
+        read(&path)
             .map(Some)
             .with_context(|| format!("invalid file {}", path.display()))
     }
@@ -210,21 +223,102 @@ impl TerrainFolder {
         side: u32,
         pixels: &[[u8; 4]],
     ) -> anyhow::Result<()> {
-        let path = self.tile_path(coordinates, "png");
+        let is_opaque = pixels.iter().all(|pixel| pixel[3] == u8::MAX);
+        let (extension, other_extension) = if is_opaque {
+            ("jpg", "png")
+        } else {
+            ("png", "jpg")
+        };
+        let path = self.tile_path(coordinates, extension);
         let encode = || {
+            ensure!(
+                pixels.len() as u64 == u64::from(side).pow(2),
+                "expected {side}x{side} pixels, got {}",
+                pixels.len()
+            );
             let mut bytes = Vec::new();
-            let mut encoder = png::Encoder::new(&mut bytes, side, side);
-            encoder.set_color(png::ColorType::Rgba);
-            encoder.set_depth(png::BitDepth::Eight);
-            let mut writer = encoder.write_header()?;
-            writer.write_image_data(pixels.as_flattened())?;
-            writer.finish()?;
+            if is_opaque {
+                let colors: Vec<u8> = pixels
+                    .iter()
+                    .flat_map(|&[red, green, blue, _]| [red, green, blue])
+                    .collect();
+                JpegEncoder::new_with_quality(&mut bytes, JPEG_QUALITY).encode(
+                    &colors,
+                    side,
+                    side,
+                    ExtendedColorType::Rgb8,
+                )?;
+            } else {
+                let mut encoder = png::Encoder::new(&mut bytes, side, side);
+                encoder.set_color(png::ColorType::Rgba);
+                encoder.set_depth(png::BitDepth::Eight);
+                let mut writer = encoder.write_header()?;
+                writer.write_image_data(pixels.as_flattened())?;
+                writer.finish()?;
+            }
             anyhow::Ok(bytes)
         };
         encode()
             .and_then(|bytes| replace_file(&path, &bytes))
-            .with_context(|| format!("cannot write {}", path.display()))
+            .with_context(|| format!("cannot write {}", path.display()))?;
+        let other_path = self.tile_path(coordinates, other_extension);
+        match fs::remove_file(&other_path) {
+            Err(error) if error.kind() != ErrorKind::NotFound => {
+                Err(error).with_context(|| format!("cannot remove {}", other_path.display()))
+            }
+            _ => Ok(()),
+        }
     }
+}
+
+fn read_jpeg(path: &Path) -> anyhow::Result<AerialImage> {
+    let decoder = JpegDecoder::new(BufReader::new(File::open(path)?))?;
+    let (width, height) = decoder.dimensions();
+    ensure!(
+        decoder.color_type() == image::ColorType::Rgb8,
+        "expected red, green and blue on 8 bits, got {:?}",
+        decoder.color_type()
+    );
+    ensure!(
+        width == height && width.is_power_of_two() && width <= LARGEST_IMAGE_SIDE,
+        "expected a square image whose side is a power of 2 up to {LARGEST_IMAGE_SIDE}, got {width}x{height}"
+    );
+    let mut colors = vec![0; decoder.total_bytes() as usize];
+    decoder.read_image(&mut colors)?;
+    let texels = colors
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|&[red, green, blue]| [red, green, blue, u8::MAX])
+        .collect();
+    Ok(AerialImage::new(width as usize, texels))
+}
+
+fn read_png(path: &Path) -> anyhow::Result<AerialImage> {
+    let mut reader = png::Decoder::new(BufReader::new(File::open(path)?)).read_info()?;
+    let mut pixels = vec![
+        0;
+        reader
+            .output_buffer_size()
+            .context("the image is too large")?
+    ];
+    let frame = reader.next_frame(&mut pixels)?;
+    ensure!(
+        (frame.color_type, frame.bit_depth) == (png::ColorType::Rgba, png::BitDepth::Eight),
+        "expected red, green, blue and alpha on 8 bits, got {:?} on {:?}",
+        frame.color_type,
+        frame.bit_depth
+    );
+    ensure!(
+        frame.width == frame.height && frame.width.is_power_of_two(),
+        "expected a square image whose side is a power of 2, got {}x{}",
+        frame.width,
+        frame.height
+    );
+    Ok(AerialImage::new(
+        frame.width as usize,
+        pixels.as_chunks::<4>().0.to_vec(),
+    ))
 }
 
 fn parse_name(name: &str) -> Option<TileCoordinates> {
@@ -261,26 +355,77 @@ fn encode_natural(tile: &NaturalTile) -> anyhow::Result<Vec<u8>> {
         None => (&[], &[]),
     };
 
-    let mut bytes = Vec::with_capacity(HEADER_SIZE + tile.heights.len() * 3 + levels.len() * 4);
+    let mut bytes = Vec::new();
     bytes.extend(SIGNATURE);
     bytes.extend(VERSION.to_le_bytes());
     bytes.extend((tile.intervals as u32).to_le_bytes());
     bytes.extend((base as i32).to_le_bytes());
     bytes.extend((levels.len() as u32).to_le_bytes());
+    let mut steps = Vec::with_capacity(tile.heights.len());
     for &height in &tile.heights {
-        let steps = (f64::from(height - base) * HEIGHT_STEPS).round();
+        let step = (f64::from(height - base) * HEIGHT_STEPS).round();
         ensure!(
-            (0.0..=f64::from(u16::MAX)).contains(&steps),
+            (0.0..=f64::from(u16::MAX)).contains(&step),
             "heights: expected less than {} m between the lowest and the highest",
             f64::from(u16::MAX) / HEIGHT_STEPS
         );
-        bytes.extend((steps as u16).to_le_bytes());
+        steps.push(step as u16);
     }
-    for &level in levels {
-        bytes.extend(((f64::from(level) * HEIGHT_STEPS).round() as i32).to_le_bytes());
+    let side = tile.intervals + 1;
+    let (mut low_bytes, high_bytes): (Vec<u8>, Vec<u8>) = (0..steps.len())
+        .map(|sample| {
+            let difference = steps[sample].wrapping_sub(predicted_step(&steps, sample, side));
+            let [low, high] = difference.to_le_bytes();
+            (low, high)
+        })
+        .unzip();
+    low_bytes.extend(high_bytes);
+    let heights = compress(&low_bytes)?;
+    bytes.extend((heights.len() as u32).to_le_bytes());
+    bytes.extend(heights);
+    if !levels.is_empty() {
+        let mut water = Vec::with_capacity(levels.len() * 4 + bodies.len());
+        for &level in levels {
+            water.extend(((f64::from(level) * HEIGHT_STEPS).round() as i32).to_le_bytes());
+        }
+        water.extend(bodies);
+        bytes.extend(compress(&water)?);
     }
-    bytes.extend(bodies);
     Ok(bytes)
+}
+
+/// From the samples before this one, in rows of `side`.
+fn predicted_step(steps: &[u16], sample: usize, side: usize) -> u16 {
+    let has_west = !sample.is_multiple_of(side);
+    let has_north = sample >= side;
+    let west = if has_west { steps[sample - 1] } else { 0 };
+    let north = if has_north { steps[sample - side] } else { 0 };
+    let north_west = if has_west && has_north {
+        steps[sample - side - 1]
+    } else {
+        0
+    };
+    west.wrapping_add(north).wrapping_sub(north_west)
+}
+
+fn compress(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::best());
+    encoder.write_all(bytes)?;
+    Ok(encoder.finish()?)
+}
+
+/// Stops just after the expected size, whatever the stream holds.
+fn decompress(bytes: &[u8], expected_size: usize) -> anyhow::Result<Vec<u8>> {
+    let mut content = Vec::with_capacity(expected_size + 1);
+    ZlibDecoder::new(bytes)
+        .take(expected_size as u64 + 1)
+        .read_to_end(&mut content)
+        .context("the compressed data is damaged")?;
+    ensure!(
+        content.len() == expected_size,
+        "compressed data: {expected_size} bytes were expected, the file holds another length"
+    );
+    Ok(content)
 }
 
 fn decode_natural(bytes: &[u8]) -> anyhow::Result<NaturalTile> {
@@ -288,27 +433,53 @@ fn decode_natural(bytes: &[u8]) -> anyhow::Result<NaturalTile> {
         .split_first_chunk::<HEADER_SIZE>()
         .context("the file is too short")?;
     let header = Header::decode(header)?;
-    let (heights, water) = content
-        .split_at_checked(header.sample_count() * 2)
-        .context("the file is cut")?;
-    Ok(NaturalTile {
-        intervals: header.intervals,
-        heights: heights
+    let sample_count = header.sample_count();
+    let (steps, water): (Vec<u16>, &[u8]) = if header.version == 1 {
+        let (heights, water) = content
+            .split_at_checked(sample_count * 2)
+            .context("the file is cut")?;
+        let steps = heights
             .as_chunks::<2>()
             .0
             .iter()
-            .map(|&height| header.base as f32 + from_steps(u16::from_le_bytes(height).into()))
+            .map(|&step| u16::from_le_bytes(step))
+            .collect();
+        (steps, water)
+    } else {
+        let (size, content) = content.split_first_chunk().context("the file is cut")?;
+        let (heights, water) = content
+            .split_at_checked(u32::from_le_bytes(*size) as usize)
+            .context("the file is cut")?;
+        let differences = decompress(heights, sample_count * 2).context("heights")?;
+        let (low_bytes, high_bytes) = differences.split_at(sample_count);
+        let side = header.intervals + 1;
+        let mut steps: Vec<u16> = Vec::with_capacity(sample_count);
+        for (sample, (&low, &high)) in low_bytes.iter().zip(high_bytes).enumerate() {
+            let difference = u16::from_le_bytes([low, high]);
+            steps.push(predicted_step(&steps, sample, side).wrapping_add(difference));
+        }
+        (steps, water)
+    };
+    Ok(NaturalTile {
+        intervals: header.intervals,
+        heights: steps
+            .into_iter()
+            .map(|step| header.base as f32 + from_steps(step.into()))
             .collect(),
         water: decode_water(&header, water)?,
     })
 }
 
+/// `bytes` is what follows the heights in the file.
 fn decode_water(header: &Header, bytes: &[u8]) -> anyhow::Result<Option<Water>> {
     let body_count = header.body_count;
-    let expected_size = if body_count > 0 {
-        body_count * 4 + header.sample_count()
+    let expected_size = header.water_size();
+    let decompressed;
+    let bytes = if header.version > 1 && body_count > 0 {
+        decompressed = decompress(bytes, expected_size).context("water")?;
+        &decompressed[..]
     } else {
-        0
+        bytes
     };
     ensure!(
         bytes.len() == expected_size,

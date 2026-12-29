@@ -1,5 +1,6 @@
-//! Loads the surroundings of a route while the train runs. A simplified version of every tile stays in
-//! memory, and the details follow the path of the train, or the camera when it goes elsewhere.
+//! Loads the surroundings of a route while the train runs. A simplified version of the tiles around the
+//! camera stays in memory, and the details follow the path of the train, or the camera when it goes
+//! elsewhere.
 //!
 //! Tiles are swapped where both versions look the same: the details of the ground only show closer
 //! than `DISTANT_RANGE`, those of the plants than `LOW_PLANT_RANGE`, and they arrive long before. The track itself is not streamed.
@@ -28,7 +29,7 @@ use railer_scenery::sky_visibility::SkyGrid;
 
 use crate::scenery_objects::{LoadedObject, place_objects};
 use cache::RouteCache;
-use plan::{horizontal, needed_tiles, tiles_to_forget};
+use plan::{horizontal, keeps_distant, needed_tiles, tiles_to_forget};
 use railer_renderer::scene::ModelInstance;
 use railer_renderer::{
     MeshBatch, PlantUploader, PlantedTile, Renderer, SKY_RANGE, StaticMeshGroup, TileUploader,
@@ -105,7 +106,7 @@ struct Details {
 
 #[derive(Default)]
 struct StreamedTile {
-    /// Missing until it is loaded.
+    /// Missing until it is loaded, and again once the camera is far.
     distant: Option<DisplayedTile>,
     /// Kept aside while the detailed ground is drawn.
     distant_ground: Option<UploadedTile>,
@@ -455,6 +456,13 @@ impl Streaming {
             byte_count,
         } = arriving;
         let state = self.tiles.entry(tile).or_default();
+        // The details came back first: the distant version waits behind them.
+        if !version.is_detailed && state.details.is_some() {
+            state.distant_ground = Some(version.ground);
+            state.distant_plants = Some(version.plants);
+            state.distant = Some(version.displayed);
+            return;
+        }
         let previous_ground = renderer.replace_terrain_tile(version.ground);
         let previous_plants = renderer.replace_tile_plants(version.plants);
         self.grass_field.insert(tile, version.grass);
@@ -479,7 +487,7 @@ impl Streaming {
         }
     }
 
-    /// Goes back to the distant version.
+    /// Goes back to the distant version, or to nothing when it is not there.
     fn forget_details(
         &mut self,
         tile: TileCoordinates,
@@ -492,6 +500,9 @@ impl Streaming {
         if let (Some(ground), Some(distant)) = (state.distant_ground.take(), &state.distant) {
             renderer.replace_terrain_tile(ground);
             terrain.insert(distant.clone());
+        } else if state.distant.is_none() {
+            renderer.remove_terrain_tile(tile);
+            terrain.remove(tile);
         }
         if let Some(plants) = state.distant_plants.take() {
             renderer.replace_tile_plants(plants);
@@ -501,6 +512,32 @@ impl Streaming {
         let batch = |is_detailed| MeshBatch { tile, is_detailed };
         renderer.remove_mesh_batch(StaticMeshGroup::Buildings, batch(true));
         renderer.show_mesh_batch(StaticMeshGroup::Buildings, batch(false), true);
+    }
+
+    /// Goes back to how it was before it was first loaded.
+    fn forget_tile(
+        &mut self,
+        tile: TileCoordinates,
+        terrain: &mut Terrain,
+        renderer: &mut Renderer,
+    ) {
+        if self
+            .tiles
+            .get(&tile)
+            .is_some_and(|state| state.details.is_some())
+        {
+            self.forget_details(tile, terrain, renderer);
+        }
+        renderer.remove_terrain_tile(tile);
+        let batch = MeshBatch {
+            tile,
+            is_detailed: false,
+        };
+        renderer.remove_mesh_batch(StaticMeshGroup::Buildings, batch);
+        terrain.remove(tile);
+        if let Some(state) = self.tiles.get_mut(&tile) {
+            state.distant = None;
+        }
     }
 
     fn plan(&mut self, viewer: &Viewer<'_>, terrain: &mut Terrain, renderer: &mut Renderer) {
@@ -517,9 +554,29 @@ impl Streaming {
             self.forget_details(tile, terrain, renderer);
         }
 
-        let has_room = self.detail_bytes() < memory_budget;
+        // Those that are arriving are forgotten once they are there, and the game waits for those of
+        // a hurry.
         let arriving_tiles: BTreeSet<TileCoordinates> =
             self.arriving.iter().map(|arriving| arriving.tile).collect();
+        let far_tiles: Vec<TileCoordinates> =
+            self.tiles
+                .iter()
+                .filter(|(tile, state)| {
+                    (state.distant.is_some() || state.details.is_some())
+                        && !keeps_distant(true, tile.distance_to(camera))
+                        && !needed.contains_key(*tile)
+                        && !arriving_tiles.contains(*tile)
+                        && !self.hurry.as_ref().is_some_and(|hurry| {
+                            hurry.distance_to(**tile) < hurry.ranges.everything
+                        })
+                })
+                .map(|(tile, _)| *tile)
+                .collect();
+        for tile in far_tiles {
+            self.forget_tile(tile, terrain, renderer);
+        }
+
+        let has_room = self.detail_bytes() < memory_budget;
         let mut requests = Vec::new();
         for (tile, state) in &mut self.tiles {
             let distance = tile.distance_to(camera);
@@ -537,7 +594,6 @@ impl Streaming {
             }
             state.is_late = is_late;
 
-            let needs_distant = state.distant.is_none();
             let hurried_distance = self.hurry.as_ref().map(|hurry| hurry.distance_to(*tile));
             // Whatever the budget, the game waits for them.
             let needs_details = state.details.is_none()
@@ -545,6 +601,14 @@ impl Streaming {
                     (Some(hurry), Some(distance)) => distance < hurry.ranges.details,
                     _ => metres_to_go.is_some_and(|metres| has_room || metres < URGENT_DISTANCE),
                 };
+            let is_hurried_for = self
+                .hurry
+                .as_ref()
+                .zip(hurried_distance)
+                .is_some_and(|(hurry, distance)| distance < hurry.ranges.everything);
+            // The details need it to go back to.
+            let needs_distant = state.distant.is_none()
+                && (needs_details || is_hurried_for || keeps_distant(false, distance));
             let is_arriving = arriving_tiles.contains(tile);
             if (needs_distant || needs_details) && !state.has_failed && !is_arriving {
                 let request = TileRequest {

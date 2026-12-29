@@ -40,7 +40,7 @@ Destruction, general 3D physics, animated crowds, hundreds of moving lights, mou
 - **Margin**: everything is tested at 400 km/h.
 - **Ready-to-use files.** Readable sources (`.ron`, `.glb`, GeoTIFF) are converted into a cache that the game copies almost as is to the GPU. No parsing or compression while driving. This cache can be regenerated and is never the source.
 - **Limited throughput**: loading on separate threads, GPU uploads capped per frame, memory reserved in advance.
-- **If the disk cannot keep up**, a simplified version already in memory is shown, never a hole or a pause. The simplified version of the whole route stays loaded permanently.
+- **If the disk cannot keep up**, a simplified version already in memory is shown, never a hole or a pause. Simplified tiles stay loaded within 40 km of the camera, and are forgotten beyond 45 km.
 - **Sudden change** (teleport, different path): a short loading screen, on purpose.
 - **Start of the game**: the window opens first, and the thread of the window never does slow work. Another one creates the device, shows `start_image.png` by copying it to the window, compiles the shaders, each group on its own thread, and reads the menu. `crates/railer/src/app.rs`.
 - **Start of a trip**: `trip_preparation.rs` reads and computes everything on other threads, and sends the results one by one to `loading.rs`, which gives them to the graphics card for a few milliseconds per frame. The images of the models are read and sent by those threads too. The place of a model is known before the model is there: its instances stay invisible until then.
