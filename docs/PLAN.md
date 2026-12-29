@@ -243,7 +243,9 @@ Any other format is first converted to GeoTIFF or GeoJSON. A source file sometim
 - **From far away too.** Simplified terrain can rise above the rails: each level of detail is lowered where needed to stay under the platform.
 - **Warning** when the rail is too far from the LiDAR ground: it is often a forgotten bridge or a wrong altitude.
 
-**Terrain layers, later.** Sculpting by hand is not part of the first editor. When it comes, it will be non-destructive: a layer stores height offsets on top of the imported terrain, and can be hidden, reordered or deleted without losing anything. The aim is a fully non-destructive workflow in the spirit of MicroVerse, with stacked layers and shapes that are recomputed when anything below them moves. The track platform always comes last, since the rails are the source of truth.
+**Terrain layers.** Shapes drawn by the author change the ground without ever touching the import: heights, materials, and what stands there. They are stacked, can be hidden, reordered, grouped or deleted, and the track platform always comes last, since the rails are the source of truth. See [TERRAIN_LAYERS.md](TERRAIN_LAYERS.md).
+
+**Everything by tiles.** The editor only loads what is within a few kilometres of the place looked at: 5 km for the ground, the plants and the track (blocks of 1 km), 3 km for the buildings, more during a test drive. A change only works again on the tiles it touches, in the background, and nothing that goes through the whole route runs on the thread of the frames.
 
 Undo and safe saving from day one: write to a temporary file, then replace. A re-import never overwrites what has been edited.
 
@@ -327,7 +329,7 @@ It grows in parallel with the next stages: Sète - Montpellier, then Montpellier
 
 ### Later, on request
 
-Non-destructive terrain layers in the editor (see "The terrain follows the rails"), switches thrown by the player, external mods and ECS (after 1.0), multiplayer, VR, replay, turntables, rack railways, ETCS, ray tracing, DLSS.
+Switches thrown by the player, external mods and ECS (after 1.0), multiplayer, VR, replay, turntables, rack railways, ETCS, ray tracing, DLSS.
 
 An option that divides the resolution of the textures by two, only if the game ever needs more than 8 GB of graphics memory (3.8 GB measured on the first section on 2026-12-27).
 

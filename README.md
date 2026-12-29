@@ -1,6 +1,6 @@
 # Railer
 
-A train simulator written from scratch in Rust, with its own engine. You drive a regional electric trainset on a real line in the south of France, between Baillargues, Montpellier and Sète, laid from open data.
+A train simulator written from scratch in Rust, with its own engine. You drive a regional electric trainset on a real line in the south of France, between Avignon, Nîmes, Montpellier, Sète and Narbonne, laid from open data.
 
 ![A Z 27500 leaving Vic-Mireval](docs/images/train.jpg)
 

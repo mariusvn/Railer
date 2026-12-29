@@ -1,0 +1,50 @@
+(
+    version: 1,
+    import: (
+        source_file: "france",
+        first_point: (43.87613280490269, 4.772538396779153),
+        second_point: (43.94173161326615, 4.808095415394679),
+        margin_metres: 600.0,
+        corridor_metres: 1000.0,
+        horizon_metres: 15000.0,
+        sources: [
+            "ign_buildings",
+            "ign_vegetation",
+            "osm_wetlands",
+            "ign_roads",
+            "ign_car_parks",
+            "osm_paved_areas",
+            "ign_lidar_ground",
+            "ign_rge_alti",
+            "ign_orthophotos",
+            "ign_water",
+            "osm_coastline",
+        ],
+    ),
+    layers: {
+        "ign_buildings": (
+            is_visible: false,
+            opacity_percent: 100,
+        ),
+        "ign_car_parks": (
+            is_visible: true,
+            opacity_percent: 100,
+        ),
+        "ign_lidar_ground": (
+            is_visible: false,
+            opacity_percent: 100,
+        ),
+        "ign_rge_alti": (
+            is_visible: false,
+            opacity_percent: 100,
+        ),
+        "scenery": (
+            is_visible: false,
+            opacity_percent: 100,
+        ),
+        "terrain_layers": (
+            is_visible: true,
+            opacity_percent: 100,
+        ),
+    },
+)

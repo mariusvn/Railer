@@ -10,6 +10,11 @@ First version, being tested.
 - Systems of the Z 27500 simulated one by one: battery, breakers, air, brakes by bogie, vigilance device, sanding, with a cold start, easy or manual handling, and a panel of systems.
 - Trains made by others, dropped in a folder, with their own simulation as WASM: see docs/TRAIN_AUTHORING.md.
 - Route editor with import of real data, track laying, profile, scenery and test drives.
+- Terrain layers in the route editor: areas and 3D paths that change the heights, paint the ground and clear grass, plants, buildings, objects or roads, in groups, without ever changing the imported ground.
+- Editor: a height effect can go over the earthworks of the track, heights have an arrow in the 3D view, numbers change by dragging them, and paths lie on the ground that is shown and are selected over their whole width.
+- The route editor works by tiles and only loads a few kilometres around the camera: on 196 km with 356,000 buildings, no tool freezes the screen any more.
+- Editor: buildings, objects and paths stand on the ground everywhere on a route made of several imports, not only in the last one.
+- Contour lines of the editor are thin, grey and hidden behind the relief.
 - Photo mode.
 - Full-screen dark menu: choice of the line, then of the trip on a map that pans and zooms, with the track, the platform and the door side of every station.
 - Detailed Z 27500, about 919,000 triangles outside and in the saloon, and a cab of about 225,000, with textures painted for it.
@@ -19,5 +24,8 @@ First version, being tested.
 - Sharper reflections at High and Ultra, without false contacts around thin things.
 - Loading a trip no longer freezes the other programs, and the game keeps to the performance cores of the processor.
 - Much faster route editor: a whole line stays smooth with every layer shown, dragging the track no longer freezes, and routes open twice as fast.
-- Models of the next section, Sète - Narbonne, ready to be placed: seven stations, the bridges over the Hérault, the Orb and the Aude, the Malpas tunnel, the cathedral of Béziers and the top of Mont Saint-Clair.
-- Models of Baillargues - Nîmes, ready to be placed: Nîmes station with its shed and viaduct, six other stations, the viaducts of Saint-Brès, the Vidourle and La Cubelle, and both crossings of the high-speed line.
+- Imports of the editor about nine times faster, which no longer stop at one slow answer. Far from the track, the ground, the photos and the woods are coarser, so routes are lighter.
+- The check of a route in the editor takes seconds on long lines, not minutes.
+- New route Avignon - Narbonne, 196 km: Avignon, Tarascon, Nîmes, Montpellier, Sète, Béziers and Narbonne, with its platforms, signals, landscape and models. The tool that lays lines takes sections of any length.
+- Models of Sète - Narbonne: seven stations, the bridges over the Hérault, the Orb and the Aude, the Malpas tunnel, the cathedral of Béziers and the top of Mont Saint-Clair.
+- Models of Baillargues - Nîmes: Nîmes station with its shed and viaduct, six other stations, the viaducts of Saint-Brès, the Vidourle and La Cubelle, and both crossings of the high-speed line.
