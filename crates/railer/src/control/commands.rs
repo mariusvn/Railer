@@ -33,8 +33,8 @@ use railer_renderer::photo_file::SaveResult;
 use railer_renderer::scene::Camera;
 use railer_renderer::weather::WeatherConditions;
 use railer_renderer::{
-    ActiveProfile, GPU_BUDGET_MILLISECONDS, ModelSummary, PASSES, PROFILE_VALUES, Quality,
-    Renderer, Screenshot, Upscaling, WhenOff, list_profiles,
+    ActiveProfile, GPU_BUDGET_MILLISECONDS, PASSES, PROFILE_VALUES, Quality, Renderer, Screenshot,
+    Upscaling, WhenOff, list_profiles,
 };
 use railer_scenery::signal_placement::driver_eye;
 
@@ -53,9 +53,12 @@ pub struct Command {
     pub handler: fn(&CommandInput, &mut RunningGame) -> CommandResult,
 }
 
+/// The parameters of an address, by name.
+pub type Query = Vec<(String, String)>;
+
 pub struct CommandInput {
     pub port: u16,
-    pub query: Vec<(String, String)>,
+    pub query: Query,
     pub body: Vec<u8>,
 }
 
@@ -452,22 +455,21 @@ fn describe_cpu_times(renderer: &Renderer) -> Value {
 }
 
 fn describe_instances(state: &GameState, renderer: &Renderer) -> Vec<Value> {
-    let models: Vec<&ModelSummary> = renderer.models().collect();
     state
         .scene
         .instances
         .iter()
         .map(|instance| {
-            let model = models[instance.model.0];
+            let model = renderer.model(instance.model);
             let node = instance.node.and_then(|drawn_node| {
-                model
+                model?
                     .nodes
                     .iter()
                     .find(|node| node.drawn_node == Some(drawn_node))
             });
             json!({
                 "instance_id": instance.instance_id,
-                "model": model.identifier,
+                "model": model.map(|model| &model.identifier),
                 "node": node.map(|node| &node.name),
                 "position": instance.position,
                 "orientation": instance.orientation,
@@ -856,7 +858,7 @@ pub fn refused(error: anyhow::Error) -> ControlError {
     ControlError::new(400, format!("{error:#}"))
 }
 
-/// Loads everything before it replies.
+/// Replies once the train stands at its platform. The frames go on meanwhile.
 fn start_trip(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
     if game.state.editor.is_some() {
         return Err(ControlError::new(
@@ -866,13 +868,18 @@ fn start_trip(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
     }
     let request: TripRequest = parse_body(input)?;
     request.weather_conditions().check().map_err(refused)?;
-    game.state.begin_trip(request);
-    while game.state.advance_loading(&mut game.renderer) {}
-    if let Some(error) = loading_problem(&game.state) {
-        game.state.show_screen(Screen::Launcher).map_err(refused)?;
-        return Err(ControlError::new(400, error));
-    }
-    Ok(driving_reply(&mut game.state))
+    game.state.begin_trip(request, &mut game.renderer);
+    Ok(CommandOutput::Waiting(Waiting {
+        is_over: |game| {
+            if let Some(error) = loading_problem(&game.state) {
+                let result = game.state.show_screen(Screen::Launcher).map_err(refused);
+                return Some(result.and(Err(ControlError::new(400, error))));
+            }
+            let is_loading = game.state.screen == Screen::Loading;
+            (!is_loading).then(|| Ok(driving_reply(&mut game.state)))
+        },
+        longest: Duration::from_secs(LONGEST_WAIT_SECONDS),
+    }))
 }
 
 fn change_controls(input: &CommandInput, game: &mut RunningGame) -> CommandResult {

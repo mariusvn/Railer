@@ -1,3 +1,7 @@
+use std::panic;
+use std::thread::{self, Scope, ScopedJoinHandle};
+
+use railer_scenery::processor_cores::give_way;
 use std::num::NonZeroU32;
 
 use anyhow::anyhow;
@@ -394,24 +398,6 @@ impl Pipelines {
         display_format: wgpu::TextureFormat,
         sources: &ShaderSources,
     ) -> anyhow::Result<Self> {
-        let validation_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let internal_scope = device.push_error_scope(wgpu::ErrorFilter::Internal);
-        let pipelines = Self::create(device, layouts, light_passes, display_format, sources);
-        let internal_error = pollster::block_on(internal_scope.pop());
-        let validation_error = pollster::block_on(validation_scope.pop());
-        match validation_error.or(internal_error) {
-            Some(error) => Err(anyhow!("{error}")),
-            None => Ok(pipelines),
-        }
-    }
-
-    fn create(
-        device: &wgpu::Device,
-        layouts: &BindGroupLayouts,
-        light_passes: &LightPasses,
-        display_format: wgpu::TextureFormat,
-        sources: &ShaderSources,
-    ) -> Self {
         let LightPasses {
             atmosphere,
             shadows,
@@ -559,163 +545,187 @@ impl Pipelines {
             "single_texture.wgsl"
         };
 
-        Self {
-            mipmap: create_fullscreen(
-                &["fullscreen.wgsl", "mipmap.wgsl"],
-                "fragment_mipmap",
-                &image_layout,
-                &[TEXTURE_FORMAT],
-            ),
-            atmosphere: atmosphere.create_pipelines(
-                device,
-                &create_module(&[
-                    "common.wgsl",
-                    "atmosphere_model.wgsl",
-                    "atmosphere_tables.wgsl",
-                ]),
-            ),
-            shadows: shadows.create_pipelines(
-                device,
-                &layouts.frame,
-                &create_module(&["shadows_depth.wgsl"]),
-                &create_module(&["common.wgsl", "fullscreen.wgsl", "contact_shadows.wgsl"]),
-            ),
-            fog: fog.create_pipelines(
-                device,
-                [
-                    &layouts.frame,
-                    atmosphere.bind_group_layout(),
-                    shadows.bind_group_layout(),
-                ],
-                [
+        thread::scope(|scope| {
+            let mipmap = compile_apart(scope, device, || {
+                create_fullscreen(
+                    &["fullscreen.wgsl", "mipmap.wgsl"],
+                    "fragment_mipmap",
+                    &image_layout,
+                    &[TEXTURE_FORMAT],
+                )
+            });
+            let atmosphere_pipelines = compile_apart(scope, device, || {
+                atmosphere.create_pipelines(
+                    device,
                     &create_module(&[
                         "common.wgsl",
+                        "atmosphere_model.wgsl",
+                        "atmosphere_tables.wgsl",
+                    ]),
+                )
+            });
+            let shadows_pipelines = compile_apart(scope, device, || {
+                shadows.create_pipelines(
+                    device,
+                    &layouts.frame,
+                    &create_module(&["shadows_depth.wgsl"]),
+                    &create_module(&["common.wgsl", "fullscreen.wgsl", "contact_shadows.wgsl"]),
+                )
+            });
+            let fog_pipelines = compile_apart(scope, device, || {
+                fog.create_pipelines(
+                    device,
+                    [
+                        &layouts.frame,
+                        atmosphere.bind_group_layout(),
+                        shadows.bind_group_layout(),
+                    ],
+                    [
+                        &create_module(&[
+                            "common.wgsl",
+                            "atmosphere_model.wgsl",
+                            "atmosphere.wgsl",
+                            "weather_model.wgsl",
+                            "fog_grid.wgsl",
+                            "weather_light.wgsl",
+                            "sky_visibility.wgsl",
+                            "cab_space.wgsl",
+                            "lamps.wgsl",
+                            "shadows.wgsl",
+                            "fog_scattering.wgsl",
+                        ]),
+                        &create_module(&["common.wgsl", "fog_grid.wgsl", "fog_accumulation.wgsl"]),
+                    ],
+                )
+            });
+            let clouds = compile_apart(scope, device, || {
+                create_cloud_pipeline(
+                    device,
+                    &create_layout("clouds", &[&layouts.frame, atmosphere.bind_group_layout()]),
+                    &create_module(&[
+                        "common.wgsl",
+                        "fullscreen.wgsl",
+                        "atmosphere_model.wgsl",
+                        "atmosphere.wgsl",
+                        "weather_model.wgsl",
+                        "fog_grid.wgsl",
+                        "weather_light.wgsl",
+                        "clouds.wgsl",
+                    ]),
+                )
+            });
+            let culling = compile_apart(scope, device, || {
+                CullingPipelines::new(device, layouts, &create_module(&["culling.wgsl"]))
+            });
+            let geometry = compile_apart(scope, device, || {
+                create_geometry_pipelines(
+                    device,
+                    &create_sparse_layout(
+                        "geometry",
+                        &[Some(&layouts.frame), None, None, Some(&layouts.material)],
+                    ),
+                    &create_layout("ground", &[&layouts.frame, &layouts.ground]),
+                    &create_module(&[
+                        texture_file,
+                        "common.wgsl",
+                        "geometry_buffer.wgsl",
+                        "mesh.wgsl",
+                        "model_surfaces.wgsl",
+                        "mesh_material.wgsl",
+                        "geometry.wgsl",
+                    ]),
+                    &create_module(&["common.wgsl", "geometry_buffer.wgsl", "ground.wgsl"]),
+                )
+            });
+            let horizons = compile_apart(scope, device, || {
+                create_fullscreen(
+                    &[
+                        "common.wgsl",
+                        "fullscreen.wgsl",
+                        "geometry_buffer.wgsl",
+                        "ambient_occlusion.wgsl",
+                    ],
+                    "fragment_horizons",
+                    &ambient_occlusion_layout,
+                    &[HORIZON_FORMAT],
+                )
+            });
+            let ambient_occlusion_filter = compile_apart(scope, device, || {
+                create_fullscreen(
+                    &[
+                        "common.wgsl",
+                        "fullscreen.wgsl",
+                        "ambient_occlusion_filter.wgsl",
+                    ],
+                    "fragment_filter",
+                    &ambient_occlusion_layout,
+                    &[AMBIENT_OCCLUSION_FORMAT],
+                )
+            });
+            let lighting = compile_apart(scope, device, || {
+                create_fullscreen(
+                    &[
+                        "common.wgsl",
+                        "fullscreen.wgsl",
                         "atmosphere_model.wgsl",
                         "atmosphere.wgsl",
                         "weather_model.wgsl",
                         "fog_grid.wgsl",
                         "weather_light.wgsl",
                         "sky_visibility.wgsl",
+                        "shadows.wgsl",
+                        "geometry_buffer.wgsl",
+                        "surface_lighting.wgsl",
+                        "cab_space.wgsl",
+                        "cab_light.wgsl",
+                        "vegetation_light.wgsl",
+                        "lighting.wgsl",
+                    ],
+                    "fragment_lighting",
+                    &lighting_layout,
+                    &[COLOR_FORMAT],
+                )
+            });
+            let material_test_lighting = compile_apart(scope, device, || {
+                create_fullscreen(
+                    &[
+                        "common.wgsl",
+                        "fullscreen.wgsl",
+                        "uniform_sky.wgsl",
+                        "weather_model.wgsl",
+                        "shadows.wgsl",
+                        "geometry_buffer.wgsl",
+                        "surface_lighting.wgsl",
+                        "cab_space.wgsl",
+                        "cab_light.wgsl",
+                        "vegetation_light.wgsl",
+                        "lighting.wgsl",
+                    ],
+                    "fragment_lighting",
+                    &lighting_layout,
+                    &[COLOR_FORMAT],
+                )
+            });
+            let lamps = compile_apart(scope, device, || {
+                create_relighting(
+                    &[
+                        "common.wgsl",
+                        "fullscreen.wgsl",
+                        "atmosphere_model.wgsl",
+                        "atmosphere.wgsl",
+                        "weather_model.wgsl",
+                        "fog_grid.wgsl",
+                        "weather_light.wgsl",
                         "cab_space.wgsl",
                         "lamps.wgsl",
-                        "shadows.wgsl",
-                        "fog_scattering.wgsl",
-                    ]),
-                    &create_module(&["common.wgsl", "fog_grid.wgsl", "fog_accumulation.wgsl"]),
-                ],
-            ),
-            clouds: create_cloud_pipeline(
-                device,
-                &create_layout("clouds", &[&layouts.frame, atmosphere.bind_group_layout()]),
-                &create_module(&[
-                    "common.wgsl",
-                    "fullscreen.wgsl",
-                    "atmosphere_model.wgsl",
-                    "atmosphere.wgsl",
-                    "weather_model.wgsl",
-                    "fog_grid.wgsl",
-                    "weather_light.wgsl",
-                    "clouds.wgsl",
-                ]),
-            ),
-            culling: CullingPipelines::new(device, layouts, &create_module(&["culling.wgsl"])),
-            geometry: create_geometry_pipelines(
-                device,
-                &create_sparse_layout(
-                    "geometry",
-                    &[Some(&layouts.frame), None, None, Some(&layouts.material)],
-                ),
-                &create_layout("ground", &[&layouts.frame, &layouts.ground]),
-                &create_module(&[
-                    texture_file,
-                    "common.wgsl",
-                    "geometry_buffer.wgsl",
-                    "mesh.wgsl",
-                    "model_surfaces.wgsl",
-                    "mesh_material.wgsl",
-                    "geometry.wgsl",
-                ]),
-                &create_module(&["common.wgsl", "geometry_buffer.wgsl", "ground.wgsl"]),
-            ),
-            horizons: create_fullscreen(
-                &[
-                    "common.wgsl",
-                    "fullscreen.wgsl",
-                    "geometry_buffer.wgsl",
-                    "ambient_occlusion.wgsl",
-                ],
-                "fragment_horizons",
-                &ambient_occlusion_layout,
-                &[HORIZON_FORMAT],
-            ),
-            ambient_occlusion_filter: create_fullscreen(
-                &[
-                    "common.wgsl",
-                    "fullscreen.wgsl",
-                    "ambient_occlusion_filter.wgsl",
-                ],
-                "fragment_filter",
-                &ambient_occlusion_layout,
-                &[AMBIENT_OCCLUSION_FORMAT],
-            ),
-            lighting: create_fullscreen(
-                &[
-                    "common.wgsl",
-                    "fullscreen.wgsl",
-                    "atmosphere_model.wgsl",
-                    "atmosphere.wgsl",
-                    "weather_model.wgsl",
-                    "fog_grid.wgsl",
-                    "weather_light.wgsl",
-                    "sky_visibility.wgsl",
-                    "shadows.wgsl",
-                    "geometry_buffer.wgsl",
-                    "surface_lighting.wgsl",
-                    "cab_space.wgsl",
-                    "cab_light.wgsl",
-                    "vegetation_light.wgsl",
-                    "lighting.wgsl",
-                ],
-                "fragment_lighting",
-                &lighting_layout,
-                &[COLOR_FORMAT],
-            ),
-            material_test_lighting: create_fullscreen(
-                &[
-                    "common.wgsl",
-                    "fullscreen.wgsl",
-                    "uniform_sky.wgsl",
-                    "weather_model.wgsl",
-                    "shadows.wgsl",
-                    "geometry_buffer.wgsl",
-                    "surface_lighting.wgsl",
-                    "cab_space.wgsl",
-                    "cab_light.wgsl",
-                    "vegetation_light.wgsl",
-                    "lighting.wgsl",
-                ],
-                "fragment_lighting",
-                &lighting_layout,
-                &[COLOR_FORMAT],
-            ),
-            lamps: create_relighting(
-                &[
-                    "common.wgsl",
-                    "fullscreen.wgsl",
-                    "atmosphere_model.wgsl",
-                    "atmosphere.wgsl",
-                    "weather_model.wgsl",
-                    "fog_grid.wgsl",
-                    "weather_light.wgsl",
-                    "cab_space.wgsl",
-                    "lamps.wgsl",
-                    "geometry_buffer.wgsl",
-                    "lit_surface.wgsl",
-                    "lamp_lighting.wgsl",
-                ],
-                "fragment_lamp_lighting",
-            ),
-            reflections: ReflectionPipelines {
+                        "geometry_buffer.wgsl",
+                        "lit_surface.wgsl",
+                        "lamp_lighting.wgsl",
+                    ],
+                    "fragment_lamp_lighting",
+                )
+            });
+            let reflections = compile_apart(scope, device, || ReflectionPipelines {
                 trace: create_fullscreen(
                     &[
                         "common.wgsl",
@@ -751,59 +761,69 @@ impl Pipelines {
                     ],
                     "fragment_reflections",
                 ),
-            },
-            transparent: create_transparent_pipelines(
-                device,
-                &create_layout(
-                    "transparent",
-                    &[
-                        &layouts.frame,
-                        atmosphere.bind_group_layout(),
-                        shadows.bind_group_layout(),
-                        &layouts.material,
-                    ],
-                ),
-                &create_module(&[
-                    texture_file,
-                    "common.wgsl",
-                    "atmosphere_model.wgsl",
-                    "atmosphere.wgsl",
-                    "weather_model.wgsl",
-                    "fog_grid.wgsl",
-                    "weather_light.wgsl",
-                    "sky_visibility.wgsl",
-                    "shadows.wgsl",
-                    "geometry_buffer.wgsl",
-                    "surface_lighting.wgsl",
-                    "cab_space.wgsl",
-                    "cab_light.wgsl",
-                    "lamps.wgsl",
-                    "mesh.wgsl",
-                    "model_surfaces.wgsl",
-                    "mesh_material.wgsl",
-                    "transparent.wgsl",
-                ]),
-            ),
-            safety_net: create_fullscreen(
-                &["fullscreen.wgsl", "safety_net.wgsl"],
-                "fragment_safety_net",
-                &image_layout,
-                &[COLOR_FORMAT],
-            ),
-            temporal: create_fullscreen(
-                &temporal_files,
-                "fragment_temporal",
-                &temporal_layout,
-                &[COLOR_FORMAT; 3],
-            ),
-            accumulation: create_fullscreen(
-                &temporal_files,
-                "fragment_accumulation",
-                &temporal_layout,
-                &[COLOR_FORMAT; 3],
-            ),
-            exposure: exposure.create_pipeline(device, &create_module(&["exposure.wgsl"])),
-            depth_of_field: DepthOfFieldPipelines {
+            });
+            let transparent = compile_apart(scope, device, || {
+                create_transparent_pipelines(
+                    device,
+                    &create_layout(
+                        "transparent",
+                        &[
+                            &layouts.frame,
+                            atmosphere.bind_group_layout(),
+                            shadows.bind_group_layout(),
+                            &layouts.material,
+                        ],
+                    ),
+                    &create_module(&[
+                        texture_file,
+                        "common.wgsl",
+                        "atmosphere_model.wgsl",
+                        "atmosphere.wgsl",
+                        "weather_model.wgsl",
+                        "fog_grid.wgsl",
+                        "weather_light.wgsl",
+                        "sky_visibility.wgsl",
+                        "shadows.wgsl",
+                        "geometry_buffer.wgsl",
+                        "surface_lighting.wgsl",
+                        "cab_space.wgsl",
+                        "cab_light.wgsl",
+                        "lamps.wgsl",
+                        "mesh.wgsl",
+                        "model_surfaces.wgsl",
+                        "mesh_material.wgsl",
+                        "transparent.wgsl",
+                    ]),
+                )
+            });
+            let safety_net = compile_apart(scope, device, || {
+                create_fullscreen(
+                    &["fullscreen.wgsl", "safety_net.wgsl"],
+                    "fragment_safety_net",
+                    &image_layout,
+                    &[COLOR_FORMAT],
+                )
+            });
+            let temporal = compile_apart(scope, device, || {
+                create_fullscreen(
+                    &temporal_files,
+                    "fragment_temporal",
+                    &temporal_layout,
+                    &[COLOR_FORMAT; 3],
+                )
+            });
+            let accumulation = compile_apart(scope, device, || {
+                create_fullscreen(
+                    &temporal_files,
+                    "fragment_accumulation",
+                    &temporal_layout,
+                    &[COLOR_FORMAT; 3],
+                )
+            });
+            let exposure_pipelines = compile_apart(scope, device, || {
+                exposure.create_pipeline(device, &create_module(&["exposure.wgsl"]))
+            });
+            let depth_of_field = compile_apart(scope, device, || DepthOfFieldPipelines {
                 circles: create_depth_of_field("fragment_circles", &[MOTION_FORMAT]),
                 split: create_depth_of_field(
                     "fragment_split",
@@ -814,44 +834,49 @@ impl Pipelines {
                 fill_gaps: create_depth_of_field("fragment_fill_gaps", &[COLOR_FORMAT; 2]),
                 composite: create_depth_of_field("fragment_composite", &[COLOR_FORMAT]),
                 distance: create_depth_of_field("fragment_distance", &[DISTANCE_FORMAT]),
-            },
-            motion_blur: MotionBlurPipelines {
+            });
+            let motion_blur = compile_apart(scope, device, || MotionBlurPipelines {
                 velocity: create_motion_blur("fragment_velocity", COLOR_FORMAT),
                 row_tiles: create_motion_blur("fragment_row_tiles", MOTION_FORMAT),
                 tiles: create_motion_blur("fragment_tiles", MOTION_FORMAT),
                 neighbour_tiles: create_motion_blur("fragment_neighbour_tiles", MOTION_FORMAT),
                 blur: create_motion_blur("fragment_motion_blur", COLOR_FORMAT),
-            },
-            bloom: bloom.create_pipelines(device, &create_module(&["bloom.wgsl"])),
-            local_exposure: LocalExposurePipelines {
-                fill: local_exposure.create_grid_pipeline(
-                    device,
-                    &local_exposure_module,
-                    "fill_grid",
-                ),
-                blur: local_exposure.create_grid_pipeline(
-                    device,
-                    &local_exposure_module,
-                    "blur_grid",
-                ),
-                apply: create_fullscreen(
-                    &[
-                        "fullscreen.wgsl",
-                        "local_exposure.wgsl",
-                        "local_exposure_apply.wgsl",
-                    ],
-                    "fragment_local_exposure",
-                    &create_layout("local exposure", &[local_exposure.apply_layout()]),
+            });
+            let bloom_pipelines = compile_apart(scope, device, || {
+                bloom.create_pipelines(device, &create_module(&["bloom.wgsl"]))
+            });
+            let local_exposure_pipelines =
+                compile_apart(scope, device, || LocalExposurePipelines {
+                    fill: local_exposure.create_grid_pipeline(
+                        device,
+                        &local_exposure_module,
+                        "fill_grid",
+                    ),
+                    blur: local_exposure.create_grid_pipeline(
+                        device,
+                        &local_exposure_module,
+                        "blur_grid",
+                    ),
+                    apply: create_fullscreen(
+                        &[
+                            "fullscreen.wgsl",
+                            "local_exposure.wgsl",
+                            "local_exposure_apply.wgsl",
+                        ],
+                        "fragment_local_exposure",
+                        &create_layout("local exposure", &[local_exposure.apply_layout()]),
+                        &[COLOR_FORMAT],
+                    ),
+                });
+            let color_grading = compile_apart(scope, device, || {
+                create_fullscreen(
+                    &["fullscreen.wgsl", "color_grading.wgsl"],
+                    "fragment_color_grading",
+                    &create_layout("color grading", &[&layouts.color_grading]),
                     &[COLOR_FORMAT],
-                ),
-            },
-            color_grading: create_fullscreen(
-                &["fullscreen.wgsl", "color_grading.wgsl"],
-                "fragment_color_grading",
-                &create_layout("color grading", &[&layouts.color_grading]),
-                &[COLOR_FORMAT],
-            ),
-            rain: RainPipelines {
+                )
+            });
+            let rain = compile_apart(scope, device, || RainPipelines {
                 wet_surfaces: create_fullscreen(
                     &[
                         "common.wgsl",
@@ -903,90 +928,157 @@ impl Pipelines {
                     &create_rain_layout("windscreen", &layouts.rain.windscreen),
                     &[COLOR_FORMAT],
                 ),
-            },
-            signal_lights: create_render_pipeline(
-                device,
-                &PipelineOptions {
-                    module: &create_module(&[
+            });
+            let signal_lights = compile_apart(scope, device, || {
+                create_render_pipeline(
+                    device,
+                    &PipelineOptions {
+                        module: &create_module(&[
+                            "common.wgsl",
+                            "atmosphere_model.wgsl",
+                            "atmosphere.wgsl",
+                            "weather_model.wgsl",
+                            "fog_grid.wgsl",
+                            "weather_light.wgsl",
+                            "signal_lights.wgsl",
+                        ]),
+                        layout: &create_layout(
+                            "signal lights",
+                            &[
+                                &layouts.frame,
+                                atmosphere.bind_group_layout(),
+                                &layouts.signal_lights,
+                            ],
+                        ),
+                        vertex_entry_point: "vertex_signal_light",
+                        fragment_entry_point: "fragment_signal_light",
+                        vertex_buffers: &[],
+                        cull_mode: None,
+                        writes_depth: None,
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: COLOR_FORMAT,
+                            blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    },
+                )
+            });
+            let agx_tone_mapping = compile_apart(scope, device, || {
+                create_fullscreen(
+                    &tone_mapping_files,
+                    "fragment_agx",
+                    &image_layout,
+                    &[display_format],
+                )
+            });
+            let terrain_pipelines = compile_apart(scope, device, || {
+                terrain.create_pipelines(
+                    device,
+                    &layouts.frame,
+                    shadows.projection_layout(),
+                    &create_module(&[
                         "common.wgsl",
-                        "atmosphere_model.wgsl",
-                        "atmosphere.wgsl",
-                        "weather_model.wgsl",
-                        "fog_grid.wgsl",
-                        "weather_light.wgsl",
-                        "signal_lights.wgsl",
+                        "geometry_buffer.wgsl",
+                        "ground.wgsl",
+                        "ground_materials.wgsl",
+                        "terrain.wgsl",
                     ]),
-                    layout: &create_layout(
-                        "signal lights",
-                        &[
-                            &layouts.frame,
-                            atmosphere.bind_group_layout(),
-                            &layouts.signal_lights,
-                        ],
-                    ),
-                    vertex_entry_point: "vertex_signal_light",
-                    fragment_entry_point: "fragment_signal_light",
-                    vertex_buffers: &[],
-                    cull_mode: None,
-                    writes_depth: None,
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: COLOR_FORMAT,
-                        blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                },
-            ),
-            agx_tone_mapping: create_fullscreen(
-                &tone_mapping_files,
-                "fragment_agx",
-                &image_layout,
-                &[display_format],
-            ),
-            terrain: terrain.create_pipelines(
-                device,
-                &layouts.frame,
-                shadows.projection_layout(),
-                &create_module(&[
-                    "common.wgsl",
-                    "geometry_buffer.wgsl",
-                    "ground.wgsl",
-                    "ground_materials.wgsl",
-                    "terrain.wgsl",
-                ]),
-                &create_module(&[
-                    "common.wgsl",
-                    "geometry_buffer.wgsl",
-                    "ground_materials.wgsl",
-                    "ballast.wgsl",
-                ]),
-            ),
-            vegetation: vegetation.create_pipelines(
-                device,
-                &layouts.frame,
-                shadows.projection_layout(),
-                &create_module(&[
-                    "common.wgsl",
-                    "geometry_buffer.wgsl",
-                    "detail_focus.wgsl",
-                    "vegetation_air.wgsl",
-                    "vegetation.wgsl",
-                ]),
-                &create_module(&[
-                    "common.wgsl",
-                    "geometry_buffer.wgsl",
-                    "detail_focus.wgsl",
-                    "vegetation_air.wgsl",
-                    "grass.wgsl",
-                ]),
-            ),
-            clamp_tone_mapping: create_fullscreen(
-                &tone_mapping_files,
-                "fragment_clamp",
-                &image_layout,
-                &[display_format],
-            ),
-        }
+                    &create_module(&[
+                        "common.wgsl",
+                        "geometry_buffer.wgsl",
+                        "ground_materials.wgsl",
+                        "ballast.wgsl",
+                    ]),
+                )
+            });
+            let vegetation_pipelines = compile_apart(scope, device, || {
+                vegetation.create_pipelines(
+                    device,
+                    &layouts.frame,
+                    shadows.projection_layout(),
+                    &create_module(&[
+                        "common.wgsl",
+                        "geometry_buffer.wgsl",
+                        "detail_focus.wgsl",
+                        "vegetation_air.wgsl",
+                        "vegetation.wgsl",
+                    ]),
+                    &create_module(&[
+                        "common.wgsl",
+                        "geometry_buffer.wgsl",
+                        "detail_focus.wgsl",
+                        "vegetation_air.wgsl",
+                        "grass.wgsl",
+                    ]),
+                )
+            });
+            let clamp_tone_mapping = compile_apart(scope, device, || {
+                create_fullscreen(
+                    &tone_mapping_files,
+                    "fragment_clamp",
+                    &image_layout,
+                    &[display_format],
+                )
+            });
+            Ok(Self {
+                mipmap: finish(mipmap)?,
+                atmosphere: finish(atmosphere_pipelines)?,
+                shadows: finish(shadows_pipelines)?,
+                fog: finish(fog_pipelines)?,
+                clouds: finish(clouds)?,
+                culling: finish(culling)?,
+                geometry: finish(geometry)?,
+                horizons: finish(horizons)?,
+                ambient_occlusion_filter: finish(ambient_occlusion_filter)?,
+                lighting: finish(lighting)?,
+                material_test_lighting: finish(material_test_lighting)?,
+                lamps: finish(lamps)?,
+                reflections: finish(reflections)?,
+                transparent: finish(transparent)?,
+                safety_net: finish(safety_net)?,
+                temporal: finish(temporal)?,
+                accumulation: finish(accumulation)?,
+                exposure: finish(exposure_pipelines)?,
+                depth_of_field: finish(depth_of_field)?,
+                motion_blur: finish(motion_blur)?,
+                bloom: finish(bloom_pipelines)?,
+                local_exposure: finish(local_exposure_pipelines)?,
+                color_grading: finish(color_grading)?,
+                rain: finish(rain)?,
+                signal_lights: finish(signal_lights)?,
+                agx_tone_mapping: finish(agx_tone_mapping)?,
+                terrain: finish(terrain_pipelines)?,
+                vegetation: finish(vegetation_pipelines)?,
+                clamp_tone_mapping: finish(clamp_tone_mapping)?,
+            })
+        })
     }
+}
+
+/// On its own thread: all of them on one take more than a second. An error scope only sees its thread.
+fn compile_apart<'scope, T: Send + 'scope>(
+    scope: &'scope Scope<'scope, '_>,
+    device: &'scope wgpu::Device,
+    compile: impl FnOnce() -> T + Send + 'scope,
+) -> ScopedJoinHandle<'scope, anyhow::Result<T>> {
+    scope.spawn(move || {
+        give_way();
+        let validation_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let internal_scope = device.push_error_scope(wgpu::ErrorFilter::Internal);
+        let pipelines = compile();
+        let internal_error = pollster::block_on(internal_scope.pop());
+        let validation_error = pollster::block_on(validation_scope.pop());
+        match validation_error.or(internal_error) {
+            Some(error) => Err(anyhow!("{error}")),
+            None => Ok(pipelines),
+        }
+    })
+}
+
+fn finish<T>(pipelines: ScopedJoinHandle<'_, anyhow::Result<T>>) -> anyhow::Result<T> {
+    pipelines
+        .join()
+        .unwrap_or_else(|panic| panic::resume_unwind(panic))
 }
 
 fn create_geometry_pipelines(

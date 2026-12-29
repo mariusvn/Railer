@@ -8,12 +8,14 @@ use anyhow::{Context, ensure};
 use railer_sim::format::consist::ConsistFile;
 use railer_sim::format::read_file;
 use railer_sim::format::route::RouteFile;
-use railer_sim::format::track::PlatformId;
+use railer_sim::format::track::{Platform, PlatformId};
 use railer_sim::format::train::TrainFile;
 use railer_sim::track::Track;
 use railer_sim::train::{DrivenBy, Start, StartState};
 use railer_sim::trip::{PlatformCall, Trip};
 use railer_train::Handling;
+
+use railer_scenery::processor_cores::map_in_parallel;
 
 use crate::simulation::{
     LoadedVehicle, ensure_content_name, load_track, load_vehicles, maximum_speed,
@@ -124,7 +126,7 @@ pub struct LineTrack {
     pub stations: Vec<String>,
 }
 
-/// Slow for a long line: only for the one that is shown.
+/// Slow for a long line: only for the one that is shown, and never on the thread of the frames.
 pub fn load_route_track(folder: &str) -> anyhow::Result<LineTrack> {
     let (_, track) = load_track(&Path::new("content/routes").join(folder))?;
     let platforms = track.platforms();
@@ -132,14 +134,19 @@ pub fn load_route_track(folder: &str) -> anyhow::Result<LineTrack> {
 
     // The files do not order their stations: the longest trip between two platforms does.
     let length_of = |trip: &Trip| trip.stops[1].end_distance - trip.stops[0].end_distance;
-    let longest = platforms
-        .iter()
-        .flat_map(|first| platforms.iter().map(move |last| [first, last]))
-        .filter(|[first, last]| first.station != last.station)
-        .filter_map(|[first, last]| {
-            let trip = find_trip(&track, &[first.id, last.id], 0.0).ok()?;
-            Some((length_of(&trip), trip))
-        })
+    let longest_from = |first: &Platform| {
+        platforms
+            .iter()
+            .filter(|last| first.station != last.station)
+            .filter_map(|last| {
+                let trip = find_trip(&track, &[first.id, last.id], 0.0).ok()?;
+                Some((length_of(&trip), trip))
+            })
+            .max_by(|(first, _), (second, _)| first.total_cmp(second))
+    };
+    let longest = map_in_parallel(platforms, longest_from)
+        .into_iter()
+        .flatten()
         .max_by(|(first, _), (second, _)| first.total_cmp(second));
     let (length, trip) = longest.context("no way between two stations of this route")?;
 

@@ -24,7 +24,7 @@ use railer_play::simulation::Simulation;
 use railer_renderer::night::{Darkness, add_dial_lamps};
 use railer_renderer::scene::{InstanceLight, Lamp, ModelId, ModelInstance};
 use railer_renderer::vehicle_animation::child_pose;
-use railer_renderer::{ModelData, Renderer, read_model_file};
+use railer_renderer::{ModelData, ModelSink, read_model_file};
 use shapes::{NodeShape, spread_image};
 
 // Seconds to cover about two thirds of a movement.
@@ -101,7 +101,7 @@ impl Cab {
         folder: &str,
         directory: &Path,
         declaration: &VehicleDeclaration,
-        renderer: &mut Renderer,
+        models: &mut impl ModelSink,
     ) -> anyhow::Result<Self> {
         let file: CabFile = read_file(&directory.join("cab.ron"))?;
         let identifier = format!("{folder}/cab");
@@ -137,7 +137,7 @@ impl Cab {
             hovered_part: None,
             part_hovered_by_script: None,
             held_part: None,
-            model: renderer.add_model(model)?,
+            model: models.add(model)?,
         })
     }
 

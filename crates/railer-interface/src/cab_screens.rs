@@ -104,6 +104,7 @@ impl CabScreens {
                 .context
                 .run_ui(input, |ui| draw_image(ui.painter(), rect, state));
             let frame = InterfaceFrame {
+                hides_scene: false,
                 textures: output.textures_delta,
                 primitives: self
                     .context

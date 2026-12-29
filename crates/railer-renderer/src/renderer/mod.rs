@@ -27,6 +27,7 @@ mod material_test;
 mod material_textures;
 mod model;
 mod model_surfaces;
+mod model_uploader;
 mod motion_blur;
 mod painted_textures;
 mod passes;
@@ -42,6 +43,7 @@ mod shaders;
 mod shadows;
 mod signal_lights;
 mod sky_visibility;
+mod start_image;
 mod static_mesh;
 mod temporal;
 mod terrain_drawer;
@@ -54,11 +56,11 @@ mod watched_file;
 mod weather_uniforms;
 
 use std::io::Write;
-use std::path::Path;
 use std::sync::{Arc, mpsc};
+use std::thread;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, bail, ensure};
+use anyhow::{Context, anyhow, bail, ensure};
 use glam::{DVec3, Vec2, Vec3};
 use railer_sim::format::track::NodeId;
 use winit::window::Window;
@@ -81,10 +83,12 @@ use interface_painter::InterfacePainter;
 use local_exposure::LocalExposureSettings;
 pub use map_lines::{ContourLines, MapLineLayer, MapLines, MapSegment, MapView};
 use material_textures::{
-    SCREEN_DRAWING_FORMAT, TEXTURE_ARRAY_FEATURES, TEXTURE_ARRAY_LENGTH, WHITE_TEXTURE,
-    encode_mipmaps,
+    MaterialUploader, SCREEN_DRAWING_FORMAT, TEXTURE_ARRAY_FEATURES, TEXTURE_ARRAY_LENGTH,
+    WHITE_TEXTURE,
 };
 pub use model::{INTERIOR_NODES, ModelData, ModelSummary, NodeSummary, read_model_file};
+use model_uploader::ModelNames;
+pub use model_uploader::{ModelSink, ModelUploader, UploadedModel};
 use motion_blur::{MotionBlurPass, shutter_seconds, shutter_share};
 use passes::{COLOR_FORMAT, FrameImage, FrameImages, PASS_COUNT};
 pub use passes::{GPU_BUDGET_MILLISECONDS, PASSES, Pass, PassDescription, WhenOff};
@@ -92,7 +96,7 @@ use pipelines::{BindGroupLayouts, LightPasses, Pipelines};
 pub use profile::{ActiveProfile, PROFILE_VALUES, list_profiles};
 use profile::{DEFAULT_PROFILE, RenderingProfile};
 pub use quality::{QUALITY_LEVELS, Quality, UPSCALING_MODES, Upscaling};
-use railer_scenery::mesh::{PreparedMesh, StaticMesh, TrackPart};
+use railer_scenery::mesh::{PreparedMesh, TrackPart};
 use railer_scenery::sky_visibility::SkyGrid;
 use railer_scenery::terrain::{LoadedTile, Terrain, TileCoordinates};
 use railer_scenery::track_mesh::TrackMeshes;
@@ -104,6 +108,7 @@ use shaders::ShaderSources;
 use shadows::ShadowView;
 use signal_lights::SignalLightPass;
 pub use sky_visibility::SKY_RANGE;
+use start_image::show_start_image;
 use static_mesh::BatchKey;
 pub use static_mesh::{MeshBatch, StaticMeshGroup};
 use temporal::{TemporalAntiAliasing, TemporalHistory, TemporalPass};
@@ -226,12 +231,15 @@ pub struct Renderer {
     automatic_profile: &'static str,
     /// On the way to `profile`, after an automatic change.
     blended_profile: Option<RenderingProfile>,
+    model_names: ModelNames,
     interface_painter: InterfacePainter,
     /// For the screens of the cab, which have their own fonts.
     screen_painter: InterfacePainter,
 }
 
 impl Renderer {
+    /// Takes seconds, and shows a first image in the window meanwhile. Not on the thread of the window,
+    /// which would stop answering.
     pub fn new(
         window: Arc<Window>,
         quality: Quality,
@@ -302,17 +310,27 @@ impl Renderer {
             .context("the window has no 8-bit format")?;
         surface_configuration.present_mode = wgpu::PresentMode::AutoVsync;
 
+        show_start_image(&adapter, &device, &queue, &surface, &surface_configuration);
+
         let shader_sources = ShaderSources::embedded(quality.level().shader_constants());
         let layouts = BindGroupLayouts::new(&device);
-        let light_passes = LightPasses::new(&device, &queue, quality.level());
-        let pipelines = Pipelines::compile(
-            &device,
-            &layouts,
-            &light_passes,
-            surface_configuration.format,
-            &shader_sources,
-        )
-        .context("cannot compile the shaders")?;
+        let (light_passes, pipelines, mut scene_drawer) = thread::scope(|scope| {
+            // Reads the textures of the surfaces.
+            let scene_drawer = scope.spawn(|| SceneDrawer::new(&device, &queue, &layouts));
+            let light_passes = LightPasses::new(&device, &queue, quality.level());
+            let pipelines = Pipelines::compile(
+                &device,
+                &layouts,
+                &light_passes,
+                surface_configuration.format,
+                &shader_sources,
+            )
+            .context("cannot compile the shaders")?;
+            let scene_drawer = scene_drawer
+                .join()
+                .map_err(|_| anyhow!("the preparation of the models stopped"))?;
+            anyhow::Ok((light_passes, pipelines, scene_drawer))
+        })?;
         let timings = PassTimings::new(&device, &queue);
         if timings.is_none() {
             log::warn!("this graphics card cannot measure the time of each pass");
@@ -325,7 +343,6 @@ impl Renderer {
             mapped_at_creation: false,
         });
         let profile = ActiveProfile::load(DEFAULT_PROFILE)?;
-        let mut scene_drawer = SceneDrawer::new(&device, &queue, &layouts);
         let rail_view = light_passes.terrain.materials.rail_view.clone();
         let mut renderer = Self {
             window_history: None,
@@ -367,6 +384,7 @@ impl Renderer {
             pipelines,
             light_passes,
             texture_pool: TexturePool::default(),
+            model_names: ModelNames::default(),
             timings,
         };
         renderer.resize(window_size.width, window_size.height);
@@ -390,24 +408,29 @@ impl Renderer {
     }
 
     /// Replaces the model already loaded under this identifier, if any.
-    pub fn load_model(
-        &mut self,
-        identifier: &str,
-        path: &Path,
-    ) -> anyhow::Result<(ModelId, Arc<ModelSummary>)> {
-        let model_data = read_model_file(identifier, path)?;
-        let summary = Arc::clone(&model_data.summary);
-        Ok((self.add_model(model_data)?, summary))
+    pub fn add_model(&mut self, model_data: ModelData) -> anyhow::Result<ModelId> {
+        let model = self.model_uploader().upload(model_data)?;
+        let id = model.id;
+        self.show_model(model);
+        Ok(id)
     }
 
-    pub fn add_model(&mut self, model_data: ModelData) -> anyhow::Result<ModelId> {
-        self.scene_drawer.add_model(
-            &self.device,
-            &self.queue,
-            &self.layouts,
-            &self.pipelines,
-            model_data,
-        )
+    /// For the threads that read models.
+    pub fn model_uploader(&self) -> ModelUploader {
+        ModelUploader {
+            names: self.model_names.clone(),
+            materials: self.material_uploader(),
+        }
+    }
+
+    fn material_uploader(&self) -> MaterialUploader {
+        MaterialUploader::new(&self.device, &self.queue, &self.layouts, &self.pipelines)
+    }
+
+    /// The model is only drawn from then on. Its instances can be placed before.
+    pub fn show_model(&mut self, model: UploadedModel) {
+        self.scene_drawer
+            .show_model(&self.device, &self.queue, model);
     }
 
     /// Changes the image that `InstanceLight::screen` calls by this number. Its size is in pixels.
@@ -433,17 +456,16 @@ impl Renderer {
             &drawing_view,
             None,
         );
-        encode_mipmaps(
-            &self.device,
-            &mut encoder,
-            &self.layouts,
-            &self.pipelines,
-            texture,
-        );
+        MaterialUploader::new(&self.device, &self.queue, &self.layouts, &self.pipelines)
+            .encode_mipmaps(&mut encoder, texture);
         self.queue.submit([encoder.finish()]);
     }
 
-    /// In the order of their `ModelId`.
+    /// Nothing before it is there.
+    pub fn model(&self, id: ModelId) -> Option<&ModelSummary> {
+        self.scene_drawer.model(id)
+    }
+
     pub fn models(&self) -> impl Iterator<Item = &ModelSummary> {
         self.scene_drawer.models()
     }
@@ -602,17 +624,15 @@ impl Renderer {
         );
     }
 
-    pub fn add_static_mesh(&mut self, group: StaticMeshGroup, mesh: StaticMesh) {
-        if let Some(mesh) = PreparedMesh::new(mesh) {
-            self.scene_drawer.add_static_mesh(
-                &self.device,
-                &self.queue,
-                group,
-                mesh,
-                WHITE_TEXTURE,
-                None,
-            );
-        }
+    pub fn add_static_mesh(&mut self, group: StaticMeshGroup, mesh: PreparedMesh) {
+        self.scene_drawer.add_static_mesh(
+            &self.device,
+            &self.queue,
+            group,
+            mesh,
+            WHITE_TEXTURE,
+            None,
+        );
     }
 
     pub fn add_batch_mesh(&mut self, group: StaticMeshGroup, batch: MeshBatch, mesh: PreparedMesh) {
@@ -805,6 +825,30 @@ impl Renderer {
         let color_view = surface_texture
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
+        if interface.hides_scene {
+            self.forget_window_images();
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("interface"),
+                });
+            self.interface_painter.encode(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                &interface,
+                &color_view,
+                None,
+            );
+            self.queue.submit([encoder.finish()]);
+            self.cpu_timings.record(CpuStep::Submission);
+            self.queue.present(surface_texture);
+            self.cpu_timings.record(CpuStep::DisplayWait);
+            if is_suboptimal {
+                self.configure_surface();
+            }
+            return Ok(true);
+        }
         // Its proportions are not exactly those of the window, and the motion must be measured with
         // the ones it is drawn with.
         let drawn_size = self.drawn_size();
@@ -817,13 +861,8 @@ impl Renderer {
             && (previous_view.position.distance(view.position) > CAMERA_CUT_DISTANCE
                 || self.window_camera_cut_count != scene.camera_cut_count)
         {
-            self.window_view = None;
-            self.blended_profile = None;
-            self.light_passes.exposure.restart();
-            self.light_passes.fog.forget_history();
-            if let Some(history) = history.take() {
-                history.release(&mut self.texture_pool);
-            }
+            self.window_history = history.take();
+            self.forget_window_images();
         }
         self.advance_profile(elapsed);
         let profile = self.shown_profile();
@@ -873,6 +912,17 @@ impl Renderer {
             self.configure_surface();
         }
         Ok(true)
+    }
+
+    /// The next image has nothing in common with them.
+    fn forget_window_images(&mut self) {
+        self.window_view = None;
+        self.blended_profile = None;
+        self.light_passes.exposure.restart();
+        self.light_passes.fog.forget_history();
+        if let Some(history) = self.window_history.take() {
+            history.release(&mut self.texture_pool);
+        }
     }
 
     /// Independent of the window, which can be minimised. Goes through the same passes, but does not

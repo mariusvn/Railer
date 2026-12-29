@@ -229,6 +229,20 @@ mod system {
 
 #[cfg(not(windows))]
 mod system {
+    /// On Linux, each thread has its own priority, from -20, the first ones served, to 19.
+    #[cfg(target_os = "linux")]
+    pub fn lower_priority() {
+        const PRIO_PROCESS: i32 = 0;
+        const CALLING_THREAD: u32 = 0;
+        const LOW_PRIORITY: i32 = 10;
+        unsafe extern "C" {
+            safe fn setpriority(which: i32, who: u32, priority: i32) -> i32;
+        }
+        // A failure only leaves the usual priority.
+        setpriority(PRIO_PROCESS, CALLING_THREAD, LOW_PRIORITY);
+    }
+
+    #[cfg(not(target_os = "linux"))]
     pub fn lower_priority() {}
 
     pub fn stay_on(_identifiers: &[u32]) {}

@@ -10,7 +10,8 @@ use crate::simulation::model_path;
 use railer_renderer::level_crossings::CrossingRig;
 use railer_renderer::night::NightLamps;
 use railer_renderer::scene::{InstanceLight, ModelId, ModelInstance};
-use railer_renderer::{ModelData, Renderer, read_model_file};
+use railer_renderer::{ModelData, ModelSink, read_model_file};
+use railer_scenery::processor_cores::map_in_parallel;
 use railer_scenery::terrain::Terrain;
 
 /// Apart from the instances of trains.
@@ -46,15 +47,29 @@ pub struct ObjectShapes(BTreeMap<String, Option<Arc<ObjectShape>>>);
 
 impl ObjectShapes {
     /// Reads the model the first time.
-    pub fn load(&mut self, model: &str, renderer: &mut Renderer) -> Option<Arc<ObjectShape>> {
+    pub fn load(&mut self, model: &str, models: &mut impl ModelSink) -> Option<Arc<ObjectShape>> {
         if !self.0.contains_key(model) {
-            let shape = load_shape(model, renderer)
+            let shape = load_shape(model, models)
                 .inspect_err(|error| log::warn!("objects without their model {model}: {error:#}"))
                 .ok()
                 .map(Arc::new);
             self.0.insert(model.to_owned(), shape);
         }
         self.get(model).cloned()
+    }
+
+    /// Reads several models at the same time. This thread waits for them.
+    pub fn load_all<Models: ModelSink + Clone + Sync>(&mut self, names: &[&str], models: &Models) {
+        let mut missing: Vec<&str> = names.to_vec();
+        missing.sort_unstable();
+        missing.dedup();
+        missing.retain(|name| !self.contains(name));
+        let shapes = map_in_parallel(&missing, |name| {
+            let mut one = Self::default();
+            one.load(name, &mut models.clone());
+            one
+        });
+        self.0.extend(shapes.into_iter().flat_map(|one| one.0));
     }
 
     pub fn contains(&self, model: &str) -> bool {
@@ -97,7 +112,7 @@ pub fn object_instance(
 pub fn load_objects(
     scenery: &SceneryFile,
     shapes: &mut ObjectShapes,
-    renderer: &mut Renderer,
+    models: &mut impl ModelSink,
 ) -> Vec<LoadedObject> {
     scenery
         .objects
@@ -105,13 +120,13 @@ pub fn load_objects(
         .filter_map(|object| {
             Some(LoadedObject {
                 object: Arc::clone(object),
-                shape: shapes.load(&object.model, renderer)?,
+                shape: shapes.load(&object.model, models)?,
             })
         })
         .collect()
 }
 
-fn load_shape(model: &str, renderer: &mut Renderer) -> anyhow::Result<ObjectShape> {
+fn load_shape(model: &str, models: &mut impl ModelSink) -> anyhow::Result<ObjectShape> {
     let data = read_model_file(model, &model_path(model))?;
     let summary = Arc::clone(&data.summary);
     let radius = [summary.minimum, summary.maximum]
@@ -126,7 +141,7 @@ fn load_shape(model: &str, renderer: &mut Renderer) -> anyhow::Result<ObjectShap
         radius,
         minimum: summary.minimum,
         maximum: summary.maximum,
-        model: renderer.add_model(data)?,
+        model: models.add(data)?,
     })
 }
 

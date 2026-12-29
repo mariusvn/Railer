@@ -2,6 +2,8 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::mpsc::{self, TryRecvError};
+use std::thread;
 
 use anyhow::Context;
 use egui::{
@@ -70,8 +72,10 @@ pub struct Launcher {
     /// False while the line is chosen.
     is_planning: bool,
     route_index: usize,
-    /// Of the chosen route only. `None` without any route.
+    /// Of the chosen route only. `None` without any route, or until it is read.
     line: Option<Result<LoadedLine, String>>,
+    /// The chosen route, while another thread reads it.
+    arriving_line: Option<mpsc::Receiver<Result<LoadedLine, String>>>,
     /// Length and number of stations of the lines loaded so far, by route.
     line_facts: BTreeMap<usize, (f64, usize)>,
     view: MapView,
@@ -99,6 +103,23 @@ struct LoadedLine {
     map: LineMap,
 }
 
+impl LoadedLine {
+    /// Any thread can do it.
+    fn read(folder: &str) -> Result<Self, String> {
+        let LineTrack {
+            track,
+            length,
+            stations,
+        } = load_route_track(folder).map_err(|error| format!("{error:#}"))?;
+        Ok(Self {
+            map: LineMap::new(&track),
+            track,
+            length,
+            stations,
+        })
+    }
+}
+
 struct PlannedStation {
     name: String,
     platform: PlatformId,
@@ -106,7 +127,14 @@ struct PlannedStation {
     choices: Vec<(PlatformId, String)>,
 }
 
+impl Default for Launcher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Launcher {
+    /// Reads the routes and the trains. Any thread can do it.
     pub fn new() -> Self {
         let catalogue = Catalogue::load();
         // Something that can be driven at once: the shortest train with an engine.
@@ -127,6 +155,7 @@ impl Launcher {
             is_planning: false,
             route_index: 0,
             line: None,
+            arriving_line: None,
             line_facts: BTreeMap::new(),
             view: MapView::default(),
             train_index,
@@ -142,29 +171,52 @@ impl Launcher {
             trip: None,
             problem: None,
         };
-        launcher.choose_route(0);
+        let first_folder = launcher.folder_of(0).cloned();
+        launcher.show_route(first_folder.map(|folder| LoadedLine::read(&folder)));
         launcher
+    }
+
+    /// Nothing for a route that cannot be read: its entry says why.
+    fn folder_of(&self, route_index: usize) -> Option<&String> {
+        let route = self.catalogue.routes.get(route_index)?;
+        route.problem.is_none().then_some(&route.folder)
     }
 
     fn choose_route(&mut self, route_index: usize) {
         self.route_index = route_index;
-        self.line = self.catalogue.routes.get(route_index).map(|route| {
-            if let Some(problem) = &route.problem {
-                return Err(problem.clone());
-            }
-            let LineTrack {
-                track,
-                length,
-                stations,
-            } = load_route_track(&route.folder).map_err(|error| format!("{error:#}"))?;
-            let map = LineMap::new(&track);
-            Ok(LoadedLine {
-                track,
-                length,
-                stations,
-                map,
-            })
+        self.arriving_line = self.folder_of(route_index).cloned().map(|folder| {
+            let (sender, receiver) = mpsc::channel();
+            thread::spawn(move || {
+                // Another one may have been chosen meanwhile.
+                let _ = sender.send(LoadedLine::read(&folder));
+            });
+            receiver
         });
+        self.show_route(None);
+    }
+
+    /// Runs once per frame.
+    fn receive_line(&mut self) {
+        let Some(arriving) = &self.arriving_line else {
+            return;
+        };
+        let line = match arriving.try_recv() {
+            Ok(line) => line,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("this line could not be read".to_owned()),
+        };
+        self.arriving_line = None;
+        self.show_route(Some(line));
+    }
+
+    fn show_route(&mut self, line: Option<Result<LoadedLine, String>>) {
+        let route_index = self.route_index;
+        let problem = self
+            .catalogue
+            .routes
+            .get(route_index)
+            .and_then(|route| route.problem.clone());
+        self.line = problem.map(Err).or(line);
         self.chosen_platforms.clear();
         self.skipped_stations.clear();
         let station_names = self.station_names();
@@ -174,7 +226,13 @@ impl Launcher {
         }
         self.origin = station_names.first().cloned().unwrap_or_default();
         self.destination = station_names.last().cloned().unwrap_or_default();
-        self.plan();
+        if self.arriving_line.is_some() {
+            self.stations.clear();
+            self.trip = None;
+            self.problem = None;
+        } else {
+            self.plan();
+        }
         self.view.request_fit();
     }
 
@@ -369,6 +427,7 @@ impl Launcher {
         settings: &UserSettings,
         commands: &mut Vec<PlayerCommand>,
     ) {
+        self.receive_line();
         let screen = ui.ctx().content_rect();
         ui.painter()
             .rect_filled(screen, CornerRadius::ZERO, GAP_COLOR);
@@ -447,10 +506,13 @@ impl Launcher {
         let problem = match &self.line {
             Some(Ok(_)) => None,
             Some(Err(error)) => Some(sentence(error)),
+            None if self.arriving_line.is_some() => None,
             None => Some("No route found in content/routes.".to_owned()),
         };
         let kind = if let Some(problem) = problem {
             show_problem(ui, bar, button, &problem);
+            ButtonKind::Disabled
+        } else if self.arriving_line.is_some() {
             ButtonKind::Disabled
         } else {
             ButtonKind::Primary

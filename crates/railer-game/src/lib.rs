@@ -7,3 +7,4 @@ mod editing;
 pub mod game;
 pub mod loading;
 pub mod photo;
+mod trip_preparation;

@@ -30,7 +30,7 @@ use cab_label::show_cab_label;
 use cab_screens::CabScreens;
 use debug_panel::DebugPanel;
 use driving_display::{display_height, show_driving_display};
-use launcher::Launcher;
+pub use launcher::Launcher;
 use loading_screen::show_loading_screen;
 use options::Options;
 use pause_menu::show_pause_menu;
@@ -71,7 +71,7 @@ pub struct Interface {
 }
 
 impl Interface {
-    pub fn new(window: &Window) -> Self {
+    pub fn new(window: &Window, launcher: Launcher) -> Self {
         let context = Context::default();
         railer_widgets::style::apply(&context);
         let window_state = egui_winit::State::new(
@@ -85,7 +85,7 @@ impl Interface {
         Self {
             context,
             window_state,
-            launcher: Launcher::new(),
+            launcher,
             options: None,
             debug_panel: DebugPanel::default(),
             train_systems: TrainSystemsPanel::default(),
@@ -160,7 +160,11 @@ impl Interface {
         let platform_output = std::mem::take(&mut output.platform_output);
         self.window_state
             .handle_platform_output(window, platform_output);
-        (self.build_frame(output), commands)
+        let frame = InterfaceFrame {
+            hides_scene: matches!(state.screen, Screen::Launcher | Screen::Loading),
+            ..self.build_frame(output)
+        };
+        (frame, commands)
     }
 
     /// For a screenshot of another size than the window, with the same text size.
@@ -343,6 +347,7 @@ impl Interface {
                 .as_mut()
                 .and_then(|editor| editor.map_lines.take()),
             pixels_per_point: output.pixels_per_point,
+            hides_scene: false,
         }
     }
 }

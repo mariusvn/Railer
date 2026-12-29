@@ -27,9 +27,10 @@ use super::geometry_store::{GeometryStore, StoredGeometry};
 use super::map_lines::ContourLines;
 use super::material_test::{build_sphere, place_spheres};
 use super::material_textures::{MaterialTextures, ScreenTexture, TexturePlaces, WHITE_TEXTURE};
-use super::model::{DetailLevel, DrawnNode, Material, ModelData, ModelSummary};
+use super::model::{DetailLevel, DrawnNode, Material, ModelSummary};
 use super::model_surfaces::{IS_HIGHLIGHTED, SurfaceTable};
-use super::pipelines::{BindGroupLayouts, GeometryPipelines, Pipelines, TransparentPipelines};
+use super::model_uploader::UploadedModel;
+use super::pipelines::{BindGroupLayouts, GeometryPipelines, TransparentPipelines};
 use super::static_mesh::{
     BatchKey, Frustum, STATIC_MESH_GROUP_COUNT, StaticMeshGroup, UploadedStaticMesh,
 };
@@ -100,8 +101,8 @@ struct Model {
 
 /// What the instances are made of.
 struct ModelLibrary {
-    /// `ModelId` is a place in this list.
-    models: Vec<Model>,
+    /// `ModelId` is a place in this list. Nothing until the model is there.
+    models: Vec<Option<Model>>,
     screens: BTreeMap<usize, ScreenTexture>,
     textures: MaterialTextures,
     surfaces: SurfaceTable,
@@ -249,99 +250,50 @@ impl SceneDrawer {
     }
 
     /// Replaces the model already added under this identifier, if any.
-    pub fn add_model(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        layouts: &BindGroupLayouts,
-        pipelines: &Pipelines,
-        mut model_data: ModelData,
-    ) -> anyhow::Result<ModelId> {
-        let library = &mut self.library;
-        let mut textures = Vec::with_capacity(model_data.materials.len());
-        for (index, material) in model_data.materials.iter_mut().enumerate() {
-            let mut places = TexturePlaces::default();
-            if let Some(painted) = &material.painted {
-                match library.textures.upload_painted(device, queue, painted) {
-                    Ok(painted_places) => {
-                        places = painted_places;
-                        material.become_painted();
-                    }
-                    Err(error) => {
-                        let summary = &model_data.summary;
-                        log::error!(
-                            "{}: material {} is not painted: {error:#}",
-                            summary.identifier,
-                            summary.materials.get(index).map_or("", String::as_str)
-                        );
-                    }
-                }
-            }
-            let is_painted = places.details != WHITE_TEXTURE;
-            if let Some(image) = &material.base_color_image
-                && (!is_painted || material.has_replaced_color)
-            {
-                match library
-                    .textures
-                    .upload(device, queue, layouts, pipelines, image)
-                {
-                    Ok(place) => places.color = place,
-                    Err(error) => {
-                        for places in textures.into_iter().chain([places]) {
-                            library.textures.remove_all(places);
-                        }
-                        return Err(error);
-                    }
-                }
-            }
-            textures.push(places);
-        }
+    pub fn show_model(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, model: UploadedModel) {
+        let UploadedModel { id, data, textures } = model;
         log::info!(
             "loaded {}: {} triangles, size {:?} m",
-            model_data.summary.identifier,
-            model_data.summary.triangle_count,
-            model_data.summary.size_metres
+            data.summary.identifier,
+            data.summary.triangle_count,
+            data.summary.size_metres
         );
-        let materials = &model_data.materials;
+        let library = &mut self.library;
+        let materials = &data.materials;
         let mut model = Model {
             materials: materials.iter().map(|data| data.material).collect(),
             surface_colors: materials.iter().map(|data| data.surface_color).collect(),
-            summary: model_data.summary,
-            geometry: self.geometry_store.add(
-                device,
-                queue,
-                &model_data.vertices,
-                &model_data.indices,
-            ),
-            drawn_nodes: model_data.drawn_nodes,
-            textures,
+            summary: data.summary,
+            geometry: self
+                .geometry_store
+                .add(device, queue, &data.vertices, &data.indices),
+            drawn_nodes: data.drawn_nodes,
+            textures: textures
+                .iter()
+                .map(|uploaded| library.textures.add_uploaded(uploaded))
+                .collect(),
         };
         model.find_surfaces(&library.surfaces);
-        let known_index = library
-            .models
-            .iter()
-            .position(|known| known.summary.identifier == model.summary.identifier);
-        let Some(index) = known_index else {
-            library.models.push(model);
-            return Ok(ModelId(library.models.len() - 1));
+        if library.models.len() <= id.0 {
+            library.models.resize_with(id.0 + 1, || None);
+        }
+        let Some(replaced) = library.models[id.0].replace(model) else {
+            return;
         };
-        let replaced = std::mem::replace(&mut library.models[index], model);
         self.geometry_store.remove(replaced.geometry);
         for places in replaced.textures {
             library.textures.remove_all(places);
         }
         // Their levels of detail were those of the previous version.
-        self.known_instances
-            .retain(|_, known| known.model != ModelId(index));
+        self.known_instances.retain(|_, known| known.model != id);
         self.are_resting_draws_outdated = true;
-        Ok(ModelId(index))
     }
 
     /// Reads the surfaces of the models again when their file changed.
     pub fn reload_surfaces(&mut self) {
         let library = &mut self.library;
         if library.surfaces.reload_if_changed() {
-            for model in &mut library.models {
+            for model in library.models.iter_mut().flatten() {
                 model.find_surfaces(&library.surfaces);
             }
             self.are_resting_draws_outdated = true;
@@ -352,9 +304,17 @@ impl SceneDrawer {
         self.library.surfaces.error.as_deref()
     }
 
-    /// In the order of their `ModelId`.
+    pub fn model(&self, id: ModelId) -> Option<&ModelSummary> {
+        let model = self.library.models.get(id.0)?.as_ref()?;
+        Some(&model.summary)
+    }
+
     pub fn models(&self) -> impl Iterator<Item = &ModelSummary> {
-        self.library.models.iter().map(|model| &*model.summary)
+        self.library
+            .models
+            .iter()
+            .flatten()
+            .map(|model| &*model.summary)
     }
 
     /// The texture to draw on for this screen, which every image then shows.
@@ -937,7 +897,7 @@ impl StaticMeshes {
 impl ModelLibrary {
     /// Those that the instance draws, if any.
     fn drawn_nodes(&self, instance: &ModelInstance) -> &[DrawnNode] {
-        let Some(model) = self.models.get(instance.model.0) else {
+        let Some(Some(model)) = self.models.get(instance.model.0) else {
             return &[];
         };
         match instance.node {
@@ -955,7 +915,9 @@ impl ModelLibrary {
         previous_placement: &Placement,
         group: &mut DrawGroup,
     ) {
-        let model = &self.models[instance.model.0];
+        let Some(Some(model)) = self.models.get(instance.model.0) else {
+            return;
+        };
         let cell = GridPosition::new(instance.position).cell;
         let instance_transform = Placement::of(instance).transform_from(cell.as_dvec3());
         let previous_instance_transform = previous_placement.transform_from(cell.as_dvec3());

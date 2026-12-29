@@ -40,6 +40,25 @@ pub struct TexturePlaces {
     pub occlusion: u32,
 }
 
+/// Those of a material, on the graphics card but not in `MaterialTextures` yet.
+#[derive(Default)]
+pub struct UploadedTextures {
+    /// The colours, then the details.
+    pub painted: Option<[wgpu::Texture; 2]>,
+    /// Replaces the painted colour.
+    pub color: Option<wgpu::Texture>,
+}
+
+/// Any thread can use it.
+#[derive(Clone)]
+pub struct MaterialUploader {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    is_array: bool,
+    image_layout: wgpu::BindGroupLayout,
+    mipmap_pipeline: wgpu::RenderPipeline,
+}
+
 /// A texture is known by its place in the list.
 pub struct MaterialTextures {
     sampler: wgpu::Sampler,
@@ -140,30 +159,20 @@ impl MaterialTextures {
     }
 
     /// The painted colour is the colour of the material, unless `color` replaces it.
-    pub fn upload_painted(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        painted: &PaintedTextures,
-    ) -> anyhow::Result<TexturePlaces> {
-        ensure!(
-            self.is_array,
-            "this graphics card cannot use enough textures at once"
-        );
-        let [colors, details] = painted.upload(device, queue)?;
-        // Frees the upload memory.
-        queue.submit([]);
-        let color = self.add(&colors);
-        let places = TexturePlaces {
-            color,
-            details: self.add(&details),
-            occlusion: color,
-        };
-        if places.color == WHITE_TEXTURE || places.details == WHITE_TEXTURE {
-            self.remove_all(places);
-            bail!("there are too many textures");
+    pub fn add_uploaded(&mut self, uploaded: &UploadedTextures) -> TexturePlaces {
+        let mut places = TexturePlaces::default();
+        if let Some([colors, details]) = &uploaded.painted {
+            let color = self.add(colors);
+            places = TexturePlaces {
+                color,
+                details: self.add(details),
+                occlusion: color,
+            };
         }
-        Ok(places)
+        if let Some(color) = &uploaded.color {
+            places.color = self.add(color);
+        }
+        places
     }
 
     /// To be called before the textures are drawn, once those of the frame are known.
@@ -201,35 +210,6 @@ impl MaterialTextures {
         &self.bind_groups[bucket]
     }
 
-    /// Computes the smaller levels too.
-    pub fn upload(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        layouts: &BindGroupLayouts,
-        pipelines: &Pipelines,
-        image: &ImageData,
-    ) -> anyhow::Result<u32> {
-        let largest_side = image.width.max(image.height);
-        let limit = device.limits().max_texture_dimension_2d;
-        ensure!(
-            largest_side <= limit,
-            "the texture is too large: {}x{}, at most {limit} on each side",
-            image.width,
-            image.height
-        );
-        let level_count = mip_level_count(image.width, image.height);
-        let texture = create_texture(device, image.width, image.height, level_count);
-        write_pixels(queue, &texture, &to_rgba(image)?);
-
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("mipmaps"),
-        });
-        encode_mipmaps(device, &mut encoder, layouts, pipelines, &texture);
-        queue.submit([encoder.finish()]);
-        Ok(self.add(&texture))
-    }
-
     /// Black until something is drawn on it.
     pub fn create_screen(
         &mut self,
@@ -244,36 +224,83 @@ impl MaterialTextures {
     }
 }
 
-/// Fills the smaller levels from the largest one.
-pub fn encode_mipmaps(
-    device: &wgpu::Device,
-    encoder: &mut wgpu::CommandEncoder,
-    layouts: &BindGroupLayouts,
-    pipelines: &Pipelines,
-    texture: &wgpu::Texture,
-) {
-    let level_view = |base_mip_level| {
-        texture.create_view(&wgpu::TextureViewDescriptor {
-            base_mip_level,
-            mip_level_count: Some(1),
-            ..Default::default()
-        })
-    };
-    for level in 1..texture.mip_level_count() {
-        let larger_level = create_bind_group(
-            device,
-            "mipmap",
-            &layouts.input_image,
-            &[wgpu::BindingResource::TextureView(&level_view(level - 1))],
-        );
-        FullscreenPass {
-            label: "mipmap",
-            pipeline: &pipelines.mipmap,
-            bind_groups: &[&larger_level],
-            outputs: &[&level_view(level)],
-            timestamp_writes: None,
+impl MaterialUploader {
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layouts: &BindGroupLayouts,
+        pipelines: &Pipelines,
+    ) -> Self {
+        Self {
+            device: device.clone(),
+            queue: queue.clone(),
+            is_array: device.features().contains(TEXTURE_ARRAY_FEATURES),
+            image_layout: layouts.input_image.clone(),
+            mipmap_pipeline: pipelines.mipmap.clone(),
         }
-        .encode(encoder);
+    }
+
+    /// The colours, then the details.
+    pub fn upload_painted(&self, painted: &PaintedTextures) -> anyhow::Result<[wgpu::Texture; 2]> {
+        ensure!(
+            self.is_array,
+            "this graphics card cannot use enough textures at once"
+        );
+        let textures = painted.upload(&self.device, &self.queue)?;
+        // Frees the upload memory.
+        self.queue.submit([]);
+        Ok(textures)
+    }
+
+    /// Computes the smaller levels too.
+    pub fn upload_color(&self, image: &ImageData) -> anyhow::Result<wgpu::Texture> {
+        let largest_side = image.width.max(image.height);
+        let limit = self.device.limits().max_texture_dimension_2d;
+        ensure!(
+            largest_side <= limit,
+            "the texture is too large: {}x{}, at most {limit} on each side",
+            image.width,
+            image.height
+        );
+        let level_count = mip_level_count(image.width, image.height);
+        let texture = create_texture(&self.device, image.width, image.height, level_count);
+        write_pixels(&self.queue, &texture, &to_rgba(image)?);
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("mipmaps"),
+            });
+        self.encode_mipmaps(&mut encoder, &texture);
+        self.queue.submit([encoder.finish()]);
+        Ok(texture)
+    }
+
+    /// Fills the smaller levels from the largest one.
+    pub fn encode_mipmaps(&self, encoder: &mut wgpu::CommandEncoder, texture: &wgpu::Texture) {
+        let level_view = |base_mip_level| {
+            texture.create_view(&wgpu::TextureViewDescriptor {
+                base_mip_level,
+                mip_level_count: Some(1),
+                ..Default::default()
+            })
+        };
+        for level in 1..texture.mip_level_count() {
+            let larger_level = create_bind_group(
+                &self.device,
+                "mipmap",
+                &self.image_layout,
+                &[wgpu::BindingResource::TextureView(&level_view(level - 1))],
+            );
+            FullscreenPass {
+                label: "mipmap",
+                pipeline: &self.mipmap_pipeline,
+                bind_groups: &[&larger_level],
+                outputs: &[&level_view(level)],
+                timestamp_writes: None,
+            }
+            .encode(encoder);
+        }
     }
 }
 

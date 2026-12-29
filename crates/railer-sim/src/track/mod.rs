@@ -30,6 +30,7 @@ pub struct NodePlace {
     pub is_switch: bool,
 }
 
+#[derive(Clone)]
 pub struct Track {
     segments: BTreeMap<SegmentId, SegmentGeometry>,
     /// Where a train leaving by one end can enter. A switch stem leads to two ends.

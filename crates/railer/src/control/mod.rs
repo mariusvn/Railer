@@ -18,7 +18,9 @@ use tiny_http::{Header, Request, Response, Server};
 use winit::event_loop::EventLoopProxy;
 
 use crate::app::{AppEvent, RunningGame};
-use commands::{Command, CommandInput, CommandOutput, CommandResult, ControlError, all_commands};
+use commands::{
+    Command, CommandInput, CommandOutput, CommandResult, ControlError, Query, all_commands,
+};
 
 const MAXIMUM_BODY_LENGTH: usize = 64 * 1024;
 /// Above this announced length, a request is abandoned without a reply. See `refuse_large_body`.
@@ -131,7 +133,7 @@ fn run_command(
 }
 
 /// From the address, with its parameters.
-fn find_command(url: &str) -> Result<(&'static Command, Vec<(String, String)>), ControlError> {
+fn find_command(url: &str) -> Result<(&'static Command, Query), ControlError> {
     let (path, query) = url.split_once('?').unwrap_or((url, ""));
     let command = all_commands()
         .find(|command| command.path == path)
@@ -157,7 +159,7 @@ fn run(
     let deadline = Instant::now() + waiting.longest;
     let is_over = waiting.is_over;
     loop {
-        if let Some(result) = on_main_thread(event_proxy, move |game| is_over(game))? {
+        if let Some(result) = on_main_thread(event_proxy, is_over)? {
             return result;
         }
         if Instant::now() > deadline {
@@ -228,7 +230,7 @@ fn is_local_host(host: &str) -> bool {
     name.eq_ignore_ascii_case("localhost") || name == "127.0.0.1"
 }
 
-fn parse_query(query: &str, command: &Command) -> Result<Vec<(String, String)>, ControlError> {
+fn parse_query(query: &str, command: &Command) -> Result<Query, ControlError> {
     query
         .split('&')
         .filter(|parameter| !parameter.is_empty())

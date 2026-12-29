@@ -1,0 +1,471 @@
+//! Reads and computes everything that a trip needs, away from the thread of the frames: that one only
+//! receives the results, a few milliseconds per frame, and the window never stops answering.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::thread;
+
+use glam::DVec3;
+use railer_editor::{RouteFolders, finish_interrupted_save};
+use railer_play::catalogue::load_consist_vehicles;
+use railer_play::platform_furniture::{self, PlatformFurniture, place_all_pieces};
+use railer_play::scenery_objects::{ObjectShapes, load_objects};
+use railer_play::signal_scenery::SignalScenery;
+use railer_play::simulation::{
+    LoadedModel, LoadedVehicle, VehicleFiles, ensure_content_name, load_track, read_vehicle_model,
+};
+use railer_play::streaming::{Streaming, TileUploaders};
+use railer_play::train_modules;
+use railer_play::trip_request::{TripRequest, parse_clock_time};
+use railer_renderer::scene::ModelId;
+use railer_renderer::{ModelData, ModelSink, ModelUploader, Renderer, UploadedModel};
+use railer_scenery::mesh::{PreparedMesh, TrackPart};
+use railer_scenery::platform_mesh::{TrackChords, build_platform_meshes};
+use railer_scenery::processor_cores::{give_way, map_in_parallel};
+use railer_scenery::signal_placement::{SightLine, place_signals};
+use railer_scenery::terrain::TerrainLayers;
+use railer_scenery::track_mesh::{TrackBlocks, TrackMeshes};
+use railer_sim::format::imported_scenery::{self, PACK_FILES};
+use railer_sim::format::read_file;
+use railer_sim::format::route::RouteFile;
+use railer_sim::format::scenery::SceneryFile;
+use railer_sim::format::track::{PlatformId, TrackFile};
+use railer_sim::track::Track;
+use railer_sim::train::{DrivenBy, Start};
+
+use crate::cab::Cab;
+use crate::loading::track_points;
+
+/// Metres of track around the start without which the trip cannot begin. The rest arrives behind it.
+const START_TRACK_RANGE: f64 = 4000.0;
+
+/// What a trip is made from, once its files are read.
+pub struct TripContent {
+    pub route: RouteFile,
+    pub track_file: TrackFile,
+    pub track: Track,
+    /// Without what the terrain layers clear.
+    pub scenery: SceneryFile,
+    pub train_name: String,
+    pub vehicles: Vec<LoadedVehicle>,
+    /// The files of one vehicle per model.
+    pub models: Vec<VehicleFiles>,
+    /// Seconds since midnight.
+    pub start_time: f64,
+}
+
+/// Everything that does not follow the train.
+pub struct PreparedRoute {
+    pub streaming: Streaming,
+    pub furniture: PlatformFurniture,
+    /// Along every track, a few metres apart.
+    pub track_points: Vec<DVec3>,
+}
+
+pub enum Prepared {
+    RouteFiles {
+        route: RouteFile,
+        trip_name: String,
+        segment_count: usize,
+    },
+    /// Always before the next ones.
+    Content(Arc<TripContent>),
+    /// How much of the track the start waits for, then all of it.
+    TrackPlan {
+        near_count: usize,
+        building_count: usize,
+    },
+    TrackPart {
+        part: TrackPart,
+        meshes: TrackMeshes,
+        /// The start waits for it.
+        is_near: bool,
+    },
+    Platform(PreparedMesh),
+    PlatformsDone,
+    Route(Box<PreparedRoute>),
+    /// Of the place in `TripContent::models`. Nothing when it cannot be read.
+    VehicleModel(usize, Option<LoadedModel>),
+    /// Missing without a cab model.
+    Cab(Option<Box<Cab>>),
+    Signals(Box<SignalScenery>),
+    Failed(PreparationError),
+}
+
+impl Prepared {
+    /// For the log.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::RouteFiles { .. } => "track read",
+            Self::Content(_) => "files read",
+            Self::TrackPlan { .. } => "track planned",
+            Self::TrackPart { .. } => "part of the track built",
+            Self::Platform(_) => "part of a platform built",
+            Self::PlatformsDone => "platforms built",
+            Self::Route(_) => "route prepared",
+            Self::VehicleModel(..) => "vehicle read",
+            Self::Cab(_) => "cab read",
+            Self::Signals(_) => "signals placed",
+            Self::Failed(_) => "preparation failed",
+        }
+    }
+}
+
+pub struct PreparationError {
+    pub is_about_train: bool,
+    pub error: anyhow::Error,
+}
+
+/// What is already there from the previous trip.
+pub struct KnownContent {
+    /// The track, the ground and the objects of this route.
+    pub is_route_loaded: bool,
+    pub vehicle_models: Vec<String>,
+    /// The name of its folder.
+    pub cab: Option<String>,
+    /// With the models of the signals that it has already read.
+    pub signals: SignalScenery,
+}
+
+/// The preparation stops by itself once this is dropped.
+pub struct Preparation {
+    results: Receiver<Prepared>,
+    models: Receiver<UploadedModel>,
+}
+
+impl Preparation {
+    pub fn start(request: TripRequest, known: KnownContent, renderer: &Renderer) -> Self {
+        let (result_sender, results) = mpsc::channel();
+        let (model_sender, models) = mpsc::channel();
+        let models_to_send = ModelSender {
+            uploader: renderer.model_uploader(),
+            sender: model_sender,
+        };
+        let uploaders = TileUploaders::of(renderer);
+        thread::spawn(move || {
+            give_way();
+            let result = prepare(&request, known, uploaders, &models_to_send, &result_sender);
+            if let Err(error) = result {
+                // Nobody waits for it when the player already left.
+                let _ = result_sender.send(Prepared::Failed(error));
+            }
+        });
+        Self { results, models }
+    }
+
+    /// Models come first: what comes with them may already place them.
+    pub fn next_model(&self) -> Option<UploadedModel> {
+        self.models.try_recv().ok()
+    }
+
+    /// Disconnected once everything was received.
+    pub fn next_result(&self) -> Result<Prepared, TryRecvError> {
+        self.results.try_recv()
+    }
+}
+
+/// Uploads the models on the thread that reads them.
+#[derive(Clone)]
+struct ModelSender {
+    uploader: ModelUploader,
+    sender: Sender<UploadedModel>,
+}
+
+impl ModelSink for ModelSender {
+    fn add(&mut self, model: ModelData) -> anyhow::Result<ModelId> {
+        let model = self.uploader.upload(model)?;
+        let id = model.id;
+        self.sender.send(model)?;
+        Ok(id)
+    }
+}
+
+fn prepare(
+    request: &TripRequest,
+    known: KnownContent,
+    uploaders: TileUploaders,
+    models: &ModelSender,
+    results: &Sender<Prepared>,
+) -> Result<(), PreparationError> {
+    let content = Arc::new(read_files(request, known.is_route_loaded, results)?);
+    // An error only means that the player left: the next one is soon.
+    let send = |result| results.send(result).is_ok();
+    send(Prepared::Content(Arc::clone(&content)));
+    let KnownContent {
+        is_route_loaded,
+        vehicle_models,
+        cab,
+        mut signals,
+    } = known;
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            give_way();
+            prepare_train(request, &content, &vehicle_models, cab, models, results);
+        });
+        let mut placement = place_signals(&content.track);
+        let sight_lines = std::mem::take(&mut placement.sight_lines);
+        let feet = placement.feet.clone();
+        scope.spawn(move || {
+            give_way();
+            signals.prepare(placement, &mut models.clone());
+            send(Prepared::Signals(Box::new(signals)));
+        });
+        if is_route_loaded {
+            return Ok(());
+        }
+        let chords = Arc::new(TrackChords::new(&content.track));
+        let track_sight_lines = sight_lines.clone();
+        let content = &content;
+        scope.spawn(move || {
+            give_way();
+            prepare_track(request, content, track_sight_lines, results);
+        });
+        let platform_chords = Arc::clone(&chords);
+        scope.spawn(move || {
+            give_way();
+            let meshes = build_platform_meshes(&content.track, &platform_chords);
+            for mesh in meshes.into_iter().filter_map(PreparedMesh::new) {
+                send(Prepared::Platform(mesh));
+            }
+            send(Prepared::PlatformsDone);
+        });
+        let route = prepare_route(
+            request,
+            content,
+            &chords,
+            &feet,
+            &sight_lines,
+            uploaders,
+            models,
+        );
+        let route = route.map_err(|error| PreparationError {
+            is_about_train: false,
+            error,
+        })?;
+        send(Prepared::Route(Box::new(route)));
+        Ok(())
+    })
+}
+
+/// Without the scenery when the route is already loaded.
+fn read_files(
+    request: &TripRequest,
+    is_route_loaded: bool,
+    results: &Sender<Prepared>,
+) -> Result<TripContent, PreparationError> {
+    let about_route = |error| PreparationError {
+        is_about_train: false,
+        error,
+    };
+    let about_train = |error| PreparationError {
+        is_about_train: true,
+        error,
+    };
+    let start_time = parse_clock_time(&request.start_time).map_err(about_route)?;
+    let (route, track_file, track, scenery) =
+        read_route(request, is_route_loaded, results).map_err(about_route)?;
+    let (train_name, vehicles) = load_consist_vehicles(&request.train).map_err(about_train)?;
+    let models: BTreeMap<&str, &VehicleFiles> = vehicles
+        .iter()
+        .map(|vehicle| (vehicle.files.model_name.as_str(), &vehicle.files))
+        .collect();
+    let models = models.into_values().cloned().collect();
+    Ok(TripContent {
+        route,
+        track_file,
+        track,
+        scenery,
+        train_name,
+        vehicles,
+        models,
+        start_time,
+    })
+}
+
+fn read_route(
+    request: &TripRequest,
+    is_loaded: bool,
+    results: &Sender<Prepared>,
+) -> anyhow::Result<(RouteFile, TrackFile, Track, SceneryFile)> {
+    ensure_content_name(&request.route)?;
+    let folders = RouteFolders::new(&request.route);
+    finish_interrupted_save(&folders)?;
+    let directory = &folders.route;
+    let route: RouteFile = read_file(&directory.join("route.ron"))?;
+    let (track_file, track) = load_track(directory)?;
+    let station_name = |platform: PlatformId| {
+        track
+            .platform(platform)
+            .map_or("?", |platform| platform.station.as_str())
+    };
+    // The loading screen can already show them.
+    let _ = results.send(Prepared::RouteFiles {
+        route: route.clone(),
+        trip_name: format!(
+            "{} to {}",
+            station_name(request.origin),
+            station_name(request.destination)
+        ),
+        segment_count: track_file.segments.len(),
+    });
+
+    if is_loaded {
+        return Ok((route, track_file, track, SceneryFile::empty()));
+    }
+    let path = directory.join("scenery.ron");
+    let mut scenery: SceneryFile = if path.exists() {
+        read_file(&path)?
+    } else {
+        SceneryFile::empty()
+    };
+    let contents = PACK_FILES.map(|name| fs::read(folders.pack.join(name)).ok());
+    let contents = contents.each_ref().map(Option::as_deref);
+    if let Err(error) = imported_scenery::merge(&mut scenery, contents) {
+        log::warn!("{}: {error:#}", directory.display());
+    }
+    // What the terrain layers clear is left out of everything that follows.
+    let shown = TerrainLayers::new(&scenery).shown_scenery(&scenery);
+    Ok((route, track_file, track, shown))
+}
+
+fn prepare_train(
+    request: &TripRequest,
+    content: &TripContent,
+    known_models: &[String],
+    known_cab: Option<String>,
+    models: &ModelSender,
+    results: &Sender<Prepared>,
+) {
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            give_way();
+            let cab = prepare_cab(request, content, known_cab, models);
+            let _ = results.send(Prepared::Cab(cab.map(Box::new)));
+        });
+        let indices: Vec<usize> = (0..content.models.len()).collect();
+        map_in_parallel(&indices, |&index| {
+            let files = &content.models[index];
+            if known_models.contains(&files.model_name) {
+                return;
+            }
+            let model = read_vehicle_model(files, &mut models.clone());
+            let _ = results.send(Prepared::VehicleModel(index, model));
+        });
+    });
+}
+
+/// Nothing without a model, which is only reported once the train is there, or when it is known.
+fn prepare_cab(
+    request: &TripRequest,
+    content: &TripContent,
+    known_cab: Option<String>,
+    models: &ModelSender,
+) -> Option<Cab> {
+    let leading = content.vehicles.first()?;
+    let files = &leading.files;
+    if known_cab.as_ref() == Some(&files.cab_name) || !files.cab_folder.exists() {
+        return None;
+    }
+    let start = Start {
+        driven_by: DrivenBy::Player,
+        state: request.train_state.start_state(),
+        speed: 0.0,
+        is_service_brake_applied: false,
+        is_leading: true,
+        handling: request.handling.handling(),
+    };
+    let declaration = train_modules::create(leading, &start).ok()?.declaration;
+    Cab::load(
+        &files.cab_name,
+        &files.cab_folder,
+        &declaration,
+        &mut models.clone(),
+    )
+    .ok()
+}
+
+fn prepare_track(
+    request: &TripRequest,
+    content: &TripContent,
+    sight_lines: Vec<SightLine>,
+    results: &Sender<Prepared>,
+) {
+    let TripContent {
+        track_file,
+        track,
+        scenery,
+        ..
+    } = content;
+    let [origin, ..] = start_places(track, request.origin).unwrap_or_default();
+    let blocks = TrackBlocks::new(track_file, track, scenery, sight_lines, origin);
+    let _ = results.send(Prepared::TrackPlan {
+        near_count: blocks.count_within(START_TRACK_RANGE),
+        building_count: scenery.buildings.len(),
+    });
+    blocks.build(|part, distance, meshes| {
+        let result = Prepared::TrackPart {
+            part,
+            meshes,
+            is_near: distance < START_TRACK_RANGE,
+        };
+        results.send(result).is_ok()
+    });
+}
+
+fn prepare_route(
+    request: &TripRequest,
+    content: &TripContent,
+    chords: &TrackChords,
+    signal_feet: &[DVec3],
+    sight_lines: &[SightLine],
+    uploaders: TileUploaders,
+    models: &ModelSender,
+) -> anyhow::Result<PreparedRoute> {
+    let TripContent {
+        track_file,
+        track,
+        scenery,
+        ..
+    } = content;
+    let mut shapes = ObjectShapes::default();
+    let mut names: Vec<&str> = platform_furniture::model_names().collect();
+    names.extend(scenery.objects.iter().map(|object| object.model.as_str()));
+    shapes.load_all(&names, models);
+    let objects = load_objects(scenery, &mut shapes, &mut models.clone());
+    thread::scope(|scope| {
+        let furniture = scope.spawn(|| {
+            give_way();
+            let mut shapes = shapes.clone();
+            let mut furniture = PlatformFurniture::default();
+            let pieces = place_all_pieces(track, chords, scenery, &shapes, signal_feet);
+            furniture.show(track, &pieces, &mut shapes, &mut models.clone());
+            furniture
+        });
+        let points = scope.spawn(|| track_points(track));
+        let streaming = Streaming::new(
+            &request.route,
+            track_file,
+            track,
+            scenery,
+            objects,
+            sight_lines,
+            uploaders,
+        )?;
+        Ok(PreparedRoute {
+            streaming,
+            furniture: furniture.join().unwrap_or_default(),
+            track_points: points.join().unwrap_or_default(),
+        })
+    })
+}
+
+/// The middle of the platform where the trip starts, then its two ends: the train can stand anywhere
+/// along it.
+pub fn start_places(track: &Track, origin: PlatformId) -> Option<[DVec3; 3]> {
+    let platform = track.platform(origin)?;
+    let segment = track.segment(platform.segment)?;
+    let (start, end) = (platform.start_distance, platform.end_distance);
+    Some([f64::midpoint(start, end), start, end].map(|along| segment.pose_at(along).position))
+}

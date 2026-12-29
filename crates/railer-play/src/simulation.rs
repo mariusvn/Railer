@@ -33,7 +33,7 @@ use railer_renderer::rain::{CabGlass, RailSurface};
 use railer_renderer::scene::{InstanceLight, Lamp, ModelId, ModelInstance};
 use railer_renderer::vehicle_animation::{EndLight, VehicleMotion, VehicleRig};
 use railer_renderer::weather::WeatherConditions;
-use railer_renderer::{ModelSummary, Renderer};
+use railer_renderer::{ModelSink, ModelSummary, Renderer, read_model_file};
 
 /// After a long pause the simulation slows down rather than trying to catch up at once.
 const MAXIMUM_STEPS_PER_FRAME: u32 = 20;
@@ -150,7 +150,7 @@ pub struct Simulation {
     service_braking: ServiceBraking,
     /// One per vehicle of each train.
     vehicle_labels: BTreeMap<TrainId, Vec<VehicleLabel>>,
-    loaded_models: HashMap<String, (ModelId, Arc<ModelSummary>)>,
+    loaded_models: HashMap<String, LoadedModel>,
     /// One per node of the leading vehicle: true for those that would be in front of the driver.
     hidden_in_cab_view: Vec<bool>,
     news: SimulationNews,
@@ -372,20 +372,25 @@ impl Simulation {
         }
     }
 
-    /// The simulation runs without a model that is missing or invalid.
-    pub fn load_model(&mut self, files: &VehicleFiles, renderer: &mut Renderer) {
-        let model = &files.model_name;
-        if self.loaded_models.contains_key(model) {
-            return;
+    /// Read once per model. A missing one is reported in the log and in the list of trains.
+    pub fn load_model(&mut self, files: &VehicleFiles, models: &mut impl ModelSink) {
+        if !self.has_model(files)
+            && let Some(model) = read_vehicle_model(files, models)
+        {
+            self.add_model(files, model);
         }
-        match renderer.load_model(model, &files.model) {
-            Ok(loaded) => {
-                self.loaded_models.insert(model.clone(), loaded);
-            }
-            Err(error) => {
-                log::warn!("vehicles stay invisible without their model {model}: {error:#}");
-            }
-        }
+    }
+
+    pub fn has_model(&self, files: &VehicleFiles) -> bool {
+        self.loaded_models.contains_key(&files.model_name)
+    }
+
+    pub fn model_names(&self) -> Vec<String> {
+        self.loaded_models.keys().cloned().collect()
+    }
+
+    pub fn add_model(&mut self, files: &VehicleFiles, model: LoadedModel) {
+        self.loaded_models.insert(files.model_name.clone(), model);
     }
 
     /// Only what moves during a step is moved by the train: the player moves controls in between.
@@ -829,6 +834,26 @@ pub fn maximum_speed(vehicles: &[LoadedVehicle]) -> Option<f64> {
         .iter()
         .filter_map(|vehicle| vehicle.file.maximum_speed_kilometres_per_hour)
         .min_by(f64::total_cmp)
+}
+
+/// Of a vehicle, with what its animations need.
+pub type LoadedModel = (ModelId, Arc<ModelSummary>);
+
+/// Any thread can do it.
+pub fn read_vehicle_model(
+    files: &VehicleFiles,
+    models: &mut impl ModelSink,
+) -> Option<LoadedModel> {
+    let name = &files.model_name;
+    read_model_file(name, &files.model)
+        .and_then(|data| {
+            let summary = Arc::clone(&data.summary);
+            Ok((models.add(data)?, summary))
+        })
+        .inspect_err(|error| {
+            log::warn!("vehicles stay invisible without their model {name}: {error:#}");
+        })
+        .ok()
 }
 
 pub fn load_track(route_directory: &Path) -> anyhow::Result<(TrackFile, Track)> {

@@ -31,9 +31,11 @@ use cache::RouteCache;
 use plan::{horizontal, needed_tiles, tiles_to_forget};
 use railer_renderer::scene::ModelInstance;
 use railer_renderer::{
-    MeshBatch, PlantedTile, Renderer, SKY_RANGE, StaticMeshGroup, UploadBudget, UploadedTile,
+    MeshBatch, PlantUploader, PlantedTile, Renderer, SKY_RANGE, StaticMeshGroup, TileUploader,
+    UploadBudget, UploadedTile,
 };
 use railer_scenery::building_mesh;
+use railer_scenery::signal_placement::SightLine;
 use railer_scenery::terrain::{
     DISTANT_RANGE, DisplayedTile, EarthworkSlopes, GroundTrack, Terrain, TerrainLayers,
     TerrainSource, TileCoordinates, terrain_directory,
@@ -46,8 +48,14 @@ use workers::Workers;
 /// Metres to go. Closer, a needed tile is loaded even over the budget.
 const URGENT_DISTANCE: f64 = 1000.0;
 const PLAN_INTERVAL: Duration = Duration::from_millis(100);
-/// Metres around a place where at least the distant tiles are there before the game shows it.
-const START_RANGE: f64 = 4000.0;
+/// Metres around a place where everything is there before the game shows it: what a platform and the
+/// first seconds of a trip show. The rest comes into view while the train leaves.
+const START_DETAILS_RANGE: f64 = 200.0;
+const START_RANGE: f64 = 1200.0;
+/// Until the tiles are there up to this distance, more threads work.
+const SETTLED_RANGE: f64 = 4000.0;
+/// Of a frame of the loading screen, which stays alive meanwhile.
+const HURRIED_TIME_PER_FRAME: Duration = Duration::from_millis(8);
 /// Largest share of a frame spent on sending meshes, which happens on the thread of the frames.
 const MESH_BYTES_PER_FRAME: u64 = 4 << 20;
 const MESH_TIME_PER_FRAME: Duration = Duration::from_micros(1500);
@@ -77,6 +85,12 @@ struct StreamedTile {
     has_failed: bool,
 }
 
+/// What the threads that prepare tiles need of the renderer.
+pub struct TileUploaders {
+    ground: TileUploader,
+    plants: PlantUploader,
+}
+
 pub struct Streaming {
     source: Arc<TileSource>,
     workers: Workers,
@@ -86,6 +100,8 @@ pub struct Streaming {
     last_plan: Option<Instant>,
     /// The game waits for the tiles behind a loading screen.
     is_hurried: bool,
+    /// No tile is late before: the game starts without waiting for all of them.
+    has_settled: bool,
     late_tile_count: usize,
     sent_mesh_bytes: u64,
     longest_update: Cell<Duration>,
@@ -107,14 +123,25 @@ pub struct StreamingFigures {
     pub longest_update_ms: f64,
 }
 
+impl TileUploaders {
+    pub fn of(renderer: &Renderer) -> Self {
+        Self {
+            ground: renderer.tile_uploader(),
+            plants: renderer.plant_uploader(),
+        }
+    }
+}
+
 impl Streaming {
+    /// Slow for a long route. Any thread can do it. `sight_lines` are those of its signals.
     pub fn new(
         route: &str,
         file: &TrackFile,
         track: &Track,
         scenery: &SceneryFile,
         objects: Vec<LoadedObject>,
-        renderer: &Renderer,
+        sight_lines: &[SightLine],
+        uploaders: TileUploaders,
     ) -> anyhow::Result<Self> {
         let ground_track = GroundTrack::new(file, track, EarthworkSlopes::default());
         let mut terrain = TerrainSource::open(terrain_directory(route), &ground_track)?;
@@ -124,8 +151,9 @@ impl Streaming {
             .map(|tile| (tile, StreamedTile::default()))
             .collect();
         let terrain_layers = Arc::new(TerrainLayers::new(scenery));
-        let planter = Planter::new(&scenery.vegetation, Obstacles::new(file, track, scenery))
-            .with_layers(Arc::clone(&terrain_layers));
+        let obstacles = Obstacles::with_sight_lines(file, track, scenery, sight_lines);
+        let planter =
+            Planter::new(&scenery.vegetation, obstacles).with_layers(Arc::clone(&terrain_layers));
         let source = Arc::new(TileSource {
             terrain,
             terrain_layers,
@@ -136,8 +164,8 @@ impl Streaming {
             planter,
             objects,
             cache: RouteCache::new(route),
-            uploader: renderer.tile_uploader(),
-            plant_uploader: renderer.plant_uploader(),
+            uploader: uploaders.ground,
+            plant_uploader: uploaders.plants,
             budget: Arc::new(UploadBudget::new()),
         });
         Ok(Self {
@@ -148,6 +176,7 @@ impl Streaming {
             grass_field: GrassField::default(),
             last_plan: None,
             is_hurried: false,
+            has_settled: false,
             late_tile_count: 0,
             sent_mesh_bytes: 0,
             longest_update: Cell::default(),
@@ -161,7 +190,7 @@ impl Streaming {
         }
         self.is_hurried = is_hurried;
         self.source.budget.set_unlimited(is_hurried);
-        self.workers.set_hurried(is_hurried);
+        self.workers.set_hurried(true);
     }
 
     /// Runs once per frame. Returns true when the ground changed somewhere.
@@ -178,8 +207,11 @@ impl Streaming {
         let is_plan_old = self
             .last_plan
             .is_none_or(|last_plan| last_plan.elapsed() > PLAN_INTERVAL);
-        if is_plan_old || self.is_hurried {
+        if is_plan_old {
             self.last_plan = Some(start);
+            let is_settled = self.is_settled(viewer.camera);
+            self.workers.set_hurried(self.is_hurried || !is_settled);
+            self.has_settled |= is_settled;
             self.plan(viewer, terrain, renderer);
         }
         if self.is_hurried {
@@ -214,14 +246,23 @@ impl Streaming {
 
     /// Tiles without which this place cannot be shown yet.
     pub fn missing_count(&self, place: DVec3) -> usize {
+        self.missing_within(place, START_DETAILS_RANGE, START_RANGE)
+    }
+
+    /// Whether everything that can be seen from a place is there, up to the horizon of its details.
+    pub fn is_settled(&self, place: DVec3) -> bool {
+        self.missing_within(place, DISTANT_RANGE, SETTLED_RANGE) == 0
+    }
+
+    fn missing_within(&self, place: DVec3, details_range: f64, range: f64) -> usize {
         let place = horizontal(place);
         self.tiles
             .iter()
             .filter(|(tile, state)| {
                 let distance = tile.distance_to(place);
                 !state.has_failed
-                    && ((distance < START_RANGE && state.distant.is_none())
-                        || (distance < DISTANT_RANGE && state.details.is_none()))
+                    && ((distance < range && state.distant.is_none())
+                        || (distance < details_range && state.details.is_none()))
             })
             .count()
     }
@@ -322,9 +363,12 @@ impl Streaming {
         let start = Instant::now();
         let mut sent_bytes = 0;
         let mut has_ground_changed = false;
-        while self.is_hurried
-            || (sent_bytes < MESH_BYTES_PER_FRAME && start.elapsed() < MESH_TIME_PER_FRAME)
-        {
+        let (longest, most_bytes) = if self.is_hurried {
+            (HURRIED_TIME_PER_FRAME, u64::MAX)
+        } else {
+            (MESH_TIME_PER_FRAME, MESH_BYTES_PER_FRAME)
+        };
+        while sent_bytes < most_bytes && start.elapsed() < longest {
             let Some(mut arriving) = self.arriving.pop_front() else {
                 break;
             };
@@ -430,7 +474,7 @@ impl Streaming {
             }
             let metres_to_go = needed.get(tile).copied();
             let is_late = state.details.is_none() && !state.has_failed && distance < DISTANT_RANGE;
-            if is_late && !state.is_late && !self.is_hurried {
+            if is_late && !state.is_late && !self.is_hurried && self.has_settled {
                 self.late_tile_count += 1;
             }
             state.is_late = is_late;

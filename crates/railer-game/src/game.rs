@@ -1,7 +1,7 @@
 //! The state of the game, and everything that can be asked of it: by the interface, by a key or by
 //! the control API, always through the same functions.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, ensure};
 use glam::{DVec2, DVec3, Vec3};
@@ -16,7 +16,7 @@ use winit::keyboard::KeyCode;
 
 use crate::cab::Cab;
 use crate::driving::LeverMemory;
-use crate::loading::Loading;
+use crate::loading::{LateTrack, Loading};
 use crate::photo::{PhotoMode, PhotoValues};
 use railer_editor::Editor;
 use railer_editor::view::{EditorAction, TOP_FIELD_OF_VIEW};
@@ -124,6 +124,8 @@ pub struct LoadedRoute {
     pub furniture: PlatformFurniture,
     /// Missing during a test drive: the editor then shows the surroundings, and has their grass.
     pub streaming: Option<Streaming>,
+    /// Arrives during the first seconds of the trip.
+    pub late_track: Option<LateTrack>,
 }
 
 /// Those opened with F1, F2, F3 and F5.
@@ -655,6 +657,11 @@ impl GameState {
         };
         // A loading screen may have been left before its end.
         streaming.set_hurried(false);
+        if let Some(track) = &route.late_track
+            && !track.receive(renderer)
+        {
+            route.late_track = None;
+        }
         let viewer = Viewer {
             camera: self.scene.camera.position,
             way: way_ahead(&self.simulation, self.fast_run.as_ref()),
@@ -877,7 +884,7 @@ impl GameState {
                 self.settings.save()
             }
             PlayerCommand::StartTrip(request) => {
-                self.begin_trip(request);
+                self.begin_trip(request, renderer);
                 Ok(())
             }
             PlayerCommand::RestartTrip => {
@@ -885,7 +892,8 @@ impl GameState {
                     .current_trip
                     .as_ref()
                     .context("no trip to restart: this train was placed by hand")?;
-                self.begin_trip(trip.request.clone());
+                let request = trip.request.clone();
+                self.begin_trip(request, renderer);
                 Ok(())
             }
             PlayerCommand::ChangePhoto(values) => self.change_photo(values),
@@ -931,7 +939,9 @@ impl GameState {
                     return self.stop_test_drive();
                 }
                 self.leave_trip();
-                self.loading = None;
+                if let Some(loading) = self.loading.take() {
+                    self.loaded_route = loading.into_complete_route();
+                }
             }
             Screen::Loading => anyhow::bail!("the loading screen only opens when a trip starts"),
             Screen::Driving | Screen::PauseMenu => ensure!(
@@ -1004,11 +1014,14 @@ impl GameState {
         }
     }
 
-    pub fn begin_trip(&mut self, request: TripRequest) {
+    pub fn begin_trip(&mut self, request: TripRequest, renderer: &mut Renderer) {
         self.leave_trip();
+        if let Some(loading) = self.loading.take() {
+            self.loaded_route = loading.into_complete_route();
+        }
         self.cameras.select(View::Cab);
         self.set_weather(request.weather_conditions());
-        self.loading = Some(Loading::new(request));
+        self.loading = Some(Loading::new(request, self, renderer));
         self.screen = Screen::Loading;
     }
 
@@ -1017,12 +1030,23 @@ impl GameState {
         let Some(mut loading) = self.loading.take() else {
             return false;
         };
-        if loading.advance(self, renderer) {
+        let start = Instant::now();
+        let is_ready = loading.advance(self, renderer);
+        if is_ready {
             self.load_cab(renderer);
             self.place_signals(renderer);
             self.place_level_crossings();
             self.screen = Screen::Driving;
             self.cameras.cut();
+        }
+        loading.longest_step = loading.longest_step.max(start.elapsed());
+        if is_ready {
+            loading.log_times();
+            if let Some(route) = &mut self.loaded_route
+                && route.late_track.is_none()
+            {
+                route.late_track = Some(loading.into_late_track());
+            }
             return false;
         }
         let is_working = loading.error.is_none();

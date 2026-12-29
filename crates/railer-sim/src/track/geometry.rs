@@ -103,6 +103,7 @@ struct ProfilePiece {
     start_height: f64,
 }
 
+#[derive(Clone)]
 pub struct SegmentGeometry {
     length: f64,
     layout: Vec<LayoutPiece>,

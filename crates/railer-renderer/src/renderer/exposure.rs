@@ -8,7 +8,7 @@
 //! Shader module: exposure.wgsl alone.
 
 use std::num::NonZeroU64;
-use std::sync::mpsc;
+use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::Duration;
 
 use anyhow::Context;
@@ -94,7 +94,8 @@ pub struct Exposure {
     /// Filled by the frame being encoded.
     pending_buffer: Option<wgpu::Buffer>,
     readback_sender: mpsc::Sender<Readback>,
-    readback_receiver: mpsc::Receiver<Readback>,
+    /// The lock is only there so that several threads can compile the shaders.
+    readback_receiver: Mutex<mpsc::Receiver<Readback>>,
     requested_measurements: u64,
     /// Older ones are ignored when they arrive.
     oldest_valid_measurement: u64,
@@ -165,7 +166,7 @@ impl Exposure {
             free_buffers: Vec::new(),
             pending_buffer: None,
             readback_sender,
-            readback_receiver,
+            readback_receiver: Mutex::new(readback_receiver),
             requested_measurements: 0,
             oldest_valid_measurement: 0,
             metered_ev100: None,
@@ -243,7 +244,11 @@ impl Exposure {
     }
 
     fn read_results(&mut self) {
-        while let Ok(readback) = self.readback_receiver.try_recv() {
+        let receiver = self
+            .readback_receiver
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        while let Ok(readback) = receiver.try_recv() {
             if readback.result.is_ok() {
                 if let Ok(bytes) = readback.buffer.get_mapped_range(..) {
                     let counts: Vec<u32> = bytemuck::pod_collect_to_vec(&bytes[..]);

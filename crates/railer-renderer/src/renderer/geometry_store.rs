@@ -2,13 +2,23 @@
 //! through many meshes.
 
 use std::ops::Range;
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 use super::range_allocator::RangeAllocator;
 use railer_scenery::mesh::Vertex;
+use railer_scenery::processor_cores::give_way;
 
 /// 50 MB. A larger mesh gets a block of its own.
 const VERTICES_PER_BLOCK: u32 = 1 << 20;
 const INDICES_PER_BLOCK: u32 = 3 << 20;
+
+/// Always free, so that a mesh hardly ever waits for a new block.
+const SPARE_VERTICES: u32 = VERTICES_PER_BLOCK / 2;
+const SPARE_INDICES: u32 = INDICES_PER_BLOCK / 2;
+/// Between two new blocks.
+const BLOCK_PAUSE: Duration = Duration::from_millis(5);
 
 struct GeometryBlock {
     vertex_buffer: wgpu::Buffer,
@@ -26,9 +36,22 @@ pub struct StoredGeometry {
 
 /// Blocks are kept when they become empty: the next route or the next version of the track fills
 /// them again.
-#[derive(Default)]
 pub struct GeometryStore {
     blocks: Vec<GeometryBlock>,
+    /// Made by another thread.
+    ready_blocks: (mpsc::Sender<GeometryBlock>, mpsc::Receiver<GeometryBlock>),
+    /// Those that are not ready yet.
+    expected_count: usize,
+}
+
+impl Default for GeometryStore {
+    fn default() -> Self {
+        Self {
+            blocks: Vec::new(),
+            ready_blocks: mpsc::channel(),
+            expected_count: 0,
+        }
+    }
 }
 
 impl GeometryBlock {
@@ -76,8 +99,8 @@ impl GeometryBlock {
 }
 
 impl GeometryStore {
-    /// Makes room now, behind a loading screen, for what will come: a new block takes tens of
-    /// milliseconds.
+    /// Makes room for what will come. A new block takes tens of milliseconds, and a long route needs
+    /// tens of them: another thread makes them, and `add` takes those that are there.
     pub fn reserve(
         &mut self,
         device: &wgpu::Device,
@@ -85,25 +108,48 @@ impl GeometryStore {
         vertex_count: u32,
         index_count: u32,
     ) {
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("geometry"),
-        });
-        let has_room = |blocks: &[GeometryBlock]| {
-            let free_vertices: u32 = blocks
-                .iter()
-                .map(|block| block.vertices.free_length())
-                .sum();
-            let free_indices: u32 = blocks.iter().map(|block| block.indices.free_length()).sum();
-            free_vertices >= vertex_count && free_indices >= index_count
+        self.take_ready_blocks();
+        let free = |allocator: fn(&GeometryBlock) -> &RangeAllocator| -> u32 {
+            let blocks = self.blocks.iter();
+            blocks.map(|block| allocator(block).free_length()).sum()
         };
-        while !has_room(&self.blocks) {
-            let block = GeometryBlock::new(device, 0, 0);
-            // Also a first use: otherwise, the graphics card would only prepare the memory later.
-            encoder.clear_buffer(&block.vertex_buffer, 0, None);
-            encoder.clear_buffer(&block.index_buffer, 0, None);
-            self.blocks.push(block);
+        let missing_vertices = vertex_count.saturating_sub(free(|block| &block.vertices));
+        let missing_indices = index_count.saturating_sub(free(|block| &block.indices));
+        let block_count = missing_vertices
+            .div_ceil(VERTICES_PER_BLOCK)
+            .max(missing_indices.div_ceil(INDICES_PER_BLOCK)) as usize;
+        if block_count <= self.expected_count {
+            return;
         }
-        queue.submit([encoder.finish()]);
+        let new_count = block_count - self.expected_count;
+        self.expected_count = block_count;
+        let sender = self.ready_blocks.0.clone();
+        let (device, queue) = (device.clone(), queue.clone());
+        thread::spawn(move || {
+            give_way();
+            for _ in 0..new_count {
+                let block = GeometryBlock::new(&device, 0, 0);
+                let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("geometry"),
+                });
+                // A first use: otherwise, the graphics card would only prepare the memory later.
+                encoder.clear_buffer(&block.vertex_buffer, 0, None);
+                encoder.clear_buffer(&block.index_buffer, 0, None);
+                queue.submit([encoder.finish()]);
+                if sender.send(block).is_err() {
+                    break;
+                }
+                // The frames also need the graphics card.
+                thread::sleep(BLOCK_PAUSE);
+            }
+        });
+    }
+
+    fn take_ready_blocks(&mut self) {
+        let known_count = self.blocks.len();
+        self.blocks.extend(self.ready_blocks.1.try_iter());
+        let ready_count = self.blocks.len() - known_count;
+        self.expected_count -= ready_count;
     }
 
     /// The indices count from the first of these vertices.
@@ -114,6 +160,8 @@ impl GeometryStore {
         vertices: &[Vertex],
         indices: &[u32],
     ) -> StoredGeometry {
+        // There is always a block ahead.
+        self.reserve(device, queue, SPARE_VERTICES, SPARE_INDICES);
         let (vertex_count, index_count) = (vertices.len() as u32, indices.len() as u32);
         let place = self
             .blocks

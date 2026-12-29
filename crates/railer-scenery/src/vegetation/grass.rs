@@ -3,7 +3,7 @@
 //! into the ground: it always looks the same from the same place, whatever the way that led there.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -156,7 +156,8 @@ type GrassOrder = (PatchCoordinates, Arc<TileGrass>);
 /// The threads that make the patches. They stop when this is dropped.
 pub struct GrassGrower {
     orders: mpsc::Sender<GrassOrder>,
-    grown: mpsc::Receiver<GrassPatch>,
+    /// The lock is only there so that several threads can compile the shaders.
+    grown: Mutex<mpsc::Receiver<GrassPatch>>,
 }
 
 impl PatchCoordinates {
@@ -224,7 +225,10 @@ impl GrassGrower {
                 }
             });
         }
-        Self { orders, grown }
+        Self {
+            orders,
+            grown: Mutex::new(grown),
+        }
     }
 
     pub fn order(&self, patch: PatchCoordinates, ground: &Arc<TileGrass>) {
@@ -233,14 +237,18 @@ impl GrassGrower {
         }
     }
 
+    fn grown(&self) -> MutexGuard<'_, mpsc::Receiver<GrassPatch>> {
+        self.grown.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Without waiting.
     pub fn take_grown(&self) -> Option<GrassPatch> {
-        self.grown.try_recv().ok()
+        self.grown().try_recv().ok()
     }
 
     /// Nothing when no patch comes any more.
     pub fn wait_for_grown(&self) -> Option<GrassPatch> {
-        self.grown.recv_timeout(LONGEST_GROWTH).ok()
+        self.grown().recv_timeout(LONGEST_GROWTH).ok()
     }
 }
 

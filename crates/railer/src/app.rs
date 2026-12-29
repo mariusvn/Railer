@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use anyhow::Context;
+use anyhow::{Context, anyhow};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{DeviceEvent, DeviceId, StartCause, WindowEvent};
@@ -14,7 +14,7 @@ use crate::control::{self, ControlRequest, ControlServer};
 use railer_audio::{Audio, Volumes};
 use railer_editor::Editor;
 use railer_game::game::{GameState, Screen};
-use railer_interface::Interface;
+use railer_interface::{Interface, Launcher};
 use railer_play::input::InputState;
 use railer_play::settings::{FrameRateLimit, SoundSettings, UserSettings, WindowMode};
 use railer_renderer::{CpuStep, Renderer};
@@ -29,6 +29,14 @@ const IDLE_FRAME_INTERVAL: Duration = Duration::from_millis(100);
 
 pub enum AppEvent {
     Control(ControlRequest),
+    Prepared(Box<anyhow::Result<PreparedGame>>),
+}
+
+/// The slow part of the start. Prepared away from the thread of the window, which keeps answering.
+pub struct PreparedGame {
+    renderer: Renderer,
+    launcher: Launcher,
+    audio: Audio,
 }
 
 pub struct RunningGame {
@@ -51,6 +59,11 @@ pub struct App {
     control_enabled: bool,
     /// Folder of a route to edit instead of showing the launcher.
     edited_route: Option<String>,
+    /// Open before the game is there.
+    window: Option<Arc<Window>>,
+    /// Closed before the game was there.
+    is_closing: bool,
+    start: Instant,
     game: Option<RunningGame>,
     control_server: Option<ControlServer>,
     result: anyhow::Result<()>,
@@ -66,6 +79,9 @@ impl App {
             event_proxy,
             control_enabled,
             edited_route,
+            window: None,
+            is_closing: false,
+            start: Instant::now(),
             game: None,
             control_server: None,
             result: Ok(()),
@@ -76,36 +92,104 @@ impl App {
         self.result
     }
 
+    fn start_game(&mut self, event_loop: &ActiveEventLoop, prepared: anyhow::Result<PreparedGame>) {
+        if self.is_closing {
+            return event_loop.exit();
+        }
+        let Some(window) = &self.window else { return };
+        let game = prepared.and_then(|prepared| {
+            let mut game = RunningGame::start(Arc::clone(window), prepared)?;
+            if let Some(route) = self.edited_route.take() {
+                game.state.open_editor(&route, None, &mut game.renderer)?;
+            }
+            Ok(game)
+        });
+        match game {
+            Ok(game) => {
+                log::info!("ready in {:.2} s", self.start.elapsed().as_secs_f64());
+                game.window.request_redraw();
+                self.game = Some(game);
+            }
+            Err(error) => return self.fail(event_loop, error),
+        }
+        if self.control_enabled {
+            match ControlServer::start(CONTROL_PORT, self.event_proxy.clone()) {
+                Ok(server) => self.control_server = Some(server),
+                Err(error) => log::error!("control API disabled: {error:#}"),
+            }
+        }
+    }
+
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: anyhow::Error) {
         self.result = Err(error);
         event_loop.exit();
     }
 }
 
+impl PreparedGame {
+    fn new(window: Arc<Window>, settings: &UserSettings) -> anyhow::Result<Self> {
+        let start = Instant::now();
+        let seconds = || start.elapsed().as_secs_f64();
+        thread::scope(|scope| {
+            let launcher = scope.spawn(|| {
+                let launcher = Launcher::new();
+                log::debug!("menu read after {:.2} s", seconds());
+                launcher
+            });
+            let plants = scope.spawn(|| PlantLibrary::read(Path::new("content-packs/plants")));
+            let audio = scope.spawn(|| {
+                let audio = Audio::new(Path::new("content-packs"));
+                log::debug!("sound started after {:.2} s", seconds());
+                audio
+            });
+            let mut renderer = Renderer::new(window, settings.quality, settings.upscaling)
+                .context("cannot start the renderer")?;
+            log::debug!("renderer started after {:.2} s", seconds());
+            const STOPPED: &str = "a part of the start stopped, see the log";
+            match plants.join().map_err(|_| anyhow!(STOPPED))? {
+                Ok(library) => renderer.load_plants(&library),
+                Err(error) => log::error!("no plants but the grass: {error:#}"),
+            }
+            Ok(Self {
+                renderer,
+                launcher: launcher.join().map_err(|_| anyhow!(STOPPED))?,
+                audio: audio.join().map_err(|_| anyhow!(STOPPED))?,
+            })
+        })
+    }
+}
+
 impl RunningGame {
-    fn start(event_loop: &ActiveEventLoop) -> anyhow::Result<Self> {
+    fn open_window(event_loop: &ActiveEventLoop) -> anyhow::Result<Arc<Window>> {
         let window_attributes = Window::default_attributes()
             .with_title("Railer")
             .with_inner_size(LogicalSize::new(1280.0, 720.0))
             // The status bar and the launcher need this much.
             .with_min_inner_size(LogicalSize::new(1100.0, 600.0));
-        let window = Arc::new(event_loop.create_window(window_attributes)?);
-        let settings = UserSettings::load();
-        let mut renderer = Renderer::new(window.clone(), settings.quality, settings.upscaling)
-            .context("cannot start the renderer")?;
-        match PlantLibrary::read(Path::new("content-packs/plants")) {
-            Ok(library) => renderer.load_plants(&library),
-            Err(error) => log::error!("no plants but the grass: {error:#}"),
+        Ok(Arc::new(event_loop.create_window(window_attributes)?))
+    }
+
+    fn start(window: Arc<Window>, prepared: PreparedGame) -> anyhow::Result<Self> {
+        let PreparedGame {
+            mut renderer,
+            launcher,
+            audio,
+        } = prepared;
+        // It may have changed since the renderer started.
+        let size = window.inner_size();
+        if (size.width, size.height) != renderer.window_size() {
+            renderer.resize(size.width, size.height);
         }
+        let settings = UserSettings::load();
         let mut game = Self {
             window_mode: WindowMode::Windowed,
             last_frame_start: Instant::now(),
             last_event: Instant::now(),
-            audio: Audio::new(Path::new("content-packs")),
+            audio,
             sound_settings: settings.sound,
-            is_window_focused: true,
+            is_window_focused: window.has_focus(),
             renderer,
-            interface: Interface::new(&window),
+            interface: Interface::new(&window, launcher),
             state: GameState::new(settings, InputState::new())?,
             window,
         };
@@ -202,38 +286,34 @@ impl ApplicationHandler<AppEvent> for App {
     }
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.game.is_some() {
+        if self.window.is_some() {
             return;
         }
-        match RunningGame::start(event_loop) {
-            Ok(mut game) => {
-                if let Some(route) = self.edited_route.take()
-                    && let Err(error) = game.state.open_editor(&route, None, &mut game.renderer)
-                {
-                    return self.fail(event_loop, error);
-                }
-                game.window.request_redraw();
-                self.game = Some(game);
-            }
+        let window = match RunningGame::open_window(event_loop) {
+            Ok(window) => window,
             Err(error) => return self.fail(event_loop, error),
-        }
-        if self.control_enabled {
-            match ControlServer::start(CONTROL_PORT, self.event_proxy.clone()) {
-                Ok(server) => self.control_server = Some(server),
-                Err(error) => log::error!("control API disabled: {error:#}"),
-            }
-        }
+        };
+        self.window = Some(Arc::clone(&window));
+        let event_proxy = self.event_proxy.clone();
+        thread::spawn(move || {
+            let prepared = PreparedGame::new(window, &UserSettings::load());
+            // Fails when the window was closed meanwhile.
+            let _ = event_proxy.send_event(AppEvent::Prepared(Box::new(prepared)));
+        });
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: AppEvent) {
-        let Some(game) = &mut self.game else { return };
         match event {
+            AppEvent::Prepared(prepared) => self.start_game(event_loop, *prepared),
             AppEvent::Control(request) => {
-                control::execute(request, game);
-                game.wake_up();
+                if let Some(game) = &mut self.game {
+                    control::execute(request, game);
+                    game.wake_up();
+                }
             }
         }
-        if game.state.quit_requested {
+        let is_over = |game: &RunningGame| game.state.quit_requested;
+        if self.game.as_ref().is_some_and(is_over) {
             event_loop.exit();
         }
     }
@@ -244,7 +324,14 @@ impl ApplicationHandler<AppEvent> for App {
         _window_id: WindowId,
         event: WindowEvent,
     ) {
-        let Some(game) = &mut self.game else { return };
+        let Some(game) = &mut self.game else {
+            // The graphics card is still being used: it ends when that is over.
+            if let (WindowEvent::CloseRequested, Some(window)) = (event, &self.window) {
+                window.set_visible(false);
+                self.is_closing = true;
+            }
+            return;
+        };
         if !matches!(event, WindowEvent::RedrawRequested) {
             game.wake_up();
         }

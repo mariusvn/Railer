@@ -6,6 +6,7 @@ use std::f64::consts::TAU;
 use std::fmt::Debug;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use glam::{DVec2, DVec3, Vec3};
 use railer_sim::format::scenery::SceneryFile;
@@ -229,30 +230,74 @@ impl Hash for SwitchBlade {
     }
 }
 
-/// Every block, one after the other. The editor only builds those near the camera, see
+/// Every block of a route, on several threads. The editor only builds those near the camera, see
 /// railer-editor/src/drawing.rs.
-pub fn build_track_meshes(
-    file: &TrackFile,
-    track: &Track,
-    scenery: &SceneryFile,
-    sight_lines: Vec<SightLine>,
-) -> Vec<(TrackPart, TrackMeshes)> {
-    let builder = TrackBuilder::new(file, track, scenery);
-    let supports = builder.place_supports(sight_lines);
-    let mut blocks = Vec::new();
-    for supported in &supports {
-        let length = track
-            .segment(supported.id)
-            .map_or(0.0, |geometry| geometry.length());
-        blocks.extend((0..block_count(length)).map(|block| (supported, block)));
+pub struct TrackBlocks<'a> {
+    builder: TrackBuilder<'a>,
+    supports: Vec<SupportedSegment>,
+    /// The nearest ones first: place in `supports`, number and distance.
+    blocks: Vec<(usize, u32, f64)>,
+}
+
+impl<'a> TrackBlocks<'a> {
+    /// `place` is where they are needed first.
+    pub fn new(
+        file: &'a TrackFile,
+        track: &'a Track,
+        scenery: &SceneryFile,
+        sight_lines: Vec<SightLine>,
+        place: DVec3,
+    ) -> Self {
+        let builder = TrackBuilder::new(file, track, scenery);
+        let supports = builder.place_supports(sight_lines);
+        let mut blocks = Vec::new();
+        for (index, supported) in supports.iter().enumerate() {
+            let Some(segment) = track.segment(supported.id) else {
+                continue;
+            };
+            let length = segment.length();
+            blocks.extend((0..block_count(length)).map(|block| {
+                let range = block_range(length, block);
+                let distance = [range.start, range.end]
+                    .map(|along| segment.pose_at(along).position.distance(place))
+                    .into_iter()
+                    .fold(f64::INFINITY, f64::min);
+                (index, block, distance)
+            }));
+        }
+        blocks.sort_by(|(_, _, first), (_, _, second)| first.total_cmp(second));
+        Self {
+            builder,
+            supports,
+            blocks,
+        }
     }
-    map_in_parallel(&blocks, |&(supported, block)| {
-        let segment = supported.id;
-        (
-            TrackPart::Segment { segment, block },
-            builder.build_block(supported, block),
-        )
-    })
+
+    pub fn count(&self) -> usize {
+        self.blocks.len()
+    }
+
+    /// How many are closer than this to the place, in metres.
+    pub fn count_within(&self, range: f64) -> usize {
+        self.blocks
+            .partition_point(|(_, _, distance)| *distance < range)
+    }
+
+    /// Waits for the end. `receive` also gets the distance to the place. It runs on any thread, and stops the work when it returns false.
+    pub fn build(&self, receive: impl Fn(TrackPart, f64, TrackMeshes) -> bool + Sync) {
+        let is_stopped = AtomicBool::new(false);
+        map_in_parallel(&self.blocks, |&(index, block, distance)| {
+            if is_stopped.load(Ordering::Relaxed) {
+                return;
+            }
+            let supported = &self.supports[index];
+            let segment = supported.id;
+            let meshes = self.builder.build_block(supported, block);
+            if !receive(TrackPart::Segment { segment, block }, distance, meshes) {
+                is_stopped.store(true, Ordering::Relaxed);
+            }
+        });
+    }
 }
 
 /// How many chunks a segment has, and their length.

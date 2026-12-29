@@ -16,7 +16,7 @@ use railer_sim::track::Track;
 use crate::sign_painter::{SignColors, SignPainter};
 use railer_renderer::night::Darkness;
 use railer_renderer::scene::{InstanceLight, Lamp, ModelId, ModelInstance, SignalLight};
-use railer_renderer::{ModelData, Renderer, read_model_file};
+use railer_renderer::{ModelData, ModelSink, read_model_file};
 use railer_scenery::processor_cores::give_way;
 use railer_scenery::signal_placement::{Part, Placement, TextPlace, place_signals, signal_model};
 
@@ -63,6 +63,8 @@ pub struct SignalScenery {
     parts: Vec<ScenePart>,
     lamps: Vec<SceneLamp>,
     trip: Option<u32>,
+    /// For a trip that has not started yet.
+    is_prepared: bool,
     edited_file: Option<Arc<TrackFile>>,
     placing: Option<mpsc::Receiver<Placement>>,
     /// By name in the manifest. Nothing for those that cannot be read: their parts stay invisible.
@@ -107,13 +109,16 @@ fn place_on(file: &TrackFile) -> Placement {
 
 impl SignalScenery {
     /// Does nothing when the track has not changed.
-    pub fn follow(&mut self, signalled: &SignalledTrack, renderer: &mut Renderer) {
+    pub fn follow(&mut self, signalled: &SignalledTrack, models: &mut impl ModelSink) {
         let placement = match signalled {
             SignalledTrack::Trip(trip, track) => {
                 if self.trip == Some(*trip) {
                     return;
                 }
                 self.trip = Some(*trip);
+                if std::mem::take(&mut self.is_prepared) {
+                    return;
+                }
                 self.edited_file = None;
                 self.placing = None;
                 place_signals(track)
@@ -123,10 +128,19 @@ impl SignalScenery {
                 None => return,
             },
         };
-        self.show(placement, renderer);
+        self.show(placement, models);
     }
 
     /// The signals of one version at a time, on another thread: a long line has a thousand of them.
+    /// Any thread can do it, before the trip starts: the next trip that is followed is then this one.
+    pub fn prepare(&mut self, placement: Placement, models: &mut impl ModelSink) {
+        self.trip = None;
+        self.edited_file = None;
+        self.placing = None;
+        self.is_prepared = true;
+        self.show(placement, models);
+    }
+
     fn place_edited(&mut self, file: &Arc<TrackFile>) -> Option<Placement> {
         if self.trip.take().is_some() {
             self.parts.clear();
@@ -157,18 +171,18 @@ impl SignalScenery {
         placement
     }
 
-    fn show(&mut self, placement: Placement, renderer: &mut Renderer) {
+    fn show(&mut self, placement: Placement, models: &mut impl ModelSink) {
         let mut missing_models = BTreeSet::new();
         self.parts.clear();
         for part in &placement.parts {
-            let Some(model) = self.load(part.model, renderer) else {
+            let Some(model) = self.load(part.model, models) else {
                 missing_models.insert(part.model);
                 continue;
             };
             self.add_instance(part, model.id);
             if let Some(text) = &part.text
                 && let Some(place) = signal_model(part.model).and_then(|model| model.text.as_ref())
-                && let Some(plate) = self.write(part.model, text, place, model, renderer)
+                && let Some(plate) = self.write(part.model, text, place, model, models)
             {
                 self.add_instance(part, plate);
             }
@@ -209,7 +223,7 @@ impl SignalScenery {
         });
     }
 
-    fn load(&mut self, name: &'static str, renderer: &mut Renderer) -> Option<LoadedModel> {
+    fn load(&mut self, name: &'static str, models: &mut impl ModelSink) -> Option<LoadedModel> {
         if let Some(known) = self.models.get(name) {
             return *known;
         }
@@ -222,7 +236,7 @@ impl SignalScenery {
                         .as_ref()
                         .and_then(|text| background_of(&data, text));
                     Ok(LoadedModel {
-                        id: renderer.add_model(data)?,
+                        id: models.add(data)?,
                         text_background,
                     })
                 })
@@ -240,7 +254,7 @@ impl SignalScenery {
         text: &str,
         place: &TextPlace,
         model: LoadedModel,
-        renderer: &mut Renderer,
+        models: &mut impl ModelSink,
     ) -> Option<ModelId> {
         let key = (name, text.to_owned());
         if let Some(known) = self.texts.get(&key) {
@@ -264,8 +278,8 @@ impl SignalScenery {
             .paint(text, pixels, &colors);
         let identifier = format!("{name}: {text}");
         let front = place.maximum + Vec3::Z * TEXT_THICKNESS;
-        let plate = renderer
-            .add_model(ModelData::plate(&identifier, image, place.minimum, front))
+        let plate = models
+            .add(ModelData::plate(&identifier, image, place.minimum, front))
             .inspect_err(|error| log::warn!("{identifier}: {error:#}"))
             .ok();
         self.texts.insert(key, plate);

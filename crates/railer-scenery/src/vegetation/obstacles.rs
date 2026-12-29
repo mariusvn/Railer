@@ -9,7 +9,7 @@ use railer_sim::format::scenery::SceneryFile;
 use railer_sim::format::track::{Side, StructureKind, TrackFile};
 use railer_sim::track::Track;
 
-use crate::signal_placement::place_signals;
+use crate::signal_placement::{SightLine, place_signals};
 
 /// A chord of this length stays within 2 cm of a curve of 150 m.
 const PIECE_LENGTH: f64 = 5.0;
@@ -84,6 +84,17 @@ impl PathPiece {
 
 impl Obstacles {
     pub fn new(track_file: &TrackFile, track: &Track, scenery: &SceneryFile) -> Self {
+        let sight_lines = place_signals(track).sight_lines;
+        Self::with_sight_lines(track_file, track, scenery, &sight_lines)
+    }
+
+    /// `sight_lines` are those of the signals of this track.
+    pub fn with_sight_lines(
+        track_file: &TrackFile,
+        track: &Track,
+        scenery: &SceneryFile,
+        sight_lines: &[SightLine],
+    ) -> Self {
         let mut obstacles = Self {
             pieces: Vec::new(),
             outlines: scenery
@@ -133,7 +144,6 @@ impl Obstacles {
                 PathKind::Platform,
             );
         }
-        let sight_lines = place_signals(track).sight_lines;
         obstacles
             .pieces
             .extend(sight_lines.iter().map(|sight| PathPiece {

@@ -17,7 +17,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Display;
 use std::path::Path;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
@@ -133,7 +133,7 @@ struct Engine<B: Backend> {
     surroundings: Bus,
 
     library_receiver: Receiver<Library>,
-    library: Option<Rc<Library>>,
+    library: Option<Arc<Library>>,
 
     master_volume: f64,
     is_window_active: bool,
@@ -250,7 +250,7 @@ impl<B: Backend> Engine<B> {
             return;
         }
         if self.library.is_none() {
-            self.library = self.library_receiver.try_recv().ok().map(Rc::new);
+            self.library = self.library_receiver.try_recv().ok().map(Arc::new);
         }
         let Some(library) = self.library.clone() else {
             return;

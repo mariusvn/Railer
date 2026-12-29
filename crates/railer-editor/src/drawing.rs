@@ -806,7 +806,7 @@ mod tests {
 
     use super::super::test_support::sample_content;
     use super::*;
-    use railer_scenery::track_mesh::build_track_meshes;
+    use railer_scenery::track_mesh::TrackBlocks;
 
     fn keys(prepared: &Prepared) -> BTreeMap<TrackPart, PartKey> {
         let parts = prepared.parts.iter();
@@ -827,15 +827,20 @@ mod tests {
         assert_eq!(first.parts.len(), 9, "5 segments and 4 platforms");
         // The game builds the same, without threads.
         let survey = &before.survey;
-        for (part, meshes) in build_track_meshes(
+        let sight_lines = place_signals(&survey.track).sight_lines;
+        let blocks = TrackBlocks::new(
             &survey.file,
             &survey.track,
             &before.scenery,
-            place_signals(&survey.track).sight_lines,
-        ) {
+            sight_lines,
+            DVec3::ZERO,
+        );
+        assert_eq!(blocks.count(), 5);
+        blocks.build(|part, _, meshes| {
             let built = first.build(part).0;
             assert_eq!(fingerprint(&built), fingerprint(&meshes), "{part:?}");
-        }
+            true
+        });
 
         let mut far = scenery.clone();
         let mut building = far.buildings[0].as_ref().clone();

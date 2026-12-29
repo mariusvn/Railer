@@ -10,6 +10,8 @@ pub struct InterfaceFrame {
     /// Drawn first, under the primitives. Only in the route editor.
     pub map_lines: Option<MapLines>,
     pub pixels_per_point: f32,
+    /// It covers the whole window, which then only draws the interface.
+    pub hides_scene: bool,
 }
 
 impl InterfaceFrame {
@@ -81,7 +83,11 @@ impl InterfacePainter {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
+                        load: if frame.hides_scene {
+                            wgpu::LoadOp::Clear(wgpu::Color::BLACK)
+                        } else {
+                            wgpu::LoadOp::Load
+                        },
                         store: wgpu::StoreOp::Store,
                     },
                 })],

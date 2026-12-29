@@ -12,12 +12,11 @@ use railer_sim::track::Track;
 use crate::scenery_objects::{ObjectShapes, object_instance};
 use crate::sign_painter::{STATION_COLORS, SignPainter};
 use railer_renderer::scene::{InstanceLight, ModelId, ModelInstance};
-use railer_renderer::{ModelData, Renderer};
+use railer_renderer::{ModelData, ModelSink};
 use railer_scenery::platform_mesh::{
     KERB_WIDTH, LINE_END, Section, TrackChords, island_middle, section_at,
 };
 use railer_scenery::processor_cores::map_in_parallel;
-use railer_scenery::signal_placement::place_signals;
 
 /// Apart from the instances of trains and of placed objects.
 const FURNITURE_INSTANCES: u64 = 0xFFFE << 48;
@@ -75,6 +74,21 @@ enum Piece {
     TicketMachine,
     Bench,
     Bin,
+}
+
+/// All those that can stand on a platform.
+pub fn model_names() -> impl Iterator<Item = &'static str> {
+    [
+        Piece::Shelter,
+        Piece::LampPost,
+        Piece::NameSign,
+        Piece::Clock,
+        Piece::TicketMachine,
+        Piece::Bench,
+        Piece::Bin,
+    ]
+    .into_iter()
+    .map(Piece::model)
 }
 
 /// Metres from the origin of the model, which is on the ground.
@@ -147,33 +161,19 @@ impl Piece {
 }
 
 impl PlatformFurniture {
-    /// Again after each change of the platforms or of what stands around them.
-    pub fn place(
-        &mut self,
-        track: &Track,
-        scenery: &SceneryFile,
-        shapes: &mut ObjectShapes,
-        renderer: &mut Renderer,
-    ) {
-        let chords = TrackChords::new(track);
-        let signal_feet = place_signals(track).feet;
-        let pieces = place_all_pieces(track, &chords, scenery, shapes, &signal_feet);
-        self.show(track, &pieces, shapes, renderer);
-    }
-
     /// `pieces` has a list for each platform of the track.
     pub fn show(
         &mut self,
         track: &Track,
         pieces: &[Vec<PlacedPiece>],
         shapes: &mut ObjectShapes,
-        renderer: &mut Renderer,
+        models: &mut impl ModelSink,
     ) {
         self.instances.clear();
         for (platform, pieces) in track.platforms().iter().zip(pieces) {
             let mut instances = Vec::new();
             for placed in pieces {
-                let Some(shape) = shapes.load(placed.piece.model(), renderer) else {
+                let Some(shape) = shapes.load(placed.piece.model(), models) else {
                     continue;
                 };
                 instances.push(ModelInstance {
@@ -184,11 +184,11 @@ impl PlatformFurniture {
                     ..placed.instance(shape.model, 0.0)
                 });
                 if placed.piece == Piece::NameSign {
-                    let plate = self.plate(&platform.station, NAME_PLATE, renderer);
+                    let plate = self.plate(&platform.station, NAME_PLATE, models);
                     instances.extend(plate.map(|plate| placed.instance(plate, 0.0)));
                 }
                 if placed.has_track_plate {
-                    let plate = self.plate(&platform.track, TRACK_PLATE, renderer);
+                    let plate = self.plate(&platform.track, TRACK_PLATE, models);
                     let across = -std::f64::consts::FRAC_PI_2;
                     instances.extend(plate.map(|plate| placed.instance(plate, across)));
                 }
@@ -205,7 +205,7 @@ impl PlatformFurniture {
         &mut self,
         text: &str,
         [low, high]: [Vec3; 2],
-        renderer: &mut Renderer,
+        models: &mut impl ModelSink,
     ) -> Option<ModelId> {
         let size = (high - low).as_dvec3();
         let key = (text.to_owned(), (size.x * 1000.0).round() as u32);
@@ -221,8 +221,8 @@ impl PlatformFurniture {
             low,
             high,
         );
-        let plate = renderer
-            .add_model(model)
+        let plate = models
+            .add(model)
             .inspect_err(|error| log::warn!("{identifier}: {error:#}"))
             .ok();
         self.plates.insert(key, plate);

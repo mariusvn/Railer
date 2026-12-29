@@ -1,39 +1,38 @@
-//! Prepares a trip a little at a time, one piece per frame, so that the loading screen stays alive.
+//! Loads a trip behind its loading screen. The work is done by `trip_preparation`, and this only sends the
+//! results to the graphics card, a little during each frame.
 
-use std::collections::BTreeMap;
-use std::fs;
-use std::thread;
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::mpsc::TryRecvError;
+use std::time::{Duration, Instant};
 
+use anyhow::anyhow;
 use glam::DVec3;
-use railer_sim::format::imported_scenery::{self, PACK_FILES};
-use railer_sim::format::read_file;
-use railer_sim::format::route::RouteFile;
-use railer_sim::format::scenery::SceneryFile;
-use railer_sim::format::track::{PlatformId, TrackFile};
+use railer_play::streaming::{Streaming, Viewer};
+use railer_play::trip_request::TripRequest;
+use railer_renderer::{Renderer, StaticMeshGroup};
+use railer_scenery::terrain::Terrain;
 use railer_sim::track::Track;
 use railer_sim::trip::Trip;
 use railer_sim::world::World;
 use railer_train::names::controls;
 
 use crate::game::{CurrentTrip, GameState, LoadedRoute};
-use railer_editor::{RouteFolders, finish_interrupted_save};
-use railer_play::catalogue::load_consist_vehicles;
-use railer_play::platform_furniture::PlatformFurniture;
-use railer_play::scenery_objects::{ObjectShapes, load_objects};
-use railer_play::simulation::{LoadedVehicle, VehicleFiles, ensure_content_name, load_track};
-use railer_play::streaming::{Streaming, Viewer};
-use railer_play::trip_request::{TripRequest, parse_clock_time};
-use railer_renderer::{Renderer, StaticMeshGroup};
-use railer_scenery::platform_mesh::{TrackChords, build_platform_meshes};
-use railer_scenery::signal_placement::place_signals;
-use railer_scenery::terrain::{Terrain, TerrainLayers};
-use railer_scenery::track_mesh::build_track_meshes;
+use crate::trip_preparation::{
+    KnownContent, Preparation, PreparationError, Prepared, PreparedRoute, TripContent, start_places,
+};
 
 /// Metres between two points of the track kept to place the trackside camera.
 const TRACK_POINT_SPACING: f64 = 5.0;
+/// Of a frame of the loading screen, for what the preparation gives.
+const TIME_PER_FRAME: Duration = Duration::from_millis(6);
+/// Of a frame of the trip, for the track that is still far away.
+const LATE_TRACK_TIME_PER_FRAME: Duration = Duration::from_millis(1);
+const SLOW_STEP: Duration = Duration::from_millis(12);
+/// Of the progress of the track: the rest is the ground around the start.
+const TRACK_SHARE: f64 = 0.3;
 
 const ROUTE_ERROR: &str = "The route could not be loaded";
+const TRAIN_ERROR: &str = "The train could not be loaded";
 
 pub struct Loading {
     pub request: TripRequest,
@@ -47,9 +46,27 @@ pub struct Loading {
     pub train_step: LoadingStep,
     /// Why the trip cannot start. Loading then stops until the player leaves.
     pub error: Option<LoadingError>,
-    content: Option<TripContent>,
+    start: Instant,
+    /// Taken from a frame.
+    pub longest_step: Duration,
+    preparation: Preparation,
+    content: Option<Arc<TripContent>>,
+    /// Given to the game with the trip, or when the player leaves while it is complete.
+    route: Option<LoadedRoute>,
+    track: ArrivingTrack,
+    has_signals: bool,
+    /// Whether the cab was read, with or without success.
+    has_cab: bool,
     /// To know how far the loading is.
     most_missing_tiles: usize,
+    missing_tiles: usize,
+}
+
+struct ArrivingTrack {
+    /// Missing until they are counted.
+    near_count: Option<usize>,
+    received_near_count: usize,
+    has_platforms: bool,
 }
 
 pub struct LoadingStep {
@@ -74,18 +91,6 @@ pub struct LoadingError {
     pub causes: Vec<String>,
 }
 
-struct TripContent {
-    route: RouteFile,
-    track_file: TrackFile,
-    track: Track,
-    scenery: Option<SceneryFile>,
-    vehicles: Vec<LoadedVehicle>,
-    /// The files of one vehicle per model.
-    models: Vec<VehicleFiles>,
-    /// Seconds since midnight.
-    start_time: f64,
-}
-
 impl LoadingStep {
     fn new(name: &'static str, unit: &'static str) -> Self {
         Self {
@@ -107,136 +112,107 @@ impl LoadingStep {
 }
 
 impl Loading {
-    /// Reads the files of the trip. The slower work is left to `advance`.
-    pub fn new(request: TripRequest) -> Self {
-        let mut loading = Self {
+    pub fn new(request: TripRequest, state: &mut GameState, renderer: &mut Renderer) -> Self {
+        let route = state
+            .loaded_route
+            .take()
+            .filter(|route| route.folder == request.route);
+        let is_route_loaded = route.is_some();
+        if !is_route_loaded {
+            renderer.clear_all_static_meshes();
+            renderer.clear_terrain();
+        }
+        let known = KnownContent {
+            is_route_loaded,
+            vehicle_models: state.simulation.model_names(),
+            cab: state.cab.as_ref().ok().map(|cab| cab.folder().to_owned()),
+            signals: std::mem::take(&mut state.signal_scenery),
+        };
+        let mut track_step = LoadingStep::new("Track", "segments");
+        track_step.state = LoadingStepState::Loading;
+        let mut train_step = LoadingStep::new("Train", "models");
+        train_step.state = LoadingStepState::Loading;
+        Self {
             route_name: request.route.clone(),
             train_name: request.train.clone(),
             trip_name: String::new(),
             credits: String::new(),
-            track_step: LoadingStep::new("Track", "segments"),
-            train_step: LoadingStep::new("Train", "models"),
+            track_step,
+            train_step,
             error: None,
+            start: Instant::now(),
+            longest_step: Duration::ZERO,
+            preparation: Preparation::start(request.clone(), known, renderer),
             content: None,
-            most_missing_tiles: 1,
-            request,
-        };
-        match loading.read_files() {
-            Ok(content) => {
-                loading.track_step.state = LoadingStepState::Loading;
-                loading.content = Some(content);
-            }
-            Err(error) => {
-                let (step, title) = if loading.track_step.total_count == 0 {
-                    (&mut loading.track_step, ROUTE_ERROR)
-                } else {
-                    (&mut loading.train_step, "The train could not be loaded")
-                };
-                step.state = LoadingStepState::Failed;
-                loading.error = Some(LoadingError::new(title, &error));
-            }
-        }
-        loading
-    }
-
-    fn read_files(&mut self) -> anyhow::Result<TripContent> {
-        let start_time = parse_clock_time(&self.request.start_time)?;
-        ensure_content_name(&self.request.route)?;
-        let folders = RouteFolders::new(&self.request.route);
-        finish_interrupted_save(&folders)?;
-        let directory = &folders.route;
-        let route: RouteFile = read_file(&directory.join("route.ron"))?;
-        self.route_name.clone_from(&route.name);
-        self.credits = route
-            .sources
-            .iter()
-            .map(|source| {
-                format!(
-                    "{}: {}, {}.",
-                    source.name, source.attribution, source.licence
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
-        let (track_file, track) = load_track(directory)?;
-        let scenery_path = directory.join("scenery.ron");
-        let mut scenery: Option<SceneryFile> = scenery_path
-            .exists()
-            .then(|| read_file(&scenery_path))
-            .transpose()?;
-        if let Some(scenery) = &mut scenery {
-            let contents = PACK_FILES.map(|name| fs::read(folders.pack.join(name)).ok());
-            let contents = contents.each_ref().map(Option::as_deref);
-            if let Err(error) = imported_scenery::merge(scenery, contents) {
-                log::warn!("{}: {error:#}", directory.display());
-            }
-        }
-        let station_name = |platform: PlatformId| {
-            track
-                .platform(platform)
-                .map_or("?", |platform| platform.station.as_str())
-        };
-        self.trip_name = format!(
-            "{} to {}",
-            station_name(self.request.origin),
-            station_name(self.request.destination)
-        );
-        self.track_step.total_count = track_file.segments.len();
-
-        let (train_name, vehicles) = load_consist_vehicles(&self.request.train)?;
-        self.train_name = train_name;
-        let models: BTreeMap<&str, &VehicleFiles> = vehicles
-            .iter()
-            .map(|vehicle| (vehicle.files.model_name.as_str(), &vehicle.files))
-            .collect();
-        let models: Vec<VehicleFiles> = models.into_values().cloned().collect();
-        self.train_step.total_count = models.len();
-        Ok(TripContent {
             route,
-            track_file,
-            track,
-            scenery,
-            vehicles,
-            models,
-            start_time,
-        })
+            track: ArrivingTrack {
+                near_count: is_route_loaded.then_some(0),
+                received_near_count: 0,
+                has_platforms: is_route_loaded,
+            },
+            has_signals: false,
+            has_cab: false,
+            most_missing_tiles: 1,
+            missing_tiles: 1,
+            request,
+        }
     }
 
-    /// Returns true once the train stands at its platform.
+    pub fn log_times(&self) {
+        log::info!(
+            "trip ready in {:.2} s, with at most {:.0} ms between two frames",
+            self.start.elapsed().as_secs_f64(),
+            self.longest_step.as_secs_f64() * 1000.0
+        );
+    }
+
+    /// When the player leaves before the end: a route that was already loaded stays so.
+    pub fn into_complete_route(self) -> Option<LoadedRoute> {
+        let is_complete = self.is_track_ready();
+        let mut route = self.route.filter(|_| is_complete)?;
+        route.late_track.get_or_insert(LateTrack(self.preparation));
+        Some(route)
+    }
+
+    /// Runs once per frame. Returns true once the train stands at its platform.
     pub fn advance(&mut self, state: &mut GameState, renderer: &mut Renderer) -> bool {
         if self.error.is_some() {
             return false;
         }
-        let Some(content) = &self.content else {
-            return false;
-        };
-        if self.track_step.state != LoadingStepState::Loaded {
-            let step = &mut self.track_step;
-            match load_surroundings(&self.request, content, state, renderer) {
-                Ok(0) => {
-                    step.loaded_count = step.total_count;
-                    step.state = LoadingStepState::Loaded;
-                    self.train_step.state = LoadingStepState::Loading;
-                }
-                Ok(missing_count) => {
-                    self.most_missing_tiles = self.most_missing_tiles.max(missing_count);
-                    let ready_count = self.most_missing_tiles - missing_count;
-                    step.loaded_count = step.total_count * ready_count / self.most_missing_tiles;
-                }
-                Err(error) => {
-                    step.state = LoadingStepState::Failed;
-                    self.error = Some(LoadingError::new(ROUTE_ERROR, &error));
-                }
-            }
+        if let Err(PreparationError {
+            is_about_train,
+            error,
+        }) = self.receive(state, renderer)
+        {
+            let (step, title) = if is_about_train {
+                (&mut self.train_step, TRAIN_ERROR)
+            } else {
+                (&mut self.track_step, ROUTE_ERROR)
+            };
+            step.state = LoadingStepState::Failed;
+            self.error = Some(LoadingError::new(title, &error));
             return false;
         }
-        if let Some(model) = content.models.get(self.train_step.loaded_count) {
-            // A missing model is reported in the log and in the list of trains.
-            state.simulation.load_model(model, renderer);
-            self.train_step.loaded_count += 1;
+        let start = Instant::now();
+        let is_ground_ready = self.load_ground(renderer);
+        report_slow_step("the ground", start);
+        if is_ground_ready && self.track_step.state != LoadingStepState::Loaded {
+            log::debug!(
+                "ground ready after {:.2} s",
+                self.start.elapsed().as_secs_f64()
+            );
+        }
+        let start = Instant::now();
+        renderer.flush_uploads();
+        report_slow_step("the end of the uploads", start);
+        self.show_progress(is_ground_ready);
+        let is_ready = is_ground_ready
+            && self.train_step.state == LoadingStepState::Loaded
+            && self.is_track_ready()
+            && self.has_signals;
+        if !is_ready {
             return false;
         }
-        self.train_step.state = LoadingStepState::Loaded;
         match self.start_trip(state) {
             Ok(()) => true,
             Err(error) => {
@@ -246,8 +222,191 @@ impl Loading {
         }
     }
 
+    fn is_track_ready(&self) -> bool {
+        self.track.has_platforms
+            && self
+                .track
+                .near_count
+                .is_some_and(|count| self.track.received_near_count >= count)
+    }
+
+    fn receive(
+        &mut self,
+        state: &mut GameState,
+        renderer: &mut Renderer,
+    ) -> Result<(), PreparationError> {
+        let start = Instant::now();
+        while start.elapsed() < TIME_PER_FRAME {
+            if let Some(model) = self.preparation.next_model() {
+                let start = Instant::now();
+                renderer.show_model(model);
+                report_slow_step("a model", start);
+                continue;
+            }
+            match self.preparation.next_result() {
+                Ok(Prepared::Failed(error)) => return Err(error),
+                Ok(result) => {
+                    let name = result.name();
+                    if !matches!(result, Prepared::TrackPart { .. } | Prepared::Platform(_)) {
+                        log::debug!("{name} after {:.2} s", self.start.elapsed().as_secs_f64());
+                    }
+                    let start = Instant::now();
+                    self.receive_result(result, state, renderer);
+                    report_slow_step(name, start);
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    let is_complete = self.content.is_some()
+                        && self.route.is_some()
+                        && self.is_track_ready()
+                        && self.has_signals
+                        && self.has_cab;
+                    if is_complete {
+                        break;
+                    }
+                    return Err(PreparationError {
+                        is_about_train: false,
+                        error: anyhow!("its preparation stopped unexpectedly, see the log"),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn receive_result(&mut self, result: Prepared, state: &mut GameState, renderer: &mut Renderer) {
+        match result {
+            Prepared::RouteFiles {
+                route,
+                trip_name,
+                segment_count,
+            } => {
+                self.credits = route
+                    .sources
+                    .iter()
+                    .map(|source| {
+                        format!(
+                            "{}: {}, {}.",
+                            source.name, source.attribution, source.licence
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                self.route_name = route.name;
+                self.trip_name = trip_name;
+                self.track_step.total_count = segment_count;
+            }
+            Prepared::Content(content) => {
+                self.train_name.clone_from(&content.train_name);
+                self.train_step.total_count = content.models.len();
+                self.train_step.loaded_count = content
+                    .models
+                    .iter()
+                    .filter(|files| state.simulation.has_model(files))
+                    .count();
+                self.content = Some(content);
+            }
+            Prepared::TrackPlan {
+                near_count,
+                building_count,
+            } => {
+                self.track.near_count = Some(near_count);
+                renderer.reserve_buildings(building_count);
+            }
+            Prepared::TrackPart {
+                part,
+                meshes,
+                is_near,
+            } => {
+                renderer.add_track_part(part, meshes);
+                self.track.received_near_count += usize::from(is_near);
+            }
+            Prepared::Platform(mesh) => renderer.add_static_mesh(StaticMeshGroup::Track, mesh),
+            Prepared::PlatformsDone => self.track.has_platforms = true,
+            Prepared::Route(route) => {
+                let PreparedRoute {
+                    streaming,
+                    furniture,
+                    track_points,
+                } = *route;
+                self.route = Some(LoadedRoute {
+                    folder: self.request.route.clone(),
+                    track_points,
+                    terrain: Terrain::default(),
+                    objects: Vec::new(),
+                    furniture,
+                    streaming: Some(streaming),
+                    late_track: None,
+                });
+            }
+            Prepared::VehicleModel(index, model) => {
+                let files = self.content.as_ref().map(|content| &content.models[index]);
+                if let (Some(files), Some(model)) = (files, model) {
+                    state.simulation.add_model(files, model);
+                }
+                self.train_step.loaded_count += 1;
+            }
+            Prepared::Cab(cab) => {
+                if let Some(cab) = cab {
+                    state.cab = Ok(*cab);
+                }
+                self.has_cab = true;
+            }
+            Prepared::Signals(signals) => {
+                state.signal_scenery = *signals;
+                self.has_signals = true;
+            }
+            Prepared::Failed(_) => {}
+        }
+    }
+
+    /// The ground and the buildings around the place where the trip starts. The others load while the
+    /// train runs. Returns true once they are there.
+    fn load_ground(&mut self, renderer: &mut Renderer) -> bool {
+        let (Some(content), Some(route)) = (&self.content, &mut self.route) else {
+            return false;
+        };
+        let Some(streaming) = &mut route.streaming else {
+            return true;
+        };
+        let places = start_places(&content.track, self.request.origin).unwrap_or_default();
+        let viewer = Viewer {
+            camera: places[0],
+            way: None,
+        };
+        streaming.set_hurried(true);
+        streaming.update(&viewer, &mut route.terrain, renderer);
+        let missing_counts = places.map(|place| streaming.missing_count(place));
+        self.missing_tiles = missing_counts.into_iter().sum();
+        self.most_missing_tiles = self.most_missing_tiles.max(self.missing_tiles);
+        self.missing_tiles == 0
+    }
+
+    fn show_progress(&mut self, is_ground_ready: bool) {
+        let track = &self.track;
+        let track_progress = match track.near_count {
+            Some(0) => 1.0,
+            Some(count) => track.received_near_count.min(count) as f64 / count as f64,
+            None => 0.0,
+        };
+        let ground_progress = 1.0 - self.missing_tiles as f64 / self.most_missing_tiles as f64;
+        let progress = TRACK_SHARE * track_progress + (1.0 - TRACK_SHARE) * ground_progress;
+        let is_track_ready = self.is_track_ready();
+        let step = &mut self.track_step;
+        step.loaded_count = (step.total_count as f64 * progress) as usize;
+        if is_ground_ready && is_track_ready {
+            step.loaded_count = step.total_count;
+            step.state = LoadingStepState::Loaded;
+        }
+        let step = &mut self.train_step;
+        let is_train_read = self.content.is_some() && step.loaded_count >= step.total_count;
+        if is_train_read && self.has_cab {
+            step.state = LoadingStepState::Loaded;
+        }
+    }
+
     fn start_trip(&mut self, state: &mut GameState) -> anyhow::Result<()> {
-        let Some(content) = self.content.take() else {
+        let (Some(content), Some(mut route)) = (self.content.take(), self.route.take()) else {
             return Ok(());
         };
         let train_length = content
@@ -256,7 +415,8 @@ impl Loading {
             .map(|vehicle| vehicle.file.shape.length)
             .sum();
         let trip = Trip::find(&content.track, &self.request.calls(), train_length)?;
-        let mut world = World::new(content.track);
+        // The track that is still far away may be built from the other one.
+        let mut world = World::new(content.track.clone());
         world.line_voltage_volts = content.route.line_voltage_volts;
         state.simulation.world = world;
         state.simulation.start_trip(
@@ -270,13 +430,52 @@ impl Loading {
         {
             train.move_control(controls::SAFETY_ISOLATION, 1.0)?;
         }
+        if let Some(streaming) = &mut route.streaming {
+            streaming.set_hurried(false);
+            route.objects = streaming.place_objects(&route.terrain);
+            if cfg!(debug_assertions) {
+                report_platform_faults(&route.terrain, streaming, &content.track);
+            }
+        }
+        state.loaded_route = Some(route);
         state.current_trip = Some(CurrentTrip {
             request: self.request.clone(),
             train_name: self.train_name.clone(),
             start_time: content.start_time,
-            route: content.route,
+            route: content.route.clone(),
         });
         Ok(())
+    }
+
+    /// Once the trip has started, for `LoadedRoute::late_track`. Nothing when the route was already
+    /// loaded: it may still have its own.
+    pub fn into_late_track(self) -> LateTrack {
+        LateTrack(self.preparation)
+    }
+}
+
+/// The parts of the track that are far from the start, and the models that were not sent yet.
+pub struct LateTrack(Preparation);
+
+impl LateTrack {
+    /// Runs once per frame. Returns false once everything is there.
+    pub fn receive(&self, renderer: &mut Renderer) -> bool {
+        let start = Instant::now();
+        while start.elapsed() < LATE_TRACK_TIME_PER_FRAME {
+            if let Some(model) = self.0.next_model() {
+                renderer.show_model(model);
+                continue;
+            }
+            match self.0.next_result() {
+                Ok(Prepared::TrackPart { part, meshes, .. }) => {
+                    renderer.add_track_part(part, meshes);
+                }
+                Ok(_) => {}
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => return false,
+            }
+        }
+        true
     }
 }
 
@@ -289,107 +488,28 @@ impl LoadingError {
     }
 }
 
-/// Everything that does not follow the train: the track, its platforms and the models along it.
-fn load_route(
-    folder: &str,
-    content: &TripContent,
-    state: &mut GameState,
-    renderer: &mut Renderer,
-) -> anyhow::Result<()> {
-    state.loaded_route = None;
-    renderer.clear_all_static_meshes();
-    renderer.clear_terrain();
-    let empty_scenery = SceneryFile::empty();
-    let scenery = content.scenery.as_ref().unwrap_or(&empty_scenery);
-    // What the terrain layers clear is left out of everything that follows.
-    let scenery = &TerrainLayers::new(scenery).shown_scenery(scenery);
-    for (part, meshes) in build_track_meshes(
-        &content.track_file,
-        &content.track,
-        scenery,
-        place_signals(&content.track).sight_lines,
-    ) {
-        renderer.add_track_part(part, meshes);
+/// The window stops answering during a step that lasts. With RUST_LOG=railer_game=debug, the log says
+/// which one it was.
+fn report_slow_step(name: &str, start: Instant) {
+    let elapsed = start.elapsed();
+    if elapsed > SLOW_STEP {
+        log::debug!(
+            "slow step: {name}, {:.0} ms",
+            elapsed.as_secs_f64() * 1000.0
+        );
     }
-    for mesh in build_platform_meshes(&content.track, &TrackChords::new(&content.track)) {
-        renderer.add_static_mesh(StaticMeshGroup::Track, mesh);
-    }
-    renderer.reserve_buildings(scenery.buildings.len());
-    let mut shapes = ObjectShapes::default();
-    let objects = load_objects(scenery, &mut shapes, renderer);
-    let mut furniture = PlatformFurniture::default();
-    furniture.place(&content.track, scenery, &mut shapes, renderer);
-    state.loaded_route = Some(LoadedRoute {
-        folder: folder.to_owned(),
-        track_points: track_points(&content.track),
-        terrain: Terrain::default(),
-        objects: Vec::new(),
-        furniture,
-        streaming: Some(Streaming::new(
-            folder,
-            &content.track_file,
-            &content.track,
-            scenery,
-            objects,
-            renderer,
-        )?),
-    });
-    Ok(())
 }
 
-/// The ground and the buildings around the place where the trip starts. The others load while the
-/// train runs. Returns the number of tiles still missing.
-fn load_surroundings(
-    request: &TripRequest,
-    content: &TripContent,
-    state: &mut GameState,
-    renderer: &mut Renderer,
-) -> anyhow::Result<usize> {
-    let is_loaded = |route: &LoadedRoute| route.folder == request.route;
-    if !state.loaded_route.as_ref().is_some_and(is_loaded) {
-        load_route(&request.route, content, state, renderer)?;
+fn report_platform_faults(terrain: &Terrain, streaming: &Streaming, track: &Track) {
+    for fault in terrain.platform_faults(streaming.ground_track(), track) {
+        log::error!(
+            "segment {} at {:.0} m, level {}: the ground is {:.3} m above the ballast foot",
+            fault.segment.0,
+            fault.distance,
+            fault.level,
+            fault.rise
+        );
     }
-    let Some(route) = &mut state.loaded_route else {
-        return Ok(0);
-    };
-    let Some(streaming) = &mut route.streaming else {
-        return Ok(0);
-    };
-    let origin = content.track.platform(request.origin).and_then(|platform| {
-        let middle = f64::midpoint(platform.start_distance, platform.end_distance);
-        let segment = content.track.segment(platform.segment)?;
-        Some(segment.pose_at(middle).position)
-    });
-    let viewer = Viewer {
-        camera: origin.unwrap_or_default(),
-        way: None,
-    };
-    streaming.set_hurried(true);
-    let has_ground_changed = streaming.update(&viewer, &mut route.terrain, renderer);
-    let missing_count = streaming.missing_count(viewer.camera);
-    if missing_count > 0 {
-        if !has_ground_changed {
-            thread::sleep(Duration::from_millis(1));
-        }
-        return Ok(missing_count);
-    }
-    streaming.set_hurried(false);
-    route.objects = streaming.place_objects(&route.terrain);
-    if cfg!(debug_assertions) {
-        let faults = route
-            .terrain
-            .platform_faults(streaming.ground_track(), &content.track);
-        for fault in faults {
-            log::error!(
-                "segment {} at {:.0} m, level {}: the ground is {:.3} m above the ballast foot",
-                fault.segment.0,
-                fault.distance,
-                fault.level,
-                fault.rise
-            );
-        }
-    }
-    Ok(0)
 }
 
 /// Along every track, a few metres apart.

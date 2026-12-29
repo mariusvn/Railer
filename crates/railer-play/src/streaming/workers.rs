@@ -116,12 +116,15 @@ impl Workers {
 
     /// All the threads work while the game waits for them, and only a few behind it.
     pub fn set_hurried(&self, is_hurried: bool) {
-        self.shared.queue().largest_active_count = if is_hurried {
+        let count = if is_hurried {
             self.thread_count
         } else {
             DRIVING_THREADS
         };
-        self.shared.changed.notify_all();
+        let known_count = &mut self.shared.queue().largest_active_count;
+        if std::mem::replace(known_count, count) != count {
+            self.shared.changed.notify_all();
+        }
     }
 
     /// Replaces the requests that no thread has started. Those in progress are left out. The first
