@@ -10,9 +10,9 @@ A train simulator written from scratch in Rust, with its own engine. You drive a
 ## What is in it
 
 - **Driving.** Traction, electric and air brakes, doors, pantograph, horn, wipers, all in a cab whose controls can be clicked. Adhesion drops on wet rails, and wheels slip or slide.
-- **A real line.** Three stations, about 35,000 buildings, vineyards, woods, lagoons and hills, placed from public data.
+- **A real line.** 196 km from Avignon to Narbonne, with 26 stations, about 356,000 buildings, vineyards, woods, lagoons and hills, placed from public data. Shorter routes cover parts of it.
 - **Weather and time.** Sun position by date and time, clouds and their shadows, fog, rain on the windscreen, night with lit stations.
-- **A route editor.** Imports real data, lays track with fitted curves, edits the profile and the scenery, and lets you test drive at once.
+- **A route editor**, from the import of real data to the test drive. See [below](#the-route-editor).
 - **A photo mode**, with focus, aperture, time and weather.
 
 The line has its real signals, with block sections, routes, signal repetition and the KVB speed control. There are no other trains yet. The [plan](docs/PLAN.md) says what comes next, and the [roadmap](docs/ROADMAP.md) what is done.
@@ -22,6 +22,24 @@ The line has its real signals, with block sections, routes, signal repetition an
 | ![The cab](docs/images/cab.jpg) | ![Sète station](docs/images/sete.jpg) |
 | ![At dusk](docs/images/night.jpg) | ![The saloon, seen from the track](docs/images/saloon.jpg) |
 | ![Rain on the windscreen](docs/images/rain.jpg) | ![The route editor](docs/images/editor.jpg) |
+
+## The route editor
+
+It is part of the game: same rendering, and a test drive at any time.
+
+![A path that shapes the ground beside a bridge, with its profile](docs/images/editor-terrain.jpg)
+
+- **Import.** Track, curves, gradients, signals, relief, aerial photos, buildings, woods, water and roads, from open data. A source is a small text file, so other countries can be added without code. Each one can be shown over the route.
+- **Track (F5).** Lays the real tracks with fitted curves and shows how far they are from the sources. Draw, add parallel tracks, switches, signals, signs and speed limits, and move any point: the ground follows the rails.
+- **Profile (F6).** Gradients, bridges and tunnels, along the line and over the real ground.
+- **Terrain (F7).** Areas and 3D paths, stacked in layers and groups, that raise or level the ground, paint it, or clear grass, plants, buildings, objects or roads. The imported ground is never changed: hide or delete a layer and it comes back.
+- **Scenery (F8).** Stations and other models, buildings, plants by area, platforms, catenary.
+- **Test drive (F9)** on the chosen path, without saving first.
+- **Checks.** A list of problems, such as a missing bridge or a switch that no signal protects, sometimes with a fix.
+- **Long routes.** Only a few kilometres around the camera are loaded, so 196 km stay smooth to edit.
+- **Safe work.** Undo, automatic saves, and a backup of the previous version at each save.
+
+Terrain layers are described in [TERRAIN_LAYERS.md](docs/TERRAIN_LAYERS.md), the rest in the [plan](docs/PLAN.md#route-editor).
 
 ## Requirements
 
@@ -71,9 +89,10 @@ cargo run --release -p railer -- --editor vic_mireval_sete
 | `crates/railer` | The game: renderer, cab, interface, sound, editor |
 | `crates/railer-sim` | Track, trains and physics, without graphics, and the file formats |
 | `crates/railer-import` | Import of real data, and track laying |
+| `crates/railer-train*`, `crates/railer-z27500` | Interface for trains made as WASM, and the systems of the Z 27500 |
 | `content` | Routes, vehicles and trains, as text files |
 | `assets` | Scripts that make the models, plants, textures and sounds |
-| `docs` | [Plan](docs/PLAN.md), [roadmap](docs/ROADMAP.md), [rendering](docs/RENDERING.md), [packaging](docs/PACKAGING.md), survey of the line, interface mockups |
+| `docs` | [Plan](docs/PLAN.md), [roadmap](docs/ROADMAP.md), [rendering](docs/RENDERING.md), [signals](docs/SIGNALS.md), [terrain layers](docs/TERRAIN_LAYERS.md), [making a train](docs/TRAIN_AUTHORING.md), [packaging](docs/PACKAGING.md), survey of the line, interface mockups |
 | `tools` | Packaging |
 
 To report a bug or help, see [CONTRIBUTING.md](CONTRIBUTING.md). Most of the code is written with Claude, Anthropic's AI model, under the rules in [CLAUDE.md](CLAUDE.md).

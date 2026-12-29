@@ -4,7 +4,7 @@ Non-destructive changes of the imported ground, drawn as areas and splines, in t
 
 It shapes the **landscape**: hills, hollows, dykes, ditches, paths, clearings, yards. It does not lay tracks. The track has the last word on the ground under its ballast, and beside it too unless a height effect goes over its earthworks.
 
-Status: **written and checked on 2026-12-29**, to be tried by the user. Interface: [approved mockup](ui-mockups/editor-terrain.html).
+Status: **written and checked on 2026-12-29**, and used on the Avignon - Narbonne route. Interface: [approved mockup](ui-mockups/editor-terrain.html).
 
 ## Feasibility
 

@@ -228,7 +228,7 @@ Any other format is first converted to GeoTIFF or GeoJSON. A source file sometim
 1. **Import** an area, with each source as an overlay that can be shown.
 2. **Lay the track**: proposal based on OSM and the official radii, deviation shown, manual correction, parallel tracks, switches.
 3. **Adjust the profile** along the line, with the real ground, bridges and tunnels.
-4. **Adapt the terrain** to the track, automatically (see below).
+4. **Adapt the terrain** to the track, automatically, and shape it with layers (see below).
 5. **Place the scenery**: stations, buildings, vegetation by area, platforms, catenary.
 6. **Test** the route immediately, on a chosen path.
 
@@ -243,7 +243,7 @@ Any other format is first converted to GeoTIFF or GeoJSON. A source file sometim
 - **From far away too.** Simplified terrain can rise above the rails: each level of detail is lowered where needed to stay under the platform.
 - **Warning** when the rail is too far from the LiDAR ground: it is often a forgotten bridge or a wrong altitude.
 
-**Terrain layers.** Shapes drawn by the author change the ground without ever touching the import: heights, materials, and what stands there. They are stacked, can be hidden, reordered, grouped or deleted, and the track platform always comes last, since the rails are the source of truth. See [TERRAIN_LAYERS.md](TERRAIN_LAYERS.md).
+**Terrain layers.** Shapes drawn by the author change the ground without ever touching the import: heights, materials, and what stands there. They are stacked, can be hidden, reordered, grouped or deleted, and the ground under the ballast always comes last, since the rails are the source of truth. Beside it, a height effect can go over the earthworks if asked. See [TERRAIN_LAYERS.md](TERRAIN_LAYERS.md).
 
 **Everything by tiles.** The editor only loads what is within a few kilometres of the place looked at: 5 km for the ground, the plants and the track (blocks of 1 km), 3 km for the buildings, more during a test drive. A change only works again on the tiles it touches, in the background, and nothing that goes through the whole route runs on the thread of the frames.
 
