@@ -55,6 +55,8 @@ pub struct Loading {
     route: Option<LoadedRoute>,
     track: ArrivingTrack,
     has_signals: bool,
+    /// All those that came with the results.
+    are_models_shown: bool,
     /// Whether the cab was read, with or without success.
     has_cab: bool,
     /// To know how far the loading is.
@@ -151,6 +153,7 @@ impl Loading {
                 has_platforms: is_route_loaded,
             },
             has_signals: false,
+            are_models_shown: false,
             has_cab: false,
             most_missing_tiles: 1,
             missing_tiles: 1,
@@ -209,11 +212,15 @@ impl Loading {
         let is_ready = is_ground_ready
             && self.train_step.state == LoadingStepState::Loaded
             && self.is_track_ready()
-            && self.has_signals;
+            && self.has_signals
+            && self.are_models_shown;
         if !is_ready {
             return false;
         }
-        match self.start_trip(state) {
+        let start = Instant::now();
+        let result = self.start_trip(state);
+        report_slow_step("the start of the trip", start);
+        match result {
             Ok(()) => true,
             Err(error) => {
                 self.error = Some(LoadingError::new("The trip could not start", &error));
@@ -237,12 +244,7 @@ impl Loading {
     ) -> Result<(), PreparationError> {
         let start = Instant::now();
         while start.elapsed() < TIME_PER_FRAME {
-            if let Some(model) = self.preparation.next_model() {
-                let start = Instant::now();
-                renderer.show_model(model);
-                report_slow_step("a model", start);
-                continue;
-            }
+            let mut is_idle = false;
             match self.preparation.next_result() {
                 Ok(Prepared::Failed(error)) => return Err(error),
                 Ok(result) => {
@@ -254,7 +256,7 @@ impl Loading {
                     self.receive_result(result, state, renderer);
                     report_slow_step(name, start);
                 }
-                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Empty) => is_idle = true,
                 Err(TryRecvError::Disconnected) => {
                     let is_complete = self.content.is_some()
                         && self.route.is_some()
@@ -262,16 +264,33 @@ impl Loading {
                         && self.has_signals
                         && self.has_cab;
                     if is_complete {
-                        break;
+                        is_idle = true;
+                    } else {
+                        return Err(PreparationError {
+                            is_about_train: false,
+                            error: anyhow!("its preparation stopped unexpectedly, see the log"),
+                        });
                     }
-                    return Err(PreparationError {
-                        is_about_train: false,
-                        error: anyhow!("its preparation stopped unexpectedly, see the log"),
-                    });
                 }
+            }
+            // Those of a result are there before it.
+            self.are_models_shown = !self.show_next_model(renderer);
+            if is_idle && self.are_models_shown {
+                break;
             }
         }
         Ok(())
+    }
+
+    /// Returns false when there is none.
+    fn show_next_model(&self, renderer: &mut Renderer) -> bool {
+        let Some(model) = self.preparation.next_model() else {
+            return false;
+        };
+        let start = Instant::now();
+        renderer.show_model(model);
+        report_slow_step("a model", start);
+        true
     }
 
     fn receive_result(&mut self, result: Prepared, state: &mut GameState, renderer: &mut Renderer) {
@@ -374,10 +393,9 @@ impl Loading {
             camera: places[0],
             way: None,
         };
-        streaming.set_hurried(true);
+        streaming.hurry_for_start(&places);
         streaming.update(&viewer, &mut route.terrain, renderer);
-        let missing_counts = places.map(|place| streaming.missing_count(place));
-        self.missing_tiles = missing_counts.into_iter().sum();
+        self.missing_tiles = streaming.hurried_tile_count();
         self.most_missing_tiles = self.most_missing_tiles.max(self.missing_tiles);
         self.missing_tiles == 0
     }
@@ -431,7 +449,7 @@ impl Loading {
             train.move_control(controls::SAFETY_ISOLATION, 1.0)?;
         }
         if let Some(streaming) = &mut route.streaming {
-            streaming.set_hurried(false);
+            streaming.stop_hurrying();
             route.objects = streaming.place_objects(&route.terrain);
             if cfg!(debug_assertions) {
                 report_platform_faults(&route.terrain, streaming, &content.track);
@@ -462,15 +480,20 @@ impl LateTrack {
     pub fn receive(&self, renderer: &mut Renderer) -> bool {
         let start = Instant::now();
         while start.elapsed() < LATE_TRACK_TIME_PER_FRAME {
-            if let Some(model) = self.0.next_model() {
+            let result = self.0.next_result();
+            // After the result: no model can come once the preparation is over. The first ones are there
+            // when the player left before the trip started.
+            let model = self.0.next_model().or_else(|| self.0.next_late_model());
+            let has_model = model.is_some();
+            if let Some(model) = model {
                 renderer.show_model(model);
-                continue;
             }
-            match self.0.next_result() {
+            match result {
                 Ok(Prepared::TrackPart { part, meshes, .. }) => {
                     renderer.add_track_part(part, meshes);
                 }
                 Ok(_) => {}
+                Err(_) if has_model => {}
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return false,
             }
@@ -490,7 +513,7 @@ impl LoadingError {
 
 /// The window stops answering during a step that lasts. With RUST_LOG=railer_game=debug, the log says
 /// which one it was.
-fn report_slow_step(name: &str, start: Instant) {
+pub fn report_slow_step(name: &str, start: Instant) {
     let elapsed = start.elapsed();
     if elapsed > SLOW_STEP {
         log::debug!(

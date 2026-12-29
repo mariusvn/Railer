@@ -1,17 +1,17 @@
 //! Reads glTF files into data ready for the GPU.
 
+use std::fs;
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, ensure};
 use glam::{Mat3, Mat4, Quat, Vec3};
-use gltf::image::{Data as ImageData, Source as ImageSource};
+use gltf::image::{Data as ImageData, Format as ImageFormat, Source as ImageSource};
 use gltf::material::AlphaMode;
 use gltf::mesh::Mode;
 use serde::Serialize;
 
-use super::painted_textures::PaintedTextures;
 use railer_scenery::mesh::{Surface, Vertex};
 
 /// Dimensions are in metres, in model space.
@@ -144,7 +144,7 @@ impl ModelData {
             materials: vec![MaterialData {
                 material,
                 surface_color: material.base_color,
-                base_color_image: Some(image),
+                base_color_image: Some(MaterialImage::Pixels(image)),
                 painted: None,
                 has_replaced_color: false,
             }],
@@ -197,11 +197,43 @@ pub struct MaterialData {
     pub material: Material,
     /// Linear colour and opacity of the surface, without the light it emits.
     pub surface_color: [f32; 4],
-    pub base_color_image: Option<ImageData>,
-    /// Take the place of the colour, of the roughness and of the metallic share.
-    pub painted: Option<PaintedTextures>,
+    pub base_color_image: Option<MaterialImage>,
+    /// The file of the textures that take the place of the colour, of the roughness and of the metallic
+    /// share.
+    pub painted: Option<PathBuf>,
     /// By an image beside the model, which also replaces the painted colour.
     pub has_replaced_color: bool,
+}
+
+/// Only read when the model goes to the graphics card: the images take longer than all the rest, and some
+/// models can wait for theirs.
+pub enum MaterialImage {
+    Pixels(ImageData),
+    /// As in its file.
+    Encoded(Vec<u8>),
+    File(PathBuf),
+}
+
+impl MaterialImage {
+    pub fn read(self) -> anyhow::Result<ImageData> {
+        let decode = |bytes: &[u8]| {
+            let image = image::load_from_memory(bytes)?.into_rgba8();
+            anyhow::Ok(ImageData {
+                width: image.width(),
+                height: image.height(),
+                format: ImageFormat::R8G8B8A8,
+                pixels: image.into_raw(),
+            })
+        };
+        match self {
+            Self::Pixels(image) => Ok(image),
+            Self::Encoded(bytes) => decode(&bytes).context("invalid texture in the model"),
+            Self::File(path) => fs::read(&path)
+                .map_err(anyhow::Error::from)
+                .and_then(|bytes| decode(&bytes))
+                .with_context(|| format!("invalid image {}", path.display())),
+        }
+    }
 }
 
 impl MaterialData {
@@ -345,31 +377,26 @@ fn read_material(
     }
     let replacement_image = file_beside(name, "png", base_directory);
     let has_replaced_color = replacement_image.is_some();
-    let painted =
-        file_beside(name, "painted", base_directory).and_then(|(directory, file_name)| {
-            PaintedTextures::read(&directory.join(file_name))
-                .inspect_err(|error| {
-                    log::error!("{identifier}: material {name} is not painted: {error:#}")
-                })
-                .ok()
-        });
+    let painted = file_beside(name, "painted", base_directory)
+        .map(|(directory, file_name)| directory.join(file_name));
     let base_color_image = match replacement_image {
         Some((directory, file_name)) => {
             log::info!("{identifier}: material {name} uses {file_name}");
-            let source = ImageSource::Uri {
-                uri: &file_name,
-                mime_type: None,
-            };
-            Some(
-                ImageData::from_source(source, Some(directory), buffers)
-                    .with_context(|| format!("invalid image {file_name}"))?,
-            )
+            Some(MaterialImage::File(directory.join(file_name)))
         }
         None => embedded_texture
-            .map(|texture| {
-                let source = texture.texture().source().source();
-                ImageData::from_source(source, base_directory, buffers)
-                    .with_context(|| format!("invalid texture of material {name}"))
+            .map(|texture| match texture.texture().source().source() {
+                ImageSource::View { view, .. } => {
+                    let buffer = &buffers[view.buffer().index()];
+                    let bytes = buffer.get(view.offset()..view.offset() + view.length());
+                    let bytes = bytes.with_context(|| format!("the texture of {name} is cut"))?;
+                    Ok(MaterialImage::Encoded(bytes.to_vec()))
+                }
+                source @ ImageSource::Uri { .. } => {
+                    ImageData::from_source(source, base_directory, buffers)
+                        .map(MaterialImage::Pixels)
+                        .with_context(|| format!("invalid texture of material {name}"))
+                }
             })
             .transpose()?,
     };

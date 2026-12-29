@@ -206,11 +206,21 @@ fn places_on_road(segment: &SegmentGeometry, road: [DVec3; 2]) -> Vec<f64> {
     let from_above = |position: DVec3| DVec2::new(position.x, position.z);
     let [road_start, road_end] = road.map(from_above);
     let along_road = road_end - road_start;
+    let road_middle = (road_start + road_end) / 2.0;
     let piece_count = (segment.length() / PIECE_LENGTH).ceil().max(1.0) as usize;
     let length = segment.length() / piece_count as f64;
     let mut places = Vec::new();
     let mut start = segment.pose_at(0.0).position;
-    for piece in 0..piece_count {
+    let mut piece = 0;
+    while piece < piece_count {
+        // The track cannot reach the road in less than the distance between them.
+        let gap = from_above(start).distance(road_middle) - along_road.length() / 2.0;
+        let skipped_count = (gap / length) as usize;
+        if skipped_count > 1 {
+            piece += skipped_count;
+            start = segment.pose_at(piece as f64 * length).position;
+            continue;
+        }
         let end = segment.pose_at((piece + 1) as f64 * length).position;
         let along_track = from_above(end - start);
         let to_road = road_start - from_above(start);
@@ -226,6 +236,7 @@ fn places_on_road(segment: &SegmentGeometry, road: [DVec3; 2]) -> Vec<f64> {
             }
         }
         start = end;
+        piece += 1;
     }
     places
 }

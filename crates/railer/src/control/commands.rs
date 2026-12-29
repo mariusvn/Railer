@@ -1357,7 +1357,7 @@ fn take_screenshot(input: &CommandInput, game: &mut RunningGame) -> CommandResul
     let width = pixel_count(input, "width")?.unwrap_or(default_width);
     let height = pixel_count(input, "height")?.unwrap_or(default_height);
     let is_smoothed = is_asked(input, "anti_aliasing")?;
-    state.update_streaming(renderer);
+    state.load_whole_view(renderer);
     state.update_view(Duration::ZERO);
     game_interface.cab_screens.draw(state, renderer);
     let interface = is_asked(input, "interface")?
@@ -1445,6 +1445,8 @@ fn wait_for_loading(input: &CommandInput, _game: &mut RunningGame) -> CommandRes
             if let Some(problem) = loading_problem(&game.state) {
                 return Some(Err(ControlError::new(400, problem)));
             }
+            // Much faster than a little during each frame.
+            game.state.load_whole_view(&mut game.renderer);
             game.state
                 .is_everything_loaded()
                 .then(|| Ok(CommandOutput::Json(json!({ "screen": game.state.screen }))))

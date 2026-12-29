@@ -219,7 +219,7 @@ impl GameState {
         self.open_photo()?.save_result = None;
         // A command of the control API may just have changed the scene.
         self.update_view(Duration::ZERO);
-        self.update_streaming(renderer);
+        self.load_whole_view(renderer);
         self.measure_photo_focus(renderer);
         self.update_view(Duration::ZERO);
         self.prepare_image(renderer);

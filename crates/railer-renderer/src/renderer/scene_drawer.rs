@@ -277,14 +277,13 @@ impl SceneDrawer {
         if library.models.len() <= id.0 {
             library.models.resize_with(id.0 + 1, || None);
         }
-        let Some(replaced) = library.models[id.0].replace(model) else {
-            return;
-        };
-        self.geometry_store.remove(replaced.geometry);
-        for places in replaced.textures {
-            library.textures.remove_all(places);
+        if let Some(replaced) = library.models[id.0].replace(model) {
+            self.geometry_store.remove(replaced.geometry);
+            for places in replaced.textures {
+                library.textures.remove_all(places);
+            }
         }
-        // Their levels of detail were those of the previous version.
+        // Their levels of detail were those of the previous version, or missing.
         self.known_instances.retain(|_, known| known.model != id);
         self.are_resting_draws_outdated = true;
     }

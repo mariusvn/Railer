@@ -3029,6 +3029,7 @@ dependencies = [
  "egui-wgpu",
  "glam",
  "gltf",
+ "image",
  "log",
  "png",
  "pollster",

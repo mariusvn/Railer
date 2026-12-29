@@ -3,11 +3,12 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
-use glam::DVec3;
+use glam::{DVec2, DVec3};
 use railer_editor::{RouteFolders, finish_interrupted_save};
 use railer_play::catalogue::load_consist_vehicles;
 use railer_play::platform_furniture::{self, PlatformFurniture, place_all_pieces};
@@ -30,7 +31,7 @@ use railer_scenery::track_mesh::{TrackBlocks, TrackMeshes};
 use railer_sim::format::imported_scenery::{self, PACK_FILES};
 use railer_sim::format::read_file;
 use railer_sim::format::route::RouteFile;
-use railer_sim::format::scenery::SceneryFile;
+use railer_sim::format::scenery::{PlacedObject, SceneryFile};
 use railer_sim::format::track::{PlatformId, TrackFile};
 use railer_sim::track::Track;
 use railer_sim::train::{DrivenBy, Start};
@@ -40,6 +41,8 @@ use crate::loading::track_points;
 
 /// Metres of track around the start without which the trip cannot begin. The rest arrives behind it.
 const START_TRACK_RANGE: f64 = 4000.0;
+/// The same for the models of the objects, such as the stations.
+const START_MODELS_RANGE: f64 = 3000.0;
 
 /// What a trip is made from, once its files are read.
 pub struct TripContent {
@@ -133,31 +136,55 @@ pub struct KnownContent {
 pub struct Preparation {
     results: Receiver<Prepared>,
     models: Receiver<UploadedModel>,
+    /// Those that the start does not wait for.
+    late_models: Receiver<UploadedModel>,
 }
 
 impl Preparation {
     pub fn start(request: TripRequest, known: KnownContent, renderer: &Renderer) -> Self {
         let (result_sender, results) = mpsc::channel();
         let (model_sender, models) = mpsc::channel();
+        let (late_model_sender, late_models) = mpsc::channel();
         let models_to_send = ModelSender {
             uploader: renderer.model_uploader(),
             sender: model_sender,
+            waiting: None,
+        };
+        let far_models = ModelSender {
+            sender: late_model_sender,
+            waiting: Some(Arc::default()),
+            ..models_to_send.clone()
         };
         let uploaders = TileUploaders::of(renderer);
         thread::spawn(move || {
             give_way();
-            let result = prepare(&request, known, uploaders, &models_to_send, &result_sender);
+            let result = prepare(
+                &request,
+                known,
+                uploaders,
+                &models_to_send,
+                &far_models,
+                &result_sender,
+            );
             if let Err(error) = result {
                 // Nobody waits for it when the player already left.
                 let _ = result_sender.send(Prepared::Failed(error));
             }
         });
-        Self { results, models }
+        Self {
+            results,
+            models,
+            late_models,
+        }
     }
 
-    /// Models come first: what comes with them may already place them.
+    /// Those of a result are there before it.
     pub fn next_model(&self) -> Option<UploadedModel> {
         self.models.try_recv().ok()
+    }
+
+    pub fn next_late_model(&self) -> Option<UploadedModel> {
+        self.late_models.try_recv().ok()
     }
 
     /// Disconnected once everything was received.
@@ -171,10 +198,49 @@ impl Preparation {
 struct ModelSender {
     uploader: ModelUploader,
     sender: Sender<UploadedModel>,
+    /// When there is one, the models only get their places, and wait there until `send_waiting`. Those of
+    /// a whole route take much longer than what is seen from its first station.
+    waiting: Option<Arc<Mutex<Vec<ModelData>>>>,
+}
+
+impl ModelSender {
+    /// Uploads those that wait, on several threads. Stops when the player left.
+    fn send_waiting(&self) {
+        let Some(waiting) = &self.waiting else {
+            return;
+        };
+        let models = std::mem::take(&mut *waiting.lock().unwrap_or_else(PoisonError::into_inner));
+        let models: Vec<Mutex<Option<ModelData>>> = models
+            .into_iter()
+            .map(|model| Mutex::new(Some(model)))
+            .collect();
+        let is_stopped = AtomicBool::new(false);
+        map_in_parallel(&models, |model| {
+            let model = model.lock().unwrap_or_else(PoisonError::into_inner).take();
+            let Some(model) = model.filter(|_| !is_stopped.load(Ordering::Relaxed)) else {
+                return;
+            };
+            let identifier = model.summary.identifier.clone();
+            match self.uploader.upload(model) {
+                Ok(model) => {
+                    if self.sender.send(model).is_err() {
+                        is_stopped.store(true, Ordering::Relaxed);
+                    }
+                }
+                Err(error) => log::warn!("objects without their model {identifier}: {error:#}"),
+            }
+        });
+    }
 }
 
 impl ModelSink for ModelSender {
     fn add(&mut self, model: ModelData) -> anyhow::Result<ModelId> {
+        if let Some(waiting) = &self.waiting {
+            let id = self.uploader.reserve(&model);
+            let mut waiting = waiting.lock().unwrap_or_else(PoisonError::into_inner);
+            waiting.push(model);
+            return Ok(id);
+        }
         let model = self.uploader.upload(model)?;
         let id = model.id;
         self.sender.send(model)?;
@@ -187,6 +253,7 @@ fn prepare(
     known: KnownContent,
     uploaders: TileUploaders,
     models: &ModelSender,
+    far_models: &ModelSender,
     results: &Sender<Prepared>,
 ) -> Result<(), PreparationError> {
     let content = Arc::new(read_files(request, known.is_route_loaded, results)?);
@@ -238,13 +305,14 @@ fn prepare(
             &feet,
             &sight_lines,
             uploaders,
-            models,
+            [models, far_models],
         );
         let route = route.map_err(|error| PreparationError {
             is_about_train: false,
             error,
         })?;
         send(Prepared::Route(Box::new(route)));
+        far_models.send_waiting();
         Ok(())
     })
 }
@@ -421,7 +489,7 @@ fn prepare_route(
     signal_feet: &[DVec3],
     sight_lines: &[SightLine],
     uploaders: TileUploaders,
-    models: &ModelSender,
+    [models, far_models]: [&ModelSender; 2],
 ) -> anyhow::Result<PreparedRoute> {
     let TripContent {
         track_file,
@@ -430,9 +498,21 @@ fn prepare_route(
         ..
     } = content;
     let mut shapes = ObjectShapes::default();
-    let mut names: Vec<&str> = platform_furniture::model_names().collect();
-    names.extend(scenery.objects.iter().map(|object| object.model.as_str()));
-    shapes.load_all(&names, models);
+    let [start, ..] = start_places(track, request.origin).unwrap_or_default();
+    let is_near = |object: &&Arc<PlacedObject>| {
+        let [east, north] = object.position;
+        DVec2::new(east - start.x, -north - start.z).length() < START_MODELS_RANGE
+    };
+    let near_objects = scenery.objects.iter().filter(is_near);
+    let mut near_names: Vec<&str> = platform_furniture::model_names().collect();
+    near_names.extend(near_objects.map(|object| object.model.as_str()));
+    shapes.load_all(&near_names, models);
+    let all_names: Vec<&str> = scenery
+        .objects
+        .iter()
+        .map(|object| object.model.as_str())
+        .collect();
+    shapes.load_all(&all_names, far_models);
     let objects = load_objects(scenery, &mut shapes, &mut models.clone());
     thread::scope(|scope| {
         let furniture = scope.spawn(|| {

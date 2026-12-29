@@ -1,6 +1,7 @@
 //! The state of the game, and everything that can be asked of it: by the interface, by a key or by
 //! the control API, always through the same functions.
 
+use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, ensure};
@@ -16,7 +17,7 @@ use winit::keyboard::KeyCode;
 
 use crate::cab::Cab;
 use crate::driving::LeverMemory;
-use crate::loading::{LateTrack, Loading};
+use crate::loading::{LateTrack, Loading, report_slow_step};
 use crate::photo::{PhotoMode, PhotoValues};
 use railer_editor::Editor;
 use railer_editor::view::{EditorAction, TOP_FIELD_OF_VIEW};
@@ -268,7 +269,7 @@ impl GameState {
             .loaded_route
             .as_ref()
             .and_then(|route| route.streaming.as_ref());
-        streaming.is_none_or(|streaming| streaming.missing_count(self.scene.camera.position) == 0)
+        streaming.is_none_or(|streaming| streaming.is_settled(self.scene.camera.position))
     }
 
     /// Runs once per frame.
@@ -642,9 +643,25 @@ impl GameState {
         renderer.update_vegetation(air, camera.position, detail_focus, field, terrain);
     }
 
-    /// Loads what the train or the camera will need. Also run before a screenshot, which must not show
-    /// a place that is still loading.
+    /// Before a screenshot or a photo, which must not show a place that is still loading.
+    pub fn load_whole_view(&mut self, renderer: &mut Renderer) {
+        if self.screen != Screen::Loading
+            && let Some(route) = &mut self.loaded_route
+            && let Some(track) = route.late_track.take()
+        {
+            while track.receive(renderer) {
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
+        self.stream(true, renderer);
+    }
+
+    /// Loads what the train or the camera will need. Runs once per frame.
     pub fn update_streaming(&mut self, renderer: &mut Renderer) {
+        self.stream(false, renderer);
+    }
+
+    fn stream(&mut self, is_whole_view_needed: bool, renderer: &mut Renderer) {
         // The loading screen does it for the place where the trip starts.
         if self.screen == Screen::Loading {
             return;
@@ -656,7 +673,7 @@ impl GameState {
             return;
         };
         // A loading screen may have been left before its end.
-        streaming.set_hurried(false);
+        streaming.stop_hurrying();
         if let Some(track) = &route.late_track
             && !track.receive(renderer)
         {
@@ -667,9 +684,12 @@ impl GameState {
             way: way_ahead(&self.simulation, self.fast_run.as_ref()),
         };
         let mut has_ground_changed = false;
-        if self.streamed_cut_count != self.scene.camera_cut_count {
+        let is_cut = self.streamed_cut_count != self.scene.camera_cut_count;
+        if is_cut || is_whole_view_needed {
             self.streamed_cut_count = self.scene.camera_cut_count;
-            has_ground_changed = streaming.load_around(&viewer, &mut route.terrain, renderer);
+            let terrain = &mut route.terrain;
+            has_ground_changed =
+                streaming.load_around(is_whole_view_needed, &viewer, terrain, renderer);
         }
         has_ground_changed |= streaming.update(&viewer, &mut route.terrain, renderer);
         if has_ground_changed {
@@ -1033,9 +1053,13 @@ impl GameState {
         let start = Instant::now();
         let is_ready = loading.advance(self, renderer);
         if is_ready {
+            let step = Instant::now();
             self.load_cab(renderer);
+            report_slow_step("the cab", step);
+            let step = Instant::now();
             self.place_signals(renderer);
             self.place_level_crossings();
+            report_slow_step("the signals", step);
             self.screen = Screen::Driving;
             self.cameras.cut();
         }

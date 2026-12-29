@@ -20,6 +20,7 @@ env_logger = "0.11"
 gilrs = "0.11.2"
 glam = { version = "0.34", features = ["bytemuck", "serde"] }
 gltf = { version = "1.4", default-features = false, features = ["import", "names", "utils", "KHR_materials_emissive_strength"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 kira = { version = "0.12.6", default-features = false, features = ["cpal", "cpal-realtime", "ogg", "vorbis", "wav", "pcm"] }
 log = "0.4"
 png = "0.18"

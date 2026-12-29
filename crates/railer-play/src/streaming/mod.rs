@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use glam::{DVec3, Vec2};
+use glam::{DVec2, DVec3, Vec2};
 use railer_sim::format::scenery::SceneryFile;
 use railer_sim::format::track::TrackFile;
 use railer_sim::track::Track;
@@ -50,15 +50,46 @@ const URGENT_DISTANCE: f64 = 1000.0;
 const PLAN_INTERVAL: Duration = Duration::from_millis(100);
 /// Metres around a place where everything is there before the game shows it: what a platform and the
 /// first seconds of a trip show. The rest comes into view while the train leaves.
-const START_DETAILS_RANGE: f64 = 200.0;
-const START_RANGE: f64 = 1200.0;
+const START_RANGES: Ranges = Ranges {
+    details: 200.0,
+    everything: 1200.0,
+};
 /// Until the tiles are there up to this distance, more threads work.
-const SETTLED_RANGE: f64 = 4000.0;
+const SETTLED_RANGES: Ranges = Ranges {
+    details: DISTANT_RANGE,
+    everything: 4000.0,
+};
 /// Of a frame of the loading screen, which stays alive meanwhile.
 const HURRIED_TIME_PER_FRAME: Duration = Duration::from_millis(8);
 /// Largest share of a frame spent on sending meshes, which happens on the thread of the frames.
 const MESH_BYTES_PER_FRAME: u64 = 4 << 20;
 const MESH_TIME_PER_FRAME: Duration = Duration::from_micros(1500);
+
+/// Metres around a place.
+#[derive(Clone, Copy, PartialEq)]
+struct Ranges {
+    /// Of the detailed tiles.
+    details: f64,
+    /// Of at least the distant ones.
+    everything: f64,
+}
+
+/// Everything within these ranges of at least one place is waited for.
+#[derive(PartialEq)]
+struct Hurry {
+    /// As x and z in the world.
+    places: Vec<DVec2>,
+    ranges: Ranges,
+}
+
+impl Hurry {
+    fn distance_to(&self, tile: TileCoordinates) -> f64 {
+        self.places
+            .iter()
+            .map(|place| tile.distance_to(*place))
+            .fold(f64::INFINITY, f64::min)
+    }
+}
 
 /// A version that is not shown yet, because some of its meshes still have to be sent.
 struct ArrivingVersion {
@@ -99,7 +130,7 @@ pub struct Streaming {
     grass_field: GrassField,
     last_plan: Option<Instant>,
     /// The game waits for the tiles behind a loading screen.
-    is_hurried: bool,
+    hurry: Option<Hurry>,
     /// No tile is late before: the game starts without waiting for all of them.
     has_settled: bool,
     late_tile_count: usize,
@@ -175,7 +206,7 @@ impl Streaming {
             arriving: VecDeque::new(),
             grass_field: GrassField::default(),
             last_plan: None,
-            is_hurried: false,
+            hurry: None,
             has_settled: false,
             late_tile_count: 0,
             sent_mesh_bytes: 0,
@@ -183,14 +214,36 @@ impl Streaming {
         })
     }
 
-    /// Loads as fast as possible, whatever the frames take: for a loading screen.
-    pub fn set_hurried(&mut self, is_hurried: bool) {
-        if self.is_hurried == is_hurried {
-            return;
+    /// For a loading screen: loads as fast as possible what a trip that starts anywhere between these
+    /// places shows first, and nothing else.
+    pub fn hurry_for_start(&mut self, places: &[DVec3]) {
+        self.hurry(places, START_RANGES);
+    }
+
+    fn hurry(&mut self, places: &[DVec3], ranges: Ranges) {
+        let places = places.iter().map(|place| horizontal(*place)).collect();
+        let hurry = Some(Hurry { places, ranges });
+        if self.hurry != hurry {
+            self.hurry = hurry;
+            self.last_plan = None;
+            self.source.budget.set_unlimited(true);
+            self.workers.set_hurried(true);
         }
-        self.is_hurried = is_hurried;
-        self.source.budget.set_unlimited(is_hurried);
-        self.workers.set_hurried(true);
+    }
+
+    /// Back to a little during each frame.
+    pub fn stop_hurrying(&mut self) {
+        if self.hurry.take().is_some() {
+            self.last_plan = None;
+            self.source.budget.set_unlimited(false);
+        }
+    }
+
+    /// Tiles still to come before the end of the hurry.
+    pub fn hurried_tile_count(&self) -> usize {
+        self.hurry
+            .as_ref()
+            .map_or(0, |hurry| self.missing_count(hurry))
     }
 
     /// Runs once per frame. Returns true when the ground changed somewhere.
@@ -210,11 +263,12 @@ impl Streaming {
         if is_plan_old {
             self.last_plan = Some(start);
             let is_settled = self.is_settled(viewer.camera);
-            self.workers.set_hurried(self.is_hurried || !is_settled);
+            self.workers
+                .set_hurried(self.hurry.is_some() || !is_settled);
             self.has_settled |= is_settled;
             self.plan(viewer, terrain, renderer);
         }
-        if self.is_hurried {
+        if self.hurry.is_some() {
             renderer.flush_uploads();
         } else {
             let longest = self.longest_update.get().max(start.elapsed());
@@ -224,45 +278,49 @@ impl Streaming {
     }
 
     /// After a jump of the camera: the game waits on purpose, rather than showing a simplified ground.
-    /// Returns false when everything was already there.
+    /// `is_whole` waits for all that can be seen, up to the horizon of the details, and not only for what
+    /// is near. Returns false when everything was already there.
     pub fn load_around(
         &mut self,
+        is_whole: bool,
         viewer: &Viewer<'_>,
         terrain: &mut Terrain,
         renderer: &mut Renderer,
     ) -> bool {
-        if self.missing_count(viewer.camera) == 0 {
-            return false;
-        }
-        self.set_hurried(true);
-        while self.missing_count(viewer.camera) > 0 {
+        let ranges = if is_whole {
+            SETTLED_RANGES
+        } else {
+            START_RANGES
+        };
+        self.hurry(&[viewer.camera], ranges);
+        let is_loading = self.hurried_tile_count() > 0;
+        while self.hurried_tile_count() > 0 {
             if !self.update(viewer, terrain, renderer) {
                 thread::sleep(Duration::from_millis(1));
             }
         }
-        self.set_hurried(false);
-        true
-    }
-
-    /// Tiles without which this place cannot be shown yet.
-    pub fn missing_count(&self, place: DVec3) -> usize {
-        self.missing_within(place, START_DETAILS_RANGE, START_RANGE)
+        self.stop_hurrying();
+        is_loading
     }
 
     /// Whether everything that can be seen from a place is there, up to the horizon of its details.
     pub fn is_settled(&self, place: DVec3) -> bool {
-        self.missing_within(place, DISTANT_RANGE, SETTLED_RANGE) == 0
+        let whole_view = Hurry {
+            places: vec![horizontal(place)],
+            ranges: SETTLED_RANGES,
+        };
+        self.missing_count(&whole_view) == 0
     }
 
-    fn missing_within(&self, place: DVec3, details_range: f64, range: f64) -> usize {
-        let place = horizontal(place);
+    /// Must agree with what `plan` asks for: the game waits for them.
+    fn missing_count(&self, hurry: &Hurry) -> usize {
         self.tiles
             .iter()
             .filter(|(tile, state)| {
-                let distance = tile.distance_to(place);
+                let distance = hurry.distance_to(**tile);
                 !state.has_failed
-                    && ((distance < range && state.distant.is_none())
-                        || (distance < details_range && state.details.is_none()))
+                    && ((distance < hurry.ranges.everything && state.distant.is_none())
+                        || (distance < hurry.ranges.details && state.details.is_none()))
             })
             .count()
     }
@@ -363,7 +421,7 @@ impl Streaming {
         let start = Instant::now();
         let mut sent_bytes = 0;
         let mut has_ground_changed = false;
-        let (longest, most_bytes) = if self.is_hurried {
+        let (longest, most_bytes) = if self.hurry.is_some() {
             (HURRIED_TIME_PER_FRAME, u64::MAX)
         } else {
             (MESH_TIME_PER_FRAME, MESH_BYTES_PER_FRAME)
@@ -474,14 +532,19 @@ impl Streaming {
             }
             let metres_to_go = needed.get(tile).copied();
             let is_late = state.details.is_none() && !state.has_failed && distance < DISTANT_RANGE;
-            if is_late && !state.is_late && !self.is_hurried && self.has_settled {
+            if is_late && !state.is_late && self.hurry.is_none() && self.has_settled {
                 self.late_tile_count += 1;
             }
             state.is_late = is_late;
 
             let needs_distant = state.distant.is_none();
+            let hurried_distance = self.hurry.as_ref().map(|hurry| hurry.distance_to(*tile));
+            // Whatever the budget, the game waits for them.
             let needs_details = state.details.is_none()
-                && metres_to_go.is_some_and(|metres| has_room || metres < URGENT_DISTANCE);
+                && match (&self.hurry, hurried_distance) {
+                    (Some(hurry), Some(distance)) => distance < hurry.ranges.details,
+                    _ => metres_to_go.is_some_and(|metres| has_room || metres < URGENT_DISTANCE),
+                };
             let is_arriving = arriving_tiles.contains(tile);
             if (needs_distant || needs_details) && !state.has_failed && !is_arriving {
                 let request = TileRequest {
@@ -489,7 +552,8 @@ impl Streaming {
                     needs_distant,
                     needs_details,
                 };
-                requests.push((metres_to_go.unwrap_or(distance), request));
+                let urgency = hurried_distance.or(metres_to_go).unwrap_or(distance);
+                requests.push((urgency, request));
             }
         }
         requests.sort_by(|(first, _), (second, _)| first.total_cmp(second));

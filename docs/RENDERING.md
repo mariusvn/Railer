@@ -42,6 +42,10 @@ Destruction, general 3D physics, animated crowds, hundreds of moving lights, mou
 - **Limited throughput**: loading on separate threads, GPU uploads capped per frame, memory reserved in advance.
 - **If the disk cannot keep up**, a simplified version already in memory is shown, never a hole or a pause. The simplified version of the whole route stays loaded permanently.
 - **Sudden change** (teleport, different path): a short loading screen, on purpose.
+- **Start of the game**: the window opens first, and the thread of the window never does slow work. Another one creates the device, shows `start_image.png` by copying it to the window, compiles the shaders, each group on its own thread, and reads the menu. `crates/railer/src/app.rs`.
+- **Start of a trip**: `trip_preparation.rs` reads and computes everything on other threads, and sends the results one by one to `loading.rs`, which gives them to the graphics card for a few milliseconds per frame. The images of the models are read and sent by those threads too. The place of a model is known before the model is there: its instances stay invisible until then.
+- **What a trip waits for**: the track up to 4 km, the models up to 3 km, the simplified tiles up to 1.2 km and the details up to 200 m from the platform. The rest arrives while the train leaves, with more threads than usual until everything is there up to 4 km. Screenshots and photos wait for all of it.
+- **To find a freeze**: `RUST_LOG=railer=debug,railer_game=debug` writes when each part of a loading is ready, and which steps kept a frame for more than 12 ms.
 - **Nothing is missed between two steps.** At 320 km/h, a train moves 89 cm per 10 ms step. Joints, signals, balises and sounds trigger when the train **crosses** their position between two steps, never by testing whether it is on top of them.
 
 ## Renderer architecture

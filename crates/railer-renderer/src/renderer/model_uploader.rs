@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use super::Renderer;
 use super::material_textures::{MaterialUploader, UploadedTextures};
 use super::model::ModelData;
+use super::painted_textures::PaintedTextures;
 use crate::scene::ModelId;
 
 /// Takes the models that the game reads, wherever they are read.
@@ -44,12 +45,20 @@ pub struct UploadedModel {
 }
 
 impl ModelUploader {
+    /// For a model that will be uploaded later. Its instances can already be placed.
+    pub fn reserve(&self, model: &ModelData) -> ModelId {
+        self.names.reserve(&model.summary.identifier)
+    }
+
+    /// Also reads its images.
     pub fn upload(&self, mut data: ModelData) -> anyhow::Result<UploadedModel> {
         let mut textures = Vec::with_capacity(data.materials.len());
         for (index, material) in data.materials.iter_mut().enumerate() {
             let mut uploaded = UploadedTextures::default();
             if let Some(painted) = material.painted.take() {
-                match self.materials.upload_painted(&painted) {
+                let painted = PaintedTextures::read(&painted)
+                    .and_then(|painted| self.materials.upload_painted(&painted));
+                match painted {
                     Ok(painted) => {
                         uploaded.painted = Some(painted);
                         material.become_painted();
@@ -67,7 +76,7 @@ impl ModelUploader {
             if let Some(image) = material.base_color_image.take()
                 && (uploaded.painted.is_none() || material.has_replaced_color)
             {
-                uploaded.color = Some(self.materials.upload_color(&image)?);
+                uploaded.color = Some(self.materials.upload_color(&image.read()?)?);
             }
             textures.push(uploaded);
         }
