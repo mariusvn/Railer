@@ -237,15 +237,16 @@ pub struct Renderer {
     screen_painter: InterfacePainter,
 }
 
-impl Renderer {
-    /// Takes seconds, and shows a first image in the window meanwhile. Not on the thread of the window,
-    /// which would stop answering.
-    pub fn new(
-        window: Arc<Window>,
-        quality: Quality,
-        upscaling: Upscaling,
-    ) -> anyhow::Result<Self> {
-        let window_size = window.inner_size();
+/// What the graphics card draws on, before anything else is ready.
+pub struct WindowSurface {
+    window: Arc<Window>,
+    instance: wgpu::Instance,
+    surface: wgpu::Surface<'static>,
+}
+
+impl WindowSurface {
+    /// Quick, and only on the thread that created the window: Windows gives its handle to no other.
+    pub fn new(window: Arc<Window>) -> anyhow::Result<Self> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::VULKAN,
             // WGPU_VALIDATION=0 removes the Vulkan validation of a development build, which hides the
@@ -253,8 +254,30 @@ impl Renderer {
             ..wgpu::InstanceDescriptor::new_without_display_handle_from_env()
         });
         let surface = instance
-            .create_surface(window)
+            .create_surface(Arc::clone(&window))
             .context("cannot create the window surface")?;
+        Ok(Self {
+            window,
+            instance,
+            surface,
+        })
+    }
+}
+
+impl Renderer {
+    /// Takes seconds, and shows a first image in the window meanwhile. Not on the thread of the window,
+    /// which would stop answering.
+    pub fn new(
+        window_surface: WindowSurface,
+        quality: Quality,
+        upscaling: Upscaling,
+    ) -> anyhow::Result<Self> {
+        let WindowSurface {
+            window,
+            instance,
+            surface,
+        } = window_surface;
+        let window_size = window.inner_size();
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: Some(&surface),

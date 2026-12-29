@@ -17,7 +17,7 @@ use railer_game::game::{GameState, Screen};
 use railer_interface::{Interface, Launcher};
 use railer_play::input::InputState;
 use railer_play::settings::{FrameRateLimit, SoundSettings, UserSettings, WindowMode};
-use railer_renderer::{CpuStep, Renderer};
+use railer_renderer::{CpuStep, Renderer, WindowSurface};
 use railer_scenery::vegetation::PlantLibrary;
 
 const CONTROL_PORT: u16 = 4777;
@@ -127,7 +127,7 @@ impl App {
 }
 
 impl PreparedGame {
-    fn new(window: Arc<Window>, settings: &UserSettings) -> anyhow::Result<Self> {
+    fn new(surface: WindowSurface, settings: &UserSettings) -> anyhow::Result<Self> {
         let start = Instant::now();
         let seconds = || start.elapsed().as_secs_f64();
         thread::scope(|scope| {
@@ -142,7 +142,7 @@ impl PreparedGame {
                 log::debug!("sound started after {:.2} s", seconds());
                 audio
             });
-            let mut renderer = Renderer::new(window, settings.quality, settings.upscaling)
+            let mut renderer = Renderer::new(surface, settings.quality, settings.upscaling)
                 .context("cannot start the renderer")?;
             log::debug!("renderer started after {:.2} s", seconds());
             const STOPPED: &str = "a part of the start stopped, see the log";
@@ -294,9 +294,13 @@ impl ApplicationHandler<AppEvent> for App {
             Err(error) => return self.fail(event_loop, error),
         };
         self.window = Some(Arc::clone(&window));
+        let surface = match WindowSurface::new(window).context("cannot start the renderer") {
+            Ok(surface) => surface,
+            Err(error) => return self.fail(event_loop, error),
+        };
         let event_proxy = self.event_proxy.clone();
         thread::spawn(move || {
-            let prepared = PreparedGame::new(window, &UserSettings::load());
+            let prepared = PreparedGame::new(surface, &UserSettings::load());
             // Fails when the window was closed meanwhile.
             let _ = event_proxy.send_event(AppEvent::Prepared(Box::new(prepared)));
         });
