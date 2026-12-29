@@ -77,8 +77,18 @@ pub struct MapView {
     pub is_tilted: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContourLines {
+    /// Metres of height between two of them.
+    pub step: f32,
+    /// From 0 to 1.
+    pub opacity: f32,
+}
+
 /// Drawn under the interface.
 pub struct MapLines {
+    /// Drawn with the ground itself, which hides those that are behind it.
+    pub contours: Option<ContourLines>,
     pub view: MapView,
     /// Smaller outlines are left out, in points.
     pub least_outline_size: f32,
@@ -376,6 +386,7 @@ mod tests {
                 colour: Color32::WHITE,
             };
             let map = MapLines {
+                contours: None,
                 view: frame.map_view(),
                 least_outline_size: 4.0,
                 layers: Vec::new(),

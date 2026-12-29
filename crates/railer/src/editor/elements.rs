@@ -2,6 +2,7 @@
 
 use glam::{DVec2, DVec3};
 use railer_sim::format::scenery::{ObjectHeight, SceneryFile, SceneryId};
+use railer_sim::format::terrain_layers::{PathPoint, TerrainGroupId, TerrainShape};
 use railer_sim::format::track::{
     NodeId, NodeKind, Platform, PlatformId, SegmentId, Side, SignId, SignalId, StartPose, TrackFile,
 };
@@ -10,15 +11,27 @@ use serde::{Deserialize, Serialize};
 use super::document::RouteContent;
 use super::layers::Layers;
 use super::survey::{Survey, distance_to_outline, is_inside, nearest_on_line, plan, world};
+use super::terrain_layers::{follows_path, footprint, main_size, visible_layers};
 use super::workspace::Workspace;
+use crate::terrain::path_curve;
 
 pub const TRACK_LAYER: &str = "track";
 pub const SCENERY_LAYER: &str = "scenery";
+pub const TERRAIN_LAYERS_LAYER: &str = "terrain_layers";
 /// Of the signals too.
 pub const SIGNS_LAYER: &str = "signs";
 
 const SEARCH_STEP: f64 = 10.0;
 const REFINEMENT_COUNT: usize = 24;
+/// Metres from its first corner to the ground under the pointer. A tall building seen from low down is
+/// far from that ground.
+const FARTHEST_PICKED_BUILDING: f64 = 800.0;
+/// The same for areas of vegetation, which are larger.
+const FARTHEST_PICKED_AREA: f64 = 5000.0;
+/// Metres in height, between the ground and the place found on it.
+const GROUND_TOLERANCE: f64 = 0.05;
+/// Of one metre, up and down from the last guess, where the ground is steeper than the view.
+const SEARCHED_STEPS: u8 = 50;
 /// Metres from the middle of the track to the edge of a platform, then to its far side.
 pub const PLATFORM_EDGES: (f64, f64) = (1.6, 5.0);
 
@@ -47,8 +60,9 @@ pub enum ElementId {
     Sign(SignId),
     /// A bridge or a tunnel, counted from 0 in the file.
     Structure(usize),
-    /// An object, a building, a vegetation area or a stretch of catenary.
+    /// An object, a building, a vegetation area, a stretch of catenary or a terrain layer.
     Scenery(SceneryId),
+    TerrainGroup(TerrainGroupId),
     SourceFeature {
         source: String,
         feature: String,
@@ -68,8 +82,16 @@ fn priority(element: &ElementId, scenery: &SceneryFile) -> u8 {
         | ElementId::Structure(_) => 3,
         ElementId::Platform(_) => 4,
         ElementId::Scenery(id) if scenery.buildings.iter().any(|building| building.id == *id) => 5,
-        ElementId::Scenery(_) => 6,
-        ElementId::SourceFeature { .. } => 7,
+        ElementId::Scenery(id) => {
+            let mut layers = scenery.terrain_layers.iter();
+            match layers.find(|layer| layer.id == *id) {
+                // A path is thin: it goes before the areas it crosses.
+                Some(layer) if layer.shape.is_path() => 7,
+                Some(_) => 8,
+                None => 6,
+            }
+        }
+        ElementId::TerrainGroup(_) | ElementId::SourceFeature { .. } => 9,
     }
 }
 
@@ -94,6 +116,7 @@ impl ElementId {
             Self::Sign(id) => track.signs.iter().any(|sign| sign.id == *id),
             Self::Structure(index) => *index < track.structures.len(),
             Self::Scenery(id) => scenery.ids().any(|known| known == *id),
+            Self::TerrainGroup(id) => scenery.terrain_groups.iter().any(|group| group.id == *id),
             // Features are only looked for when they are used: there can be thousands.
             Self::SourceFeature { source, .. } => layers.contains(source),
         }
@@ -145,6 +168,13 @@ struct Aim {
 }
 
 impl Aim {
+    /// From the ground under the pointer, in metres.
+    fn is_far_from(&self, corner: [f64; 2], range: f64) -> bool {
+        self.ground.is_some_and(|ground| {
+            ground.distance_squared(DVec2::from_array(corner)) > range * range
+        })
+    }
+
     /// How far a point is from the pointer, 1 being its radius.
     fn offset(&self, point: DVec3) -> f64 {
         match (self.ray, self.ground) {
@@ -159,6 +189,13 @@ impl Aim {
             (None, Some(ground)) => ground.distance(plan(point)) / self.tolerance,
             (None, None) => f64::INFINITY,
         }
+    }
+
+    /// The radius of the pointer there, in metres.
+    fn radius_at(&self, point: DVec3) -> f64 {
+        self.ray.map_or(self.tolerance, |(origin, _)| {
+            origin.distance(point) * self.tolerance
+        })
     }
 
     /// Where the pointer meets a horizontal plane.
@@ -183,6 +220,9 @@ impl Picker<'_> {
         }
         if self.workspace.display(SCENERY_LAYER).is_visible {
             self.pick_scenery(&aim, &mut hits);
+        }
+        if self.workspace.display(TERRAIN_LAYERS_LAYER).is_visible {
+            self.pick_terrain_layers(&aim, &mut hits);
         }
         if self.workspace.display(SIGNS_LAYER).is_visible {
             hits.extend(self.signs().map(|(element, position)| Hit {
@@ -226,15 +266,14 @@ impl Picker<'_> {
                     ground: None,
                     ground_tolerance: 0.0,
                 };
-                // The ground is almost flat: a few corrections are enough.
-                let mut height = nearest_rail_height(self.content, plan(origin));
-                for _ in 0..4 {
-                    aim.ground = aim.at_height(height);
-                    let Some(ground) = aim.ground else { break };
-                    height = self.layers.ground_height(ground).unwrap_or(height);
-                }
+                aim.ground = place_on_ground(
+                    nearest_rail_height(self.content, plan(origin)),
+                    |height| aim.at_height(height),
+                    |place| self.shown_ground_height(place),
+                );
                 if let Some(ground) = aim.ground {
-                    aim.ground_tolerance = origin.distance(world(ground, height)) * aim.tolerance;
+                    let height = self.shown_ground_height(ground);
+                    aim.ground_tolerance = aim.radius_at(world(ground, height));
                 }
                 Some(aim)
             }
@@ -400,7 +439,11 @@ impl Picker<'_> {
                 offset: aim.offset(position),
             });
         }
+        // Asking for the ground under everything on a long route would be felt at each click.
         for building in buildings {
+            if aim.is_far_from(building.footprint[0], FARTHEST_PICKED_BUILDING) {
+                continue;
+            }
             let ground = self.ground_height(DVec2::from_array(building.footprint[0]));
             let heights = [ground + building.height, ground];
             pick_outline(
@@ -412,6 +455,9 @@ impl Picker<'_> {
             );
         }
         for area in vegetation {
+            if aim.is_far_from(area.outline[0], FARTHEST_PICKED_AREA) {
+                continue;
+            }
             let ground = self.ground_height(DVec2::from_array(area.outline[0]));
             let is_in_hole = aim.at_height(ground).is_some_and(|place| {
                 let mut holes = area.holes.iter();
@@ -439,6 +485,68 @@ impl Picker<'_> {
                 });
             }
         }
+    }
+
+    /// Areas are touched inside their outline, paths over their width.
+    fn pick_terrain_layers(&self, aim: &Aim, hits: &mut Vec<Hit>) {
+        for layer in visible_layers(&self.content.scenery) {
+            let element = ElementId::Scenery(layer.id);
+            let TerrainShape::Path { points } = &layer.shape else {
+                let touched = aim
+                    .ground
+                    .filter(|&ground| is_inside(&footprint(&layer.shape), ground));
+                hits.extend(touched.map(|ground| Hit {
+                    element,
+                    position: world(ground, self.shown_ground_height(ground)),
+                    offset: 0.0,
+                }));
+                continue;
+            };
+            let is_far = |point: &PathPoint| aim.is_far_from(point.position, FARTHEST_PICKED_AREA);
+            if points.iter().all(is_far) {
+                continue;
+            }
+            let has_heights =
+                follows_path(layer) && points.iter().all(|point| point.height.is_some());
+            let half_width = main_size(layer) / 2.0;
+            let (curve, _) = path_curve(points);
+            let places: Vec<DVec3> = curve
+                .iter()
+                .map(|place| {
+                    let position = DVec2::new(place.position.x, -place.position.y);
+                    let height = if has_heights {
+                        place.height
+                    } else {
+                        self.shown_ground_height(position)
+                    };
+                    world(position, height)
+                })
+                .collect();
+            let nearest = places
+                .windows(2)
+                .zip(&curve)
+                .map(|(ends, place)| {
+                    let middle = ends[0].midpoint(ends[1]);
+                    let beside = aim.at_height(middle.y).and_then(|ground| {
+                        let (metres, _) = nearest_on_line(&[plan(ends[0]), plan(ends[1])], ground)?;
+                        let beyond = (metres - half_width * place.width_share).max(0.0);
+                        Some(beyond / aim.radius_at(world(ground, middle.y)))
+                    });
+                    // Seen almost from the side, metres of ground are very thin on the screen.
+                    let offset = beside.unwrap_or(f64::INFINITY).min(aim.offset(middle));
+                    (offset, middle)
+                })
+                .min_by(|first, second| first.0.total_cmp(&second.0));
+            hits.extend(nearest.map(|(offset, position)| Hit {
+                element,
+                position,
+                offset,
+            }));
+        }
+    }
+
+    fn shown_ground_height(&self, position: DVec2) -> f64 {
+        shown_ground_height(self.content, self.layers, position)
     }
 
     fn ground_height(&self, position: DVec2) -> f64 {
@@ -475,6 +583,12 @@ impl Picker<'_> {
                 }
             }
             for building in &features.buildings {
+                let is_far = building.footprint.first().is_none_or(|corner| {
+                    aim.is_far_from(corner.to_array(), FARTHEST_PICKED_BUILDING)
+                });
+                if is_far {
+                    continue;
+                }
                 let outline: Vec<[f64; 2]> =
                     building.footprint.iter().map(DVec2::to_array).collect();
                 add(&building.identifier, distance_to_outline(&outline, ground));
@@ -538,6 +652,13 @@ impl Picker<'_> {
             let vegetation = scenery.vegetation.iter();
             elements.extend(vegetation.filter_map(|area| is_in(&area.outline, area.id)));
         }
+        if self.workspace.display(TERRAIN_LAYERS_LAYER).is_visible {
+            elements.extend(
+                visible_layers(scenery)
+                    .filter(|layer| is_outline_inside(&footprint(&layer.shape)))
+                    .map(|layer| ElementId::Scenery(layer.id)),
+            );
+        }
         if self.workspace.display(SIGNS_LAYER).is_visible {
             let signs = self.signs();
             elements.extend(
@@ -567,6 +688,48 @@ fn pick_outline(
         position,
         offset: 0.0,
     }));
+}
+
+/// Where a line of sight meets the ground. `at_height` is where it crosses a horizontal plane, and the
+/// search starts at the height `start`.
+pub fn place_on_ground(
+    start: f64,
+    at_height: impl Fn(f64) -> Option<DVec2>,
+    ground: impl Fn(DVec2) -> f64,
+) -> Option<DVec2> {
+    let mut height = start;
+    let mut place = at_height(height)?;
+    // The ground is almost flat: a few corrections are enough, except along the side of a bank.
+    for _ in 0..4 {
+        let found = ground(place);
+        if (found - height).abs() < GROUND_TOLERANCE {
+            return Some(place);
+        }
+        height = found;
+        place = at_height(height)?;
+    }
+    let is_below = |height: f64| at_height(height).filter(|&place| ground(place) >= height);
+    let steps = (0..=2 * SEARCHED_STEPS).map(|step| height + f64::from(SEARCHED_STEPS - step));
+    let Some(mut low) = steps.into_iter().find(|&height| is_below(height).is_some()) else {
+        return Some(place);
+    };
+    let mut high = low + 1.0;
+    for _ in 0..7 {
+        let middle = f64::midpoint(low, high);
+        if is_below(middle).is_some() {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    at_height(low)
+}
+
+/// Like `ground_height`, with the earthworks of the track, as the 3D view shows it.
+pub fn shown_ground_height(content: &RouteContent, layers: &Layers, position: DVec2) -> f64 {
+    layers
+        .shown_ground_height(position)
+        .unwrap_or_else(|| nearest_rail_height(content, position))
 }
 
 /// The best guess where no source gives the ground is the height of the nearest track.

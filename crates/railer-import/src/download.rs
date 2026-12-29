@@ -164,7 +164,7 @@ impl Downloader {
         for _ in 0..=REDIRECTS {
             self.ensure_not_cancelled().map_err(Failure::Final)?;
             let mut response = self.agent.get(address.as_str()).call().map_err(|error| {
-                let temporary = matches!(error, ureq::Error::Io(_));
+                let temporary = matches!(error, ureq::Error::Io(_) | ureq::Error::Timeout(_));
                 let error = anyhow!("{error}");
                 if temporary {
                     Failure::Temporary(error, None)

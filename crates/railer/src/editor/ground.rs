@@ -1,4 +1,5 @@
-//! The terrain shown in the editor: computed again where the track changes, and after an import.
+//! The terrain shown in the editor, around the place looked at: computed again where the track or the
+//! terrain layers change, and after an import.
 //!
 //! Other threads prepare everything. The one of the frames orders the work, nearest tiles first, and
 //! shows what is ready.
@@ -15,9 +16,10 @@ use std::thread;
 use glam::{DVec2, DVec3};
 use railer_sim::format::scenery::SceneryFile;
 
+use super::saved_ground::SavedGround;
 use super::survey::Survey;
 use crate::renderer::Renderer;
-use crate::terrain::{TILE_SIZE, Terrain, TerrainLoader, TileCoordinates};
+use crate::terrain::{GroundTrack, TILE_SIZE, Terrain, TerrainLoader, TileCoordinates};
 use crate::vegetation::GrassField;
 use planting::{GroundToPlant, NewGround, PlantingOrder, PlantingThreads};
 use route::{PreparedRoute, RouteChange, RouteVersion};
@@ -27,6 +29,14 @@ const TILES_PER_FRAME: usize = 4;
 /// Enough for the planting threads to always have work between two frames. Each one can take tens of
 /// megabytes.
 const MOST_TILES_IN_PROGRESS: usize = 16;
+/// Metres from the place looked at within which tiles are loaded. Beyond, the map only has lines.
+const GROUND_RANGE: f64 = 5000.0;
+/// During a test drive, the driver sees the horizon.
+const DRIVING_GROUND_RANGE: f64 = 12_000.0;
+/// Of the range: beyond, a loaded tile is forgotten. Moving back and forth does not load it again.
+const FORGOTTEN_RANGE_SHARE: f64 = 1.25;
+/// Metres the place looked at moves before the tiles are chosen again.
+const CHOICE_STEP: f64 = 250.0;
 /// Of the ground of the tiles that are planted again: a detailed one, or many distant ones.
 const HEIGHTS_COPIED_PER_FRAME: usize = 500_000;
 /// Metres from the viewer up to which tiles get all their details, and beyond which they lose them.
@@ -40,8 +50,14 @@ const LARGEST_DETAILED_POINT: f64 = TILE_SIZE / 256.0;
 #[derive(Default)]
 pub struct EditorGround {
     pub terrain: Terrain,
+    /// Of the loaded tiles.
+    pub saved_ground: Arc<SavedGround>,
     grass_field: GrassField,
     tiles: BTreeMap<TileCoordinates, ShownTile>,
+    /// Those that are loaded, or on their way.
+    wanted: BTreeSet<TileCoordinates>,
+    /// The place and the range that chose them.
+    choice: Option<(DVec2, f64)>,
     /// Tiles whose plants are out of date.
     outdated: BTreeSet<TileCoordinates>,
     /// By order number, until their result is shown.
@@ -75,6 +91,8 @@ pub struct GroundViewer {
     pub position: DVec3,
     /// Of one point of the screen at the centre of the view. Zero during a test drive.
     pub metres_per_point: f64,
+    /// The place looked at, as x and z in the world.
+    pub focus: DVec2,
 }
 
 impl EditorGround {
@@ -94,8 +112,14 @@ impl EditorGround {
         if is_import_over || self.asked.is_none() {
             self.clear(renderer);
         }
-        self.follow(followed, position);
-        self.start_loading(directory, position, renderer);
+        let range = if viewer.metres_per_point == 0.0 {
+            DRIVING_GROUND_RANGE
+        } else {
+            GROUND_RANGE
+        };
+        self.follow(followed, viewer.focus);
+        self.start_loading(directory, renderer);
+        self.choose_tiles(viewer.focus, range, renderer);
         self.show_finished(renderer);
         self.plant_outdated(position);
         self.plant_loaded(position, shows_details);
@@ -108,8 +132,11 @@ impl EditorGround {
     fn clear(&mut self, renderer: &mut Renderer) {
         renderer.clear_terrain();
         self.terrain = Terrain::default();
+        self.saved_ground.clear();
         self.grass_field = GrassField::default();
         self.tiles.clear();
+        self.wanted.clear();
+        self.choice = None;
         self.outdated.clear();
         self.in_progress.clear();
         self.loader = None;
@@ -118,12 +145,12 @@ impl EditorGround {
 
     /// Prepares one version of the route at a time: the next one is the last of those that came
     /// meanwhile.
-    fn follow(&mut self, followed: &FollowedTrack<'_>, viewer: DVec2) {
+    fn follow(&mut self, followed: &FollowedTrack<'_>, focus: DVec2) {
         if let Some(preparation) = &self.preparation {
             match preparation.try_recv() {
                 Ok(change) => {
                     self.preparation = None;
-                    self.adopt(change, viewer);
+                    self.adopt(change, focus);
                 }
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => {
@@ -143,17 +170,24 @@ impl EditorGround {
         }
     }
 
-    fn adopt(&mut self, change: RouteChange, viewer: DVec2) {
+    fn adopt(&mut self, change: RouteChange, focus: DVec2) {
         let RouteChange {
             route,
             reshaped,
             replanted,
         } = change;
-        if let Some(loader) = &mut self.loader
-            && let Err(error) =
-                loader.change_track(Arc::clone(&route.ground_track), reshaped, viewer)
-        {
-            log::error!("terrain: {error:#}");
+        if let Some(loader) = &mut self.loader {
+            let changed = reshaped.intersection(&self.wanted).copied().collect();
+            if let Err(error) = loader.change_ground(
+                Arc::clone(&route.ground_track),
+                Arc::clone(&route.terrain_layers),
+                changed,
+                focus,
+            ) {
+                log::error!("terrain: {error:#}");
+            }
+            // The tiles of a route without terrain follow its track.
+            self.choice = None;
         }
         let known_tiles = self.tiles.keys().chain(self.in_progress.values());
         self.outdated
@@ -163,19 +197,62 @@ impl EditorGround {
         thread::spawn(move || drop(old));
     }
 
-    fn start_loading(&mut self, directory: &Path, viewer: DVec2, renderer: &Renderer) {
+    fn start_loading(&mut self, directory: &Path, renderer: &Renderer) {
         let Some(route) = &self.route else { return };
         if self.loader.is_some() {
             return;
         }
         let track = Arc::clone(&route.ground_track);
-        match TerrainLoader::new(directory.to_owned(), track, viewer) {
+        let layers = Arc::clone(&route.terrain_layers);
+        match TerrainLoader::new(directory.to_owned(), track, layers) {
             Ok(loader) => {
                 self.loader = Some(loader);
                 self.planting = Some(PlantingThreads::start(&renderer.plant_uploader()));
             }
             Err(error) => log::error!("terrain: {error:#}"),
         }
+    }
+
+    /// Asks for the tiles that came within range, and forgets those that went far.
+    fn choose_tiles(&mut self, focus: DVec2, range: f64, renderer: &mut Renderer) {
+        let is_chosen = self.choice.is_some_and(|(chosen_focus, chosen_range)| {
+            chosen_range == range && chosen_focus.distance(focus) < CHOICE_STEP
+        });
+        let Some(loader) = &mut self.loader else {
+            return;
+        };
+        if is_chosen {
+            return;
+        }
+        self.choice = Some((focus, range));
+        let existing: BTreeSet<TileCoordinates> = loader.tiles().into_iter().collect();
+        let forgotten: Vec<TileCoordinates> = self
+            .wanted
+            .iter()
+            .copied()
+            .filter(|tile| {
+                !existing.contains(tile) || tile.distance_to(focus) > range * FORGOTTEN_RANGE_SHARE
+            })
+            .collect();
+        for tile in &forgotten {
+            self.wanted.remove(tile);
+            self.tiles.remove(tile);
+            self.outdated.remove(tile);
+            self.terrain.remove(*tile);
+            self.saved_ground.remove(*tile);
+            self.grass_field.insert(*tile, None);
+            renderer.remove_terrain_tile(*tile);
+        }
+        // What the planting threads are making for them is ignored.
+        self.in_progress
+            .retain(|_, tile| self.wanted.contains(tile));
+        loader.keep_only(&self.wanted);
+        let added: Vec<TileCoordinates> = existing
+            .into_iter()
+            .filter(|tile| tile.distance_to(focus) <= range && !self.wanted.contains(tile))
+            .collect();
+        self.wanted.extend(&added);
+        loader.request(added, focus);
     }
 
     fn show_finished(&mut self, renderer: &mut Renderer) {
@@ -247,8 +324,11 @@ impl EditorGround {
         let Some(loader) = &mut self.loader else {
             return;
         };
-        for tile in loader.take_ready(room) {
+        for mut tile in loader.take_ready(room) {
             let coordinates = tile.displayed.coordinates;
+            if let Some(natural) = tile.natural.take() {
+                self.saved_ground.insert(coordinates, *natural);
+            }
             let is_detailed = shows_details && coordinates.distance_to(viewer) < DETAIL_DISTANCE;
             self.outdated.remove(&coordinates);
             self.plant(
@@ -301,12 +381,26 @@ impl EditorGround {
         }
     }
 
+    /// Whether the natural ground of the tile is loaded, or will not come.
+    pub fn is_ground_settled(&self, tile: TileCoordinates) -> bool {
+        self.saved_ground.contains(tile)
+            || self
+                .loader
+                .as_ref()
+                .is_some_and(|loader| !loader.is_expected(tile))
+    }
+
+    /// The one that the tiles follow.
+    pub fn ground_track(&self) -> Option<&Arc<GroundTrack>> {
+        self.route.as_ref().map(|route| &route.ground_track)
+    }
+
     pub fn grass(&self) -> Option<(&Terrain, &GrassField)> {
         self.route.as_ref()?;
         Some((&self.terrain, &self.grass_field))
     }
 
-    /// Until the terrain follows the route, and every tile that was loaded is shown.
+    /// Until the terrain follows the route, and every tile within range is shown.
     pub fn is_loading(&self) -> bool {
         self.preparation.is_some()
             || !self.in_progress.is_empty()

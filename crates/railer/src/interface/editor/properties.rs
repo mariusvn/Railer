@@ -9,6 +9,7 @@ use super::fields::{FieldEdit, Fields, PANEL_HEADER_HEIGHT, show_panel_header};
 use super::names::title;
 use super::scenery_properties::{show_scenery, show_source_feature};
 use super::signal_properties::{show_sign, show_signal};
+use super::terrain_properties::{self, show_terrain_group, show_terrain_layers};
 use super::test_drive::TestChoice;
 use super::track_properties::{
     show_gradient, show_layout_element, show_node, show_platform, show_segment, show_structure,
@@ -40,12 +41,15 @@ pub fn show_properties(
         .rect_filled(panel, CornerRadius::ZERO, DARK.window);
     let selection = run.editor.selection().to_vec();
     let shows_earthworks = selection.is_empty() && run.view.mode == Mode::Terrain;
-    let panel_title = match selection.as_slice() {
-        _ if shows_earthworks => "Terrain under the track".to_owned(),
-        [] => "Route".to_owned(),
-        [element] => title(run.editor, element),
-        elements => format!("{} elements selected", elements.len()),
-    };
+    let terrain_title = terrain_properties::panel_title(run.editor);
+    let panel_title = terrain_title
+        .clone()
+        .unwrap_or_else(|| match selection.as_slice() {
+            _ if shows_earthworks => "Terrain under the track".to_owned(),
+            [] => "Route".to_owned(),
+            [element] => title(run.editor, element),
+            elements => format!("{} elements selected", elements.len()),
+        });
     if show_panel_header(ui, panel, &panel_title) {
         run.view.panels.properties = false;
     }
@@ -67,6 +71,7 @@ pub fn show_properties(
                         show_problem(&mut fields, run);
                         show_element(&mut fields, run, element, test);
                     }
+                    _ if terrain_title.is_some() => show_terrain_layers(&mut fields, run),
                     elements => show_several(&mut fields, run, elements),
                 }
             });
@@ -95,6 +100,7 @@ fn show_element(
         ElementId::Sign(id) => show_sign(fields, run, id),
         ElementId::Structure(index) => show_structure(fields, run, index),
         ElementId::Scenery(id) => show_scenery(fields, run, id),
+        ElementId::TerrainGroup(id) => show_terrain_group(fields, run, id),
         ElementId::SourceFeature {
             ref source,
             ref feature,

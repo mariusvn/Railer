@@ -56,6 +56,9 @@ use train_systems::TrainSystemsPanel;
 const VIEW_MARGIN: f32 = 12.0;
 const PANEL_SPACING: f32 = 10.0;
 
+#[cfg(test)]
+pub use style::apply as apply_style;
+
 pub struct Interface {
     context: Context,
     window_state: egui_winit::State,

@@ -11,6 +11,7 @@ use super::line_mesh::visible_share;
 use super::marks::MarkPlace;
 use super::profile::ProfileLine;
 use super::scenery_properties::owned_plants;
+use super::terrain_map::{self, TerrainDrag};
 use super::tool_row::{
     MASTS, MOUNTS, PLANT_MIXES, REDUCED_SPEEDS, SIDES, SIGNAL_KINDS, ToolOptions, sign_kind,
 };
@@ -64,6 +65,13 @@ pub enum MapDrag {
         start: f64,
         end: f64,
     },
+    /// Of terrain layers, or of a handle of one.
+    Terrain(TerrainDrag),
+    /// A terrain rectangle or ellipse being drawn, from where it started.
+    Area {
+        start: DVec2,
+        end: DVec2,
+    },
 }
 
 /// Where the track can be taken to move it.
@@ -96,6 +104,14 @@ impl MapState {
         }
     }
 
+    /// Where the drag of a terrain rectangle or ellipse started, and where it is.
+    pub fn drawn_area(&self) -> Option<(DVec2, DVec2)> {
+        match self.drag {
+            Some(MapDrag::Area { start, end }) => Some((start, end)),
+            _ => None,
+        }
+    }
+
     /// Returns where the pointer is along the line of the profile.
     pub fn handle_pointer(
         &mut self,
@@ -114,7 +130,9 @@ impl MapState {
             }
             if run.view.tool != Tool::Select {
                 ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
-            } else if handle_at(run, frame, pointer).is_some() {
+            } else if handle_at(run, frame, pointer).is_some()
+                || terrain_map::is_over(run, frame, pointer)
+            {
                 ui.ctx().set_cursor_icon(CursorIcon::Move);
             }
             // The options say what a click places.
@@ -144,20 +162,28 @@ impl MapState {
         {
             self.continue_drag(response, run, frame, pointer);
         }
-        if response.drag_stopped()
-            && let Some(MapDrag::Stretch {
-                segment,
-                start,
-                end,
-            }) = self.drag.take()
-        {
-            self.finish_stretch(run, segment, (start.min(end), start.max(end)));
+        if response.drag_stopped() {
+            match self.drag.take() {
+                Some(MapDrag::Stretch {
+                    segment,
+                    start,
+                    end,
+                }) => self.finish_stretch(run, segment, (start.min(end), start.max(end))),
+                Some(MapDrag::Area { start, end }) => {
+                    terrain_map::finish_area(run, &self.options, start, end);
+                }
+                _ => {}
+            }
         }
         if response.clicked()
             && let Some(pointer) = response.interact_pointer_pos()
         {
             let is_added = ui.input(|input| input.modifiers.shift);
-            self.click(run, frame, pointer, is_added);
+            let is_taken =
+                !is_added && terrain_map::click(run, frame, pointer, response.double_clicked());
+            if !is_taken {
+                self.click(run, frame, pointer, is_added);
+            }
         }
 
         let ground = frame.ground(response.hover_pos()?)?;
@@ -179,7 +205,7 @@ impl MapState {
 
     fn begin_drag(
         &self,
-        run: &EditorRun<'_>,
+        run: &mut EditorRun<'_>,
         frame: &ViewFrame,
         origin: Pos2,
         next_gesture: &mut u64,
@@ -206,7 +232,12 @@ impl MapState {
                         height: position.y,
                     };
                 }
-                MapDrag::Pan
+                terrain_map::begin_drag(run, frame, origin, next_gesture)
+                    .map_or(MapDrag::Pan, MapDrag::Terrain)
+            }
+            Tool::TerrainRectangle | Tool::TerrainEllipse => {
+                terrain_map::pointed_ground(run.editor, frame, origin)
+                    .map_or(MapDrag::Pan, |start| MapDrag::Area { start, end: start })
             }
             Tool::Platform | Tool::Catenary => run
                 .overlay
@@ -264,6 +295,7 @@ impl MapState {
                         position: Some((pointed + *offset).to_array()),
                         height: None,
                         heading_degrees: None,
+                        is_always_shown: None,
                     };
                     run.drag(*gesture, command);
                 }
@@ -273,6 +305,14 @@ impl MapState {
                     && let Some(position) = frame.at_height(pointer, line.at(*end).position.y)
                 {
                     *end = line.nearest(position).0;
+                }
+            }
+            Some(MapDrag::Terrain(drag)) => {
+                terrain_map::continue_drag(drag, run, frame, pointer);
+            }
+            Some(MapDrag::Area { end, .. }) => {
+                if let Some(pointed) = terrain_map::pointed_ground(run.editor, frame, pointer) {
+                    *end = pointed;
                 }
             }
             None => {}
@@ -338,7 +378,18 @@ impl MapState {
         match run.view.tool {
             Tool::Select | Tool::GradientPoint | Tool::Bridge | Tool::Tunnel => {
                 let mut hits = marks_at(run, frame, pointer);
-                let others = run.editor.pick(frame.pointer(pointer, PICK_RADIUS));
+                let mut others = run.editor.pick(frame.pointer(pointer, PICK_RADIUS));
+                // Terrain layers are only taken in their function, where they go first.
+                let layers = &run.editor.content().scenery.terrain_layers;
+                let is_layer = |hit: &Hit| {
+                    matches!(hit.element, ElementId::Scenery(id)
+                        if layers.iter().any(|layer| layer.id == id))
+                };
+                if run.view.mode == Mode::Terrain {
+                    others.sort_by_key(|hit| !is_layer(hit));
+                } else {
+                    others.retain(|hit| !is_layer(hit));
+                }
                 // Signals and signs are taken where they are drawn.
                 hits.extend(others.into_iter().filter(|hit| {
                     !matches!(hit.element, ElementId::Signal(_) | ElementId::Sign(_))
@@ -414,7 +465,12 @@ impl MapState {
                     });
                 }
             }
-            Tool::Platform | Tool::Catenary => {}
+            Tool::TerrainPolygon | Tool::TerrainPath => {
+                if let Some(ground) = terrain_map::pointed_ground(run.editor, frame, pointer) {
+                    terrain_map::add_point(&mut self.drawing, ground);
+                }
+            }
+            Tool::Platform | Tool::Catenary | Tool::TerrainRectangle | Tool::TerrainEllipse => {}
         }
     }
 
@@ -482,6 +538,12 @@ impl MapState {
 
     /// Enter ends a track or an outline.
     pub fn finish_drawing(&mut self, run: &mut EditorRun<'_>) {
+        if terrain_map::is_drawing_tool(run.view.tool) {
+            if matches!(run.view.tool, Tool::TerrainPolygon | Tool::TerrainPath) {
+                terrain_map::finish_points(run, &self.options, &mut self.drawing);
+            }
+            return;
+        }
         let points: Vec<[f64; 2]> = self
             .drawing
             .drain(..)
@@ -532,6 +594,7 @@ impl MapState {
                         position: None,
                         height: None,
                         heading_degrees: Some(turned(object.heading_degrees)),
+                        is_always_shown: None,
                     });
                 }
             }

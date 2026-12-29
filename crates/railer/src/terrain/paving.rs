@@ -15,7 +15,9 @@ use std::collections::{BTreeMap, HashMap};
 use anyhow::{Context, ensure};
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec2, Vec2};
+use railer_sim::format::terrain_layers::ClearedKind;
 
+use super::layers::TerrainLayers;
 use super::textures::with_smaller_levels;
 use super::{FINEST_INTERVALS, SAMPLE_SPACING, TILE_SIZE, TileCoordinates};
 use crate::vegetation::{bounds, distance_to_line, edges};
@@ -29,7 +31,7 @@ const LARGEST_WIDTH: f64 = 100.0;
 /// no paving: they are far away, where the aerial image shows it.
 const SIDE: usize = FINEST_INTERVALS;
 /// Metres on each side of an edge within which the distance to it is known. Must match terrain.wgsl.
-const EDGE_REACH: f64 = 4.0;
+pub(super) const EDGE_REACH: f64 = 4.0;
 /// Metres added around each area, so that two neighbours leave no dust between them.
 const AREA_OVERLAP: f64 = 0.3;
 /// The surface of the area is above the number of the road.
@@ -219,8 +221,9 @@ impl Paving {
         Ok(paving)
     }
 
-    /// Nothing when there is none in the tile.
-    pub fn of_tile(&self, tile: TileCoordinates) -> Option<TilePaving> {
+    /// Nothing when there is none in the tile. The layers cut the imported roads and areas, not the
+    /// ground of the structures.
+    pub fn of_tile(&self, tile: TileCoordinates, layers: &TerrainLayers) -> Option<TilePaving> {
         let corner = tile.corner();
         let is_near = |points: &[DVec2], reach: f64| {
             touches(points, corner - reach, corner + TILE_SIZE + reach)
@@ -259,8 +262,29 @@ impl Paving {
         let mut covers = vec![0_u16; SIDE * SIDE];
         draw_roads(&pieces, &mut road_edges, &mut covers);
         let mut area_edges = vec![-EDGE_REACH; SIDE * SIDE];
-        for area in structures.into_iter().chain(areas) {
+        for area in structures {
             draw_area(area, corner, &mut area_edges, &mut covers);
+        }
+        let cleared = layers.cleared_distances(ClearedKind::Roads, tile, SIDE);
+        let under_areas = cleared
+            .as_ref()
+            .map(|_| (area_edges.clone(), covers.clone()));
+        for area in areas {
+            draw_area(area, corner, &mut area_edges, &mut covers);
+        }
+        if let (Some(cleared), Some((structure_edges, structure_covers))) = (cleared, under_areas) {
+            let road_bits = MOST_ROAD_PIECES as u16;
+            for (texel, distance) in cleared.into_iter().enumerate() {
+                road_edges[texel] = road_edges[texel].min(distance);
+                area_edges[texel] = area_edges[texel].min(distance).max(structure_edges[texel]);
+                if distance < structure_edges[texel] {
+                    covers[texel] =
+                        (covers[texel] & road_bits) | (structure_covers[texel] & !road_bits);
+                }
+                if distance <= -EDGE_REACH {
+                    covers[texel] &= !road_bits;
+                }
+            }
         }
 
         let edges = road_edges
@@ -532,6 +556,13 @@ fn for_each_texel_near(start: DVec2, end: DVec2, reach: f64, mut visit: impl FnM
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use railer_sim::format::scenery::{SceneryFile, SceneryId};
+    use railer_sim::format::terrain_layers::{
+        FadeShape, TerrainBox, TerrainEffect, TerrainEffectKind, TerrainLayer, TerrainShape,
+    };
+
     use super::*;
 
     const TILE: TileCoordinates = TileCoordinates { east: 1, south: -1 };
@@ -625,7 +656,7 @@ mod tests {
             surface: GroundSurface::Asphalt,
             rings: vec![outline.map(|(x, y)| corner + DVec2::new(x, y)).to_vec()],
         });
-        let tile = paving.of_tile(TILE).unwrap();
+        let tile = paving.of_tile(TILE, &TerrainLayers::default()).unwrap();
         let surface_at = |x: f64, y: f64| {
             let texel = |metres: f64| (metres / SAMPLE_SPACING) as usize;
             tile.covers[texel(y) * SIDE + texel(x)] >> ROAD_NUMBER_BITS
@@ -635,8 +666,44 @@ mod tests {
     }
 
     #[test]
+    fn a_layer_that_clears_roads_cuts_them_at_its_edge() {
+        let corner = TILE.corner();
+        let layer = TerrainLayer {
+            id: SceneryId(1),
+            name: String::new(),
+            is_visible: true,
+            group: None,
+            shape: TerrainShape::Rectangle(TerrainBox {
+                centre: [corner.x + 200.0, -(corner.y + 100.0)],
+                width: 100.0,
+                length: 50.0,
+                heading_degrees: 0.0,
+            }),
+            effects: vec![TerrainEffect {
+                is_enabled: true,
+                size: 0.0,
+                fade: 0.0,
+                fade_shape: FadeShape::Smooth,
+                unevenness_percent: 0,
+                strength_percent: 100,
+                kind: TerrainEffectKind::Clear {
+                    kinds: vec![ClearedKind::Roads],
+                },
+            }],
+        };
+        let layers = TerrainLayers::new(&SceneryFile {
+            terrain_layers: vec![Arc::new(layer)],
+            ..SceneryFile::default()
+        });
+        let tile = paving().of_tile(TILE, &layers).unwrap();
+        let distance = |x: f64| tile.edge_distance(DVec2::new(x, 100.0));
+        assert!(distance(200.0) < -3.9 && distance(152.0) < -1.5);
+        assert!(distance(148.0) > 1.5 && distance(300.0) > 3.0);
+    }
+
+    #[test]
     fn distances_and_surfaces_are_right_around_the_edges() {
-        let tile = paving().of_tile(TILE).unwrap();
+        let tile = paving().of_tile(TILE, &TerrainLayers::default()).unwrap();
         let cover_at = |x: f64, y: f64| {
             let texel = |metres: f64| (metres / SAMPLE_SPACING) as usize;
             let cover = tile.covers[texel(y) * SIDE + texel(x)];
@@ -677,7 +744,10 @@ mod tests {
         assert_eq!(tile.roads[2].lane_count, 1);
         assert!(
             paving()
-                .of_tile(TileCoordinates { east: 5, south: 5 })
+                .of_tile(
+                    TileCoordinates { east: 5, south: 5 },
+                    &TerrainLayers::default()
+                )
                 .is_none()
         );
     }

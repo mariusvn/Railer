@@ -295,14 +295,14 @@ pub fn grow_patch(patch: PatchCoordinates, ground: &Arc<TileGrass>) -> GrassPatc
             .paving
             .as_ref()
             .is_some_and(|paving| paving.edge_distance(in_tile) > PAVING_OVERGROWTH - reach * 0.6);
-        if is_paved {
+        if is_paved || ground.is_cleared(in_tile, reach * 0.6) {
             continue;
         }
-        let cover = ground.cover_at(in_tile);
+        let (cover, kept) = ground.painted_cover_at(in_tile, reach * 0.6);
         let is_weed = track_distance < GRAVEL_EDGE;
         let chance = if is_weed {
             // A few groups of weeds at the edge of the ballast.
-            0.3 * smooth_step(0.55, 0.75, smooth_noise(position, 3.5, 7) as f32)
+            0.3 * smooth_step(0.55, 0.75, smooth_noise(position, 3.5, 7) as f32) * kept
         } else {
             let from_gravel = smooth_step(GRAVEL_EDGE as f32, 7.0, track_distance as f32);
             clustered(cover.density, position) * (0.45 + 0.55 * from_gravel)

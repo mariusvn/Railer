@@ -8,9 +8,12 @@ use railer_import::{
     Area, ElevationContent, ElevationGrid, ImportedFeatures, KilometreReference, Source, SourceKind,
 };
 use railer_sim::format::route::SourceCredit;
+use railer_sim::format::scenery::SceneryFile;
 
+use super::has_same_terrain_layers;
+use super::saved_ground::SavedGround;
 use super::survey::nearest_on_line;
-use crate::terrain::TileCoordinates;
+use crate::terrain::{GroundTrack, TerrainLayers, TileCoordinates, TrackGround};
 
 /// The grids of the bare ground on each tile, in the order in which they are asked for a height.
 type GroundTiles = BTreeMap<TileCoordinates, Vec<(Arc<Layer>, usize)>>;
@@ -41,6 +44,18 @@ pub struct Layers {
     layers: BTreeMap<String, Arc<Layer>>,
     kilometre_lines: Arc<Vec<KilometreLine>>,
     ground_tiles: Arc<GroundTiles>,
+    /// Where these have nothing.
+    pub saved_ground: Arc<SavedGround>,
+    /// The last of its tiles that `track_revision` counts.
+    last_arrival: u64,
+    /// Changes of the ground made by the author, applied to every height.
+    pub terrain_layers: Arc<TerrainLayers>,
+    /// The scenery from which `terrain_layers` was made.
+    shaped_by: Arc<SceneryFile>,
+    /// Of the track that the 3D view shows, once it is known.
+    track_ground: Option<Arc<TrackGround>>,
+    /// Changes with `track_ground` and `saved_ground`.
+    pub track_revision: u64,
 }
 
 struct KilometreLine {
@@ -124,14 +139,85 @@ impl Layers {
             .unwrap_or_default()
     }
 
-    /// `None` where no source has data.
-    pub fn ground_height(&self, position: DVec2) -> Option<f64> {
-        let tile = TileCoordinates::containing(DVec2::new(position.x, -position.y));
-        let grids = self.ground_tiles.get(&tile)?;
-        grids.iter().find_map(|(layer, index)| match &layer.data {
-            LayerData::Elevation(grids) => height_in(&grids[*index], position),
-            _ => None,
+    /// Returns whether the terrain layers of the scenery changed.
+    pub fn follow_terrain_layers(&mut self, scenery: &Arc<SceneryFile>) -> bool {
+        if has_same_terrain_layers(&self.shaped_by, scenery) {
+            return false;
+        }
+        self.terrain_layers = Arc::new(TerrainLayers::new(scenery));
+        self.shaped_by = Arc::clone(scenery);
+        true
+    }
+
+    /// The track whose earthworks `shown_ground_height` follows.
+    pub fn follow_track(&mut self, track: &Arc<GroundTrack>) {
+        let known = self.track_ground.as_ref();
+        if known.is_none_or(|known| !Arc::ptr_eq(&known.track, track)) {
+            self.track_ground = Some(Arc::new(TrackGround::new(Arc::clone(track))));
+            self.track_revision += 1;
+        }
+    }
+
+    /// Once per frame.
+    pub fn follow_saved_ground(&mut self, saved_ground: &Arc<SavedGround>) {
+        let last_arrival = saved_ground.last_arrival();
+        if !Arc::ptr_eq(&self.saved_ground, saved_ground) || self.last_arrival != last_arrival {
+            self.saved_ground = Arc::clone(saved_ground);
+            self.last_arrival = last_arrival;
+            self.track_revision += 1;
+        }
+    }
+
+    /// For answers that must not depend on where the camera is.
+    pub fn without_saved_ground(&self) -> Self {
+        Self {
+            saved_ground: Arc::default(),
+            ..self.clone()
+        }
+    }
+
+    /// With the terrain layers and the earthworks of the track, as the 3D view shows it. `None` where
+    /// no source has data.
+    pub fn shown_ground_height(&self, position: DVec2) -> Option<f64> {
+        self.shown_ground_height_with(&self.terrain_layers, position)
+    }
+
+    /// The same, if these were the terrain layers.
+    pub fn shown_ground_height_with(
+        &self,
+        terrain_layers: &TerrainLayers,
+        position: DVec2,
+    ) -> Option<f64> {
+        let imported = self.imported_ground_height(position)?;
+        let place = DVec2::new(position.x, -position.y);
+        Some(match &self.track_ground {
+            Some(track) => track.height_at(terrain_layers, place, imported),
+            None => terrain_layers.height_at(place, imported),
         })
+    }
+
+    /// With the terrain layers, before the track. `None` where no source has data.
+    pub fn ground_height(&self, position: DVec2) -> Option<f64> {
+        let imported = self.imported_ground_height(position)?;
+        let place = DVec2::new(position.x, -position.y);
+        Some(self.terrain_layers.height_at(place, imported))
+    }
+
+    /// Without the terrain layers. `None` where no source has data and the terrain is not loaded.
+    pub fn imported_ground_height(&self, position: DVec2) -> Option<f64> {
+        let place = DVec2::new(position.x, -position.y);
+        let grids = self.ground_tiles.get(&TileCoordinates::containing(place));
+        let mut heights =
+            grids
+                .into_iter()
+                .flatten()
+                .filter_map(|(layer, index)| match &layer.data {
+                    LayerData::Elevation(grids) => height_in(&grids[*index], position),
+                    _ => None,
+                });
+        heights
+            .next()
+            .or_else(|| self.saved_ground.height_at(place))
     }
 
     /// On the nearest line, or on the main one in a station.

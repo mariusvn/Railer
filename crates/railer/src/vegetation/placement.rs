@@ -12,6 +12,7 @@ use std::sync::Arc;
 use bytemuck::{Pod, Zeroable};
 use glam::DVec2;
 use railer_sim::format::scenery::{GeneratedBuilding, VegetationArea};
+use railer_sim::format::terrain_layers::ClearedKind;
 
 use super::grass::GRASS_CORRIDOR;
 use super::grass_cover::{GroundPhoto, TOWN_REACH, TileGrass, town_shares};
@@ -19,7 +20,7 @@ use super::noise::{RandomValues, hash, smooth_noise};
 use super::obstacles::{Obstacles, bounds, edges, is_surrounded, to_world};
 use super::species::{KINDS, PlantKind, SPECIES, first_variant, species_index};
 use crate::terrain::{
-    DisplayedTile, TILE_SIZE, TOWN_SIDE, TileCoordinates, TilePaving, finest_level,
+    DisplayedTile, TILE_SIZE, TOWN_SIDE, TerrainLayers, TileCoordinates, TilePaving, finest_level,
 };
 
 /// Along one side of a tile. Cells are what the renderer draws or skips at once.
@@ -118,7 +119,9 @@ pub(super) struct PlantedArea {
 pub struct Planter {
     /// Where an imported area is under another one, the first of the list is planted.
     areas: Arc<[Arc<PlantedArea>]>,
-    obstacles: Obstacles,
+    obstacles: Arc<Obstacles>,
+    /// What they clear has no plants and no grass, and their paint changes the grass.
+    layers: Arc<TerrainLayers>,
 }
 
 /// What a change of the route touches.
@@ -143,7 +146,20 @@ impl Planter {
 
     /// For another version of the same route. The areas that did not change are shared.
     pub fn renewed(&self, areas: &[Arc<VegetationArea>], obstacles: Obstacles) -> Self {
-        Self::with_known_areas(areas, obstacles, &self.areas)
+        Self {
+            layers: Arc::clone(&self.layers),
+            ..Self::with_known_areas(areas, obstacles, &self.areas)
+        }
+    }
+
+    /// The same plants with other terrain layers. `changed_tiles` does not see them: the tiles that
+    /// they change are loaded again.
+    pub fn with_layers(&self, layers: Arc<TerrainLayers>) -> Self {
+        Self {
+            areas: Arc::clone(&self.areas),
+            obstacles: Arc::clone(&self.obstacles),
+            layers,
+        }
     }
 
     fn with_known_areas(
@@ -185,7 +201,8 @@ impl Planter {
         });
         Self {
             areas: planted.into_iter().map(|(_, area)| area).collect(),
-            obstacles,
+            obstacles: Arc::new(obstacles),
+            layers: Arc::default(),
         }
     }
 
@@ -219,6 +236,10 @@ impl Planter {
                 .collect()
         };
         let has_low_plants = self.has_low_plants(tile.coordinates);
+        let clearing = self
+            .layers
+            .has_clearing(ClearedKind::Plants)
+            .then_some(&*self.layers);
 
         let mut plants = Vec::new();
         for (index, area) in areas.iter().enumerate() {
@@ -240,7 +261,14 @@ impl Planter {
                 }
                 area.candidates(group, group_index, low, high, |candidate| {
                     if is_planted(candidate.species) {
-                        plants.extend(place(candidate, area, &covering, tile, &cell_obstacles));
+                        plants.extend(place(
+                            candidate,
+                            area,
+                            &covering,
+                            tile,
+                            &cell_obstacles,
+                            clearing,
+                        ));
                     }
                 });
             }
@@ -248,7 +276,8 @@ impl Planter {
         let (instances, cells) = sort_into_cells(plants);
         let grass = self.has_grass(tile.coordinates).then(|| {
             let obstacles = self.obstacles.near(corner, corner + TILE_SIZE, TOWN_REACH);
-            Arc::new(TileGrass::new(tile, photo, obstacles, areas))
+            let layers = Arc::clone(&self.layers);
+            Arc::new(TileGrass::new(tile, photo, obstacles, areas, layers))
         });
         TilePlants {
             coordinates: tile.coordinates,
@@ -597,13 +626,15 @@ fn clumping(position: DVec2, seed: i64) -> f64 {
 }
 
 /// Nothing when it falls in another tile, out of the area, in one that covers it, in water, on
-/// paved ground or on an obstacle. There are obstacles for each cell of the tile.
+/// paved ground, on an obstacle or where `clearing` removes plants. There are obstacles for each cell
+/// of the tile.
 fn place(
     candidate: Candidate,
     area: &PlantedArea,
     covering: &[&PlantedArea],
     tile: &DisplayedTile,
     obstacles: &[Obstacles],
+    clearing: Option<&TerrainLayers>,
 ) -> Option<PlantInstance> {
     let Candidate {
         position,
@@ -631,6 +662,7 @@ fn place(
     if water_depth(tile, position) > species.deepest_water
         || !obstacles[row * PLANT_CELLS_PER_SIDE + column]
             .is_free(position, species.crown_radius * scale)
+        || clearing.is_some_and(|layers| layers.clears(ClearedKind::Plants, position))
     {
         return None;
     }

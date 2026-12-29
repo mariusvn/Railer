@@ -10,7 +10,7 @@ use super::grass::grow_patch;
 use super::species::{KINDS, first_variant, species_index};
 use super::*;
 use crate::terrain::tests::{displayed_tile, test_route};
-use crate::terrain::{AerialImage, TILE_SIZE, TileCoordinates};
+use crate::terrain::{AerialImage, TILE_SIZE, TerrainLayers, TileCoordinates};
 
 const TILES_AROUND_ORIGIN: [TileCoordinates; 4] = [
     TileCoordinates {
@@ -55,7 +55,7 @@ fn test_vegetation() -> Vec<Arc<VegetationArea>> {
         "/../../content/routes/test_route/scenery.ron"
     );
     let scenery: SceneryFile = read_file(Path::new(path)).unwrap();
-    scenery.vegetation
+    scenery.vegetation.to_vec()
 }
 
 #[test]
@@ -153,6 +153,39 @@ fn imported_areas_share_the_ground_and_keep_their_holes() {
 }
 
 #[test]
+fn a_cleared_path_removes_its_plants_and_leaves_the_others() {
+    let scenery: SceneryFile = parse(
+        "(version: 1, vegetation: [
+            (id: 1, outline: [(-400, -100), (-200, -100), (-200, 100), (-400, 100)], plants: [\"garrigue\"], plants_per_hectare: 500),
+        ], terrain_layers: [
+            (id: 2, name: \"Lane\", shape: path(points: [(position: (-500, 0)), (position: (-100, 0))]),
+                effects: [(size: 10, kind: clear(kinds: [plants]))]),
+        ])",
+    )
+    .unwrap();
+    let planter = Planter::new(&scenery.vegetation, Obstacles::default());
+    let before = plant_everything(&planter);
+    let cleared = planter.with_layers(Arc::new(TerrainLayers::new(&scenery)));
+    let after = plant_everything(&cleared);
+
+    assert!(after.len() < before.len());
+    // The places of plants are rounded to 2 cm.
+    for plant in &after {
+        assert!(
+            plant.0.y.abs() > 4.98 && before.contains(plant),
+            "{}",
+            plant.0
+        );
+    }
+    for plant in before
+        .iter()
+        .filter(|(position, _)| position.y.abs() > 5.02)
+    {
+        assert!(after.contains(plant), "{}", plant.0);
+    }
+}
+
+#[test]
 fn every_plant_of_the_sources_exists() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -226,7 +259,7 @@ fn a_change_only_touches_the_tiles_where_plants_change() {
     let mut with_building = old_scenery.clone();
     with_building
         .buildings
-        .extend(scenery("").buildings.into_iter().map(|mut building| {
+        .extend(scenery("").buildings.iter().cloned().map(|mut building| {
             let moved = Arc::make_mut(&mut building);
             moved.footprint = vec![
                 [500.0, 500.0],

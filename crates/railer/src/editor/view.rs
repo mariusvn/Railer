@@ -1,6 +1,7 @@
 //! Where the author looks at the route from, what the interface of the editor shows, and what it can
 //! ask for. The control API changes the same values.
 
+use std::collections::BTreeSet;
 use std::f64::consts::{FRAC_PI_2, TAU};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
@@ -9,6 +10,7 @@ use std::time::Instant;
 use anyhow::Context;
 use egui::{Pos2, Rect, Vec2, vec2};
 use glam::{DQuat, DVec2, DVec3};
+use railer_sim::format::terrain_layers::{TerrainGroupId, TerrainLayer};
 use railer_sim::format::track::{LayoutElement, ProfileElement, SegmentId};
 use serde::{Deserialize, Serialize};
 
@@ -371,6 +373,10 @@ pub enum Tool {
     Platform,
     Vegetation,
     Catenary,
+    TerrainRectangle,
+    TerrainEllipse,
+    TerrainPolygon,
+    TerrainPath,
 }
 
 impl Mode {
@@ -391,7 +397,13 @@ impl Mode {
                 Tool::Bridge,
                 Tool::Tunnel,
             ],
-            Self::Terrain => &[Tool::Select],
+            Self::Terrain => &[
+                Tool::Select,
+                Tool::TerrainRectangle,
+                Tool::TerrainEllipse,
+                Tool::TerrainPolygon,
+                Tool::TerrainPath,
+            ],
             Self::Scenery => &[
                 Tool::Select,
                 Tool::Object,
@@ -421,6 +433,29 @@ pub struct ProfileDisplay {
     pub end: f64,
     /// The largest that fits when missing.
     pub vertical_scale: Option<u32>,
+}
+
+/// What is shown of the terrain layers, beside the selection.
+#[derive(Clone, Debug, Serialize)]
+pub struct TerrainDisplay {
+    /// The effect whose settings are open, in the only selected layer.
+    pub open_effect: Option<usize>,
+    /// Of the path of the only selected layer.
+    pub chosen_point: Option<usize>,
+    pub closed_groups: BTreeSet<TerrainGroupId>,
+    /// The map is seen from too far for the materials: painted places are drawn over the photo.
+    pub shows_paint: bool,
+}
+
+impl Default for TerrainDisplay {
+    fn default() -> Self {
+        Self {
+            open_effect: Some(0),
+            chosen_point: None,
+            closed_groups: BTreeSet::new(),
+            shows_paint: true,
+        }
+    }
 }
 
 /// Opened over the rest.
@@ -461,6 +496,7 @@ pub struct EditorView {
     /// The one whose details are shown.
     pub current_layer: Option<String>,
     pub profile: ProfileDisplay,
+    pub terrain: TerrainDisplay,
     pub window: Option<EditorWindow>,
     /// Chosen in the list, until something else is selected or changed.
     pub shown_problem: Option<Problem>,
@@ -494,6 +530,7 @@ impl Default for EditorView {
                 end: 1000.0,
                 vertical_scale: None,
             },
+            terrain: TerrainDisplay::default(),
             window: None,
             shown_problem: None,
             message: String::new(),
@@ -569,6 +606,15 @@ impl Editor {
         &self.selection
     }
 
+    /// The only selected element, when it is a terrain layer.
+    pub fn selected_terrain_layer(&self) -> Option<&Arc<TerrainLayer>> {
+        let [ElementId::Scenery(id)] = self.selection.as_slice() else {
+            return None;
+        };
+        let layers = &self.content().scenery.terrain_layers;
+        layers.iter().find(|layer| layer.id == *id)
+    }
+
     pub fn undo_name(&self) -> Option<&str> {
         self.document.undo_name()
     }
@@ -620,11 +666,20 @@ impl Editor {
     }
 
     /// Returns what to tell the author.
-    fn apply_and_select(&mut self, request: &ApplyRequest) -> anyhow::Result<String> {
+    pub(super) fn select_from_interface(&mut self, elements: Vec<ElementId>) -> anyhow::Result<()> {
+        self.view.shown_problem = None;
+        if elements != self.selection {
+            self.view.terrain.open_effect = Some(0);
+            self.view.terrain.chosen_point = None;
+        }
+        self.select(elements)
+    }
+
+    pub(super) fn apply_and_select(&mut self, request: &ApplyRequest) -> anyhow::Result<String> {
         let outcome = self.apply(request)?;
         self.view.shown_problem = None;
         if !outcome.created.is_empty() {
-            self.select(outcome.created)?;
+            self.select_from_interface(outcome.created)?;
         } else if let Some(element) = request
             .commands
             .last()
@@ -759,8 +814,7 @@ impl GameState {
             }
             EditorAction::Recover { is_accepted } => editor.recover(is_accepted).map(|()| nothing),
             EditorAction::Select(elements) => {
-                editor.view.shown_problem = None;
-                editor.select(elements).map(|()| nothing)
+                editor.select_from_interface(elements).map(|()| nothing)
             }
             EditorAction::ShowProblem(problem) => editor.show_problem(*problem).map(|()| nothing),
             EditorAction::DisplayLayer(layer, display) => {

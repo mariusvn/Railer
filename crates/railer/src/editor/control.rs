@@ -4,7 +4,9 @@ use glam::DVec2;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::elements::{ElementId, Pointer, SCENERY_LAYER, SIGNS_LAYER, TRACK_LAYER};
+use super::elements::{
+    ElementId, Pointer, SCENERY_LAYER, SIGNS_LAYER, TERRAIN_LAYERS_LAYER, TRACK_LAYER,
+};
 use super::import::{ImportJob, ImportPlan};
 use super::layers::found_text;
 use super::problems::{Problem, Severity};
@@ -19,12 +21,13 @@ use crate::control::commands::{
 };
 
 /// Layers of the route itself, above those of the sources.
-pub const ROUTE_LAYERS: [&str; 5] = [
+pub const ROUTE_LAYERS: [&str; 6] = [
     TRACK_LAYER,
     "terrain",
     SCENERY_LAYER,
     SIGNS_LAYER,
     "kilometre_points",
+    TERRAIN_LAYERS_LAYER,
 ];
 
 pub static EDITOR_COMMANDS: &[Command] = &[
@@ -55,15 +58,15 @@ pub static EDITOR_COMMANDS: &[Command] = &[
     Command {
         method: "POST",
         path: "/editor/apply",
-        query_parameters: &[],
-        description: "Changes the route. Fields: commands (applied together: all or none, in one undo step), and if needed name (of that step) and gesture (the same number during a whole drag: each request then replaces the previous one). Distances are in metres from the start of the segment, positions are [east, north]. Commands: rename_route (name), lay_from_sources (line), draw_track (points), add_parallel_track (segment, spacing), insert_switch (segment, distance, is_forward, side: Left or Right, turnout_radius, length), swap_switch_branches (node), cut_segment (segment, distance), join_segments (first, second), move_track_point (segment, distance, position), set_arc_radius (segment, element, radius), set_transition_length (segment, element, length), set_gradient (segment, start_distance, end_distance, per_mille), set_cant (segment, points: distance and millimetres), set_speed_limit (segment, start_distance, end_distance, kilometres_per_hour or null), set_structure (segment, start_distance, end_distance, kind: Bridge, Tunnel or null), add_platform (segment, start_distance, end_distance, side, station, track, height), change_platform (platform, and the fields to change: is_furnished false removes the lamp posts, benches and signs), add_signal (kind: Block, ProtectedStop or Shunting, segment, distance, direction: Forward or Backward along the segment, mount: Left, Right or Above as its driver sees it, and if needed name and shows_reduced_speed), change_signal (signal, and the fields to change: shows_reduced_speed 0 removes its lamps), add_sign (kind: {\"SpeedAnnounced\":90}, {\"SpeedStarts\":90}, ZoneStarts, ZoneEnds, StopBoard or {\"Plate\":\"G\"}, segment, distance, direction, mount), change_sign (sign, and the fields to change), set_earthworks (earthworks: slope_degrees, shoulder, ballast), add_object (model, position, height: {\"AboveGround\":{\"metres\":0}} or Absolute, heading_degrees), change_object (object, and the fields to change), move_object_to_footprint (object), import_buildings, import_vegetation, import_signals (adds those that are not there yet), add_building (footprint, height), change_building (building, footprint, height), add_vegetation (outline, plants, plants_per_hectare), change_vegetation (area, and the fields to change), add_catenary (segment, start_distance, end_distance, masts: concrete or steel_portal), change_catenary (catenary, start_distance, end_distance, masts), delete (elements, as in the selection).",
+        query_parameters: &["wait"],
+        description: "Changes the route, and waits for the track to be drawn again, unless ?wait=false, which feels like the mouse. Fields: commands (applied together: all or none, in one undo step), and if needed name (of that step) and gesture (the same number during a whole drag: each request then replaces the previous one). Distances are in metres from the start of the segment, positions are [east, north]. Commands: rename_route (name), lay_from_sources (line), draw_track (points), add_parallel_track (segment, spacing), insert_switch (segment, distance, is_forward, side: Left or Right, turnout_radius, length), swap_switch_branches (node), cut_segment (segment, distance), join_segments (first, second), move_track_point (segment, distance, position), set_arc_radius (segment, element, radius), set_transition_length (segment, element, length), set_gradient (segment, start_distance, end_distance, per_mille), set_cant (segment, points: distance and millimetres), set_speed_limit (segment, start_distance, end_distance, kilometres_per_hour or null), set_structure (segment, start_distance, end_distance, kind: Bridge, Tunnel or null), add_platform (segment, start_distance, end_distance, side, station, track, height), change_platform (platform, and the fields to change: is_furnished false removes the lamp posts, benches and signs), add_signal (kind: Block, ProtectedStop or Shunting, segment, distance, direction: Forward or Backward along the segment, mount: Left, Right or Above as its driver sees it, and if needed name and shows_reduced_speed), change_signal (signal, and the fields to change: shows_reduced_speed 0 removes its lamps), add_sign (kind: {\"SpeedAnnounced\":90}, {\"SpeedStarts\":90}, ZoneStarts, ZoneEnds, StopBoard or {\"Plate\":\"G\"}, segment, distance, direction, mount), change_sign (sign, and the fields to change), set_earthworks (earthworks: slope_degrees, shoulder, ballast), add_object (model, position, height: {\"AboveGround\":{\"metres\":0}} or Absolute, heading_degrees), change_object (object, and the fields to change), move_object_to_footprint (object), import_buildings, import_vegetation, import_signals (adds those that are not there yet), add_building (footprint, height), change_building (building, footprint, height), add_vegetation (outline, plants, plants_per_hectare), change_vegetation (area, and the fields to change), add_catenary (segment, start_distance, end_distance, masts: concrete or steel_portal), change_catenary (catenary, start_distance, end_distance, masts), add_terrain_layer (name, shape, effects, and if needed group), change_terrain_layer (layer, and the fields to change: name, is_visible, shape, effects, the last two replaced whole), move_terrain_layers (layers, before: layer they go just above, at the bottom without it, group: their group afterwards, none when null), group_terrain_layers (layers, name), ungroup_terrain_layers (group), change_terrain_group (group, name, is_visible), copy_terrain_layers (layers, offset: [east, north] in metres), delete (elements, as in the selection: terrain_group takes its layers with it). Terrain layers are listed from the top, which wins. shape: {\"rectangle\":{\"centre\":[0,0],\"width\":20,\"length\":30,\"heading_degrees\":0}}, ellipse with the same fields, {\"polygon\":{\"points\":[[0,0],[9,0],[9,9]],\"is_curved\":false}} or {\"path\":{\"points\":[{\"position\":[0,0],\"height\":12,\"width_share\":1}]}} (height: the ground when missing). effects: a list of {kind, size, fade, fade_shape: smooth or straight, unevenness_percent, strength_percent, is_enabled}. size is the whole width along a path, and the metres added around any other shape (negative to stay inside); fade is in metres beyond it. kind: {\"height\":{\"change\":{\"raise_by\":{\"metres\":2}}, {\"flatten_at\":{\"height\":50}} or \"follow_path\" (paths only), \"earth\":fill_and_dig, only_fill or only_dig, \"over_track\":false (true: applied after the earthworks of the track, except under the ballast)}}, {\"paint\":{\"material\":dry_grass, garrigue_soil, limestone, sand, salt_marsh, field_soil, gravel, asphalt, old_asphalt, concrete_slabs or paving_stones,\"covers_roads\":false}} or {\"clear\":{\"kinds\":[grass, plants, buildings, objects, roads]}}. A path levelled over 4 m and cleared over 5 m: {\"command\":\"add_terrain_layer\",\"name\":\"Lane\",\"shape\":{\"path\":{\"points\":[{\"position\":[0,0]},{\"position\":[40,10]}]}},\"effects\":[{\"size\":4,\"fade\":2,\"kind\":{\"height\":{\"change\":\"follow_path\"}}},{\"size\":5,\"kind\":{\"clear\":{\"kinds\":[\"grass\",\"plants\"]}}}]}.",
         example_arguments: r#"-d '{"commands":[{"command":"cut_segment","segment":1,"distance":120}]}'"#,
         handler: apply,
     },
     Command {
         method: "POST",
         path: "/editor/undo",
-        query_parameters: &[],
+        query_parameters: &["wait"],
         description: "Undoes the last change.",
         example_arguments: "-X POST",
         handler: undo,
@@ -71,7 +74,7 @@ pub static EDITOR_COMMANDS: &[Command] = &[
     Command {
         method: "POST",
         path: "/editor/redo",
-        query_parameters: &[],
+        query_parameters: &["wait"],
         description: "Does again what was undone.",
         example_arguments: "-X POST",
         handler: redo,
@@ -104,7 +107,7 @@ pub static EDITOR_COMMANDS: &[Command] = &[
         method: "POST",
         path: "/editor/select",
         query_parameters: &[],
-        description: "Changes the selection. One field: elements (a list of {\"segment\":1}, {\"layout_element\":{\"segment\":1,\"index\":0}}, profile_element and handle in the same way, {\"node\":1}, {\"platform\":1}, {\"signal\":1}, {\"sign\":1}, {\"structure\":0}, {\"scenery\":1}, {\"source_feature\":{\"source\":\"osm_railway\",\"feature\":\"way/1\"}}), or inside (corners [[east, north], ...] of a shape: what is entirely in it).",
+        description: "Changes the selection. One field: elements (a list of {\"segment\":1}, {\"layout_element\":{\"segment\":1,\"index\":0}}, profile_element and handle in the same way, {\"node\":1}, {\"platform\":1}, {\"signal\":1}, {\"sign\":1}, {\"structure\":0}, {\"scenery\":1} (terrain layers included), {\"terrain_group\":1}, {\"source_feature\":{\"source\":\"osm_railway\",\"feature\":\"way/1\"}}), or inside (corners [[east, north], ...] of a shape: what is entirely in it).",
         example_arguments: r#"-d '{"elements":[{"segment":1}]}'"#,
         handler: select,
     },
@@ -120,7 +123,7 @@ pub static EDITOR_COMMANDS: &[Command] = &[
         method: "POST",
         path: "/editor/layer",
         query_parameters: &[],
-        description: "Shows, hides or fades a layer: track, terrain, scenery, signs (with the signals), kilometre_points, or the id of an imported source. Hidden layers cannot be picked. Fields, all needed: layer, is_visible, opacity_percent.",
+        description: "Shows, hides or fades a layer: track, terrain, scenery, signs (with the signals), kilometre_points, terrain_layers, or the id of an imported source. Hidden layers cannot be picked. Fields, all needed: layer, is_visible, opacity_percent.",
         example_arguments: r#"-d '{"layer":"osm_railway","is_visible":true,"opacity_percent":80}'"#,
         handler: display_layer,
     },
@@ -128,7 +131,7 @@ pub static EDITOR_COMMANDS: &[Command] = &[
         method: "POST",
         path: "/editor/import/plan",
         query_parameters: &[],
-        description: "Prepares an import and lists the servers it would contact, with the size expected from each. Nothing is sent. Fields: source_file (of content/sources), first_point and second_point ([latitude, longitude]), and if needed margin_metres (features around the two points, 1000), corridor_metres (detailed ground and photos on each side of the track, 1000), horizon_metres (distant terrain and water, 15000) and sources (ids, all of them otherwise). To replace the terrain, ask for the ground, the distant ground and the water together.",
+        description: "Prepares an import and lists the servers it would contact, with the size expected from each. Nothing is sent. Fields: source_file (of content/sources), first_point and second_point ([latitude, longitude]), and if needed margin_metres (features around the two points, 1000), corridor_metres (ground and photos of medium detail on each side of the track, 1000: the finest ones stop at 300), horizon_metres (distant terrain and water, 15000) and sources (ids, all of them otherwise). To replace the terrain, ask for the ground, the distant ground and the water together.",
         example_arguments: r#"-d '{"source_file":"france","first_point":[43.44488,3.75896],"second_point":[43.4128,3.69661],"margin_metres":1000}'"#,
         handler: plan_import,
     },
@@ -193,7 +196,12 @@ pub fn edited(game: &mut RunningGame) -> Result<&mut Editor, ControlError> {
 
 /// The scene is updated too, so that a screenshot shows the result even without a new frame.
 fn editor_reply(game: &mut RunningGame) -> CommandResult {
-    game.state.draw_editor(true, &mut game.renderer);
+    editor_reply_after(game, true)
+}
+
+/// `is_waiting` for the track near the view to be drawn again.
+fn editor_reply_after(game: &mut RunningGame, is_waiting: bool) -> CommandResult {
+    game.state.draw_editor(is_waiting, &mut game.renderer);
     game.state.update_view(std::time::Duration::ZERO);
     let description = describe_editor(edited(game)?);
     Ok(CommandOutput::Json(json!({ "editor": description })))
@@ -230,11 +238,14 @@ fn describe_editor(editor: &Editor) -> Value {
         "objects": content.scenery.objects.len(),
         "buildings": content.scenery.buildings.len(),
         "vegetation": content.scenery.vegetation.len(),
+        "terrain_layers": content.scenery.terrain_layers.len(),
+        "terrain_groups": content.scenery.terrain_groups.len(),
         "missing_warning": editor.missing_warning(),
         "problems": { "errors": error_count, "warnings": editor.problems().len() - error_count },
         "layers": describe_layers(editor),
         "is_importing": editor.import.as_ref().is_some_and(|job| !job.is_finished),
-        "is_loading_terrain": editor.ground.is_loading(),
+        "is_loading_terrain": editor.ground.is_loading() || editor.is_drawing(),
+        "is_loading_buildings": editor.is_busy(),
         "is_testing": editor.camera_before_test.is_some(),
         "work_to_recover_age_seconds": recovery_age,
         "files_changed_on_disk": changed_files,
@@ -275,7 +286,8 @@ fn open(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
 }
 
 fn describe(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
-    editor_reply(game)
+    // Reading the state must not hold back the next image.
+    editor_reply_after(game, false)
 }
 
 fn describe_content(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
@@ -294,24 +306,32 @@ fn describe_content(input: &CommandInput, game: &mut RunningGame) -> CommandResu
     }))
 }
 
+fn is_waiting(input: &CommandInput) -> Result<bool, ControlError> {
+    match input.query.first().map(|(_, value)| value.as_str()) {
+        None | Some("true") => Ok(true),
+        Some("false") => Ok(false),
+        Some(_) => Err(ControlError::new(400, "wait: expected true or false")),
+    }
+}
+
 fn apply(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
     let request: ApplyRequest = parse_body(input)?;
     let outcome = edited(game)?.apply(&request).map_err(refused)?;
-    let CommandOutput::Json(mut reply) = editor_reply(game)? else {
+    let CommandOutput::Json(mut reply) = editor_reply_after(game, is_waiting(input)?)? else {
         unreachable!("the state of the editor is always JSON");
     };
     reply["outcome"] = json!(outcome);
     Ok(CommandOutput::Json(reply))
 }
 
-fn undo(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+fn undo(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
     edited(game)?.undo().map_err(refused)?;
-    editor_reply(game)
+    editor_reply_after(game, is_waiting(input)?)
 }
 
-fn redo(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+fn redo(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
     edited(game)?.redo().map_err(refused)?;
-    editor_reply(game)
+    editor_reply_after(game, is_waiting(input)?)
 }
 
 #[derive(Deserialize)]

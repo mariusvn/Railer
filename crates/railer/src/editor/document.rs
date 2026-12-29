@@ -30,11 +30,13 @@ impl RouteContent {
     /// The same, for a change of a valid content: a hundred thousand buildings that stayed the same
     /// are not checked again at each step of a drag.
     fn validate_change_of(&self, valid: &Self) -> anyhow::Result<()> {
-        if !Arc::ptr_eq(&self.scenery, &valid.scenery) {
-            return self.validate();
-        }
         self.route.validate().context("route")?;
         self.track.validate().context("track")?;
+        if !Arc::ptr_eq(&self.scenery, &valid.scenery) {
+            self.scenery
+                .validate_change_of(&valid.scenery)
+                .context("scenery")?;
+        }
         self.scenery.validate_on(&self.track).context("scenery")
     }
 
@@ -176,4 +178,56 @@ fn travel<'a>(
     std::mem::swap(current, &mut step.other);
     to.push(step);
     to.last().map(|step| step.name.as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use railer_sim::format::scenery::{GeneratedBuilding, SceneryId};
+    use railer_sim::format::terrain_layers::{TerrainBox, TerrainLayer, TerrainShape};
+
+    use super::*;
+    use crate::editor::test_support::sample_content;
+
+    #[test]
+    fn an_id_stays_unique_when_buildings_are_not_checked_again() {
+        let id = SceneryId(9000);
+        let mut document = Document::new(sample_content("Test"), true);
+        document
+            .change("Add a building", None, |content| {
+                let building = GeneratedBuilding {
+                    id,
+                    footprint: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]],
+                    holes: Vec::new(),
+                    height: 6.0,
+                    source: None,
+                    is_edited: false,
+                    usage: None,
+                };
+                Arc::make_mut(&mut content.scenery)
+                    .buildings
+                    .push(Arc::new(building));
+                Ok(())
+            })
+            .unwrap();
+        let result = document.change("Add a layer", None, |content| {
+            let layer = TerrainLayer {
+                id,
+                name: "Hill".to_owned(),
+                is_visible: true,
+                group: None,
+                shape: TerrainShape::Ellipse(TerrainBox {
+                    centre: [0.0, 0.0],
+                    width: 10.0,
+                    length: 10.0,
+                    heading_degrees: 0.0,
+                }),
+                effects: Vec::new(),
+            };
+            Arc::make_mut(&mut content.scenery)
+                .terrain_layers
+                .push(Arc::new(layer));
+            Ok(())
+        });
+        assert!(result.is_err());
+    }
 }

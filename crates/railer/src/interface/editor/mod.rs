@@ -2,7 +2,6 @@
 
 mod colours;
 mod comparison;
-mod contours;
 pub mod control;
 mod dialogs;
 mod fields;
@@ -14,6 +13,7 @@ mod map_painting;
 mod marks;
 mod names;
 mod outline_grid;
+mod path_profile;
 mod problems_panel;
 mod profile;
 mod profile_view;
@@ -21,6 +21,9 @@ mod properties;
 mod scenery_properties;
 mod signal_properties;
 mod status;
+mod terrain_list;
+mod terrain_map;
+mod terrain_properties;
 mod test_drive;
 mod tool_row;
 mod top_bar;
@@ -50,15 +53,17 @@ use crate::game::PlayerCommand;
 use crate::renderer::MapLines;
 use crate::scene::Camera;
 use dialogs::show_dialog;
-use fields::FieldEdit;
+use fields::{FieldEdit, take_dragged_number};
 use import_window::{ImportForm, first_source_file, show_import_window};
 use layers_panel::show_layers;
 use map::MapState;
 use map_painting::{KeptLines, paint_map};
+use path_profile::PathProfile;
 use problems_panel::{measure_problems, show_problems};
 use profile_view::ProfileState;
 use properties::show_properties;
 use status::{Geography, show_status};
+use terrain_list::{LayerAction, TerrainList};
 use test_drive::TestChoice;
 pub use test_drive::show_test_bar;
 use tool_row::{describe_tool, show_tool_row};
@@ -70,6 +75,8 @@ pub const BUTTON_SPACING: f32 = 4.0;
 pub const GROUP_SPACING: f32 = 12.0;
 
 const LAYERS_WIDTH: f32 = 300.0;
+/// Of the layers of the map, below the terrain layers.
+const MAP_LAYERS_HEIGHT: f32 = 236.0;
 const RIGHT_WIDTH: f32 = 320.0;
 const PROFILE_HEIGHT: f32 = 208.0;
 /// On a small screen.
@@ -183,7 +190,8 @@ impl EditorRun<'_> {
                 | ElementId::Signal(_)
                 | ElementId::Sign(_)
                 | ElementId::Structure(_)
-                | ElementId::Scenery(_) => true,
+                | ElementId::Scenery(_)
+                | ElementId::TerrainGroup(_) => true,
                 ElementId::Node(id) => nodes
                     .iter()
                     .any(|node| node.id == *id && matches!(node.kind, NodeKind::Switch { .. })),
@@ -271,6 +279,8 @@ pub fn show_bar(ui: &Ui, bar: Rect, fill: Color32) {
 struct Places {
     top_bar: Rect,
     tool_row: Rect,
+    /// Only in the terrain function, above the layers of the map.
+    terrain_layers: Option<Rect>,
     layers: Option<Rect>,
     view: Rect,
     profile: Option<Rect>,
@@ -319,13 +329,22 @@ impl Places {
         if let Some(profile) = profile {
             rest = rest.with_max_y(profile.top() - 1.0);
         }
-        let layers = panels
+        let mut layers = panels
             .layers
             .then(|| rest.with_max_x(rest.left() + LAYERS_WIDTH - 1.0));
         if let Some(layers) = layers {
             rest = rest.with_min_x(layers.right() + 1.0);
         }
+        let mut terrain_layers = None;
+        if view.mode == Mode::Terrain
+            && let Some(panel) = &mut layers
+        {
+            let split = panel.bottom() - MAP_LAYERS_HEIGHT.min(panel.height() / 2.0).round();
+            terrain_layers = Some(panel.with_max_y(split - 1.0));
+            *panel = panel.with_min_y(split);
+        }
         Self {
+            terrain_layers,
             top_bar,
             tool_row,
             layers,
@@ -342,7 +361,11 @@ impl Places {
         let line = Stroke::new(1.0, DARK.border);
         let painter = ui.painter();
         if let Some(layers) = self.layers {
-            painter.vline(layers.right() + 0.5, layers.y_range(), line);
+            let top = self.terrain_layers.unwrap_or(layers).top();
+            painter.vline(layers.right() + 0.5, top..=layers.bottom(), line);
+            if self.terrain_layers.is_some() {
+                painter.hline(layers.x_range(), layers.top() - 0.5, line);
+            }
         }
         if let Some(profile) = self.profile {
             painter.hline(profile.x_range(), profile.top() - 0.5, line);
@@ -373,11 +396,14 @@ pub struct EditorInterface {
     map: MapState,
     kept_lines: KeptLines,
     profile: ProfileState,
+    terrain_list: TerrainList,
+    path_profile: PathProfile,
     import_form: Option<ImportForm>,
     test: TestChoice,
     geography: Geography,
     asks_to_overwrite: bool,
     last_gesture: u64,
+    is_number_dragged: bool,
 }
 
 impl EditorInterface {
@@ -396,11 +422,14 @@ impl EditorInterface {
             map: MapState::new(),
             kept_lines: KeptLines::default(),
             profile: ProfileState::default(),
+            terrain_list: TerrainList::default(),
+            path_profile: PathProfile::default(),
             import_form: None,
             test,
             geography: Geography::default(),
             asks_to_overwrite: false,
             last_gesture: FIRST_GESTURE,
+            is_number_dragged: false,
         }
     }
 
@@ -471,9 +500,16 @@ impl EditorInterface {
         let frame = ViewFrame::new(run.view.viewpoint, screen, places.view);
         self.profile.follow_view(run, &frame);
         let pointer = response.hover_pos();
+        let shows_path = run.view.mode == Mode::Terrain
+            && (run.editor.selected_terrain_layer()).is_some_and(|layer| layer.shape.is_path());
         if let Some(rect) = places.profile {
-            self.profile
-                .show(ui, rect, run, &mut self.edit, &mut self.last_gesture);
+            if shows_path {
+                self.path_profile
+                    .show(ui, rect, run, &mut self.last_gesture);
+            } else {
+                self.profile
+                    .show(ui, rect, run, &mut self.edit, &mut self.last_gesture);
+            }
         }
         self.map_lines = paint_map(
             ui,
@@ -488,6 +524,9 @@ impl EditorInterface {
             show_blank_route(ui, places.view, run);
         }
 
+        if let Some(rect) = places.terrain_layers {
+            self.terrain_list.show(ui, rect, run);
+        }
         if let Some(rect) = places.layers {
             show_layers(ui, rect, run);
         }
@@ -512,11 +551,28 @@ impl EditorInterface {
         self.test.show(&context, test_right, run);
         show_import_window(&context, run, &mut self.import_form, &mut self.edit);
         show_dialog(&context, run);
+        self.join_number_drag(ui, run);
         if run.view.tool != run.editor.view.tool {
             self.map.drawing.clear();
         }
         self.was_typing = context.text_edit_focused();
         frame.camera
+    }
+
+    /// All the changes of one drag on a number make a single undo step.
+    fn join_number_drag(&mut self, ui: &Ui, run: &mut EditorRun<'_>) {
+        let is_dragged = take_dragged_number(ui);
+        if is_dragged {
+            if !self.is_number_dragged {
+                self.last_gesture += 1;
+            }
+            for action in &mut run.actions {
+                if let EditorAction::Apply(request) = action {
+                    request.gesture.get_or_insert(self.last_gesture);
+                }
+            }
+        }
+        self.is_number_dragged = is_dragged;
     }
 
     fn frame_selection(&self, run: &mut EditorRun<'_>, view: Rect) {
@@ -579,6 +635,16 @@ impl EditorInterface {
             }
         } else if has_command(Key::I) {
             run.open_import();
+        } else if run.view.mode == Mode::Terrain {
+            if has_command(Key::D) {
+                terrain_list::act_on_layers(run, LayerAction::Copy);
+            } else if has_command(Key::G) {
+                terrain_list::act_on_layers(run, LayerAction::Group);
+            } else if is_pressed(Key::PageUp) {
+                terrain_list::act_on_layers(run, LayerAction::Up);
+            } else if is_pressed(Key::PageDown) {
+                terrain_list::act_on_layers(run, LayerAction::Down);
+            }
         }
         if is_blank {
             if is_pressed(Key::Escape) {
@@ -603,7 +669,7 @@ impl EditorInterface {
         if is_pressed(Key::Enter) {
             self.map.finish_drawing(run);
         }
-        if is_pressed(Key::Delete) {
+        if is_pressed(Key::Delete) && !terrain_map::delete_chosen_point(run) {
             run.delete_selection();
         }
         if is_pressed(Key::Escape) {

@@ -1,8 +1,10 @@
 //! Rails, ballast, sleepers, switches and catenary, generated from the track. Shapes are drawn in track
 //! axes: X left, Y up from the top of the rails, Z forward.
 
+use std::collections::{BTreeMap, HashMap};
 use std::f64::consts::TAU;
-use std::hash::{Hash, Hasher};
+use std::fmt::Debug;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 
 use glam::{DVec2, DVec3, Vec3};
@@ -14,12 +16,14 @@ use railer_sim::track::{SegmentGeometry, Track, TrackPose};
 
 use crate::renderer::{
     BedChunk, BedVertex, PreparedMesh, RAIL_PERIOD, Sleeper, StaticMesh, StaticMeshPart, Surface,
-    Vertex,
+    TrackPart, Vertex,
 };
 use crate::signal_placement::{SightLine, place_signals};
 
 /// Each mesh covers this length of track, so that the renderer can skip those out of view.
 const CHUNK_LENGTH: f64 = 100.0;
+/// A block of chunks is what the editor builds and loads at once.
+const CHUNKS_PER_BLOCK: usize = 10;
 /// Lengths of the straight pieces that make a track. Each chunk takes the longest ones that stay close
 /// enough to it. The last ones stay within 2 mm of a curve of 500 m.
 const SWEEP_STEPS: [f64; 3] = [10.0, 5.0, 2.5];
@@ -224,40 +228,76 @@ impl Hash for SwitchBlade {
     }
 }
 
-/// One after the other. The editor uses several threads, see editor/drawing.rs.
+/// Every block, one after the other. The editor only builds those near the camera, see
+/// editor/drawing.rs.
 pub fn build_track_meshes(
     file: &TrackFile,
     track: &Track,
     scenery: &SceneryFile,
-) -> Vec<(SegmentId, TrackMeshes)> {
+) -> Vec<(TrackPart, TrackMeshes)> {
     let builder = TrackBuilder::new(file, track, scenery);
-    builder
-        .place_supports()
-        .iter()
-        .map(|segment| (segment.id, builder.build(segment)))
-        .collect()
+    let mut parts = Vec::new();
+    for supported in builder.place_supports(place_signals(track).sight_lines) {
+        let segment = supported.id;
+        let length = track
+            .segment(segment)
+            .map_or(0.0, |geometry| geometry.length());
+        for block in 0..block_count(length) {
+            let meshes = builder.build_block(&supported, block);
+            parts.push((TrackPart::Segment { segment, block }, meshes));
+        }
+    }
+    parts
+}
+
+/// How many chunks a segment has, and their length.
+fn chunks_of(length: f64) -> (usize, f64) {
+    let count = (length / CHUNK_LENGTH).ceil().max(1.0);
+    (count as usize, length / count)
+}
+
+pub fn block_count(length: f64) -> u32 {
+    chunks_of(length).0.div_ceil(CHUNKS_PER_BLOCK) as u32
+}
+
+fn block_chunks(length: f64, block: u32) -> Range<usize> {
+    let start = block as usize * CHUNKS_PER_BLOCK;
+    start..(start + CHUNKS_PER_BLOCK).min(chunks_of(length).0)
+}
+
+/// Of a block, along its segment.
+pub fn block_range(length: f64, block: u32) -> Range<f64> {
+    let chunk_length = chunks_of(length).1;
+    let chunks = block_chunks(length, block);
+    chunks.start as f64 * chunk_length..chunks.end as f64 * chunk_length
+}
+
+/// To notice changes of what has no `Hash` of its own.
+pub fn hash_of(value: &impl Debug) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    format!("{value:?}").hash(&mut hasher);
+    hasher.finish()
 }
 
 /// What the meshes of every segment depend on.
 pub struct TrackBuilder<'a> {
     file: &'a TrackFile,
     track: &'a Track,
-    obstacles: Obstacles,
+    /// On one of the tracks. Their height is not known.
+    level_crossings: Vec<DVec3>,
     ceilings: LowCeilings,
 }
 
 /// A segment and what holds its wires.
-pub struct SupportedSegment<'a> {
+pub struct SupportedSegment {
     pub id: SegmentId,
-    geometry: &'a SegmentGeometry,
     /// With the distance of each one along the segment, up to its end.
     supports: Vec<(f64, Option<Support>)>,
 }
 
 impl<'a> TrackBuilder<'a> {
     pub fn new(file: &'a TrackFile, track: &'a Track, scenery: &SceneryFile) -> Self {
-        let mut obstacles = Obstacles::new(track);
-        obstacles.level_crossings = scenery
+        let level_crossings = scenery
             .objects
             .iter()
             .filter(|object| object.model.ends_with("level_crossing"))
@@ -280,37 +320,36 @@ impl<'a> TrackBuilder<'a> {
         Self {
             file,
             track,
-            obstacles,
+            level_crossings,
             ceilings,
         }
     }
 
     /// In the order of the segments: the wires of each one can hang from the portals of those before
     /// it.
-    pub fn place_supports(&self) -> Vec<SupportedSegment<'a>> {
+    pub fn place_supports(&self, sight_lines: Vec<SightLine>) -> Vec<SupportedSegment> {
+        let mut obstacles = Obstacles::new(self.track, sight_lines);
+        obstacles.level_crossings.clone_from(&self.level_crossings);
         let mut portals: Vec<[DVec3; 2]> = Vec::new();
         let mut segments = Vec::new();
         for (id, geometry) in self.track.segments() {
-            let distances = support_distances(geometry, &self.obstacles, &portals);
+            let distances = support_distances(geometry, &obstacles, &portals);
             let last = distances.len() - 1;
             let mut supports = Vec::with_capacity(distances.len());
             for &distance in &distances[..last] {
-                let support = self.choose_support(id, geometry, distance, &mut portals);
+                let support = self.choose_support(&obstacles, id, geometry, distance, &mut portals);
                 supports.push((distance, support));
             }
             // The next segment, or nobody, holds the wires at the end of this one.
             supports.push((distances[last], None));
-            segments.push(SupportedSegment {
-                id,
-                geometry,
-                supports,
-            });
+            segments.push(SupportedSegment { id, supports });
         }
         segments
     }
 
     fn choose_support(
         &self,
+        obstacles: &Obstacles,
         id: SegmentId,
         segment: &SegmentGeometry,
         distance: f64,
@@ -320,7 +359,7 @@ impl<'a> TrackBuilder<'a> {
             return Some(Support::Ceiling);
         }
         let pose = segment.pose_at(distance);
-        let support = self.obstacles.choose_support(id, &pose, portals);
+        let support = obstacles.choose_support(id, &pose, portals);
         if let Some(Support::Portal { right, left }) = support {
             portals.push(
                 [right, left].map(|offset| pose.position + pose.orientation * DVec3::X * offset),
@@ -330,17 +369,37 @@ impl<'a> TrackBuilder<'a> {
     }
 
     /// Any thread can do it, in any order.
-    pub fn build(&self, supported: &SupportedSegment<'_>) -> TrackMeshes {
-        let segment = supported.geometry;
+    pub fn build_block(&self, supported: &SupportedSegment, block: u32) -> TrackMeshes {
+        let Some(segment) = self.track.segment(supported.id) else {
+            return TrackMeshes::default();
+        };
+        self.build_chunks(supported, segment, block_chunks(segment.length(), block))
+    }
+
+    /// Switches go with the chunk that holds them, and a span of wire with that of its first support.
+    fn build_chunks(
+        &self,
+        supported: &SupportedSegment,
+        segment: &SegmentGeometry,
+        chunks: Range<usize>,
+    ) -> TrackMeshes {
         let mut meshes = TrackMeshes::default();
+        let (chunk_count, chunk_length) = chunks_of(segment.length());
         let branches = switch_branches(self.file, self.track, supported.id, segment);
         let mut plain_rails = 0.0..segment.length();
         for branch in &branches {
-            meshes.rails.extend(PreparedMesh::new(branch.build_rails()));
-            meshes.blades.extend(branch.build_blade());
-            if !branch.is_diverging {
-                let machine = branch.build_point_machine();
-                meshes.equipment.extend(PreparedMesh::new(machine));
+            let switch_chunk = if branch.starts_segment {
+                0
+            } else {
+                chunk_count - 1
+            };
+            if chunks.contains(&switch_chunk) {
+                meshes.rails.extend(PreparedMesh::new(branch.build_rails()));
+                meshes.blades.extend(branch.build_blade());
+                if !branch.is_diverging {
+                    let machine = branch.build_point_machine();
+                    meshes.equipment.extend(PreparedMesh::new(machine));
+                }
             }
             if branch.starts_segment {
                 plain_rails.start = branch.reach;
@@ -349,9 +408,7 @@ impl<'a> TrackBuilder<'a> {
             }
         }
 
-        let chunk_count = (segment.length() / CHUNK_LENGTH).ceil().max(1.0);
-        let chunk_length = segment.length() / chunk_count;
-        for chunk in 0..chunk_count as usize {
+        for chunk in chunks.clone() {
             let start = chunk as f64 * chunk_length;
             let end = start + chunk_length;
             meshes
@@ -363,12 +420,77 @@ impl<'a> TrackBuilder<'a> {
                 meshes.rails.extend(PreparedMesh::new(rails));
             }
         }
-        let catenary = build_catenary(supported, &self.ceilings);
+        let catenary = build_catenary(supported, segment, &self.ceilings, &chunks);
         meshes
             .equipment
             .extend(catenary.into_iter().filter_map(PreparedMesh::new));
         meshes
     }
+
+    /// Changes whenever the meshes of the block can change. `segment_hashes` has those of the file.
+    pub fn block_key(
+        &self,
+        supported: &SupportedSegment,
+        block: u32,
+        segment_hashes: &BTreeMap<SegmentId, u64>,
+    ) -> u64 {
+        let id = supported.id;
+        let mut hasher = DefaultHasher::new();
+        let Some(segment) = self.track.segment(id) else {
+            return hasher.finish();
+        };
+        segment_hashes.get(&id).hash(&mut hasher);
+        let length = segment.length();
+        let range = block_range(length, block);
+        for node in &self.file.nodes {
+            let NodeKind::Switch {
+                through, diverging, ..
+            } = node.kind
+            else {
+                continue;
+            };
+            for (own_end, other_end) in [(through, diverging), (diverging, through)] {
+                let (SegmentEnd::Start(own_id) | SegmentEnd::End(own_id)) = own_end;
+                let (SegmentEnd::Start(other_id) | SegmentEnd::End(other_id)) = other_end;
+                let is_near = match own_end {
+                    SegmentEnd::Start(_) => range.start < SWITCH_REACH,
+                    SegmentEnd::End(_) => range.end > length - SWITCH_REACH,
+                };
+                if own_id == id && is_near {
+                    hash_of(node).hash(&mut hasher);
+                    segment_hashes.get(&other_id).hash(&mut hasher);
+                }
+            }
+        }
+        for section in &self.ceilings.covered {
+            if section.segment == id {
+                hash_of(section).hash(&mut hasher);
+            }
+        }
+        // Its last spans go past its end.
+        let reach = ROAD_BRIDGE_REACH + LOW_WIRE_RAMP + 2.0 * LONGEST_SPAN;
+        let places: Vec<DVec3> = distances(range.start, range.end, LONGEST_SPAN)
+            .map(|distance| segment.pose_at(distance).position)
+            .collect();
+        for bridge in &self.ceilings.road_bridges {
+            let is_near = |place: &DVec3| bridge.distance(DVec2::new(place.x, place.z)) < reach;
+            if places.iter().any(is_near) {
+                hash_of(bridge).hash(&mut hasher);
+            }
+        }
+        let chunks = block_chunks(length, block);
+        for (span_index, span) in supported.supports.windows(2).enumerate() {
+            if chunks.contains(&chunk_of(length, span[0].0)) {
+                hash_of(&(span_index, span)).hash(&mut hasher);
+            }
+        }
+        hasher.finish()
+    }
+}
+
+fn chunk_of(length: f64, distance: f64) -> usize {
+    let (count, chunk_length) = chunks_of(length);
+    ((distance / chunk_length) as usize).min(count - 1)
 }
 
 /// Evenly spaced from `start` to `end` included, at most `largest_step` apart.
@@ -979,8 +1101,34 @@ struct Obstacles {
     /// On one of the tracks. Their height is not known.
     level_crossings: Vec<DVec3>,
     /// Points of all tracks.
-    tracks: Vec<(SegmentId, DVec3)>,
-    platforms: Vec<PlatformPoint>,
+    tracks: PointGrid<(SegmentId, DVec3)>,
+    platforms: PointGrid<PlatformPoint>,
+}
+
+/// Metres. What stands around a support is closer than this.
+const OBSTACLE_REACH: f64 = WIDEST_PORTAL + 10.0;
+
+/// By square cells, to find what is near a place without going through everything.
+struct PointGrid<Item>(HashMap<(i64, i64), Vec<Item>>);
+
+impl<Item> PointGrid<Item> {
+    fn cell(position: DVec3) -> (i64, i64) {
+        let index = |value: f64| (value / OBSTACLE_REACH).floor() as i64;
+        (index(position.x), index(position.z))
+    }
+
+    fn insert(&mut self, position: DVec3, item: Item) {
+        self.0.entry(Self::cell(position)).or_default().push(item);
+    }
+
+    /// All those within reach, and some farther ones.
+    fn around(&self, position: DVec3) -> impl Iterator<Item = &Item> {
+        let (east, south) = Self::cell(position);
+        (-1..=1)
+            .flat_map(move |x| (-1..=1).map(move |z| (east + x, south + z)))
+            .filter_map(|cell| self.0.get(&cell))
+            .flatten()
+    }
 }
 
 struct PlatformPoint {
@@ -992,7 +1140,7 @@ struct PlatformPoint {
 }
 
 /// What holds the wires at one place.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Support {
     /// Metres from its track to the left.
     Mast { offset: f64 },
@@ -1005,15 +1153,15 @@ enum Support {
 }
 
 impl Obstacles {
-    fn new(track: &Track) -> Self {
-        let tracks = track
-            .segments()
-            .flat_map(|(id, segment)| {
-                distances(0.0, segment.length(), OBSTACLE_SPACING)
-                    .map(move |distance| (id, segment.pose_at(distance).position))
-            })
-            .collect();
-        let mut platforms = Vec::new();
+    fn new(track: &Track, sight_lines: Vec<SightLine>) -> Self {
+        let mut tracks = PointGrid(HashMap::new());
+        for (id, segment) in track.segments() {
+            for distance in distances(0.0, segment.length(), OBSTACLE_SPACING) {
+                let position = segment.pose_at(distance).position;
+                tracks.insert(position, (id, position));
+            }
+        }
+        let mut platforms = PointGrid(HashMap::new());
         for platform in track.platforms() {
             let Some(segment) = track.segment(platform.segment) else {
                 continue;
@@ -1024,15 +1172,16 @@ impl Obstacles {
             };
             let start = (platform.start_distance - PLATFORM_RAMP).max(0.0);
             let end = (platform.end_distance + PLATFORM_RAMP).min(segment.length());
-            platforms.extend(distances(start, end, OBSTACLE_SPACING).map(|distance| {
+            for distance in distances(start, end, OBSTACLE_SPACING) {
                 let pose = segment.pose_at(distance);
                 let level = |axis: DVec3| (pose.orientation * axis).with_y(0.0).normalize();
-                PlatformPoint {
+                let point = PlatformPoint {
                     position: pose.position,
                     outward: level(DVec3::X * side),
                     forward: level(DVec3::Z),
-                }
-            }));
+                };
+                platforms.insert(pose.position, point);
+            }
         }
         let signals = track
             .signals()
@@ -1047,7 +1196,7 @@ impl Obstacles {
             .filter_map(|(id, distance)| Some(track.segment(id)?.pose_at(distance).position))
             .collect();
         Self {
-            sight_lines: place_signals(track).sight_lines,
+            sight_lines,
             signals,
             level_crossings: Vec::new(),
             tracks,
@@ -1079,16 +1228,16 @@ impl Obstacles {
         pose: &TrackPose,
         portals: &[[DVec3; 2]],
     ) -> Option<Support> {
-        let near = |position: DVec3| position.distance(pose.position) < WIDEST_PORTAL + 10.0;
+        let near = |position: DVec3| position.distance(pose.position) < OBSTACLE_REACH;
         let tracks: Vec<DVec3> = self
             .tracks
-            .iter()
+            .around(pose.position)
             .filter(|&&(other_id, position)| other_id != id && near(position))
             .map(|&(_, position)| position)
             .collect();
         let platforms: Vec<&PlatformPoint> = self
             .platforms
-            .iter()
+            .around(pose.position)
             .filter(|point| near(point.position))
             .collect();
         let sight_lines: Vec<&SightLine> = self
@@ -1223,12 +1372,21 @@ impl LowCeilings {
     }
 }
 
-fn build_catenary(supported: &SupportedSegment<'_>, ceilings: &LowCeilings) -> Vec<StaticMesh> {
-    let (id, segment) = (supported.id, supported.geometry);
+/// The spans whose first support is on these chunks.
+fn build_catenary(
+    supported: &SupportedSegment,
+    segment: &SegmentGeometry,
+    ceilings: &LowCeilings,
+    chunks: &Range<usize>,
+) -> Vec<StaticMesh> {
+    let id = supported.id;
     let mut meshes = Vec::new();
     for (span_index, span) in supported.supports.windows(2).enumerate() {
         let (start, support) = span[0];
         let (end, _) = span[1];
+        if !chunks.contains(&chunk_of(segment.length(), start)) {
+            continue;
+        }
         let pose = segment.pose_at(start);
         let mut builder = MeshBuilder::new(pose.position);
 
@@ -1299,7 +1457,7 @@ fn build_catenary(supported: &SupportedSegment<'_>, ceilings: &LowCeilings) -> V
 /// The feet of the masts and of the portals.
 #[cfg(test)]
 pub fn catenary_posts(track: &Track) -> Vec<DVec3> {
-    let obstacles = Obstacles::new(track);
+    let obstacles = Obstacles::new(track, place_signals(track).sight_lines);
     let mut portals = Vec::new();
     let mut posts = Vec::new();
     for (id, segment) in track.segments() {
@@ -1661,10 +1819,58 @@ impl MeshBuilder {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use glam::Quat;
+    use railer_sim::format::track::{LayoutElement, ProfileElement};
 
     use super::*;
+    use crate::editor::survey::Survey;
     use crate::terrain::tests::test_route;
+
+    #[test]
+    fn the_blocks_of_a_segment_make_it_whole() {
+        let (mut file, ..) = test_route();
+        let long = &mut file.segments[0];
+        long.layout = vec![LayoutElement::Straight { length: 2540.0 }];
+        long.profile = vec![ProfileElement::Gradient {
+            length: 2540.0,
+            per_mille: 0.0,
+        }];
+        long.cant = Vec::new();
+        let id = long.id;
+        // Its ends no longer meet the others.
+        let track = Survey::new(&Arc::new(file.clone())).unwrap().track;
+        let builder = TrackBuilder::new(&file, &track, &SceneryFile::empty());
+        let supports = builder.place_supports(place_signals(&track).sight_lines);
+        let supported = supports.iter().find(|supported| supported.id == id);
+        let supported = supported.unwrap();
+        let segment = track.segment(id).unwrap();
+        assert_eq!(block_count(segment.length()), 3);
+        let size = |meshes: &TrackMeshes| {
+            let bytes = meshes.rails.iter().chain(&meshes.equipment);
+            (
+                bytes.map(PreparedMesh::byte_count).sum::<u64>(),
+                meshes
+                    .ballast
+                    .iter()
+                    .map(|chunk| (chunk.indices.len(), chunk.sleepers.len()))
+                    .fold((0, 0), |sum, one| (sum.0 + one.0, sum.1 + one.1)),
+                meshes.blades.len(),
+            )
+        };
+        let chunk_count = chunks_of(segment.length()).0;
+        let whole = size(&builder.build_chunks(supported, segment, 0..chunk_count));
+        let mut blocks = TrackMeshes::default();
+        for block in 0..3 {
+            let meshes = builder.build_block(supported, block);
+            blocks.rails.extend(meshes.rails);
+            blocks.equipment.extend(meshes.equipment);
+            blocks.ballast.extend(meshes.ballast);
+            blocks.blades.extend(meshes.blades);
+        }
+        assert_eq!(size(&blocks), whole);
+    }
 
     #[test]
     fn branches_of_a_switch_share_their_sleepers_and_have_a_frog() {

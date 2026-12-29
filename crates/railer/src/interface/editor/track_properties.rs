@@ -54,6 +54,7 @@ fn show_ends(
     fields: &mut Fields<'_>,
     line: &SegmentLine,
     (start, end): (f64, f64),
+    can_be_dragged: bool,
 ) -> Option<(f64, f64)> {
     let place_name = line.place_name();
     // Kilometre points can go down along a segment.
@@ -67,7 +68,12 @@ fn show_ends(
     for (name, distance) in [("Starts at", &mut ends.0), ("Ends at", &mut ends.1)] {
         let name = format!("{name} {place_name}");
         let value = line.place_text(*distance);
-        if let Some(kilometres) = fields.show_number(&name, &value, "", true) {
+        let kilometres = if can_be_dragged {
+            fields.show_number(&name, &value, "", true)
+        } else {
+            fields.show_typed_number(&name, &value)
+        };
+        if let Some(kilometres) = kilometres {
             *distance = line.distance_at(kilometres * 1000.0);
             is_changed = true;
         }
@@ -535,7 +541,7 @@ pub fn show_platform(
     for name in [&mut station, &mut track] {
         *name = name.take().filter(|name| !name.trim().is_empty());
     }
-    let ends = show_ends(fields, line, (start_distance, end_distance));
+    let ends = show_ends(fields, line, (start_distance, end_distance), true);
     fields.show_value("Length", &length_text(end_distance - start_distance));
     let width = PLATFORM_EDGES.1 - PLATFORM_EDGES.0;
     fields.show_number("Width", &format!("{width:.1}"), "m", false);
@@ -601,7 +607,8 @@ pub fn show_track_section(
         .show_choice("Track is", selected, &titles, true)
         .map(|index| STRUCTURES[index].0);
     fields.show_value("Tracks", &format!("Segment {}", segment.0));
-    let ends = show_ends(fields, line, (start, end));
+    // Each change makes another section, with another number.
+    let ends = show_ends(fields, line, (start, end), false);
     fields.show_value("Length", &length_text(end - start));
     let middle = line.at(f64::midpoint(start, end));
     fields.show_value("Rail height", &format!("{:.1} m", middle.position.y));

@@ -1,6 +1,6 @@
 //! The interface pass: draws what egui produced over the image.
 
-use super::map_lines::{MapLinePainter, MapLines};
+use super::map_lines::{ContourLines, MapLinePainter, MapLines};
 
 /// One image of the interface, ready to be drawn.
 pub struct InterfaceFrame {
@@ -10,6 +10,12 @@ pub struct InterfaceFrame {
     /// Drawn first, under the primitives. Only in the route editor.
     pub map_lines: Option<MapLines>,
     pub pixels_per_point: f32,
+}
+
+impl InterfaceFrame {
+    pub fn contours(&self) -> Option<ContourLines> {
+        self.map_lines.as_ref()?.contours
+    }
 }
 
 pub struct InterfacePainter {

@@ -7,6 +7,15 @@ use serde::Deserialize;
 use super::footprint::signed_area;
 use super::*;
 
+fn build_building_meshes(
+    buildings: &[Arc<GeneratedBuilding>],
+    track: &Track,
+    ground_height: impl Fn(f64, f64) -> Option<f64>,
+) -> Vec<StaticMesh> {
+    let points = track_points(track);
+    build_some_buildings(buildings, buildings.len(), &points, true, ground_height)
+}
+
 #[derive(Deserialize)]
 struct SourceBuilding {
     identifier: String,

@@ -1,7 +1,7 @@
 //! Lays real lines from the sources of France in the plane of a route, and prints how well they
 //! match them. An area may be larger than what the editor imports at once.
 //!
-//! cargo run --release -p railer-import --example lay_route -- lay <route.ron> <south> <west> <north> <east> <lines, separated by commas> <track.ron to write>
+//! cargo run --release -p railer-import --example lay_route -- lay <route.ron> <south> <west> <north> <east> <lines, separated by commas> <track.ron to write> [tracks to leave out, separated by commas]
 //!
 //! With `signals` instead of `lay`, adds the signals of the sources to an existing track file.
 
@@ -31,7 +31,18 @@ const GROUND_SPACING: f64 = 2.0;
 
 fn main() -> anyhow::Result<()> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let [mode, route, south, west, north, east, lines, output] = &arguments[..] else {
+    let [
+        mode,
+        route,
+        south,
+        west,
+        north,
+        east,
+        lines,
+        output,
+        left_out @ ..,
+    ] = &arguments[..]
+    else {
         anyhow::bail!(
             "expected lay or signals, route file, south, west, north, east, lines and track file"
         );
@@ -68,8 +79,9 @@ fn main() -> anyhow::Result<()> {
     for source in &source_file.sources {
         let is_needed = match source.kind {
             SourceKind::Overpass => source.id == "osm_railway",
-            SourceKind::GeoJson { .. } => (source.id == "sncf_signals_2018") != is_laying
-                || source.id == "sncf_line_shapes",
+            SourceKind::GeoJson { .. } => {
+                (source.id == "sncf_signals_2018") != is_laying || source.id == "sncf_line_shapes"
+            }
             _ => false,
         };
         if !is_needed {
@@ -108,10 +120,27 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let tracks: Vec<_> = lines
+    let mut tracks: Vec<_> = lines
         .split(',')
         .flat_map(|line| select_line_tracks(&features.tracks, line))
         .collect();
+    // In stations, OpenStreetMap often gives the name of a track without its line.
+    tracks.extend(
+        features
+            .tracks
+            .iter()
+            .filter(|track| {
+                track.line.is_none()
+                    && track.track.is_some()
+                    && track
+                        .service
+                        .as_deref()
+                        .is_none_or(|service| service == "crossover")
+            })
+            .cloned(),
+    );
+    let left_out: Vec<&str> = left_out.iter().flat_map(|list| list.split(',')).collect();
+    tracks.retain(|track| !left_out.contains(&track.identifier.as_str()));
     let ground_tiles: BTreeSet<(i32, i32)> = tracks
         .iter()
         .flat_map(|track| track.shape.windows(2))
@@ -135,18 +164,31 @@ fn main() -> anyhow::Result<()> {
         .iter()
         .find(|source| source.id == "ign_lidar_ground")
         .context("no LiDAR ground in the sources")?;
-    println!("{} tracks, {} ground tiles", tracks.len(), ground_tiles.len());
+    println!(
+        "{} tracks, {} ground tiles",
+        tracks.len(),
+        ground_tiles.len()
+    );
     let ground = ground_tiles
         .iter()
         .map(|&(column, row)| {
-            let (west, south) = (f64::from(column) * GROUND_TILE, f64::from(row) * GROUND_TILE);
+            let (west, south) = (
+                f64::from(column) * GROUND_TILE,
+                f64::from(row) * GROUND_TILE,
+            );
             let tile = Area {
                 west,
                 south,
                 east: west + GROUND_TILE,
                 north: south + GROUND_TILE,
             };
-            import_elevation(&downloader, ground_source, &projection, &tile, GROUND_SPACING)
+            import_elevation(
+                &downloader,
+                ground_source,
+                &projection,
+                &tile,
+                GROUND_SPACING,
+            )
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
 

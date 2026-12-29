@@ -10,6 +10,7 @@ use railer_sim::format::track::SegmentId;
 use super::displayed::DisplayedTile;
 use super::files::TerrainFolder;
 use super::ground_track::{GroundTrack, Piece};
+use super::layers::{TerrainLayers, TilePaint};
 use super::natural::NaturalTile;
 use super::paving::{GroundSurface, PavedArea, Paving};
 use super::shore::{Neighbour, WaterAround};
@@ -39,6 +40,10 @@ pub struct LoadedTile {
     pub displayed: DisplayedTile,
     pub textures: TileTextures,
     pub earthworks: Vec<LargeEarthwork>,
+    /// Only for the detailed versions of the tiles that the terrain layers paint.
+    pub paint: Option<Arc<TilePaint>>,
+    /// Before the terrain layers and the track. Nothing for a route without terrain.
+    pub natural: Option<Box<NaturalTile>>,
 }
 
 /// A stretch of track that is suspiciously far from the natural ground.
@@ -101,11 +106,13 @@ impl TerrainSource {
         self.tiles.keys().copied()
     }
 
-    /// Reads the tile, applies the track to it and prepares its textures. Works on any thread.
+    /// Reads the tile, applies the terrain layers and the track to it, and prepares its textures.
+    /// Works on any thread.
     pub fn load(
         &self,
         coordinates: TileCoordinates,
         track: &GroundTrack,
+        layers: &TerrainLayers,
     ) -> anyhow::Result<LoadedTile> {
         let mut natural = if self.is_flat {
             NaturalTile::flat(BALLAST_FOOT.y as f32)
@@ -118,13 +125,15 @@ impl TerrainSource {
             self.water_around(coordinates, &natural)?
                 .map(|water| water.smooth_shores(&mut natural))
         };
+        let untouched = (!self.is_flat && layers.reshapes(coordinates)).then(|| natural.clone());
+        layers.apply(coordinates, &mut natural);
         let near_runs = track.runs_near(coordinates);
         let neighbour_intervals = coordinates.direct_neighbours().map(|neighbour| {
             let intervals = *self.tiles.get(&neighbour)?;
             Some(if track.is_near(neighbour) {
                 FINEST_INTERVALS
             } else {
-                intervals
+                layers.intervals_of(neighbour, intervals)
             })
         });
         let mut displayed = DisplayedTile::new(
@@ -133,6 +142,7 @@ impl TerrainSource {
             water,
             &near_runs,
             track.slopes,
+            layers,
             neighbour_intervals,
         );
         displayed.openings = track
@@ -146,7 +156,7 @@ impl TerrainSource {
             .copied()
             .collect();
         if displayed.intervals == FINEST_INTERVALS {
-            displayed.paving = self.paving.of_tile(coordinates).map(Arc::new);
+            displayed.paving = self.paving.of_tile(coordinates, layers).map(Arc::new);
         }
         let earthworks = if self.is_flat {
             Vec::new()
@@ -159,6 +169,8 @@ impl TerrainSource {
             displayed,
             textures,
             earthworks,
+            paint: layers.paint_of_tile(coordinates).map(Arc::new),
+            natural: (!self.is_flat).then(|| Box::new(untouched.unwrap_or(natural))),
         })
     }
 

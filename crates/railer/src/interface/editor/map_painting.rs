@@ -18,7 +18,6 @@ use super::colours::{
     BLANK_LAND, BRIDGE, BUILDING, INK, LOWERED, PLATFORM, PLATFORM_EDGE, RAIL, RAISED, SELECTED,
     VEGETATION, source_colour,
 };
-use super::contours::Contours;
 use super::layers_panel::{attribution_text, layer_colour};
 use super::line_mesh::{Dashes, LineMesh};
 use super::map::{MapDrag, MapState, TRACK_RADIUS, signed, track_handle, visible_part};
@@ -27,14 +26,16 @@ use super::names::label;
 use super::outline_grid::{LEAST_OUTLINE_SIZE, OutlineGrids, OutlineGroup};
 use super::profile::MARK_STEP;
 use super::profile_view::ProfileState;
+use super::terrain_map::{self, TerrainPainting};
 use super::tool_row::{MOUNTS, SIGNAL_KINDS, sign_kind};
 use crate::editor::commands::EditCommand;
 use crate::editor::control::ROUTE_LAYERS;
 use crate::editor::elements::{ElementId, SCENERY_LAYER, SIGNS_LAYER, TRACK_LAYER};
 use crate::editor::layers::LayerData;
 use crate::editor::overlay::{
-    ElementShape, Label, LabelKind, MarkLook, Outline, SegmentLine, SourceLook, TrackMark,
-    TrackPlace, height_of_ground, place_labels, source_look, thousands,
+    ElementShape, Label, LabelKind, MarkLook, Outline, OutlinedScenery, RegionOutlines,
+    SegmentLine, SourceLook, TrackMark, TrackPlace, height_of_ground, place_labels, source_look,
+    thousands,
 };
 use crate::editor::problems::{Problem, Severity};
 use crate::editor::signals::BlockEnd;
@@ -43,7 +44,7 @@ use crate::editor::view::{Bounds, Mode, Tool, ViewFrame};
 use crate::editor::workspace::LayerDisplay;
 use crate::interface::style::{DARK, text_font};
 use crate::interface::widgets::{show_text, text_width};
-use crate::renderer::{MapLineLayer, MapLines};
+use crate::renderer::{ContourLines, MapLineLayer, MapLines};
 
 const KILOMETRE_LAYER: &str = "kilometre_points";
 const LABEL_HEIGHT: f32 = 19.0;
@@ -79,6 +80,15 @@ const SOURCE_DASHES: Dashes = Dashes {
 const SCALE_LENGTHS: [f64; 10] = [
     10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0,
 ];
+/// Up to how many metres per point, and the metres between two contour lines.
+const CONTOUR_STEPS: [(f64, f32); 6] = [
+    (0.15, 0.5),
+    (0.6, 1.0),
+    (1.5, 2.0),
+    (4.0, 5.0),
+    (12.0, 10.0),
+    (30.0, 20.0),
+];
 const LEAST_SCALE_WIDTH: f64 = 48.0;
 
 /// The lines of the route and of its sources, which are only drawn again when something changes.
@@ -88,8 +98,8 @@ pub struct KeptLines {
     mesh: Arc<Mesh>,
     /// Drawn by the graphics card, under the mesh.
     map_line_layers: Vec<MapLineLayer>,
-    contours: Option<Contours>,
     outline_grids: OutlineGrids,
+    terrain: TerrainPainting,
 }
 
 /// Everything these lines depend on.
@@ -134,6 +144,27 @@ struct Map<'a> {
     labels: Vec<Label>,
 }
 
+/// Of the ground shown, while a source of the bare ground is visible.
+fn contour_lines(run: &EditorRun<'_>, frame: &ViewFrame) -> Option<ContourLines> {
+    let mut grounds = run.editor.layers().iter().filter(|(_, layer)| {
+        source_look(&layer.source) == Some(SourceLook::Contours)
+            && matches!(layer.data, LayerData::Elevation(_))
+    });
+    let display = grounds.find_map(|(id, _)| {
+        let display = run.editor.display(id);
+        display.is_visible.then_some(display)
+    })?;
+    let scale = frame.viewpoint.metres_per_point;
+    let step = CONTOUR_STEPS
+        .into_iter()
+        .find(|(largest_scale, _)| scale <= *largest_scale)
+        .map_or(50.0, |(_, step)| step);
+    Some(ContourLines {
+        step,
+        opacity: f32::from(display.opacity_percent) / 100.0,
+    })
+}
+
 /// Returns what the renderer has to draw under the interface.
 pub fn paint_map(
     ui: &Ui,
@@ -162,8 +193,7 @@ pub fn paint_map(
     };
     let key = LinesKey::new(run, frame, pixels_per_point);
     if kept.key.as_ref() != Some(&key) {
-        kept.map_line_layers =
-            painting.map_line_layers(&mut kept.contours, &mut kept.outline_grids);
+        kept.map_line_layers = painting.map_line_layers(&mut kept.outline_grids);
         painting.add_scenery();
         painting.add_track();
         painting.add_source_tracks();
@@ -174,6 +204,10 @@ pub fn paint_map(
     painting.add_source_labels(ui);
     painting.add_marks(ui);
     painting.add_selection(ui);
+    let terrain_ground = kept.terrain.ground(run, frame, pixels_per_point);
+    let handles = kept
+        .terrain
+        .selection(ui, run, frame, &mut painting.mesh, &mut painting.labels);
     painting.add_problems(ui);
     painting.add_stations(ui);
     painting.add_kilometre_points(ui, profile);
@@ -186,6 +220,9 @@ pub fn paint_map(
         labels,
         ..
     } = painting;
+    if let Some(ground) = terrain_ground.filter(|mesh| !mesh.is_empty()) {
+        painter.add(Shape::mesh(ground));
+    }
     if !kept.mesh.is_empty() {
         painter.add(Shape::mesh(Arc::clone(&kept.mesh)));
     }
@@ -197,10 +234,12 @@ pub fn paint_map(
     for (centre, radius, colour) in dots {
         painter.circle(centre, radius, colour, Stroke::new(1.5, INK));
     }
+    painter.extend(handles);
     paint_labels(ui, &painter, labels, &kept_free, frame.view);
     paint_scale(ui, frame);
     paint_attribution(ui, run, frame.view);
     Some(MapLines {
+        contours: contour_lines(run, frame),
         view: frame.map_view(),
         least_outline_size: LEAST_OUTLINE_SIZE as f32,
         layers: kept.map_line_layers.clone(),
@@ -274,11 +313,7 @@ impl Map<'_> {
     }
 
     /// Too many lines for the mesh. The first ones are under the others.
-    fn map_line_layers(
-        &self,
-        contours: &mut Option<Contours>,
-        grids: &mut OutlineGrids,
-    ) -> Vec<MapLineLayer> {
+    fn map_line_layers(&self, grids: &mut OutlineGrids) -> Vec<MapLineLayer> {
         let (run, frame, visible) = (self.run, self.frame, &self.visible);
         let overlay = run.overlay;
         let sources: Vec<_> = overlay
@@ -290,62 +325,61 @@ impl Map<'_> {
                 Some((index, source, colour))
             })
             .collect();
-        let mut layers = self.contour_layers(contours);
+        let mut layers = Vec::new();
         for &(index, source, colour) in &sources {
             let group = OutlineGroup::SourceBuildings(index);
             let outlines = source.buildings.iter().map(|(_, building)| building);
-            let grid = grids.get(group, overlay.sources_version, outlines);
+            let grid = grids.get(group, [0, 0], overlay.sources_version, outlines);
             layers.push(grid.layer(frame, visible, 1.2, colour));
         }
         if let Some(colour) = layer_colour(run, SCENERY_LAYER, VEGETATION) {
-            let outlines = overlay.vegetation.iter().map(|(_, area)| area);
-            let version = overlay.vegetation_version;
-            let grid = grids.get(OutlineGroup::Vegetation, version, outlines);
-            layers.push(grid.layer(frame, visible, 2.0, colour));
+            let group = OutlineGroup::Vegetation;
+            self.add_region_layers(
+                &mut layers,
+                grids,
+                group,
+                &overlay.vegetation,
+                (2.0, colour),
+            );
         }
         if let Some(colour) = layer_colour(run, SCENERY_LAYER, BUILDING) {
-            let outlines = overlay.buildings.iter().map(|(_, building)| building);
-            let version = overlay.buildings_version;
-            let grid = grids.get(OutlineGroup::Buildings, version, outlines);
-            layers.push(grid.layer(frame, visible, 1.5, colour));
+            let group = OutlineGroup::Buildings;
+            self.add_region_layers(&mut layers, grids, group, &overlay.buildings, (1.5, colour));
         }
         for &(index, source, colour) in &sources {
             let group = OutlineGroup::Shores(index);
-            let grid = grids.get(group, overlay.sources_version, source.shores.iter());
+            let shores = source.shores.iter();
+            let grid = grids.get(group, [0, 0], overlay.sources_version, shores);
             layers.push(grid.layer(frame, visible, 1.6, colour));
         }
         layers
     }
 
-    fn contour_layers(&self, kept: &mut Option<Contours>) -> Vec<MapLineLayer> {
-        let layers = self.run.editor.layers();
-        let base = source_colour(SourceLook::Contours);
-        let ground_layer = layers.iter().find_map(|(id, layer)| {
-            let is_ground = source_look(&layer.source) == Some(SourceLook::Contours)
-                && matches!(layer.data, LayerData::Elevation(_));
-            is_ground
-                .then(|| layer_colour(self.run, id, base))
-                .flatten()
-        });
-        let Some(colour) = ground_layer else {
-            return Vec::new();
-        };
-        let version = self.run.overlay.sources_version;
-        let contours = match kept.take() {
-            Some(contours) if contours.covers(version, self.frame, &self.visible) => contours,
-            _ => Contours::measure(layers, version, self.frame, &self.visible),
-        };
-        let contours = kept.insert(contours);
-        [(3.0, INK), (1.4, colour)]
-            .into_iter()
-            .map(|(width, colour)| MapLineLayer {
-                origin: contours.origin,
-                segments: Arc::clone(&contours.segments),
-                ranges: std::iter::once(0..contours.segments.len() as u32).collect(),
-                width,
-                colour,
-            })
-            .collect()
+    /// One layer for each region that was shown: those out of view have nothing to draw, but keep
+    /// their lines on the graphics card.
+    fn add_region_layers<T: OutlinedScenery>(
+        &self,
+        layers: &mut Vec<MapLineLayer>,
+        grids: &mut OutlineGrids,
+        group: OutlineGroup,
+        outlines: &RegionOutlines<T>,
+        (width, colour): (f32, Color32),
+    ) {
+        let viewpoint = self.frame.viewpoint;
+        let ground = |position| height_of_ground(self.run.editor, position);
+        for (key, region) in outlines.regions() {
+            // A region whose outlines are all too small to be seen is not even measured.
+            let is_large_enough = viewpoint.is_tilted
+                || region.largest_size >= LEAST_OUTLINE_SIZE * viewpoint.metres_per_point;
+            if grids.has(group, key, region.version)
+                || is_large_enough && region.bounds.touches(&self.visible)
+            {
+                let outlines = region.outlines(ground).iter();
+                let outlines = outlines.map(|(_, outline)| outline);
+                let grid = grids.get(group, key, region.version, outlines);
+                layers.push(grid.layer(self.frame, &self.visible, width, colour));
+            }
+        }
     }
 
     fn add_scenery(&mut self) {
@@ -884,7 +918,15 @@ impl Map<'_> {
             self.mesh
                 .outlined_path(self.frame, places, (4.5, 8.0), (SELECTED, INK));
         }
-        if !map.drawing.is_empty() {
+        terrain_map::paint_preview(
+            run,
+            self.frame,
+            map,
+            pointer,
+            &mut self.mesh,
+            &mut self.dots,
+        );
+        if !map.drawing.is_empty() && !terrain_map::is_drawing_tool(run.view.tool) {
             let height = self.frame.viewpoint.centre.y;
             let pointed = pointer.and_then(|pointer| self.frame.ground(pointer));
             let mut places: Vec<DVec3> = map

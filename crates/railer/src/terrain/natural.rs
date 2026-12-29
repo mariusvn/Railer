@@ -57,8 +57,8 @@ impl NaturalTile {
     }
 }
 
-/// The ground before the track is applied, with more samples when `intervals` is larger than in the
-/// tile. This is the step where layers of hand-made changes will be added.
+/// The heights of the tile, with more samples when `intervals` is larger than in it. The terrain
+/// layers have already changed them, see `TerrainLayers::apply`.
 pub fn natural_heights(tile: &NaturalTile, intervals: usize) -> Cow<'_, [f32]> {
     if intervals == tile.intervals {
         return Cow::Borrowed(&tile.heights);

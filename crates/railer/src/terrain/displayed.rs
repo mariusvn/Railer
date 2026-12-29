@@ -1,4 +1,5 @@
-//! The displayed terrain, computed from the natural terrain and the track, which has the last word.
+//! The displayed terrain, computed from the natural terrain and the track, which has the last word,
+//! except where a terrain layer goes over it.
 //!
 //! Under each track on the ground, a level platform follows the rails. Slopes join it to the natural
 //! ground. Between two neighbouring tracks, the ground goes smoothly from one platform to the other.
@@ -6,12 +7,14 @@
 //! Every value along the edges of a tile only depends on its place in the world, so that two
 //! neighbours find exactly the same ones.
 
+use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use glam::DVec2;
 
-use super::ground_track::{Contact, EarthworkSlopes, INFLUENCE, Piece, TunnelOpening};
+use super::ground_track::{Contact, EarthworkSlopes, GroundTrack, INFLUENCE, Piece, TunnelOpening};
+use super::layers::TerrainLayers;
 use super::natural::{NaturalTile, natural_heights};
 use super::paving::TilePaving;
 use super::shore::{BEACH_RISE, WaterAround};
@@ -114,6 +117,7 @@ impl DisplayedTile {
         water_around: Option<WaterAround>,
         near_runs: &[Vec<Piece>],
         slopes: EarthworkSlopes,
+        layers: &TerrainLayers,
         neighbour_intervals: [Option<usize>; 4],
     ) -> Self {
         let intervals = if near_runs.is_empty() {
@@ -141,6 +145,19 @@ impl DisplayedTile {
         });
 
         let ceilings = (!near_runs.is_empty()).then(|| Ceilings::under(near_runs, corner, base));
+        if layers.is_over_track(coordinates) {
+            let mut shaped: Vec<f32> = heights.iter().map(|height| height + base as f32).collect();
+            layers.shape_grid(coordinates, intervals, &mut shaped, true);
+            for (index, height) in heights.iter_mut().enumerate() {
+                let (row, column) = (index / row_length, index % row_length);
+                let is_under_track = ceilings
+                    .as_ref()
+                    .is_some_and(|ceilings| ceilings.at(row, column).is_finite());
+                if !is_under_track {
+                    *height = above_base(f64::from(shaped[index]), base);
+                }
+            }
+        }
         let mut water_depths = Vec::new();
         if let Some(water) = &natural.water {
             water_depths = vec![f32::NEG_INFINITY; heights.len()];
@@ -190,6 +207,59 @@ impl DisplayedTile {
             (position - self.coordinates.corner()) / (SAMPLE_SPACING * (1_usize << level) as f64);
         let heights = &self.heights[layout.first_sample..];
         Some(self.base + surface_height(heights, layout.intervals, samples.x, samples.y))
+    }
+}
+
+/// The displayed ground at any place, without its tile.
+pub struct TrackGround {
+    pub track: Arc<GroundTrack>,
+    /// `GroundTrack::runs_near`, for the tiles already asked for.
+    near_runs: Mutex<HashMap<TileCoordinates, Arc<Vec<Vec<Piece>>>>>,
+}
+
+impl TrackGround {
+    pub fn new(track: Arc<GroundTrack>) -> Self {
+        Self {
+            track,
+            near_runs: Mutex::default(),
+        }
+    }
+
+    /// `position` is x and z in the world. `natural` is the imported height there.
+    pub fn height_at(&self, layers: &TerrainLayers, position: DVec2, natural: f64) -> f64 {
+        let near_runs = {
+            let tile = TileCoordinates::containing(position);
+            let mut known = self
+                .near_runs
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let runs = known
+                .entry(tile)
+                .or_insert_with(|| Arc::new(self.track.runs_near(tile)));
+            Arc::clone(runs)
+        };
+        let mut ground = layers.shaped_height(position, natural, false);
+        let mut demands = Demands::NONE;
+        let mut is_under_track = false;
+        for run in near_runs.iter() {
+            let contacts = run
+                .iter()
+                .filter(|piece| piece.is_near_row(position.y))
+                .filter_map(|piece| piece.contact(position))
+                .filter(|contact| contact.distance < INFLUENCE);
+            let nearest =
+                contacts.min_by(|first, second| first.distance.total_cmp(&second.distance));
+            if let Some(contact) = nearest {
+                is_under_track |= contact.distance <= SUPPORT_HALF_WIDTH;
+                demands.add(contact);
+            }
+        }
+        ground = demands.shape(ground, self.track.slopes).unwrap_or(ground);
+        if is_under_track {
+            ground
+        } else {
+            layers.shaped_height(position, ground, true)
+        }
     }
 }
 

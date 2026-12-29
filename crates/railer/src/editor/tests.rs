@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use glam::DVec2;
 use railer_import::{
     Area, Building, ElevationGrid, ImportedFeatures, PlantedArea, Source, SourceFile,
@@ -5,14 +7,17 @@ use railer_import::{
 use railer_sim::format::read_file;
 use railer_sim::format::scenery::{GeneratedBuilding, ObjectHeight, SceneryId, VegetationArea};
 use railer_sim::format::signalling::SignallingFile;
+use railer_sim::format::terrain_layers::{TerrainBox, TerrainGroupId, TerrainShape};
 use railer_sim::format::track::{
     NodeId, SegmentId, SignKind, SignalId, SignalKind, SignalMount, StructureKind, TravelDirection,
 };
 
 use super::layers::{Layer, LayerData};
+use super::saved_ground::SavedGround;
 use super::signals::{Block, BlockEnd};
 use super::test_support::{TemporaryFolders, sample_content};
 use super::*;
+use crate::terrain::{NaturalTile, TileCoordinates};
 
 fn saved_editor(folders: &TemporaryFolders) -> Editor {
     let content = sample_content("Test");
@@ -203,6 +208,7 @@ fn a_drag_is_one_step() {
                     position: Some([east, 0.0]),
                     height: None,
                     heading_degrees: None,
+                    is_always_shown: None,
                 }],
                 name: Some("Object moved".to_owned()),
                 gesture: Some(gesture),
@@ -556,6 +562,20 @@ fn the_most_detailed_ground_wins_and_the_other_fills_its_holes() {
     assert_eq!(height(0.0, 0.0), Some(2.0));
     assert_eq!(height(2400.0, -4400.0), Some(2.0));
     assert_eq!(height(2600.0, 0.0), None);
+
+    // Outside the last import, the terrain of the route answers once it is loaded.
+    let saved_ground = Arc::new(SavedGround::default());
+    layers.follow_saved_ground(&saved_ground);
+    let height = |east: f64, north: f64| layers.ground_height(DVec2::new(east, north));
+    let loaded = TileCoordinates { east: 2, south: 0 };
+    saved_ground.insert(loaded, NaturalTile::flat(3.0));
+    assert_eq!(height(2600.0, -100.0), Some(3.0));
+    assert_eq!(height(2400.0, -400.0), Some(2.0));
+    assert_eq!(height(3600.0, -100.0), None);
+    assert_eq!(saved_ground.arrived_since(0), BTreeSet::from([loaded]));
+    assert!(saved_ground.arrived_since(1).is_empty());
+    let elsewhere = layers.without_saved_ground();
+    assert_eq!(elsewhere.ground_height(DVec2::new(2600.0, -100.0)), None);
 }
 
 fn building_of(editor: &Editor, number: u32) -> Option<&GeneratedBuilding> {
@@ -721,4 +741,126 @@ fn buildings_make_room_for_models_and_for_the_track() {
     assert!(building_of(&editor, 3).is_some());
     let trimmed = scenery.buildings.iter().find(|building| building.is_edited);
     assert!(trimmed.unwrap().source.is_none());
+}
+
+/// Names from the top, each followed by its group. The file must be valid: groups stay together.
+fn terrain_list(editor: &Editor) -> Vec<(String, Option<u32>)> {
+    let scenery = &editor.content().scenery;
+    scenery.validate().unwrap();
+    let layers = scenery.terrain_layers.iter();
+    layers
+        .map(|layer| (layer.name.clone(), layer.group.map(|group| group.0)))
+        .collect()
+}
+
+#[test]
+fn terrain_layers_are_grouped_moved_copied_and_deleted() {
+    let folders = TemporaryFolders::new("terrain_layers");
+    let mut editor = saved_editor(&folders);
+    let before = text(&editor);
+    let add = |name: &str| EditCommand::AddTerrainLayer {
+        name: name.to_owned(),
+        shape: TerrainShape::Rectangle(TerrainBox {
+            centre: [0.0, 0.0],
+            width: 10.0,
+            length: 10.0,
+            heading_degrees: 0.0,
+        }),
+        effects: Vec::new(),
+        group: None,
+    };
+    let outcome = editor
+        .apply(&request(vec![add("C"), add("B"), add("A")]))
+        .unwrap();
+    let [
+        ElementId::Scenery(c),
+        ElementId::Scenery(b),
+        ElementId::Scenery(a),
+    ] = outcome.created[..]
+    else {
+        panic!("{:?}", outcome.created);
+    };
+    let list = |names: &[(&str, Option<u32>)]| -> Vec<(String, Option<u32>)> {
+        let names = names.iter();
+        names
+            .map(|&(name, group)| (name.to_owned(), group))
+            .collect()
+    };
+    assert_eq!(
+        terrain_list(&editor),
+        list(&[("A", None), ("B", None), ("C", None)])
+    );
+
+    editor
+        .apply(&request(vec![EditCommand::GroupTerrainLayers {
+            layers: vec![c, a],
+            name: "Pair".to_owned(),
+        }]))
+        .unwrap();
+    assert_eq!(
+        terrain_list(&editor),
+        list(&[("A", Some(1)), ("C", Some(1)), ("B", None)])
+    );
+
+    // Into the middle of the group: it stays above it instead.
+    let move_b = |before: Option<SceneryId>, group: Option<TerrainGroupId>| {
+        request(vec![EditCommand::MoveTerrainLayers {
+            layers: vec![b],
+            before,
+            group,
+        }])
+    };
+    editor.apply(&move_b(Some(c), None)).unwrap();
+    assert_eq!(
+        terrain_list(&editor),
+        list(&[("B", None), ("A", Some(1)), ("C", Some(1))])
+    );
+    editor
+        .apply(&move_b(Some(c), Some(TerrainGroupId(1))))
+        .unwrap();
+    assert_eq!(
+        terrain_list(&editor),
+        list(&[("A", Some(1)), ("B", Some(1)), ("C", Some(1))])
+    );
+    editor.apply(&move_b(None, None)).unwrap();
+    assert_eq!(
+        terrain_list(&editor),
+        list(&[("A", Some(1)), ("C", Some(1)), ("B", None)])
+    );
+
+    let outcome = editor
+        .apply(&request(vec![EditCommand::CopyTerrainLayers {
+            layers: vec![a, c],
+            offset: [5.0, 0.0],
+        }]))
+        .unwrap();
+    assert_eq!(
+        outcome.created,
+        [ElementId::TerrainGroup(TerrainGroupId(2))]
+    );
+    assert_eq!(
+        terrain_list(&editor),
+        list(&[
+            ("A", Some(2)),
+            ("C", Some(2)),
+            ("A", Some(1)),
+            ("C", Some(1)),
+            ("B", None)
+        ])
+    );
+    assert_eq!(editor.content().scenery.terrain_groups[1].name, "Pair 2");
+
+    editor
+        .apply(&request(vec![EditCommand::Delete {
+            elements: outcome.created,
+        }]))
+        .unwrap();
+    assert_eq!(
+        terrain_list(&editor),
+        list(&[("A", Some(1)), ("C", Some(1)), ("B", None)])
+    );
+    assert_eq!(editor.content().scenery.terrain_groups.len(), 1);
+
+    while editor.undo().is_ok() {}
+    assert_eq!(text(&editor), before);
 }

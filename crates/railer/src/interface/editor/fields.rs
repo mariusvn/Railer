@@ -1,14 +1,17 @@
 //! Buttons with their key, headers of panels, and the rows of a panel of properties.
 
+use egui::text::CCursorRange;
+use egui::text_edit::TextEditState;
 use egui::{
-    Align2, Color32, CornerRadius, Id, Key, Layout, Margin, Pos2, Rect, Response, Sense, Stroke,
-    StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
+    Align, Align2, Color32, CornerRadius, CursorIcon, Id, Key, Layout, Margin, PointerButton, Pos2,
+    Rect, Response, Sense, Slider, Stroke, StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
 };
 
 use crate::interface::style::{DARK, heading_font, text_font};
 use crate::interface::widgets::{
     ButtonKind, FIELD_HEIGHT, PRIMARY_BUTTON_WIDTH, allocate_row, child_ui, show_button,
-    show_choice, show_focus, show_paragraph, show_text, show_text_in, show_text_within, text_width,
+    show_checkbox, show_choice, show_focus, show_paragraph, show_slider, show_text, show_text_in,
+    show_text_within, text_width,
 };
 
 pub const PANEL_HEADER_HEIGHT: f32 = 29.0;
@@ -19,6 +22,9 @@ const LABEL_WIDTH: f32 = 104.0;
 const VALUE_LEFT: f32 = 114.0;
 const NUMBER_WIDTH: f32 = 84.0;
 const TEXT_HEIGHT: f32 = 20.0;
+const PERCENT_WIDTH: f32 = 42.0;
+const CHECK_HEIGHT: f32 = 24.0;
+const SWATCH_SIZE: f32 = 18.0;
 const ROW_SPACING: f32 = 4.0;
 /// From the right edge of a table to that of its column of values.
 const TABLE_VALUE_RIGHT: f32 = 76.0;
@@ -103,8 +109,8 @@ pub fn show_key_button(
     response
 }
 
-/// The bar of a panel, with its bottom line. Returns true when the cross is clicked.
-pub fn show_panel_header(ui: &Ui, panel: Rect, title: &str) -> bool {
+/// The bar of a panel, with its bottom line, for a panel that cannot be closed by itself.
+pub fn show_panel_title(ui: &Ui, panel: Rect, title: &str) -> Rect {
     let rect = Rect::from_min_size(panel.min, vec2(panel.width(), PANEL_HEADER_HEIGHT));
     let painter = ui.painter();
     painter.rect_filled(rect, CornerRadius::ZERO, DARK.caption);
@@ -121,6 +127,12 @@ pub fn show_panel_header(ui: &Ui, panel: Rect, title: &str) -> bool {
         heading_font(),
         DARK.text,
     );
+    rect
+}
+
+/// Returns true when the cross is clicked.
+pub fn show_panel_header(ui: &Ui, panel: Rect, title: &str) -> bool {
+    let rect = show_panel_title(ui, panel, title);
     let cross = Rect::from_min_size(
         rect.right_top() - vec2(FIELD_HEIGHT, 0.0),
         Vec2::splat(FIELD_HEIGHT),
@@ -184,6 +196,135 @@ pub fn parse_number(text: &str) -> Option<f64> {
     number.is_finite().then_some(number)
 }
 
+/// A number field that can also be dragged sideways, as in Unity. A click types in it.
+pub fn show_number_field(
+    ui: &mut Ui,
+    rect: Rect,
+    name: &str,
+    value: &str,
+    unit: &str,
+    is_enabled: bool,
+    edit: &mut Option<FieldEdit>,
+) -> Option<f64> {
+    let look = FieldLook {
+        is_number: true,
+        is_enabled,
+    };
+    let typed =
+        show_text_field(ui, rect, name, value, look, edit).and_then(|text| parse_number(&text));
+    let id = ui.make_persistent_id(name);
+    let Some(current) = parse_number(value) else {
+        return typed;
+    };
+    if !is_enabled || ui.memory(|memory| memory.has_focus(id)) {
+        return typed;
+    }
+
+    // Over the field, so that it gets the pointer. Not focusable: Tab goes to the field itself.
+    let response = ui
+        .interact(rect, id.with("drag"), Sense::CLICK | Sense::DRAG)
+        .on_hover_and_drag_cursor(CursorIcon::ResizeHorizontal);
+    if response.clicked() {
+        let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
+        let everything = CCursorRange::select_all_str(value);
+        state.cursor.set_char_range(Some(everything));
+        state.store(ui.ctx(), id);
+        ui.memory_mut(|memory| memory.request_focus(id));
+    }
+    if !response.dragged_by(PointerButton::Primary) {
+        // What is typed elsewhere is accepted before the drag, and the keys work again after it.
+        if response.is_pointer_button_down_on() {
+            ui.memory_mut(|memory| {
+                if let Some(focused) = memory.focused() {
+                    memory.surrender_focus(focused);
+                }
+            });
+        }
+        return typed;
+    }
+
+    ui.data_mut(|data| data.insert_temp(dragged_number_mark(), true));
+    let is_started = response.drag_started_by(PointerButton::Primary);
+    let mut drag = ui
+        .data(|data| data.get_temp::<NumberDrag>(response.id))
+        .filter(|_| !is_started)
+        .unwrap_or_else(|| NumberDrag::new(current, value, unit));
+    let movement = response.drag_delta().x;
+    let modifiers = ui.input(|input| input.modifiers);
+    drag.add(f64::from(movement), modifiers.shift, modifiers.alt);
+    let number = drag.number(modifiers.alt);
+    // Not `current`, which the field can round.
+    let is_changed = movement != 0.0 && number != drag.last;
+    if is_changed {
+        drag.last = number;
+    }
+    ui.data_mut(|data| data.insert_temp(response.id, drag));
+    typed.or_else(|| is_changed.then_some(number))
+}
+
+fn dragged_number_mark() -> Id {
+    Id::unique("dragged number")
+}
+
+/// Whether a number was dragged since the last call.
+pub fn take_dragged_number(ui: &Ui) -> bool {
+    ui.data_mut(|data| data.remove_temp::<bool>(dragged_number_mark()))
+        .is_some()
+}
+
+#[derive(Clone, Copy)]
+struct NumberDrag {
+    start: f64,
+    /// What the last change gave.
+    last: f64,
+    offset: f64,
+    /// For one point of movement.
+    step: f64,
+    decimals: i32,
+    is_metres: bool,
+}
+
+impl NumberDrag {
+    fn new(start: f64, value: &str, unit: &str) -> Self {
+        let decimals = value
+            .split_once('.')
+            .map_or(0, |(_, decimals)| decimals.len() as i32);
+        // Also "m, left" and "m, right".
+        let is_metres = unit.split(',').next() == Some("m");
+        let step = if decimals >= 2 {
+            10f64.powi(-decimals)
+        } else if is_metres {
+            0.1
+        } else {
+            start.abs().sqrt().max(1.0) * 0.03
+        };
+        Self {
+            start,
+            last: start,
+            offset: 0.0,
+            step,
+            decimals,
+            is_metres,
+        }
+    }
+
+    fn add(&mut self, movement: f64, is_fast: bool, is_slow: bool) {
+        let fast = if is_fast { 10.0 } else { 1.0 };
+        let slow = if is_slow { 0.1 } else { 1.0 };
+        self.offset += movement * self.step * fast * slow;
+    }
+
+    fn number(&self, is_slow: bool) -> f64 {
+        let decimals = if self.decimals == 0 && self.is_metres {
+            1
+        } else {
+            self.decimals
+        };
+        let scale = 10f64.powi(decimals + i32::from(is_slow && self.is_metres));
+        ((self.start + self.offset) * scale).round() / scale
+    }
+}
+
 /// One line of the comparison with the sources.
 pub struct SourceRow {
     pub source: String,
@@ -235,16 +376,28 @@ impl Fields<'_> {
         unit: &str,
         is_enabled: bool,
     ) -> Option<f64> {
+        let field = self.show_number_row(name, unit);
+        show_number_field(self.ui, field, name, value, unit, is_enabled, self.edit)
+    }
+
+    /// For a change that cannot follow a drag.
+    pub fn show_typed_number(&mut self, name: &str, value: &str) -> Option<f64> {
+        let field = self.show_number_row(name, "");
+        let look = FieldLook {
+            is_number: true,
+            is_enabled: true,
+        };
+        show_text_field(self.ui, field, name, value, look, self.edit)
+            .and_then(|text| parse_number(&text))
+    }
+
+    /// Returns the place of the field.
+    fn show_number_row(&mut self, name: &str, unit: &str) -> Rect {
         let rect = self.show_row(name, FIELD_HEIGHT);
         let field = Rect::from_min_size(rect.min, vec2(NUMBER_WIDTH, FIELD_HEIGHT));
         let position = field.right_center() + vec2(KEY_SPACING, 0.0);
         show_text(self.ui, position, Align2::LEFT_CENTER, unit, DARK.text);
-        let look = FieldLook {
-            is_number: true,
-            is_enabled,
-        };
-        show_text_field(self.ui, field, name, value, look, self.edit)
-            .and_then(|text| parse_number(&text))
+        field
     }
 
     pub fn show_name(&mut self, name: &str, value: &str, is_enabled: bool) -> Option<String> {
@@ -265,6 +418,73 @@ impl Fields<'_> {
     ) -> Option<usize> {
         let rect = self.show_row(name, FIELD_HEIGHT);
         show_choice(self.ui, rect, name, selected, options, |_| is_enabled)
+    }
+
+    /// A slider from 0 to 100. Returns the new value once it is released, so that a drag is a single
+    /// change.
+    pub fn show_percent(&mut self, name: &str, value: u8) -> Option<u8> {
+        let rect = self.show_row(name, FIELD_HEIGHT);
+        let id = self.ui.make_persistent_id(name);
+        let dragged = self.ui.data(|data| data.get_temp::<u8>(id));
+        let mut percent = dragged.unwrap_or(value);
+        let width = rect.width() - PERCENT_WIDTH - KEY_SPACING;
+        let slider_rect = Rect::from_min_size(rect.min + vec2(0.0, 4.0), vec2(width, TEXT_HEIGHT));
+        let slider = Slider::new(&mut percent, 0..=100);
+        let is_changed = show_slider(self.ui, slider_rect, slider, true, &DARK);
+        let text = format!("{percent} %");
+        show_text(
+            self.ui,
+            rect.right_center(),
+            Align2::RIGHT_CENTER,
+            &text,
+            DARK.text,
+        );
+        if self.ui.input(|input| input.pointer.primary_down()) {
+            if is_changed {
+                self.ui.data_mut(|data| data.insert_temp(id, percent));
+            }
+            return None;
+        }
+        self.ui.data_mut(|data| data.remove::<u8>(id));
+        (percent != value).then_some(percent)
+    }
+
+    /// A checkbox on a whole row, with a count on the right. Returns the new state.
+    pub fn show_check(&mut self, title: &str, is_checked: bool, count: &str) -> Option<bool> {
+        let row = allocate_row(self.ui, CHECK_HEIGHT);
+        let layout = Layout::left_to_right(Align::Center);
+        let mut box_ui = child_ui(self.ui, row.min, row.size(), layout);
+        let mut new_checked = is_checked;
+        let is_changed = box_ui
+            .push_id(title, |ui| {
+                show_checkbox(ui, &mut new_checked, title, &DARK).changed()
+            })
+            .inner;
+        show_text(
+            self.ui,
+            row.right_center(),
+            Align2::RIGHT_CENTER,
+            count,
+            DARK.muted,
+        );
+        is_changed.then_some(new_checked)
+    }
+
+    /// A choice with the colour of what is chosen before it.
+    pub fn show_colour_choice(
+        &mut self,
+        name: &str,
+        colour: Color32,
+        selected: &str,
+        options: &[&str],
+    ) -> Option<usize> {
+        let rect = self.show_row(name, FIELD_HEIGHT);
+        let swatch = Rect::from_min_size(rect.min + vec2(0.0, 5.0), Vec2::splat(SWATCH_SIZE));
+        self.ui
+            .painter()
+            .rect_filled(swatch, CornerRadius::ZERO, colour);
+        let rest = rect.with_min_x(swatch.right() + KEY_SPACING);
+        show_choice(self.ui, rest, name, selected, options, |_| true)
     }
 
     pub fn show_note(&mut self, text: &str, colour: Color32) {
@@ -397,5 +617,29 @@ impl Fields<'_> {
         ] {
             show_text(self.ui, position, Align2::RIGHT_CENTER, text, colour);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::NumberDrag;
+
+    #[test]
+    fn a_dragged_number_follows_the_pointer() {
+        let mut drag = NumberDrag::new(2.0, "2", "m");
+        drag.add(3.0, false, false);
+        assert_eq!(drag.number(false), 2.3);
+        drag.add(-1.0, true, false);
+        assert_eq!(drag.number(false), 1.3);
+        drag.add(1.0, false, true);
+        assert_eq!(drag.number(true), 1.31);
+
+        let mut drag = NumberDrag::new(123.456, "123.456", "");
+        drag.add(-6.0, false, false);
+        assert_eq!(drag.number(false), 123.45);
+
+        let mut drag = NumberDrag::new(100.0, "100", "km/h");
+        drag.add(10.0, false, false);
+        assert_eq!(drag.number(false), 103.0);
     }
 }

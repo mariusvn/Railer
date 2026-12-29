@@ -58,6 +58,9 @@ const EDGE_LINE_WIDTH: f32 = 0.18;
 const EDGE_LINE_MARGIN: f32 = 0.25;
 const PAINT_COLOR = vec3<f32>(0.58, 0.58, 0.55);
 const KERB_WIDTH: f32 = 0.15;
+// In pixels.
+const CONTOUR_WIDTH: f32 = 1.5;
+const CONTOUR_COLOR = vec3<f32>(0.30, 0.30, 0.30);
 const KERB_COLOR = vec3<f32>(0.40, 0.385, 0.35);
 
 // All lengths are in metres. Heights are above the base of the tile.
@@ -108,6 +111,9 @@ struct RoadPiece {
 @group(1) @binding(8) var<storage, read> road_pieces: array<RoadPiece>;
 // See `TileTextures::town_shares`.
 @group(1) @binding(9) var town_texture: texture_2d<f32>;
+// See `TilePaint` in terrain/layers.rs: material, strength, covers roads. A single empty texel
+// without paint.
+@group(1) @binding(10) var paint_texture: texture_2d<u32>;
 
 struct TerrainBlock {
     // Base of the corner of the tile, from the corner of the tile of the camera and the whole metre
@@ -123,6 +129,8 @@ struct TerrainBlock {
     @location(4) is_grid_shown: u32,
     // Seconds, from 0 to 1000.
     @location(5) water_time: f32,
+    // Metres between two contour lines, 0 without any, then their opacity.
+    @location(6) contours: vec2<f32>,
 }
 
 struct PlacedVertex {
@@ -195,6 +203,7 @@ struct TerrainFragment {
     @location(3) @interpolate(flat) spacing: f32,
     @location(4) @interpolate(flat) is_grid_shown: u32,
     @location(5) @interpolate(flat) water_time: f32,
+    @location(6) @interpolate(flat) contours: vec2<f32>,
 }
 
 @vertex
@@ -213,6 +222,7 @@ fn vertex_terrain(
     fragment.spacing = SAMPLE_SPACING * f32(1u << block.level.x);
     fragment.is_grid_shown = block.is_grid_shown;
     fragment.water_time = block.water_time;
+    fragment.contours = block.contours;
     return fragment;
 }
 
@@ -475,6 +485,60 @@ fn area_cover(texel_position: vec2<f32>) -> GroundCover {
     );
 }
 
+struct GroundPaint {
+    cover: GroundCover,
+    strength: f32,
+    // Share of the paint that also goes over roads and paved areas.
+    covers_roads: f32,
+}
+
+// Numbers cannot be filtered: the four texels around the place are weighed here.
+fn read_paint(texture_position: vec2<f32>) -> GroundPaint {
+    var painting = GroundPaint(GroundCover(DRY_GRASS, DRY_GRASS, 0.0), 0.0, 0.0);
+    let side = textureDimensions(paint_texture);
+    if side.x == 1u {
+        return painting;
+    }
+    let texel_position = texture_position * vec2<f32>(side);
+    let first_texel = floor(texel_position - 0.5);
+    let after = texel_position - 0.5 - first_texel;
+    let last_texel = vec2<i32>(side) - vec2<i32>(1);
+    var strengths: array<f32, MATERIAL_COUNT>;
+    for (var index = 0u; index < 4u; index++) {
+        let corner = vec2<f32>(f32(index & 1u), f32(index >> 1u));
+        let texel = clamp(vec2<i32>(first_texel + corner), vec2<i32>(0), last_texel);
+        let value = textureLoad(paint_texture, texel, 0);
+        let weight = mix(1.0 - after, after, corner);
+        let strength = f32(value.g) / 255.0 * weight.x * weight.y;
+        strengths[min(value.r, MATERIAL_COUNT - 1u)] += strength;
+        painting.strength += strength;
+        painting.covers_roads += strength * f32(value.b) / 255.0;
+    }
+    if painting.strength <= 0.0 {
+        return painting;
+    }
+    painting.covers_roads /= painting.strength;
+    var first = DRY_GRASS;
+    var second = DRY_GRASS;
+    var first_strength = 0.0;
+    var second_strength = 0.0;
+    for (var material = DRY_GRASS; material <= PAVING_STONES; material++) {
+        let strength = strengths[material];
+        if strength > first_strength {
+            second = first;
+            second_strength = first_strength;
+            first = material;
+            first_strength = strength;
+        } else if strength > second_strength {
+            second = material;
+            second_strength = strength;
+        }
+    }
+    let share = second_strength / max(first_strength + second_strength, 0.0001);
+    painting.cover = GroundCover(first, second, smoothstep(0.35, 0.65, share));
+    return painting;
+}
+
 // Part of a pixel of `pixel_width` metres that a line covers, from the distance between their middles.
 fn line_coverage(from_line: f32, line_width: f32, pixel_width: f32) -> f32 {
     let width = max(pixel_width, 0.005);
@@ -538,6 +602,20 @@ fn water_surface(place: SurfacePlace, time: f32) -> MaterialSample {
     return surface;
 }
 
+// Of lines with the same width on the screen at any distance. Where the ground is almost flat, a line would
+// be a wide stain.
+fn contour_coverage(altitude: f32, change: f32, pixel_size: vec2<f32>, step: f32) -> f32 {
+    if step <= 0.0 {
+        return 0.0;
+    }
+    let slope = change / max(max(pixel_size.x, pixel_size.y), 0.0001);
+    let from_line = abs(fract(altitude / step + 0.5) - 0.5) * step;
+    let pixels = from_line / max(change, 0.000001);
+    // Where lines would touch each other, they fade.
+    let room = 1.0 - smoothstep(0.15, 0.4, change / step);
+    return saturate(CONTOUR_WIDTH * 0.5 + 0.5 - pixels) * room * smoothstep(0.0005, 0.002, slope);
+}
+
 @fragment
 fn fragment_terrain(fragment: TerrainFragment) -> GeometryOutput {
     let horizontal_position = fragment.tile_position.xz;
@@ -557,6 +635,8 @@ fn fragment_terrain(fragment: TerrainFragment) -> GeometryOutput {
     let edge_distances = (edge_steps * 255.0 - 128.0) / 127.0 * PAVING_REACH;
     let edge_changes = fwidth(edge_distances);
     let pixel_size = max(abs(place.change_x) + abs(place.change_y), vec2<f32>(0.0001));
+    let altitude = fragment.camera_relative_position.y + frame.camera_height_metres;
+    let altitude_change = fwidth(altitude);
     if is_in_tunnel_opening(fragment.tile_position, fragment.spacing) {
         discard;
     }
@@ -619,25 +699,45 @@ fn fragment_terrain(fragment: TerrainFragment) -> GeometryOutput {
             edge_share(edge_distances.y + crumbling, edge_changes.y) * is_off_platform
             // Nobody paves an embankment.
             * (1.0 - smoothstep(0.45, 0.65, length(slope)));
-        let paved_share = max(road_share, area_share);
+        let painting = read_paint(texture_position);
+        let paint_share = painting.strength * is_off_platform;
+        // What the paint leaves of the roads and paved areas, with their markings and kerbs.
+        let road_left = 1.0 - paint_share * painting.covers_roads;
+        let paved_share = max(road_share, area_share) * road_left;
 
         let variation = variation_from(tile_noise(horizontal_position, 7.8125));
         var covered: CoverSample;
         if paved_share < 1.0 {
-            covered = sample_cover(
-                choose_cover(Surroundings(
-                    length(slope),
-                    fragment.camera_relative_position.y + frame.camera_height_metres,
-                    track_distance,
-                    near_water,
-                    vec4<f32>(tint_color, blurred_image.a * is_away_from_track),
-                    patches,
-                    town,
-                    is_hard_road * smoothstep(-1.0, -0.2, edge_distances.x + patches * 0.6),
-                )),
-                place,
-                variation,
-            );
+            // Full paint hides the ground, which is then not read.
+            if paint_share < 0.999 {
+                covered = sample_cover(
+                    choose_cover(Surroundings(
+                        length(slope),
+                        fragment.camera_relative_position.y + frame.camera_height_metres,
+                        track_distance,
+                        near_water,
+                        vec4<f32>(tint_color, blurred_image.a * is_away_from_track),
+                        patches,
+                        town,
+                        is_hard_road * smoothstep(-1.0, -0.2, edge_distances.x + patches * 0.6),
+                    )),
+                    place,
+                    variation,
+                );
+            }
+            if paint_share > 0.0 {
+                let painted = sample_cover(painting.cover, place, variation);
+                if paint_share < 0.999 {
+                    let share = share_by_height(covered.soil.height, painted.soil.height, paint_share);
+                    covered = CoverSample(
+                        mix_samples(covered.soil, painted.soil, share),
+                        mix(covered.average, painted.average, paint_share),
+                        mix(covered.hardness, painted.hardness, paint_share),
+                    );
+                } else {
+                    covered = painted;
+                }
+            }
         }
         if paved_share > 0.0 {
             var cover = area_cover(texel_position);
@@ -667,8 +767,10 @@ fn fragment_terrain(fragment: TerrainFragment) -> GeometryOutput {
 
         // The materials take the average colour of the image, fully before it replaces them. Close
         // by, paving keeps its own colour: the image shows the cars and the shadows on it. It is
-        // never blue, unlike the shadows of the image, and nor is any other ground.
-        let nearest_strength = mix(0.6, 0.25, covered.hardness);
+        // never blue, unlike the shadows of the image, and nor is any other ground. Paint keeps its
+        // own colour like paving: the image shows what was there before.
+        let tint_hardness = mix(covered.hardness, 1.0, paint_share * (1.0 - paved_share));
+        let nearest_strength = mix(0.6, 0.25, tint_hardness);
         let tint_strength =
             mix(nearest_strength, 1.0, smoothstep(40.0, IMAGE_START, view_distance))
             * blurred_image.a * is_away_from_track;
@@ -676,7 +778,7 @@ fn fragment_terrain(fragment: TerrainFragment) -> GeometryOutput {
         tint.b = min(tint.b, max(tint.r, tint.g));
         let grey_tint =
             clamp(luminance_of(tint_color) / max(luminance_of(covered.average), 0.001), 0.6, 1.6);
-        tint = mix(tint, vec3<f32>(grey_tint), covered.hardness);
+        tint = mix(tint, vec3<f32>(grey_tint), tint_hardness);
         var material_color =
             covered.soil.color * mix(vec3<f32>(1.0), tint, tint_strength) * (1.0 + patches * 0.25);
 
@@ -688,7 +790,7 @@ fn fragment_terrain(fragment: TerrainFragment) -> GeometryOutput {
         material_color *=
             1.0 + covered.hardness * (wide_stains * 0.24 + stains * 0.18 - dirt * 0.12);
 
-        let kerb = is_hard_road * is_off_platform
+        let kerb = is_hard_road * is_off_platform * road_left
             * max(area_share, smoothstep(0.5, 0.8, town))
             * line_coverage(
                 abs(edge_distances.x + KERB_WIDTH * 0.5),
@@ -700,7 +802,7 @@ fn fragment_terrain(fragment: TerrainFragment) -> GeometryOutput {
             // Worn away on the top of the stones, and in patches.
             let wear = mix(0.25, 0.85, tile_noise(horizontal_position, 1.0))
                 * mix(1.0, 0.6, covered.soil.height);
-            let paint = road_paint(road, place) * wear * road_share;
+            let paint = road_paint(road, place) * wear * road_share * road_left;
             material_color = mix(material_color, PAINT_COLOR, paint);
         }
 
@@ -743,6 +845,9 @@ fn fragment_terrain(fragment: TerrainFragment) -> GeometryOutput {
     ) * f32(fragment.is_grid_shown);
 
     var output: GeometryOutput;
+    let contours = contour_coverage(altitude, altitude_change, pixel_size, fragment.contours.x)
+        * fragment.contours.y * (1.0 - wetness);
+    color = mix(color, CONTOUR_COLOR, contours);
     output.base_color = vec4<f32>(mix(color, GRID_COLOR, lines), 0.0);
     output.normal = encode_normal(normalize(vec3<f32>(-seen_slope.x, 1.0, -seen_slope.y)));
     output.material = vec4<f32>(roughness, 0.0, 0.0, 0.0);

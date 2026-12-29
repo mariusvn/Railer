@@ -8,10 +8,10 @@ use std::thread;
 use railer_sim::format::scenery::SceneryFile;
 
 use super::FollowedTrack;
-use crate::editor::are_same;
 use crate::editor::survey::Survey;
+use crate::editor::{are_same, has_same_terrain_layers};
 use crate::processor_cores::give_way;
-use crate::terrain::{EarthworkSlopes, GroundTrack, TileCoordinates};
+use crate::terrain::{EarthworkSlopes, GroundTrack, TerrainLayers, TileCoordinates};
 use crate::vegetation::{ChangedTiles, Obstacles, Planter};
 
 #[derive(Clone)]
@@ -26,11 +26,12 @@ pub struct PreparedRoute {
     version: RouteVersion,
     pub ground_track: Arc<GroundTrack>,
     pub planter: Arc<Planter>,
+    pub terrain_layers: Arc<TerrainLayers>,
 }
 
 pub struct RouteChange {
     pub route: PreparedRoute,
-    /// Tiles whose ground changes.
+    /// Tiles whose ground or paint changes.
     pub reshaped: BTreeSet<TileCoordinates>,
     /// Tiles whose plants can change on the same ground.
     pub replanted: ChangedTiles,
@@ -49,7 +50,8 @@ impl RouteVersion {
     pub fn is_up_to_date(&mut self, followed: &FollowedTrack<'_>) -> bool {
         let is_same = Arc::ptr_eq(&self.survey.file, &followed.survey.file)
             && self.slope_degrees == followed.slope_degrees
-            && has_same_plants(&self.scenery, followed.scenery);
+            && has_same_plants(&self.scenery, followed.scenery)
+            && has_same_terrain_layers(&self.scenery, followed.scenery);
         if is_same {
             // The lists are not compared again at the next frame.
             self.scenery = Arc::clone(followed.scenery);
@@ -69,8 +71,10 @@ impl RouteVersion {
         )
     }
 
-    fn obstacles(&self) -> Obstacles {
-        Obstacles::new(&self.survey.file, &self.survey.track, &self.scenery)
+    /// What the layers hide leaves room for the plants.
+    fn obstacles(&self, layers: &TerrainLayers) -> Obstacles {
+        let shown = layers.shown_scenery(&self.scenery);
+        Obstacles::new(&self.survey.file, &self.survey.track, &shown)
     }
 }
 
@@ -82,11 +86,17 @@ fn has_same_plants(first: &Arc<SceneryFile>, second: &Arc<SceneryFile>) -> bool 
 
 impl RouteChange {
     fn first(version: RouteVersion) -> Self {
-        let planter = Planter::new(&version.scenery.vegetation, version.obstacles());
+        let terrain_layers = Arc::new(TerrainLayers::new(&version.scenery));
+        let planter = Planter::new(
+            &version.scenery.vegetation,
+            version.obstacles(&terrain_layers),
+        )
+        .with_layers(Arc::clone(&terrain_layers));
         Self {
             route: PreparedRoute {
                 ground_track: Arc::new(version.ground_track()),
                 planter: Arc::new(planter),
+                terrain_layers,
                 version,
             },
             reshaped: BTreeSet::new(),
@@ -102,25 +112,49 @@ impl RouteChange {
             Arc::new(version.ground_track())
         };
         let (scenery, old_scenery) = (&version.scenery, &old.version.scenery);
-        let (planter, replanted) = if has_same_track && has_same_plants(old_scenery, scenery) {
+        let has_same_layers = has_same_terrain_layers(old_scenery, scenery);
+        let terrain_layers = if has_same_layers {
+            Arc::clone(&old.terrain_layers)
+        } else {
+            Arc::new(TerrainLayers::new(scenery))
+        };
+        let old_buildings = old.terrain_layers.shown_buildings(&old_scenery.buildings);
+        let buildings = terrain_layers.shown_buildings(&scenery.buildings);
+        let (mut planter, replanted) = if has_same_track
+            && are_same(&old_scenery.vegetation, &scenery.vegetation)
+            && are_same(&old_buildings, &buildings)
+        {
             let nothing = ChangedTiles::Only(BTreeSet::new());
             (Arc::clone(&old.planter), nothing)
         } else {
             let planter = old
                 .planter
-                .renewed(&scenery.vegetation, version.obstacles());
-            let replanted =
-                old.planter
-                    .changed_tiles(&planter, &old_scenery.buildings, &scenery.buildings);
+                .renewed(&scenery.vegetation, version.obstacles(&terrain_layers));
+            let replanted = old
+                .planter
+                .changed_tiles(&planter, &old_buildings, &buildings);
             (Arc::new(planter), replanted)
         };
+        // Comparing all the runs of a long route is not free: not at each step of a drag of a layer.
+        let mut reshaped = if Arc::ptr_eq(&old.ground_track, &ground_track) {
+            BTreeSet::new()
+        } else {
+            old.ground_track.changed_tiles(&ground_track)
+        };
+        if !has_same_layers {
+            reshaped.extend(old.terrain_layers.reshaped_tiles(&terrain_layers));
+            // A tile that is only painted again is loaded again too.
+            reshaped.extend(old.terrain_layers.repainted_tiles(&terrain_layers));
+            planter = Arc::new(planter.with_layers(Arc::clone(&terrain_layers)));
+        }
         Self {
-            reshaped: old.ground_track.changed_tiles(&ground_track),
+            reshaped,
             replanted,
             route: PreparedRoute {
                 version,
                 ground_track,
                 planter,
+                terrain_layers,
             },
         }
     }

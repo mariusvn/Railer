@@ -56,7 +56,7 @@ pub struct TrackFile {
     pub signs: Vec<Sign>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Segment {
     pub id: SegmentId,
@@ -68,7 +68,7 @@ pub struct Segment {
     pub cant: Vec<CantPoint>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct StartPose {
     pub east: f64,
@@ -80,7 +80,7 @@ pub struct StartPose {
 }
 
 /// Radii are in metres, never zero, positive to the right.
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub enum LayoutElement {
     Straight {
@@ -101,7 +101,7 @@ pub enum LayoutElement {
 }
 
 /// Gradients are positive uphill, going from the start of the segment to its end.
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub enum ProfileElement {
     Gradient {
@@ -116,7 +116,7 @@ pub enum ProfileElement {
     },
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CantPoint {
     pub distance: f64,
@@ -130,14 +130,14 @@ pub enum SegmentEnd {
     End(SegmentId),
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Node {
     pub id: NodeId,
     pub kind: NodeKind,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub enum NodeKind {
     /// The track stops here.
@@ -151,7 +151,7 @@ pub enum NodeKind {
     },
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpeedLimit {
     pub segment: SegmentId,
@@ -161,7 +161,7 @@ pub struct SpeedLimit {
 }
 
 /// Where trains stop along one track. Platforms of the same station share its name.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Platform {
     pub id: PlatformId,

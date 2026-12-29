@@ -35,15 +35,14 @@ use crate::renderer::{
 use crate::scene::ModelInstance;
 use crate::scenery_objects::{LoadedObject, place_objects};
 use crate::terrain::{
-    DISTANT_RANGE, DisplayedTile, EarthworkSlopes, GroundTrack, Terrain, TerrainSource,
-    TileCoordinates, terrain_directory,
+    DISTANT_RANGE, DisplayedTile, EarthworkSlopes, GroundTrack, Terrain, TerrainLayers,
+    TerrainSource, TileCoordinates, terrain_directory,
 };
 use crate::vegetation::{GrassField, Obstacles, Planter};
 use cache::RouteCache;
 use plan::{horizontal, needed_tiles, tiles_to_forget};
-use tile::{
-    TileRequest, TileSource, TileVersion, list_tunnel_points, paved_outline, share_buildings,
-};
+use tile::{TileRequest, TileSource, TileVersion, list_tunnel_points, paved_outline};
+pub use tile::{buildings_around, share_buildings};
 use workers::Workers;
 
 /// Metres to go. Closer, a needed tile is loaded even over the budget.
@@ -126,9 +125,12 @@ impl Streaming {
             .tiles()
             .map(|tile| (tile, StreamedTile::default()))
             .collect();
-        let planter = Planter::new(&scenery.vegetation, Obstacles::new(file, track, scenery));
+        let terrain_layers = Arc::new(TerrainLayers::new(scenery));
+        let planter = Planter::new(&scenery.vegetation, Obstacles::new(file, track, scenery))
+            .with_layers(Arc::clone(&terrain_layers));
         let source = Arc::new(TileSource {
             terrain,
+            terrain_layers,
             tunnels: list_tunnel_points(file, track, &ground_track),
             ground_track,
             track_points: building_mesh::track_points(track),

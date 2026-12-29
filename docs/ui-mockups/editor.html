@@ -8,7 +8,7 @@
 <style>
   :root {
     --land: #7c8068; --sky: #a9bcc6; --water: #5b7a80; --road: #97988c; --roof: #a58f7c; --wall: #c3b9a6;
-    --ballast: #57554f; --ink: #15191a; --rail: #f1f3f1; --selected: #8fe6f5; --open-street-map: #ffb3e6; --sncf: #dccbff; --ign: #fff0b0; --contour: #c8b48a;
+    --ballast: #57554f; --ink: #15191a; --rail: #f1f3f1; --selected: #8fe6f5; --open-street-map: #ffb3e6; --sncf: #dccbff; --ign: #fff0b0; --contour: #959595;
   }
   body { display: flex; flex-direction: column; background: var(--window); overflow: hidden; }
   .key { color: var(--muted); margin-left: 6px; }
@@ -712,7 +712,7 @@ function drawScene() {
       let piece = [];
       for (const k of [...range(from, to, samplingStep()), Infinity]) {
         if (k !== Infinity && platformHeight(k) > z) piece.push(at(k, edge(side, k) + side * (platformHeight(k) - z) * run, z));
-        else { if (piece.length > 1) contours += stroke(piece, css("--ink"), 3) + stroke(piece, css("--contour"), 1.4); piece = []; }
+        else { if (piece.length > 1) contours += stroke(piece, css("--contour"), 1.5); piece = []; }
       }
     }
     drawing += group("ground", contours);

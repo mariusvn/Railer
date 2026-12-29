@@ -4,7 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::sync::mpsc::{self, TryRecvError};
+use std::thread;
+use std::time::Duration;
 
 use glam::{DVec3, Vec3};
 use railer_sim::format::track::{SignalId, TrackFile};
@@ -12,6 +14,7 @@ use railer_sim::signals::Signalling;
 use railer_sim::track::Track;
 
 use crate::night::Darkness;
+use crate::processor_cores::give_way;
 use crate::renderer::{ModelData, Renderer, read_model_file};
 use crate::scene::{InstanceLight, Lamp, ModelId, ModelInstance, SignalLight};
 use crate::sign_painter::{SignColors, SignPainter};
@@ -61,7 +64,7 @@ pub struct SignalScenery {
     lamps: Vec<SceneLamp>,
     trip: Option<u32>,
     edited_file: Option<Arc<TrackFile>>,
-    placed_at: Option<Instant>,
+    placing: Option<mpsc::Receiver<Placement>>,
     /// By name in the manifest. Nothing for those that cannot be read: their parts stay invisible.
     models: BTreeMap<&'static str, Option<LoadedModel>>,
     painter: Option<SignPainter>,
@@ -87,11 +90,24 @@ struct LoadedModel {
     text_background: Option<[f32; 3]>,
 }
 
+/// While it is edited, the ends of a track do not always meet.
+fn place_on(file: &TrackFile) -> Placement {
+    let segments_only = TrackFile {
+        nodes: Vec::new(),
+        ..file.clone()
+    };
+    match Track::new(&segments_only) {
+        Ok(track) => place_signals(&track),
+        Err(error) => {
+            log::warn!("signals not shown: {error:#}");
+            Placement::default()
+        }
+    }
+}
+
 impl SignalScenery {
     /// Does nothing when the track has not changed.
     pub fn follow(&mut self, signalled: &SignalledTrack, renderer: &mut Renderer) {
-        /// While the author drags something.
-        const EDIT_INTERVAL: Duration = Duration::from_millis(300);
         let placement = match signalled {
             SignalledTrack::Trip(trip, track) => {
                 if self.trip == Some(*trip) {
@@ -99,35 +115,46 @@ impl SignalScenery {
                 }
                 self.trip = Some(*trip);
                 self.edited_file = None;
+                self.placing = None;
                 place_signals(track)
             }
-            SignalledTrack::Edited(file) => {
-                let file: &Arc<TrackFile> = file;
-                let is_same = |known: &Arc<TrackFile>| Arc::ptr_eq(known, file);
-                let is_recent = |time: Instant| time.elapsed() < EDIT_INTERVAL;
-                if self.edited_file.as_ref().is_some_and(is_same)
-                    || (self.trip.is_none() && self.placed_at.is_some_and(is_recent))
-                {
-                    return;
-                }
-                self.trip = None;
-                self.edited_file = Some(Arc::clone(file));
-                // While it is edited, its ends do not always meet.
-                let segments_only = TrackFile {
-                    nodes: Vec::new(),
-                    ..file.as_ref().clone()
-                };
-                match Track::new(&segments_only) {
-                    Ok(track) => place_signals(&track),
-                    Err(error) => {
-                        log::warn!("signals not shown: {error:#}");
-                        Placement::default()
-                    }
-                }
-            }
+            SignalledTrack::Edited(file) => match self.place_edited(file) {
+                Some(placement) => placement,
+                None => return,
+            },
         };
-        self.placed_at = Some(Instant::now());
         self.show(placement, renderer);
+    }
+
+    /// The signals of one version at a time, on another thread: a long line has a thousand of them.
+    fn place_edited(&mut self, file: &Arc<TrackFile>) -> Option<Placement> {
+        if self.trip.take().is_some() {
+            self.parts.clear();
+            self.lamps.clear();
+        }
+        let placement = match self.placing.as_ref().map(mpsc::Receiver::try_recv) {
+            Some(Err(TryRecvError::Empty)) => return None,
+            Some(Ok(placement)) => Some(placement),
+            Some(Err(TryRecvError::Disconnected)) => {
+                log::error!("the signals do not follow the last change of the track");
+                None
+            }
+            None => None,
+        };
+        self.placing = None;
+        let is_same = |known: &Arc<TrackFile>| Arc::ptr_eq(known, file);
+        if !self.edited_file.as_ref().is_some_and(is_same) {
+            self.edited_file = Some(Arc::clone(file));
+            let (sender, receiver) = mpsc::channel();
+            let file = Arc::clone(file);
+            thread::spawn(move || {
+                give_way();
+                // The editor may be closed.
+                let _ = sender.send(place_on(&file));
+            });
+            self.placing = Some(receiver);
+        }
+        placement
     }
 
     fn show(&mut self, placement: Placement, renderer: &mut Renderer) {

@@ -10,7 +10,7 @@ use std::time::Instant;
 use egui::Color32;
 use glam::{DVec2, DVec3};
 
-use crate::editor::overlay::Outline;
+use crate::editor::overlay::{Outline, RegionKey};
 use crate::editor::survey::world;
 use crate::editor::view::{Bounds, ViewFrame};
 use crate::renderer::{MapLineLayer, MapSegment};
@@ -146,25 +146,32 @@ pub enum OutlineGroup {
     Shores(usize),
 }
 
-/// Built when they are first shown, and again when their outlines change.
+/// One per group and region, built when it is first shown, and again when its outlines change.
+/// Those of the sources are all in one region.
 #[derive(Default)]
-pub struct OutlineGrids(HashMap<OutlineGroup, ((Instant, u64), OutlineGrid)>);
+pub struct OutlineGrids(HashMap<(OutlineGroup, RegionKey), ((Instant, u64), OutlineGrid)>);
 
 impl OutlineGrids {
+    pub fn has(&self, group: OutlineGroup, region: RegionKey, version: (Instant, u64)) -> bool {
+        let known = self.0.get(&(group, region));
+        known.is_some_and(|(known, _)| *known == version)
+    }
+
     /// `version` is that of the overlay when the outlines were measured.
     pub fn get<'a>(
         &mut self,
         group: OutlineGroup,
+        region: RegionKey,
         version: (Instant, u64),
         outlines: impl Iterator<Item = &'a Outline>,
     ) -> &OutlineGrid {
-        let is_known = self
-            .0
-            .get(&group)
-            .is_some_and(|(known, _)| *known == version);
-        if !is_known {
-            self.0.insert(group, (version, OutlineGrid::new(outlines)));
+        if !self.has(group, region, version) {
+            // Those of another route are never shown again.
+            self.0
+                .retain(|_, ((opened_at, _), _)| *opened_at == version.0);
+            let grid = OutlineGrid::new(outlines);
+            self.0.insert((group, region), (version, grid));
         }
-        &self.0[&group].1
+        &self.0[&(group, region)].1
     }
 }

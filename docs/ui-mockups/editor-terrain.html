@@ -1,0 +1,935 @@
+<!DOCTYPE html>
+<!-- The Terrain function of the route editor with its layers, see ../TERRAIN_LAYERS.md. The frame around it is
+     that of editor.html. The ground is really computed from the layers, so that they can be tried.
+     States: ?state=3d, path, dyke, area, group, several, drawing, difference, none, empty. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Railer - Terrain layers</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  :root { --selected: #8fe6f5; --ink: #15191a; --raised: #e8ad45; --lowered: #4f8fd0; }
+  body { display: flex; flex-direction: column; background: var(--window); overflow: hidden; }
+  .key { color: var(--muted); margin-left: 6px; }
+  button { white-space: nowrap; }
+  button:disabled .key { color: inherit; }
+  button[aria-pressed="true"] { background: var(--hover); border-color: var(--text); }
+  input[type="text"], select { min-width: 0; }
+  .muted { color: var(--muted); }
+
+  .bar { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; padding: 4px 10px; background: var(--caption); border-bottom: 1px solid var(--border); }
+  .bar button { padding: 2px 9px; }
+  .group { display: flex; gap: 4px; align-items: center; }
+  .route { display: flex; gap: 10px; align-items: baseline; margin-right: auto; }
+  .route h1 { margin: 0; font-size: 14px; font-weight: 600; }
+  .unsaved { color: var(--warning); }
+  .modes button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .modes button[aria-pressed="true"] .key { color: inherit; }
+  .tool-bar { background: var(--window); min-height: 37px; }
+  .tool-bar label { display: flex; align-items: center; gap: 6px; }
+  .legend { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { width: 18px; height: 8px; }
+
+  main { flex: 1; min-height: 0; display: flex; }
+  .panel { display: flex; flex-direction: column; min-height: 0; background: var(--window); }
+  .panel > header { display: flex; justify-content: space-between; align-items: center; min-height: 28px; flex: none; background: var(--caption); padding-left: 10px; border-bottom: 1px solid var(--border); }
+  .panel > header button { border: 0; background: none; padding: 2px 10px; }
+  .scroll { flex: 1; min-height: 0; overflow: auto; }
+
+  .left { width: 300px; flex: none; border-right: 1px solid var(--border); display: flex; flex-direction: column; }
+  #terrain-layers { flex: 1; }
+  #map-layers { height: 236px; flex: none; border-top: 1px solid var(--border); }
+  .stacked { display: grid; grid-template-columns: 16px 22px 1fr; gap: 0 8px; align-items: center; height: 44px; padding: 0 10px; cursor: pointer; position: relative; }
+  .stacked:hover { background: var(--hover); }
+  .stacked.current { background: var(--accent); color: var(--on-accent); }
+  .stacked input { margin: 0; }
+  .stacked svg { width: 22px; height: 18px; display: block; }
+  .stacked div { min-width: 0; line-height: 18px; }
+  .stacked .name, .stacked .effect { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stacked .effect { color: var(--muted); font-size: 13px; }
+  .stacked.current .effect { color: inherit; }
+  .stacked.hidden .name { color: var(--muted); }
+  .stacked.current.hidden .name { color: inherit; }
+  .stacked.group-row { height: 30px; grid-template-columns: 16px 22px 1fr auto; background: var(--caption); }
+  .stacked.group-row:hover { background: var(--hover); }
+  .stacked.group-row.current { background: var(--accent); }
+  .group-row .name { font-weight: 600; }
+  .fold { border: 0; background: none; color: inherit; padding: 0; min-height: 24px; display: grid; place-items: center; }
+  .stacked .fold svg { width: 10px; height: 10px; }
+  .stacked.inside { padding-left: 28px; }
+  .stacked.fixed { height: 30px; cursor: default; color: var(--muted); background: none; }
+  .stacked.above::before, .stacked.below::after { content: ""; position: absolute; left: 0; right: 0; height: 2px; background: var(--selected); }
+  .stacked.above::before { top: -1px; } .stacked.below::after { bottom: -1px; }
+  .fixed.first { border-bottom: 1px solid var(--border); } .fixed.last { border-top: 1px solid var(--border); }
+  .list-actions { display: flex; gap: 4px; padding: 5px 10px; border-top: 1px solid var(--border); }
+  .list-actions button { padding: 2px 6px; }
+  .empty { padding: 10px; color: var(--muted); }
+  .heading { color: var(--muted); padding: 6px 10px 2px; }
+  .layer { display: grid; grid-template-columns: 16px 1fr 44px; gap: 7px; align-items: center; height: 24px; padding: 0 10px; }
+  .layer input { margin: 0; } .layer .value { text-align: right; }
+
+  .middle { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .view { flex: 1; min-height: 0; position: relative; overflow: hidden; background: #7c8068; touch-action: none; }
+  .view.placing { cursor: crosshair; }
+  .view canvas, .view svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .label { position: absolute; transform: translate(-50%, -50%); background: var(--window); padding: 0 5px; white-space: nowrap; pointer-events: none; line-height: 19px; color: var(--selected); }
+  .view-foot { position: absolute; right: 0; bottom: 0; background: var(--window); padding: 1px 8px; pointer-events: none; }
+  .scale-bar { position: absolute; left: 10px; bottom: 10px; background: var(--window); padding: 0 5px 5px; text-align: center; line-height: 18px; width: 110px; pointer-events: none; }
+  .scale-bar div { height: 5px; border: solid var(--text); border-width: 0 1.5px 1.5px; }
+
+  .right { width: 320px; flex: none; border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+  #property-body { padding: 8px 10px; }
+  #property-body section + section { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 8px; }
+  .effects { padding-bottom: 4px; }
+  #property-body .effect-block { border: 1px solid var(--border); margin: 0 0 4px; padding: 0; }
+  .effect-head { display: flex; align-items: center; padding-left: 8px; background: var(--caption); }
+  .effect-block.open .effect-head { background: var(--accent); color: var(--on-accent); }
+  .effect-head input { margin: 0; }
+  .effect-head button { flex: 1; min-width: 0; display: flex; gap: 8px; border: 0; background: none; color: inherit; padding: 2px 8px; text-align: left; }
+  .effect-head button strong { font-weight: 600; }
+  .effect-head button span { overflow: hidden; text-overflow: ellipsis; }
+  .effect-head .extent { margin-left: auto; flex: none; }
+  .effect-body { padding: 8px; }
+  .effect-body .settings.fields { grid-template-columns: 95px minmax(0, 1fr); }
+  .checks { margin-top: 4px; }
+  .actions { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
+  .actions button { padding: 2px 10px; }
+  .members { margin: 8px 0; }
+  .members button { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: none; padding: 2px 0; }
+  .members button:hover { background: var(--hover); }
+  .members svg { width: 22px; height: 18px; }
+  .settings.fields { grid-template-columns: 104px minmax(0, 1fr); gap: 4px 10px; }
+  .fields > span:nth-child(odd), .fields > label { color: var(--muted); }
+  .number-field { display: flex; align-items: center; gap: 6px; }
+  .number-field input { width: 84px; text-align: right; }
+  .number-field input[type="text"] { cursor: ew-resize; }
+  .number-field input[type="text"]:focus { cursor: text; }
+  .gizmo { color: #8bd450; cursor: ns-resize; }
+  .gizmo:hover { color: #ffffff; }
+  .number-field input[type="range"] { width: 100%; min-width: 0; }
+  .number-field output { width: 46px; flex: none; text-align: right; }
+  .fields select, .fields .wide { width: 100%; }
+  .material { display: flex; align-items: center; gap: 6px; } .material i { width: 18px; height: 18px; flex: none; }
+  .chart { display: block; width: 100%; height: 84px; background: var(--field); border: 1px solid var(--border); margin-top: 8px; }
+  .chart-ends { display: flex; justify-content: space-between; color: var(--muted); }
+  .check { display: grid; grid-template-columns: 16px 1fr auto; gap: 8px; align-items: center; min-height: 24px; cursor: pointer; }
+  .check input { margin: 0; }
+  #profile { height: 178px; flex: none; border-top: 1px solid var(--border); }
+  #profile > header { gap: 14px; justify-content: flex-start; }
+  #profile > header .act { border: 1px solid var(--border); background: var(--field); min-height: 24px; padding: 0 9px; }
+  #profile > header .act:hover { background: var(--hover); }
+  #profile > header > :last-child { margin-left: auto; }
+  #profile .legend i { height: 0; border-top: 2px solid var(--selected); }
+  #profile .legend .before { border-top: 2px dashed var(--muted); }
+  #profile .legend .after { height: 8px; border: 0; background: #6b6a55; }
+  #profile-chart { flex: 1; min-height: 0; background: var(--field); touch-action: none; }
+  #profile-chart svg { width: 100%; height: 100%; display: block; }
+  #profile-chart text { font-size: 13px; fill: var(--text); }
+  #profile-chart .quiet { fill: var(--muted); }
+  .problems { border-top: 1px solid var(--border); }
+  .status { border-top: 1px solid var(--border); border-bottom: 0; }
+  .status .group:first-of-type { margin-left: auto; }
+</style>
+</head>
+<body class="dark">
+<header class="bar">
+  <div class="route"><h1>Vic-Mireval - Sète</h1><span id="save-state" role="status">Saved</span></div>
+  <button>Import<span class="key">Ctrl+I</span></button>
+  <div class="group modes" role="group" aria-label="Function">
+    <button>Track<span class="key">F5</span></button><button>Profile<span class="key">F6</span></button><button aria-pressed="true">Terrain<span class="key">F7</span></button><button>Scenery<span class="key">F8</span></button>
+  </div>
+  <button>Test drive<span class="key">F9</span></button>
+  <div class="group"><button id="undo">Undo<span class="key">Ctrl+Z</span></button><button id="redo">Redo<span class="key">Ctrl+Y</span></button><button id="save">Save<span class="key">Ctrl+S</span></button></div>
+</header>
+<div class="bar tool-bar" id="tool-bar"></div>
+
+<main>
+  <div class="left">
+    <section class="panel" id="terrain-layers" aria-labelledby="terrain-heading">
+      <header><h2 id="terrain-heading">Terrain layers</h2></header>
+      <div class="scroll" id="stack"></div>
+      <div class="list-actions" id="list-actions">
+        <button data-act="up" title="Page Up">Up</button><button data-act="down" title="Page Down">Down</button><button data-act="group" id="group-button" title="Ctrl+G">Group</button><button data-act="duplicate" title="Ctrl+D">Copy</button><button data-act="delete" title="Delete">Delete</button>
+      </div>
+    </section>
+    <section class="panel" id="map-layers" aria-labelledby="map-heading">
+      <header><h2 id="map-heading">Layers</h2><button aria-label="Close layers">×</button></header>
+      <div class="scroll">
+        <p class="heading">Route</p>
+        <label class="layer"><input type="checkbox" checked><span>Track</span><span class="value">100 %</span></label>
+        <label class="layer"><input type="checkbox" checked disabled><span>Terrain</span><span class="value">100 %</span></label>
+        <label class="layer"><input type="checkbox" checked><span>Scenery</span><span class="value">100 %</span></label>
+        <label class="layer"><input type="checkbox"><span>Kilometre points</span><span class="value">100 %</span></label>
+        <p class="heading">Sources</p>
+        <label class="layer"><input type="checkbox"><span>IGN, BD TOPO, buildings</span><span class="value">100 %</span></label>
+        <label class="layer"><input type="checkbox"><span>IGN, BD TOPO, water</span><span class="value">100 %</span></label>
+      </div>
+    </section>
+  </div>
+  <div class="middle">
+  <div class="view" id="view">
+    <canvas id="ground"></canvas><svg id="overlay" aria-label="Terrain seen from above"></svg><div id="labels"></div>
+    <!-- Only in the mockup: shows the other states. -->
+    <label class="mock-state">State <select id="state">
+      <option value="3d">Path in 3D</option><option value="path">Path, close by</option><option value="dyke">Path selected</option><option value="area">Area selected</option><option value="group">Group selected</option><option value="several">Several selected</option><option value="drawing">Drawing a polygon</option><option value="difference">Difference</option><option value="none">Nothing selected</option><option value="empty">No layer yet</option>
+    </select></label>
+    <div class="scale-bar" id="scale-bar"><span>100 m</span><div></div></div><div class="view-foot">© IGN, BD ORTHO, RGE ALTI, BD TOPO</div>
+  </div>
+  <section class="panel" id="profile" aria-labelledby="profile-heading">
+    <header><h2 id="profile-heading">Profile</h2><span class="legend"><i></i>Path</span><span class="legend"><i class="before"></i>Ground before</span><span class="legend"><i class="after"></i>Ground after</span><button class="act" data-slope="even">Even slope</button><button class="act" data-slope="ground">Put on the ground</button><button aria-label="Close profile" data-panel="profile">×</button></header>
+    <div id="profile-chart"></div>
+  </section>
+  </div>
+  <div class="right">
+    <section class="panel" style="flex:1" aria-labelledby="properties-heading">
+      <header><h2 id="properties-heading"></h2><button aria-label="Close properties">×</button></header>
+      <div class="scroll" id="property-body"></div>
+    </section>
+    <section class="panel problems"><header><h2>Problems: none</h2><button aria-label="Close problems">×</button></header></section>
+  </div>
+</main>
+
+<footer class="bar status">
+  <span id="height"></span><span id="work" class="muted" role="status"></span>
+  <div class="group" role="group" aria-label="View"><button data-view="top">Top<span class="key">1</span></button><button data-view="3d">3D<span class="key">2</span></button><button id="frame">Frame<span class="key">F</span></button></div>
+  <div class="group" role="group" aria-label="Panels"><button aria-pressed="true">Layers<span class="key">F1</span></button><button aria-pressed="true">Properties<span class="key">F2</span></button><button aria-pressed="true">Problems<span class="key">F3</span></button><button data-panel="profile">Profile<span class="key">F4</span></button></div>
+  <button>Menu<span class="key">Esc</span></button>
+</footer>
+
+<script>
+const byId = id => document.getElementById(id);
+const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+const smooth = value => value * value * (3 - 2 * value);
+const copyOf = value => JSON.parse(JSON.stringify(value));
+
+// Average colours of the ground materials, from renderer/ground_materials.rs.
+const MATERIALS = { "Dry grass": [113,107,82], "Garrigue soil": [142,121,101], "Limestone": [155,151,143], "Sand": [170,158,137], "Salt marsh": [110,105,92], "Field soil": [141,125,106], "Gravel": [142,136,125], "Asphalt": [99,98,96], "Old asphalt": [126,123,117], "Concrete slabs": [164,159,149], "Paving stones": [150,143,132] };
+const CLEARED = { grass: "Grass", plants: "Trees and plants", buildings: "Buildings", objects: "Objects", roads: "Imported roads" };
+const TOOLS = [["Select", "V"], ["Rectangle", "B"], ["Ellipse", "E"], ["Polygon", "G"], ["Path", "P"]];
+const HINTS = { Rectangle: "Drag from corner to corner.", Ellipse: "Drag from the middle.", Polygon: "Click the corners. Enter ends.", Path: "Click along the path. Enter ends." };
+const PRESETS = { area: ["Raise", "Dig", "Flatten", "Paint", "Clear"], path: ["Dirt track", "Dyke", "Ditch", "Level path", "Paint", "Clear"] };
+
+// An effect of a layer. `size` is the width along a path, and the metres added around any other shape.
+const effect = (kind, size, fade, settings) => ({ kind, isOn: true, size, fade, edge: "Smooth", irregular: 0, strength: 100, ...settings });
+const height = (size, fade, mode, value, limit = "Fill and dig") => effect("Height", size, fade, { mode, value, limit });
+const paint = (size, fade, material, settings) => effect("Paint", size, fade, { material, roads: false, ...settings });
+const clear = (size, ...kinds) => effect("Clear", size, 0, { kinds });
+const layer = (name, group, shape, effects) => ({ name, group, isVisible: true, shape, effects });
+
+// The first layer, and the first effect of a layer, win. Positions are in metres from the middle of the
+// sample, x to the east and y to the south. The points of a path add the share of the width and the height.
+function sample() {
+  groups = { yard: { name: "Goods yard", isVisible: true, isOpen: true }, vines: { name: "Vineyard", isVisible: true, isOpen: true } };
+  layers = [
+    layer("Access road", "yard", { kind: "Path", points: [[330,300,1],[262,232,1],[205,205,1]] }, [paint(6, .5, "Asphalt"), clear(8, "grass", "plants")]),
+    layer("Yard surface", "yard", { kind: "Polygon", points: [[40,150],[190,72],[262,178],[214,262],[96,276]], curved: false }, [height(0, 12, "Set", 6), paint(0, 1, "Old asphalt"), clear(3, "grass", "plants", "buildings")]),
+    layer("Path to the vines", "vines", { kind: "Path", points: [[-66,-6,1],[-138,28,1],[-222,34,1],[-306,8,1],[-352,-56,1],[-318,-104,1],[-262,-96,1]] },
+      [height(4, 3, "Follow", 0), paint(3, 1, "Field soil", { irregular: 40 }), clear(5, "grass", "plants")]),
+    layer("Hill", "vines", { kind: "Ellipse", x: -262, y: -80, width: 170, length: 110, heading: 18 }, [height(0, 90, "Offset", 12)]),
+    layer("Canal dyke", null, { kind: "Path", points: [[-340,326,1,9.5],[-230,286,1,9.5],[-110,316,1.6,9],[-14,362,1,8.5]] }, [paint(6, 1, "Gravel"), paint(26, 4, "Dry grass"), height(8, 12, "Follow", 0, "Only fill"), clear(26, "plants")]),
+    layer("Ditch along the fields", null, { kind: "Path", points: [[90,-330,1],[150,-190,1],[290,-110,1],[455,-122,1]] }, [height(2, 5, "Offset", -1.4, "Only dig")]),
+    { ...layer("Old quarry", null, { kind: "Rectangle", x: 330, y: -240, width: 120, length: 80, heading: -12 }, [height(0, 18, "Offset", -8, "Only dig"), paint(4, 6, "Limestone")]), isVisible: false },
+  ];
+  const climb = layers[2]; climb.shape.points.at(-1)[3] = roundHeight(shapeGround(prepare(layers.slice(3)), -262, -96).height); climb.shape.points[0][3] = roundHeight(shapeGround(prepare(layers.slice(3)), -66, -6).height); evenSlope(climb);
+}
+const RAILS = [[-700,392],[700,-214]], PLATFORM_HEIGHT = 7.2;
+
+let layers = [], groups = {}, selected = null, chosenGroup = null, alsoSelected = [], chosenEffect = 0, chosenPoint = null;
+let tool = "Select", preset = "Flatten", shown = "Adapted terrain", showsPaint = true, isSaved = true, pointer = null, drag = null, drawn = [], is3d = false, showsProfile = true;
+let past = [], future = [], centre = [0, 0], zoom = 1, lastGroup = 0;
+const slope = { angle: 34, shoulder: 1.2, ballast: 0.35 };
+const isShown = one => one.isVisible && (!one.group || groups[one.group].isVisible);
+const chosenLayers = () => chosenGroup ? layers.filter(one => one.group === chosenGroup) : selected ? [selected, ...alsoSelected] : [];
+
+// ---- Ground
+const hash = (x, y) => { const value = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return value - Math.floor(value); };
+function noise(x, y) {
+  const column = Math.floor(x), row = Math.floor(y), a = smooth(x - column), b = smooth(y - row);
+  return (hash(column, row) * (1 - a) + hash(column + 1, row) * a) * (1 - b) + (hash(column, row + 1) * (1 - a) + hash(column + 1, row + 1) * a) * b;
+}
+const importedGround = (x, y) => 5 + 4 * noise(x / 210 + 9, y / 210 + 4) + 1.1 * noise(x / 60, y / 60 + 7) - 1.6 + 2.5 * smooth(clamp((-x - y * .4) / 700, 0, 1));
+
+function segmentPlace(x, y, start, end) {
+  const dx = end[0] - start[0], dy = end[1] - start[1];
+  const share = clamp(((x - start[0]) * dx + (y - start[1]) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+  return [Math.hypot(x - start[0] - dx * share, y - start[1] - dy * share), share];
+}
+// Points between those that were clicked.
+const curveSteps = () => zoom > 3 ? 24 : 8;
+function curve(points, isClosed) {
+  const steps = curveSteps();
+  const at = index => isClosed ? points[(index + points.length) % points.length] : points[clamp(index, 0, points.length - 1)];
+  const result = [], count = isClosed ? points.length : points.length - 1;
+  for (let index = 0; index < count; index++) for (let step = 0; step < steps; step++) {
+    const t = step / steps, [p0, p1, p2, p3] = [at(index - 1), at(index), at(index + 1), at(index + 2)];
+    result.push(p1.map((_, axis) => axis > 1 ? p1[axis] + (p2[axis] - p1[axis]) * t
+      : .5 * (2 * p1[axis] + (p2[axis] - p0[axis]) * t + (2 * p0[axis] - 5 * p1[axis] + 4 * p2[axis] - p3[axis]) * t * t + (3 * p1[axis] - p0[axis] - 3 * p2[axis] + p3[axis]) * t ** 3)));
+  }
+  if (!isClosed) result.push(points.at(-1));
+  if (!isClosed && points[0].length > 3) smoothHeights(points, result, steps);
+  return result;
+}
+// Goes through the heights of the points without any bump between them: the slope only changes gradually.
+function smoothHeights(points, result, steps) {
+  const lengths = points.slice(1).map((point, index) => Math.hypot(point[0] - points[index][0], point[1] - points[index][1]) || 1), rises = lengths.map((length, index) => (points[index + 1][3] - points[index][3]) / length);
+  const slopes = points.map((_, index) => { const [before, after] = [rises[index - 1] ?? rises[index], rises[index] ?? rises[index - 1]]; return before * after > 0 ? 2 * before * after / (before + after) : 0; });
+  result.forEach((place, index) => {
+    const span = Math.min(Math.floor(index / steps), lengths.length - 1), t = index / steps - span;
+    place[3] = (2 * t ** 3 - 3 * t * t + 1) * points[span][3] + (t ** 3 - 2 * t * t + t) * lengths[span] * slopes[span] + (3 * t * t - 2 * t ** 3) * points[span + 1][3] + (t ** 3 - t * t) * lengths[span] * slopes[span + 1];
+  });
+  // `result` ends with the last point itself.
+  result[result.length - 1] = [...points.at(-1)];
+}
+// Metres from the start of the path to each place of a curve.
+function distancesAlong(places) { let total = 0; return places.map((place, index) => index ? total += Math.hypot(place[0] - places[index - 1][0], place[1] - places[index - 1][1]) : 0); }
+function evenSlope(one) {
+  const { points } = one.shape, start = points[0][3], end = points.at(-1)[3], distances = distancesAlong(curve(points.map(point => point.slice(0, 3)))), steps = curveSteps();
+  points.forEach((point, index) => { point[3] = Math.round((start + (end - start) * distances[index * steps] / distances.at(-1)) * 100) / 100; });
+}
+const follows = one => isPath(one) && one.effects.some(({ kind, mode }) => kind === "Height" && mode === "Follow");
+const isPath = one => one.shape.kind === "Path";
+const outlineOf = shape => shape.curved ? curve(shape.points, true) : shape.points;
+function turned(shape, x, y) {
+  const angle = shape.heading * Math.PI / 180, dx = x - shape.x, dy = y - shape.y;
+  return [dx * Math.cos(angle) + dy * Math.sin(angle), dy * Math.cos(angle) - dx * Math.sin(angle)];
+}
+function placed(shape, x, y) {
+  const angle = shape.heading * Math.PI / 180;
+  return [shape.x + x * Math.cos(angle) - y * Math.sin(angle), shape.y + x * Math.sin(angle) + y * Math.cos(angle)];
+}
+// A function that gives the metres to the edge of the shape, negative inside. For a path: the metres to its
+// axis, then the share of the width and the height there.
+function measure({ shape }) {
+  if (shape.kind === "Rectangle") return (x, y) => {
+    const [across, along] = turned(shape, x, y).map(Math.abs), dx = across - shape.width / 2, dy = along - shape.length / 2;
+    return [Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0)];
+  };
+  if (shape.kind === "Ellipse") return (x, y) => {
+    const [across, along] = turned(shape, x, y), a = shape.width / 2, b = shape.length / 2, far = Math.hypot(across / a, along / b);
+    return [far < 1e-6 ? -Math.min(a, b) : far * (far - 1) / Math.hypot(across / (a * a), along / (b * b))];
+  };
+  if (shape.kind === "Polygon") {
+    const points = outlineOf(shape);
+    return (x, y) => {
+      let nearest = Infinity, isInside = false;
+      points.forEach((end, index) => {
+        const start = points.at(index - 1);
+        nearest = Math.min(nearest, segmentPlace(x, y, start, end)[0]);
+        if ((start[1] > y) !== (end[1] > y) && x < start[0] + (y - start[1]) / (end[1] - start[1]) * (end[0] - start[0])) isInside = !isInside;
+      });
+      return [isInside ? -nearest : nearest];
+    };
+  }
+  const points = curve(shape.points);
+  return (x, y) => {
+    let nearest = [Infinity, 1, 0];
+    for (let index = 1; index < points.length; index++) {
+      const start = points[index - 1], end = points[index], [distance, share] = segmentPlace(x, y, start, end);
+      if (distance < nearest[0]) nearest = [distance, start[2] + (end[2] - start[2]) * share, (start[3] ?? 0) + ((end[3] ?? 0) - (start[3] ?? 0)) * share];
+    }
+    return nearest;
+  };
+}
+// Metres from the edge of an effect, from what `measure` gives.
+const fromEdge = (one, { size }, place) => isPath(one) ? place[0] - size / 2 * place[1] : place[0] - size;
+const reachOf = (one, { size, fade }) => (isPath(one) ? size / 2 * Math.max(...one.shape.points.map(point => point[2])) : size) + fade;
+function boundsOf(one, extra = 0) {
+  const { shape } = one, points = shape.points ?? [[shape.x, shape.y]], reach = (shape.points ? 0 : Math.hypot(shape.width, shape.length) / 2) + extra;
+  const xs = points.map(point => point[0]), ys = points.map(point => point[1]);
+  return [Math.min(...xs) - reach, Math.min(...ys) - reach, Math.max(...xs) + reach, Math.max(...ys) + reach];
+}
+function prepare(list) {
+  return list.filter(isShown).reverse().map(one => ({ one, effects: one.effects.filter(({ isOn }) => isOn).reverse(), distanceAt: measure(one), bounds: boundsOf(one, Math.max(0, ...one.effects.map(each => reachOf(one, each) * 1.4)) + 6) }));
+}
+function weightOf(each, distance, x, y) {
+  if (each.irregular) distance += (noise(x / 3, y / 3) + noise(x / 9, y / 9) - 1) * each.irregular / 100 * Math.max(each.fade, 2);
+  const share = clamp(1 - Math.max(distance, 0) / Math.max(each.fade, .15), 0, 1);
+  return (each.edge === "Smooth" ? smooth(share) : share) * each.strength / 100;
+}
+function shapeGround(prepared, x, y, withTrack = true) {
+  const imported = importedGround(x, y);
+  let ground = imported; const paints = [];
+  for (const { one, effects, distanceAt, bounds } of prepared) {
+    if (x < bounds[0] || y < bounds[1] || x > bounds[2] || y > bounds[3]) continue;
+    const place = distanceAt(x, y);
+    for (const each of effects) {
+      if (each.kind === "Clear") continue;
+      const weight = weightOf(each, fromEdge(one, each, place), x, y);
+      if (weight <= 0) continue;
+      if (each.kind === "Paint") { paints.push([each.material, weight]); continue; }
+      const target = each.mode === "Offset" ? ground + each.value : each.mode === "Set" ? each.value : place[2], change = (target - ground) * weight;
+      ground += each.limit === "Only fill" ? Math.max(change, 0) : each.limit === "Only dig" ? Math.min(change, 0) : change;
+    }
+  }
+  if (withTrack) {
+    const beyond = Math.max(segmentPlace(x, y, ...RAILS)[0] - 7, 0), rise = Math.tan(slope.angle * Math.PI / 180) * beyond;
+    if (beyond < 30) ground = clamp(ground, PLATFORM_HEIGHT - rise, PLATFORM_HEIGHT + rise);
+  }
+  return { height: ground, imported, paints };
+}
+const roundHeight = value => Math.round(value * 10) / 10;
+// The points of a path that have no height yet take that of the ground.
+function setHeights(one, below) { for (const point of one.shape.points) point[3] ??= roundHeight(shapeGround(below, point[0], point[1]).height); }
+
+// ---- What stands on the ground
+const BUILDINGS = [[96,128,34,16,28],[150,186,46,20,-27],[118,232,22,14,-27],[196,232,18,26,10],[300,96,30,16,-24],[352,60,24,18,-24],[330,150,18,14,-24],[395,118,34,14,-24],[-380,300,30,16,12],[-420,342,20,14,12],[250,-20,16,12,-24],[420,200,30,18,8],[330,250,40,18,8],[-10,260,18,14,-20]];
+const TREES = [...Array.from({ length: 420 }, (_, index) => [(hash(index, 1) - .5) * 1100, (hash(index, 2) - .5) * 900, 2.5 + hash(index, 3) * 3])
+  .filter(([x, y]) => noise(x / 90 + 3, y / 90) > .52 && segmentPlace(x, y, ...RAILS)[0] > 18), [-228,36,2.2], [-206,41,2], [-198,31,2.4], [-236,27,2.6], [-214,43,1.8]];
+const ROADS = [[[-560,70],[-300,120],[-120,60],[70,330],[90,460]], [[560,20],[380,175],[250,320],[230,460]], [[-60,-460],[-30,-250],[-120,60]]];
+const clearsAt = (one, key, distanceAt, x, y) => one.effects.some(each => each.isOn && each.kind === "Clear" && each.kinds.includes(key) && fromEdge(one, each, distanceAt(x, y)) <= 0);
+const clearedBy = (prepared, key, x, y) => prepared.find(({ one, distanceAt, bounds }) => x > bounds[0] && y > bounds[1] && x < bounds[2] && y < bounds[3] && clearsAt(one, key, distanceAt, x, y))?.one;
+
+const view = byId("view"), canvas = byId("ground"), overlay = byId("overlay");
+// The 3D view of the mockup looks to the north, without perspective. Without a height, places are on the ground.
+const ACROSS = .55, UP = Math.sqrt(1 - ACROSS ** 2);
+let preparedNow = [], centreHeight = 0;
+const groundAt = (x, y) => shapeGround(preparedNow, x, y, shown !== "Imported ground").height;
+const toScreen = ([x, y], heightThere) => [(x - centre[0]) * zoom + view.clientWidth / 2, (is3d ? (y - centre[1]) * zoom * ACROSS - ((heightThere ?? groundAt(x, y)) - centreHeight) * zoom * UP : (y - centre[1]) * zoom) + view.clientHeight / 2];
+function toWorld([left, top], heightThere) {
+  const x = (left - view.clientWidth / 2) / zoom + centre[0], down = (top - view.clientHeight / 2) / zoom;
+  if (!is3d) return [x, down + centre[1]];
+  const at = there => centre[1] + (down + (there - centreHeight) * UP) / ACROSS;
+  if (heightThere !== undefined) return [x, at(heightThere)];
+  let there = centreHeight; for (let pass = 0; pass < 8; pass++) there = (there + groundAt(x, at(there))) / 2;
+  return [x, at(there)];
+}
+const FIELD_COLOURS = [[128,122,92],[104,114,78],[150,138,108],[116,120,86],[138,128,98]];
+function photo(x, y) {
+  const along = (x * .94 + y * .35) / 118 + noise(x / 260, y / 260) * .5, across = (y * .94 - x * .35) / 84;
+  const colour = FIELD_COLOURS[Math.floor(hash(Math.floor(along), Math.floor(across)) * 5)], grain = .93 + .14 * noise(x / 3, y / 3) + (noise(across * 26, 0) - .5) * .07;
+  return colour.map(value => value * grain);
+}
+function colourOf(place, x, y, east, south, isContour) {
+  let colour = photo(x, y);
+  if (showsPaint) for (const [material, weight] of place.paints) colour = colour.map((value, channel) => value + (MATERIALS[material][channel] * 1.02 - value) * weight);
+  if (shown === "Difference") {
+    const change = place.height - place.imported, share = clamp(Math.abs(change) / 6, 0, 1) ** .6 * .85, target = change > 0 ? [232,173,69] : [79,143,208], grey = (colour[0] + colour[1] + colour[2]) / 3;
+    colour = target.map(value => grey + (value - grey) * (Math.abs(change) > .05 ? share : 0));
+  }
+  const light = clamp(1 + (east * .9 + south * 1.1) * 1.5, .45, 1.55) * (isContour ? 1.18 : 1);
+  return colour.map(value => clamp(value * light, 0, 255));
+}
+function drawGround() {
+  preparedNow = shown === "Imported ground" ? [] : prepare(layers); centreHeight = groundAt(...centre);
+  const step = 2, metres = step / zoom, columns = Math.ceil(view.clientWidth / step), screenRows = Math.ceil(view.clientHeight / step);
+  canvas.width = columns; canvas.height = screenRows;
+  // Seen at an angle, more ground is needed below and above, for what is higher or lower than the middle.
+  const down = is3d ? metres * 1.5 : metres, margin = is3d ? 22 / ACROSS : 0, far = view.clientHeight / 2 / zoom / (is3d ? ACROSS : 1) + margin;
+  const rows = Math.ceil(2 * far / down), left = centre[0] - view.clientWidth / 2 / zoom, top = centre[1] - far, stride = columns + 1, contour = zoom > 3 ? .5 : 2;
+  const context = canvas.getContext("2d"), image = context.createImageData(columns, screenRows), samples = [];
+  for (let row = 0; row <= rows; row++) for (let column = 0; column <= columns; column++) samples.push(shapeGround(preparedNow, left + column * metres, top + row * down, shown !== "Imported ground"));
+  for (let row = 0; row < rows; row++) for (let column = 0; column < columns; column++) {
+    const index = row * stride + column, x = left + column * metres, y = top + row * down, here = samples[index].height, east = samples[index + 1].height, south = samples[index + stride].height;
+    let first = row, last = row + 1;
+    if (is3d) { [first, last] = [[y, here], [y + down, south]].map(([place, there]) => Math.round((view.clientHeight / 2 + (place - centre[1]) * zoom * ACROSS - (there - centreHeight) * zoom * UP) / step)); if (last <= first || last < 0 || first >= screenRows) continue; }
+    const colour = colourOf(samples[index], x, y, (east - here) / metres, (south - here) / down, Math.floor(here / contour) !== Math.floor(east / contour) || Math.floor(here / contour) !== Math.floor(south / contour));
+    // From the back to the front: what is nearer covers what is behind.
+    for (let line = Math.max(first, 0); line < Math.min(last, screenRows); line++) image.data.set([...colour, 255], (line * columns + column) * 4);
+  }
+  context.putImageData(image, 0, 0);
+}
+
+// ---- Outlines, handles, buildings
+const line = points => points.map((point, index) => { const [left, top] = toScreen(point); return `${index ? "L" : "M"}${left.toFixed(1)} ${top.toFixed(1)}`; }).join("");
+// Around a path, `size` is the width. Around other shapes, the metres added. `extra` is added on each side.
+function outline(one, size, extra = 0) {
+  const { shape } = one, grow = isPath(one) ? 0 : size + extra;
+  if (shape.kind === "Rectangle" || shape.kind === "Ellipse") {
+    const a = shape.width / 2, b = shape.length / 2, points = [];
+    if (shape.kind === "Ellipse") for (let angle = 0; angle < 360; angle += 5) points.push([(a + grow) * Math.cos(angle * Math.PI / 180), (b + grow) * Math.sin(angle * Math.PI / 180)]);
+    else for (const [quarter, sx, sy] of [[0,1,1],[90,-1,1],[180,-1,-1],[270,1,-1]]) for (let angle = 0; angle <= 90; angle += grow ? 15 : 90) { const turn = (quarter + angle) * Math.PI / 180; points.push([sx * a + grow * Math.cos(turn), sy * b + grow * Math.sin(turn)]); }
+    return line(points.map(point => placed(shape, ...point))) + "Z";
+  }
+  const points = isPath(one) ? curve(shape.points) : outlineOf(shape);
+  const normal = (before, after) => { const length = Math.hypot(after[0] - before[0], after[1] - before[1]) || 1; return [(after[1] - before[1]) / length, (before[0] - after[0]) / length]; };
+  if (!isPath(one)) {
+    if (!grow) return line(points) + "Z";
+    const area = points.reduce((sum, end, index) => { const start = points.at(index - 1); return sum + start[0] * end[1] - end[0] * start[1]; }, 0), side = Math.sign(area) * grow, result = [];
+    points.forEach((point, index) => { const first = normal(points.at(index - 1), point), second = normal(point, points[(index + 1) % points.length]); for (let t = 0; t <= 1; t += .25) { const x = first[0] + (second[0] - first[0]) * t, y = first[1] + (second[1] - first[1]) * t, length = Math.hypot(x, y) || 1; result.push([point[0] + x / length * side, point[1] + y / length * side]); } });
+    return line(result) + "Z";
+  }
+  const beside = side => points.map((point, index) => { const [x, y] = normal(points[Math.max(index - 1, 0)], points[Math.min(index + 1, points.length - 1)]), far = side * (size / 2 * point[2] + extra); return [point[0] + x * far, point[1] + y * far]; });
+  return line([...beside(1), ...beside(-1).reverse()]) + "Z";
+}
+// Of the whole layer, for those that are not selected.
+const mainSize = one => isPath(one) ? Math.max(1, ...one.effects.filter(({ kind }) => kind !== "Clear").map(({ size }) => size).slice(0, 1)) : 0;
+function handles(one) {
+  const { shape } = one, open = one.effects[chosenEffect];
+  if (shape.points) {
+    const there = follows(one), points = shape.points.map((point, index) => ({ kind: "point", index, x: point[0], y: point[1], height: there ? point[3] : undefined }));
+    return [...points, ...gizmo(one)];
+  }
+  const corners = [[-1,-1],[1,-1],[1,1],[-1,1]].map(([x, y]) => ({ kind: "corner", at: placed(shape, x * shape.width / 2, y * shape.length / 2) }));
+  const fade = open ? [{ kind: "fade", at: placed(shape, shape.width / 2 + open.size + open.fade, 0) }] : [];
+  return [...corners, ...fade, { kind: "turn", at: placed(shape, 0, -shape.length / 2 - (open ? open.size + open.fade : 0) - 18 / zoom) }].map(({ kind, at }) => ({ kind, x: at[0], y: at[1] })).concat(gizmo(one));
+}
+// The height handle of the 3D view. It changes the chosen point of a followed path, the value of the open height effect, or all the points.
+function gizmo(one) {
+  const { shape } = one, open = one.effects[chosenEffect], isFollowed = follows(one), point = isFollowed && shape.points[chosenPoint];
+  const effectValue = !point && open?.kind === "Height" && open.mode !== "Follow" ? open : null;
+  if (!is3d || (!point && !effectValue && !isFollowed)) return [];
+  let place = point;
+  if (!place && isPath(one)) { const places = curve(shape.points); place = places[Math.floor(places.length / 2)]; }
+  if (!place) { const box = boundsOf(one, 0); place = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2]; }
+  const there = isFollowed ? place[point ? 3 : place.length - 1] : undefined;
+  const text = effectValue?.mode === "Offset" ? signed(effectValue.value) : `${(effectValue ? effectValue.value : there).toFixed(1)} m`;
+  return [{ kind: "lift", x: place[0], y: place[1], height: there, effectValue, points: effectValue ? [] : point ? [point] : shape.points, text }];
+}
+const LIFT = 64;
+const handlePlace = ({ kind, x, y, height: there }) => { const [left, top] = toScreen([x, y], there); return [left, kind === "lift" ? top - LIFT - 8 : top]; };
+const stroke = (path, colour, width, more = "") => `<path d="${path}" fill="none" stroke="#15191a" stroke-width="${width + 2}" opacity=".55"/><path d="${path}" fill="none" stroke="${colour}" stroke-width="${width}" ${more}/>`;
+const square = ([left, top], isChosen) => `<rect x="${left - 4.5}" y="${top - 4.5}" width="9" height="9" fill="${isChosen ? "#ffffff" : "#8fe6f5"}" stroke="#15191a" stroke-width="1.5"/>${isChosen ? `<rect x="${left - 8}" y="${top - 8}" width="16" height="16" fill="none" stroke="#ffffff"/>` : ""}`;
+function drawOverlay() {
+  const prepared = shown === "Imported ground" ? [] : prepare(layers), parts = [], labels = [], isDrawing = tool !== "Select", chosen = chosenLayers();
+  for (const road of ROADS) parts.push(`<path d="${line(curve(road))}" fill="none" stroke="#97988c" stroke-width="${7 * zoom}" opacity="${shown === "Difference" ? .35 : 1}"/>`);
+  for (const [x, y, size] of TREES) {
+    const owner = clearedBy(prepared, "plants", x, y), [left, top] = toScreen([x, y]);
+    if (!owner && is3d) { const size3d = size * zoom; parts.push(`<path d="M${left} ${top}v${-size3d}" stroke="#4a4034" stroke-width="${zoom * .6}"/><ellipse cx="${left}" cy="${top - size3d * 1.7}" rx="${size3d}" ry="${size3d * 1.15}" fill="#4d5a3a" stroke="#38432a"/>`); }
+    else if (!owner) parts.push(`<circle cx="${left}" cy="${top}" r="${size * zoom}" fill="#4d5a3a"/>`);
+    else if (chosen.includes(owner)) parts.push(`<circle cx="${left}" cy="${top}" r="${size * zoom}" fill="none" stroke="#15191a" stroke-dasharray="${zoom > 3 ? "5 4" : "2 2"}" opacity=".8"/>`);
+  }
+  for (const [x, y, width, length, heading] of BUILDINGS) {
+    const owner = clearedBy(prepared, "buildings", x, y), [left, top] = toScreen([x, y]), place = `x="${-width / 2}" y="${-length / 2}" width="${width}" height="${length}" vector-effect="non-scaling-stroke" transform="translate(${left} ${top}) scale(${zoom}) rotate(${heading})"`;
+    if (!owner && is3d) {
+      const turn = heading * Math.PI / 180, corners = [[-1,-1],[1,-1],[1,1],[-1,1]].map(([a, b]) => [x + a * width / 2 * Math.cos(turn) - b * length / 2 * Math.sin(turn), y + a * width / 2 * Math.sin(turn) + b * length / 2 * Math.cos(turn)]), foot = groundAt(x, y);
+      const face = (places, fill) => `<path d="M${places.map(place => place.join(" ")).join("L")}Z" fill="${fill}" stroke="#5d5044"/>`;
+      corners.map((corner, index) => [corner, corners[(index + 1) % 4]]).sort((first, second) => first[0][1] + first[1][1] - second[0][1] - second[1][1]).forEach(([start, end]) => parts.push(face([toScreen(start, foot - 1), toScreen(end, foot - 1), toScreen(end, foot + 6), toScreen(start, foot + 6)], "#c3b9a6")));
+      parts.push(face(corners.map(corner => toScreen(corner, foot + 6)), "#a58f7c"));
+    } else if (!owner) parts.push(`<rect ${place} fill="#a58f7c" stroke="#5d5044"/>`);
+    else if (chosen.includes(owner)) parts.push(`<rect ${place} fill="none" stroke="#15191a" stroke-width="1.5" stroke-dasharray="4 3"/>`);
+  }
+  for (const offset of [-1.8, 1.8]) {
+    const moved = line(RAILS.map(([x, y]) => [x + offset * .4, y + offset * .92]));
+    parts.push(`<path d="${moved}" stroke="#57554f" stroke-width="${3.6 * zoom}"/><path d="${moved}" stroke="#f1f3f1" stroke-width="${Math.min(zoom, 2)}"/>`);
+  }
+  if (!isDrawing) {
+    for (const one of layers) if (!chosen.includes(one) && isShown(one)) parts.push(stroke(outline(one, mainSize(one)), "#f1f3f1", 1));
+    if (chosen.length > 1 || chosenGroup) for (const one of chosen) parts.push(stroke(outline(one, mainSize(one)), "#8fe6f5", 2));
+    else if (selected) {
+      const open = selected.effects[chosenEffect];
+      selected.effects.forEach((each, index) => { if (index !== chosenEffect && each.isOn && (!is3d || zoom > 5)) parts.push(stroke(outline(selected, each.size), "#8fe6f5", 1, 'opacity=".75"')); });
+      if (open) { if (open.fade) parts.push(stroke(outline(selected, open.size, open.fade), "#8fe6f5", 1, 'stroke-dasharray="6 4"')); parts.push(stroke(outline(selected, open.size), "#8fe6f5", is3d ? 1 : 2.5)); }
+      else parts.push(stroke(outline(selected, mainSize(selected)), "#8fe6f5", 2));
+      if (isPath(selected)) parts.push(`<path d="${line(curve(selected.shape.points))}" fill="none" stroke="#8fe6f5" stroke-dasharray="2 5" opacity="${zoom > 3 && !is3d ? 1 : 0}"/>`);
+      if (is3d && follows(selected)) parts.push(stroke(curve(selected.shape.points).map((place, index) => `${index ? "L" : "M"}${toScreen(place, place[3]).map(value => value.toFixed(1)).join(" ")}`).join(""), "#8fe6f5", 2));
+      for (const handle of handles(selected)) {
+        const { kind, index } = handle, [left, top] = handlePlace(handle);
+        if (kind === "lift") {
+          const base = top + 8, anchor = base + LIFT, ring = `cx="${left}" cy="${anchor}" rx="14" ry="6" fill="none"`, stem = `d="M${left} ${anchor}V${base}"`;
+          parts.push(`<g class="gizmo"><ellipse ${ring} stroke="#15191a" stroke-width="4.5"/><ellipse ${ring} stroke="currentColor" stroke-width="2"/><path ${stem} stroke="#15191a" stroke-width="5"/><path ${stem} stroke="currentColor" stroke-width="2.5"/>` +
+            `<path d="M${left} ${base - 17}L${left + 8} ${base}Q${left} ${base + 6} ${left - 8} ${base}Z" fill="currentColor" stroke="#15191a" stroke-width="1.5" stroke-linejoin="round"/><path d="M${left - 8} ${base}Q${left} ${base - 5} ${left + 8} ${base}Q${left} ${base + 6} ${left - 8} ${base}Z" fill="#15191a" opacity=".35"/>` +
+            `<text x="${left + 14}" y="${base - 3}" fill="currentColor" stroke="#15191a" stroke-width="3.5" paint-order="stroke">${handle.text}</text></g>`);
+          continue;
+        }
+        if (is3d && kind === "point" && follows(selected)) { const foot = toScreen([handle.x, handle.y], importedGround(handle.x, handle.y))[1]; parts.push(`<path d="M${left} ${top}V${foot}" stroke="#8fe6f5" stroke-dasharray="3 3"/><path d="M${left - 5} ${foot}H${left + 5}" stroke="#8fe6f5" stroke-width="2"/>`); }
+        parts.push(kind === "fade" || kind === "turn" ? `<circle cx="${left}" cy="${top}" r="5" fill="${kind === "turn" ? "#8fe6f5" : "#15191a"}" stroke="${kind === "turn" ? "#15191a" : "#8fe6f5"}" stroke-width="1.5"/>` : square([left, top], kind === "point" && index === chosenPoint));
+      }
+      if (follows(selected)) selected.shape.points.forEach(point => { const [left, top] = toScreen(point, point[3]); labels.push([left, top + 26, `${point[3].toFixed(1)} m`]); });
+      // Close by, each effect says its width at its edge.
+      if (isPath(selected) && zoom > 3 && !is3d) {
+        const points = curve(selected.shape.points), wanted = toWorld([view.clientWidth * .74, view.clientHeight * .6]), distances = points.map(([x, y]) => Math.hypot(x - wanted[0], y - wanted[1])), index = clamp(distances.indexOf(Math.min(...distances)), 1, points.length - 2), [before, at, after] = [points[index - 1], points[index], points[index + 1]], length = Math.hypot(after[0] - before[0], after[1] - before[1]);
+        [...selected.effects].sort((first, second) => first.size - second.size).forEach((each, place) => { const along = (place - (selected.effects.length - 1) / 2) * 130 / zoom, far = each.size / 2 * at[2], [left, top] = toScreen([at[0] + (after[1] - before[1]) / length * far + (after[0] - before[0]) / length * along, at[1] - (after[0] - before[0]) / length * far + (after[1] - before[1]) / length * along]); labels.push([left + 10, top - 18, `${each.kind} ${each.size} m`]); });
+      }
+    }
+    if (chosen.length) {
+      const boxes = chosen.map(one => boundsOf(one, 0)), [left, top] = toScreen([(Math.min(...boxes.map(box => box[0])) + Math.max(...boxes.map(box => box[2]))) / 2, Math.min(...boxes.map(box => box[1]))]);
+      if (zoom < 3) labels.push([left, top - 24, chosenGroup ? groups[chosenGroup].name : chosen.length > 1 ? `${chosen.length} layers` : selected.name]);
+    }
+  }
+  const shape = isDrawing && drawnShape(pointer ?? [-250, 150]);
+  if (shape) parts.push(`<path d="${outline({ shape }, shape.kind === "Path" ? 5 : 0)}" fill="rgb(143 230 245 / .15)" stroke="#8fe6f5" stroke-width="2"/>`, ...(shape.points ? drawn : []).map(point => square(toScreen(point))));
+  overlay.innerHTML = parts.join("");
+  byId("labels").innerHTML = labels.filter(([left, top]) => left > -40 && top > -20 && left < view.clientWidth + 40 && top < view.clientHeight + 20).map(([left, top, text]) => `<span class="label" style="left:${clamp(left, 50, view.clientWidth - 50)}px;top:${clamp(top, 50, view.clientHeight - 40)}px">${text}</span>`).join("");
+  const metres = [1, 2, 5, 10, 20, 50, 100, 200, 500].findLast(value => value * zoom <= 120) ?? 1;
+  byId("scale-bar").firstElementChild.textContent = `${metres} m`; byId("scale-bar").style.width = `${metres * zoom + 10}px`;
+}
+// What the tool draws, up to the pointer.
+function drawnShape(end) {
+  if (!drawn.length) return null;
+  if (tool === "Polygon") return { kind: "Polygon", points: [...drawn, end], curved: false };
+  if (tool === "Path") return { kind: "Path", points: [...drawn, end].map(([x, y]) => [x, y, 1]) };
+  const [x, y] = drawn[0], [dx, dy] = [end[0] - x, end[1] - y];
+  return tool === "Ellipse" ? { kind: "Ellipse", x, y, width: Math.max(4, Math.abs(dx) * 2), length: Math.max(4, Math.abs(dy) * 2), heading: 0 }
+    : { kind: "Rectangle", x: x + dx / 2, y: y + dy / 2, width: Math.max(4, Math.abs(dx)), length: Math.max(4, Math.abs(dy)), heading: 0 };
+}
+function startEffects([x, y], ofPath) {
+  const size = ofPath ? 4 : 0, plants = ["grass", "plants"];
+  return { Raise: () => [height(0, 15, "Offset", 5)], Dig: () => [height(0, 10, "Offset", -3)], Flatten: () => [height(0, 10, "Set", roundHeight(shapeGround(prepare(layers), x, y).height))],
+    Paint: () => [paint(size, 1, "Gravel")], Clear: () => [clear(size, ...plants)], "Dirt track": () => [paint(3, 1, "Field soil", { irregular: 40 }), clear(5, ...plants)],
+    Dyke: () => [paint(4, 1, "Gravel"), paint(16, 2, "Dry grass"), height(4, 6, "Offset", 2.5, "Only fill"), clear(16, "plants")], Ditch: () => [height(1.5, 2, "Offset", -1.2, "Only dig"), clear(4, "plants")],
+    "Level path": () => [height(4, 3, "Follow", 0), clear(5, ...plants)] }[preset]();
+}
+function finishDrawing(end) {
+  const least = { Polygon: 3, Path: 2 }[tool], shape = drawnShape(end ?? drawn.at(-1));
+  if (least && !end) shape?.points.pop();
+  if (!shape || (least && shape.points.length < least)) return;
+  const one = layer(preset === "Paint" || preset === "Clear" ? `${preset} ${tool.toLowerCase()}` : preset, null, shape, startEffects(drawn[0], tool === "Path"));
+  drawn = []; tool = "Select";
+  change(() => { if (isPath(one)) setHeights(one, prepare(layers)); layers.unshift(one); select(one); });
+}
+
+// ---- Panels
+const signed = value => `${value > 0 ? "+" : "−"}${Math.abs(value)} m`;
+function summary(each) {
+  if (each.kind === "Paint") return each.material.toLowerCase();
+  if (each.kind === "Clear") return each.kinds.length < 3 ? each.kinds.map(kind => `no ${kind}`).join(", ") || "nothing yet" : `clears ${each.kinds.length} kinds`;
+  return each.mode === "Offset" ? signed(each.value) : each.mode === "Set" ? `flat at ${each.value.toFixed(1)} m` : "follows the path";
+}
+function effectText({ effects }) { const text = effects.filter(({ isOn }) => isOn).map(summary).join(", ") || "no effect"; return text[0].toUpperCase() + text.slice(1); }
+const GLYPHS = { Rectangle: '<rect x="3" y="4" width="16" height="10"', Ellipse: '<ellipse cx="11" cy="9" rx="8.5" ry="6"', Polygon: '<path d="M3 6L12 2.5L19 8L15 15.5L5 14Z"', Path: '<path d="M2 14C8 14 7 4 13 5S17 8 20 3"' };
+function glyph(one) {
+  const material = one.effects.find(({ kind, isOn }) => kind === "Paint" && isOn)?.material, colour = material ? `rgb(${MATERIALS[material]})` : "none", drawing = GLYPHS[one.shape.kind];
+  return `<svg viewBox="0 0 22 18" aria-hidden="true">${isPath(one) && material ? `${drawing} fill="none" stroke="${colour}" stroke-width="5"/>` : ""}${drawing} fill="${isPath(one) ? "none" : colour}" stroke="currentColor" stroke-width="1.5"/></svg>`;
+}
+function drawStack() {
+  let rows = "", open = null; const chosen = chosenLayers();
+  layers.forEach((one, index) => {
+    if (one.group && one.group !== open) {
+      const group = groups[one.group], count = layers.filter(({ group: other }) => other === one.group).length;
+      rows += `<div class="stacked group-row${chosenGroup === one.group ? " current" : ""}${group.isVisible ? "" : " hidden"}" data-group="${one.group}"><input type="checkbox" aria-label="Show the group ${group.name}" ${group.isVisible ? "checked" : ""}><button class="fold" aria-expanded="${group.isOpen}" aria-label="Open the group ${group.name}"><svg viewBox="0 0 10 10"><path d="${group.isOpen ? "M1 3L5 7L9 3" : "M3 1L7 5L3 9"}" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button><span class="name">${group.name}</span><span class="effect">${count}</span></div>`;
+    }
+    open = one.group;
+    if (one.group && !groups[one.group].isOpen) return;
+    rows += `<div class="stacked${one.group ? " inside" : ""}${chosen.includes(one) && !chosenGroup ? " current" : ""}${isShown(one) ? "" : " hidden"}" data-layer="${index}"><input type="checkbox" aria-label="Show ${one.name}" ${one.isVisible ? "checked" : ""}>${glyph(one)}<div><div class="name">${one.name}</div><div class="effect">${effectText(one)}</div></div></div>`;
+  });
+  byId("stack").innerHTML = `<div class="stacked fixed first"><span></span><span></span><span>Track earthworks</span></div>${rows || `<p class="empty">No layer yet. Draw a shape with the tools above: it changes the ground, its material or what stands on it.</p>`}<div class="stacked fixed last"><span></span><span></span><span>Imported ground, never changed</span></div>`;
+  for (const button of byId("list-actions").children) button.disabled = ["up", "down"].includes(button.dataset.act) ? !canMove(button.dataset.act) : !chosen.length;
+  byId("group-button").textContent = chosenGroup ? "Ungroup" : "Group";
+}
+const number = (label, key, value, unit) => `<label for="f-${key}">${label}</label><span class="number-field"><input type="text" id="f-${key}" data-field="${key}" value="${value}"> ${unit}</span>`;
+const choice = (label, key, value, options) => `<label for="f-${key}">${label}</label><select id="f-${key}" data-field="${key}">${options.map(option => { const [id, text] = Array.isArray(option) ? option : [option, option]; return `<option value="${id}" ${id === value ? "selected" : ""}>${text}</option>`; }).join("")}</select>`;
+const slider = (label, key, value) => `<label for="f-${key}">${label}</label><span class="number-field"><input type="range" id="f-${key}" data-field="${key}" min="0" max="100" value="${value}"><output>${value} %</output></span>`;
+const heading = text => `<h2 style="margin-bottom:4px">${text}</h2>`;
+const fields = content => `<div class="settings fields">${content}</div>`;
+
+// The ground before and after, across the middle of the shape.
+function crossSection(one) {
+  const { shape } = one, reach = Math.max(...one.effects.filter(({ kind }) => kind === "Height").map(each => reachOf(one, each))); let middle, direction = [1, 0], half;
+  if (isPath(one)) {
+    const points = curve(shape.points), index = chosenPoint === null ? Math.floor(points.length / 2) : clamp(chosenPoint * curveSteps(), 1, points.length - 2), before = points[index - 1], after = points[index + 1], length = Math.hypot(after[0] - before[0], after[1] - before[1]);
+    middle = points[index]; direction = [(before[1] - after[1]) / length, (after[0] - before[0]) / length]; half = reach * 1.5 + 1;
+  } else { const box = boundsOf(one, 0); middle = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2]; half = (shape.points ? (box[2] - box[0]) / 2 : shape.width / 2) + reach * 1.15 + 3; if (!shape.points) { const angle = shape.heading * Math.PI / 180; direction = [Math.cos(angle), Math.sin(angle)]; } }
+  const rest = layers.slice(layers.indexOf(one) + 1), below = prepare(rest), withIt = prepare([{ ...one, isVisible: true, group: null }, ...rest]), before = [], after = [];
+  for (let step = 0; step <= 100; step++) {
+    const far = (step / 50 - 1) * half, x = middle[0] + direction[0] * far, y = middle[1] + direction[1] * far;
+    before.push(shapeGround(below, x, y, false).height); after.push(shapeGround(withIt, x, y, false).height);
+  }
+  const low = Math.min(...before, ...after), high = Math.max(...before, ...after), range = Math.max(high - low, 1), top = value => 76 - (value - low) / range * 64;
+  const path = values => values.map((value, step) => `${step ? "L" : "M"}${step * 3} ${top(value).toFixed(1)}`).join("");
+  return `<svg class="chart" viewBox="0 0 300 84" preserveAspectRatio="none" role="img" aria-label="Ground across the shape, before and after"><path d="${path(after)}L300 84L0 84Z" fill="#6b6a55"/><path d="${path(before)}" fill="none" stroke="#abb5b4" stroke-width="1.5" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/><path d="${path(after)}" fill="none" stroke="#8fe6f5" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+    <div class="chart-ends"><span>${low.toFixed(1)} to ${high.toFixed(1)} m</span><span>${Math.round(half * 2)} m across</span></div>`;
+}
+function effectFields(each) {
+  const ofPath = isPath(selected), extent = number(ofPath ? "Width" : "Grow by", "size", each.size, "m"), edges = extent + number("Fade", "fade", each.fade, "m");
+  if (each.kind === "Clear") {
+    const distanceAt = measure(selected), count = list => list.filter(([x, y]) => fromEdge(selected, each, distanceAt(x, y)) <= 0).length, counts = { plants: count(TREES), buildings: count(BUILDINGS), objects: 0 };
+    return fields(extent) + `<div class="checks">${Object.entries(CLEARED).map(([key, title]) => `<label class="check"><input type="checkbox" data-clear="${key}" ${each.kinds.includes(key) ? "checked" : ""}><span>${title}</span><span class="muted">${counts[key] ?? ""}</span></label>`).join("")}</div>`;
+  }
+  const softness = choice("Fade shape", "edge", each.edge, ["Smooth", "Straight"]) + slider("Uneven edge", "irregular", each.irregular) + slider("Strength", "strength", each.strength);
+  if (each.kind === "Paint") return fields(`<label for="f-material">Material</label><span class="material"><i style="background:rgb(${MATERIALS[each.material]})"></i><select id="f-material" data-field="material">${Object.keys(MATERIALS).map(name => `<option ${name === each.material ? "selected" : ""}>${name}</option>`).join("")}</select></span>${edges}${softness}`) + `<label class="check"><input type="checkbox" data-roads ${each.roads ? "checked" : ""}><span>Also over imported roads</span></label>`;
+  const modes = [["Offset", "Raise or lower by"], ["Set", "Flatten at"], ...(ofPath ? [["Follow", "Follow the path"]] : [])];
+  return fields(choice("Change", "mode", each.mode, modes) + (each.mode === "Follow" ? "" : number(each.mode === "Set" ? "Altitude" : "By", "value", each.value, "m")) + choice("Earth", "limit", each.limit, ["Fill and dig", "Only fill", "Only dig"]) + edges + softness) + `<label class="check"><input type="checkbox" data-over-track ${each.overTrack ? "checked" : ""}><span>Over the track's earthworks</span></label>` + crossSection(selected);
+}
+function showEffect(each, index) {
+  const isOpen = index === chosenEffect, extent = isPath(selected) ? `${each.size} m` : each.size ? signed(each.size) : "";
+  return `<section class="effect-block${isOpen ? " open" : ""}"><div class="effect-head" data-effect="${index}"><input type="checkbox" aria-label="Use this effect" ${each.isOn ? "checked" : ""}><button aria-expanded="${isOpen}"><strong>${each.kind}</strong><span>${summary(each)}</span><span class="extent">${extent}</span></button></div>` +
+    (isOpen ? `<div class="effect-body">${effectFields(each)}<div class="actions"><button data-effect-act="up" ${index ? "" : "disabled"}>Up</button><button data-effect-act="down" ${index < selected.effects.length - 1 ? "" : "disabled"}>Down</button><button data-effect-act="remove">Remove</button></div></div>` : "") + `</section>`;
+}
+function drawProperties() {
+  const title = byId("properties-heading"), body = byId("property-body"), chosen = chosenLayers();
+  if (chosenGroup || chosen.length > 1) {
+    title.textContent = chosenGroup ? "Group of terrain layers" : `${chosen.length} terrain layers`;
+    body.innerHTML = `<section>${chosenGroup ? fields(`<label for="f-groupName">Name</label><input type="text" class="wide" id="f-groupName" data-field="groupName" value="${groups[chosenGroup].name}">`) : ""}<div class="members">${chosen.map(one => `<button data-member="${layers.indexOf(one)}">${glyph(one)}<span>${one.name}</span></button>`).join("")}</div><p class="muted">They are moved, hidden, copied and reordered together.</p><div class="actions"><button data-act="group">${chosenGroup ? "Ungroup" : "Group"}<span class="key">Ctrl+G</span></button></div></section>`;
+    return;
+  }
+  title.textContent = selected ? `Terrain layer: ${selected.shape.kind.toLowerCase()}` : "Terrain under the track";
+  if (!selected) {
+    body.innerHTML = `<section>${fields(number("Slope angle", "angle", slope.angle, "°") + number("Shoulder", "shoulder", slope.shoulder.toFixed(1), "m") + number("Ballast", "ballast", slope.ballast.toFixed(2), "m"))}<p class="muted" style="margin-top:6px">Applies to the whole route, over the terrain layers, except height effects set to go over them.</p></section>`;
+    return;
+  }
+  const { shape } = selected, point = isPath(selected) && shape.points[chosenPoint];
+  const place = isPath(selected) ? "" : shape.points ? choice("Sides", "curved", String(shape.curved), [["false", "Straight"], ["true", "Curved"]]) : number("Width", "width", Math.round(shape.width), "m") + number("Length", "length", Math.round(shape.length), "m") + number("Heading", "heading", Math.round(shape.heading), "°");
+  const points = !isPath(selected) ? "" : point ? `<section>${heading(`Point ${chosenPoint + 1} of ${shape.points.length}`)}${fields(number("Widths", "pointScale", Math.round(point[2] * 100), "%") + number("Height", "pointHeight", point[3].toFixed(1), "m") + (follows(selected) ? `<span>Slope</span><span>${[chosenPoint ? `${slopeText(chosenPoint - 1)} before` : "", shape.points[chosenPoint + 1] ? `${slopeText(chosenPoint)} after` : ""].filter(Boolean).join(", ")}</span>` : ""))}</section>` : "";
+  body.innerHTML = `<section>${fields(`<label for="f-name">Name</label><input type="text" class="wide" id="f-name" data-field="name" value="${selected.name}">${isPath(selected) ? `<span>Path</span><span>${shape.points.length} points${point ? "" : ", click one"}</span>` : place}`)}</section>${points}
+    <section class="effects">${heading("Effects")}${selected.effects.map(showEffect).join("") || `<p class="muted">None yet.</p>`}<div class="actions add"><span class="muted">Add</span>${["Height", "Paint", "Clear"].map(kind => `<button data-add="${kind}">${kind}</button>`).join("")}</div></section>`;
+}
+let profileScale = null;
+function drawProfile() {
+  const isOpen = showsProfile && selected && isPath(selected) && chosenLayers().length === 1 && !chosenGroup, panel = byId("profile"), wasOpen = !panel.hidden;
+  panel.hidden = !isOpen;
+  document.querySelectorAll('.status [data-panel="profile"]').forEach(button => button.setAttribute("aria-pressed", showsProfile));
+  if (isOpen !== wasOpen) { drawGround(); drawOverlay(); }
+  if (!isOpen) return;
+  const { points } = selected.shape, places = curve(points), distances = distancesAlong(places), total = distances.at(-1), steps = curveSteps(), isFollowed = follows(selected), below = prepare(layers.slice(layers.indexOf(selected) + 1));
+  byId("profile-heading").textContent = `Profile of ${selected.name}`;
+  document.querySelectorAll("[data-slope]").forEach(button => { button.disabled = !isFollowed; });
+  const before = places.map(([x, y]) => shapeGround(below, x, y).height), after = places.map(([x, y]) => groundAt(x, y)), all = [...before, ...after, ...(isFollowed ? places.map(place => place[3]) : [])];
+  const width = byId("profile-chart").clientWidth, chartHeight = byId("profile-chart").clientHeight, low = Math.floor(Math.min(...all) - .5), high = Math.ceil(Math.max(...all) + .5), bottom = chartHeight - 26;
+  const across = distance => 58 + distance / total * (width - 80), top = value => bottom - (value - low) / (high - low) * (bottom - 12), path = values => values.map((value, index) => `${index ? "L" : "M"}${across(distances[index]).toFixed(1)} ${top(value).toFixed(1)}`).join("");
+  profileScale = { top, metres: (high - low) / (bottom - 12) };
+  const spacing = [1, 2, 5, 10, 20].find(value => (high - low) / value <= 4) ?? 50, lines = []; for (let value = Math.ceil(low / spacing) * spacing; value <= high; value += spacing) lines.push(value);
+  const parts = lines.map(value => `<path d="M58 ${top(value)}H${width - 22}" stroke="#4a5559"/><text class="quiet" x="50" y="${top(value) + 4}" text-anchor="end">${value} m</text>`);
+  parts.push(`<path d="${path(after)}L${across(total)} ${bottom}L58 ${bottom}Z" fill="#6b6a55"/><path d="${path(before)}" fill="none" stroke="#abb5b4" stroke-width="1.5" stroke-dasharray="5 4"/>`);
+  if (isFollowed) {
+    parts.push(`<path d="${path(places.map(place => place[3]))}" fill="none" stroke="#8fe6f5" stroke-width="2"/>`);
+    points.forEach((point, index) => {
+      const left = across(distances[index * steps]), next = points[index + 1];
+      parts.push(`<path d="M${left} ${bottom}V${chartHeight}" stroke="#4a5559"/><g data-point="${index}" style="cursor:ns-resize">${square([left, top(point[3])], index === chosenPoint)}<rect x="${left - 10}" y="${top(point[3]) - 10}" width="20" height="20" fill="transparent"/></g>`);
+      if (next) parts.push(`<text x="${(left + across(distances[(index + 1) * steps])) / 2}" y="${chartHeight - 8}" text-anchor="middle">${slopeText(index)}</text>`);
+    });
+    parts.push(`<text class="quiet" x="50" y="${chartHeight - 8}" text-anchor="end">Slope</text>`);
+  } else parts.push(`<text class="quiet" x="58" y="${chartHeight - 8}">The path lies on the ground. A height effect that follows the path gives it its own slopes.</text>`);
+  byId("profile-chart").innerHTML = `<svg aria-label="Heights along the path">${parts.join("")}</svg>`;
+}
+// Average between a point and the next one.
+function slopeText(index) {
+  const { points } = selected.shape, distances = distancesAlong(curve(points)), steps = curveSteps(), percent = (points[index + 1][3] - points[index][3]) / (distances[(index + 1) * steps] - distances[index * steps]) * 100;
+  return `${percent > .05 ? "+" : percent < -.05 ? "−" : ""}${Math.abs(percent).toFixed(1)} %`;
+}
+function drawTools() {
+  const isDrawing = tool !== "Select", options = PRESETS[tool === "Path" ? "path" : "area"];
+  byId("tool-bar").innerHTML = `<div class="group" role="group" aria-label="Tools">${TOOLS.map(([name, key]) => `<button data-tool="${name}" aria-pressed="${name === tool}">${name}<span class="key">${key}</span></button>`).join("")}</div>` +
+    (isDrawing ? `<label>Start with <select id="preset">${options.map(name => `<option ${name === preset ? "selected" : ""}>${name}</option>`).join("")}</select></label><span class="muted">${HINTS[tool]}</span>`
+      : `<div class="group" role="group" aria-label="Terrain shown">${["Adapted terrain", "Imported ground", "Difference"].map(name => `<button data-shown="${name}" aria-pressed="${name === shown}">${name}</button>`).join("")}</div><label><input type="checkbox" id="shows-paint" ${showsPaint ? "checked" : ""}>Paint over the photo</label>` +
+        (shown === "Difference" ? `<span class="legend"><i style="background:var(--raised)"></i>Raised</span><span class="legend"><i style="background:var(--lowered)"></i>Lowered</span>` : ""));
+  view.classList.toggle("placing", isDrawing);
+}
+function drawStatus() {
+  const [x, y] = pointer ?? centre, here = shapeGround(shown === "Imported ground" ? [] : prepare(layers), x, y), change = here.height - here.imported;
+  byId("height").textContent = `Ground ${here.height.toFixed(1)} m${Math.abs(change) >= .05 ? `, imported ${here.imported.toFixed(1)} m (${change > 0 ? "+" : "−"}${Math.abs(change).toFixed(1)})` : ""}`;
+  byId("save-state").textContent = isSaved ? "Saved" : "Unsaved changes"; byId("save-state").className = isSaved ? "muted" : "unsaved";
+  byId("undo").disabled = !past.length; byId("redo").disabled = !future.length; byId("save").disabled = isSaved;
+}
+function draw(withGround = true) { if (withGround) drawGround(); drawOverlay(); drawStack(); drawProperties(); drawTools(); drawStatus(); drawProfile(); document.querySelectorAll("[data-view]").forEach(button => button.setAttribute("aria-pressed", (button.dataset.view === "3d") === is3d)); }
+
+// ---- Actions
+function select(one, others = [], group = null) { selected = one ?? null; alsoSelected = others; chosenGroup = group; chosenEffect = 0; chosenPoint = null; }
+const snapshot = () => JSON.stringify({ layers, groups, index: layers.indexOf(selected) });
+function restore(text) { const old = JSON.parse(text); layers = old.layers; groups = old.groups; select(layers[old.index]); }
+function change(edit) { past.push(snapshot()); future = []; edit(); isSaved = false; draw(); }
+function moveShape(shape, dx, dy) { if (shape.points) shape.points.forEach(point => { point[0] += dx; point[1] += dy; }); else { shape.x += dx; shape.y += dy; } }
+
+// Puts layers that follow each other before the one at `target`, in the group `group`.
+function place(moved, target, group) {
+  const next = layers.slice(target).find(one => !moved.includes(one));
+  layers = layers.filter(one => !moved.includes(one));
+  layers.splice(next ? layers.indexOf(next) : layers.length, 0, ...moved);
+  if (!chosenGroup) for (const one of moved) one.group = group;
+}
+// The first and the last layers can still leave their group.
+function canMove(way) { const chosen = chosenLayers(); return chosen.length > 0 && (!chosen.includes(way === "up" ? layers[0] : layers.at(-1)) || (!chosenGroup && Boolean(chosen[0].group))); }
+function actOnList(action) {
+  const chosen = chosenLayers().sort((first, second) => layers.indexOf(first) - layers.indexOf(second));
+  if (!chosen.length) return;
+  const first = layers.indexOf(chosen[0]), last = layers.indexOf(chosen.at(-1)), group = chosen[0].group;
+  if (action === "up" && canMove("up")) change(() => {
+    const above = layers[first - 1], isLeaving = !chosenGroup && group && above?.group !== group, isEntering = !chosenGroup && !group && above.group;
+    if (isLeaving) return place(chosen, first, null);
+    if (isEntering) return place(chosen, first, above.group);
+    place(chosen, chosenGroup && above.group ? layers.findIndex(one => one.group === above.group) : first - 1, group);
+  });
+  if (action === "down" && canMove("down")) change(() => {
+    const below = layers[last + 1], isLeaving = !chosenGroup && group && below?.group !== group, isEntering = !chosenGroup && !group && below.group;
+    if (isLeaving) return place(chosen, last + 1, null);
+    if (isEntering) return place(chosen, last + 1, below.group);
+    place(chosen, chosenGroup && below.group ? layers.findLastIndex(one => one.group === below.group) + 1 : last + 2, group);
+  });
+  if (action === "group" && chosenGroup) change(() => { for (const one of chosen) one.group = null; delete groups[chosenGroup]; select(chosen[0], chosen.slice(1)); });
+  else if (action === "group") change(() => { const id = `group${++lastGroup}`; groups[id] = { name: "New group", isVisible: true, isOpen: true }; let target = first; while (group && layers[target - 1]?.group === group) target--; place(chosen, target, id); select(chosen[0], [], id); });
+  if (action === "duplicate") change(() => {
+    const copies = copyOf(chosen); let id = group;
+    if (chosenGroup) { id = `group${++lastGroup}`; groups[id] = { ...groups[chosenGroup], name: `${groups[chosenGroup].name} 2` }; }
+    for (const one of copies) { if (!chosenGroup) one.name += " 2"; one.group = id; moveShape(one.shape, 30, 30); }
+    layers.splice(first, 0, ...copies); select(copies[0], copies.slice(1), chosenGroup ? id : null);
+  });
+  if (action === "delete") change(() => { layers = layers.filter(one => !chosen.includes(one)); select(layers[first] ?? layers.at(-1)); });
+}
+const ADDED = { Height: () => height(isPath(selected) ? 4 : 0, 3, "Offset", 2), Paint: () => paint(isPath(selected) ? 4 : 0, 1, "Gravel"), Clear: () => clear(isPath(selected) ? 5 : 0, "grass", "plants") };
+
+document.addEventListener("click", event => {
+  const target = event.target, button = target.closest("button"), row = target.closest("[data-layer]"), groupRow = target.closest("[data-group]"), head = target.closest("[data-effect]");
+  if (button?.dataset.tool) { drawn = []; tool = button.dataset.tool; preset = PRESETS[tool === "Path" ? "path" : "area"][0]; draw(false); }
+  if (button?.dataset.shown) { shown = button.dataset.shown; draw(); }
+  if (button?.dataset.act) actOnList(button.dataset.act);
+  if (button?.dataset.member) { select(layers[button.dataset.member]); draw(false); }
+  if (button?.dataset.add) change(() => { selected.effects.unshift(ADDED[button.dataset.add]()); chosenEffect = 0; });
+  if (button?.dataset.effectAct) change(() => { const act = button.dataset.effectAct, [moved] = selected.effects.splice(chosenEffect, 1); if (act === "remove") chosenEffect = Math.min(chosenEffect, selected.effects.length - 1); else { chosenEffect += act === "up" ? -1 : 1; selected.effects.splice(chosenEffect, 0, moved); } });
+  if (button?.id === "undo") { future.push(snapshot()); restore(past.pop()); draw(); }
+  if (button?.id === "redo") { past.push(snapshot()); restore(future.pop()); draw(); }
+  if (button?.id === "save") { isSaved = true; draw(false); }
+  if (button?.dataset.view) { is3d = button.dataset.view === "3d"; draw(); }
+  if (button?.dataset.panel) { showsProfile = !showsProfile; draw(); }
+  if (button?.dataset.slope) change(() => { if (button.dataset.slope === "even") evenSlope(selected); else { selected.shape.points.forEach(point => { point.length = 3; }); setHeights(selected, prepare(layers.slice(layers.indexOf(selected) + 1))); } });
+  if (button?.id === "frame") frameSelection();
+  if (head) { const index = Number(head.dataset.effect); if (target.matches("input")) change(() => { selected.effects[index].isOn = target.checked; }); else { chosenEffect = chosenEffect === index ? -1 : index; draw(false); } }
+  if (groupRow) {
+    const id = groupRow.dataset.group;
+    if (target.matches("input")) change(() => { groups[id].isVisible = target.checked; });
+    else if (target.closest(".fold")) { groups[id].isOpen = !groups[id].isOpen; draw(false); }
+    else { select(layers.find(one => one.group === id), [], id); tool = "Select"; draw(false); }
+  }
+  if (row) {
+    const one = layers[row.dataset.layer];
+    if (target.matches("input")) return change(() => { one.isVisible = target.checked; });
+    if (event.ctrlKey && selected && !chosenGroup && one !== selected) select(selected, alsoSelected.includes(one) ? alsoSelected.filter(other => other !== one) : [...alsoSelected, one]); else select(one);
+    tool = "Select"; draw(false);
+  }
+});
+document.addEventListener("change", event => {
+  const input = event.target, field = input.dataset.field, open = selected?.effects[chosenEffect];
+  if (input.id === "state") return showState(input.value);
+  if (input.id === "preset") preset = input.value;
+  if (input.id === "shows-paint") { showsPaint = input.checked; draw(); }
+  if (input.dataset.clear) change(() => { open.kinds = Object.keys(CLEARED).filter(key => key === input.dataset.clear ? input.checked : open.kinds.includes(key)); });
+  if ("roads" in input.dataset) change(() => { open.roads = input.checked; });
+  if ("overTrack" in input.dataset) change(() => { open.overTrack = input.checked; });
+  if (!field) return;
+  const typed = Number(input.value.replace(",", ".")), isNumber = input.type === "range" || input.closest(".number-field");
+  if (isNumber && !Number.isFinite(typed)) return draw(false);
+  change(() => {
+    if (field in slope) slope[field] = clamp(typed, 0, 80);
+    else if (field === "name") selected.name = input.value || selected.name;
+    else if (field === "groupName") groups[chosenGroup].name = input.value || groups[chosenGroup].name;
+    else if (field === "curved") selected.shape.curved = input.value === "true";
+    else if (field === "pointScale") selected.shape.points[chosenPoint][2] = clamp(typed, 10, 1000) / 100;
+    else if (field === "pointHeight") selected.shape.points[chosenPoint][3] = clamp(typed, -200, 3000);
+    else if (["width", "length", "heading"].includes(field)) selected.shape[field] = field === "heading" ? typed : clamp(typed, 1, 5000);
+    else if (field === "mode") { open.mode = input.value; open.value = input.value === "Set" ? 6 : 2; }
+    else if (["limit", "material", "edge"].includes(field)) open[field] = input.value;
+    else open[field] = field === "value" ? clamp(typed, -200, 3000) : field === "size" ? clamp(typed, isPath(selected) ? .5 : -500, 500) : clamp(typed, 0, field === "fade" ? 1000 : 100);
+  });
+});
+// Dragging left or right over a number changes it, as in Unity. A click still types.
+let scrubbed = null;
+document.addEventListener("pointerdown", event => { const input = event.target; if (event.button === 0 && input.matches(".number-field input[type=text]") && input !== document.activeElement) scrubbed = { input, left: event.clientX, value: Number(input.value), decimals: (input.value.split(".")[1] ?? "").length }; });
+document.addEventListener("pointermove", event => {
+  if (!scrubbed) return;
+  const moved = event.clientX - scrubbed.left;
+  if (!scrubbed.hasMoved && Math.abs(moved) < 3) return;
+  scrubbed.hasMoved = true; scrubbed.input.blur();
+  const speed = event.shiftKey ? 10 : event.altKey ? .1 : 1, decimals = scrubbed.decimals + (event.altKey ? 1 : 0);
+  scrubbed.input.value = (scrubbed.value + moved * speed / 10 ** scrubbed.decimals).toFixed(decimals);
+});
+document.addEventListener("pointerup", () => { if (scrubbed?.hasMoved) scrubbed.input.dispatchEvent(new Event("change", { bubbles: true })); scrubbed = null; });
+document.addEventListener("input", event => { if (event.target.type === "range") event.target.nextElementSibling.textContent = `${event.target.value} %`; });
+
+function frameSelection() {
+  const chosen = chosenLayers(), boxes = (chosen.length ? chosen : layers).map(one => boundsOf(one, 20)), box = [0, 1, 2, 3].map(side => Math[side < 2 ? "min" : "max"](...boxes.map(each => each[side])));
+  if (boxes.length) { centre = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2]; zoom = clamp(Math.min(view.clientWidth / (box[2] - box[0]), view.clientHeight / (box[3] - box[1]) / (is3d ? ACROSS : 1)), .5, 24); }
+  draw();
+}
+const onScreen = event => { const box = view.getBoundingClientRect(); return [event.clientX - box.left, event.clientY - box.top]; };
+view.addEventListener("wheel", event => {
+  event.preventDefault();
+  const at = onScreen(event), before = toWorld(at, centreHeight); zoom = clamp(zoom * Math.exp(-event.deltaY / 500), .5, 24);
+  const after = toWorld(at, centreHeight); centre = [centre[0] + before[0] - after[0], centre[1] + before[1] - after[1]];
+  requestAnimationFrame(() => { drawGround(); drawOverlay(); });
+}, { passive: false });
+view.addEventListener("pointerdown", event => {
+  if (event.target.closest(".mock-state")) return;
+  const at = onScreen(event), [x, y] = toWorld(at);
+  if (event.button === 1 || event.button === 2) { drag = { from: at, centre }; view.setPointerCapture(event.pointerId); return; }
+  if (tool !== "Select") { drawn.push([x, y]); return drawOverlay(); }
+  const near = selected && chosenLayers().length === 1 && !chosenGroup && handles(selected).find(handle => { const place = handlePlace(handle); return Math.hypot(place[0] - at[0], place[1] - at[1]) < (handle.kind === "lift" ? 12 : 10); });
+  if (near) { if (near.kind !== "lift") chosenPoint = near.kind === "point" && isPath(selected) ? near.index : null; }
+  else {
+    const hit = layers.find(one => isShown(one) && fromEdge(one, { size: mainSize(one) }, measure(one)(x, y)) < 4 / zoom);
+    if (!hit || !chosenLayers().includes(hit)) select(hit);
+  }
+  const level = near?.height ?? groundAt(x, y);
+  drag = selected && { near, level, top: at[1], starts: near?.points?.map(point => point[3]), start: near?.effectValue?.value, last: toWorld(at, level), before: snapshot(), hasMoved: false };
+  if (drag) view.setPointerCapture(event.pointerId);
+  draw(false);
+});
+view.addEventListener("contextmenu", event => event.preventDefault());
+view.addEventListener("pointermove", event => {
+  const at = onScreen(event), [x, y] = pointer = toWorld(at, drag?.level);
+  if (drag?.from) { centre = [drag.centre[0] - (at[0] - drag.from[0]) / zoom, drag.centre[1] - (at[1] - drag.from[1]) / zoom / (is3d ? ACROSS : 1)]; return requestAnimationFrame(() => { drawGround(); drawOverlay(); }); }
+  if (!drag) { if (tool !== "Select") drawOverlay(); return drawStatus(); }
+  const { shape } = selected, { near, last } = drag;
+  if (!near) chosenLayers().forEach(one => moveShape(one.shape, x - last[0], y - last[1]));
+  else if (near.kind === "lift") {
+    const rise = (drag.top - at[1]) / zoom / UP;
+    if (near.effectValue) near.effectValue.value = roundHeight(drag.start + rise);
+    near.points.forEach((point, index) => { point[3] = Math.round((drag.starts[index] + rise) * 100) / 100; });
+  }
+  else if (near.kind === "point") { shape.points[near.index][0] = x; shape.points[near.index][1] = y; }
+  else if (near.kind === "turn") shape.heading = Math.atan2(y - shape.y, x - shape.x) * 180 / Math.PI + 90;
+  else { const [across, along] = turned(shape, x, y), open = selected.effects[chosenEffect]; if (near.kind === "fade") open.fade = Math.max(0, Math.round(across - shape.width / 2 - open.size)); else { shape.width = Math.max(4, Math.abs(across) * 2); shape.length = Math.max(4, Math.abs(along) * 2); } }
+  drag.last = [x, y]; drag.hasMoved = true;
+  byId("work").textContent = "Updating the ground";
+  requestAnimationFrame(() => draw());
+});
+view.addEventListener("pointerup", event => {
+  if ((tool === "Rectangle" || tool === "Ellipse") && drawn.length) return finishDrawing(toWorld(onScreen(event)));
+  if (drag?.hasMoved) { past.push(drag.before); future = []; isSaved = false; }
+  drag = null; byId("work").textContent = ""; draw(false);
+});
+view.addEventListener("pointerleave", () => { pointer = null; });
+
+// A double click adds a point to a path, with the width and the height that it had there.
+view.addEventListener("dblclick", event => {
+  if (!selected || !isPath(selected) || tool !== "Select") return;
+  const [x, y] = toWorld(onScreen(event)), places = curve(selected.shape.points), distances = places.map(place => Math.hypot(place[0] - x, place[1] - y)), nearest = distances.indexOf(Math.min(...distances)), index = Math.floor(nearest / curveSteps()) + 1;
+  if (nearest % curveSteps() === 0) return;
+  change(() => { selected.shape.points.splice(index, 0, [...places[nearest]]); chosenPoint = index; });
+});
+let raised = null;
+byId("profile-chart").addEventListener("pointerdown", event => { const point = event.target.closest("[data-point]"); if (!point) return; chosenPoint = Number(point.dataset.point); raised = { top: event.clientY, start: selected.shape.points[chosenPoint][3], metres: profileScale.metres, before: snapshot() }; draw(false); });
+document.addEventListener("pointermove", event => { if (!raised) return; selected.shape.points[chosenPoint][3] = Math.round((raised.start + (raised.top - event.clientY) * raised.metres) * 100) / 100; raised.hasMoved = true; requestAnimationFrame(() => draw()); });
+document.addEventListener("pointerup", () => { if (raised?.hasMoved) { past.push(raised.before); future = []; isSaved = false; draw(false); } raised = null; });
+
+// Reorders the list by dragging. A layer dropped between two of the same group enters it.
+let carried = null;
+byId("stack").addEventListener("pointerdown", event => { const row = event.target.closest("[data-layer], [data-group]"); if (row && !event.target.closest("input, .fold")) carried = { row, top: event.clientY, target: null }; });
+document.addEventListener("pointermove", event => {
+  if (!carried || Math.abs(event.clientY - carried.top) < 6) return;
+  const rows = [...document.querySelectorAll("#stack [data-layer], #stack [data-group]")], below = rows.findIndex(row => { const box = row.getBoundingClientRect(); return event.clientY < box.top + box.height / 2; });
+  carried.target = below < 0 ? null : rows[below]; carried.hasMoved = true;
+  rows.forEach((row, index) => { row.classList.toggle("above", index === below); row.classList.toggle("below", below < 0 && index === rows.length - 1); });
+});
+document.addEventListener("pointerup", () => {
+  const { row, target, hasMoved } = carried ?? {}; carried = null;
+  if (!hasMoved) return;
+  change(() => {
+    const id = row.dataset.group;
+    if (id) select(layers.find(one => one.group === id), [], id); else select(layers[row.dataset.layer]);
+    const moved = chosenLayers(), onto = target?.dataset.group, first = one => layers.findIndex(other => other.group === one);
+    if (!target) return place(moved, layers.length, null);
+    if (onto) return place(moved, first(onto), null);
+    const index = Number(target.dataset.layer), group = layers[index].group;
+    place(moved, id && group ? first(group) : index, group);
+  });
+});
+document.addEventListener("keydown", event => {
+  if (event.target.matches?.("input[type=text], select")) return;
+  const pressed = TOOLS.find(([, key]) => key.toLowerCase() === event.key.toLowerCase()), action = { Delete: "delete", PageUp: "up", PageDown: "down" }[event.key] ?? (event.ctrlKey ? { d: "duplicate", g: "group" }[event.key] : null);
+  if (event.key === "Enter" && tool !== "Select") finishDrawing();
+  else if (event.key === "Delete" && chosenPoint !== null && selected.shape.points.length > 2) change(() => { selected.shape.points.splice(chosenPoint, 1); chosenPoint = null; });
+  else if (action) { event.preventDefault(); actOnList(action); }
+  else if (event.key === "1" || event.key === "2") { is3d = event.key === "2"; draw(); }
+  else if (event.key === "F4") { event.preventDefault(); showsProfile = !showsProfile; draw(); }
+  else if (event.ctrlKey && event.key === "z") byId("undo").click();
+  else if (event.ctrlKey && event.key === "y") byId("redo").click();
+  else if (event.key === "Escape") { drawn = []; tool = "Select"; draw(false); }
+  else if (event.key === "f") frameSelection();
+  else if (pressed && !event.ctrlKey) { drawn = []; tool = pressed[0]; preset = PRESETS[tool === "Path" ? "path" : "area"][0]; draw(false); }
+});
+
+function showState(state) {
+  sample(); past = []; future = []; isSaved = true; pointer = null; tool = "Select"; shown = state === "difference" ? "Difference" : "Adapted terrain"; showsPaint = true; drawn = []; centre = [0, 0]; zoom = 1; is3d = state === "3d"; showsProfile = true;
+  const named = name => layers.find(one => one.name === name);
+  select({ "3d": named("Path to the vines"), path: named("Path to the vines"), dyke: named("Canal dyke"), area: named("Yard surface"), group: named("Hill"), difference: named("Hill"), several: named("Canal dyke") }[state], state === "several" ? [named("Ditch along the fields")] : [], state === "group" ? "vines" : null);
+  if (state === "dyke") centre = [-60, 90];
+  if (state === "path") { chosenPoint = 2; centre = [-215, 36]; zoom = 16; }
+  if (state === "3d") { chosenPoint = 3; centre = [-228, -36]; zoom = 3; }
+  if (state === "empty") { layers = []; groups = {}; }
+  if (state === "drawing") { tool = "Polygon"; preset = "Flatten"; drawn = [[-330,40],[-215,18],[-160,96]]; }
+  byId("state").value = state; draw();
+}
+addEventListener("resize", () => draw());
+showState(new URLSearchParams(location.search).get("state") || "3d");
+</script>
+</body>
+</html>

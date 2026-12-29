@@ -1,5 +1,8 @@
 //! Properties of the scenery, and of the features of a source.
 
+use std::time::Instant;
+
+use egui::Id;
 use glam::DVec2;
 use railer_import::Building;
 use railer_sim::format::scenery::{
@@ -11,6 +14,7 @@ use super::EditorRun;
 use super::fields::{Fields, SourceRow};
 use super::names::plants_name;
 use super::properties::show_delete;
+use super::terrain_properties::{cached, show_terrain_layer};
 use super::tool_row::{MASTS, PLANT_MIXES};
 use crate::editor::commands::EditCommand;
 use crate::editor::overlay::{height_of_ground, thousands};
@@ -28,12 +32,14 @@ pub fn show_scenery(fields: &mut Fields<'_>, run: &mut EditorRun<'_>, id: Scener
     let scenery = &run.editor.content().scenery;
     if let Some(object) = scenery.objects.iter().find(|object| object.id == id) {
         show_object(fields, run, object);
-    } else if let Some(building) = scenery.buildings.iter().find(|known| known.id == id) {
+    } else if let Some(building) = run.overlay.buildings.element(id) {
         show_building(fields, run, building);
-    } else if let Some(area) = scenery.vegetation.iter().find(|area| area.id == id) {
+    } else if let Some(area) = run.overlay.vegetation.element(id) {
         show_vegetation(fields, run, area);
     } else if let Some(range) = scenery.catenary.iter().find(|range| range.id == id) {
         show_catenary(fields, run, range);
+    } else if scenery.terrain_layers.iter().any(|layer| layer.id == id) {
+        show_terrain_layer(fields, run, id);
     }
 }
 
@@ -92,7 +98,10 @@ fn show_object(fields: &mut Fields<'_>, run: &mut EditorRun<'_>, object: &Placed
             ObjectHeight::AboveGround { metres }
         });
     }
+    let is_always_shown = fields.show_check("Always shown", object.is_always_shown, "");
+    fields.show_line("Even where a terrain layer clears the objects.", DARK.muted);
     let is_changed = new_position.is_some()
+        || is_always_shown.is_some()
         || heading_degrees.is_some()
         || height.is_some_and(|height| height != object.height);
     if is_changed {
@@ -102,16 +111,27 @@ fn show_object(fields: &mut Fields<'_>, run: &mut EditorRun<'_>, object: &Placed
             position: new_position,
             height,
             heading_degrees,
+            is_always_shown,
         });
     }
 
     fields.show_rule();
-    let footprint = nearest_footprint(run, position);
-    if let Some((building, distance)) = &footprint {
+    // Looking through all the imported buildings is too slow for each image.
+    let footprint = cached(
+        fields.ui,
+        Id::unique("nearest imported footprint"),
+        (imported_key(run), position),
+        |old, new| old == new,
+        |_| {
+            let found = nearest_footprint(run, position);
+            found.map(|(building, distance)| (building.footprint.clone(), distance))
+        },
+    );
+    if let Some((corners, distance)) = &footprint {
         fields.show_sources(&[
             SourceRow {
                 source: "Imported footprint".to_owned(),
-                value: size_text(building.footprint.iter().copied()),
+                value: size_text(corners.iter().copied()),
                 deviation: String::new(),
                 is_too_far: false,
             },
@@ -141,7 +161,7 @@ fn show_object(fields: &mut Fields<'_>, run: &mut EditorRun<'_>, object: &Placed
     }
 }
 
-fn centre_of(footprint: impl Iterator<Item = DVec2>) -> DVec2 {
+pub fn centre_of(footprint: impl Iterator<Item = DVec2>) -> DVec2 {
     let bounds = Bounds::around(footprint);
     bounds.minimum.midpoint(bounds.maximum)
 }
@@ -179,17 +199,29 @@ fn show_building(fields: &mut Fields<'_>, run: &mut EditorRun<'_>, building: &Ge
     fields.show_value("Placed", origin_of(building));
 
     fields.show_rule();
+    // The height of the imported building, if it is still there.
     let imported = building.source.as_ref().and_then(|source| {
-        let mut features = run.editor.layers().features();
-        let (_, found) = features.find(|(id, _)| *id == source.source)?;
-        let mut buildings = found.buildings.iter();
-        buildings.find(|known| known.identifier == source.feature)
+        cached(
+            fields.ui,
+            Id::unique("imported height"),
+            (
+                imported_key(run),
+                source.source.clone(),
+                source.feature.clone(),
+            ),
+            |old, new| old == new,
+            |_| {
+                let mut features = run.editor.layers().features();
+                let (_, found) = features.find(|(id, _)| *id == source.source)?;
+                let mut buildings = found.buildings.iter();
+                let found = buildings.find(|known| known.identifier == source.feature)?;
+                Some(found.height)
+            },
+        )
     });
     if let Some(imported) = imported {
-        let value = imported
-            .height
-            .map_or_else(|| "none".to_owned(), |height| format!("{height:.1} m"));
-        let deviation = imported.height.map_or_else(String::new, |height| {
+        let value = imported.map_or_else(|| "none".to_owned(), |height| format!("{height:.1} m"));
+        let deviation = imported.map_or_else(String::new, |height| {
             format!("{:.1} m", (building.height - height).abs())
         });
         fields.show_sources(&[SourceRow {
@@ -301,9 +333,35 @@ pub fn show_source_feature(
     if let Some((_, layer)) = layers.find(|(id, _)| *id == source) {
         fields.show_value("Source", &layer.source.name);
     }
+    let lines = cached(
+        fields.ui,
+        Id::unique("source feature"),
+        (imported_key(run), source.to_owned(), feature.to_owned()),
+        |old, new| old == new,
+        |_| feature_lines(run, source, feature),
+    );
+    for (name, value) in lines {
+        if let Some(value) = value {
+            fields.show_value(name, &value);
+        }
+    }
+    fields.show_note("Imported data never changes with the route.", DARK.muted);
+}
+
+/// Changes when the imported data may have.
+fn imported_key(run: &EditorRun<'_>) -> (Instant, u64) {
+    (run.editor.view.opened_at, run.editor.layers_revision())
+}
+
+/// What a source knows about one of its features.
+fn feature_lines(
+    run: &EditorRun<'_>,
+    source: &str,
+    feature: &str,
+) -> Vec<(&'static str, Option<String>)> {
     let mut features = run.editor.layers().features();
     let Some((_, features)) = features.find(|(id, _)| *id == source) else {
-        return;
+        return Vec::new();
     };
     let mut lines: Vec<(&str, Option<String>)> = Vec::new();
     if let Some(track) = features
@@ -359,10 +417,5 @@ pub fn show_source_feature(
             ),
         ]);
     }
-    for (name, value) in lines {
-        if let Some(value) = value {
-            fields.show_value(name, &value);
-        }
-    }
-    fields.show_note("Imported data never changes with the route.", DARK.muted);
+    lines
 }

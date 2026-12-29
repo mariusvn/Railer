@@ -7,6 +7,8 @@ mod displayed;
 mod distant;
 mod files;
 mod ground_track;
+mod layer_shapes;
+mod layers;
 mod loader;
 mod natural;
 mod paving;
@@ -26,11 +28,14 @@ use railer_sim::format::track::SegmentId;
 use railer_sim::track::Track;
 
 pub use building::{Elevation, build_natural_tiles};
-pub use displayed::{DisplayedTile, LevelLayout, finest_level, levels};
+pub use displayed::{DisplayedTile, LevelLayout, TrackGround, finest_level, levels};
 pub use distant::DISTANT_RANGE;
 pub use files::TerrainFolder;
 pub use ground_track::{EarthworkSlopes, GroundTrack};
+pub use layer_shapes::{CurvePlace, effect_outline, outline, path_curve};
+pub use layers::TerrainLayers;
 pub use loader::TerrainLoader;
+pub use natural::NaturalTile;
 pub use paving::{GroundSurface, PavedArea, PavedSource, Road, RoadPiece, TilePaving};
 pub use source::{LoadedTile, TerrainSource};
 pub use textures::{AerialImage, TOWN_SIDE, texture_level_count};
@@ -114,6 +119,10 @@ impl Terrain {
     /// Replaces the previous version of the tile.
     pub fn insert(&mut self, tile: DisplayedTile) {
         self.tiles.insert(tile.coordinates, tile);
+    }
+
+    pub fn remove(&mut self, coordinates: TileCoordinates) {
+        self.tiles.remove(&coordinates);
     }
 
     pub fn tile(&self, coordinates: TileCoordinates) -> Option<&DisplayedTile> {

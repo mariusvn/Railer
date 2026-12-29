@@ -9,7 +9,7 @@ use super::fields::{KeyButtonLook, key_button_width, show_key_button};
 use super::{BAR_PADDING, BUTTON_SPACING, EditorRun, GROUP_SPACING};
 use crate::editor::overlay::{height_of_ground, kilometre_text, thousands};
 use crate::editor::survey::plan;
-use crate::editor::view::{EditorWindow, ViewFrame};
+use crate::editor::view::{EditorWindow, Mode, ViewFrame};
 use crate::interface::style::DARK;
 use crate::interface::widgets::show_text_within;
 
@@ -19,6 +19,8 @@ const WGS84: u16 = 4326;
 const POINTS_PER_METRE: f64 = 3780.0;
 /// Further from the track, in metres, its height says nothing about the place.
 const TRACK_RADIUS: f64 = 50.0;
+/// Of the ground by the terrain layers, to be worth saying, in metres.
+const SMALLEST_CHANGE: f64 = 0.05;
 
 /// Made once for each projection.
 #[derive(Default)]
@@ -140,9 +142,22 @@ fn place_texts(
         let place = kilometre_text(place.kilometre_point);
         texts.push(format!("KP {place}"));
     }
-    texts.push(match nearest {
-        Some((line, distance, _)) => format!("Rail {:.1} m", line.at(distance).position.y),
-        None => format!("Ground {:.1} m", height_of_ground(run.editor, position)),
+    let imported = run
+        .editor
+        .layers()
+        .imported_ground_height(position)
+        .filter(|_| run.view.mode == Mode::Terrain)
+        .map(|imported| (height_of_ground(run.editor, position), imported))
+        .filter(|(ground, imported)| (ground - imported).abs() >= SMALLEST_CHANGE);
+    texts.push(match (imported, nearest) {
+        (Some((ground, imported)), _) => format!(
+            "Ground {ground:.1} m, imported {imported:.1} m ({:+.1})",
+            ground - imported
+        ),
+        (None, Some((line, distance, _))) => {
+            format!("Rail {:.1} m", line.at(distance).position.y)
+        }
+        (None, None) => format!("Ground {:.1} m", height_of_ground(run.editor, position)),
     });
     let scale = (frame.viewpoint.metres_per_point * POINTS_PER_METRE / 100.0).round() * 100.0;
     let suffix = if frame.viewpoint.is_tilted {

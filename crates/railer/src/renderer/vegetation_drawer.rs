@@ -649,6 +649,13 @@ impl VegetationDrawer {
         }
     }
 
+    pub fn remove_tile(&mut self, coordinates: TileCoordinates) {
+        self.replace_tile(PlantedTile {
+            coordinates,
+            content: None,
+        });
+    }
+
     /// Orders the grass around the camera, and shows what is ready. Once per frame.
     pub fn grow_grass(
         &mut self,

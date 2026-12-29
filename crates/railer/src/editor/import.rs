@@ -5,7 +5,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 
@@ -40,16 +40,20 @@ const LARGEST_HORIZON: f64 = 30_000.0;
 /// Each one takes up to 40 MB on the graphics card. The first section has 61.
 const MOST_DETAILED_TILES: usize = 150;
 
-/// Metres from the track. The best photos, and what stands on the ground, are only read there.
+/// Metres from the track. The finest ground, the best photos, and what stands on the ground, are
+/// only read there.
 const TRACKSIDE: f64 = 300.0;
-/// Metres from the track, up to which distant tiles have more details.
-const NEAR_DISTANCE: f64 = 5000.0;
+/// Metres from the track, up to which distant tiles have more details. Farther away, only the shape
+/// of the hills matters.
+const NEAR_DISTANCE: f64 = 2500.0;
 /// Between two places from which the distance of the tiles is measured, in metres.
 const TRACK_STEP: f64 = 50.0;
 /// Elevations with larger pixels, in metres, are read as far as the horizon.
 const LARGEST_DETAILED_PIXEL: f64 = 0.9;
 /// Tiles along one side of the squares in which distant data is read together.
 const BLOCK_SIDE: i32 = 8;
+/// Read at the same time. Each one sends up to 4 requests at once.
+const PLACES_AT_ONCE: usize = 4;
 
 /// Measured around Frontignan, only to announce a size. Megabytes per square kilometre.
 const BUILDINGS_SIZE: f64 = 0.22;
@@ -236,10 +240,10 @@ impl ImportPlan {
             places(&[first, second])
         };
         let tiles = surrounding_tiles(&[&laid_places, &straight_line], &area, &request);
-        let detailed_count = tiles_within(&tiles, request.corridor_metres).len();
+        let detailed_count = tiles_within(&tiles, TRACKSIDE).len();
         ensure!(
             detailed_count <= MOST_DETAILED_TILES,
-            "{detailed_count} km² around the track would be detailed, the most is {MOST_DETAILED_TILES}: choose a smaller corridor_metres, or points closer to each other"
+            "{detailed_count} km² around the track would be detailed, the most is {MOST_DETAILED_TILES}: choose points closer to each other"
         );
         let downloaded_names = downloaded_sources(Path::new(DOWNLOAD_FOLDER));
 
@@ -300,7 +304,7 @@ impl ImportPlan {
 
     /// Square kilometres of terrain, and how many of them are detailed.
     pub fn terrain_size(&self) -> (usize, usize) {
-        let detailed = tiles_within(&self.tiles, self.request.corridor_metres);
+        let detailed = tiles_within(&self.tiles, TRACKSIDE);
         (self.tiles.len(), detailed.len())
     }
 
@@ -544,11 +548,7 @@ fn raster_reads(
         return Vec::new();
     }
     if is_detailed_elevation(source) {
-        let reach = match source.elevation {
-            ElevationContent::Ground => corridor,
-            ElevationContent::Surface | ElevationContent::HeightAboveGround => TRACKSIDE,
-        };
-        return tiles_within(tiles, reach)
+        return tiles_within(tiles, TRACKSIDE)
             .into_iter()
             .map(|tile| RasterRead {
                 tiles: vec![tile],
@@ -562,9 +562,9 @@ fn raster_reads(
         let steps_per_tile = if is_image {
             image_side(distance, corridor)
         } else {
-            distant_intervals(distance)
+            distant_intervals(distance, corridor)
         };
-        let block_side = if is_image && distance <= corridor {
+        let block_side = if is_image && distance <= TRACKSIDE {
             1
         } else {
             BLOCK_SIDE
@@ -586,8 +586,14 @@ fn raster_reads(
 }
 
 /// What the levels of detail of the terrain still show at this distance.
-fn distant_intervals(distance: f64) -> usize {
-    if distance <= NEAR_DISTANCE { 128 } else { 64 }
+fn distant_intervals(distance: f64, corridor: f64) -> usize {
+    if distance <= corridor {
+        256
+    } else if distance <= NEAR_DISTANCE {
+        128
+    } else {
+        64
+    }
 }
 
 /// In pixels.
@@ -595,7 +601,7 @@ fn image_side(distance: f64, corridor: f64) -> usize {
     if distance <= TRACKSIDE {
         2048
     } else if distance <= corridor {
-        1024
+        512
     } else if distance <= NEAR_DISTANCE {
         256
     } else {
@@ -787,7 +793,13 @@ impl Worker {
         }
         if let Some(folder) = &self.terrain_folder
             && !grounds.is_empty()
-            && let Err(error) = write_natural_terrain(folder, &self.plan.tiles, &grounds, &water)
+            && let Err(error) = write_natural_terrain(
+                folder,
+                &self.plan.tiles,
+                self.plan.request.corridor_metres,
+                &grounds,
+                &water,
+            )
         {
             self.send(JobEvent::Error(format!("natural terrain: {error:#}")));
         }
@@ -871,23 +883,50 @@ impl Worker {
         Ok(())
     }
 
-    fn read_all<T>(
+    /// Several places at once, so that one slow answer does not hold back all the others.
+    fn read_all<T: Send>(
         &self,
         index: usize,
         reads: &[RasterRead],
-        read_one: impl Fn(&RasterRead) -> anyhow::Result<T>,
+        read_one: impl Fn(&RasterRead) -> anyhow::Result<T> + Sync,
     ) -> anyhow::Result<Vec<T>> {
-        let mut contents = Vec::with_capacity(reads.len());
-        for (read_count, read) in (1_u32..).zip(reads) {
-            match read_one(read) {
-                Ok(content) => contents.push(content),
-                // The track moved since the import: this place was not needed then.
-                Err(error) if self.is_offline => log::info!("place left out: {error:#}"),
-                Err(error) => return Err(error),
+        let next = AtomicUsize::new(0);
+        let read_count = AtomicUsize::new(0);
+        let has_failed = AtomicBool::new(false);
+        let work = || -> anyhow::Result<Vec<(usize, T)>> {
+            let mut contents = Vec::new();
+            while !has_failed.load(Ordering::Relaxed) {
+                let place = next.fetch_add(1, Ordering::Relaxed);
+                let Some(read) = reads.get(place) else {
+                    break;
+                };
+                match read_one(read) {
+                    Ok(content) => contents.push((place, content)),
+                    // The track moved since the import: this place was not needed then.
+                    Err(error) if self.is_offline => log::info!("place left out: {error:#}"),
+                    Err(error) => {
+                        has_failed.store(true, Ordering::Relaxed);
+                        return Err(error);
+                    }
+                }
+                let read_count = read_count.fetch_add(1, Ordering::Relaxed) + 1;
+                let progress = read_count as f64 / reads.len() as f64;
+                self.send(JobEvent::State(index, SourceState::Reading { progress }));
             }
-            let progress = f64::from(read_count) / reads.len() as f64;
-            self.send(JobEvent::State(index, SourceState::Reading { progress }));
-        }
+            Ok(contents)
+        };
+        let mut contents = thread::scope(|scope| {
+            let workers: Vec<_> = (0..PLACES_AT_ONCE).map(|_| scope.spawn(work)).collect();
+            workers
+                .into_iter()
+                .map(|worker| worker.join().expect("a reading thread panicked"))
+                .collect::<anyhow::Result<Vec<_>>>()
+        })?
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+        contents.sort_by_key(|(place, _)| *place);
+        let contents: Vec<T> = contents.into_iter().map(|(_, content)| content).collect();
         ensure!(
             !contents.is_empty(),
             "nothing on this computer, import it again"
@@ -978,6 +1017,7 @@ fn write_paving(
 fn write_natural_terrain(
     folder: &TerrainFolder,
     tiles: &BTreeMap<TileCoordinates, f64>,
+    corridor: f64,
     layers: &[Arc<Layer>],
     water: &WaterShapes,
 ) -> anyhow::Result<()> {
@@ -1002,7 +1042,7 @@ fn write_natural_terrain(
             let intervals = if detailed.contains(&tile) {
                 FINEST_INTERVALS
             } else {
-                distant_intervals(distance)
+                distant_intervals(distance, corridor)
             };
             (tile, intervals)
         })

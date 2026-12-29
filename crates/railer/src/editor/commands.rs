@@ -20,6 +20,7 @@ use railer_sim::format::scenery::{
     CatenaryRange, Earthworks, GeneratedBuilding, ImportedElement, MastKind, ObjectHeight,
     PlacedObject, SceneryFile, SceneryId, SourceReference, VegetationArea,
 };
+use railer_sim::format::terrain_layers::{TerrainEffect, TerrainGroupId, TerrainShape};
 use railer_sim::format::track::{
     CantPoint, Node, NodeId, NodeKind, Platform, PlatformId, Segment, SegmentEnd, SegmentId, Side,
     Sign, SignId, SignKind, Signal, SignalId, SignalKind, SignalMount, SpeedLimit, StructureKind,
@@ -32,6 +33,7 @@ use super::document::RouteContent;
 use super::elements::ElementId;
 use super::layers::Layers;
 use super::survey::{Survey, plan};
+use super::terrain_layers;
 
 /// Shorter pieces of a speed limit or of a bridge are left out when another one replaces it.
 const SHORTEST_SECTION: f64 = 0.01;
@@ -44,6 +46,9 @@ const USUAL_BUILDING_HEIGHT: f64 = 6.0;
 /// From the tracks to the areas of vegetation that are imported, in metres: trees are drawn up to
 /// there.
 const LARGEST_VEGETATION_DISTANCE: f64 = 5000.0;
+/// Farther than this from the track, woods and hedges keep their outline with fewer plants.
+const DENSE_VEGETATION_DISTANCE: f64 = 1000.0;
+const DISTANT_PLANT_SHARE: f64 = 0.35;
 /// Between two places from which this distance is measured, in metres.
 const TRACK_STEP: f64 = 100.0;
 /// Starts the station of the platforms that carry the catenary. See `edit_track`.
@@ -231,6 +236,9 @@ pub enum EditCommand {
         height: Option<ObjectHeight>,
         #[serde(default)]
         heading_degrees: Option<f64>,
+        /// Even where a terrain layer clears the objects.
+        #[serde(default)]
+        is_always_shown: Option<bool>,
     },
     /// To the middle of the nearest imported building.
     MoveObjectToFootprint {
@@ -284,8 +292,55 @@ pub enum EditCommand {
         masts: Option<MastKind>,
     },
 
+    /// On top of the list, or of its group. Path points without a height are put on the ground.
+    AddTerrainLayer {
+        name: String,
+        shape: TerrainShape,
+        effects: Vec<TerrainEffect>,
+        #[serde(default)]
+        group: Option<TerrainGroupId>,
+    },
+    ChangeTerrainLayer {
+        layer: SceneryId,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        is_visible: Option<bool>,
+        #[serde(default)]
+        shape: Option<TerrainShape>,
+        #[serde(default)]
+        effects: Option<Vec<TerrainEffect>>,
+    },
+    /// Just above `before`, or at the bottom without it. `group` is their group afterwards.
+    MoveTerrainLayers {
+        layers: Vec<SceneryId>,
+        #[serde(default)]
+        before: Option<SceneryId>,
+        #[serde(default)]
+        group: Option<TerrainGroupId>,
+    },
+    GroupTerrainLayers {
+        layers: Vec<SceneryId>,
+        name: String,
+    },
+    UngroupTerrainLayers {
+        group: TerrainGroupId,
+    },
+    ChangeTerrainGroup {
+        group: TerrainGroupId,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        is_visible: Option<bool>,
+    },
+    /// Above the top one of them, `offset` metres east and north of the originals.
+    CopyTerrainLayers {
+        layers: Vec<SceneryId>,
+        offset: [f64; 2],
+    },
+
     /// Segments (with what stands on them), switches (the diverging track is disconnected),
-    /// platforms, signals, signs, structures and scenery.
+    /// platforms, signals, signs, structures, scenery and terrain groups with their layers.
     Delete {
         elements: Vec<ElementId>,
     },
@@ -355,6 +410,13 @@ impl EditCommand {
             Self::ChangeVegetation { .. } => "Vegetation changed",
             Self::AddCatenary { .. } => "Catenary added",
             Self::ChangeCatenary { .. } => "Catenary changed",
+            Self::AddTerrainLayer { .. } => "Terrain layer added",
+            Self::ChangeTerrainLayer { .. } => "Terrain layer changed",
+            Self::MoveTerrainLayers { .. } => "Terrain layers moved",
+            Self::GroupTerrainLayers { .. } => "Terrain layers grouped",
+            Self::UngroupTerrainLayers { .. } => "Terrain group removed",
+            Self::ChangeTerrainGroup { .. } => "Terrain group changed",
+            Self::CopyTerrainLayers { .. } => "Terrain layers copied",
             Self::Delete { elements } => return format!("{} deleted", elements.len()),
         };
         name.to_owned()
@@ -662,9 +724,86 @@ impl EditCommand {
                 replace(&mut sign.direction, direction);
                 replace(&mut sign.mount, mount);
             }
+            Self::AddTerrainLayer {
+                name,
+                shape,
+                effects,
+                group,
+            } => {
+                let id = terrain_layers::add(
+                    Arc::make_mut(&mut content.scenery),
+                    layers,
+                    name,
+                    shape.clone(),
+                    effects.clone(),
+                    *group,
+                )?;
+                outcome.created.push(ElementId::Scenery(id));
+            }
+            Self::ChangeTerrainLayer {
+                layer,
+                name,
+                is_visible,
+                shape,
+                effects,
+            } => terrain_layers::change(
+                Arc::make_mut(&mut content.scenery),
+                layers,
+                *layer,
+                name.as_deref(),
+                *is_visible,
+                shape.as_ref(),
+                effects.as_deref(),
+            )?,
+            Self::MoveTerrainLayers {
+                layers: moved,
+                before,
+                group,
+            } => terrain_layers::move_layers(
+                Arc::make_mut(&mut content.scenery),
+                moved,
+                *before,
+                *group,
+            )?,
+            Self::GroupTerrainLayers {
+                layers: grouped,
+                name,
+            } => {
+                let scenery = Arc::make_mut(&mut content.scenery);
+                let id = terrain_layers::group(scenery, grouped, name)?;
+                outcome.created.push(ElementId::TerrainGroup(id));
+            }
+            Self::UngroupTerrainLayers { group } => {
+                terrain_layers::ungroup(Arc::make_mut(&mut content.scenery), *group)?;
+            }
+            Self::ChangeTerrainGroup {
+                group,
+                name,
+                is_visible,
+            } => terrain_layers::change_group(
+                Arc::make_mut(&mut content.scenery),
+                *group,
+                name.as_deref(),
+                *is_visible,
+            )?,
+            Self::CopyTerrainLayers {
+                layers: copied,
+                offset,
+            } => {
+                let scenery = Arc::make_mut(&mut content.scenery);
+                match terrain_layers::copy(scenery, copied, *offset)? {
+                    (Some(group), _) => outcome.created.push(ElementId::TerrainGroup(group)),
+                    (None, ids) => {
+                        outcome
+                            .created
+                            .extend(ids.into_iter().map(ElementId::Scenery));
+                    }
+                }
+            }
             Self::Delete { elements } => delete(content, elements)?,
             _ => self.apply_to_scenery(content, layers, outcome)?,
         }
+        terrain_layers::drop_empty_groups(&mut content.scenery);
         Ok(())
     }
 
@@ -689,6 +828,7 @@ impl EditCommand {
                 position: *position,
                 height: *height,
                 heading_degrees: *heading_degrees,
+                is_always_shown: false,
             })),
             Self::AddBuilding { footprint, height } => {
                 scenery.buildings.push(Arc::new(GeneratedBuilding {
@@ -742,12 +882,14 @@ impl EditCommand {
                 position,
                 height,
                 heading_degrees,
+                is_always_shown,
             } => {
                 let object = find_object(scenery, *object)?;
                 replace(&mut object.model, model);
                 replace(&mut object.position, position);
                 replace(&mut object.height, height);
                 replace(&mut object.heading_degrees, heading_degrees);
+                replace(&mut object.is_always_shown, is_always_shown);
             }
             Self::MoveObjectToFootprint { object } => {
                 let object = find_object(scenery, *object)?;
@@ -857,7 +999,7 @@ fn find_object(scenery: &mut SceneryFile, id: SceneryId) -> anyhow::Result<&mut 
         .with_context(|| format!("object {} does not exist", id.0))
 }
 
-fn next_scenery_id(scenery: &SceneryFile) -> SceneryId {
+pub(super) fn next_scenery_id(scenery: &SceneryFile) -> SceneryId {
     SceneryId(scenery.ids().map(|id| id.0).max().unwrap_or(0) + 1)
 }
 
@@ -995,8 +1137,8 @@ fn delete(content: &mut RouteContent, elements: &[ElementId]) -> anyhow::Result<
         .collect();
     structures.sort_unstable();
     structures.dedup();
-    let track = Arc::make_mut(&mut content.track);
     for index in structures.into_iter().rev() {
+        let track = Arc::make_mut(&mut content.track);
         ensure!(
             index < track.structures.len(),
             "structure {index} does not exist"
@@ -1043,7 +1185,7 @@ fn delete(content: &mut RouteContent, elements: &[ElementId]) -> anyhow::Result<
                     .with_context(|| format!("sign {} does not exist", id.0))?;
                 signs.remove(index);
             }
-            ElementId::Structure(_) => {}
+            ElementId::Structure(_) | ElementId::TerrainGroup(_) => {}
             ElementId::Scenery(id) => delete_scenery(Arc::make_mut(&mut content.scenery), *id)?,
             ElementId::LayoutElement { .. }
             | ElementId::ProfileElement { .. }
@@ -1051,6 +1193,12 @@ fn delete(content: &mut RouteContent, elements: &[ElementId]) -> anyhow::Result<
             | ElementId::SourceFeature { .. } => {
                 bail!("{element:?} cannot be deleted: choose the whole segment")
             }
+        }
+    }
+    // After their layers, which can be in the same list.
+    for element in elements {
+        if let ElementId::TerrainGroup(id) = element {
+            terrain_layers::delete_group(Arc::make_mut(&mut content.scenery), *id)?;
         }
     }
     Ok(())
@@ -1131,9 +1279,15 @@ fn delete_scenery(scenery: &mut SceneryFile, id: SceneryId) -> anyhow::Result<()
         .or_else(|| area.and_then(|area| area.source.clone()));
     scenery.deleted_features.extend(deleted_feature);
     scenery.objects.retain(|object| object.id != id);
-    scenery.buildings.retain(|building| building.id != id);
-    scenery.vegetation.retain(|area| area.id != id);
+    // Changing a list copies it, even when nothing is removed.
+    if scenery.buildings.iter().any(|building| building.id == id) {
+        scenery.buildings.retain(|building| building.id != id);
+    }
+    if scenery.vegetation.iter().any(|area| area.id == id) {
+        scenery.vegetation.retain(|area| area.id != id);
+    }
     scenery.catenary.retain(|range| range.id != id);
+    scenery.terrain_layers.retain(|layer| layer.id != id);
     ensure!(
         scenery.ids().count() < count,
         "scenery element {} does not exist",
@@ -1176,7 +1330,8 @@ fn import_buildings(
         imported,
         "buildings",
         outcome,
-    );
+    )
+    .into();
     scenery.imported_buildings = None;
     Ok(())
 }
@@ -1194,26 +1349,32 @@ fn import_vegetation(
         .flat_map(|segment| survey.samples(segment.id, 0.0, segment.length(), TRACK_STEP))
         .map(|sample| plan(sample.pose.position))
         .collect();
-    let is_seen = |outline: &[DVec2]| {
+    let distance_to_track = |outline: &[DVec2]| {
         let (minimum, maximum) = bounds_of(outline);
-        track_places.is_empty()
-            || track_places.iter().any(|place| {
-                place.distance(place.clamp(minimum, maximum)) <= LARGEST_VEGETATION_DISTANCE
-            })
+        track_places
+            .iter()
+            .map(|place| place.distance(place.clamp(minimum, maximum)))
+            .reduce(f64::min)
+            .unwrap_or(0.0)
     };
     let mut imported = Vec::new();
     for (source, features) in layers.features() {
-        let seen_areas = features
-            .vegetation
-            .iter()
-            .filter(|area| is_seen(&area.outline));
-        for feature in seen_areas {
+        for feature in &features.vegetation {
+            let distance = distance_to_track(&feature.outline);
+            if distance > LARGEST_VEGETATION_DISTANCE {
+                continue;
+            }
+            let share = if distance > DENSE_VEGETATION_DISTANCE {
+                DISTANT_PLANT_SHARE
+            } else {
+                1.0
+            };
             imported.push(VegetationArea {
                 id: SceneryId(0),
                 outline: rounded_outline(&feature.outline),
                 holes: rounded_outlines(&feature.holes),
                 plants: feature.planting.plants.clone(),
-                plants_per_hectare: rounded(feature.planting.plants_per_hectare),
+                plants_per_hectare: rounded(feature.planting.plants_per_hectare * share),
                 source: Some(SourceReference {
                     source: source.to_owned(),
                     feature: feature.identifier.clone(),
@@ -1234,7 +1395,8 @@ fn import_vegetation(
         imported,
         "areas of vegetation",
         outcome,
-    );
+    )
+    .into();
     scenery.imported_vegetation = None;
     Ok(())
 }
@@ -1329,7 +1491,7 @@ fn rounded_outlines(outlines: &[Vec<DVec2>]) -> Vec<Vec<[f64; 2]>> {
         .collect()
 }
 
-fn bounds_of(outline: &[DVec2]) -> (DVec2, DVec2) {
+pub fn bounds_of(outline: &[DVec2]) -> (DVec2, DVec2) {
     outline.iter().fold(
         (DVec2::INFINITY, DVec2::NEG_INFINITY),
         |(minimum, maximum), corner| (minimum.min(*corner), maximum.max(*corner)),

@@ -2,6 +2,11 @@ use std::f64::consts::TAU;
 use std::ops::Range;
 use std::path::Path;
 
+use railer_sim::format::scenery::{SceneryFile, SceneryId};
+use railer_sim::format::terrain_layers::{
+    EarthMoved, FadeShape, HeightChange, PathPoint, TerrainBox, TerrainEffect, TerrainEffectKind,
+    TerrainLayer, TerrainShape,
+};
 use railer_sim::format::track::{StructureKind, StructureSection, TrackFile};
 use railer_sim::format::{parse, read_file};
 
@@ -52,6 +57,7 @@ pub fn displayed_tile(coordinates: TileCoordinates, ground_track: &GroundTrack) 
         None,
         &ground_track.runs_near(coordinates),
         ground_track.slopes,
+        &TerrainLayers::default(),
         [None; 4],
     )
 }
@@ -224,6 +230,7 @@ fn neighbours_share_their_edges() {
         None,
         &[],
         EarthworkSlopes::default(),
+        &TerrainLayers::default(),
         [None, None, None, Some(256)],
     );
     for row in 0..=FINEST_INTERVALS {
@@ -359,6 +366,7 @@ fn bodies_that_touch_share_one_level_across_tiles_and_survive_the_disk() {
         None,
         &[],
         EarthworkSlopes::default(),
+        &TerrainLayers::default(),
         [None; 4],
     );
     let lake = west.corner() + DVec2::new(60.0, 35.0) * 15.625;
@@ -436,6 +444,7 @@ fn shores_have_no_teeth_at_any_level_of_detail() {
             Some(water),
             &[],
             EarthworkSlopes::default(),
+            &TerrainLayers::default(),
             [None; 4],
         )
     };
@@ -473,4 +482,208 @@ fn shores_have_no_teeth_at_any_level_of_detail() {
             );
         }
     }
+}
+
+// Terrain layers.
+
+fn height_layer(shape: TerrainShape, change: HeightChange) -> TerrainLayer {
+    TerrainLayer {
+        id: SceneryId(1),
+        name: String::new(),
+        is_visible: true,
+        group: None,
+        shape,
+        effects: vec![TerrainEffect {
+            is_enabled: true,
+            size: 6.0,
+            fade: 3.0,
+            fade_shape: FadeShape::Smooth,
+            unevenness_percent: 40,
+            strength_percent: 100,
+            kind: TerrainEffectKind::Height {
+                change,
+                earth: EarthMoved::FillAndDig,
+                over_track: false,
+            },
+        }],
+    }
+}
+
+fn terrain_layers(layers: Vec<TerrainLayer>) -> TerrainLayers {
+    TerrainLayers::new(&SceneryFile {
+        terrain_layers: layers.into_iter().map(std::sync::Arc::new).collect(),
+        ..SceneryFile::default()
+    })
+}
+
+fn path_points() -> Vec<PathPoint> {
+    [(900.0, 10.0), (960.0, 30.0), (1060.0, 31.0), (1100.0, 5.0)]
+        .into_iter()
+        .zip([500.0, 520.0, 470.0, 500.0])
+        .map(|((east, height), north)| PathPoint {
+            position: [east, north],
+            height: Some(height),
+            width_share: 1.0,
+        })
+        .collect()
+}
+
+#[test]
+fn a_layer_over_the_track_wins_except_under_the_ballast() {
+    let (file, track, _) = test_route();
+    let ground_track = GroundTrack::new(&file, &track, EarthworkSlopes::default());
+    let pose = track.segment(SegmentId(4)).unwrap().pose_at(100.0);
+    let middle = DVec2::new(pose.position.x, pose.position.z);
+    let level = lowest_foot_height(&pose) + 5.0;
+    let mut layer = height_layer(
+        TerrainShape::Ellipse(TerrainBox {
+            centre: [middle.x, -middle.y],
+            width: 60.0,
+            length: 60.0,
+            heading_degrees: 0.0,
+        }),
+        HeightChange::FlattenAt { height: level },
+    );
+    let show = |layer: &TerrainLayer| {
+        let layers = terrain_layers(vec![layer.clone()]);
+        let mut terrain = Terrain::default();
+        for coordinates in tiles_around_test_route() {
+            let mut natural = natural_tile(coordinates, FINEST_INTERVALS);
+            layers.apply(coordinates, &mut natural);
+            terrain.insert(DisplayedTile::new(
+                coordinates,
+                &natural,
+                None,
+                &ground_track.runs_near(coordinates),
+                ground_track.slopes,
+                &layers,
+                [None; 4],
+            ));
+        }
+        (layers, terrain)
+    };
+    let right = pose.orientation * DVec3::X;
+    let beside = middle + DVec2::new(right.x, right.z).normalize() * 8.0;
+    let height =
+        |terrain: &Terrain, place: DVec2| terrain.ground_height(place.x, -place.y).unwrap();
+    let (_, terrain) = show(&layer);
+    assert!(height(&terrain, beside) < level - 1.0);
+
+    if let TerrainEffectKind::Height { over_track, .. } = &mut layer.effects[0].kind {
+        *over_track = true;
+    }
+    let (layers, terrain) = show(&layer);
+    assert!((height(&terrain, beside) - level).abs() < 0.01);
+    assert!(terrain.platform_faults(&ground_track, &track).is_empty());
+
+    // The ground computed at any place is the one of the tiles.
+    let anywhere = TrackGround::new(std::sync::Arc::new(ground_track));
+    for step in 0..60 {
+        let place = middle + DVec2::from_angle(f64::from(step)) * f64::from(step) * 2.0;
+        let place = (place / SAMPLE_SPACING).round() * SAMPLE_SPACING;
+        let natural = (synthetic_height(place) * 64.0).round() / 64.0;
+        let found = anywhere.height_at(&layers, place, natural);
+        let shown = height(&terrain, place);
+        assert!((found - shown).abs() < 0.01, "{place}: {found} {shown}");
+    }
+}
+
+/// A plane, which interpolation keeps exactly, so that two tiles agree with any number of samples.
+fn plane_tile(coordinates: TileCoordinates, intervals: usize) -> NaturalTile {
+    let spacing = TILE_SIZE / intervals as f64;
+    let heights = (0..=intervals)
+        .flat_map(|row| (0..=intervals).map(move |column| (row, column)))
+        .map(|(row, column)| {
+            let offset = DVec2::new(column as f64, row as f64) * spacing;
+            ((coordinates.corner() + offset).x / 64.0) as f32
+        })
+        .collect();
+    NaturalTile {
+        intervals,
+        heights,
+        water: None,
+    }
+}
+
+#[test]
+fn neighbours_find_the_same_heights_under_terrain_layers() {
+    let layers = terrain_layers(vec![
+        height_layer(
+            TerrainShape::Path {
+                points: path_points(),
+            },
+            HeightChange::FollowPath,
+        ),
+        height_layer(
+            TerrainShape::Polygon {
+                points: vec![[950.0, 300.0], [1080.0, 340.0], [990.0, 420.0]],
+                is_curved: true,
+            },
+            HeightChange::RaiseBy { metres: 4.0 },
+        ),
+        height_layer(
+            TerrainShape::Ellipse(TerrainBox {
+                centre: [1010.0, 700.0],
+                width: 120.0,
+                length: 30.0,
+                heading_degrees: 30.0,
+            }),
+            HeightChange::FlattenAt { height: -3.0 },
+        ),
+    ]);
+    let apply = |east: i32, intervals: usize| {
+        let coordinates = TileCoordinates { east, south: -1 };
+        let mut tile = plane_tile(coordinates, intervals);
+        layers.apply(coordinates, &mut tile);
+        assert_eq!(tile.intervals, layers.intervals_of(coordinates, intervals));
+        assert_ne!(tile, plane_tile(coordinates, tile.intervals));
+        tile
+    };
+    let (west, east) = (apply(0, 128), apply(1, 256));
+    assert_eq!(west.intervals, east.intervals);
+    let row_length = west.intervals + 1;
+    for row in 0..row_length {
+        assert_eq!(
+            west.heights[row * row_length + west.intervals].to_bits(),
+            east.heights[row * row_length].to_bits(),
+            "row {row}"
+        );
+    }
+}
+
+#[test]
+fn a_hidden_terrain_layer_leaves_the_natural_tile() {
+    let mut layer = height_layer(
+        TerrainShape::Path {
+            points: path_points(),
+        },
+        HeightChange::FollowPath,
+    );
+    layer.is_visible = false;
+    let layers = terrain_layers(vec![layer]);
+    let coordinates = TileCoordinates { east: 0, south: -1 };
+    let mut tile = plane_tile(coordinates, 128);
+    layers.apply(coordinates, &mut tile);
+    assert_eq!(tile, plane_tile(coordinates, 128));
+}
+
+#[test]
+fn a_followed_path_gives_its_heights_without_bumps() {
+    let points = path_points();
+    let (places, point_places) = path_curve(&points);
+    for (span, pair) in point_places.windows(2).enumerate() {
+        let ends = [places[pair[0]].height, places[pair[1]].height];
+        assert_eq!(ends[0], points[span].height.unwrap());
+        let (low, high) = (ends[0].min(ends[1]), ends[0].max(ends[1]));
+        for place in &places[pair[0]..=pair[1]] {
+            assert!((low - 1e-9..=high + 1e-9).contains(&place.height));
+        }
+    }
+    let layers = terrain_layers(vec![height_layer(
+        TerrainShape::Path { points },
+        HeightChange::FollowPath,
+    )]);
+    let middle = places[places.len() / 2];
+    let height = layers.height_at(middle.position, 100.0);
+    assert!((height - middle.height).abs() < 1e-6, "{height}");
 }

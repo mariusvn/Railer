@@ -124,23 +124,6 @@ struct Colors {
     joinery: &'static Material,
 }
 
-/// `ground_height` takes east and north, like `Terrain::ground_height`. Walls shared with a building
-/// that is not in the list are drawn as if it did not exist.
-pub fn build_building_meshes(
-    buildings: &[Arc<GeneratedBuilding>],
-    track: &Track,
-    ground_height: impl Fn(f64, f64) -> Option<f64>,
-) -> Vec<StaticMesh> {
-    let track_points = track_points(track);
-    build_some_buildings(
-        buildings,
-        buildings.len(),
-        &track_points,
-        true,
-        ground_height,
-    )
-}
-
 /// Along every track, to know which buildings are close to it.
 pub fn track_points(track: &Track) -> Vec<DVec3> {
     track
@@ -153,8 +136,9 @@ pub fn track_points(track: &Track) -> Vec<DVec3> {
         .collect()
 }
 
-/// Only draws the first `drawn_count` buildings. The next ones are their neighbours, for the walls
-/// they share. Without details, all of them are drawn as if they were far from the track.
+/// `ground_height` takes east and north, like `Terrain::ground_height`. Only draws the first
+/// `drawn_count` buildings. The next ones are their neighbours, for the walls they share: walls shared
+/// with a building that is not in the list are drawn as if it did not exist. Without details, all of them are drawn as if they were far from the track.
 pub fn build_some_buildings(
     buildings: &[Arc<GeneratedBuilding>],
     drawn_count: usize,

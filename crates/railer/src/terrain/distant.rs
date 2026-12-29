@@ -58,6 +58,8 @@ impl LoadedTile {
                 town_shares: Vec::new(),
             },
             earthworks: Vec::new(),
+            paint: None,
+            natural: None,
         }
     }
 }
@@ -91,6 +93,8 @@ mod tests {
             textures: TileTextures::new(&displayed, &near_runs, Some(image)),
             displayed,
             earthworks: Vec::new(),
+            paint: None,
+            natural: None,
         };
         let distant = tile.distant();
         for level in 3..=6 {

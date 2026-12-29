@@ -22,7 +22,7 @@ pub static EDITOR_VIEW_COMMANDS: &[Command] = &[Command {
     method: "POST",
     path: "/editor/view",
     query_parameters: &[],
-    description: "Changes what the interface of the editor shows, and describes it. Fields, all optional ({} only describes): mode (track, profile, terrain, scenery), tool (select, draw, parallel, switch, cut, signal, sign, gradient_point, bridge, tunnel, object, building, platform, vegetation, catenary, among those of the mode), view (top, 3d), centre ([east, north]), metres_per_point, heading_degrees and tilt_degrees (of the 3D view), frame (true shows the selection, or the whole route), layers, properties, problems, profile (true or false for each panel), profile_range ([start, end] in metres along its line), follow_view, vertical_scale (0 for the largest that fits), earth_moved (colours of the terrain function), current_layer, problem (its number in /editor/problems, from 0), window (none, menu, open_route, leave, import, import_result, test_drive).",
+    description: "Changes what the interface of the editor shows, and describes it. Fields, all optional ({} only describes): mode (track, profile, terrain, scenery), tool (select, draw, parallel, switch, cut, signal, sign, gradient_point, bridge, tunnel, object, building, platform, vegetation, catenary, terrain_rectangle, terrain_ellipse, terrain_polygon, terrain_path, among those of the mode), view (top, 3d), centre ([east, north]), metres_per_point, heading_degrees and tilt_degrees (of the 3D view), frame (true shows the selection, or the whole route), layers, properties, problems, profile (true or false for each panel), profile_range ([start, end] in metres along its line), follow_view, vertical_scale (0 for the largest that fits), earth_moved (colours of the terrain function), current_layer, problem (its number in /editor/problems, from 0), window (none, menu, open_route, leave, import, import_result, test_drive), and for the selected terrain layer: open_effect (number of the effect whose settings are open, -1 for none), chosen_point (of its path, -1 for none), shows_paint (painted places drawn over the photo).",
     example_arguments: r#"-d '{"mode":"profile","view":"top","problem":0}'"#,
     handler: change_view,
 }];
@@ -50,6 +50,9 @@ struct ViewRequest {
     current_layer: Option<String>,
     problem: Option<usize>,
     window: Option<WindowName>,
+    open_effect: Option<i64>,
+    chosen_point: Option<i64>,
+    shows_paint: Option<bool>,
 }
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq)]
@@ -154,6 +157,14 @@ fn change_view(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
     if let Some(window) = request.window {
         view.window = window.window();
     }
+    // A negative number chooses none.
+    if let Some(number) = request.open_effect {
+        view.terrain.open_effect = usize::try_from(number).ok();
+    }
+    if let Some(number) = request.chosen_point {
+        view.terrain.chosen_point = usize::try_from(number).ok();
+    }
+    view.terrain.shows_paint = request.shows_paint.unwrap_or(view.terrain.shows_paint);
     let description = describe_view(editor);
     game.state.update_view(Duration::ZERO);
     Ok(CommandOutput::Json(description))
@@ -200,6 +211,9 @@ fn describe_view(editor: &Editor) -> Value {
             "current_layer": view.current_layer,
             "shown_problem": view.shown_problem.as_ref().map(|problem| &problem.text),
             "window": view.window,
+            "open_effect": view.terrain.open_effect,
+            "chosen_point": view.terrain.chosen_point,
+            "shows_paint": view.terrain.shows_paint,
             "message": view.message,
             "failure": view.failure,
         }

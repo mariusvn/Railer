@@ -11,7 +11,7 @@ use railer_sim::format::track::{NodeKind, SegmentEnd, SegmentId, StructureKind};
 use railer_sim::track::TrackPose;
 use serde::Serialize;
 
-use super::commands::EditCommand;
+use super::commands::{EditCommand, bounds_of};
 use super::document::RouteContent;
 use super::elements::ElementId;
 use super::layers::Layers;
@@ -50,6 +50,8 @@ const CANT_TOLERANCE: f64 = 2.0;
 const SPEED_STEP: f64 = 10.0;
 
 const OBSTACLE_STEP: f64 = 2.0;
+/// Places of the track looked at together.
+const OBSTACLE_PART: usize = 64;
 /// From the middle of the track to the side of the widest trains, with some margin.
 const HALF_GAUGE: f64 = 1.7;
 /// Above the rails, nothing touches a train.
@@ -141,7 +143,7 @@ impl ProblemFinder {
         }
         if self.found_key != Some(key) {
             let (sender, receiver) = mpsc::channel();
-            let (content, layers) = (content.clone(), layers.clone());
+            let (content, layers) = (content.clone(), layers.without_saved_ground());
             let model_boxes = Arc::clone(&self.model_boxes);
             thread::spawn(move || sender.send(find_problems(&content, &layers, &model_boxes)));
             self.search = Some(Search { key, receiver });
@@ -589,27 +591,29 @@ impl Finder<'_> {
                 direction: plan(sample.pose.forward()).normalize_or_zero(),
             })
             .collect();
-        let Some(first) = samples.first() else {
-            return;
-        };
-        let (minimum, maximum) = samples.iter().fold(
-            (first.position, first.position),
-            |(minimum, maximum), place| (minimum.min(place.position), maximum.max(place.position)),
-        );
-        let is_near = |outline: &[[f64; 2]]| {
-            let margin = DVec2::splat(HALF_GAUGE);
-            let corners = || outline.iter().copied().map(DVec2::from_array);
-            let low = corners().fold(DVec2::INFINITY, DVec2::min);
-            let high = corners().fold(DVec2::NEG_INFINITY, DVec2::max);
-            low.cmple(maximum + margin).all() && high.cmpge(minimum - margin).all()
+        // Long segments pass by thousands of buildings: most are ruled out by a part of the track.
+        let parts: Vec<(DVec2, DVec2, &[TrackPlace])> = samples
+            .chunks(OBSTACLE_PART)
+            .map(|part| {
+                let positions: Vec<DVec2> = part.iter().map(|place| place.position).collect();
+                let (minimum, maximum) = bounds_of(&positions);
+                let margin = DVec2::splat(HALF_GAUGE);
+                (minimum - margin, maximum + margin, part)
+            })
+            .collect();
+        let places_near = |outline: &[[f64; 2]]| {
+            let corners: Vec<DVec2> = outline.iter().copied().map(DVec2::from_array).collect();
+            let (low, high) = bounds_of(&corners);
+            parts
+                .iter()
+                .filter(move |(minimum, maximum, _)| {
+                    low.cmple(*maximum).all() && high.cmpge(*minimum).all()
+                })
+                .flat_map(|(.., part)| part.iter())
         };
         let mut obstacles = Vec::new();
         for building in &scenery.buildings {
-            if !is_near(&building.footprint) {
-                continue;
-            }
-            let touched: Vec<&TrackPlace> = samples
-                .iter()
+            let touched: Vec<&TrackPlace> = places_near(&building.footprint)
                 .filter(|place| {
                     distance_to_outline(&building.footprint, place.position) < HALF_GAUGE
                 })
@@ -628,11 +632,8 @@ impl Finder<'_> {
             }
         }
         for object in &scenery.objects {
-            if !is_near(&[object.position]) {
-                continue;
-            }
             let object_position = DVec2::from_array(object.position);
-            let touched = samples.iter().find(|place| {
+            let touched = places_near(&[object.position]).find(|place| {
                 let is_above = match object.height {
                     ObjectHeight::AboveGround { metres } => metres > CLEARANCE_HEIGHT,
                     ObjectHeight::Absolute { metres } => {
@@ -663,13 +664,15 @@ impl Finder<'_> {
     fn check_models(&mut self, model_boxes: &ModelBoxes) {
         let content = self.content;
         let scenery = &content.scenery;
-        let imported: Vec<(&GeneratedBuilding, Vec<DVec2>)> = scenery
+        let imported: Vec<(&GeneratedBuilding, Vec<DVec2>, (DVec2, DVec2))> = scenery
             .buildings
             .iter()
             .filter(|building| building.source.is_some() && !building.is_edited)
             .map(|building| {
                 let footprint = building.footprint.iter().copied().map(DVec2::from_array);
-                (&**building, footprint.collect())
+                let footprint: Vec<DVec2> = footprint.collect();
+                let bounds = bounds_of(&footprint);
+                (&**building, footprint, bounds)
             })
             .collect();
         for object in &scenery.objects {
@@ -681,13 +684,17 @@ impl Finder<'_> {
             if base_area < SMALLEST_BUILDING_MODEL {
                 continue;
             }
+            let (minimum, maximum) = bounds_of(&base);
             let replaced: Vec<ElementId> = imported
                 .iter()
-                .filter(|(_, footprint)| {
+                .filter(|(.., (other_minimum, other_maximum))| {
+                    other_minimum.cmple(maximum).all() && other_maximum.cmpge(minimum).all()
+                })
+                .filter(|(_, footprint, _)| {
                     let smaller_area = area_of(footprint).min(base_area);
                     shared_area(footprint, &base) > LARGEST_SHARED_AREA * smaller_area
                 })
-                .map(|(building, _)| ElementId::Scenery(building.id))
+                .map(|(building, ..)| ElementId::Scenery(building.id))
                 .collect();
             let (text, title) = match replaced.len() {
                 0 => continue,

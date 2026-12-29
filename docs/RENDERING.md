@@ -76,6 +76,8 @@ Destruction, general 3D physics, animated crowds, hundreds of moving lights, mou
 - Materials blended by slope, altitude and ground type. Hex-tiling to break up repetition. In the distance, colour taken from aerial photos.
 - Roads, car parks and squares: each detailed tile has a texture with the distance to the nearest edge, which stays sharp between texels 1 m apart, and one with the number of the road and the kind of area. The markings are computed from the road itself, for two lanes and 5 m or more. The guess from the photo is only used elsewhere, and leans to old asphalt between houses.
 - The photo is read through a cubic filter to colour the materials: its large texels would draw stars. Close by, it hardly colours what is paved, because of its cars and shadows.
+- Painted ground: a tile touched by a painted terrain layer has a texture with the material and its strength, which replaces the choice of the shader close by. The photo still takes over in the distance. See [TERRAIN_LAYERS.md](TERRAIN_LAYERS.md).
+- Contour lines of the editor are drawn by the shader of the ground, 1.5 pixels wide, so the relief hides them and they follow every change. They fade where the ground is almost flat or where they would touch.
 - Levels of detail stay under the track platform, as described in the plan.
 - Shores: the edge of the water is smoothed into a beach, and the coarser levels are flat around it. The depth held by a texture draws the water line, so the triangles never show.
 

@@ -1,6 +1,8 @@
 //! What each element is called, in the panels and on the map.
 
+use egui::Color32;
 use railer_sim::format::scenery::SceneryId;
+use railer_sim::format::terrain_layers::GroundMaterial;
 use railer_sim::format::track::{
     LayoutElement, NodeKind, Platform, ProfileElement, Segment, SegmentId, Sign, SignId, SignKind,
     Signal, SignalId, StructureKind,
@@ -11,6 +13,39 @@ use crate::editor::Editor;
 use crate::editor::elements::ElementId;
 use crate::editor::overlay::thousands;
 use crate::editor::signals::signal_name;
+
+/// Those that can be painted, in the order of the list to choose from.
+pub const GROUND_MATERIALS: [GroundMaterial; 11] = [
+    GroundMaterial::DryGrass,
+    GroundMaterial::GarrigueSoil,
+    GroundMaterial::Limestone,
+    GroundMaterial::Sand,
+    GroundMaterial::SaltMarsh,
+    GroundMaterial::FieldSoil,
+    GroundMaterial::Gravel,
+    GroundMaterial::Asphalt,
+    GroundMaterial::OldAsphalt,
+    GroundMaterial::ConcreteSlabs,
+    GroundMaterial::PavingStones,
+];
+
+/// Name and average colour, as in renderer/ground_materials.rs.
+pub fn material_look(material: GroundMaterial) -> (&'static str, Color32) {
+    let (name, [red, green, blue]) = match material {
+        GroundMaterial::DryGrass => ("Dry grass", [113, 107, 82]),
+        GroundMaterial::GarrigueSoil => ("Garrigue soil", [142, 121, 101]),
+        GroundMaterial::Limestone => ("Limestone", [155, 151, 143]),
+        GroundMaterial::Sand => ("Sand", [170, 158, 137]),
+        GroundMaterial::SaltMarsh => ("Salt marsh", [110, 105, 92]),
+        GroundMaterial::FieldSoil => ("Field soil", [141, 125, 106]),
+        GroundMaterial::Gravel => ("Gravel", [142, 136, 125]),
+        GroundMaterial::Asphalt => ("Asphalt", [99, 98, 96]),
+        GroundMaterial::OldAsphalt => ("Old asphalt", [126, 123, 117]),
+        GroundMaterial::ConcreteSlabs => ("Concrete slabs", [164, 159, 149]),
+        GroundMaterial::PavingStones => ("Paving stones", [150, 143, 132]),
+    };
+    (name, Color32::from_rgb(red, green, blue))
+}
 
 pub fn find_segment(editor: &Editor, id: SegmentId) -> Option<&Segment> {
     let track = &editor.content().track;
@@ -101,12 +136,21 @@ pub fn title(editor: &Editor, element: &ElementId) -> String {
                 })
         }
         ElementId::Scenery(id) => scenery_title(editor, *id),
+        ElementId::TerrainGroup(id) => {
+            let mut groups = editor.content().scenery.terrain_groups.iter();
+            groups
+                .find(|group| group.id == *id)
+                .map_or_else(String::new, |group| group.name.clone())
+        }
         ElementId::SourceFeature { feature, .. } => feature.clone(),
     }
 }
 
 fn scenery_title(editor: &Editor, id: SceneryId) -> String {
     let scenery = &editor.content().scenery;
+    if let Some(layer) = scenery.terrain_layers.iter().find(|layer| layer.id == id) {
+        return layer.name.clone();
+    }
     if let Some(object) = scenery.objects.iter().find(|object| object.id == id) {
         return model_title(&object.model);
     }

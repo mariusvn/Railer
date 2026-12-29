@@ -21,11 +21,11 @@ use crate::editor::{RouteFolders, finish_interrupted_save};
 use crate::game::{CurrentTrip, GameState, LoadedRoute};
 use crate::platform_furniture::PlatformFurniture;
 use crate::platform_mesh::build_platform_meshes;
-use crate::renderer::{Renderer, StaticMeshGroup, TrackPart};
+use crate::renderer::{Renderer, StaticMeshGroup};
 use crate::scenery_objects::{ObjectShapes, load_objects};
 use crate::simulation::{LoadedVehicle, VehicleFiles, ensure_content_name, load_track};
 use crate::streaming::{Streaming, Viewer};
-use crate::terrain::Terrain;
+use crate::terrain::{Terrain, TerrainLayers};
 use crate::track_mesh::build_track_meshes;
 use crate::trip_request::{TripRequest, parse_clock_time};
 
@@ -300,8 +300,10 @@ fn load_route(
     renderer.clear_terrain();
     let empty_scenery = SceneryFile::empty();
     let scenery = content.scenery.as_ref().unwrap_or(&empty_scenery);
-    for (segment, meshes) in build_track_meshes(&content.track_file, &content.track, scenery) {
-        renderer.add_track_part(TrackPart::Segment(segment), meshes);
+    // What the terrain layers clear is left out of everything that follows.
+    let scenery = &TerrainLayers::new(scenery).shown_scenery(scenery);
+    for (part, meshes) in build_track_meshes(&content.track_file, &content.track, scenery) {
+        renderer.add_track_part(part, meshes);
     }
     for mesh in build_platform_meshes(&content.track) {
         renderer.add_static_mesh(StaticMeshGroup::Track, mesh);

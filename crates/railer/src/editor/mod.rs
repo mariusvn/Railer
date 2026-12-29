@@ -1,19 +1,24 @@
 //! The core of the route editor, without any interface: the document, imports, problems, picking and
 //! test drives. The interface and the control API go through [`Editor`].
 
+mod buildings;
 pub mod commands;
 pub mod control;
 mod document;
 mod drawing;
 pub mod elements;
+#[cfg(test)]
+mod gesture_tests;
 mod ground;
 pub mod import;
 pub mod layers;
 pub mod overlay;
 pub mod problems;
+mod saved_ground;
 pub mod signals;
 mod storage;
 pub mod survey;
+pub mod terrain_layers;
 pub mod test_drive;
 #[cfg(test)]
 mod test_support;
@@ -36,7 +41,6 @@ use railer_sim::format::track::TrackFile;
 use railer_sim::world::World;
 use serde::Deserialize;
 
-use crate::building_mesh::build_building_meshes;
 use crate::cameras::View;
 use crate::driving::LeverMemory;
 use crate::game::{GameState, LoadedRoute, Screen};
@@ -49,6 +53,7 @@ use crate::simulation::ensure_content_name;
 use crate::sound_state::SoundState;
 use crate::terrain::{Terrain, terrain_directory};
 use crate::vegetation::GrassField;
+use buildings::EditorBuildings;
 use commands::{EditCommand, EditOutcome};
 use document::{Document, RouteContent};
 use drawing::{TrackDrawing, Version};
@@ -64,8 +69,8 @@ use test_drive::{TestDrive, TestDriveRequest};
 use workspace::{ImportRequest, LayerDisplay, Workspace};
 
 const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(60);
-/// While a building is dragged, all of them are built again at most this often.
-const DRAWING_INTERVAL: Duration = Duration::from_millis(250);
+/// Without a change for this long, the terrain layers are no longer being dragged.
+const TERRAIN_STILL_DELAY: Duration = Duration::from_millis(500);
 
 /// What a new route starts from.
 #[derive(Clone, Debug, Deserialize)]
@@ -118,11 +123,11 @@ pub struct Editor {
     recovery: Option<SystemTime>,
     autosave: Autosave,
     drawing: TrackDrawing,
-    /// Whose buildings are on the graphics card.
-    drawn_scenery: Option<Arc<SceneryFile>>,
+    buildings: EditorBuildings,
+    /// When the terrain layers last changed.
+    terrain_change: Option<Instant>,
     ground: EditorGround,
     opened_at: Instant,
-    last_drawing: Instant,
     /// Of the placed objects and of the furniture.
     shapes: ObjectShapes,
     /// During a test drive: where the camera goes back to.
@@ -215,14 +220,17 @@ impl Editor {
             recovery,
             autosave,
             drawing: TrackDrawing::default(),
-            drawn_scenery: None,
+            buildings: EditorBuildings::default(),
+            terrain_change: None,
             ground: EditorGround::default(),
             opened_at: Instant::now(),
-            last_drawing: Instant::now(),
             shapes: ObjectShapes::default(),
             camera_before_test: None,
             view: view::EditorView::default(),
         };
+        editor
+            .layers
+            .follow_terrain_layers(&editor.document.content().scenery);
         editor.read_layers_again();
         Ok(editor)
     }
@@ -240,9 +248,15 @@ impl Editor {
     /// Runs once per frame: collects what other threads found, and keeps unsaved work safe.
     pub fn update(&mut self) {
         self.collect_layers();
-        let key = self.problem_key();
-        self.problem_finder
-            .update(key, self.document.content(), &self.layers);
+        // A search takes all the cores for seconds on a long route: not during a drag of a layer.
+        if self
+            .terrain_change
+            .is_none_or(|change| change.elapsed() >= TERRAIN_STILL_DELAY)
+        {
+            let key = self.problem_key();
+            self.problem_finder
+                .update(key, self.document.content(), &self.layers);
+        }
         self.write_autosave();
     }
 
@@ -380,6 +394,9 @@ impl Editor {
         if !Arc::ptr_eq(&content.track, &self.survey.file) {
             self.survey = Arc::new(Survey::new(&content.track)?);
         }
+        if self.layers.follow_terrain_layers(&content.scenery) {
+            self.terrain_change = Some(Instant::now());
+        }
         let layers = &self.layers;
         self.selection
             .retain(|element| element.exists(content, layers));
@@ -413,6 +430,8 @@ impl Editor {
             self.missing_warning = recovered.warning;
             self.follow_document()?;
             self.layers = Layers::default();
+            self.layers
+                .follow_terrain_layers(&self.document.content().scenery);
             self.layers_revision += 1;
             self.read_layers_again();
         } else {
@@ -510,6 +529,8 @@ impl Editor {
             Arc::make_mut(&mut content.route).projection = plan.projection;
             self.document = Document::new(content, false);
             self.layers = Layers::default();
+            self.layers
+                .follow_terrain_layers(&self.document.content().scenery);
         }
         let terrain_folder = Path::new("content-packs/routes")
             .join(&self.folder)
@@ -541,8 +562,8 @@ impl Editor {
         self.problem_finder.problems()
     }
 
-    /// Gives the renderer what it is missing. The track is built on other threads, and `is_urgent` waits
-    /// for them.
+    /// Gives the renderer what it is missing. The track and the buildings are built on other threads, and
+    /// `is_urgent` only waits for the track.
     fn draw(&mut self, is_urgent: bool, viewer: DVec3, renderer: &mut Renderer) {
         let RouteContent { scenery, .. } = self.document.content();
         for object in &scenery.objects {
@@ -557,13 +578,19 @@ impl Editor {
             survey: Arc::clone(&self.survey),
             scenery: Arc::clone(scenery),
         };
-        self.drawing
-            .update(&version, is_urgent, &mut self.shapes, renderer);
-        let metres_per_point = if self.is_testing() {
-            0.0
+        let (metres_per_point, focus) = if self.is_testing() {
+            (0.0, viewer)
         } else {
-            self.view.viewpoint.metres_per_point
+            let viewpoint = &self.view.viewpoint;
+            (viewpoint.metres_per_point, viewpoint.centre)
         };
+        let viewer = GroundViewer {
+            position: viewer,
+            metres_per_point,
+            focus: DVec2::new(focus.x, focus.z),
+        };
+        self.drawing
+            .update(&version, &viewer, is_urgent, &mut self.shapes, renderer);
         // It moves together with the track.
         if let Some(shown) = self.drawing.shown() {
             // Every frame, to receive the tiles that are ready.
@@ -575,43 +602,39 @@ impl Editor {
                     scenery: &shown.scenery,
                 },
                 self.import.as_ref().is_some_and(|job| !job.is_finished),
-                &GroundViewer {
-                    position: viewer,
-                    metres_per_point,
-                },
+                &viewer,
                 renderer,
             );
-        }
-        if !is_urgent && self.last_drawing.elapsed() < DRAWING_INTERVAL {
-            return;
-        }
-        let has_new_scenery = self
-            .drawn_scenery
-            .as_ref()
-            .is_none_or(|drawn| !Arc::ptr_eq(drawn, scenery));
-        if has_new_scenery {
-            let has_same_buildings = self
-                .drawn_scenery
-                .as_ref()
-                .is_some_and(|drawn| are_same_buildings(drawn, scenery));
-            if !has_same_buildings {
-                renderer.clear_static_meshes(StaticMeshGroup::Buildings);
-                let ground_height =
-                    |east, north| self.layers.ground_height(DVec2::new(east, north));
-                let meshes =
-                    build_building_meshes(&scenery.buildings, &self.survey.track, ground_height);
-                for mesh in meshes {
-                    renderer.add_static_mesh(StaticMeshGroup::Buildings, mesh);
-                }
-                self.last_drawing = Instant::now();
+            if let Some(track) = self.ground.ground_track() {
+                self.layers.follow_track(track);
             }
-            self.drawn_scenery = Some(Arc::clone(scenery));
         }
+        self.layers.follow_saved_ground(&self.ground.saved_ground);
+        self.buildings.update(
+            buildings::Version {
+                scenery: Arc::clone(&self.document.content().scenery),
+                layers: self.layers.clone(),
+                survey: Arc::clone(&self.survey),
+                layers_revision: self.layers_revision,
+            },
+            &self.ground,
+            &viewer,
+            renderer,
+        );
+    }
+
+    pub fn is_loading_ground(&self) -> bool {
+        self.ground.is_loading()
     }
 
     /// The track on the screen is not the last version yet.
     pub fn is_drawing(&self) -> bool {
         self.drawing.is_running()
+    }
+
+    /// The buildings near the place looked at are not those of the last version yet.
+    pub fn is_busy(&self) -> bool {
+        self.buildings.is_busy()
     }
 
     pub fn grass(&self) -> Option<(&Terrain, &GrassField)> {
@@ -626,7 +649,12 @@ impl Editor {
     /// The placed objects and the furniture of the platforms, to be drawn with the trains.
     pub fn object_instances(&self) -> impl Iterator<Item = ModelInstance> {
         let content = self.document.content();
-        let objects = content.scenery.objects.iter().filter_map(move |object| {
+        let shown = content
+            .scenery
+            .objects
+            .iter()
+            .filter(move |object| self.layers.terrain_layers.shows_object(object));
+        let objects = shown.filter_map(move |object| {
             let shape = self.shapes.get(&object.model)?;
             Some(object_instance(object, shape, |position| {
                 elements::ground_height(content, &self.layers, position)
@@ -667,12 +695,15 @@ impl NewRoute {
     }
 }
 
-/// Buildings are shared by the versions of a scenery until they are edited.
-fn are_same_buildings(first: &SceneryFile, second: &SceneryFile) -> bool {
-    are_same(&first.buildings, &second.buildings)
+fn has_same_terrain_layers(first: &SceneryFile, second: &SceneryFile) -> bool {
+    are_same(&first.terrain_layers, &second.terrain_layers)
+        && first.terrain_groups == second.terrain_groups
 }
 
 fn are_same<T>(first: &[Arc<T>], second: &[Arc<T>]) -> bool {
+    if std::ptr::eq(first, second) {
+        return true;
+    }
     first.len() == second.len()
         && first
             .iter()

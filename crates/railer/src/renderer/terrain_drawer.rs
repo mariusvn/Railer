@@ -21,8 +21,8 @@ use super::scene_drawer::FrameContent;
 use super::static_mesh::{Frustum, TrackPart};
 use super::upload_budget::{UploadBudget, create_texture};
 use crate::terrain::{
-    BLOCK_QUADS, COARSEST_LEVEL, DisplayedTile, LevelLayout, LoadedTile, RoadPiece, SAMPLE_SPACING,
-    TILE_SIZE, TOWN_SIDE, TileCoordinates, levels, surface_height,
+    BLOCK_QUADS, COARSEST_LEVEL, DisplayedTile, FINEST_INTERVALS, LevelLayout, LoadedTile,
+    RoadPiece, SAMPLE_SPACING, TILE_SIZE, TOWN_SIDE, TileCoordinates, levels, surface_height,
 };
 
 /// Metres. Must match shaders/terrain.wgsl, which also says when a level turns into the next one: it
@@ -57,6 +57,8 @@ struct BlockInstance {
     level: [u32; 4],
     is_grid_shown: u32,
     water_time: f32,
+    /// Metres between two contour lines, 0 without any, then their opacity.
+    contours: [f32; 2],
 }
 
 const BLOCK_VERTEX_BUFFER: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
@@ -69,6 +71,7 @@ const BLOCK_VERTEX_BUFFER: wgpu::VertexBufferLayout<'static> = wgpu::VertexBuffe
         3 => Uint32x4,
         4 => Uint32,
         5 => Float32,
+        6 => Float32x2,
     ],
 };
 
@@ -132,6 +135,7 @@ pub struct TileUploader {
     no_paving_covers: wgpu::TextureView,
     no_roads: wgpu::Buffer,
     no_town: wgpu::TextureView,
+    no_paint: wgpu::TextureView,
 }
 
 /// A square of `BLOCK_QUADS` quads on each side, at one level of detail.
@@ -225,6 +229,14 @@ impl TerrainDrawer {
                     },
                 ),
                 fragment_entry(9, texture_type),
+                fragment_entry(
+                    10,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                ),
             ],
         });
         let materials = GroundMaterials::new(device, queue);
@@ -250,6 +262,7 @@ impl TerrainDrawer {
                 no_paving_covers: create_texel(wgpu::TextureFormat::R16Uint, &[0; 2]),
                 no_roads: create_road_buffer(device, &[RoadPiece::zeroed()]),
                 no_town: create_texel(wgpu::TextureFormat::R8Unorm, &[0]),
+                no_paint: create_texel(wgpu::TextureFormat::Rgba8Uint, &[0; 4]),
             },
             ballast: BallastDrawer::new(device),
             materials,
@@ -365,6 +378,13 @@ impl TerrainDrawer {
         self.blocks.clear();
     }
 
+    pub fn remove_tile(&mut self, coordinates: TileCoordinates) {
+        self.tiles
+            .retain(|tile| tile.shape.coordinates != coordinates);
+        // They know the tiles by their place in the list.
+        self.blocks.clear();
+    }
+
     /// Replaces the ballast and the sleepers of a part of the track. An empty list removes them.
     pub fn set_ballast(&mut self, device: &wgpu::Device, part: TrackPart, chunks: &[BedChunk]) {
         self.ballast.set_chunks(device, part, chunks);
@@ -430,6 +450,9 @@ impl TerrainDrawer {
             view.select_blocks(&tile.shape, |block| {
                 let instance = BlockInstance {
                     water_time: self.water_time,
+                    contours: content
+                        .contours
+                        .map_or([0.0; 2], |lines| [lines.step, lines.opacity]),
                     ..view.instance(&tile.shape, block, content.is_ground_grid_shown)
                 };
                 let (sphere_center, sphere_radius) = tile.shape.sphere(block, &instance);
@@ -512,6 +535,7 @@ impl TileUploader {
         let LoadedTile {
             displayed,
             textures,
+            paint,
             ..
         } = tile;
         let upload = |format, side, texels: &[u8]| {
@@ -566,6 +590,13 @@ impl TileUploader {
             }
             paving_bytes = edges.len() + covers.len() + size_of_val(paving.roads.as_slice());
         }
+        let mut paint_view = self.no_paint.clone();
+        let mut paint_bytes = 0;
+        if let Some(paint) = paint {
+            let texels: &[u8] = bytemuck::cast_slice(&paint.texels);
+            paint_view = upload(wgpu::TextureFormat::Rgba8Uint, FINEST_INTERVALS, texels);
+            paint_bytes = texels.len();
+        }
         let slope_view = upload(
             wgpu::TextureFormat::Rg16Float,
             textures.side,
@@ -601,6 +632,7 @@ impl TileUploader {
                     wgpu::BindingResource::TextureView(&paving_covers_view),
                     road_buffer.as_entire_binding(),
                     wgpu::BindingResource::TextureView(&town_view),
+                    wgpu::BindingResource::TextureView(&paint_view),
                 ],
             ),
             shape: TileShape::new(displayed),
@@ -609,7 +641,8 @@ impl TileUploader {
                 + size_of_val(textures.slopes.as_slice())
                 + size_of_val(textures.surroundings.as_slice())
                 + textures.town_shares.len()
-                + paving_bytes) as u64,
+                + paving_bytes
+                + paint_bytes) as u64,
         }
     }
 }
@@ -712,6 +745,7 @@ impl TerrainView {
             .map(|value| value as u32),
             is_grid_shown: u32::from(is_grid_shown),
             water_time: 0.0,
+            contours: [0.0; 2],
         }
     }
 }

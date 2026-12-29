@@ -3,22 +3,21 @@
 use std::fs;
 use std::path::Path;
 
-use egui::{Align2, Color32, CornerRadius, Key, Rect, Ui, pos2, vec2};
+use egui::{Align, Align2, Color32, CornerRadius, Key, Layout, Rect, Ui, pos2, vec2};
 use railer_import::laying::edit::TURNOUTS;
 use railer_sim::format::scenery::MastKind;
 use railer_sim::format::track::{Side, SignKind, SignalKind, SignalMount};
 
 use super::colours::{LOWERED, RAISED};
 use super::fields::{
-    FieldEdit, FieldLook, KeyButtonLook, key_button_width, parse_number, show_key_button,
-    show_text_field,
+    FieldEdit, KeyButtonLook, key_button_width, show_key_button, show_number_field,
 };
 use super::{BAR_PADDING, BUTTON_SPACING, EditorRun, GROUP_SPACING, show_bar};
 use crate::editor::commands::EditCommand;
 use crate::editor::view::{Mode, Tool};
 use crate::interface::style::DARK;
 use crate::interface::widgets::{
-    FIELD_HEIGHT, show_choice, show_text, show_text_within, text_width,
+    FIELD_HEIGHT, child_ui, show_checkbox, show_choice, show_text, show_text_within, text_width,
 };
 use crate::simulation::{ensure_content_name, model_path};
 
@@ -27,6 +26,16 @@ const OPTION_SPACING: f32 = 6.0;
 const NUMBER_WIDTH: f32 = 60.0;
 /// The curves fitted along a drawing are never tighter, in metres.
 const SMALLEST_RADIUS: &str = "120";
+/// The first settings of a new terrain layer, for an area and for a path.
+pub const AREA_STARTS: [&str; 5] = ["Raise", "Dig", "Flatten", "Paint", "Clear"];
+pub const PATH_STARTS: [&str; 6] = [
+    "Dirt track",
+    "Dyke",
+    "Ditch",
+    "Level path",
+    "Paint",
+    "Clear",
+];
 
 pub struct ToolDescription {
     pub title: &'static str,
@@ -72,6 +81,10 @@ pub fn describe_tool(tool: Tool) -> ToolDescription {
         Tool::Platform => ("Platform", Key::P, "P", "Drag along a track."),
         Tool::Vegetation => ("Vegetation", Key::G, "G", "Click the corners. Enter ends."),
         Tool::Catenary => ("Catenary", Key::C, "C", "Drag along the tracks to cover."),
+        Tool::TerrainRectangle => ("Rectangle", Key::B, "B", "Drag from corner to corner."),
+        Tool::TerrainEllipse => ("Ellipse", Key::E, "E", "Drag from the middle."),
+        Tool::TerrainPolygon => ("Polygon", Key::G, "G", "Click the corners. Enter ends."),
+        Tool::TerrainPath => ("Path", Key::P, "P", "Click along the path. Enter ends."),
     };
     ToolDescription {
         title,
@@ -190,6 +203,10 @@ pub struct ToolOptions {
     pub platform_side: usize,
     pub plant_mix: usize,
     pub masts: usize,
+    /// In `AREA_STARTS`.
+    pub area_start: usize,
+    /// In `PATH_STARTS`.
+    pub path_start: usize,
 }
 
 impl ToolOptions {
@@ -212,6 +229,8 @@ impl ToolOptions {
             platform_side: 0,
             plant_mix: 0,
             masts: 0,
+            area_start: 0,
+            path_start: 0,
         }
     }
 }
@@ -287,14 +306,19 @@ impl Row<'_> {
         let size = vec2(NUMBER_WIDTH, FIELD_HEIGHT);
         let rect = Rect::from_min_size(pos2(self.left, self.top), size);
         self.left = rect.right() + OPTION_SPACING;
-        let look = FieldLook {
-            is_number: true,
-            is_enabled,
-        };
-        let typed = show_text_field(self.ui, rect, name, value, look, edit);
+        let number = show_number_field(self.ui, rect, name, value, unit, is_enabled, edit);
         self.show_label(unit);
         self.end_group();
-        typed.and_then(|text| parse_number(&text))
+        number
+    }
+
+    fn show_check(&mut self, is_checked: &mut bool, title: &str) {
+        let size = vec2(text_width(self.ui, title) + 30.0, FIELD_HEIGHT);
+        let layout = Layout::left_to_right(Align::Center);
+        let mut box_ui = child_ui(self.ui, pos2(self.left, self.top), size, layout);
+        show_checkbox(&mut box_ui, is_checked, title, &DARK);
+        self.left += size.x;
+        self.end_group();
     }
 
     fn show_legend(&mut self, text: &str, colour: Color32) {
@@ -387,6 +411,7 @@ fn show_mode_actions(row: &mut Row<'_>, run: &mut EditorRun<'_>) {
                 run.view.shows_earth_moved = true;
             }
             row.end_group();
+            row.show_check(&mut run.view.terrain.shows_paint, "Paint over the photo");
             if shows_earth_moved {
                 row.show_legend("Raised", RAISED);
                 row.show_legend("Lowered", LOWERED);
@@ -473,6 +498,12 @@ fn show_options(
         Tool::Catenary => {
             let titles = MASTS.map(|(_, title)| title);
             choose(row, "Masts", &titles, &mut options.masts);
+        }
+        Tool::TerrainRectangle | Tool::TerrainEllipse | Tool::TerrainPolygon => {
+            choose(row, "Start with", &AREA_STARTS, &mut options.area_start);
+        }
+        Tool::TerrainPath => {
+            choose(row, "Start with", &PATH_STARTS, &mut options.path_start);
         }
         Tool::Select | Tool::Cut | Tool::GradientPoint | Tool::Bridge | Tool::Tunnel => {}
     }

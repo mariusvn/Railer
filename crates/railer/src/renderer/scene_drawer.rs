@@ -24,6 +24,7 @@ use super::draw_group::{BucketKey, DrawGroup, DrawKind, DrawRecord};
 use super::frame_uniforms::GridPosition;
 use super::fullscreen_pass::create_bind_group;
 use super::geometry_store::{GeometryStore, StoredGeometry};
+use super::map_lines::ContourLines;
 use super::material_test::{build_sphere, place_spheres};
 use super::material_textures::{MaterialTextures, ScreenTexture, TexturePlaces, WHITE_TEXTURE};
 use super::model::{DetailLevel, DrawnNode, Material, ModelData, ModelSummary};
@@ -163,6 +164,8 @@ pub struct FrameContent<'a> {
     pub scene: &'a Scene,
     pub resolution: Vec2,
     pub is_ground_grid_shown: bool,
+    /// Only in the editor.
+    pub contours: Option<ContourLines>,
     /// Replaces the scene.
     pub is_material_test: bool,
     /// Replaces the flat ground.

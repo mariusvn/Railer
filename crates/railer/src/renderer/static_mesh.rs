@@ -31,7 +31,11 @@ pub struct MeshBatch {
 /// What is replaced at once in the track, with its blades and its ballast.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum TrackPart {
-    Segment(SegmentId),
+    /// About 1 km of a segment, numbered from its start, see `track_mesh::block_range`.
+    Segment {
+        segment: SegmentId,
+        block: u32,
+    },
     Platform(PlatformId),
 }
 

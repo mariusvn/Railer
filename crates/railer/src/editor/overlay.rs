@@ -1,24 +1,30 @@
 //! What the editor draws over the 3D view, in world axes. Measured once after each change: a frame
 //! only has to project it.
 
-use std::sync::Arc;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use egui::{Pos2, Rect, Vec2, vec2};
 use glam::{DVec2, DVec3};
 use railer_import::{ElevationContent, FeatureContent, ImportedFeatures, Source, SourceKind};
-use railer_sim::format::scenery::{ObjectHeight, SceneryFile, SceneryId};
+use railer_sim::format::scenery::{
+    GeneratedBuilding, ObjectHeight, SceneryFile, SceneryId, VegetationArea,
+};
+use railer_sim::format::terrain_layers::TerrainLayer;
 use railer_sim::format::track::{
     LayoutElement, NodeKind, Platform, PlatformId, ProfileElement, Segment, SegmentId, Side,
-    SignKind, SignalId, SignalKind, SignalMount, TravelDirection,
+    SignKind, SignalId, SignalKind, SignalMount, TrackFile, TravelDirection,
 };
 
-use super::elements::{ElementId, PLATFORM_EDGES, ground_height};
+use super::elements::{ElementId, PLATFORM_EDGES, ground_height, shown_ground_height};
 use super::layers::Layers;
 use super::signals::{Block, signalling_rules};
 use super::survey::{Survey, plan, world};
+use super::terrain_layers::footprint;
 use super::view::{Bounds, ViewFrame};
 use super::{Editor, are_same};
+use crate::terrain::{TILE_SIZE, TerrainLayers, TileCoordinates};
 use crate::track_mesh::BALLAST_FOOT;
 
 const SAMPLE_STEP: f64 = 10.0;
@@ -31,6 +37,9 @@ const KILOMETRE_LABEL_SPACING: f32 = 60.0;
 const NEIGHBOUR_OFFSET: f64 = 4.0;
 /// Tracks further than this from a signal are not beside it, in metres.
 const NEIGHBOUR_RADIUS: f64 = 50.0;
+/// Side of the squares by which the outlines of the scenery are kept, in metres. A whole number of
+/// terrain tiles.
+const REGION_SIDE: f64 = 8000.0;
 
 /// One segment, from its start to its end.
 pub struct SegmentLine {
@@ -276,10 +285,8 @@ impl Outline {
         }
     }
 
-    fn closed(corners: &[DVec2], editor: &Editor, height: f64) -> Self {
-        let ground = corners
-            .first()
-            .map_or(0.0, |&corner| height_of_ground(editor, corner));
+    fn closed(corners: &[DVec2], ground: impl Fn(DVec2) -> f64, height: f64) -> Self {
+        let ground = corners.first().map_or(0.0, |&corner| ground(corner));
         let places = corners
             .iter()
             .chain(corners.first())
@@ -290,10 +297,290 @@ impl Outline {
             ..Self::new(places)
         }
     }
+
+    pub fn of(element: &impl OutlinedScenery, ground: impl Fn(DVec2) -> f64) -> Self {
+        let footprint = corners(element.corner_list());
+        Self::closed(&footprint, ground, element.wall_height())
+    }
 }
 
 fn corners(outline: &[[f64; 2]]) -> Vec<DVec2> {
     outline.iter().copied().map(DVec2::from_array).collect()
+}
+
+/// An element of the scenery that has a closed outline.
+pub trait OutlinedScenery {
+    fn id(&self) -> SceneryId;
+    fn corner_list(&self) -> &[[f64; 2]];
+    /// Of its walls.
+    fn wall_height(&self) -> f64;
+}
+
+impl OutlinedScenery for GeneratedBuilding {
+    fn id(&self) -> SceneryId {
+        self.id
+    }
+
+    fn corner_list(&self) -> &[[f64; 2]] {
+        &self.footprint
+    }
+
+    fn wall_height(&self) -> f64 {
+        self.height
+    }
+}
+
+impl OutlinedScenery for VegetationArea {
+    fn id(&self) -> SceneryId {
+        self.id
+    }
+
+    fn corner_list(&self) -> &[[f64; 2]] {
+        &self.outline
+    }
+
+    fn wall_height(&self) -> f64 {
+        0.0
+    }
+}
+
+/// East and south, like the terrain tiles.
+pub type RegionKey = [i32; 2];
+
+/// That of the first corner.
+fn region_of(element: &impl OutlinedScenery) -> RegionKey {
+    let [east, north] = element.corner_list().first().copied().unwrap_or_default();
+    (DVec2::new(east, -north) / REGION_SIDE)
+        .floor()
+        .as_ivec2()
+        .to_array()
+}
+
+/// The buildings or the areas of one region. Their outlines are only measured once they are asked
+/// for.
+pub struct OutlineRegion<T> {
+    /// The version of the overlay when one of them last changed.
+    pub version: (Instant, u64),
+    pub elements: Vec<Arc<T>>,
+    /// Around its elements, which may be larger than the region.
+    pub bounds: Bounds,
+    /// Largest side of one of them, in metres.
+    pub largest_size: f64,
+    outlines: OnceLock<Vec<(SceneryId, Outline)>>,
+}
+
+impl<T: OutlinedScenery> OutlineRegion<T> {
+    fn empty(version: (Instant, u64)) -> Self {
+        Self {
+            version,
+            elements: Vec::new(),
+            bounds: Bounds::around([]),
+            largest_size: 0.0,
+            outlines: OnceLock::new(),
+        }
+    }
+
+    fn measure_bounds(&mut self) {
+        let mut all = Bounds::around([]);
+        self.largest_size = 0.0;
+        for element in &self.elements {
+            let places = element.corner_list().iter().copied();
+            let bounds = Bounds::around(places.map(DVec2::from_array));
+            self.largest_size = self
+                .largest_size
+                .max((bounds.maximum - bounds.minimum).max_element());
+            all.minimum = all.minimum.min(bounds.minimum);
+            all.maximum = all.maximum.max(bounds.maximum);
+        }
+        self.bounds = all;
+    }
+
+    pub fn outlines(&self, ground: impl Fn(DVec2) -> f64) -> &[(SceneryId, Outline)] {
+        self.outlines.get_or_init(|| {
+            let elements = self.elements.iter();
+            elements
+                .map(|element| (element.id(), Outline::of(&**element, &ground)))
+                .collect()
+        })
+    }
+}
+
+/// The buildings or the vegetation, by region, so that only what is seen is measured, and a change
+/// only measures and draws again what is around it.
+pub struct RegionOutlines<T> {
+    regions: HashMap<RegionKey, OutlineRegion<T>>,
+    /// Where each element is.
+    known: HashMap<SceneryId, (RegionKey, Arc<T>)>,
+}
+
+impl<T: OutlinedScenery> RegionOutlines<T> {
+    /// Only shares the elements between their regions.
+    fn new(elements: &[Arc<T>], version: (Instant, u64)) -> Self {
+        let mut shared = Self {
+            regions: HashMap::new(),
+            known: HashMap::with_capacity(elements.len()),
+        };
+        for element in elements {
+            shared.add(element, version);
+        }
+        for region in shared.regions.values_mut() {
+            region.measure_bounds();
+        }
+        shared
+    }
+
+    /// Leaves the bounds and the outlines of the region to the caller.
+    fn add(&mut self, element: &Arc<T>, version: (Instant, u64)) -> RegionKey {
+        let key = region_of(&**element);
+        let region = self
+            .regions
+            .entry(key)
+            .or_insert_with(|| OutlineRegion::empty(version));
+        region.version = version;
+        region.elements.push(Arc::clone(element));
+        self.known.insert(element.id(), (key, Arc::clone(element)));
+        key
+    }
+
+    /// Changes only what was added, removed or replaced since `old`.
+    fn follow(
+        &mut self,
+        old: &[Arc<T>],
+        new: &[Arc<T>],
+        version: (Instant, u64),
+        ground: impl Fn(DVec2) -> f64,
+    ) {
+        // Usual changes are one element replaced, added at the end or removed.
+        let start = old
+            .iter()
+            .zip(new)
+            .take_while(|(first, second)| Arc::ptr_eq(first, second))
+            .count();
+        let end = old[start..]
+            .iter()
+            .rev()
+            .zip(new[start..].iter().rev())
+            .take_while(|(first, second)| Arc::ptr_eq(first, second))
+            .count();
+        let old = &old[start..old.len() - end];
+        let changed = &new[start..new.len() - end];
+        let before: HashSet<*const T> = old.iter().map(Arc::as_ptr).collect();
+        let after: HashSet<*const T> = changed.iter().map(Arc::as_ptr).collect();
+        let removed: Vec<&Arc<T>> = old
+            .iter()
+            .filter(|element| !after.contains(&Arc::as_ptr(element)))
+            .collect();
+        let added: Vec<&Arc<T>> = changed
+            .iter()
+            .filter(|element| !before.contains(&Arc::as_ptr(element)))
+            .collect();
+        // After an import, all of them at once is faster.
+        if added.len() + removed.len() > new.len() / 2 {
+            *self = Self::new(new, version);
+            return;
+        }
+        let mut removed_by_region: HashMap<RegionKey, HashSet<SceneryId>> = HashMap::new();
+        for element in removed {
+            if let Some((key, _)) = self.known.remove(&element.id()) {
+                removed_by_region
+                    .entry(key)
+                    .or_default()
+                    .insert(element.id());
+            }
+        }
+        let mut touched: HashSet<RegionKey> = HashSet::new();
+        for (key, ids) in removed_by_region {
+            if let Some(region) = self.regions.get_mut(&key) {
+                region
+                    .elements
+                    .retain(|element| !ids.contains(&element.id()));
+                if let Some(outlines) = region.outlines.get_mut() {
+                    outlines.retain(|(id, _)| !ids.contains(id));
+                }
+                region.version = version;
+                touched.insert(key);
+            }
+        }
+        for element in added {
+            let key = self.add(element, version);
+            if let Some(region) = self.regions.get_mut(&key)
+                && let Some(outlines) = region.outlines.get_mut()
+            {
+                outlines.push((element.id(), Outline::of(&**element, &ground)));
+            }
+            touched.insert(key);
+        }
+        for key in touched {
+            if let Some(region) = self.regions.get_mut(&key) {
+                region.measure_bounds();
+                if region.elements.is_empty() {
+                    self.regions.remove(&key);
+                }
+            }
+        }
+    }
+
+    /// Puts the measured outlines that stand on these tiles back on the ground.
+    fn reground(
+        &mut self,
+        tiles: &BTreeSet<TileCoordinates>,
+        version: (Instant, u64),
+        ground: impl Fn(DVec2) -> f64,
+    ) {
+        let tiles_per_region = (REGION_SIDE / TILE_SIZE) as i32;
+        let keys: HashSet<RegionKey> = tiles
+            .iter()
+            .map(|tile| {
+                [
+                    tile.east.div_euclid(tiles_per_region),
+                    tile.south.div_euclid(tiles_per_region),
+                ]
+            })
+            .collect();
+        for key in keys {
+            let Some(region) = self.regions.get_mut(&key) else {
+                continue;
+            };
+            let Some(outlines) = region.outlines.get_mut() else {
+                continue;
+            };
+            for (_, outline) in outlines {
+                let Some(&first) = outline.places.first() else {
+                    continue;
+                };
+                if !tiles.contains(&tile_of(first)) {
+                    continue;
+                }
+                let height = ground(plan(first));
+                if height != first.y {
+                    for place in &mut outline.places {
+                        place.y = height;
+                    }
+                    region.version = version;
+                }
+            }
+        }
+    }
+
+    pub fn regions(&self) -> impl Iterator<Item = (RegionKey, &OutlineRegion<T>)> {
+        self.regions.iter().map(|(&key, region)| (key, region))
+    }
+
+    pub fn element(&self, id: SceneryId) -> Option<&Arc<T>> {
+        self.known.get(&id).map(|(_, element)| element)
+    }
+
+    pub fn outline(&self, id: SceneryId, ground: impl Fn(DVec2) -> f64) -> Option<&Outline> {
+        let (key, _) = self.known.get(&id)?;
+        let mut outlines = self.regions.get(key)?.outlines(ground).iter();
+        let (_, outline) = outlines.find(|(known, _)| *known == id)?;
+        Some(outline)
+    }
+}
+
+/// The terrain tile of a place in world axes.
+fn tile_of(place: DVec3) -> TileCoordinates {
+    TileCoordinates::containing(DVec2::new(place.x, place.z))
 }
 
 #[derive(Clone, Debug)]
@@ -328,6 +615,11 @@ impl TrackMark {
 
 pub fn height_of_ground(editor: &Editor, position: DVec2) -> f64 {
     ground_height(editor.content(), editor.layers(), position)
+}
+
+/// With the earthworks of the track, as the 3D view shows it.
+pub fn height_of_shown_ground(editor: &Editor, position: DVec2) -> f64 {
+    shown_ground_height(editor.content(), editor.layers(), position)
 }
 
 /// How a source is drawn. Images and heights are drawn with the terrain, except for the contours of
@@ -378,11 +670,18 @@ pub struct SourceShapes {
     pub buildings: Vec<(String, Outline)>,
     /// Of the sea, lakes and canals.
     pub shores: Vec<Outline>,
+    /// In the tracks, then the buildings.
+    outline_indices: HashMap<String, usize>,
 }
 
 impl SourceShapes {
     fn new(id: &str, look: SourceLook, features: &ImportedFeatures, editor: &Editor) -> Self {
-        let on_ground = |place: DVec2| world(place, height_of_ground(editor, place));
+        // The import is shown as it came: without the terrain layers.
+        let ground = |place: DVec2| {
+            let imported = editor.layers().imported_ground_height(place);
+            imported.unwrap_or_else(|| height_of_ground(editor, place))
+        };
+        let on_ground = |place: DVec2| world(place, ground(place));
         let mut tracks: Vec<(String, Outline)> = features
             .tracks
             .iter()
@@ -415,30 +714,36 @@ impl SourceShapes {
         }));
         let water = features.water.iter().flat_map(|water| {
             let rings = std::iter::once(&water.outline).chain(&water.holes);
-            rings.map(move |ring| Outline::closed(ring, editor, 0.0))
+            rings.map(move |ring| Outline::closed(ring, ground, 0.0))
         });
         let coastlines = features
             .coastlines
             .iter()
             .map(|line| Outline::new(line.iter().copied().map(on_ground).collect()));
+        let buildings: Vec<(String, Outline)> = features
+            .buildings
+            .iter()
+            .map(|building| {
+                let height = building.height.unwrap_or(0.0);
+                let outline = Outline::closed(&building.footprint, ground, height);
+                (building.identifier.clone(), outline)
+            })
+            .collect();
+        let mut outline_indices = HashMap::with_capacity(tracks.len() + buildings.len());
+        for (index, (identifier, _)) in tracks.iter().chain(&buildings).enumerate() {
+            outline_indices.entry(identifier.clone()).or_insert(index);
+        }
         Self {
             id: id.to_owned(),
             look,
+            outline_indices,
             tracks,
             points: features
                 .points
                 .iter()
                 .filter_map(|point| Some((point.identifier.clone(), on_ground(point.position?))))
                 .collect(),
-            buildings: features
-                .buildings
-                .iter()
-                .map(|building| {
-                    let height = building.height.unwrap_or(0.0);
-                    let outline = Outline::closed(&building.footprint, editor, height);
-                    (building.identifier.clone(), outline)
-                })
-                .collect(),
+            buildings,
             shores: water.chain(coastlines).collect(),
         }
     }
@@ -491,19 +796,22 @@ pub struct Overlay {
     opened_at: Instant,
     survey: Arc<Survey>,
     scenery: Arc<SceneryFile>,
+    /// Under what was measured.
+    terrain_layers: Arc<TerrainLayers>,
     layers_revision: u64,
+    /// The last tile of the saved ground that was used.
+    last_arrival: u64,
     /// Changes with anything below, except the block.
     revision: u64,
     /// The version of the overlay when each of them was last measured.
     pub buildings_version: (Instant, u64),
-    pub vegetation_version: (Instant, u64),
     pub sources_version: (Instant, u64),
     pub lines: Vec<SegmentLine>,
     /// Such as `810000, KP 96.900 to 105.500`.
     pub line_range: Option<String>,
     pub platforms: Vec<(PlatformId, Outline)>,
-    pub buildings: Vec<(SceneryId, Outline)>,
-    pub vegetation: Vec<(SceneryId, Outline)>,
+    pub buildings: RegionOutlines<GeneratedBuilding>,
+    pub vegetation: RegionOutlines<VegetationArea>,
     pub sources: Vec<SourceShapes>,
     /// Signs first: signals are drawn over them.
     pub marks: Vec<TrackMark>,
@@ -519,23 +827,23 @@ impl Overlay {
             opened_at,
             survey: Arc::clone(editor.survey()),
             scenery: Arc::clone(&editor.content().scenery),
+            terrain_layers: Arc::clone(&editor.layers().terrain_layers),
             layers_revision: editor.layers_revision(),
+            last_arrival: editor.layers().saved_ground.last_arrival(),
             revision: 0,
             buildings_version: version,
-            vegetation_version: version,
             sources_version: version,
             lines: Vec::new(),
             line_range: None,
             platforms: Vec::new(),
-            buildings: Vec::new(),
-            vegetation: Vec::new(),
+            buildings: RegionOutlines::new(&[], version),
+            vegetation: RegionOutlines::new(&[], version),
             sources: Vec::new(),
             marks: Vec::new(),
             block: None,
         };
-        overlay.measure_track(editor);
-        overlay.measure_buildings(editor);
-        overlay.measure_vegetation(editor);
+        overlay.measure_track(editor, &editor.survey().file);
+        overlay.share_scenery();
         overlay.measure_sources(editor);
         overlay.find_block(editor);
         overlay
@@ -552,33 +860,64 @@ impl Overlay {
         let is_same_track = Arc::ptr_eq(&self.survey, editor.survey());
         let is_same_scenery = Arc::ptr_eq(&self.scenery, &editor.content().scenery);
         self.layers_revision = editor.layers_revision();
-        if !is_same_track || !is_same_scenery || !is_same_import {
+        // At once, even during a drag: only what stands on the reshaped tiles is measured again.
+        let terrain_layers = &editor.layers().terrain_layers;
+        let mut reshaped = if Arc::ptr_eq(&self.terrain_layers, terrain_layers) {
+            BTreeSet::new()
+        } else {
+            self.terrain_layers.reshaped_tiles(terrain_layers)
+        };
+        self.terrain_layers = Arc::clone(terrain_layers);
+        // All together: measuring again after each tile would slow down every move of the camera.
+        if !editor.is_loading_ground() {
+            let saved_ground = &editor.layers().saved_ground;
+            reshaped.extend(saved_ground.arrived_since(self.last_arrival));
+            self.last_arrival = saved_ground.last_arrival();
+        }
+        let is_reshaped = !reshaped.is_empty();
+        if !is_same_track || !is_same_scenery || !is_same_import || is_reshaped {
             self.revision += 1;
         }
         if !is_same_track || !is_same_import {
-            self.survey = Arc::clone(editor.survey());
-            self.measure_track(editor);
+            let previous = std::mem::replace(&mut self.survey, Arc::clone(editor.survey()));
+            if !is_same_import || is_reshaped {
+                self.lines.clear();
+            }
+            self.measure_track(editor, &previous.file);
+        } else if is_reshaped {
+            self.reground_lines(editor, &reshaped);
         }
         // Without a source for the ground, heights come from the first track.
         let are_heights_changed = !is_same_import || was_track_empty != self.lines.is_empty();
-        if !is_same_scenery || are_heights_changed {
-            let scenery = Arc::clone(&editor.content().scenery);
-            let previous = std::mem::replace(&mut self.scenery, scenery);
-            if are_heights_changed || !are_same(&previous.buildings, &self.scenery.buildings) {
-                self.measure_buildings(editor);
-            }
-            if are_heights_changed || !are_same(&previous.vegetation, &self.scenery.vegetation) {
-                self.measure_vegetation(editor);
-            }
-        }
+        let previous = std::mem::replace(&mut self.scenery, Arc::clone(&editor.content().scenery));
         if are_heights_changed {
+            self.share_scenery();
             self.measure_sources(editor);
+        } else {
+            let version = self.version();
+            let ground = |position| height_of_ground(editor, position);
+            if !are_same(&previous.buildings, &self.scenery.buildings) {
+                let new = &self.scenery.buildings;
+                self.buildings
+                    .follow(&previous.buildings, new, version, ground);
+                self.buildings_version = version;
+            }
+            if !are_same(&previous.vegetation, &self.scenery.vegetation) {
+                let new = &self.scenery.vegetation;
+                self.vegetation
+                    .follow(&previous.vegetation, new, version, ground);
+            }
+            if is_reshaped {
+                self.buildings.reground(&reshaped, version, ground);
+                self.vegetation.reground(&reshaped, version, ground);
+                self.buildings_version = version;
+            }
         }
         if !is_same_track {
             self.block = None;
         }
         self.find_block(editor);
-        !is_same_track || !is_same_import
+        !is_same_track || !is_same_import || is_reshaped
     }
 
     /// Tells whether what was drawn from the overlay is still right, even for another route.
@@ -586,12 +925,25 @@ impl Overlay {
         (self.opened_at, self.revision)
     }
 
-    fn measure_track(&mut self, editor: &Editor) {
+    /// Lines measured from the same segment of `previous` are kept.
+    fn measure_track(&mut self, editor: &Editor, previous: &TrackFile) {
         let track = &editor.content().track;
+        let old_segments: HashMap<SegmentId, &Segment> = previous
+            .segments
+            .iter()
+            .map(|segment| (segment.id, segment))
+            .collect();
+        let mut old_lines: HashMap<SegmentId, SegmentLine> =
+            self.lines.drain(..).map(|line| (line.id, line)).collect();
         self.lines = track
             .segments
             .iter()
-            .filter_map(|segment| SegmentLine::new(editor, segment))
+            .filter_map(|segment| {
+                old_lines
+                    .remove(&segment.id)
+                    .filter(|_| old_segments.get(&segment.id) == Some(&segment))
+                    .or_else(|| SegmentLine::new(editor, segment))
+            })
             .collect();
         self.line_range = line_range(editor.layers(), &self.lines);
         self.platforms = track
@@ -701,33 +1053,22 @@ impl Overlay {
         Some(Outline::new(places))
     }
 
-    fn measure_buildings(&mut self, editor: &Editor) {
-        self.buildings_version = self.version();
-        self.buildings = self
-            .scenery
-            .buildings
-            .iter()
-            .map(|building| {
-                let footprint = corners(&building.footprint);
-                let outline = Outline::closed(&footprint, editor, building.height);
-                (building.id, outline)
-            })
-            .collect();
+    /// Their outlines are measured when they are first shown.
+    fn share_scenery(&mut self) {
+        let version = self.version();
+        self.buildings_version = version;
+        self.buildings = RegionOutlines::new(&self.scenery.buildings, version);
+        self.vegetation = RegionOutlines::new(&self.scenery.vegetation, version);
     }
 
-    fn measure_vegetation(&mut self, editor: &Editor) {
-        self.vegetation_version = self.version();
-        self.vegetation = self
-            .scenery
-            .vegetation
-            .iter()
-            .map(|area| {
-                (
-                    area.id,
-                    Outline::closed(&corners(&area.outline), editor, 0.0),
-                )
-            })
-            .collect();
+    /// The natural ground along the track, only where it was reshaped.
+    fn reground_lines(&mut self, editor: &Editor, tiles: &BTreeSet<TileCoordinates>) {
+        let layers = editor.layers();
+        for sample in self.lines.iter_mut().flat_map(|line| &mut line.samples) {
+            if tiles.contains(&tile_of(sample.position)) {
+                sample.ground = layers.ground_height(plan(sample.position));
+            }
+        }
     }
 
     fn measure_sources(&mut self, editor: &Editor) {
@@ -840,6 +1181,7 @@ impl Overlay {
                 let (distance, _) = range_of(lengths, *index);
                 Some(ElementShape::Point(self.line(*id)?.at(distance).position))
             }
+            ElementId::TerrainGroup(_) => None,
             ElementId::Node(id) => {
                 let node = content.track.nodes.iter().find(|node| node.id == *id)?;
                 let end = match node.kind {
@@ -865,8 +1207,13 @@ impl Overlay {
             ElementId::Scenery(id) => self.scenery_shape(editor, *id),
             ElementId::SourceFeature { source, feature } => {
                 let shapes = self.sources.iter().find(|known| known.id == *source)?;
-                let mut outlines = shapes.tracks.iter().chain(&shapes.buildings);
-                if let Some((_, found)) = outlines.find(|(known, _)| known == feature) {
+                let found = shapes.outline_indices.get(feature).and_then(|&index| {
+                    let tracks = &shapes.tracks;
+                    tracks
+                        .get(index)
+                        .or_else(|| shapes.buildings.get(index - tracks.len()))
+                });
+                if let Some((_, found)) = found {
                     return Some(outline(found));
                 }
                 let (_, position) = shapes.points.iter().find(|(known, _)| known == feature)?;
@@ -876,8 +1223,9 @@ impl Overlay {
     }
 
     fn scenery_shape(&self, editor: &Editor, id: SceneryId) -> Option<ElementShape> {
-        let mut outlines = self.buildings.iter().chain(&self.vegetation);
-        if let Some((_, outline)) = outlines.find(|(known, _)| *known == id) {
+        let ground = |position| height_of_ground(editor, position);
+        let found = self.buildings.outline(id, ground);
+        if let Some(outline) = found.or_else(|| self.vegetation.outline(id, ground)) {
             return Some(ElementShape::Outline(outline.places.clone()));
         }
         if let Some(range) = self.scenery.catenary.iter().find(|range| range.id == id) {
@@ -906,6 +1254,23 @@ impl Overlay {
                 Some(line.part(from.min(to), from.max(to)))
             });
             return lines.flatten().map(|sample| sample.position).collect();
+        }
+        let is_chosen = |layer: &TerrainLayer| match element {
+            ElementId::Scenery(id) => layer.id == *id,
+            ElementId::TerrainGroup(id) => layer.group == Some(*id),
+            _ => false,
+        };
+        let layers = editor.content().scenery.terrain_layers.iter();
+        let terrain: Vec<DVec3> = layers
+            .filter(|layer| is_chosen(layer))
+            .flat_map(|layer| footprint(&layer.shape))
+            .map(|place| {
+                let place = DVec2::from_array(place);
+                world(place, height_of_ground(editor, place))
+            })
+            .collect();
+        if !terrain.is_empty() {
+            return terrain;
         }
         match self.shape(editor, element) {
             Some(ElementShape::Track {
@@ -1047,5 +1412,46 @@ mod tests {
         );
         let texts: Vec<&str> = placed.iter().map(|label| label.text.as_str()).collect();
         assert_eq!(texts, ["Gap", "97.7"]);
+    }
+
+    #[test]
+    fn changing_one_area_only_changes_its_region() {
+        let area = |id: u32, east: f64| {
+            Arc::new(VegetationArea {
+                id: SceneryId(id),
+                outline: vec![[east, 0.0], [east + 10.0, 0.0], [east, 10.0]],
+                holes: Vec::new(),
+                plants: Vec::new(),
+                plants_per_hectare: 0.0,
+                source: None,
+                is_edited: false,
+                priority: 0,
+            })
+        };
+        let ground = |position: DVec2| position.x / 1000.0;
+        let opened_at = Instant::now();
+        let old: Vec<_> = (0..12).map(|id| area(id, id as f64 * 3000.0)).collect();
+        let mut new = old.clone();
+        new[4] = area(4, 12_500.0);
+        let sorted = |outlines: &RegionOutlines<VegetationArea>| {
+            let mut found: Vec<_> = outlines
+                .regions()
+                .flat_map(|(key, region)| {
+                    let outlines = region.outlines(ground).iter();
+                    outlines.map(move |(id, outline)| (id.0, key, outline.places.clone()))
+                })
+                .collect();
+            found.sort_by_key(|(id, ..)| *id);
+            found
+        };
+        let mut followed = RegionOutlines::new(&old, (opened_at, 0));
+        // Measures them all, so that the change has outlines to follow.
+        sorted(&followed);
+        followed.follow(&old, &new, (opened_at, 1), ground);
+        let fresh = RegionOutlines::new(&new, (opened_at, 1));
+        assert_eq!(sorted(&followed), sorted(&fresh));
+        for (key, region) in followed.regions() {
+            assert_eq!(region.version.1, u64::from(key == [1, 0]), "{key:?}");
+        }
     }
 }

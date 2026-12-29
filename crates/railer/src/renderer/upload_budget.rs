@@ -67,7 +67,8 @@ impl UploadBudget {
     }
 }
 
-/// `texels` holds all the levels, down to one texel. Without a budget, everything is sent at once.
+/// `texels` holds all the levels, down to one texel, or only the largest one for a texture without
+/// smaller levels. Without a budget, everything is sent at once.
 pub fn create_texture(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -82,19 +83,24 @@ pub fn create_texture(
         height: height as u32,
         depth_or_array_layers: 1,
     };
+    let texel_size = format.block_copy_size(None).unwrap_or(1) as usize;
+    let level_count = if texels.len() == side * side * texel_size {
+        1
+    } else {
+        texture_level_count(side)
+    };
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
         size: extent(side, side),
-        mip_level_count: texture_level_count(side),
+        mip_level_count: level_count,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    let texel_size = format.block_copy_size(None).unwrap_or(1) as usize;
     let mut remaining = texels;
-    for mip_level in 0..texture_level_count(side) {
+    for mip_level in 0..level_count {
         let level_side = side >> mip_level;
         let row_size = level_side * texel_size;
         let rows_per_band = (BYTES_PER_BAND / row_size).max(1);

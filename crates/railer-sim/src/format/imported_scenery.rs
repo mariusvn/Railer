@@ -529,7 +529,8 @@ mod tests {
                 drawn_by_hand,
             ]
             .map(Arc::new)
-            .to_vec(),
+            .to_vec()
+            .into(),
             vegetation: vec![
                 Arc::new(area(2)),
                 Arc::new(VegetationArea {
@@ -537,7 +538,8 @@ mod tests {
                     ..area(6)
                 }),
                 Arc::new(area(8)),
-            ],
+            ]
+            .into(),
             ..SceneryFile::empty()
         }
     }
@@ -599,7 +601,7 @@ mod tests {
         };
         newer.buildings.insert(1, Arc::new(edited));
         // Its number was free when the older file was written.
-        newer.vegetation = vec![Arc::new(area(7))];
+        newer.vegetation = vec![Arc::new(area(7))].into();
         let (mut newer, [_, vegetation]) = split(&newer);
         merge(&mut newer, [contents[0].as_deref(), vegetation.as_deref()]).unwrap();
         assert_eq!(ids(&newer.buildings), [3, 4, 5, 9]);

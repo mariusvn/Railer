@@ -5,12 +5,14 @@
 use std::sync::{Arc, OnceLock};
 
 use glam::{DVec2, Vec2, Vec3};
+use railer_sim::format::terrain_layers::ClearedKind;
 
 use super::noise::smooth_noise;
 use super::obstacles::{Obstacles, distance_to_line, edges};
 use super::placement::{PlantedArea, water_depth};
 use crate::terrain::{
-    AerialImage, DisplayedTile, TILE_SIZE, TileCoordinates, TilePaving, levels, surface_height,
+    AerialImage, DisplayedTile, TILE_SIZE, TerrainLayers, TileCoordinates, TilePaving, levels,
+    surface_height,
 };
 
 /// Along one side of a tile: about 2 m each, which is enough to see a road.
@@ -34,6 +36,14 @@ const TRACK_REACH: f64 = 16.0;
 const DRY_GRASS_COLOR: Vec3 = Vec3::new(0.165, 0.147, 0.084);
 /// Share of plants where nothing is known.
 const USUAL_PLANTS: f32 = 0.62;
+
+/// What a painted material does to the grass, in the 2 upper bits of a byte. The 6 others are the
+/// strength of the paint.
+const UNCHANGED: u8 = 0;
+const BARE: u8 = 1;
+const SOIL: u8 = 2;
+const DRY_MEADOW: u8 = 3;
+const PAINT_STEPS: u8 = 63;
 
 /// The aerial photo of a tile, small enough to be kept.
 pub struct GroundPhoto {
@@ -62,6 +72,9 @@ struct CoverMap {
     cells: Vec<CoverCell>,
     /// Linear colour of the ground.
     tints: Vec<Vec3>,
+    /// One byte per texel of the paint of the tile, about 1 m: the cells of the cover are too coarse
+    /// for the edge of a path. Empty without paint.
+    paint: Vec<u8>,
 }
 
 /// What is needed to grow grass on a tile, from any thread.
@@ -78,6 +91,7 @@ pub struct TileGrass {
     pub(super) obstacles: Obstacles,
     /// Those that touch the tile.
     areas: Vec<Arc<PlantedArea>>,
+    layers: Arc<TerrainLayers>,
     map: OnceLock<CoverMap>,
 }
 
@@ -155,6 +169,7 @@ impl TileGrass {
         photo: Option<Arc<GroundPhoto>>,
         obstacles: Obstacles,
         areas: Vec<Arc<PlantedArea>>,
+        layers: Arc<TerrainLayers>,
     ) -> Self {
         let finest = levels(tile.intervals)
             .next()
@@ -178,6 +193,7 @@ impl TileGrass {
             paving: tile.paving.clone(),
             obstacles,
             areas,
+            layers,
             map: OnceLock::new(),
         }
     }
@@ -213,6 +229,52 @@ impl TileGrass {
             dryness: channel(|cell| cell.dryness),
             height: channel(|cell| cell.height),
         }
+    }
+
+    /// The cover once the paint is applied, and the share of the plants that bare paint leaves, which
+    /// is already in its density. `position` is from the corner of the tile, and `reach` the metres
+    /// around it where blades grow too: bare paint there counts.
+    pub fn painted_cover_at(&self, position: DVec2, reach: f64) -> (Cover, f32) {
+        let mut cover = self.cover_at(position);
+        let paint = &self.map().paint;
+        if paint.is_empty() {
+            return (cover, 1.0);
+        }
+        let side = paint.len().isqrt();
+        let paint_at = |place: DVec2| {
+            let texel = (place / TILE_SIZE * side as f64).max(DVec2::ZERO);
+            let (column, row) = (texel.x as usize, texel.y as usize);
+            let byte = paint[row.min(side - 1) * side + column.min(side - 1)];
+            (
+                byte >> 6,
+                f32::from(byte & PAINT_STEPS) / f32::from(PAINT_STEPS),
+            )
+        };
+        let (kind, strength) = paint_at(position);
+        // Water stays without grass.
+        if kind == DRY_MEADOW && cover.height > 0.0 {
+            cover.density += (0.8 - cover.density) * strength;
+            cover.dryness += (0.8 - cover.dryness) * strength;
+        }
+        let kept = around(reach)
+            .map(|offset| match paint_at(position + offset) {
+                (BARE, strength) => 1.0 - strength,
+                (SOIL, strength) => 1.0 - 0.85 * strength,
+                _ => 1.0,
+            })
+            .fold(1.0, f32::min);
+        cover.density *= kept;
+        (cover, kept)
+    }
+
+    /// Whether the terrain layers remove the grass there. Same parameters as `painted_cover_at`.
+    pub fn is_cleared(&self, position: DVec2, reach: f64) -> bool {
+        let corner = self.coordinates.corner();
+        self.layers.has_clearing(ClearedKind::Grass)
+            && around(reach).any(|offset| {
+                self.layers
+                    .clears(ClearedKind::Grass, corner + position + offset)
+            })
     }
 
     /// Linear colour of the ground, seen from far away.
@@ -378,7 +440,31 @@ impl TileGrass {
                 DRY_GRASS_COLOR.lerp(color_at(cell), trusts[cell])
             })
             .collect();
-        CoverMap { cells, tints }
+        CoverMap {
+            cells,
+            tints,
+            paint: self.grass_paint(),
+        }
+    }
+
+    fn grass_paint(&self) -> Vec<u8> {
+        let Some(paint) = self.layers.paint_of_tile(self.coordinates) else {
+            return Vec::new();
+        };
+        paint
+            .texels
+            .iter()
+            .map(|&[material, strength, ..]| {
+                // Numbers of the materials in the shader of the terrain.
+                let kind = match material {
+                    3 => DRY_MEADOW,
+                    4 | 8 => SOIL,
+                    5 | 6 | 9..=13 => BARE,
+                    _ => UNCHANGED,
+                };
+                (kind << 6) | (strength >> 2)
+            })
+            .collect()
     }
 
     /// From the middle of each cell, up to `TRACK_REACH`.
@@ -399,6 +485,15 @@ impl TileGrass {
         }
         distances
     }
+}
+
+/// The place itself, and 4 others at `reach` metres when it is not zero.
+fn around(reach: f64) -> impl Iterator<Item = DVec2> {
+    let count = if reach > 0.0 { 5 } else { 1 };
+    [DVec2::ZERO, DVec2::X, DVec2::NEG_X, DVec2::Y, DVec2::NEG_Y]
+        .into_iter()
+        .take(count)
+        .map(move |direction| direction * reach)
 }
 
 /// From 0 in the country to 1 between houses. At the corners of a grid of `steps` squares along one

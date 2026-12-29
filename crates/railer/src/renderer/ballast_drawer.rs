@@ -397,7 +397,8 @@ impl BallastDrawer {
                 }
                 visible.chunks.push(index);
                 let distance = sphere_center.length() - chunk.sphere_radius;
-                if distance < SLEEPER_RANGE {
+                // A very short track has a bed, but no sleeper.
+                if distance < SLEEPER_RANGE && !chunk.slices.is_empty() {
                     visible.sleepers.push(chunk.sleepers.clone());
                 }
                 if distance < FASTENING_RANGE {

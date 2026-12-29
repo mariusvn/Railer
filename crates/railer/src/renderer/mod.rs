@@ -85,7 +85,7 @@ pub use ground_materials::RAIL_PERIOD;
 pub use interface_painter::InterfaceFrame;
 use interface_painter::InterfacePainter;
 use local_exposure::LocalExposureSettings;
-pub use map_lines::{MapLineLayer, MapLines, MapSegment, MapView};
+pub use map_lines::{ContourLines, MapLineLayer, MapLines, MapSegment, MapView};
 use material_textures::{
     SCREEN_DRAWING_FORMAT, TEXTURE_ARRAY_FEATURES, TEXTURE_ARRAY_LENGTH, WHITE_TEXTURE,
     encode_mipmaps,
@@ -187,6 +187,7 @@ struct FrameRequest<'a> {
     /// Missing for an image that is not shown, whose last passes are skipped.
     display: Option<wgpu::TextureView>,
     interface: Option<&'a InterfaceFrame>,
+    contours: Option<ContourLines>,
 }
 
 pub struct Renderer {
@@ -455,6 +456,12 @@ impl Renderer {
         self.light_passes.terrain.clear();
         self.light_passes.sky_visibility.clear();
         self.light_passes.vegetation.clear();
+    }
+
+    /// Its ground and its plants.
+    pub fn remove_terrain_tile(&mut self, coordinates: TileCoordinates) {
+        self.light_passes.terrain.remove_tile(coordinates);
+        self.light_passes.vegetation.remove_tile(coordinates);
     }
 
     pub fn load_plants(&mut self, library: &PlantLibrary) {
@@ -848,6 +855,7 @@ impl Renderer {
                 .window_view
                 .and_then(|_| shutter_share(profile.motion_blur_intensity(), elapsed)),
             display: Some(color_view),
+            contours: interface.contours(),
             interface: Some(&interface),
         };
         self.window_camera_cut_count = scene.camera_cut_count;
@@ -1029,6 +1037,7 @@ impl Renderer {
             shutter_share: None,
             display: None,
             interface: None,
+            contours: None,
         };
         // Only this pass keeps the depth after the frame.
         let anti_aliasing = Pass::TemporalAntiAliasing as usize;
@@ -1106,6 +1115,7 @@ impl Renderer {
             shutter_share: None,
             display: None,
             interface: None,
+            contours: interface.and_then(InterfaceFrame::contours),
         };
 
         let mut ev100 = self.profile.values.exposure_ev100();
@@ -1209,6 +1219,7 @@ impl Renderer {
             scene,
             resolution,
             is_ground_grid_shown: self.is_ground_grid_shown,
+            contours: request.contours,
             is_material_test: self.is_material_test_shown,
             has_terrain: !self.light_passes.terrain.is_empty(),
             is_remembered: is_window,

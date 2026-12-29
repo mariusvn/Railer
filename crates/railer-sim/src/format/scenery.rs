@@ -8,6 +8,8 @@ use std::sync::Arc;
 use anyhow::{Context, ensure};
 use serde::{Deserialize, Serialize};
 
+use super::shared_list::SharedList;
+use super::terrain_layers::{TerrainGroup, TerrainLayer, validate_groups};
 use super::track::{SegmentId, TrackFile};
 use super::{ContentFile, ensure_finite, ensure_not_negative, ensure_positive, from_ron};
 
@@ -29,7 +31,7 @@ pub struct SceneryFile {
     #[serde(default)]
     pub objects: Vec<Arc<PlacedObject>>,
     #[serde(default)]
-    pub buildings: Vec<Arc<GeneratedBuilding>>,
+    pub buildings: SharedList<GeneratedBuilding>,
     /// Buildings that are not in this file, because the author did not touch them since their
     /// import. Absent once they are loaded, see [`super::imported_scenery`].
     #[serde(default)]
@@ -38,12 +40,17 @@ pub struct SceneryFile {
     #[serde(default)]
     pub deleted_features: Vec<SourceReference>,
     #[serde(default)]
-    pub vegetation: Vec<Arc<VegetationArea>>,
+    pub vegetation: SharedList<VegetationArea>,
     /// The same as `imported_buildings`, for areas of vegetation.
     #[serde(default)]
     pub imported_vegetation: Option<ImportedFile>,
     #[serde(default)]
     pub catenary: Vec<CatenaryRange>,
+    /// The first one is on top.
+    #[serde(default)]
+    pub terrain_layers: Vec<Arc<TerrainLayer>>,
+    #[serde(default)]
+    pub terrain_groups: Vec<TerrainGroup>,
 }
 
 /// A file of the content pack that goes with a scenery.
@@ -76,6 +83,9 @@ pub struct PlacedObject {
     pub height: ObjectHeight,
     /// Clockwise from north.
     pub heading_degrees: f64,
+    /// Even where a terrain layer clears the objects.
+    #[serde(default)]
+    pub is_always_shown: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -184,12 +194,76 @@ impl SceneryFile {
         }
     }
 
+    /// The few first: most searches end before the buildings.
     pub fn ids(&self) -> impl Iterator<Item = SceneryId> {
-        let objects = self.objects.iter().map(|object| object.id);
-        let buildings = self.buildings.iter().map(|building| building.id);
         let vegetation = self.vegetation.iter().map(|area| area.id);
+        let buildings = self.buildings.iter().map(|building| building.id);
+        self.other_ids().chain(vegetation).chain(buildings)
+    }
+
+    /// Without the buildings and the vegetation, which can be hundreds of thousands.
+    fn other_ids(&self) -> impl Iterator<Item = SceneryId> {
+        let objects = self.objects.iter().map(|object| object.id);
         let catenary = self.catenary.iter().map(|range| range.id);
-        objects.chain(buildings).chain(vegetation).chain(catenary)
+        let terrain = self.terrain_layers.iter().map(|layer| layer.id);
+        objects.chain(catenary).chain(terrain)
+    }
+
+    /// `validate` for a change of a valid scenery: only what changed is checked again, since going
+    /// through hundreds of thousands of buildings at each step of a drag would be felt.
+    pub fn validate_change_of(&self, valid: &Self) -> anyhow::Result<()> {
+        self.validate_other_elements()?;
+        let [old_buildings, new_buildings] = changed_parts(&valid.buildings, &self.buildings);
+        let [old_areas, new_areas] = changed_parts(&valid.vegetation, &self.vegetation);
+        validate_buildings(new_buildings)?;
+        validate_vegetation(new_areas)?;
+        let changed_ids = |buildings: &[Arc<GeneratedBuilding>], areas: &[Arc<VegetationArea>]| {
+            let buildings = buildings.iter().map(|building| building.id);
+            let areas = areas.iter().map(|area| area.id);
+            buildings.chain(areas).collect::<Vec<_>>()
+        };
+        let new_ids = changed_ids(new_buildings, new_areas);
+        if self.other_ids().eq(valid.other_ids())
+            && changed_ids(old_buildings, old_areas) == new_ids
+        {
+            return Ok(());
+        }
+        // The others were already unique.
+        let candidates: HashSet<SceneryId> = self.other_ids().chain(new_ids).collect();
+        let mut known_ids = HashSet::new();
+        for id in self.ids().filter(|id| candidates.contains(id)) {
+            ensure_new_id(known_ids.insert(id), id)?;
+        }
+        Ok(())
+    }
+
+    /// Everything but the buildings, the vegetation and the ids.
+    fn validate_other_elements(&self) -> anyhow::Result<()> {
+        self.earthworks.validate().context("earthworks")?;
+        for object in &self.objects {
+            object
+                .validate()
+                .with_context(|| format!("object {}", object.id.0))?;
+        }
+        for range in &self.catenary {
+            ensure_not_negative("start_distance", range.start_distance)
+                .and_then(|()| ensure_finite("end_distance", range.end_distance))
+                .with_context(|| format!("catenary {}", range.id.0))?;
+            ensure!(
+                range.start_distance < range.end_distance,
+                "catenary {}: end_distance: expected a number above start_distance",
+                range.id.0
+            );
+        }
+        for layer in &self.terrain_layers {
+            layer
+                .validate()
+                .with_context(|| format!("terrain layer {}", layer.id.0))?;
+        }
+        validate_groups(
+            &self.terrain_groups,
+            self.terrain_layers.iter().map(Arc::as_ref),
+        )
     }
 
     /// Catenary is attached to segments, which are in another file.
@@ -225,38 +299,12 @@ impl ContentFile for SceneryFile {
     }
 
     fn validate(&self) -> anyhow::Result<()> {
-        self.earthworks.validate().context("earthworks")?;
-        for object in &self.objects {
-            object
-                .validate()
-                .with_context(|| format!("object {}", object.id.0))?;
-        }
-        for building in &self.buildings {
-            building
-                .validate()
-                .with_context(|| format!("building {}", building.id.0))?;
-        }
-        for area in &self.vegetation {
-            area.validate()
-                .with_context(|| format!("vegetation {}", area.id.0))?;
-        }
-        for range in &self.catenary {
-            ensure_not_negative("start_distance", range.start_distance)
-                .and_then(|()| ensure_finite("end_distance", range.end_distance))
-                .with_context(|| format!("catenary {}", range.id.0))?;
-            ensure!(
-                range.start_distance < range.end_distance,
-                "catenary {}: end_distance: expected a number above start_distance",
-                range.id.0
-            );
-        }
+        self.validate_other_elements()?;
+        validate_buildings(&self.buildings)?;
+        validate_vegetation(&self.vegetation)?;
         let mut known_ids = HashSet::new();
         for id in self.ids() {
-            ensure!(
-                known_ids.insert(id),
-                "element {}: this id is used twice",
-                id.0
-            );
+            ensure_new_id(known_ids.insert(id), id)?;
         }
         Ok(())
     }
@@ -366,6 +414,39 @@ impl ImportedElement for VegetationArea {
     }
 }
 
+fn ensure_new_id(is_new: bool, id: SceneryId) -> anyhow::Result<()> {
+    ensure!(is_new, "element {}: this id is used twice", id.0);
+    Ok(())
+}
+
+fn validate_buildings(buildings: &[Arc<GeneratedBuilding>]) -> anyhow::Result<()> {
+    buildings.iter().try_for_each(|building| {
+        building
+            .validate()
+            .with_context(|| format!("building {}", building.id.0))
+    })
+}
+
+fn validate_vegetation(areas: &[Arc<VegetationArea>]) -> anyhow::Result<()> {
+    areas.iter().try_for_each(|area| {
+        area.validate()
+            .with_context(|| format!("vegetation {}", area.id.0))
+    })
+}
+
+/// What is left of both lists without the elements that they share at their start and at their end.
+pub fn changed_parts<'a, T>(old: &'a [Arc<T>], new: &'a [Arc<T>]) -> [&'a [Arc<T>]; 2] {
+    if std::ptr::eq(old, new) {
+        return [&[], &[]];
+    }
+    let is_same = |(first, second): &(&Arc<T>, &Arc<T>)| Arc::ptr_eq(first, second);
+    let start = old.iter().zip(new).take_while(is_same).count();
+    let (old, new) = (&old[start..], &new[start..]);
+    let end = old.iter().rev().zip(new.iter().rev());
+    let end = end.take_while(is_same).count();
+    [&old[..old.len() - end], &new[..new.len() - end]]
+}
+
 fn ensure_outline(name: &str, points: &[[f64; 2]]) -> anyhow::Result<()> {
     ensure!(
         points.len() >= 3,
@@ -411,6 +492,34 @@ mod tests {
                 plants_per_hectare: 260,
             )],
             catenary: [(id: 4, segment: 1, start_distance: 0, end_distance: 80, masts: concrete)],
+            terrain_layers: [
+                (
+                    id: 5,
+                    name: "Plot",
+                    group: Some(1),
+                    shape: rectangle(centre: (0, 0), width: 20, length: 30),
+                    effects: [(size: 2, fade: 3, kind: paint(material: gravel))],
+                ),
+                (
+                    id: 6,
+                    name: "Hill",
+                    shape: ellipse(centre: (50, 0), width: 40, length: 25),
+                    effects: [(kind: height(change: raise_by(metres: 12)))],
+                ),
+                (
+                    id: 7,
+                    name: "Yard",
+                    shape: polygon(points: [(0, 40), (30, 40), (30, 70)], is_curved: true),
+                    effects: [(strength_percent: 80, kind: clear(kinds: [grass, plants]))],
+                ),
+                (
+                    id: 8,
+                    name: "Lane",
+                    shape: path(points: [(position: (0, 90), height: Some(4)), (position: (40, 95), height: Some(6))]),
+                    effects: [(size: 4, kind: height(change: follow_path, earth: only_fill))],
+                ),
+            ],
+            terrain_groups: [(id: 1, name: "Station")],
         )"#;
         let scenery: SceneryFile = parse(VALID).unwrap();
         assert_eq!(scenery.earthworks, Earthworks::default());
@@ -425,6 +534,26 @@ mod tests {
             ("(50, 0), (50, 50)", "(50, 0)", "vegetation 3: outline"),
             ("end_distance: 80", "end_distance: 0", "catenary 4"),
             ("id: 4", "id: 3", "element 3"),
+            ("width: 20", "width: 0", "terrain layer 5: shape: width"),
+            ("fade: 3", "fade: -1", "terrain layer 5: effect 0: fade"),
+            ("group: Some(1)", "group: Some(2)", "group 2 does not exist"),
+            ("length: 25", "length: -1", "terrain layer 6: shape: length"),
+            (
+                "(30, 40), (30, 70)",
+                "(30, 40)",
+                "terrain layer 7: shape: points",
+            ),
+            (
+                "strength_percent: 80",
+                "strength_percent: 101",
+                "strength_percent",
+            ),
+            ("size: 4", "size: 0", "terrain layer 8: effect 0: size"),
+            (
+                "height: Some(6)",
+                "height: None",
+                "terrain layer 8: effect 0: change",
+            ),
         ] {
             assert!(VALID.contains(valid_text), "{valid_text}");
             let error = parse::<SceneryFile>(&VALID.replacen(valid_text, faulty_text, 1))

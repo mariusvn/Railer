@@ -23,7 +23,8 @@ use crate::renderer::{
 };
 use crate::scenery_objects::{LoadedObject, object_instance};
 use crate::terrain::{
-    DisplayedTile, GroundTrack, LoadedTile, TILE_SIZE, TerrainSource, TileCoordinates, finest_level,
+    DisplayedTile, GroundTrack, LoadedTile, TILE_SIZE, TerrainLayers, TerrainSource,
+    TileCoordinates, finest_level,
 };
 use crate::vegetation::{GroundPhoto, HEIGHT_STEPS, Planter, TileGrass, TilePlants};
 
@@ -42,6 +43,7 @@ const PAVED_MARGIN: f32 = 5.0;
 /// What the tiles of a route are made from.
 pub struct TileSource {
     pub terrain: TerrainSource,
+    pub terrain_layers: Arc<TerrainLayers>,
     pub ground_track: GroundTrack,
     pub track_points: Vec<DVec3>,
     pub buildings: BTreeMap<TileCoordinates, Vec<Arc<GeneratedBuilding>>>,
@@ -89,6 +91,33 @@ pub fn share_buildings(
             .push(Arc::clone(building));
     }
     shared
+}
+
+/// The buildings of the tile, then those of its neighbours that can share a wall with them, and how
+/// many the first ones are.
+pub fn buildings_around(
+    shared: &BTreeMap<TileCoordinates, Vec<Arc<GeneratedBuilding>>>,
+    tile: TileCoordinates,
+) -> (Vec<Arc<GeneratedBuilding>>, usize) {
+    let Some(own_buildings) = shared.get(&tile) else {
+        return (Vec::new(), 0);
+    };
+    let mut buildings = own_buildings.clone();
+    for south in tile.south - 1..=tile.south + 1 {
+        for east in tile.east - 1..=tile.east + 1 {
+            let neighbour = TileCoordinates { east, south };
+            if neighbour == tile {
+                continue;
+            }
+            let near_buildings = shared.get(&neighbour).into_iter().flatten();
+            buildings.extend(
+                near_buildings
+                    .filter(|building| tile.distance_to(building_place(building)) < NEIGHBOUR_REACH)
+                    .cloned(),
+            );
+        }
+    }
+    (buildings, own_buildings.len())
 }
 
 /// As x and z in the world.
@@ -161,7 +190,9 @@ fn height_at(tile: &DisplayedTile, position: DVec2) -> f64 {
 impl TileSource {
     /// The distant version comes first.
     pub fn prepare(&self, request: TileRequest) -> anyhow::Result<Vec<TileVersion>> {
-        let mut loaded = self.terrain.load(request.tile, &self.ground_track)?;
+        let mut loaded =
+            self.terrain
+                .load(request.tile, &self.ground_track, &self.terrain_layers)?;
         // The trees are the same in both versions, or they would jump when the details arrive.
         let photo = loaded.textures.image.as_ref();
         let photo = photo.map(|image| Arc::new(GroundPhoto::new(image)));
@@ -219,29 +250,13 @@ impl TileSource {
 
     fn build_buildings(&self, ground: &DisplayedTile, are_detailed: bool) -> Vec<StaticMesh> {
         let tile = ground.coordinates;
-        let Some(own_buildings) = self.buildings.get(&tile) else {
+        let (buildings, own_count) = buildings_around(&self.buildings, tile);
+        if own_count == 0 {
             return Vec::new();
-        };
-        let mut buildings = own_buildings.clone();
-        for south in tile.south - 1..=tile.south + 1 {
-            for east in tile.east - 1..=tile.east + 1 {
-                let neighbour = TileCoordinates { east, south };
-                if neighbour == tile {
-                    continue;
-                }
-                let near_buildings = self.buildings.get(&neighbour).into_iter().flatten();
-                buildings.extend(
-                    near_buildings
-                        .filter(|building| {
-                            tile.distance_to(building_place(building)) < NEIGHBOUR_REACH
-                        })
-                        .cloned(),
-                );
-            }
         }
         building_mesh::build_some_buildings(
             &buildings,
-            own_buildings.len(),
+            own_count,
             &self.track_points,
             are_detailed,
             |east, north| Some(height_at(ground, DVec2::new(east, -north))),

@@ -862,6 +862,13 @@ impl Layout {
             self.set_transitions(speed_at);
             self.improve(40);
         }
+        for _ in 0..3 {
+            if !self.shorten_overlaps() {
+                break;
+            }
+            self.improve(40);
+        }
+        self.shorten_overlaps();
         let Some(end) = self.end else {
             return true;
         };
@@ -873,7 +880,24 @@ impl Layout {
             goal.is_curvature_fixed = false;
         }
         self.improve(40);
+        self.shorten_overlaps();
         self.close(end)
+    }
+
+    /// A fit may leave a bend shorter than its share of the clothoids around it. Returns whether
+    /// there was one.
+    fn shorten_overlaps(&mut self) -> bool {
+        let is_overlapping =
+            (0..self.alignment.bends.len()).any(|bend| self.alignment.plain_length(bend) < -1e-6);
+        let bends = &mut self.alignment.bends;
+        let lengths: Vec<f64> = bends.iter().map(|bend| bend.length).collect();
+        let last = bends.len() - 1;
+        let mut transitions: Vec<f64> = bends[..last].iter().map(|bend| bend.transition).collect();
+        shorten_to_fit(&mut transitions, &lengths, 1.0);
+        for (bend, transition) in bends.iter_mut().zip(transitions) {
+            bend.transition = transition;
+        }
+        is_overlapping
     }
 
     fn improve(&mut self, iterations: usize) {
@@ -1133,5 +1157,47 @@ impl Layout {
             return true;
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overlapping_clothoids_are_shortened_without_changing_the_length() {
+        let bend = |length: f64, curvature: f64, transition: f64| Bend {
+            length,
+            curvature,
+            transition,
+        };
+        let bends = vec![
+            bend(300.0, 0.0, 120.0),
+            bend(50.0, 1.0 / 8000.0, 100.0),
+            bend(300.0, -1.0 / 3000.0, 0.0),
+        ];
+        let mut layout = Layout {
+            alignment: Alignment {
+                start: Pose {
+                    position: DVec2::ZERO,
+                    heading: 0.0,
+                },
+                bends,
+            },
+            goals: Vec::new(),
+            targets: Vec::new(),
+            is_start_fixed: false,
+            end: None,
+            cost: 0.0,
+        };
+        assert!(layout.shorten_overlaps());
+        assert!(!layout.shorten_overlaps());
+        let curve = layout.alignment.curve();
+        let laid: f64 = curve
+            .elements(0.0, curve.length)
+            .iter()
+            .map(|element| element.length())
+            .sum();
+        assert!((laid - 650.0).abs() < 1e-6);
     }
 }
