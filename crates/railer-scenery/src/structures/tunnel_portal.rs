@@ -52,7 +52,7 @@ pub fn build(portal: &TunnelPortal, level: Level) -> Shape {
     Lining {
         way: &way,
         shape: portal.shape,
-        masonry: portal.masonry,
+        masonry: portal.lining_masonry(),
         level,
     }
     .build(&mut shape, &stations, |distance| {

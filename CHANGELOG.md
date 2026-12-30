@@ -15,6 +15,7 @@ First version, being tested.
 - The route editor works by tiles and only loads a few kilometres around the camera: on 196 km with 356,000 buildings, no tool freezes the screen any more.
 - Editor: buildings, objects and paths stand on the ground everywhere on a route made of several imports, not only in the last one.
 - Contour lines of the editor are thin, grey and hidden behind the relief.
+- Real walls on bridges, retaining walls, tunnels and their mouths, from free scans: cast or sprayed concrete, cut stone, rubble, rock blocks, red or dark brick, bare rock. No repetition is seen along a tunnel, and the lining of a mouth can differ from its face.
 - Tunnels drawn along the track in the route editor, as a vault or square, with their own width, height and middle at regular points. They join the lining of the tunnel mouths, and follow them when they change.
 - The 3D view of the editor comes up to 2 m from what the pointer shows, bridges included.
 - Photo mode.

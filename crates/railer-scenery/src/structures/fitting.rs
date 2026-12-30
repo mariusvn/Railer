@@ -636,6 +636,7 @@ impl Fitter {
             height: size.height + 2.4,
             foot: -0.9 - FOUNDATION,
             masonry: Masonry::Stone,
+            lining: None,
             wing_walls: WingWalls::Splayed,
         };
         Some(axes.fitted(Structure::TunnelPortal(portal), None, count, Vec::new()))

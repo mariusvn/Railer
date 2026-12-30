@@ -18,6 +18,9 @@ pub struct StructureMaterial {
     pub weathered: Option<&'static StructureMaterial>,
     /// The same for upper faces: a road, whose middle is the middle of the sheet.
     pub driven: Option<&'static StructureMaterial>,
+    /// Metres along and down that one repetition of its sheet covers, for a scan. Without them, the sheet
+    /// goes from the top of a wall to its foot.
+    pub tile: Option<[f64; 2]>,
 }
 
 /// Metres of wall that a painted sheet covers, along it and at least down from its top.
@@ -103,10 +106,8 @@ impl Shape {
             // A wall across the structure goes with the other coordinate.
             let is_across = normal.dot(place.forward).abs() > std::f64::consts::FRAC_1_SQRT_2;
             let along = place.along[usize::from(is_across)];
-            DVec2::new(
-                along / SHEET_SIZE,
-                (top(*corner) - corner.y) / self.sheet_height,
-            )
+            let [length, height] = sheet.tile.unwrap_or([SHEET_SIZE, self.sheet_height]);
+            DVec2::new(along / length, (top(*corner) - corner.y) / height)
         });
         (sheet, places.collect())
     }
@@ -139,6 +140,32 @@ impl Shape {
                 let places = picked.map(|(_, place)| place);
                 let corners = picked.map(|(corner, _)| corner);
                 self.triangle(material, corners, [up.normalize(); 3], places);
+            }
+        }
+    }
+
+    /// A piece of a curved wall, whose corners go around it and have their own places on the sheet and
+    /// their own normals.
+    pub fn curved_face(
+        &mut self,
+        material: &'static StructureMaterial,
+        corners: [DVec3; 4],
+        places: [DVec2; 4],
+        normals: [DVec3; 4],
+    ) {
+        for triangle in [[0, 1, 2], [0, 2, 3]] {
+            let mut picked: [usize; 3] = triangle;
+            let flat = |picked: [usize; 3]| area_vector(&picked.map(|index| corners[index]));
+            if flat(picked).dot(normals[picked[0]]) < 0.0 {
+                picked.swap(1, 2);
+            }
+            if flat(picked).length() > 1e-6 {
+                self.triangle(
+                    material,
+                    picked.map(|index| corners[index]),
+                    picked.map(|index| normals[index]),
+                    picked.map(|index| places[index]),
+                );
             }
         }
     }

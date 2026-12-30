@@ -307,7 +307,17 @@ pub fn samples() -> Vec<(&'static str, Structure)> {
         size(5.0, 6.0, -0.6),
     ];
     for (name, shape, masonry) in [
-        ("tunnel_vault", TunnelShape::Vault, Masonry::Stone),
+        ("tunnel_stone", TunnelShape::Vault, Masonry::Stone),
+        ("tunnel_brick", TunnelShape::Vault, Masonry::Brick),
+        ("tunnel_dark_brick", TunnelShape::Vault, Masonry::DarkBrick),
+        ("tunnel_rubble", TunnelShape::Vault, Masonry::Rubble),
+        (
+            "tunnel_rock_blocks",
+            TunnelShape::Vault,
+            Masonry::RockBlocks,
+        ),
+        ("tunnel_rock", TunnelShape::Vault, Masonry::Rock),
+        ("tunnel_shotcrete", TunnelShape::Vault, Masonry::Shotcrete),
         ("tunnel_square", TunnelShape::Square, Masonry::Concrete),
     ] {
         samples.push((
@@ -337,7 +347,12 @@ pub fn samples() -> Vec<(&'static str, Structure)> {
             width: 13.0,
             height: 9.0,
             foot: -1.5,
-            masonry: Masonry::Stone,
+            masonry: if is_square {
+                Masonry::RockBlocks
+            } else {
+                Masonry::Stone
+            },
+            lining: is_square.then_some(Masonry::DarkBrick),
             wing_walls: WingWalls::Splayed,
         }
     };

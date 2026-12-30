@@ -12,11 +12,20 @@ const fn material(name: &'static str, color: [u8; 3], roughness: f32) -> Structu
         roughness,
         weathered: None,
         driven: None,
+        tile: None,
     }
 }
 
-/// A wall, with the material that its upright faces take: `assets/cad/weathering/paint_sheets.py`
-/// paints a sheet for it, where the rain runs down from the top.
+/// A scan that `assets/materials/masonry.py` prepares, and the metres that it covers along and down.
+const fn scan(name: &'static str, color: [u8; 3], tile: [f64; 2]) -> StructureMaterial {
+    StructureMaterial {
+        tile: Some(tile),
+        ..material(name, color, 0.92)
+    }
+}
+
+/// A wall, with the material that its upright faces take: a scan, or a sheet that
+/// `assets/cad/weathering/paint_sheets.py` paints, where the rain runs down from the top.
 const fn wall(
     weathered: &'static StructureMaterial,
     name: &'static str,
@@ -63,29 +72,56 @@ pub static TARGET_BLACK: StructureMaterial =
     material("crossing_target_black", [0x17, 0x18, 0x1A], 0.6);
 /// The game lights what has this name.
 pub static RED_LAMP: StructureMaterial = material("crossing_lamp_red", [0x8E, 0x15, 0x12], 0.25);
-static STONE_LINING: StructureMaterial = material("tunnel_lining", [0x6B, 0x64, 0x5A], 0.95);
-static CONCRETE_LINING: StructureMaterial = material("bridge_concrete", [0x82, 0x7E, 0x75], 0.93);
-static RUBBLE_LINING: StructureMaterial = material("rubble_stone", [0x62, 0x5B, 0x52], 0.95);
-static BRICK_LINING: StructureMaterial = material("brick", [0x65, 0x3C, 0x31], 0.9);
+static CONCRETE_SCAN: StructureMaterial =
+    scan("masonry_concrete_painted", [0x8A, 0x85, 0x7C], [8.0, 4.0]);
+static SHOTCRETE_SCAN: StructureMaterial =
+    scan("masonry_shotcrete_painted", [0x80, 0x7D, 0x75], [8.0, 4.0]);
+static CUT_STONE_SCAN: StructureMaterial =
+    scan("masonry_cut_stone_painted", [0x96, 0x8C, 0x7A], [12.0, 6.0]);
+static RUBBLE_SCAN: StructureMaterial =
+    scan("masonry_rubble_painted", [0x7A, 0x70, 0x61], [9.2, 4.6]);
+static ROCK_BLOCKS_SCAN: StructureMaterial = scan(
+    "masonry_rock_blocks_painted",
+    [0x7A, 0x74, 0x68],
+    [12.0, 6.0],
+);
+static BRICK_SCAN: StructureMaterial =
+    scan("masonry_brick_painted", [0x8A, 0x54, 0x42], [12.0, 6.0]);
+static DARK_BRICK_SCAN: StructureMaterial = scan(
+    "masonry_dark_brick_painted",
+    [0x5C, 0x46, 0x3E],
+    [12.0, 6.0],
+);
+static ROCK_SCAN: StructureMaterial = scan("masonry_rock_painted", [0x80, 0x75, 0x66], [16.0, 8.0]);
+
+static SHOTCRETE: StructureMaterial = wall(
+    &SHOTCRETE_SCAN,
+    "masonry_shotcrete",
+    [0x80, 0x7D, 0x75],
+    0.95,
+);
+static ROCK_BLOCKS: StructureMaterial = wall(
+    &ROCK_BLOCKS_SCAN,
+    "masonry_rock_blocks",
+    [0x7A, 0x74, 0x68],
+    0.95,
+);
+static DARK_BRICK: StructureMaterial = wall(
+    &DARK_BRICK_SCAN,
+    "masonry_dark_brick",
+    [0x5C, 0x46, 0x3E],
+    0.9,
+);
+static ROCK: StructureMaterial = wall(&ROCK_SCAN, "masonry_rock", [0x80, 0x75, 0x66], 0.95);
 /// Of a tunnel, beside the ballast.
 pub static FLOOR: StructureMaterial = material("bridge_concrete_dark", [0x4E, 0x4A, 0x43], 0.95);
 
-static WEATHERED_STONE: StructureMaterial =
-    material("weathered_stone_painted", [0xA3, 0x9A, 0x8A], 0.95);
-static STONE: StructureMaterial = wall(
-    &WEATHERED_STONE,
-    "weathered_stone",
-    [0xA3, 0x9A, 0x8A],
-    0.95,
-);
+static STONE: StructureMaterial =
+    wall(&CUT_STONE_SCAN, "weathered_stone", [0xA3, 0x9A, 0x8A], 0.95);
 static DRESSED_STONE: StructureMaterial =
     material("carved_weathered_stone", [0xB4, 0xAB, 0x99], 0.95);
-static WEATHERED_RUBBLE: StructureMaterial =
-    material("rubble_stone_painted", [0x85, 0x7C, 0x70], 0.95);
-static RUBBLE: StructureMaterial =
-    wall(&WEATHERED_RUBBLE, "rubble_stone", [0x85, 0x7C, 0x70], 0.95);
-static WEATHERED_BRICK: StructureMaterial = material("brick_painted", [0x8A, 0x4B, 0x3B], 0.9);
-static BRICK: StructureMaterial = wall(&WEATHERED_BRICK, "brick", [0x8A, 0x4B, 0x3B], 0.9);
+static RUBBLE: StructureMaterial = wall(&RUBBLE_SCAN, "rubble_stone", [0x85, 0x7C, 0x70], 0.95);
+static BRICK: StructureMaterial = wall(&BRICK_SCAN, "brick", [0x8A, 0x4B, 0x3B], 0.9);
 
 static GREY_PAINT: StructureMaterial = material("bridge_railing_grey", [0x8F, 0x96, 0x98], 0.6);
 static GREEN_PAINT: StructureMaterial = material("bridge_steel_green", [0x7C, 0x9A, 0x80], 0.6);
@@ -99,24 +135,37 @@ pub fn walls(masonry: Masonry) -> &'static StructureMaterial {
         Masonry::Stone => &STONE,
         Masonry::Rubble => &RUBBLE,
         Masonry::Brick => &BRICK,
+        Masonry::Shotcrete => &SHOTCRETE,
+        Masonry::RockBlocks => &ROCK_BLOCKS,
+        Masonry::DarkBrick => &DARK_BRICK,
+        Masonry::Rock => &ROCK,
     }
 }
 
-/// The inside of a tunnel: darker, and without the marks of the rain.
+/// The inside of a tunnel, without the marks of the rain.
 pub fn lining(masonry: Masonry) -> &'static StructureMaterial {
     match masonry {
-        Masonry::Concrete => &CONCRETE_LINING,
-        Masonry::Stone => &STONE_LINING,
-        Masonry::Rubble => &RUBBLE_LINING,
-        Masonry::Brick => &BRICK_LINING,
+        Masonry::Concrete => &CONCRETE_SCAN,
+        Masonry::Stone => &CUT_STONE_SCAN,
+        Masonry::Rubble => &RUBBLE_SCAN,
+        Masonry::Brick => &BRICK_SCAN,
+        Masonry::Shotcrete => &SHOTCRETE_SCAN,
+        Masonry::RockBlocks => &ROCK_BLOCKS_SCAN,
+        Masonry::DarkBrick => &DARK_BRICK_SCAN,
+        Masonry::Rock => &ROCK_SCAN,
     }
 }
 
 /// Of the copings, and of the rings around arches.
 pub fn trim(masonry: Masonry) -> &'static StructureMaterial {
     match masonry {
-        Masonry::Concrete => &CONCRETE,
-        Masonry::Stone | Masonry::Rubble | Masonry::Brick => &DRESSED_STONE,
+        Masonry::Concrete | Masonry::Shotcrete => &CONCRETE,
+        Masonry::Stone
+        | Masonry::Rubble
+        | Masonry::RockBlocks
+        | Masonry::Brick
+        | Masonry::DarkBrick
+        | Masonry::Rock => &DRESSED_STONE,
     }
 }
 

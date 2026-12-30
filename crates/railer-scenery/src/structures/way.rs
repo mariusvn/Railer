@@ -39,6 +39,7 @@ pub static OPEN: StructureMaterial = StructureMaterial {
     roughness: 1.0,
     weathered: None,
     driven: None,
+    tile: None,
 };
 
 impl Way {

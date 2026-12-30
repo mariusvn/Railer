@@ -67,7 +67,7 @@ pub fn joints_of(object: &PlacedObject) -> Vec<TunnelJoint> {
                 outward: level(path[last] - path[last - 1]),
                 size: portal.end_of_lining(),
                 shape: portal.shape,
-                masonry: portal.masonry,
+                masonry: portal.lining_masonry(),
                 lining: path.iter().copied().map(plan).collect(),
                 covered: path_length(&portal.path),
             }]

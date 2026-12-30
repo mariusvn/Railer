@@ -101,9 +101,17 @@ pub enum PierKind {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum Masonry {
     Concrete,
+    /// Sprayed on the rock.
+    Shotcrete,
+    /// Cut in regular courses.
     Stone,
     Rubble,
+    /// Large, with a rough face.
+    RockBlocks,
     Brick,
+    DarkBrick,
+    /// Left as it was dug.
+    Rock,
 }
 
 /// Of the steel parts and of the railings.
@@ -200,6 +208,9 @@ pub struct TunnelPortal {
     pub height: f64,
     pub foot: f64,
     pub masonry: Masonry,
+    /// Of the lining. The same as the face by default.
+    #[serde(default)]
+    pub lining: Option<Masonry>,
     #[serde(default)]
     pub wing_walls: WingWalls,
 }
@@ -428,6 +439,10 @@ impl TunnelPortal {
             height: self.opening_height,
             offset: self.opening_offset,
         }
+    }
+
+    pub fn lining_masonry(&self) -> Masonry {
+        self.lining.unwrap_or(self.masonry)
     }
 
     pub fn end_of_lining(&self) -> TunnelSize {

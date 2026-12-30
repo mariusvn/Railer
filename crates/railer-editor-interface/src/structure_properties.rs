@@ -38,11 +38,15 @@ pub const STYLES: [&str; 6] = [
     "Steel truss",
     "Arches",
 ];
-const MASONRY: [(Masonry, &str); 4] = [
+const MASONRY: [(Masonry, &str); 8] = [
     (Masonry::Concrete, "Concrete"),
-    (Masonry::Stone, "Stone"),
+    (Masonry::Shotcrete, "Sprayed concrete"),
+    (Masonry::Stone, "Cut stone"),
     (Masonry::Rubble, "Rubble"),
-    (Masonry::Brick, "Brick"),
+    (Masonry::RockBlocks, "Rock blocks"),
+    (Masonry::Brick, "Red brick"),
+    (Masonry::DarkBrick, "Dark brick"),
+    (Masonry::Rock, "Bare rock"),
 ];
 const PAINTS: [(Paint, &str); 5] = [
     (Paint::Grey, "Grey"),
@@ -386,6 +390,11 @@ fn show_portal(fields: &mut Fields<'_>, portal: &mut TunnelPortal) -> Option<f64
     fields.show_heading("Lining");
     let length = format!("{:.1}", path_length(&portal.path));
     let length = fields.show_number("Length", &length, "m", true);
+    let mut lining = portal.lining_masonry();
+    choose(fields, "Lined with", &mut lining, &MASONRY);
+    if lining != portal.lining_masonry() {
+        portal.lining = Some(lining);
+    }
     let is_same = portal.lining_end.is_none();
     if let Some(is_same) = fields.show_check("Same size at its end", is_same, "") {
         portal.lining_end = (!is_same).then(|| portal.opening());

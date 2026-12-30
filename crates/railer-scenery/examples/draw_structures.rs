@@ -104,6 +104,14 @@ fn read_sheets() -> Sheets {
         "brick",
         "crossing_road",
         "crossing_panel",
+        "masonry_concrete",
+        "masonry_shotcrete",
+        "masonry_cut_stone",
+        "masonry_rubble",
+        "masonry_rock_blocks",
+        "masonry_brick",
+        "masonry_dark_brick",
+        "masonry_rock",
     ] {
         let folder = Path::new("build/weathering").join(name);
         if let Ok(picture) = image::open(folder.join("mesh_Default_BaseColor_1024.png")) {

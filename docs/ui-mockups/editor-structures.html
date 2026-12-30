@@ -139,14 +139,14 @@
 const element = id => document.getElementById(id);
 const types = { under: "Bridge under the line", over: "Bridge over the line", crossing: "Level crossing", wall: "Retaining wall", tunnel: "Tunnel mouth", inside: "Tunnel" };
 const styles = ["Concrete slab", "Concrete beams", "Steel girders", "Steel trough", "Steel truss", "Arches"];
-const materials = ["Concrete", "Stone", "Rubble", "Brick"], railings = ["None", "Rails", "Balusters", "Solid wall"], paints = ["Grey", "Green", "Blue", "Rust", "White"], wings = ["None", "In line", "Splayed"];
+const materials = ["Concrete", "Sprayed concrete", "Cut stone", "Rubble", "Rock blocks", "Red brick", "Dark brick", "Bare rock"], railings = ["None", "Rails", "Balusters", "Solid wall"], paints = ["Grey", "Green", "Blue", "Rust", "White"], wings = ["None", "In line", "Splayed"];
 const defaults = {
-  under: { style: "Concrete slab", length: 9.6, left: 5.4, right: 3.6, start: 28, end: 28, isSame: true, thickness: 0.55, below: 5.2, rise: 50, truss: 5, piers: 0, pierKind: "Wall", pierThickness: 0.8, material: "Stone", wing: "In line", railing: "Rails", paint: "Grey" },
+  under: { style: "Concrete slab", length: 9.6, left: 5.4, right: 3.6, start: 28, end: 28, isSame: true, thickness: 0.55, below: 5.2, rise: 50, truss: 5, piers: 0, pierKind: "Wall", pierThickness: 0.8, material: "Cut stone", wing: "In line", railing: "Rails", paint: "Grey" },
   over: { style: "Concrete beams", length: 42, left: 5, right: 5, footLeft: 1.4, footRight: 1.4, start: 28, end: 28, isSame: true, thickness: 1, height: 7.2, rise: 30, truss: 1.6, piers: 2, pierKind: "Columns", pierThickness: 0.8, material: "Concrete", wing: "In line", railing: "Balusters", paint: "Green", screens: true },
   crossing: { width: 6, before: 12, after: 12, hut: "Before the tracks, left" },
   wall: { length: 46, height: 3.4, material: "Rubble", pilasters: 5, railing: "Rails", paint: "Grey" },
-  tunnel: { shape: "Vault", width: 8.4, height: 6.6, offset: 0, isSame: true, endWidth: 8.4, endHeight: 6.6, endOffset: 0, faceWidth: 13, faceHeight: 9, lining: 24, material: "Stone", wing: "Splayed" },
-  inside: { shape: "Vault", material: "Stone", spacing: 50, point: "3, at 100 m", width: 11, height: 7.4, offset: 0.8 },
+  tunnel: { linedWith: "Cut stone", shape: "Vault", width: 8.4, height: 6.6, offset: 0, isSame: true, endWidth: 8.4, endHeight: 6.6, endOffset: 0, faceWidth: 13, faceHeight: 9, lining: 24, material: "Cut stone", wing: "Splayed" },
+  inside: { shape: "Vault", material: "Cut stone", spacing: 50, point: "3, at 100 m", width: 11, height: 7.4, offset: 0.8 },
 };
 let state = "under", type = "under", values, fit = "good", scale = 13;
 
@@ -292,7 +292,7 @@ function showProperties() {
     section("Tracks", value("Track 1", "at 62° to the road, level") + value("Track 2", "at 62° to the road, level")) + section("Equipment", value("Barriers", "Two half barriers") + choice("Relay hut", "hut", ["Before the tracks, left", "Before the tracks, right", "After the tracks, left", "After the tracks, right", "None"]));
   if (type === "wall") content = section("Wall", value("Length", `${values.length.toFixed(1)} m`) + number("Height", "height") + choice("Material", "material", materials) + number("Pilasters every", "pilasters", "m", 1)) + section("Finish", choice("Railing", "railing", railings) + choice("Paint", "paint", paints));
   if (type === "tunnel") content = section("Opening", choice("Shape", "shape", ["Vault", "Square"]) + number("Width", "width") + number("Height", "height") + number("Middle to the left", "offset")) +
-    section("Lining", number("Length", "lining", "m", 1) + check("", "isSame", "Same size at its end") + (values.isSame ? "" : number("End width", "endWidth") + number("End height", "endHeight") + number("End to the left", "endOffset"))) + section("Face", number("Face width", "faceWidth") + number("Face height", "faceHeight") + choice("Material", "material", materials) + choice("Wing walls", "wing", wings));
+    section("Lining", number("Length", "lining", "m", 1) + choice("Lined with", "linedWith", materials) + check("", "isSame", "Same size at its end") + (values.isSame ? "" : number("End width", "endWidth") + number("End height", "endHeight") + number("End to the left", "endOffset"))) + section("Face", number("Face width", "faceWidth") + number("Face height", "faceHeight") + choice("Material", "material", materials) + choice("Wing walls", "wing", wings));
   if (type === "inside") content = section("Tunnel", value("Length", "200.0 m") + choice("Shape", "shape", ["Vault", "Square"]) + choice("Material", "material", materials)) +
     section("Size", number("A point every", "spacing", "m", 0) + choice("Point", "point", ["All", "1, at 0 m", "2, at 50 m", "3, at 100 m", "4, at 150 m", "5, at 200 m"]) + number("Width", "width") + number("Height", "height") + number("Middle to the left", "offset"));
   const actions = `${type === "wall" ? "" : `<button ${isMoved ? `class="primary"` : ""}>Fit again</button>`}<button>Delete<span class="key">Del</span></button>`;
