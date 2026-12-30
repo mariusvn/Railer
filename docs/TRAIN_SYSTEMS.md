@@ -2,7 +2,7 @@
 
 Goal: each train brings **its own simulation**, made of its own classes (battery, breakers, compressor, tanks...). The game only knows a contract. Opening the breaker of the compressor then has consequences because the machinery is simulated, not because a line of the game says so.
 
-This page lists the work on the **game side**, from a reading of the code on 2026-12-28. Steps A to D are written, see [Order of work](#order-of-work); the "Today" paragraphs describe the code before them, and authors read [TRAIN_AUTHORING.md](TRAIN_AUTHORING.md). The systems of the Z 27500 themselves come later, in the module of that train: see [vehicles/z27500-systems.md](vehicles/z27500-systems.md). That research changed this page: several pipes, forces by group of wheels, and sand.
+This page lists the work on the **game side**, from a reading of the code on 2026-12-28. Steps A to D are written, see [Order of work](#order-of-work); the "Today" paragraphs describe the code before them, and authors read [TRAIN_AUTHORING.md](TRAIN_AUTHORING.md). The systems of the Z 27500 are written too, in the module of that train, `crates/railer-z27500`: see [vehicles/z27500-systems.md](vehicles/z27500-systems.md). That research changed this page: several pipes, forces by group of wheels, and sand.
 
 ## Decisions
 
@@ -246,7 +246,7 @@ Two consequences for the game:
 - **B is the risky step**: it touches the physics, the cab, the sounds and the API at once. No new system is added during it.
 - The real systems of the Z 27500 (electricity, air, safety loops) can start after C, without waiting for D: steps Z1 to Z5 of [their plan](vehicles/z27500-systems.md).
 - The module of the Z 27500 is born with step Z1. Until it can replace the simple simulation, the game keeps the simple one, so it stays playable all along.
-- Stage 9, AI traffic, only needs the common controls and the simple version: it can start after B, without waiting for the detailed Z 27500.
+- Stage 9, AI traffic, only needs the common controls and the simple version. It is done, see [TRAFFIC.md](TRAFFIC.md).
 
 ## Left out for now
 

@@ -2,14 +2,17 @@
 
 Train simulator in Rust with a homemade engine. First playable target: **free driving** on a real line in Occitanie, with a real TER train.
 
+**Where it is, on 2026-12-30.** Stages 1 to 6 are done. Stage 7 only lacks its last gate, v0.1. Stages 8 (signals) and 9 (AI traffic) were done before that release, and so was the track of the whole line, 304 km from Avignon to Port-Bou. Next come activities, stage 10. Details in [ROADMAP.md](ROADMAP.md).
+
 ## Decisions
 
 | Topic | Choice |
 |---|---|
 | First version | Free driving |
 | Base line | Avignon - Port-Bou, highly detailed between Nîmes, Montpellier and Sète |
-| First section | Vic-Mireval - Frontignan - Sète, about 14 km (proposed) |
-| Rolling stock | Occitanie TER trainsets, starting with the Z 27500 (proposed) |
+| First section | Vic-Mireval - Frontignan - Sète, about 14 km |
+| Rolling stock | Occitanie TER trainsets, starting with the Z 27500 |
+| Other trains | Same rules as the player. The author of a train chooses the version that the AI drives |
 | Switches | They follow the planned path; the player does not throw them |
 | Routes | Made by us in a homemade editor, from real data |
 | Data sources | France ships by default, anyone can add their own |
@@ -82,7 +85,9 @@ Git LFS works on a public repository, but the free tier stops at 10 GiB of stora
 | RTX 4090, 1440p | 144 fps |
 | Graphics memory | fits a card with 8 GB |
 
-With no mid-range card at hand, the working rule is: **at most 4 ms of GPU time per frame, at 1080p on the RTX 4090**. This assumes the 4090 is about four times faster, to be confirmed on a real card before v0.1. Expensive effects are adjustable. The time of each pass is shown in game from batch R1 on.
+With no mid-range card at hand, the working rule is: **at most 4 ms of GPU time per frame, at 1080p on the RTX 4090**. This assumes the 4090 is about four times faster, to be confirmed on a real card before v0.1. Expensive effects are adjustable. The time of each pass is shown in game.
+
+**Measure without the Vulkan validation**, with `WGPU_VALIDATION=0` or a release build. A development build loads it when the Vulkan SDK is installed, and its cost falls on the processor: on 2026-12-30, 21 to 41 ms per frame at Sète for about 8 ms on the graphics card, solved by this variable.
 
 ## Architecture
 
@@ -91,6 +96,8 @@ A Cargo workspace. The libraries that know nothing of the game:
 - `railer-sim`: track, trains, brakes, signals. No GPU, audio or window dependency. Testable without a screen.
 - `railer-train`: the contract between the game and the simulation of a train. Depends on neither.
 - `railer-train-parts`: parts to build the simulation of a train from, with a simple train described by data. Depends on the contract only.
+- `railer-train-wasm`: loads the trains made by others, as WASM.
+- `railer-z27500`: the systems of the Z 27500.
 - `railer-import`: library that downloads and converts real data for the editor. The simulation never depends on it, and the game only through the editor.
 
 The game itself, each crate using only those above it. They are small so that a change compiles again quickly:
@@ -129,15 +136,15 @@ Three levels, from the simplest to the most powerful:
 
 1. **Through data, without coding.** Routes, trains, consists, data sources, a country's signalling rules: `.ron` files.
 2. **Through a Rust module.** One folder per topic (`track`, `brakes`, `traction`, `signals`, `weather`...). Adding a module means creating its folder and adding **one line** to the module list.
-3. **Through external mods, after 1.0.** Code loaded without recompiling, probably WASM, isolated from the rest. Not before, because it needs a stable interface. **Exception: trains**, whose own simulation is loaded as WASM earlier, through the contract of [TRAIN_SYSTEMS.md](TRAIN_SYSTEMS.md).
+3. **Through external mods, after 1.0.** Code loaded without recompiling, probably WASM, isolated from the rest. Not before, because it needs a stable interface. **Exception: trains**, whose own simulation is already loaded as WASM, see [TRAIN_AUTHORING.md](TRAIN_AUTHORING.md).
 
 Module rules:
 
 - A module reads and modifies `World`, and sends events. **It never calls another module directly.**
 - Modules run in list order, always the same: same situation, same result.
-- A module's interface only contains functions that are already used. It is written in stage 2, when two modules exist, not before.
+- A module's interface only contains functions that are already used.
 
-**A train is an assembly of equipment.** `vehicle.ron` lists the equipment with its settings, for example `ElectricTraction`, `AirBrake`, `Pantograph`. Each piece of equipment is a Rust file that receives the controls and returns a force or a state. Adding steam means adding equipment, without touching existing trains.
+**A train is an assembly of equipment.** `vehicle.ron` lists the equipment with its settings, for example `ElectricTraction`, `AirBrake`, `Pantograph`. Each piece of equipment is a Rust file that receives the controls and returns a force or a state. Adding steam means adding equipment, without touching existing trains. A train can also bring its own simulation instead, as the Z 27500 does: see [TRAIN_SYSTEMS.md](TRAIN_SYSTEMS.md).
 
 ### Controlling the game remotely
 
@@ -168,10 +175,13 @@ content/                              in git
   routes/<route>/track.ron            layout, profile, switches, speeds, signals
   routes/<route>/scenery.ron          placed objects, buildings and vegetation areas the author changed
   routes/<route>/services.ron         services: trains, stations in order, frequency and busy hours
-  vehicles/<vehicle>/vehicle.ron      mass, resistance, traction, brakes, sounds
+  vehicles/<vehicle>/vehicle.ron      mass, resistance, traction, brakes, sounds, version for the AI
   consists/<consist>.ron              ordered list of vehicles
   packs.json                          expected archives: version, size, SHA-256
   sources/<country>.ron               data sources
+  signalling/                         signalling rules of a country
+  surfaces.ron                        surface of each material name
+trains/<train>/                       trains made by others: data, models, simulation.wasm
 content-packs/                        outside git
   routes/<route>/terrain/             elevation tiles
   routes/<route>/cache/               slow results, computed again when a source changes
@@ -313,6 +323,15 @@ Starting budget, to be adjusted after measurement: 100,000 triangles for a train
 
 Tasks, dependencies, critical path and parallel work are in [ROADMAP.md](ROADMAP.md).
 
+| Stage | State |
+|---|---|
+| 1 to 6 | Done |
+| 7. Rendering polish | Done, except the gate of v0.1: performance on a mid-range card, installer |
+| 8. Signals | Done, on the whole line |
+| 9. AI traffic | Done, but for the opinion of the user after a drive: sounds, busy stations |
+| 10. Activities | Next |
+| 11. Other rolling stock | To do |
+
 ### Towards v0.1, free driving
 
 1. **Foundation.** Workspace, licences, window, wgpu, free camera, glTF loading, ground and sun. Control API: list of commands, state, screenshot, camera, quit. A simple wagon goes through the whole text-to-cad then Blender pipeline.
@@ -334,12 +353,14 @@ Tasks, dependencies, critical path and parallel work are in [ROADMAP.md](ROADMAP
 
 ### The full line
 
-It grows in parallel with the next stages: Sète - Montpellier, then Montpellier - Nîmes, in high detail. After that, Nîmes - Avignon and Sète - Port-Bou, in normal detail.
+The track, the platforms, the signals and the landscape are done from Avignon to Port-Bou, 304 km. High detail is meant for Nîmes - Montpellier - Sète, normal detail for the rest.
+
+Left: every model from Narbonne to Port-Bou, with its 21 level crossings, and part of the ordinary bridges elsewhere. The generated structures are made for these, but none is placed on the line yet. The yards are missing too. See [ROADMAP.md](ROADMAP.md#after-stage-7).
 
 ### Towards the main Open Rails features
 
 8. **Signals.** Import, block sections, routes, interlocking, rules described as data to welcome other countries, speeds, on-board speed control. An occupied switch cannot move.
-   Before stage 9: a world that outlives the trips, and a cab change that never turns the train. See [PERSISTENT_WORLD.md](PERSISTENT_WORLD.md).
+   Then a world that outlives the trips, and a cab change that never turns the train. See [PERSISTENT_WORLD.md](PERSISTENT_WORLD.md).
 9. **AI traffic and timetables.** Automatic driving, route reservation, deadlocks, timetable, dispatcher map. See [TRAFFIC.md](TRAFFIC.md).
 10. **Activities.** Objectives, stops, coupling and uncoupling, events, evaluation, save and resume.
 11. **Other rolling stock.** Régio 2N, Régiolis and diesel mode, then freight, steam and vacuum brakes.
@@ -350,19 +371,19 @@ The larger ideas, such as a career on a whole network, are in [IDEAS.md](IDEAS.m
 
 Switches thrown by the player, external mods and ECS (after 1.0), multiplayer, VR, replay, turntables, rack railways, ETCS, ray tracing, DLSS.
 
-An option that divides the resolution of the textures by two, only if the game ever needs more than 8 GB of graphics memory (3.8 GB measured on the first section on 2026-12-27).
+An option that divides the resolution of the textures by two, only if the game ever needs more than 8 GB of graphics memory (5.5 GB measured at Sète on the whole line, at Ultra in 2560 x 1369, on 2026-12-30).
 
 ## Risks
 
 | Risk | Answer |
 |---|---|
-| Scope of the project | v0.1 on 14 km, a single trainset, nothing from stage 8 onwards before that |
-| The editor becomes a project of its own | Six functions, and nothing else before Frontignan - Sète has been driven |
+| Scope of the project | A single trainset until v0.1. The rule "nothing from stage 8 before v0.1" was not kept: signals and traffic came first, and the release is still to be made |
+| The editor becomes a project of its own | Six functions first. Terrain layers and structures came once Frontignan - Sète had been driven |
 | Rights on trains, liveries and stations | Neutral livery, no logo, permission requests before publication |
 | Module interface too complicated too early | Only functions already in use, written from two real modules |
 | Technical data or sounds that cannot be found | Data sheet written before the model, estimated values flagged |
 | Signals and curves date from 2018 | Cross-check with OSM, aerial photos and site visits |
-| Performance on common cards | 4 ms budget tracked from batch R1, test on a mid-range card before v0.1 |
+| Performance on common cards | 4 ms budget, test on a mid-range card before v0.1, still to be done |
 | Poor UV unwrapping on CAD parts | Repeating materials, to be judged on the stage 1 wagon |
 | Rails and catenary flickering in the distance | Minimum on-screen thickness, filtered reflections, automatic flicker test |
 | Rendering absorbs all the project's time | Four batches with a measured end, no experimental technique before v0.1 |

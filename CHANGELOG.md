@@ -18,6 +18,8 @@ First version, being tested.
 - Real walls on bridges, retaining walls, tunnels and their mouths, from free scans: cast or sprayed concrete, cut stone, rubble, rock blocks, red or dark brick, bare rock. No repetition is seen along a tunnel, and the lining of a mouth can differ from its face.
 - Tunnels drawn along the track in the route editor, as a vault or square, with their own width, height and middle at regular points. They join the lining of the tunnel mouths, and follow them when they change.
 - The 3D view of the editor comes up to 2 m from what the pointer shows, bridges included.
+- Real signals of the line: block sections, routes, interlocked switches, signal repetition and KVB speed control.
+- Change cab at the end of a trip and leave for the next one, without loading again: the clock, the signals and the train stay as they are.
 - Other trains on the line: they follow the services of the route, stop, meet, wait for one another and turn back, under a dispatcher that plans them so that none blocks another. The menu offers no traffic, light, normal or heavy.
 - Map of the trains on the line, live, with their timetable, how late they are and what they wait for.
 - Photo mode.

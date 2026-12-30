@@ -1,6 +1,6 @@
 # Persistent world and cab change
 
-Done and checked on 2026-12-29, but for a drive by the user: see [what was checked](#what-was-checked). The plan was audited against the code and the track files, then approved with the mockup [next-trip.html](ui-mockups/next-trip.html). It comes before stage 9 of the [plan](PLAN.md), AI traffic, which builds on it.
+Done and checked on 2026-12-29, but for a drive by the user: see [what was checked](#what-was-checked). The plan was audited against the code and the track files, then approved with the mockup [next-trip.html](ui-mockups/next-trip.html). Stage 9 of the [plan](PLAN.md), [AI traffic](TRAFFIC.md), was built on it since. The audit below describes the code before this work.
 
 *Done when*: on `vic_mireval_sete`, a trip from one station to another, a cab change, then a trip back, without a loading screen. The train stays where it stopped, the clock goes on, and the signals never start again from nothing. The same there and back also passes without the game on `avignon_narbonne`.
 
@@ -46,16 +46,16 @@ Yes. What was checked in the code:
 
 | Need of the career | With this plan | Still missing, and where |
 |---|---|---|
-| Ask for any journey, even empty | Yes: a trip from where the train stands | Places without a platform, such as yards and depots: stage 9 |
-| Trains that never vanish | Yes: the world goes on | Where trains enter and leave the network: stage 9 |
-| Timetable made on request, that fits the trains already there | The permission and the reserved ways are the base | A search for a free slot in time: stage 9 |
+| Ask for any journey, even empty | Yes: a trip from where the train stands | Places without a platform, such as yards and depots: not planned |
+| Trains that never vanish | Yes: the world goes on | AI trains enter and leave out of sight. Real places for it, such as depots: not planned |
+| Timetable made on request, that fits the trains already there | The permission and the reserved ways are the base | Done for the AI trains, see [TRAFFIC.md](TRAFFIC.md). For the player, its screen |
 | Turn back at a terminus | Yes, player and AI alike | - |
 | Drive another train | Ready in the simulation: a number to change | Its screen, later |
 | A network rather than a line | Tracks already are a graph | The whole track is on the graphics card today: it will have to be loaded by areas. Content of each branch |
 | **Freight** | A locomotive can change cab | **It cannot go round its wagons without coupling and uncoupling**, planned at stage 10. To do before freight missions |
 | Save a career | All the state is in the world, in plain data | The file itself: stage 10 |
 
-The simulation of a simple train costs 0.27 µs per vehicle and per step of 10,000 µs, without the track part. So all the trains of the network may well be simulated in full, with no simplified mode for those far away. To measure at the start of stage 9, before writing one.
+The simulation of a simple train costs 0.27 µs per vehicle and per step of 10,000 µs, without the track part. So all the trains of the network can be simulated in full, with no simplified mode for those far away: measured since, see [TRAFFIC.md](TRAFFIC.md#cost-of-many-trains).
 
 ## Design
 
@@ -66,7 +66,7 @@ The simulation of a simple train costs 0.27 µs per vehicle and per step of 10,0
 - Path search: a kilometre against the usual direction counts for ten. The usual direction comes from the signals, as in the interlocking today. A track without known direction costs the same both ways.
 - A new trip keeps the sections under the train. Routes ahead are released only when the new way does not use them. Switches move at their normal speed: only a train placed from outside finds them in place.
 - A departure without a protected signal before the first switch asks for a permission.
-- Each trip gets its times at each station, from the limits of the line and the speed of the train. The AI traffic will use the same ones.
+- Each trip gets its times at each station, from the limits of the line and the speed of the train. The AI traffic uses the same ones.
 - The clock and the weather go on. Another train, or another route, still goes through the launcher and makes a new world.
 
 ### Active cab
@@ -192,7 +192,7 @@ Known limits:
 
 ## Left out for now
 
-Walking, leaving the train, saving to disk, coupling and uncoupling, driving another train of the world, AI, money and missions.
+Walking, leaving the train, saving to disk, coupling and uncoupling, driving another train of the world, money and missions. AI trains came since, see [TRAFFIC.md](TRAFFIC.md).
 
 ## Updating this roadmap
 

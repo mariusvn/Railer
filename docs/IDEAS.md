@@ -42,8 +42,9 @@ Most train simulators have no progression. You choose a trip, you drive it, and 
 | Need | For | State |
 |---|---|---|
 | World that outlives the trips, next trip, cab change | Everything | Done, see [PERSISTENT_WORLD.md](PERSISTENT_WORLD.md) |
-| AI driver, dispatcher, generated timetables | Living traffic, missions | Stage 9 of the plan |
-| Depots, and edges where trains enter | Living traffic | To plan with stage 9 |
+| AI driver, dispatcher, generated timetables | Living traffic, missions | Done, see [TRAFFIC.md](TRAFFIC.md) |
+| Any journey asked for by the player, through the same planner | Missions | Screen to be made |
+| Depots, and edges where trains enter | Living traffic | Not planned. For now trains appear and leave out of sight of the player |
 | Coupling and uncoupling | Freight: a locomotive has to go round its wagons | Stage 10 |
 | Save and resume | Career | Stage 10 |
 | More rolling stock | Career, varied traffic | Stage 11 |
@@ -52,6 +53,6 @@ Most train simulators have no progression. You choose a trip, you drive it, and 
 
 ## Open questions
 
-- Where does the network grow first from Avignon - Narbonne?
+- Where does the network grow first from Avignon - Port-Bou?
 - Real distances take real time: does a long mission need a way to skip or speed up a part of it?
 - Is there a free mode beside the career, with every train available?

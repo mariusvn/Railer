@@ -1,10 +1,12 @@
 # Signals
 
-Stage 8 of the [plan](PLAN.md): import, block sections, routes, interlocking, speeds and on-board speed control. This page is the contract between the simulation, the import, the models, the rendering and the interface.
+Stage 8 of the [plan](PLAN.md), done: import, block sections, routes, interlocking, speeds and on-board speed control. This page is the contract between the simulation, the import, the models, the rendering and the interface.
 
 Everything here is our own implementation from public descriptions. No code is copied from GPL or AGPL projects.
 
 ## What the line has
+
+This is the first section, Vic-Mireval - Sète, on which it was all written. The other routes have their signals too, laid the same way.
 
 From the SNCF copy of September 2018 (`sncf_signals_2018` in `content/sources/france.ron`), between KP 90 and 106 of line 810000. Increasing kilometre points go to Sète.
 

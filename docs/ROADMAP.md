@@ -22,11 +22,11 @@ How the work of [PLAN.md](PLAN.md) is split, what is done, what blocks what, and
 
 What "done" does not cover yet:
 
-- **Keyboard, mouse and gamepad**: the user has played a first time and asked for the look rework (tasks L1 to L5). Everything since was checked through the control API only, clicks on the new cab included.
+- **Keyboard, mouse and gamepad**: the user has played a first time and asked for the look rework (tasks L1 to L5). Most of what came since was checked through the control API only, clicks on the new cab included.
 - **The editor** lays, edits, saves and test drives, and its interface was compared with the mockups on screen. Every tool was used through the control API, not with a mouse.
 - **Rain, night and reflections** were looked at in the game, but their light levels are estimates.
 - **Sounds** are synthesised. Those of the train were judged good enough for now by the user. Those of the rain and the wipers have only been measured, never listened to.
-- **Frame rate** holds on the RTX 4090. The Low and Medium levels are estimates: nothing has been measured on a mid-range card (U7). The game takes about 4 GB of graphics memory, for a target of 8 GB.
+- **Frame rate** holds on the RTX 4090. The Low and Medium levels are estimates: nothing has been measured on a mid-range card (U7). The game takes 5.5 GB of graphics memory at Ultra in 2560 x 1369 at Sète, on the whole line, for a target of 8 GB. Development builds are much slower when the Vulkan validation is loaded, see [PLAN.md](PLAN.md#performance).
 
 ![Gantt chart to v0.1](roadmap/gantt.svg)
 
@@ -103,7 +103,7 @@ Each stream owns its files. Two agents never edit the same stream's files at the
 
 ## What we need from the user
 
-These have no duration in the chart because the wait does not depend on us. None has been received yet. **The slow ones are photos, sounds and permission requests.**
+These have no duration in the chart because the wait does not depend on us. The first drive (U6) and some photos of Montpellier Saint-Roch have been received. **The slow ones are photos, sounds and permission requests.**
 
 <!-- generated:inputs -->
 | Input | What | Needed by | Without it |
@@ -248,23 +248,25 @@ None of them blocks the work: the last column says what happens in the meantime.
 | **G7** | GATE 7: v0.1, polish and performance targets | **in progress** | Gate | G6, Q3, Q4, Q5, Q6, Q7, Q9, K1, L2, L3, L4, L5 | 0h00 | 1h46 | **critical** |
 <!-- end:tasks -->
 
-## After v0.1
+## After stage 7
 
-Not estimated yet: these are split into tasks once v0.1 is done, with real figures.
+Part of this was done before v0.1, which is still to be released. The large pieces have a plan and a chart of their own.
 
 | Work | Needs | Can run in parallel with |
 |---|---|---|
-| Sète - Montpellier - Baillargues, in high detail: new route `baillargues_sete` ([survey](survey/baillargues-vic-mireval.md)). Done: 7 stations, signals tried with 316 simulated trips, 52 bridges, 4 level crossings, light under slabs and in tunnels. Left: a few buildings and pylons beside the line, false warnings of the editor on objects over the track | v0.1 | Everything below |
+| Sète - Montpellier - Baillargues, in high detail: new route `baillargues_sete` ([survey](survey/baillargues-vic-mireval.md)). Done: 7 stations, signals tried with 316 simulated trips, 52 bridges, 4 level crossings, light under slabs and in tunnels. Left: a few buildings and pylons beside the line, false warnings of the editor on objects over the track | - | Everything below |
 | Avignon - Nîmes - Montpellier - Sète - Narbonne, 196 km: new route `avignon_narbonne`, which keeps the tracks of `baillargues_sete` as they are ([Baillargues - Nîmes](survey/baillargues-nimes.md), [Nîmes - Avignon](survey/nimes-avignon.md), [Sète - Narbonne](survey/sete-narbonne.md)). Done: tracks, platforms, signals, landscape, finished models. Also done: 86 ordinary bridges between Nîmes and Avignon. Left: those of the other parts, yards, churches and other P2 to P5 objects of the surveys | the line above | Everything below |
 | Narbonne - Port-Bou, 108 km, in normal detail: added to the route `avignon_narbonne`, now 304 km and shown as Avignon - Port-Bou. Done: tracks, 30 platforms in 12 stations, signals, landscape, real trees and ground cover. Left: every model (station buildings, bridges, tunnel mouths), the 21 level crossings, yards | the line above | Everything below |
-| Stage 8: signals. Done on Vic-Mireval - Sète, see [SIGNALS.md](SIGNALS.md) | v0.1 | Lines, rolling stock |
-| Stage 9: AI traffic and timetables | Stage 8 | Lines, rolling stock |
-| Stage 10: activities, save and resume | Stage 8, and stage 9 for traffic | Lines, rolling stock |
+| Stage 8: signals. Done, on the whole line, see [SIGNALS.md](SIGNALS.md) | - | - |
+| Persistent world, cab change, next trip. Done, see [PERSISTENT_WORLD.md](PERSISTENT_WORLD.md) | Stage 8 | - |
+| Stage 9: AI traffic and timetables, with a live map. Done on `avignon_narbonne` and `vic_mireval_sete`, see [TRAFFIC.md](TRAFFIC.md). Left: a drive by the user to judge the sounds and the busy stations, and fewer departures given up at busy hours | Stage 8, persistent world | - |
+| Generated structures: bridges, level crossings, walls, tunnels and their mouths, with their tool in the editor. Done, see [PLAN.md](PLAN.md#hard-surface-models). Left: place them on the real line | - | Lines, rolling stock |
+| **Stage 10: activities, save and resume. Next** | Stages 8 and 9 | Lines, rolling stock |
 | Terrain layers in the editor: areas and 3D paths that change heights, ground materials and what stands there. Done, and used on the Avignon - Narbonne route, see [TERRAIN_LAYERS.md](TERRAIN_LAYERS.md) | - | Lines, rolling stock |
 | Smaller terrain, on disk and in video memory. Done, see [TERRAIN_MEMORY_PLAN.md](TERRAIN_MEMORY_PLAN.md) | - | Lines, rolling stock |
-| Stage 11: Régio 2N, Régiolis, then diesel, freight, steam | v0.1 | Lines, stages 8 to 10 |
+| Stage 11: Régio 2N, Régiolis, then diesel, freight, steam | - | Lines, stage 10 |
 
-The critical path is now AI traffic, then activities.
+The critical path is now v0.1 on one side, activities on the other.
 
 ## Updating this roadmap
 

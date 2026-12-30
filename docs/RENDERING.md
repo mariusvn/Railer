@@ -2,7 +2,9 @@
 
 Goal: an image that stands comparison with a photo taken at the same place, on the Nîmes - Sète line, without flicker, smooth on a mid-range card, and **without hitches up to 320 km/h**.
 
-The choices below come from publications and existing engines. **Nothing has been measured on our side yet**: every choice must be confirmed on our scenes, with our timings.
+The choices below came from publications and existing engines. The four batches are written, and the figures given with a date or a place are ours. **Nothing has been measured on a mid-range card yet.**
+
+Measure with `WGPU_VALIDATION=0` or a release build: the Vulkan validation of a development build slows the processor side down a lot, not the graphics card.
 
 ## What makes a train simulator hard
 
@@ -195,7 +197,7 @@ A material can also have textures of its own, for what is unique to an object: w
 
 ## Budget
 
-Reminder of the rule: **4 ms of GPU time at 1080p on the RTX 4090**, to aim for 60 fps on a mid-range card. Starting split, to be corrected as soon as we have measurements:
+Reminder of the rule: **4 ms of GPU time at 1080p on the RTX 4090**, to aim for 60 fps on a mid-range card. Starting split, never corrected since:
 
 | Item | ms |
 |---|---|
@@ -210,6 +212,8 @@ Reminder of the rule: **4 ms of GPU time at 1080p on the RTX 4090**, to aim for 
 | Temporal anti-aliasing | 0.15 |
 | Rest of post-processing | 0.25 |
 | **Total** | **4.00** |
+
+One measure to compare, on 2026-12-30 at Sète, outside, in clear weather, at **Ultra in 2560 x 1369**, so 1.7 times more pixels: 7.7 ms in all, of which surfaces and vegetation 3.1, reflections 1.1, shadows 0.8. High in 1080p is still to be measured on this line.
 
 When it rains, wet surfaces, falling drops and windows may take 0.5 ms more.
 

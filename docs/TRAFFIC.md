@@ -21,7 +21,7 @@ Left out: freight, which comes with its rolling stock, TGV, depots, breakdowns, 
 
 ## Audit
 
-Measured on 2026-12-30 with a throwaway program, on the 304 km of `avignon_narbonne`, in a release build.
+The state before this work. Measured on 2026-12-30 with a throwaway program, on the 304 km of `avignon_narbonne`, in a release build.
 
 ### Cost of many trains
 
@@ -183,7 +183,7 @@ On 2026-12-30, in the simulation:
 - The same situation gives the same result twice.
 - A step costs 12 to 17 µs with 15 trains.
 
-In the game, on `vic_mireval_sete`: a train placed on the move, that arrives on time at the other platform, seen from outside, from the cab and from close by. On `avignon_narbonne`, the map with twelve trains.
+In the game, on `vic_mireval_sete`: a train placed on the move, that arrives on time at the other platform, seen from outside, from the cab and from close by. On `avignon_narbonne`, the map with twelve trains, and 0.2 to 0.3 ms per frame for the whole simulation with them, in a development build.
 
 Known limits:
 

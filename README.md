@@ -1,6 +1,6 @@
 # Railer
 
-A train simulator written from scratch in Rust, with its own engine. You drive a regional electric trainset on a real line in the south of France, between Avignon, Nîmes, Montpellier, Sète and Narbonne, laid from open data.
+A train simulator written from scratch in Rust, with its own engine. You drive a regional electric trainset on a real line in the south of France, from Avignon to Nîmes, Montpellier, Sète, Narbonne, Perpignan and Port-Bou, laid from open data.
 
 ![A Z 27500 leaving Vic-Mireval](docs/images/train.jpg)
 
@@ -10,12 +10,15 @@ A train simulator written from scratch in Rust, with its own engine. You drive a
 ## What is in it
 
 - **Driving.** Traction, electric and air brakes, doors, pantograph, horn, wipers, all in a cab whose controls can be clicked. Adhesion drops on wet rails, and wheels slip or slide.
-- **A real line.** 196 km from Avignon to Narbonne, with 26 stations, about 356,000 buildings, vineyards, woods, lagoons and hills, placed from public data. Shorter routes cover parts of it.
+- **A real line.** 304 km from Avignon to Port-Bou, with 38 stations, buildings, fields, vineyards, woods, lagoons and hills, placed from public data. From Narbonne to Port-Bou, the stations have no building yet. Shorter routes cover parts of it.
+- **Signals.** The real ones of the line, with block sections, routes, signal repetition and the KVB speed control.
+- **Other trains.** They follow the services of the line, stop, meet and wait for one another, under a dispatcher that plans them. The menu sets how many there are, and a live map shows where they are and what they wait for.
+- **One trip after another.** At the end of a trip, change cab and leave again: the clock, the signals and the other trains go on.
 - **Weather and time.** Sun position by date and time, clouds and their shadows, fog, rain on the windscreen, night with lit stations.
 - **A route editor**, from the import of real data to the test drive. See [below](#the-route-editor).
 - **A photo mode**, with focus, aperture, time and weather.
 
-The line has its real signals, with block sections, routes, signal repetition and the KVB speed control. There are no other trains yet. The [plan](docs/PLAN.md) says what comes next, and the [roadmap](docs/ROADMAP.md) what is done.
+All trains are Z 27500 for now: there is no freight and no other series. The [plan](docs/PLAN.md) says what comes next, and the [roadmap](docs/ROADMAP.md) what is done.
 
 | | |
 |---|---|
@@ -34,9 +37,10 @@ It is part of the game: same rendering, and a test drive at any time.
 - **Profile (F6).** Gradients, bridges and tunnels, along the line and over the real ground.
 - **Terrain (F7).** Areas and 3D paths, stacked in layers and groups, that raise or level the ground, paint it, or clear grass, plants, buildings, objects or roads. The imported ground is never changed: hide or delete a layer and it comes back.
 - **Scenery (F8).** Stations and other models, buildings, plants by area, platforms, catenary.
+- **Structures.** Bridges, level crossings, retaining walls and tunnel mouths built from a few sizes, fitted to the road and the track under the pointer. Tunnels are drawn along the track. A list shows the structures that a route misses.
 - **Test drive (F9)** on the chosen path, without saving first.
 - **Checks.** A list of problems, such as a missing bridge or a switch that no signal protects, sometimes with a fix.
-- **Long routes.** Only a few kilometres around the camera are loaded, so 196 km stay smooth to edit.
+- **Long routes.** Only a few kilometres around the camera are loaded, so even a line of 196 km stays smooth to edit.
 - **Safe work.** Undo, automatic saves, and a backup of the previous version at each save.
 
 Terrain layers are described in [TERRAIN_LAYERS.md](docs/TERRAIN_LAYERS.md), the rest in the [plan](docs/PLAN.md#route-editor).
@@ -78,6 +82,12 @@ cargo run --release -p railer
 
 **Models, textures, sounds and terrain are not in this repository**, because of their size. Without them the game builds and starts, but the train is invisible, there is no sound, and the line has neither relief nor buildings. The scripts that make most of them are in [assets](assets), and the terrain comes from the import of the editor.
 
+Without `--release`, the game compiles faster but runs much slower. If the Vulkan SDK is installed, such a build also checks every graphics call, which slows it down a lot. To play without these checks:
+
+```powershell
+$env:WGPU_VALIDATION = "0"; cargo run -p railer
+```
+
 To open a route in the editor:
 
 ```powershell
@@ -101,7 +111,7 @@ cargo run --release -p railer -- --editor vic_mireval_sete
 | `crates/railer-train*`, `crates/railer-z27500` | Interface for trains made as WASM, and the systems of the Z 27500 |
 | `content` | Routes, vehicles and trains, as text files |
 | `assets` | Scripts that make the models, plants, textures and sounds |
-| `docs` | [Plan](docs/PLAN.md), [roadmap](docs/ROADMAP.md), [rendering](docs/RENDERING.md), [signals](docs/SIGNALS.md), [terrain layers](docs/TERRAIN_LAYERS.md), [terrain memory](docs/TERRAIN_MEMORY.md), [making a train](docs/TRAIN_AUTHORING.md), [packaging](docs/PACKAGING.md), survey of the line, interface mockups |
+| `docs` | [Plan](docs/PLAN.md), [roadmap](docs/ROADMAP.md), [rendering](docs/RENDERING.md), [signals](docs/SIGNALS.md), [AI traffic](docs/TRAFFIC.md), [persistent world](docs/PERSISTENT_WORLD.md), [terrain layers](docs/TERRAIN_LAYERS.md), [terrain memory](docs/TERRAIN_MEMORY.md), [making a train](docs/TRAIN_AUTHORING.md), [train systems](docs/TRAIN_SYSTEMS.md), [packaging](docs/PACKAGING.md), [ideas](docs/IDEAS.md), survey of the line, interface mockups |
 | `tools` | Packaging |
 
 To report a bug or help, see [CONTRIBUTING.md](CONTRIBUTING.md). Most of the code is written with Claude, Anthropic's AI model, under the rules in [CLAUDE.md](CLAUDE.md).
