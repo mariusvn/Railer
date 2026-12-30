@@ -1,5 +1,6 @@
 //! A train as the signals know it: the sections it stands on, and its way ahead.
 
+use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
 use super::places::TracksidePlaces;
@@ -12,6 +13,22 @@ use crate::train::{Train, is_same_place};
 /// two signals ahead, and each one depends on the next two.
 const DISPATCH_DISTANCE: f64 = 5000.0;
 const DISPATCH_SIGNAL_COUNT: usize = 4;
+
+/// What a save holds of a followed train: the rest comes again from its path.
+#[derive(Deserialize, Serialize)]
+pub struct SavedFollowedTrain {
+    path: Path,
+    front_distance: f64,
+    rear_distance: f64,
+    rear_section: usize,
+    front_section: usize,
+    next_signal: usize,
+    horizon: usize,
+    routes: Vec<Route>,
+    is_new: bool,
+    may_depart: bool,
+    has_driver: bool,
+}
 
 pub struct FollowedTrain {
     pub path: Path,
@@ -38,6 +55,8 @@ pub struct FollowedTrain {
     /// False after a new trip, until its way to the first protected signal is free: it then only
     /// keeps what is under it.
     pub may_depart: bool,
+    /// Without one, the train only keeps what is under it, for good.
+    pub has_driver: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -49,6 +68,7 @@ pub struct MetSignal {
 }
 
 /// From a protected signal to the next protected stop, past the shunting signals in between.
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Route {
     /// In `FollowedTrain::signals`. Once a train has passed it, the next shunting signal of the route.
     pub entry: usize,
@@ -112,12 +132,48 @@ impl FollowedTrain {
             routes: Vec::new(),
             is_new: true,
             may_depart: true,
+            has_driver: true,
+        }
+    }
+
+    pub fn save(&self) -> SavedFollowedTrain {
+        SavedFollowedTrain {
+            path: self.path.clone(),
+            front_distance: self.front_distance,
+            rear_distance: self.rear_distance,
+            rear_section: self.rear_section,
+            front_section: self.front_section,
+            next_signal: self.next_signal,
+            horizon: self.horizon,
+            routes: self.routes.clone(),
+            is_new: self.is_new,
+            may_depart: self.may_depart,
+            has_driver: self.has_driver,
+        }
+    }
+
+    /// `rebuild` is `from_path` on the same track.
+    pub fn from_saved(saved: SavedFollowedTrain, rebuild: impl Fn(Path) -> Self) -> Self {
+        Self {
+            front_distance: saved.front_distance,
+            rear_distance: saved.rear_distance,
+            rear_section: saved.rear_section,
+            front_section: saved.front_section,
+            next_signal: saved.next_signal,
+            horizon: saved.horizon,
+            routes: saved.routes,
+            is_new: saved.is_new,
+            may_depart: saved.may_depart,
+            has_driver: saved.has_driver,
+            ..rebuild(saved.path)
         }
     }
 
     /// False when the train was replaced, or moved from outside.
     pub fn is_same(&self, train: &Train) -> bool {
-        self.front_distance == train.previous_front_distance() && self.path == *train.travel_path()
+        self.front_distance == train.previous_front_distance()
+            && self.path == *train.travel_path()
+            && self.has_driver == train.has_driver()
     }
 
     /// Whether the train stayed in place and only its path changed, or its leading end.

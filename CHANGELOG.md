@@ -24,6 +24,10 @@ First version, being tested.
 - Real signals of the line: block sections, routes, interlocked switches, signal repetition and KVB speed control.
 - Change cab at the end of a trip and leave for the next one, without loading again: the clock, the signals and the train stay as they are.
 - Other trains on the line: they follow the services of the route, stop, meet, wait for one another and turn back, under a dispatcher that plans them so that none blocks another. The menu offers no traffic, light, normal or heavy.
+- Missions, taken in the world that runs: drive a service of the timetable, even one that another train was about to run, or move wagons in a yard. Each one ends with a report and a mark out of 100.
+- Trips are saved at any time, even while moving, and by themselves at each stop. Everything comes back as it was: trains, signals, traffic and clock.
+- Couple and uncouple: fetch wagons in a siding, pull or push them, and leave them elsewhere. Trains no longer go through one another.
+- Test yard: the depot of Nîmes with its many switches, to shunt.
 - Map of the trains on the line, live, with their timetable, how late they are and what they wait for.
 - Photo mode.
 - Full-screen dark menu: choice of the line, then of the trip on a map that pans and zooms, with the track, the platform and the door side of every station.

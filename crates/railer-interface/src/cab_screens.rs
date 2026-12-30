@@ -256,15 +256,17 @@ fn draw_information(painter: &Painter, rect: Rect, state: &GameState) {
     let unit_left = speed.right() + 4.0 * unit;
     write(unit_left, 50.0, Align2::LEFT_CENTER, "km/h", 9.0, DARK.text);
 
-    let next_stop = simulation
-        .trip()
-        .and_then(|trip| trip.next_stop(train.front_distance()));
-    let Some(stop) = next_stop else {
+    let next_platform = || {
+        let stop = simulation.trip()?.next_stop(train.front_distance())?;
+        let platform = simulation.world.track.platform(stop.platform);
+        let station = platform.map_or("?", |platform| platform.station.as_str());
+        Some((station, stop.end_distance - train.front_distance()))
+    };
+    let Some((station, distance_left)) = simulation.shunting_destination().or_else(next_platform)
+    else {
         return;
     };
-    let platform = simulation.world.track.platform(stop.platform);
-    let station = platform.map_or("?", |platform| platform.station.as_str());
-    let distance = format_distance(stop.end_distance - train.front_distance());
+    let distance = format_distance(distance_left.max(0.0));
     write(
         left,
         73.0,

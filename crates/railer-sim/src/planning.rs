@@ -1,5 +1,6 @@
 //! Looks for trips and runs on a copy of what the world knows, so that any thread can do it.
 
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 use anyhow::ensure;
@@ -22,7 +23,7 @@ pub(crate) struct Planning {
 }
 
 /// What a trip needs to know of a train that stands.
-#[derive(Clone)]
+#[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct PlannedTrain {
     pub id: TrainId,
     travel_path: Path,
@@ -33,7 +34,7 @@ pub(crate) struct PlannedTrain {
     has_other_cab: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct TripRequest {
     /// Platforms, any of which will do.
     pub destinations: Vec<PlatformId>,
@@ -65,8 +66,40 @@ impl PlannedTrain {
         }
     }
 
-    fn length(&self) -> f64 {
+    pub fn length(&self) -> f64 {
         self.front_distance - self.rear_distance
+    }
+
+    /// Looks both ways from where the train stands and takes the cheaper one; the present direction
+    /// when they are equal. Also tells whether the driver has to change cab for it.
+    pub fn either_way<T>(
+        &self,
+        find: impl Fn(StandingTrain) -> anyhow::Result<T>,
+        cost: impl Fn(&T) -> u64,
+    ) -> anyhow::Result<(T, bool)> {
+        let path = &self.travel_path;
+        let reversed = path.reversed();
+        let ahead = find(StandingTrain {
+            path,
+            rear_distance: self.rear_distance,
+            front_distance: self.front_distance,
+        });
+        let back = find(StandingTrain {
+            path: &reversed,
+            rear_distance: path.length() - self.front_distance,
+            front_distance: path.length() - self.rear_distance,
+        });
+        Ok(match (ahead, back) {
+            (Ok(ahead), Ok(back)) if self.has_other_cab && cost(&back) < cost(&ahead) => {
+                (back, true)
+            }
+            (Ok(ahead), _) => (ahead, false),
+            (Err(_), Ok(back)) => {
+                ensure!(self.has_other_cab, "this train has no cab at its other end");
+                (back, true)
+            }
+            (Err(error), Err(_)) => return Err(error),
+        })
     }
 }
 
@@ -161,6 +194,8 @@ impl Planning {
         start_seconds: f64,
     ) -> Option<FoundRun> {
         let dispatch = self.dispatch.as_ref()?;
+        let shunting_trip = trip.with_stop_at_shunting_end();
+        let trip = shunting_trip.as_ref().unwrap_or(trip);
         let settings = RunningSettings {
             maximum_speed_kilometres_per_hour,
             train_length: position.front_distance - position.rear_distance,
@@ -200,48 +235,22 @@ impl Planning {
         Some(FoundRun { run, planned })
     }
 
-    /// Looks both ways from where the train stands and takes the cheaper one; the present direction
-    /// when they are equal.
+    /// The cheaper of both ways, see `PlannedTrain::either_way`.
     fn shortest_trip(
         &self,
         train: &PlannedTrain,
         request: &TripRequest,
         destinations: &[PlatformId],
     ) -> anyhow::Result<PlannedTrip> {
-        let path = &train.travel_path;
-        let (front_distance, rear_distance) = (train.front_distance, train.rear_distance);
-        let reversed = path.reversed();
         let between: Vec<&str> = request
             .stations_between
             .iter()
             .map(String::as_str)
             .collect();
-        let find = |standing| Trip::find_onwards(&self.track, &standing, destinations, &between);
-        let ahead = find(StandingTrain {
-            path,
-            rear_distance,
-            front_distance,
-        });
-        let back = find(StandingTrain {
-            path: &reversed,
-            rear_distance: path.length() - front_distance,
-            front_distance: path.length() - rear_distance,
-        });
-        let has_other_cab = train.has_other_cab;
-        let (next, needs_cab_change) = match (ahead, back) {
-            (Ok(ahead), Ok(back))
-                if has_other_cab
-                    && back.trip.path.cost(&self.track) < ahead.trip.path.cost(&self.track) =>
-            {
-                (back, true)
-            }
-            (Ok(ahead), _) => (ahead, false),
-            (Err(_), Ok(back)) => {
-                ensure!(has_other_cab, "this train has no cab at its other end");
-                (back, true)
-            }
-            (Err(error), Err(_)) => return Err(error),
-        };
+        let (next, needs_cab_change) = train.either_way(
+            |standing| Trip::find_onwards(&self.track, &standing, destinations, &between),
+            |next| next.trip.path.cost(&self.track),
+        )?;
         let settings = RunningSettings {
             maximum_speed_kilometres_per_hour: request.maximum_speed_kilometres_per_hour,
             train_length: train.length(),

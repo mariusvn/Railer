@@ -2,8 +2,9 @@
 
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
+use std::path::Path;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use glam::{DVec3, Vec2};
 use railer_sim::day_traffic::DayTraffic;
@@ -29,6 +30,7 @@ use railer_game::photo::{FIELDS_OF_VIEW, PhotoValues};
 use railer_play::actions::Action;
 use railer_play::cameras::{View, car_count};
 use railer_play::fast_run::FastRunRequest;
+use railer_play::saves;
 use railer_play::simulation::{Simulation, TrainRequest};
 use railer_play::streaming::Streaming;
 use railer_play::trip_request::{TripRequest, format_clock_time, parse_clock_time};
@@ -141,7 +143,7 @@ pub static COMMANDS: &[Command] = &[
         method: "GET",
         path: "/state",
         query_parameters: &[],
-        description: "Screen, trip (stops, limits, next stop), controls, view, camera, status of each vehicle, frame time, window, graphics adapter, streaming (tiles of the surroundings: loaded, waiting, late; megabytes sent and kept; longest time taken from a frame since the last call), graphics_memory_megabytes, rendering (GPU time of each pass in the window, quality, profile, options, reload errors), simulation (every vehicle of the player's train; only name, position, speed and driver state of the other trains), traffic (level of the trip, count of the other trains, departures given up, trains removed), loaded models and placed instances.",
+        description: "Screen, trip (stops, limits, next stop), controls, view, camera, status of each vehicle, frame time, window, graphics adapter, streaming (tiles of the surroundings: loaded, waiting, late; megabytes sent and kept; longest time taken from a frame since the last call), graphics_memory_megabytes, rendering (GPU time of each pass in the window, quality, profile, options, reload errors), simulation (every vehicle of the player's train, from the front, with its folder and length, and coupling_candidate, the id of the train that /couple would take; only name, position, speed and driver state of the other trains), traffic (level of the trip, count of the other trains, departures given up, trains removed), loaded models and placed instances. trip.shunting, of a shunting trip: siding, distance_to_end, joins (id of the standing train it ends against, or null). simulation.sidings lists the sidings of the route: name, what_stands_there, straight_distance_metres from the front of the player's train.",
         example_arguments: "",
         handler: describe_state,
     },
@@ -195,6 +197,54 @@ pub static COMMANDS: &[Command] = &[
     },
     Command {
         method: "POST",
+        path: "/save",
+        query_parameters: &[],
+        description: "Saves the trip as it stands, as the player does from the pause menu, and replies with the file of the save. No field.",
+        example_arguments: "-d '{}'",
+        handler: save_trip,
+    },
+    Command {
+        method: "GET",
+        path: "/saves",
+        query_parameters: &[],
+        description: "The saved trips, the most recent first: file, saved_at (seconds since 1970), line, train, place, clock, automatic, and fault (why it cannot be resumed, or null).",
+        example_arguments: "",
+        handler: describe_saves,
+    },
+    Command {
+        method: "POST",
+        path: "/resume",
+        query_parameters: &[],
+        description: "Loads a saved trip, whatever the screen, and replies once it stands on the pause menu, where it was left. Refused, with the reason. Fields: file (a name of GET /saves).",
+        example_arguments: r#"-d '{"file":"automatic_1.save"}'"#,
+        handler: resume_trip,
+    },
+    Command {
+        method: "GET",
+        path: "/missions",
+        query_parameters: &[],
+        description: "What the player does: offers (the missions that can be taken now, in the order that /missions/take counts them), next_departure_seconds (of a service from this station, seconds since midnight, however far it is), current (the present mission, or null), present_task (as the status bar shows it), done (those that are over, the latest last, with their points and report).",
+        example_arguments: "",
+        handler: describe_missions,
+    },
+    Command {
+        method: "POST",
+        path: "/missions/take",
+        query_parameters: &[],
+        description: "Takes a mission of the offers of GET /missions, which replaces the present one. Refused, with the reason. Fields: index (in offers, from 0).",
+        example_arguments: r#"-d '{"index":0}'"#,
+        handler: take_mission,
+    },
+    Command {
+        method: "POST",
+        path: "/missions/give_up",
+        query_parameters: &[],
+        description: "Gives the present mission up, and cancels its trip. One that was under way is kept in done, and its report opens. No field.",
+        example_arguments: "-d '{}'",
+        handler: give_up_mission,
+    },
+    Command {
+        method: "POST",
         path: "/change_cab",
         query_parameters: &[],
         description: "The driver goes to the cab at the other end, at once and without the fade of the key. Refused, with the reason, unless the train stands still, has a cab there and, in manual handling, has the power at zero, the reverser in neutral and the brake applied. No field.",
@@ -203,11 +253,35 @@ pub static COMMANDS: &[Command] = &[
     },
     Command {
         method: "POST",
+        path: "/couple",
+        query_parameters: &[],
+        description: "Couples the player's train to the standing train that touches it (coupling_candidate in /state), at once. The trip ends, and the driver stays in their cab. Refused, with the reason. No field.",
+        example_arguments: "-d '{}'",
+        handler: couple,
+    },
+    Command {
+        method: "POST",
+        path: "/uncouple",
+        query_parameters: &[],
+        description: "Cuts the player's train, which stands still, between the vehicle after_vehicle (from the front, 0 is the first) and the next one. The trip ends, and the part without the active cab stays. Refused, with the reason.",
+        example_arguments: r#"-d '{"after_vehicle":0}'"#,
+        handler: uncouple,
+    },
+    Command {
+        method: "POST",
         path: "/next_trip",
         query_parameters: &[],
         description: "Starts a trip from the platform where the train stands, at once and without fade: the clock, the weather and the world go on, and the driver changes cab when the way needs it. Fields: destination (platform id) or destination_station (station name, any of its tracks), stops (names of the stations to stop at on the way, none unless given), plan_only (true: only replies with needs_cab_change, the stops and the times, in seconds after the departure).",
         example_arguments: r#"-d '{"destination":5,"stops":["Frontignan"],"plan_only":true}'"#,
         handler: start_next_trip,
+    },
+    Command {
+        method: "POST",
+        path: "/shunting",
+        query_parameters: &[],
+        description: "Starts a shunting trip from where the train stands to a siding, at once and without fade: it ends at the end of the siding, or at the buffers of what stands there, and the driver changes cab when the way needs it. Refused, with the reason. Fields: siding (its name, see simulation.sidings in /state).",
+        example_arguments: r#"-d '{"siding":"Depot 1"}'"#,
+        handler: start_shunting,
     },
     Command {
         method: "POST",
@@ -221,7 +295,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/action",
         query_parameters: &[],
-        description: "Does what a key does. Fields: action (increase_traction, increase_electric_brake, apply_air_brake, release_air_brake, emergency_brake, direction_forward, direction_reverse, change_cab, pantograph, line_breaker, left_doors, right_doors, high_horn, low_horn, headlights, wipers, acknowledge, pass_closed_signal, vigilance, sanding, cab_view, external_view, trackside_view, driving_display, train_forces, rendering_time, train_systems, traffic_map, pause_menu), and held (true, then false) for the first four, the two horns, acknowledge, pass_closed_signal, vigilance and sanding.",
+        description: "Does what a key does. Fields: action (increase_traction, increase_electric_brake, apply_air_brake, release_air_brake, emergency_brake, direction_forward, direction_reverse, change_cab, pantograph, line_breaker, left_doors, right_doors, high_horn, low_horn, headlights, wipers, acknowledge, pass_closed_signal, vigilance, sanding, cab_view, external_view, trackside_view, driving_display, train_forces, rendering_time, train_systems, shunting, couple, traffic_map, pause_menu), and held (true, then false) for the first four, the two horns, acknowledge, pass_closed_signal, vigilance and sanding.",
         example_arguments: r#"-d '{"action":"left_doors"}'"#,
         handler: perform_action,
     },
@@ -285,7 +359,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/screen",
         query_parameters: &[],
-        description: "Chooses the screen. Fields: screen (launcher, which ends the trip, driving, pause_menu, safety_stop, which also opens by itself once an emergency braking of the safety systems has stopped the train, photo, options) and options_page (graphics, sound, controls). The simulation only runs on the driving screen.",
+        description: "Chooses the screen. Fields: screen (launcher, which ends the trip, driving, pause_menu, safety_stop, which also opens by itself once an emergency braking of the safety systems has stopped the train, report (of the last mission that is over, which also opens by itself), photo, options, saves) and options_page (graphics, sound, controls). The simulation only runs on the driving screen.",
         example_arguments: r#"-d '{"screen":"pause_menu"}'"#,
         handler: choose_screen,
     },
@@ -615,6 +689,13 @@ fn describe_trip(state: &GameState) -> Value {
             })
         });
     let current_trip = state.current_trip.as_ref();
+    let shunting = trip.shunting.as_ref().map(|end| {
+        json!({
+            "siding": simulation.shunting_destination().map(|(siding, _)| siding),
+            "distance_to_end": end.end_distance - front,
+            "joins": end.joins,
+        })
+    });
     json!({
         "clock": state.clock_text(),
         "route": state.loaded_route.as_ref().map(|route| &route.folder),
@@ -628,6 +709,7 @@ fn describe_trip(state: &GameState) -> Value {
         "speed_limit_kilometres_per_hour": speed_limit,
         "next_lower_limit": lower_limit,
         "stopping_distance": simulation.stopping_distance(),
+        "shunting": shunting,
     })
 }
 
@@ -654,11 +736,34 @@ fn describe_simulation(simulation: &Simulation) -> Value {
                 "path_length": train.travel_path().length(),
                 "segment": position.segment.0,
                 "segment_distance": position.distance,
-                "vehicles": train.vehicles.iter().map(describe_vehicle).collect::<Vec<_>>(),
+                "coupling_candidate": simulation.coupling_candidate().map(|id| id.0),
+                "vehicles": train
+                    .vehicles
+                    .iter()
+                    .zip(simulation.vehicle_folders())
+                    .map(|(vehicle, folder)| {
+                        let mut described = describe_vehicle(vehicle);
+                        described["folder"] = json!(folder);
+                        described["length"] = json!(vehicle.shape.length);
+                        described
+                    })
+                    .collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let sidings: Vec<Value> = simulation
+        .sidings()
+        .into_iter()
+        .map(|siding| {
+            json!({
+                "name": siding.name,
+                "what_stands_there": siding.what_stands_there,
+                "straight_distance_metres": siding.straight_distance,
             })
         })
         .collect();
     json!({
+        "sidings": sidings,
         "paused": simulation.is_paused,
         "rail_adhesion": simulation.world.rail_adhesion,
         "trains": trains,
@@ -1002,7 +1107,62 @@ fn start_trip(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
     let request: TripRequest = parse_body(input)?;
     request.weather_conditions().check().map_err(refused)?;
     game.state.begin_trip(request, &mut game.renderer);
-    Ok(CommandOutput::Waiting(Waiting {
+    Ok(wait_for_trip())
+}
+
+fn save_trip(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let file = game.state.save_trip(false).map_err(refused)?;
+    Ok(CommandOutput::Json(json!({ "file": file_name(&file) })))
+}
+
+fn file_name(file: &Path) -> String {
+    file.file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+}
+
+fn describe_saves(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    game.state.read_saves();
+    let saves: Vec<Value> = game
+        .state
+        .saves
+        .iter()
+        .map(|save| {
+            json!({
+                "file": file_name(&save.file),
+                "saved_at": save
+                    .saved_at
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |duration| duration.as_secs()),
+                "line": save.line,
+                "train": save.train,
+                "place": save.place,
+                "clock": format_clock_time(save.clock_seconds),
+                "automatic": save.is_automatic,
+                "fault": save.fault,
+            })
+        })
+        .collect();
+    Ok(CommandOutput::Json(json!({ "saves": saves })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResumeRequest {
+    file: String,
+}
+
+fn resume_trip(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let request: ResumeRequest = parse_body(input)?;
+    let file = saves::save_named(&request.file).map_err(refused)?;
+    game.state
+        .resume_trip(&file, &mut game.renderer)
+        .map_err(refused)?;
+    Ok(wait_for_trip())
+}
+
+/// Until the loading screen is over.
+fn wait_for_trip() -> CommandOutput {
+    CommandOutput::Waiting(Waiting {
         is_over: |game| {
             if let Some(error) = loading_problem(&game.state) {
                 let result = game.state.show_screen(Screen::Launcher).map_err(refused);
@@ -1012,7 +1172,7 @@ fn start_trip(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
             (!is_loading).then(|| Ok(driving_reply(&mut game.state)))
         },
         longest: Duration::from_secs(LONGEST_WAIT_SECONDS),
-    }))
+    })
 }
 
 fn change_controls(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
@@ -1023,6 +1183,94 @@ fn change_controls(input: &CommandInput, game: &mut RunningGame) -> CommandResul
 
 fn change_cab(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
     game.state.change_cab(&mut game.renderer).map_err(refused)?;
+    Ok(driving_reply(&mut game.state))
+}
+
+fn couple(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    game.state.couple().map_err(refused)?;
+    Ok(driving_reply(&mut game.state))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UncoupleRequest {
+    after_vehicle: usize,
+}
+
+fn uncouple(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let request: UncoupleRequest = parse_body(input)?;
+    game.state
+        .uncouple(request.after_vehicle)
+        .map_err(refused)?;
+    Ok(driving_reply(&mut game.state))
+}
+
+fn describe_missions(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let simulation = &game.state.simulation;
+    let offers: Vec<Value> = simulation
+        .mission_offers()
+        .into_iter()
+        .map(|offer| {
+            json!({
+                "kind": offer.kind,
+                "title": offer.title,
+                "departure_seconds": offer.departure_seconds,
+                "arrival_seconds": offer.arrival_seconds,
+                "metres": offer.metres,
+                "stop_count": offer.stop_count,
+                "takes_over": offer.takes_over,
+            })
+        })
+        .collect();
+    let current = simulation.missions.current.as_ref().map(|mission| {
+        json!({
+            "kind": mission.kind,
+            "title": mission.title,
+            "departure_seconds": mission.departure_seconds,
+            "tasks": mission.tasks,
+            "task_index": mission.task_index,
+        })
+    });
+    let present_task = simulation
+        .missions
+        .present_task(&simulation.world)
+        .map(|task| {
+            json!({
+                "instruction": task.instruction,
+                "planned_seconds": task.planned_seconds,
+                "late_seconds": task.late_seconds,
+            })
+        });
+    Ok(CommandOutput::Json(json!({
+        "offers": offers,
+        "next_departure_seconds": simulation.next_departure_seconds(),
+        "current": current,
+        "present_task": present_task,
+        "done": simulation.missions.done,
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TakeMissionRequest {
+    index: usize,
+}
+
+fn take_mission(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let request: TakeMissionRequest = parse_body(input)?;
+    let offer = game
+        .state
+        .simulation
+        .mission_offers()
+        .into_iter()
+        .nth(request.index)
+        .ok_or_else(|| ControlError::new(400, "index: there is no such offer"))?;
+    game.state.take_mission(&offer).map_err(refused)?;
+    Ok(driving_reply(&mut game.state))
+}
+
+fn give_up_mission(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    game.state.give_up_mission();
     Ok(driving_reply(&mut game.state))
 }
 
@@ -1072,6 +1320,27 @@ fn start_next_trip(input: &CommandInput, game: &mut RunningGame) -> CommandResul
     if request.plan_only {
         return Ok(CommandOutput::Json(describe_plan(simulation, &plan)));
     }
+    game.state
+        .start_next_trip_without_fade(plan, &mut game.renderer)
+        .map_err(refused)?;
+    Ok(driving_reply(&mut game.state))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShuntingRequest {
+    siding: String,
+}
+
+fn start_shunting(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let request: ShuntingRequest = parse_body(input)?;
+    let simulation = &game.state.simulation;
+    let siding_index = simulation
+        .sidings()
+        .iter()
+        .position(|siding| siding.name == request.siding)
+        .ok_or_else(|| ControlError::new(400, "siding: the route has no siding of this name"))?;
+    let plan = simulation.plan_shunting(siding_index).map_err(refused)?;
     game.state
         .start_next_trip_without_fade(plan, &mut game.renderer)
         .map_err(refused)?;

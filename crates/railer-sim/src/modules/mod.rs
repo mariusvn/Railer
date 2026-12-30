@@ -2,6 +2,7 @@
 
 mod ai_driving;
 mod brake_pipe;
+pub(crate) mod contact;
 mod crossings;
 mod dispatching;
 mod doors;
@@ -20,6 +21,8 @@ pub const MODULES: &[fn(&mut World)] = &[
     ai_driving::step,
     brake_pipe::step,
     vehicle_forces::step,
+    // Before the motion, so that the brakes act against its push.
+    contact::step,
     motion::step,
     doors::step,
     crossings::step,

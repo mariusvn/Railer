@@ -278,6 +278,17 @@ impl GameState {
         }
     }
 
+    /// What the mouse holds in the cab is let go.
+    pub(crate) fn release_cab_part(&mut self) {
+        let (Ok(cab), Some(train)) = (&mut self.cab, self.simulation.player_train()) else {
+            return;
+        };
+        let part_use = cab.let_go(train);
+        if let Err(error) = self.apply(part_use) {
+            log::info!("{error:#}");
+        }
+    }
+
     fn apply(&mut self, part_use: PartUse) -> anyhow::Result<()> {
         match part_use {
             PartUse::Press(action) => self.press(action),

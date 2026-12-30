@@ -1,14 +1,17 @@
 //! Trains that share a line: each one runs at its turn, by the plan of the dispatcher.
 
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use anyhow::Context;
+use anyhow::{Context, anyhow};
 use glam::DVec3;
 
+use crate::day_traffic::platforms_of;
 use crate::format::track::PlatformId;
 use crate::planning::{FoundRun, PlannedTrain, Planning, TripRequest};
 use crate::planning_thread::{Answer, Job, PlanningThread};
+use crate::signals::SavedDispatcher;
 use crate::signals::dispatcher::{Review, TrainPosition};
 use crate::train::{Handling, TrainId};
 use crate::world::{STANDSTILL_SPEED, World};
@@ -40,6 +43,10 @@ pub struct Traffic {
     deadlocks: BTreeMap<Vec<TrainId>, f64>,
     planner: PlanningThread,
     answers: BTreeMap<TrainId, anyhow::Result<()>>,
+    /// Trains that can never arrive, for which another platform is being looked for.
+    rerouted: BTreeSet<TrainId>,
+    /// The step of a look at all the trains sooner than usual.
+    early_review_step: Option<u64>,
 }
 
 impl Traffic {
@@ -49,8 +56,32 @@ impl Traffic {
     }
 }
 
+#[derive(Deserialize, Serialize)]
+pub(crate) struct SavedTraffic {
+    kept_trains: BTreeSet<TrainId>,
+    expected_arrivals: BTreeMap<TrainId, Vec<f64>>,
+    timetables: BTreeMap<TrainId, Vec<StopTime>>,
+    viewer: Option<[f64; 3]>,
+    removed_trains: Vec<RemovedTrain>,
+    deadlocks: BTreeMap<Vec<TrainId>, f64>,
+    pending_jobs: Vec<SavedJob>,
+    /// The error as a text.
+    answers: BTreeMap<TrainId, Option<String>>,
+    rerouted: BTreeSet<TrainId>,
+    early_review_step: Option<u64>,
+}
+
+/// A search still running: asked again, it gives the same answer.
+#[derive(Deserialize, Serialize)]
+struct SavedJob {
+    due_step: u64,
+    clock_seconds: f64,
+    dispatcher: Option<SavedDispatcher>,
+    job: Job,
+}
+
 /// Seconds of the clock.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 pub struct StopTime {
     pub platform: PlatformId,
     pub arrival_seconds: f64,
@@ -58,6 +89,7 @@ pub struct StopTime {
     pub departure_seconds: Option<f64>,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
 pub struct RemovedTrain {
     pub train: TrainId,
     pub clock_seconds: f64,
@@ -73,6 +105,78 @@ pub struct TrainWait {
 }
 
 impl World {
+    /// Searches asked and not answered yet.
+    pub fn pending_search_count(&self) -> usize {
+        self.traffic.planner.pending().len()
+    }
+
+    pub(crate) fn save_traffic(&self) -> SavedTraffic {
+        let traffic = &self.traffic;
+        SavedTraffic {
+            kept_trains: traffic.kept_trains.clone(),
+            expected_arrivals: traffic.expected_arrivals.clone(),
+            timetables: traffic.timetables.clone(),
+            viewer: traffic.viewer.map(|viewer| viewer.to_array()),
+            removed_trains: traffic.removed_trains.clone(),
+            deadlocks: traffic.deadlocks.clone(),
+            rerouted: traffic.rerouted.clone(),
+            early_review_step: traffic.early_review_step,
+            pending_jobs: traffic
+                .planner
+                .pending()
+                .map(|(due_step, planning, job)| SavedJob {
+                    due_step,
+                    clock_seconds: planning.clock_seconds,
+                    dispatcher: planning
+                        .dispatch
+                        .as_ref()
+                        .map(|dispatch| dispatch.dispatcher.save()),
+                    job: job.clone(),
+                })
+                .collect(),
+            answers: traffic
+                .answers
+                .iter()
+                .map(|(&id, answer)| {
+                    let error = answer.as_ref().err();
+                    (id, error.map(|error| format!("{error:#}")))
+                })
+                .collect(),
+        }
+    }
+
+    /// The signals must be restored already.
+    pub(crate) fn restore_traffic(&mut self, saved: SavedTraffic) -> anyhow::Result<()> {
+        let traffic = &mut self.traffic;
+        traffic.kept_trains = saved.kept_trains;
+        traffic.expected_arrivals = saved.expected_arrivals;
+        traffic.timetables = saved.timetables;
+        traffic.viewer = saved.viewer.map(DVec3::from_array);
+        traffic.removed_trains = saved.removed_trains;
+        traffic.deadlocks = saved.deadlocks;
+        traffic.rerouted = saved.rerouted;
+        traffic.early_review_step = saved.early_review_step;
+        traffic.answers = saved
+            .answers
+            .into_iter()
+            .map(|(id, error)| (id, error.map_or(Ok(()), |error| Err(anyhow!(error)))))
+            .collect();
+        for saved in saved.pending_jobs {
+            let planning = Planning {
+                track: Arc::clone(&self.track),
+                dispatch: saved
+                    .dispatcher
+                    .map(|dispatcher| self.signalling.restore_snapshot(dispatcher))
+                    .transpose()?,
+                clock_seconds: saved.clock_seconds,
+            };
+            self.traffic
+                .planner
+                .send(planning, saved.job, saved.due_step);
+        }
+        Ok(())
+    }
+
     /// From now on trains run at their turn. Those present stay where they are until they are given a
     /// trip, or keep theirs with `plan_current_trip`. Nothing happens on a line without signals.
     pub fn start_dispatching(&mut self) {
@@ -164,11 +268,16 @@ impl World {
                     let result = plan.and_then(|plan| {
                         self.start_next_trip_from(id, *plan, Handling::Easy, start_seconds)
                     });
-                    self.traffic.answers.insert(id, result);
+                    // One that found nothing asks again at the next review.
+                    if !self.traffic.rerouted.remove(&id) {
+                        self.traffic.answers.insert(id, result);
+                    }
                 }
             }
         }
-        if step_count.is_multiple_of(REVIEW_STEPS) {
+        let is_early = self.traffic.early_review_step == Some(step_count);
+        if is_early || step_count.is_multiple_of(REVIEW_STEPS) {
+            self.traffic.early_review_step = None;
             let positions = self.signalling.positions(&self.trains);
             self.send_job(Job::Review { positions });
         }
@@ -183,7 +292,8 @@ impl World {
         departure_seconds: Option<f64>,
     ) {
         if let (Some(driver), Some(trip)) = (self.ai_drivers.get_mut(&id), self.trips.get(&id)) {
-            let passed_count = trip.stops.len() - found.run.stops.len();
+            // A shunting trip has a stop in its run only.
+            let passed_count = trip.stops.len().saturating_sub(found.run.stops.len());
             let ahead = found.planned.departure_seconds.iter();
             driver.departure_times = std::iter::repeat_n(departure_seconds, passed_count)
                 .chain(ahead.map(|&seconds| seconds.is_finite().then_some(seconds)))
@@ -192,7 +302,7 @@ impl World {
         if let Some(trip) = self.trips.get(&id) {
             let times = found.planned.arrival_seconds.iter();
             let times = times.zip(&found.planned.departure_seconds);
-            let first = trip.stops.len() - found.run.stops.len();
+            let first = trip.stops.len().saturating_sub(found.run.stops.len());
             let timetable = trip.stops[first..]
                 .iter()
                 .zip(times)
@@ -214,11 +324,14 @@ impl World {
 
     /// The times of all the trains, worked out again a moment ago. The trains that would gain from
     /// another place in the order get it now, if that still holds.
-    fn apply_review(&mut self, review: Review) {
+    fn apply_review(&mut self, mut review: Review) {
         let clock_seconds = self.clock_seconds();
         let positions = self.signalling.positions(&self.trains);
         if let Some(dispatcher) = self.signalling.change_order() {
             dispatcher.apply(&review, &positions, clock_seconds);
+            let mut arrivals = std::mem::take(&mut review.expected_arrivals);
+            arrivals.retain(|&id, _| dispatcher.runs_as_in(&review, id));
+            review.expected_arrivals = arrivals;
         }
         let trains = &self.trains;
         // Those that came since the review keep the times of their plan.
@@ -228,7 +341,79 @@ impl World {
         self.traffic
             .expected_arrivals
             .retain(|id, _| trains.contains_key(id));
+        self.reroute_stuck_trains(clock_seconds);
         self.solve_deadlocks(clock_seconds);
+    }
+
+    /// A train stays where another one was due, such as that of a player who gives up a trip. Those
+    /// that can no longer arrive get no more way, and look for another platform once they stand.
+    fn reroute_stuck_trains(&mut self, clock_seconds: f64) {
+        let stuck: BTreeSet<TrainId> = self
+            .traffic
+            .expected_arrivals
+            .iter()
+            .filter(|(id, arrivals)| {
+                arrivals.last().is_some_and(|last| last.is_infinite())
+                    && self.ai_drivers.contains_key(id)
+                    && self.trips.contains_key(id)
+                    && !self.traffic.kept_trains.contains(id)
+            })
+            .map(|(&id, _)| id)
+            .collect();
+        for &id in &stuck {
+            if !self.traffic.rerouted.contains(&id)
+                && let Some(job) = self.other_platform_job(id, clock_seconds)
+            {
+                self.traffic.rerouted.insert(id);
+                self.send_job(job);
+            }
+        }
+        if let Some(dispatcher) = self.signalling.change_order() {
+            dispatcher.set_stuck(stuck);
+        }
+    }
+
+    /// To any platform of the station where the trip ends, by the same stops. Missing while the train
+    /// moves or has its doors open.
+    fn other_platform_job(&self, id: TrainId, clock_seconds: f64) -> Option<Job> {
+        let (train, trip, driver) = (
+            self.trains.get(&id)?,
+            self.trips.get(&id)?,
+            self.ai_drivers.get(&id)?,
+        );
+        let is_standing = train
+            .vehicles
+            .iter()
+            .all(|vehicle| vehicle.speed.abs() < STANDSTILL_SPEED);
+        if !is_standing || !train.are_doors_closed() {
+            return None;
+        }
+        let ahead = trip.stops_ahead(train.front_distance());
+        let mut stations: Vec<String> = ahead
+            .iter()
+            .filter_map(|stop| Some(self.track.platform(stop.platform)?.station.clone()))
+            .collect();
+        let destination = stations.pop()?;
+        let departure_seconds = (trip.stops.len() - ahead.len())
+            .checked_sub(1)
+            .and_then(|index| driver.departure_times.get(index).copied().flatten());
+        Some(Job::NextTrip {
+            train: PlannedTrain::of(id, train),
+            request: TripRequest {
+                destinations: platforms_of(&self.track, &destination),
+                stations_between: stations,
+                maximum_speed_kilometres_per_hour: driver.maximum_speed_kilometres_per_hour,
+                start_seconds: departure_seconds
+                    .map_or(clock_seconds, |departure| departure.max(clock_seconds)),
+            },
+        })
+    }
+
+    /// The trains due where this one stays have to know it soon: once the signals have seen it.
+    pub(crate) fn review_soon(&mut self) {
+        if self.signalling.is_dispatching() {
+            self.traffic.early_review_step = Some(self.step_count() + 2);
+        }
     }
 
     /// Whether the player could see something there.

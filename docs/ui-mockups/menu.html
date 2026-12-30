@@ -52,7 +52,7 @@ body { display: grid; grid-template-rows: 32px 1fr 26px; grid-template-columns: 
 .centre .panel { height: 228px; flex: none; }
 </style></head>
 <body>
-<div class="bar top"><h1>Railer</h1><button onclick="location.href='lines.html'">Change line</button><span>Baillargues - Sète</span><span class="spacer"></span><button>Options</button><button>Quit</button></div>
+<div class="bar top"><h1>Railer</h1><button onclick="location.href='lines.html'">Change line</button><span>Baillargues - Sète</span><span class="spacer"></span><button onclick="location.href='saves.html'">Saved trips</button><button>Options</button><button>Quit</button></div>
 <div class="panel"><div class="head">Trip</div><div class="properties"><label for="train">Train</label><select id="train"></select><label for="origin">From</label><select id="origin"></select><label for="destination">To</label><select id="destination"></select></div>
 <div class="head">Conditions</div><div class="properties"><label for="time">Start time</label><input type="text" id="time" value="08:30" maxlength="5" size="5">
 <label for="season">Season</label><select id="season"><option>Spring</option><option selected>Summer</option><option>Autumn</option><option>Winter</option></select>

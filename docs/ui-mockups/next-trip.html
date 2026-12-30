@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Railer - Next trip</title>
+<title>Railer - Next mission, free trip</title>
 <link rel="stylesheet" href="style.css">
 <style>
   body { display: flex; flex-direction: column; background: var(--window); overflow: hidden; }
@@ -15,6 +15,10 @@
   .panel .caption button { border: 0; background: none; }
   .panel .caption button:hover { background: var(--hover); }
   .panel h1 { font-size: 14px; font-weight: 600; margin: 0; }
+
+  .tabs { display: flex; border-bottom: 1px solid var(--border); }
+  .tabs button { flex: 1; border: 0; border-radius: 0; background: none; min-height: 32px; color: var(--muted); }
+  .tabs button.shown { background: var(--field); color: var(--text); box-shadow: inset 0 2px var(--accent); }
 
   .line { flex: 0 1 auto; min-height: 90px; overflow: auto; background: var(--field); list-style: none; border-bottom: 1px solid var(--border); }
   .station { white-space: nowrap; display: grid; grid-template-columns: 22px minmax(0, 1fr) 58px 42px 100px; gap: 8px; align-items: center; height: 32px; padding: 0 10px; cursor: pointer; }
@@ -71,7 +75,9 @@
 <main class="view">
   <label class="mock-state">State <select id="state"></select></label>
   <section class="panel" id="panel" role="dialog" aria-labelledby="heading">
-    <div class="caption"><h1 id="heading">Next trip</h1><button id="close">Close<span class="key">Esc</span></button></div>
+    <div class="caption"><h1 id="heading">Next mission</h1><button id="close">Close<span class="key">Esc</span></button></div>
+    <!-- The missions tab is in missions.html. -->
+    <div class="tabs"><button onclick="location.href = 'missions.html'">Missions</button><button class="shown">Free trip</button></div>
     <ul class="line" id="line" role="listbox" aria-label="Stations of the line"></ul>
     <div class="result"><dl class="facts" id="facts"></dl><p class="note" id="problem" role="status"></p></div>
     <div class="buttons"><button class="primary" id="start">Start trip<span class="key">Enter</span></button></div>
@@ -95,7 +101,7 @@ const states = {
   moving: { title: "Train still moving", line: "short", here: 2, track: "C", faces: 1, to: 0, isMoving: true },
   noCab: { title: "No cab at the other end", line: "short", here: 1, track: "2", faces: 1, to: 2, train: "Freight, 40 wagons", hasOneCab: true },
   onLine: { title: "Stopped between stations", line: "onLine", here: 1, faces: 1, to: null },
-  arrived: { title: "On arrival, panel closed", notice: `<strong>Arrived at Sète</strong><button>Next trip<span class="key">N</span></button>`, status: "Trip over: Sète, track C" },
+  arrived: { title: "On arrival, panel closed", notice: `<strong>Arrived at Sète</strong><button>Next mission<span class="key">N</span></button>`, status: "Trip over: Sète, track C" },
   waiting: { title: "Way out not free", isWarning: true, notice: `<strong>Wait at the platform</strong><span>Another train holds the way out of track C</span><button>Cancel trip</button>`, status: "Next stop: Frontignan, 6.9 km" },
 };
 const element = id => document.getElementById(id);

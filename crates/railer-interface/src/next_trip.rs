@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use egui::{
     Align, Align2, Color32, Context, CornerRadius, FontId, Galley, LayerId, Layout, Pos2, Rect,
@@ -10,9 +11,11 @@ use egui::{
 use railer_sim::format::track::{Platform, PlatformId};
 use railer_sim::format::vehicle::VehicleEnd;
 use railer_sim::line_stations::LineStation;
+use railer_sim::mission::{MissionKind, MissionOffer};
 use railer_sim::next_trip::PlannedTrip;
 use winit::keyboard::KeyCode;
 
+use super::driving_display::format_distance;
 use super::status_bar::key_text;
 use super::{VIEW_MARGIN, show_fixed_area};
 use railer_game::game::{GameState, PlayerCommand};
@@ -46,6 +49,16 @@ const BUTTON_PADDING: f32 = 14.0;
 const KEY_MARGIN: f32 = 8.0;
 const KEY_OPACITY: f32 = 0.75;
 
+const TABS_HEIGHT: f32 = 33.0;
+const MISSION_LIST_HEIGHT: f32 = 256.0;
+const MISSION_HEIGHT: f32 = 52.0;
+const MISSION_TIME_WIDTH: f32 = 48.0;
+const MISSION_TIME_SIZE: f32 = 16.0;
+const SHORTEST_NOTE: f32 = 40.0;
+const BUTTON_SPACING: f32 = 8.0;
+/// Between two readings of the offers, which search ways.
+const OFFERS_AGE: Duration = Duration::from_secs(1);
+
 const NOTICE_HEIGHT: f32 = 44.0;
 const DISTANCE_TO_EDGE: f32 = 16.0;
 /// Border included.
@@ -54,12 +67,21 @@ const NOTICE_SPACING: f32 = 14.0;
 const NOTICE_TITLE_SIZE: f32 = 18.0;
 
 /// Metres per second, above which the train is moving.
-const MOVING_SPEED: f64 = 0.01;
+pub const MOVING_SPEED: f64 = 0.01;
+/// Metres per second, under which the simulation is asked what the buffers touch.
+pub const CRAWLING_SPEED: f64 = 0.5;
 /// Seconds, at least, before the departure.
 const DEPARTURE_DELAY: f64 = 120.0;
 
 #[derive(Default)]
 pub struct NextTripPanel {
+    tab: Tab,
+    /// Read when the missions are shown, then once per `OFFERS_AGE`.
+    offers: Vec<MissionOffer>,
+    offers_read_at: Option<Instant>,
+    /// Only when nothing is on offer.
+    next_departure: Option<f64>,
+    chosen: Option<MissionKind>,
     /// Missing while the panel is closed.
     line: Option<Line>,
     /// Station name.
@@ -75,6 +97,13 @@ pub struct NextTripPanel {
     held_key: Option<KeyCode>,
     /// Frames left during which the list is scrolled to the train.
     scroll_frames: u8,
+}
+
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
+enum Tab {
+    #[default]
+    Missions,
+    FreeTrip,
 }
 
 /// The stations in the order of the list, as seen from where the train stood.
@@ -128,6 +157,10 @@ impl NextTripPanel {
         commands: &mut Vec<PlayerCommand>,
     ) {
         self.follow_train(state);
+        if self.tab == Tab::Missions {
+            self.show_missions(context, top_right, largest_height, state, commands);
+            return;
+        }
         self.plan_choice(state);
         let Some(line) = &self.line else {
             return;
@@ -173,7 +206,7 @@ impl NextTripPanel {
         let note_height = note.as_ref().map_or(0.0, |note| note.size().y);
         let result_height = 2.0 * WINDOW_PADDING + facts_height + RESULT_GAP + note_height;
         // The borders of the panel and the one under the list.
-        let fixed_height = 3.0 + CAPTION_HEIGHT + result_height + FOOTER_HEIGHT;
+        let fixed_height = 3.0 + CAPTION_HEIGHT + TABS_HEIGHT + result_height + FOOTER_HEIGHT;
         let rows_height = line.rows.len() as f32 * ROW_HEIGHT + HERE_HEIGHT - ROW_HEIGHT;
         let list_height = rows_height.min((largest_height - fixed_height).max(SHORTEST_LIST));
         let rect = Rect::from_min_size(
@@ -189,6 +222,7 @@ impl NextTripPanel {
             Some(KeyCode::Enter | KeyCode::NumpadEnter)
         );
         let mut is_close_asked = self.pressed_key.take() == Some(KeyCode::Escape);
+        let mut clicked_tab = None;
         show_fixed_area(context, "next trip", rect, |ui| {
             ui.painter().rect(
                 rect,
@@ -200,28 +234,12 @@ impl NextTripPanel {
             let inside = rect.shrink(1.0);
             let border = Stroke::new(1.0, DARK.border);
 
-            let caption = Rect::from_min_size(inside.min, vec2(inside.width(), CAPTION_HEIGHT));
-            ui.painter()
-                .rect_filled(caption, CornerRadius::ZERO, DARK.caption);
-            ui.painter()
-                .hline(caption.x_range(), caption.bottom() - 0.5, border);
-            show_text_in(
-                ui,
-                caption.left_center() + vec2(WINDOW_PADDING, 0.0),
-                Align2::LEFT_CENTER,
-                "Next trip",
-                heading_font(),
-                DARK.text,
-            );
-            let close_width = keyed_button_width(ui, "Close", "Esc");
-            let close = Rect::from_min_size(
-                pos2(caption.right() - close_width, caption.top() + 5.0),
-                vec2(close_width, FIELD_HEIGHT),
-            );
-            is_close_asked |= show_keyed_button(ui, close, "Close", "Esc", ButtonKind::Bare);
+            let head = show_head(ui, inside, Tab::FreeTrip);
+            is_close_asked |= head.is_close_asked;
+            clicked_tab = head.clicked_tab;
 
             let list = Rect::from_min_size(
-                caption.left_bottom(),
+                pos2(inside.left(), head.bottom),
                 vec2(inside.width(), list_height.round()),
             );
             ui.painter()
@@ -346,6 +364,9 @@ impl NextTripPanel {
             is_start_asked |= show_keyed_button(ui, start, "Start trip", "Enter", kind);
         });
         self.scroll_frames = self.scroll_frames.saturating_sub(1);
+        if let Some(tab) = clicked_tab {
+            self.tab = tab;
+        }
 
         if is_close_asked {
             commands.push(PlayerCommand::Press(Action::NextTrip));
@@ -372,6 +393,235 @@ impl NextTripPanel {
                 self.skipped.insert(station);
             }
             self.plan = None;
+        }
+    }
+
+    fn show_missions(
+        &mut self,
+        context: &Context,
+        top_right: Pos2,
+        largest_height: f32,
+        state: &GameState,
+        commands: &mut Vec<PlayerCommand>,
+    ) {
+        let Some(line) = &self.line else {
+            return;
+        };
+        let simulation = &state.simulation;
+        let is_outdated = self
+            .offers_read_at
+            .is_none_or(|read_at| read_at.elapsed() >= OFFERS_AGE);
+        if is_outdated {
+            self.offers_read_at = Some(Instant::now());
+            self.offers = simulation.mission_offers();
+            self.next_departure = self
+                .offers
+                .is_empty()
+                .then(|| simulation.next_departure_seconds())
+                .flatten();
+        }
+        let current = simulation.missions.current.as_ref();
+        // A free trip may be left for any offer, the others are shown alone.
+        let shown_current = current.filter(|mission| mission.kind != MissionKind::Free);
+        let platform = line.rows[line.here]
+            .standing_platform
+            .and_then(|id| simulation.world.track.platform(id));
+        let chosen = shown_current.is_none().then(|| {
+            let chosen = self
+                .offers
+                .iter()
+                .find(|offer| self.chosen.as_ref() == Some(&offer.kind));
+            chosen.or_else(|| self.offers.first())
+        });
+        let chosen = chosen.flatten();
+
+        let empty_text = (shown_current.is_none() && self.offers.is_empty()).then(|| {
+            if simulation.day_traffic().is_none() {
+                return "This trip has no other train, so no service runs. Choose a traffic \
+                        when you start a trip."
+                    .to_owned();
+            }
+            let Some(platform) = platform else {
+                return "Stop at a station to take a service.".to_owned();
+            };
+            let mut text = format!(
+                "No service leaves from {} with your train in the next hour.",
+                platform.station
+            );
+            if let Some(departure) = self.next_departure {
+                text = format!("{text} The next one leaves at {}.", short_time(departure));
+            }
+            text
+        });
+        let note = match (shown_current, chosen) {
+            (Some(mission), _) => mission
+                .departure_seconds
+                .filter(|&departure| state.trip_seconds() < departure)
+                .map(|_| "The way out opens a few minutes before the departure.".to_owned()),
+            (None, Some(offer)) => offer.departure_seconds.map(|departure| {
+                let mut note = format!("Your train leaves at {}", short_time(departure));
+                if let Some(platform) = platform {
+                    note = format!("{note} from track {}", track_name(&platform.track));
+                }
+                if let Some(arrival) = offer.arrival_seconds {
+                    note = format!("{note}, arrives at {}", short_time(arrival));
+                }
+                format!("{note}.")
+            }),
+            (None, None) => None,
+        };
+
+        let width = NEXT_TRIP_WIDTH.min(context.content_rect().width() - 2.0 * VIEW_MARGIN);
+        let text_width_inside = width - 2.0 - 2.0 * WINDOW_PADDING;
+        let painter = context.layer_painter(LayerId::background());
+        let layout =
+            |text: String| painter.layout(text, text_font(), DARK.muted, text_width_inside);
+        let empty_text = empty_text.map(layout);
+        let note = note.map(layout);
+        let note_height = note.as_ref().map_or(0.0, |note| note.size().y);
+        let note_height = (note_height + 20.0).max(SHORTEST_NOTE);
+        let fixed_height = 3.0 + CAPTION_HEIGHT + TABS_HEIGHT + note_height + FOOTER_HEIGHT;
+        let list_height =
+            MISSION_LIST_HEIGHT.min((largest_height - fixed_height).max(SHORTEST_LIST));
+        let rect = Rect::from_min_size(
+            top_right - vec2(width, 0.0),
+            vec2(width, (fixed_height + list_height).round()),
+        );
+
+        let can_take = chosen.is_some();
+        let mut clicked_offer = None;
+        let mut clicked_tab = None;
+        let mut is_give_up_asked = false;
+        let mut is_take_asked = matches!(
+            self.pressed_key,
+            Some(KeyCode::Enter | KeyCode::NumpadEnter)
+        );
+        let mut is_close_asked = self.pressed_key.take() == Some(KeyCode::Escape);
+        show_fixed_area(context, "next trip", rect, |ui| {
+            ui.painter().rect(
+                rect,
+                CornerRadius::ZERO,
+                DARK.window,
+                Stroke::new(1.0, DARK.border),
+                StrokeKind::Inside,
+            );
+            let inside = rect.shrink(1.0);
+            let border = Stroke::new(1.0, DARK.border);
+            let head = show_head(ui, inside, Tab::Missions);
+            is_close_asked |= head.is_close_asked;
+            clicked_tab = head.clicked_tab;
+
+            let list = Rect::from_min_size(
+                pos2(inside.left(), head.bottom),
+                vec2(inside.width(), list_height.round()),
+            );
+            ui.painter()
+                .rect_filled(list, CornerRadius::ZERO, DARK.field);
+            let mut list_ui = child_ui(ui, list.min, list.size(), Layout::top_down(Align::Min));
+            list_ui.spacing_mut().item_spacing = Vec2::ZERO;
+            ScrollArea::vertical()
+                .id_salt("missions")
+                .max_height(list.height())
+                .auto_shrink(false)
+                .show(&mut list_ui, |ui| {
+                    let allocate = |ui: &mut Ui, height| {
+                        ui.allocate_exact_size(vec2(list.width(), height), Sense::hover())
+                            .0
+                    };
+                    if let Some(mission) = shown_current {
+                        let row = allocate(ui, MISSION_HEIGHT);
+                        let task = simulation.missions.present_task(&simulation.world);
+                        let details = task.map(|task| task.instruction).unwrap_or_default();
+                        let time = mission.departure_seconds;
+                        show_mission_row(ui, row, time, &mission.title, "", &details, DARK.text);
+                        return;
+                    }
+                    if let Some(text) = &empty_text {
+                        let row = allocate(ui, text.size().y + 28.0);
+                        let position = row.min + vec2(WINDOW_PADDING, 14.0);
+                        ui.painter().galley(position, Arc::clone(text), DARK.muted);
+                    }
+                    for (index, offer) in self.offers.iter().enumerate() {
+                        let row = allocate(ui, MISSION_HEIGHT);
+                        let id = ui.make_persistent_id(("mission", index));
+                        let response = ui.interact(row, id, Sense::click());
+                        if response.clicked() {
+                            clicked_offer = Some(offer.kind.clone());
+                        }
+                        let is_chosen = chosen.is_some_and(|chosen| chosen.kind == offer.kind);
+                        let (fill, color) = if is_chosen {
+                            (Some(DARK.accent), Color32::WHITE)
+                        } else {
+                            (response.hovered().then_some(DARK.hover), DARK.text)
+                        };
+                        if let Some(fill) = fill {
+                            ui.painter().rect_filled(row, CornerRadius::ZERO, fill);
+                        }
+                        show_mission_row(
+                            ui,
+                            row,
+                            offer.departure_seconds,
+                            &offer.title,
+                            &format_distance(offer.metres),
+                            &describe_offer(offer, state),
+                            color,
+                        );
+                    }
+                });
+            ui.painter()
+                .hline(list.x_range(), list.bottom() + 0.5, border);
+
+            if let Some(note) = &note {
+                let position = pos2(inside.left() + WINDOW_PADDING, list.bottom() + 11.0);
+                ui.painter().galley(position, Arc::clone(note), DARK.muted);
+            }
+
+            let footer_top = inside.bottom() - FOOTER_HEIGHT;
+            ui.painter()
+                .hline(inside.x_range(), footer_top + 0.5, border);
+            let take_width = keyed_button_width(ui, "Take", "Enter").max(PRIMARY_BUTTON_WIDTH);
+            let take = Rect::from_min_size(
+                pos2(
+                    inside.right() - WINDOW_PADDING - take_width,
+                    footer_top + 11.0,
+                ),
+                vec2(take_width, FIELD_HEIGHT),
+            );
+            let take_kind = if can_take {
+                ButtonKind::Primary
+            } else {
+                ButtonKind::Disabled
+            };
+            is_take_asked |= show_keyed_button(ui, take, "Take", "Enter", take_kind);
+            let give_up_width = text_width(ui, "Give up") + 2.0 * BUTTON_PADDING;
+            let give_up = Rect::from_min_size(
+                pos2(take.left() - BUTTON_SPACING - give_up_width, take.top()),
+                vec2(give_up_width, FIELD_HEIGHT),
+            );
+            let give_up_kind = if current.is_some() {
+                ButtonKind::Normal
+            } else {
+                ButtonKind::Disabled
+            };
+            is_give_up_asked = show_button(ui, give_up, "give up", "Give up", give_up_kind, &DARK)
+                && current.is_some();
+        });
+
+        if is_close_asked {
+            commands.push(PlayerCommand::Press(Action::NextTrip));
+        } else if is_give_up_asked {
+            commands.push(PlayerCommand::GiveUpMission);
+            self.offers_read_at = None;
+        } else if is_take_asked && let Some(offer) = chosen {
+            commands.push(PlayerCommand::TakeMission(offer.clone()));
+            // A refused one may be gone from the list.
+            self.offers_read_at = None;
+        }
+        if let Some(kind) = clicked_offer {
+            self.chosen = Some(kind);
+        }
+        if let Some(tab) = clicked_tab {
+            self.tab = tab;
         }
     }
 
@@ -618,6 +868,159 @@ impl NextTripPanel {
     }
 }
 
+/// What the caption and the tabs of the panel were asked.
+struct Head {
+    bottom: f32,
+    is_close_asked: bool,
+    clicked_tab: Option<Tab>,
+}
+
+fn show_head(ui: &Ui, inside: Rect, shown: Tab) -> Head {
+    let border = Stroke::new(1.0, DARK.border);
+    let caption = Rect::from_min_size(inside.min, vec2(inside.width(), CAPTION_HEIGHT));
+    ui.painter()
+        .rect_filled(caption, CornerRadius::ZERO, DARK.caption);
+    ui.painter()
+        .hline(caption.x_range(), caption.bottom() - 0.5, border);
+    show_text_in(
+        ui,
+        caption.left_center() + vec2(WINDOW_PADDING, 0.0),
+        Align2::LEFT_CENTER,
+        "Next mission",
+        heading_font(),
+        DARK.text,
+    );
+    let close_width = keyed_button_width(ui, "Close", "Esc");
+    let close = Rect::from_min_size(
+        pos2(caption.right() - close_width, caption.top() + 5.0),
+        vec2(close_width, FIELD_HEIGHT),
+    );
+    let is_close_asked = show_keyed_button(ui, close, "Close", "Esc", ButtonKind::Bare);
+
+    let tabs_top = caption.bottom();
+    let tab_width = inside.width() / 2.0;
+    let mut clicked_tab = None;
+    for (index, (tab, title)) in [(Tab::Missions, "Missions"), (Tab::FreeTrip, "Free trip")]
+        .into_iter()
+        .enumerate()
+    {
+        let rect = Rect::from_min_size(
+            pos2(inside.left() + index as f32 * tab_width, tabs_top),
+            vec2(tab_width, TABS_HEIGHT - 1.0),
+        );
+        let response = ui.interact(rect, ui.make_persistent_id(title), Sense::click());
+        if response.clicked() {
+            clicked_tab = Some(tab);
+        }
+        let color = if tab == shown {
+            ui.painter()
+                .rect_filled(rect, CornerRadius::ZERO, DARK.field);
+            ui.painter().hline(
+                rect.x_range(),
+                rect.top() + 1.0,
+                Stroke::new(2.0, DARK.accent),
+            );
+            DARK.text
+        } else {
+            DARK.muted
+        };
+        show_text(ui, rect.center(), Align2::CENTER_CENTER, title, color);
+    }
+    let bottom = tabs_top + TABS_HEIGHT;
+    ui.painter().hline(
+        inside.x_range(),
+        bottom - 0.5,
+        Stroke::new(1.0, DARK.border),
+    );
+    Head {
+        bottom,
+        is_close_asked,
+        clicked_tab,
+    }
+}
+
+/// `color` is that of the whole row when it is chosen.
+fn show_mission_row(
+    ui: &Ui,
+    row: Rect,
+    departure_seconds: Option<f64>,
+    title: &str,
+    length: &str,
+    details: &str,
+    color: Color32,
+) {
+    let muted = if color == DARK.text {
+        DARK.muted
+    } else {
+        color
+    };
+    let left = row.left() + WINDOW_PADDING;
+    let right = row.right() - WINDOW_PADDING;
+    let first_line = row.top() + 7.0 + LINE_HEIGHT / 2.0;
+    let time = departure_seconds.map_or_else(|| "Any".to_owned(), short_time);
+    show_text_in(
+        ui,
+        pos2(left, first_line),
+        Align2::LEFT_CENTER,
+        &time,
+        FontId::new(MISSION_TIME_SIZE, heading_font().family),
+        color,
+    );
+    let place = pos2(right, first_line);
+    let length = show_text(ui, place, Align2::RIGHT_CENTER, length, muted);
+    let text_left = left + MISSION_TIME_WIDTH + FACT_COLUMN_GAP;
+    let title_rect = Rect::from_min_max(
+        pos2(text_left, first_line - LINE_HEIGHT / 2.0),
+        pos2(
+            length.left() - FACT_COLUMN_GAP,
+            first_line + LINE_HEIGHT / 2.0,
+        ),
+    );
+    show_text_within(ui, title_rect, title, color);
+    ui.painter_at(row).text(
+        pos2(text_left, first_line + LINE_HEIGHT),
+        Align2::LEFT_CENTER,
+        details,
+        FontId::proportional(SMALL_SIZE),
+        muted,
+    );
+    ui.painter().hline(
+        row.x_range(),
+        row.bottom() - 0.5,
+        Stroke::new(1.0, DARK.window),
+    );
+}
+
+fn describe_offer(offer: &MissionOffer, state: &GameState) -> String {
+    if matches!(offer.kind, MissionKind::Wagons { .. }) {
+        return "Shunting. No time limit.".to_owned();
+    }
+    let stops = match offer.stop_count {
+        1 => "1 stop".to_owned(),
+        count => format!("{count} stops"),
+    };
+    let world = &state.simulation.world;
+    let taken_over_track = offer.takes_over.and_then(|id| {
+        let train = world.trains.get(&id)?;
+        let under = train
+            .travel_path()
+            .platforms(&world.track)
+            .into_iter()
+            .find(|platform| {
+                platform.start_distance < train.front_distance()
+                    && train.rear_distance() < platform.end_distance
+            })?;
+        world.track.platform(under.platform)
+    });
+    match taken_over_track {
+        Some(platform) => format!(
+            "{stops}. Takes over from the train on track {}.",
+            track_name(&platform.track)
+        ),
+        None => stops,
+    }
+}
+
 /// The columns of a row of the list.
 struct Columns {
     rail_left: f32,
@@ -703,7 +1106,7 @@ pub fn track_name(track: &str) -> String {
 }
 
 /// Such as `08:59`.
-fn short_time(seconds_since_midnight: f64) -> String {
+pub fn short_time(seconds_since_midnight: f64) -> String {
     let mut time = format_clock_time(seconds_since_midnight);
     time.truncate(5);
     time
@@ -723,6 +1126,18 @@ pub fn arrived_platform(state: &GameState) -> Option<&Platform> {
         .platform(stops[assessment.stop_index].platform)
 }
 
+/// Such as `4 Eaos wagons ahead`, for the train that the buffers touch.
+pub fn touched_train(state: &GameState) -> Option<String> {
+    let simulation = &state.simulation;
+    let id = simulation.coupling_candidate()?;
+    let side = if simulation.is_touching_ahead() {
+        "ahead"
+    } else {
+        "behind"
+    };
+    Some(format!("{} {side}", simulation.describe_train(id)))
+}
+
 /// At the place of the safety alerts, which come first. `bottom` is that of the 3D view. Returns
 /// where the notice is, if there is one.
 pub fn show_trip_notice(
@@ -735,8 +1150,23 @@ pub fn show_trip_notice(
     let simulation = &state.simulation;
     let train = simulation.player_train()?;
     let arrived = arrived_platform(state).filter(|_| !state.panels.next_trip);
-    let is_waiting = train.speed().abs() < MOVING_SPEED && !simulation.may_depart();
-    let (title, text, color, button, key, command) = if is_waiting {
+    // A shunting trip that is over waits for nothing.
+    let is_waiting = train.speed().abs() < MOVING_SPEED
+        && !simulation.may_depart()
+        && simulation.arrived_siding().is_none();
+    let touched = (!state.panels.shunting && train.speed().abs() < CRAWLING_SPEED)
+        .then(|| touched_train(state))
+        .flatten();
+    let (title, text, color, button, key, command) = if !is_waiting && let Some(touched) = touched {
+        (
+            "Buffers touching".to_owned(),
+            touched,
+            DARK.text,
+            "Couple",
+            key_text(state, Action::Couple),
+            PlayerCommand::Press(Action::Couple),
+        )
+    } else if is_waiting {
         // The platform under the train, for the name of its track.
         let track = simulation.trip().and_then(|trip| {
             let stop = trip.assess_stop(train.rear_distance(), train.front_distance())?;
@@ -759,7 +1189,7 @@ pub fn show_trip_notice(
             format!("Arrived at {}", arrived?.station),
             String::new(),
             DARK.text,
-            "Next trip",
+            "Next mission",
             key_text(state, Action::NextTrip),
             PlayerCommand::Press(Action::NextTrip),
         )
@@ -826,12 +1256,12 @@ pub fn show_trip_notice(
     Some(rect)
 }
 
-fn keyed_button_width(ui: &Ui, title: &str, key: &str) -> f32 {
+pub fn keyed_button_width(ui: &Ui, title: &str, key: &str) -> f32 {
     2.0 * BUTTON_PADDING + text_width(ui, title) + KEY_MARGIN + text_width(ui, key)
 }
 
 /// A button with the key that does the same, fainter. `key` may be empty.
-fn show_keyed_button(ui: &Ui, rect: Rect, title: &str, key: &str, kind: ButtonKind) -> bool {
+pub fn show_keyed_button(ui: &Ui, rect: Rect, title: &str, key: &str, kind: ButtonKind) -> bool {
     let is_clicked = show_button(ui, rect, title, "", kind, &DARK);
     let (color, font) = match kind {
         ButtonKind::Primary => (DARK.on_accent, heading_font()),

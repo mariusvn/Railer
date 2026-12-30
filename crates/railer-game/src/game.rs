@@ -1,14 +1,17 @@
 //! The state of the game, and everything that can be asked of it: by the interface, by a key or by
 //! the control API, always through the same functions.
 
+use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, ensure};
 use glam::{DVec2, DVec3, Vec3};
 use railer_sim::format::route::RouteFile;
+use railer_sim::format::track::PlatformId;
 use railer_sim::format::track::TrackFile;
 use railer_sim::level_crossing::LevelCrossing;
+use railer_sim::mission::MissionOffer;
 use railer_sim::next_trip::PlannedTrip;
 use railer_sim::track::Track;
 use railer_sim::train::Train;
@@ -27,6 +30,9 @@ use railer_play::cameras::{CameraTargets, Cameras, View, windscreen_area};
 use railer_play::fast_run::{FastRun, FastRunRequest};
 use railer_play::input::InputState;
 use railer_play::platform_furniture::PlatformFurniture;
+use railer_play::saves::{
+    self, Fingerprints, Header, SaveSummary, SaveWriter, SavedTrip, list_saves,
+};
 use railer_play::settings::UserSettings;
 use railer_play::signal_scenery::{SignalScenery, SignalledTrack, show_light};
 use railer_play::simulation::{PlacedVehicle, Simulation, TrainRequest};
@@ -63,6 +69,10 @@ const FOCUS_BEND_LENGTH: f64 = 300.0;
 const SHORTEST_BEND_LENGTH: f64 = 50.0;
 /// To come or go when the view does not jump.
 const FOCUS_FADE_SECONDS: f32 = 1.0;
+/// Of standing at a stop before the trip is saved by itself.
+const AUTOMATIC_SAVE_SECONDS: f64 = 2.0;
+/// Between the end of a mission and its report, so that the doors are seen opening.
+const REPORT_DELAY_SECONDS: f64 = 3.0;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -73,9 +83,12 @@ pub enum Screen {
     PauseMenu,
     /// Why the safety systems stopped the train.
     SafetyStop,
+    /// How the last mission went.
+    Report,
     Photo,
     Options,
     Editor,
+    Saves,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -100,11 +113,22 @@ pub enum PlayerCommand {
     ShowScreen(Screen),
     ShowOptionsPage(OptionsPage),
     CloseOptions,
+    CloseSaves,
     ChangeSettings(UserSettings),
     StartTrip(TripRequest),
     RestartTrip,
     StartNextTrip(Box<PlannedTrip>),
     CancelTrip,
+    TakeMission(MissionOffer),
+    GiveUpMission,
+    CloseReport,
+    /// Closes the report and opens the panel on the missions.
+    NextMission,
+    /// Cuts the player's train after this vehicle, counted from the front.
+    Uncouple(usize),
+    SaveTrip,
+    ResumeTrip(PathBuf),
+    DeleteSave(PathBuf),
     ChangePhoto(PhotoValues),
     ResetPhoto,
     SavePhoto,
@@ -116,6 +140,8 @@ pub struct CurrentTrip {
     pub request: TripRequest,
     pub train_name: String,
     pub route: RouteFile,
+    /// Of the files the trip was loaded from, for its saves.
+    pub fingerprints: Fingerprints,
 }
 
 /// The route whose track is on the graphics card.
@@ -143,6 +169,8 @@ pub struct Panels {
     pub train_systems: bool,
     /// Opened with N.
     pub next_trip: bool,
+    /// Opened with G.
+    pub shunting: bool,
     /// Opened with M.
     pub traffic_map: bool,
 }
@@ -150,8 +178,8 @@ pub struct Panels {
 /// Everything the control API and the interface can read or change.
 pub struct GameState {
     pub screen: Screen,
-    /// Where the options go back to.
-    screen_behind_options: Screen,
+    /// Where the options and the saves go back to.
+    screen_behind_menu: Screen,
     pub options_page: OptionsPage,
     pub panels: Panels,
     pub settings: UserSettings,
@@ -165,6 +193,15 @@ pub struct GameState {
     /// Missing on the launcher, and for a train placed through the control API.
     pub current_trip: Option<CurrentTrip>,
     pub editor: Option<Editor>,
+    /// Read when their screen opens and after a deletion.
+    pub saves: Vec<SaveSummary>,
+    /// When the player last saved.
+    pub saved_at: Option<Instant>,
+    save_writer: SaveWriter,
+    /// The trip and the stop of the last automatic save: one per stop.
+    last_automatic_save: Option<(u32, PlatformId)>,
+    /// Simulated seconds at which the train came to stand at a stop.
+    standing_at_stop_since: Option<f64>,
     pub cameras: Cameras,
     /// Only on its screen. Another screen gives the trip its view back, see `update_view`.
     pub photo: Option<PhotoMode>,
@@ -179,7 +216,7 @@ pub struct GameState {
     /// Of the leading vehicle, or why there is none to show.
     pub cab: Result<Cab, String>,
     pub scene: Scene,
-    rain: RainMemory,
+    pub(crate) rain: RainMemory,
     pub sound: SoundState,
     pub frame_time: Duration,
     pub quit_requested: bool,
@@ -199,7 +236,7 @@ impl GameState {
         })?;
         Ok(Self {
             screen: Screen::Launcher,
-            screen_behind_options: Screen::Launcher,
+            screen_behind_menu: Screen::Launcher,
             options_page: OptionsPage::default(),
             panels: Panels {
                 driving_display: true,
@@ -208,6 +245,7 @@ impl GameState {
                 rendering_time: false,
                 train_systems: false,
                 next_trip: false,
+                shunting: false,
                 traffic_map: false,
             },
             settings,
@@ -219,6 +257,11 @@ impl GameState {
             loading: None,
             current_trip: None,
             editor: None,
+            saves: Vec::new(),
+            saved_at: None,
+            save_writer: SaveWriter::default(),
+            last_automatic_save: None,
+            standing_at_stop_since: None,
             cameras: Cameras::default(),
             photo: None,
             photo_writer: PhotoWriter::new(),
@@ -326,8 +369,15 @@ impl GameState {
         if !self.is_paused() {
             self.simulation.advance(frame_time);
         }
+        if self.simulation.take_cab_change() {
+            self.follow_mission_cab_change(renderer);
+        }
+        self.save_at_stops();
         if self.screen == Screen::Driving && self.simulation.safety_watch.take_finished_stop() {
             self.screen = Screen::SafetyStop;
+        }
+        if self.screen == Screen::Driving && self.simulation.take_due_report(REPORT_DELAY_SECONDS) {
+            self.screen = Screen::Report;
         }
         renderer.cpu_timings.record(CpuStep::Simulation);
         self.update_editor(renderer);
@@ -488,7 +538,7 @@ impl GameState {
     fn place_signals(&mut self, renderer: &mut Renderer) {
         let signalled = if let Some(editor) = &self.editor {
             SignalledTrack::Edited(&editor.content().track)
-        } else if self.loaded_route.is_some() && self.simulation.trip().is_some() {
+        } else if self.loaded_route.is_some() && self.simulation.player_train().is_some() {
             SignalledTrack::Trip(self.simulation.trip_count, &self.simulation.world.track)
         } else {
             return;
@@ -499,7 +549,8 @@ impl GameState {
     /// Those of the scenery, once for each trip.
     fn place_level_crossings(&mut self) {
         let simulation = &mut self.simulation;
-        if simulation.trip().is_none() || self.crossings_trip == Some(simulation.trip_count) {
+        if simulation.player_train().is_none() || self.crossings_trip == Some(simulation.trip_count)
+        {
             return;
         }
         let objects: Vec<ModelInstance> = match (&self.editor, &self.loaded_route) {
@@ -913,13 +964,13 @@ impl GameState {
                 self.options_page = page;
                 Ok(())
             }
-            PlayerCommand::CloseOptions => {
-                self.close_options();
+            PlayerCommand::CloseOptions | PlayerCommand::CloseSaves => {
+                self.close_menu();
                 Ok(())
             }
             PlayerCommand::ChangeSettings(settings) => {
                 self.settings = settings;
-                self.close_options();
+                self.close_menu();
                 self.settings.save()
             }
             PlayerCommand::StartTrip(request) => {
@@ -938,12 +989,32 @@ impl GameState {
             PlayerCommand::StartNextTrip(plan) => {
                 self.start_next_trip(*plan)?;
                 self.panels.next_trip = false;
+                self.panels.shunting = false;
                 Ok(())
             }
             PlayerCommand::CancelTrip => {
                 self.cancel_trip();
                 Ok(())
             }
+            PlayerCommand::TakeMission(offer) => self.take_mission(&offer),
+            PlayerCommand::GiveUpMission => {
+                self.give_up_mission();
+                Ok(())
+            }
+            PlayerCommand::CloseReport => self.show_screen(Screen::Driving),
+            PlayerCommand::NextMission => {
+                self.show_screen(Screen::Driving)?;
+                self.panels.next_trip = true;
+                self.panels.shunting = false;
+                Ok(())
+            }
+            PlayerCommand::Uncouple(after_vehicle) => self.uncouple(after_vehicle),
+            PlayerCommand::SaveTrip => self
+                .save_trip(false)
+                .map(|_| ())
+                .inspect_err(|error| self.show_refusal(error)),
+            PlayerCommand::ResumeTrip(file) => self.resume_trip(&file, renderer),
+            PlayerCommand::DeleteSave(file) => self.delete_save(&file),
             PlayerCommand::ChangePhoto(values) => self.change_photo(values),
             PlayerCommand::ResetPhoto => self.reset_photo(),
             PlayerCommand::SavePhoto => self.save_photo(None, renderer),
@@ -1005,6 +1076,11 @@ impl GameState {
                         .is_some_and(|stop| stop.stopped_distance.is_some()),
                 "the safety systems have not stopped the train"
             ),
+            Screen::Report => ensure!(
+                self.simulation.player_train().is_some()
+                    && !self.simulation.missions.done.is_empty(),
+                "no mission has ended yet"
+            ),
             Screen::Photo => {
                 ensure!(
                     self.screen != Screen::Loading && self.simulation.player_train().is_some(),
@@ -1018,16 +1094,19 @@ impl GameState {
                     self.open_photo_mode();
                 }
             }
-            Screen::Options => {
+            Screen::Options | Screen::Saves => {
                 ensure!(
                     self.screen != Screen::Loading,
-                    "the options do not open while a trip is loading"
+                    "this menu does not open while a trip is loading"
                 );
-                if self.screen != Screen::Options {
-                    self.screen_behind_options = match self.screen {
+                if !matches!(self.screen, Screen::Options | Screen::Saves) {
+                    self.screen_behind_menu = match self.screen {
                         Screen::Photo => Screen::Driving,
                         screen => screen,
                     };
+                }
+                if screen == Screen::Saves {
+                    self.read_saves();
                 }
             }
         }
@@ -1035,9 +1114,9 @@ impl GameState {
         Ok(())
     }
 
-    fn close_options(&mut self) {
-        if self.screen == Screen::Options {
-            self.screen = self.screen_behind_options;
+    fn close_menu(&mut self) {
+        if matches!(self.screen, Screen::Options | Screen::Saves) {
+            self.screen = self.screen_behind_menu;
         }
     }
 
@@ -1045,10 +1124,12 @@ impl GameState {
     pub fn toggle_pause_menu(&mut self) -> anyhow::Result<()> {
         match self.screen {
             Screen::Driving => self.show_screen(Screen::PauseMenu),
-            Screen::PauseMenu | Screen::SafetyStop => self.show_screen(Screen::Driving),
+            Screen::PauseMenu | Screen::SafetyStop | Screen::Report => {
+                self.show_screen(Screen::Driving)
+            }
             Screen::Loading => self.show_screen(Screen::Launcher),
-            Screen::Options => {
-                self.close_options();
+            Screen::Options | Screen::Saves => {
+                self.close_menu();
                 Ok(())
             }
             Screen::Photo => match &mut self.photo {
@@ -1063,15 +1144,40 @@ impl GameState {
     }
 
     pub fn begin_trip(&mut self, request: TripRequest, renderer: &mut Renderer) {
+        let weather = request.weather_conditions();
+        self.begin_loading(request, weather, None, renderer);
+    }
+
+    /// Refused, before anything is lost, when the save cannot be read or no longer fits.
+    pub fn resume_trip(&mut self, file: &Path, renderer: &mut Renderer) -> anyhow::Result<()> {
+        ensure!(
+            self.editor.is_none(),
+            "a route is being edited: close it first"
+        );
+        self.save_writer.wait();
+        let (header, saved) = saves::read_save(file)?;
+        let request = saved.request.clone();
+        self.begin_loading(request, saved.weather, Some((header, saved)), renderer);
+        Ok(())
+    }
+
+    fn begin_loading(
+        &mut self,
+        request: TripRequest,
+        weather: WeatherConditions,
+        resumed: Option<(Header, SavedTrip)>,
+        renderer: &mut Renderer,
+    ) {
         self.panels.next_trip = false;
+        self.panels.shunting = false;
         self.panels.traffic_map = false;
         self.leave_trip();
         if let Some(loading) = self.loading.take() {
             self.loaded_route = loading.into_complete_route();
         }
         self.cameras.select(View::Cab);
-        self.set_weather(request.weather_conditions());
-        self.loading = Some(Loading::new(request, self, renderer));
+        self.set_weather(weather);
+        self.loading = Some(Loading::new(request, resumed, self, renderer));
         self.screen = Screen::Loading;
     }
 
@@ -1089,8 +1195,19 @@ impl GameState {
             let step = Instant::now();
             self.place_signals(renderer);
             self.place_level_crossings();
+            self.simulation.world.restore_level_crossings();
             report_slow_step("the signals", step);
             self.screen = Screen::Driving;
+            if let Some(view) = loading.resumed_view {
+                // The free camera was somewhere that is not saved.
+                if view != View::Free {
+                    self.cameras.select(view);
+                }
+                // So that the player is not caught moving.
+                self.screen = Screen::PauseMenu;
+            }
+            // Nothing has happened yet at the stop where it stands.
+            self.last_automatic_save = self.current_stop();
             self.cameras.cut();
         }
         loading.longest_step = loading.longest_step.max(start.elapsed());
@@ -1133,16 +1250,112 @@ impl GameState {
     fn leave_trip(&mut self) {
         self.restore_after_photo();
         self.panels.next_trip = false;
+        self.panels.shunting = false;
         self.panels.traffic_map = false;
-        self.simulation.stop_traffic();
-        self.simulation.remove_player_train();
+        self.simulation.remove_all_trains();
         self.current_trip = None;
         self.fast_run = None;
         self.cab_fade = None;
         self.levers = LeverMemory::default();
         self.input.release_scripts();
         self.sound = SoundState::default();
+        self.saved_at = None;
+        self.standing_at_stop_since = None;
     }
+
+    /// The trip and the platform where the player's train stands.
+    fn current_stop(&self) -> Option<(u32, PlatformId)> {
+        let stop_index = self.simulation.assess_stop()?.stop_index;
+        let stop = self.simulation.trip()?.stops.get(stop_index)?;
+        Some((self.simulation.trip_count, stop.platform))
+    }
+
+    fn save_at_stops(&mut self) {
+        let can_save = self.current_trip.is_some() && self.screen != Screen::Loading;
+        let Some(stop) = self.current_stop().filter(|_| can_save) else {
+            self.standing_at_stop_since = None;
+            return;
+        };
+        let now = self.simulation.elapsed_seconds();
+        let since = *self.standing_at_stop_since.get_or_insert(now);
+        if now - since >= AUTOMATIC_SAVE_SECONDS && self.last_automatic_save != Some(stop) {
+            self.last_automatic_save = Some(stop);
+            if let Err(error) = self.save_trip(true) {
+                log::error!("the trip was not saved: {error:#}");
+            }
+        }
+    }
+
+    /// At any time of a trip. The file is written from another thread.
+    pub fn save_trip(&mut self, is_automatic: bool) -> anyhow::Result<PathBuf> {
+        let trip = self
+            .current_trip
+            .as_ref()
+            .filter(|_| self.editor.is_none() && self.screen != Screen::Loading)
+            .context("there is no trip to save")?;
+        let simulation = self.simulation.save_state()?;
+        let train = self
+            .simulation
+            .player_train()
+            .context("there is no train to save")?;
+        let track = &self.simulation.world.track;
+        let position = train
+            .travel_path()
+            .pose_at(track, train.front_distance())
+            .position;
+        let header = Header {
+            saved_at: SystemTime::now(),
+            line: trip.route.name.clone(),
+            route: trip.request.route.clone(),
+            train: trip.train_name.clone(),
+            place: nearest_station(track, position),
+            clock_seconds: self.simulation.world.clock_seconds(),
+            is_automatic,
+            fingerprints: trip.fingerprints.clone(),
+        };
+        let saved = SavedTrip {
+            request: trip.request.clone(),
+            simulation,
+            weather: self.trip_weather(),
+            rain: self.rain,
+            view: self.cameras.view(),
+            position,
+        };
+        let bytes = saves::encode(&header, &saved)?;
+        // The previous one may still be the oldest automatic file.
+        self.save_writer.wait();
+        let file = saves::new_save_path(is_automatic)?;
+        self.save_writer.write(file.clone(), bytes);
+        if !is_automatic {
+            self.saved_at = Some(Instant::now());
+        }
+        Ok(file)
+    }
+
+    /// Once the last save is written.
+    pub fn read_saves(&mut self) {
+        self.save_writer.wait();
+        self.saves = list_saves();
+    }
+
+    fn delete_save(&mut self, file: &Path) -> anyhow::Result<()> {
+        let result = saves::delete_save(file);
+        self.read_saves();
+        result
+    }
+}
+
+fn nearest_station(track: &Track, place: DVec3) -> String {
+    track
+        .platforms()
+        .iter()
+        .filter_map(|platform| {
+            let middle = f64::midpoint(platform.start_distance, platform.end_distance);
+            let position = track.segment(platform.segment)?.pose_at(middle).position;
+            Some((position.distance(place), &platform.station))
+        })
+        .min_by(|first, second| first.0.total_cmp(&second.0))
+        .map_or_else(String::new, |(_, station)| station.clone())
 }
 
 fn list_bells(simulation: &Simulation, listener: DVec3) -> Vec<Bell> {

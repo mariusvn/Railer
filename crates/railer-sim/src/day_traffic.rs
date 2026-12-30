@@ -5,10 +5,11 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::Context;
+use serde::{Deserialize, Serialize};
 
 use crate::ai_driver::AiDriver;
 use crate::format::services::{Departure, Service, ServicesFile, TrafficLevel};
-use crate::format::track::PlatformId;
+use crate::format::track::{PlatformId, SegmentId};
 use crate::signals::dispatcher::TrainPosition;
 use crate::timetable::{DWELL_SECONDS, RunningProfile, RunningSettings};
 use crate::track::{Path, Track};
@@ -48,14 +49,17 @@ pub struct ConsistSize {
 }
 
 /// What a train of the day is doing.
+#[derive(Clone, Deserialize, Serialize)]
 pub struct ServiceTrain {
     /// Such as `Sète - Nîmes 08:21`.
     pub name: String,
     departure: usize,
     state: ServiceState,
+    /// The player took `departure` from it: it stands where that one starts, not where it ends.
+    stands_at_origin: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 enum ServiceState {
     /// It asked for the way of its next departure.
     Asking,
@@ -69,17 +73,42 @@ enum ServiceState {
     },
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 enum DepartureState {
     Waiting,
     Taken,
     GivenUp,
+    /// The player has it.
+    Player,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
 struct DayDeparture {
     departure: Departure,
     state: DepartureState,
     retry_seconds: f64,
+}
+
+/// What changes in a day of traffic. The ways of the services are found again from the track.
+#[derive(Deserialize, Serialize)]
+pub struct SavedDay {
+    services: ServicesFile,
+    level: TrafficLevel,
+    departures: Vec<DayDeparture>,
+    known_until_seconds: f64,
+    trains: BTreeMap<TrainId, ServiceTrain>,
+    next_train_number: u32,
+}
+
+/// A service as the player is offered it, run without any other train.
+pub(crate) struct ServiceRun {
+    /// The first one is where it starts.
+    pub stations: Vec<String>,
+    pub departure_seconds: f64,
+    /// At each station but the first.
+    pub arrival_seconds: Vec<f64>,
+    pub metres: f64,
+    pub maximum_speed_kilometres_per_hour: f64,
 }
 
 /// A way to run a service, from one platform to another.
@@ -146,6 +175,31 @@ impl DayTraffic {
             problems,
             next_train_number: 1000,
         }
+    }
+
+    pub fn save(&self) -> SavedDay {
+        SavedDay {
+            services: self.services.clone(),
+            level: self.level,
+            departures: self.departures.clone(),
+            known_until_seconds: self.known_until_seconds,
+            trains: self.trains.clone(),
+            next_train_number: self.next_train_number,
+        }
+    }
+
+    /// `sizes` holds every consist that the saved services name.
+    pub fn from_saved(
+        saved: SavedDay,
+        sizes: BTreeMap<String, ConsistSize>,
+        track: &Track,
+    ) -> Self {
+        let mut day = Self::new(saved.services, saved.level, sizes, track);
+        day.departures = saved.departures;
+        day.known_until_seconds = saved.known_until_seconds;
+        day.trains = saved.trains;
+        day.next_train_number = saved.next_train_number;
+        day
     }
 
     /// Puts every train where its timetable says for the present time. The train of the player, if
@@ -243,15 +297,26 @@ impl DayTraffic {
                 let (consist, station) = {
                     let known = &self.services.services[service.service];
                     let stations = stations_of(known, service.is_reversed);
-                    (known.train.clone(), stations[stations.len() - 1].to_owned())
+                    let end = if train.stands_at_origin {
+                        0
+                    } else {
+                        stations.len() - 1
+                    };
+                    (known.train.clone(), stations[end].to_owned())
                 };
+                let platform = platform_under(world, id);
                 let next = self.departures.iter().position(|day| {
                     let service = &self.services.services[day.departure.service];
+                    let key = (day.departure.service, day.departure.is_reversed);
                     day.state == DepartureState::Waiting
                         && day.departure.departure_seconds
                             >= since_seconds + TURNAROUND_SECONDS - TAKEN_LATE_SECONDS
                         && service.train == consist
                         && stations_of(service, day.departure.is_reversed)[0] == station
+                        // Some platforms do not lead to every destination.
+                        && self.ways.get(&key).is_some_and(|ways| {
+                            ways.iter().any(|way| way.origin() == platform)
+                        })
                 });
                 let next = next.filter(|&index| {
                     self.departures[index].departure.departure_seconds < now + LONGEST_REST_SECONDS
@@ -259,6 +324,7 @@ impl DayTraffic {
                 if let Some(index) = next {
                     self.departures[index].state = DepartureState::Taken;
                     train.departure = index;
+                    train.stands_at_origin = false;
                     train.state = ServiceState::AskingAgain {
                         at_seconds: (since_seconds + TURNAROUND_SECONDS).max(now),
                     };
@@ -273,7 +339,9 @@ impl DayTraffic {
                     return;
                 }
                 if now > day.departure.departure_seconds + LATEST_SECONDS {
-                    // It keeps the station it stands at: that of a run the other way.
+                    // It stays where it stands, for another departure.
+                    train.stands_at_origin = true;
+                    train.state = ServiceState::Resting { since_seconds: now };
                     let index = train.departure;
                     self.give_up(index);
                     if !world.is_in_sight_of_player(id) {
@@ -436,6 +504,7 @@ impl DayTraffic {
                 name: self.services.name_of(day),
                 departure: index,
                 state: ServiceState::Running,
+                stands_at_origin: false,
             },
         );
         Some(id)
@@ -459,6 +528,144 @@ impl DayTraffic {
     }
 }
 
+/// What the missions of the player do with the departures.
+impl DayTraffic {
+    /// Departures to come from this station that the player may take, by time, with the train that
+    /// would be replaced.
+    pub(crate) fn departures_from<'a>(
+        &'a self,
+        world: &'a World,
+        station: &'a str,
+        consist_names: &'a [String],
+    ) -> impl Iterator<Item = (usize, Option<TrainId>)> + 'a {
+        let now = world.clock_seconds();
+        let departures = self.departures.iter().enumerate();
+        departures.filter_map(move |(index, day)| {
+            let service = &self.services.services[day.departure.service];
+            if day.departure.departure_seconds < now
+                || !consist_names.contains(&service.train)
+                || stations_of(service, day.departure.is_reversed)[0] != station
+            {
+                return None;
+            }
+            match day.state {
+                DepartureState::Waiting => Some((index, None)),
+                DepartureState::Taken => {
+                    let holder = self.holder_at_origin(world, index, station)?;
+                    Some((index, Some(holder)))
+                }
+                DepartureState::GivenUp | DepartureState::Player => None,
+            }
+        })
+    }
+
+    /// The train of this departure, while it has not left.
+    fn holder_at_origin(&self, world: &World, index: usize, station: &str) -> Option<TrainId> {
+        let (&id, service_train) = self.trains.iter().find(|(_, train)| {
+            train.departure == index && !matches!(train.state, ServiceState::Resting { .. })
+        })?;
+        let has_left = match service_train.state {
+            // The answer to its search would still start it.
+            ServiceState::Asking => true,
+            ServiceState::AskingAgain { .. } | ServiceState::Resting { .. } => false,
+            ServiceState::Running => {
+                let train = world.trains.get(&id)?;
+                let origin = world.trips.get(&id)?.stops.first()?;
+                let platform = world.track.platform(origin.platform)?;
+                platform.station != station
+                    || train.speed().abs() >= STANDSTILL_SPEED
+                    || train.front_distance() > origin.end_distance + 1.0
+            }
+        };
+        (!has_left).then_some(id)
+    }
+
+    /// From this platform when a way starts there. Missing when no way was found for the service.
+    pub(crate) fn service_run(&self, index: usize, platform: PlatformId) -> Option<ServiceRun> {
+        let departure = self.departures.get(index)?.departure;
+        let service = &self.services.services[departure.service];
+        let ways = self.ways.get(&(departure.service, departure.is_reversed))?;
+        let way = ways
+            .iter()
+            .find(|way| way.origin() == Some(platform))
+            .or_else(|| ways.first())?;
+        let start_seconds = way.seconds_at(way.front_distance);
+        Some(ServiceRun {
+            stations: stations_of(service, departure.is_reversed)
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            departure_seconds: departure.departure_seconds,
+            arrival_seconds: way
+                .trip
+                .stops
+                .iter()
+                .skip(1)
+                .map(|stop| {
+                    departure.departure_seconds + way.seconds_at(stop.end_distance) - start_seconds
+                })
+                .collect(),
+            metres: way.trip.stops.last()?.end_distance - way.front_distance,
+            maximum_speed_kilometres_per_hour: self.sizes[&service.train]
+                .maximum_speed_kilometres_per_hour,
+        })
+    }
+
+    /// The departure is the player's from now on. The train that had it stays, and rests.
+    pub(crate) fn reserve(&mut self, world: &mut World, index: usize, station: &str) -> bool {
+        let holder = match self.departures.get(index).map(|day| day.state) {
+            Some(DepartureState::Waiting) => None,
+            Some(DepartureState::Taken) => {
+                let Some(holder) = self.holder_at_origin(world, index, station) else {
+                    return false;
+                };
+                Some(holder)
+            }
+            _ => return false,
+        };
+        if let Some(id) = holder
+            && let Some(train) = self.trains.get_mut(&id)
+        {
+            train.state = ServiceState::Resting {
+                since_seconds: world.clock_seconds(),
+            };
+            train.stands_at_origin = true;
+            world.cancel_trip(id);
+            world.traffic.timetables.remove(&id);
+            world.traffic.expected_arrivals.remove(&id);
+        }
+        self.departures[index].state = DepartureState::Player;
+        true
+    }
+
+    /// The player does not run it after all.
+    pub(crate) fn release(&mut self, index: usize, now: f64) {
+        let Some(day) = self.departures.get_mut(index) else {
+            return;
+        };
+        if day.state != DepartureState::Player {
+            return;
+        }
+        if now <= day.departure.departure_seconds + LATEST_SECONDS {
+            day.state = DepartureState::Waiting;
+            day.retry_seconds = now;
+        } else {
+            self.give_up(index);
+        }
+    }
+
+    /// Whether the way of a service goes over this segment.
+    pub(crate) fn is_on_a_service(&self, segment: SegmentId) -> bool {
+        self.ways.values().flat_map(|ways| ways.iter()).any(|way| {
+            let end = way.trip.stops.last().map_or(0.0, |stop| stop.end_distance);
+            way.trip
+                .path
+                .segments_between(0.0, end)
+                .any(|(step, _)| step.segment == segment)
+        })
+    }
+}
+
 impl ServicesFile {
     fn name_of(&self, day: &DayDeparture) -> String {
         let service = &self.services[day.departure.service];
@@ -475,6 +682,10 @@ impl ServicesFile {
 }
 
 impl ServiceWay {
+    fn origin(&self) -> Option<PlatformId> {
+        self.trip.stops.first().map(|stop| stop.platform)
+    }
+
     /// Running and dwell times, from the start to when the front leaves this distance.
     fn seconds_at(&self, distance: f64) -> f64 {
         let stops = self.trip.stops_ahead(self.front_distance);
@@ -534,7 +745,7 @@ fn stations_of(service: &Service, is_reversed: bool) -> Vec<&str> {
     stations
 }
 
-fn platforms_of(track: &Track, station: &str) -> Vec<PlatformId> {
+pub(crate) fn platforms_of(track: &Track, station: &str) -> Vec<PlatformId> {
     let platforms = track.platforms().iter();
     platforms
         .filter(|platform| platform.station == station)
@@ -543,6 +754,17 @@ fn platforms_of(track: &Track, station: &str) -> Vec<PlatformId> {
 }
 
 /// From each platform of the first station to each one of the last, the cheapest first.
+/// The last one under the train, in its direction.
+fn platform_under(world: &World, id: TrainId) -> Option<PlatformId> {
+    let train = world.trains.get(&id)?;
+    let platforms = train.travel_path().platforms(&world.track);
+    let under = platforms.into_iter().rfind(|platform| {
+        platform.start_distance < train.front_distance()
+            && train.rear_distance() < platform.end_distance
+    })?;
+    Some(under.platform)
+}
+
 fn ways_of(track: &Track, stations: &[&str], size: &ConsistSize) -> Vec<ServiceWay> {
     let settings = RunningSettings {
         maximum_speed_kilometres_per_hour: size.maximum_speed_kilometres_per_hour,

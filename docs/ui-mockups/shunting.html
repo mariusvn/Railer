@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Railer - Shunting</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body { display: flex; flex-direction: column; background: var(--window); overflow: hidden; }
+  .view { flex: 1; min-height: 0; position: relative; background: url("../images/sete.jpg") center / cover; }
+
+  .panel { position: absolute; right: 12px; top: 12px; max-height: calc(100% - 24px); width: min(480px, 100% - 24px); background: var(--window); border: 1px solid var(--border); display: flex; flex-direction: column; }
+  .panel .caption { display: flex; justify-content: space-between; align-items: center; padding-right: 0; }
+  .panel .caption button { border: 0; background: none; }
+  .panel .caption button:hover { background: var(--hover); }
+  .panel h1 { font-size: 14px; font-weight: 600; }
+  .head { height: 28px; display: flex; align-items: center; justify-content: space-between; padding: 0 10px; color: var(--muted); }
+
+  .list { background: var(--field); list-style: none; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); overflow: auto; min-height: 64px; max-height: 272px; }
+  .row { display: grid; align-items: center; gap: 8px; height: 32px; padding: 0 10px; white-space: nowrap; }
+
+  /* Each vehicle, with the coupler that follows it. */
+  .vehicle { grid-template-columns: 22px minmax(0, 1fr) 70px 100px; }
+  .vehicle .length { text-align: right; color: var(--muted); }
+  .vehicle button { min-height: 24px; height: 24px; width: 100px; padding: 0; justify-self: end; }
+  .body { position: relative; align-self: stretch; }
+  .body i { position: absolute; left: 5px; width: 12px; top: 3px; bottom: 3px; border: 1px solid var(--muted); }
+  .body::after { content: ""; position: absolute; left: 10px; width: 2px; height: 6px; bottom: -3px; background: var(--muted); }
+  .vehicle:last-child .body::after { display: none; }
+  .driven .body i { background: var(--text); border-color: var(--text); }
+
+  .siding { grid-template-columns: minmax(0, 1fr) 150px 58px; cursor: pointer; }
+  .siding:hover { background: var(--hover); }
+  .siding .distance { text-align: right; color: var(--muted); }
+  .siding .there { color: var(--muted); }
+  .siding.chosen { background: var(--accent); color: #fff; }
+  .siding.chosen span { color: inherit; }
+
+  .note { padding: 10px 12px; color: var(--muted); }
+  .note.problem { color: var(--warning); }
+  .buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border); }
+  .key { opacity: .75; margin-left: 8px; }
+
+  .notice { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; min-height: 44px; padding: 7px 14px; background: var(--window); border: 1px solid var(--border); white-space: nowrap; }
+  .notice strong { font-size: 18px; font-weight: 600; }
+  .status { min-height: 37px; padding: 8px 14px; background: var(--caption); border-top: 1px solid var(--border); display: flex; gap: 20px; }
+</style>
+</head>
+<body class="dark">
+<main class="view">
+  <label class="mock-state">State <select id="state"></select></label>
+  <section class="panel" id="panel" role="dialog" aria-labelledby="heading">
+    <div class="caption"><h1 id="heading">Shunting</h1><button id="close">Close<span class="key">Esc</span></button></div>
+    <div class="head"><span>Your train, from the front</span><span id="length"></span></div>
+    <ul class="list" id="train"></ul>
+    <div class="head"><span>Take it to a siding</span></div>
+    <ul class="list" id="sidings" role="listbox"></ul>
+    <p class="note" id="note" role="status"></p>
+    <div class="buttons"><button id="couple">Couple<span class="key">J</span></button><button class="primary" id="go">Go there<span class="key">Enter</span></button></div>
+  </section>
+  <div class="notice" id="notice" role="status"></div>
+</main>
+<footer class="status"><span>08:56:12</span><span id="next-stop"></span></footer>
+<script>
+const locomotive = ["BB 26000", 17.7, true], wagon = ["Eaos wagon", 14, false];
+/* Name, metres away, what stands there. */
+const sidings = [["Depot 1", 640, "4 Eaos wagons"], ["Depot 2", 655, "Free"], ["Depot 3", 702, "4 Eaos wagons"], ["Depot 4", 718, "Free"], ["Depot 5", 760, "Another train"], ["Depot 6", 804, "Free"]];
+const states = {
+  alone: { title: "Locomotive alone, siding chosen", train: [locomotive], chosen: 0, note: "Wagons stand there: the last signal shows a white light. Run at 30 km/h at most, and stop at their buffers." },
+  coupled: { title: "With wagons", train: [locomotive, wagon, wagon, wagon, wagon], chosen: 1, note: "You move to the cab at the other end. You push the wagons." },
+  touching: { title: "Buffers touching, panel closed", notice: `<strong>Buffers touching</strong><span>4 Eaos wagons ahead</span><button>Couple<span class="key">J</span></button>`, status: "Trip over: Depot 1" },
+  candidate: { title: "Buffers touching, panel open", train: [locomotive], canCouple: true, note: "4 Eaos wagons ahead." },
+  moving: { title: "Train still moving", train: [locomotive, wagon, wagon], note: "Stop the train first.", isProblem: true },
+  none: { title: "Route without sidings", train: [["Z 27500, 4 cars", 72.8, true]], hasNoSiding: true, note: "This line has no siding for shunting." },
+};
+const element = id => document.getElementById(id);
+let state;
+function show(name) {
+  state = states[name];
+  element("panel").hidden = !state.train;
+  element("notice").hidden = !state.notice;
+  element("notice").innerHTML = state.notice ?? "";
+  element("next-stop").textContent = state.status ?? "Trip over";
+  if (!state.train) return;
+  element("length").textContent = `${state.train.reduce((sum, [, length]) => sum + length, 0).toFixed(0)} m`;
+  element("train").innerHTML = state.train.map(([title, length, isDriven], index) => `<li class="row vehicle ${isDriven ? "driven" : ""}"><span class="body"><i></i></span><span>${title}</span><span class="length">${length.toFixed(1)} m</span>${index + 1 < state.train.length ? `<button ${state.isProblem ? "disabled" : ""}>Uncouple</button>` : ""}</li>`).join("");
+  element("sidings").innerHTML = state.hasNoSiding ? "" : sidings.map(([title, metres, there], index) => `<li class="row siding ${index === state.chosen ? "chosen" : ""}" role="option"><span>${title}</span><span class="there">${there}</span><span class="distance">${metres} m</span></li>`).join("");
+  element("note").textContent = state.note;
+  element("note").classList.toggle("problem", Boolean(state.isProblem));
+  element("couple").disabled = !state.canCouple;
+  element("go").disabled = state.chosen === undefined;
+}
+element("sidings").onclick = event => { const row = event.target.closest(".siding"); if (row && !state.isProblem) { state.chosen = [...row.parentNode.children].indexOf(row); show(element("state").value); } };
+element("state").innerHTML = Object.entries(states).map(([name, { title }]) => `<option value="${name}">${title}</option>`).join("");
+element("state").onchange = event => show(event.target.value);
+element("state").value = new URLSearchParams(location.search).get("state") ?? "alone";
+show(element("state").value);
+element("close").onclick = () => { element("state").value = "touching"; show("touching"); };
+</script>
+</body>
+</html>

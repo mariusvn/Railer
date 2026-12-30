@@ -511,7 +511,10 @@ impl<'a> LineAhead<'a> {
     fn new(rect: Rect, simulation: &'a Simulation, train: &Train, trip: &'a Trip) -> Self {
         let trip_length = match (trip.stops.first(), trip.stops.last()) {
             (Some(origin), Some(destination)) => destination.end_distance - origin.end_distance,
-            _ => trip.path.length(),
+            _ => trip
+                .shunting
+                .as_ref()
+                .map_or(trip.path.length(), |shunting| shunting.end_distance),
         };
         Self {
             rect,

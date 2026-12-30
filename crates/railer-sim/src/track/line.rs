@@ -2,16 +2,17 @@
 
 use super::{DirectedSegment, Direction, Path, Track};
 use crate::format::track::{PlatformId, Side, SignalKind};
+use serde::{Deserialize, Serialize};
 
 /// A stretch of a path where a value stays the same.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub struct PathSection<T> {
     pub start_distance: f64,
     pub end_distance: f64,
     pub value: T,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 pub struct PathPlatform {
     pub platform: PlatformId,
     pub start_distance: f64,

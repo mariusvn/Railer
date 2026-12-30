@@ -4,7 +4,7 @@ use anyhow::{Context, ensure};
 use glam::DVec3;
 use railer_train::{ValueKind, VehicleDeclaration};
 use railer_train_parts::simple::{DoorSettings, EquipmentSettings, SimpleVehicleSettings};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{ContentFile, ensure_not_negative, ensure_positive, from_ron};
 use crate::train::VehicleShape;
@@ -147,7 +147,7 @@ pub struct EndLamps {
     pub tail_light_material: String,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum VehicleEnd {
     Front,
     Rear,

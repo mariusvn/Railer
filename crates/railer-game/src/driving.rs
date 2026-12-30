@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, ensure};
 use railer_sim::format::track::Side;
+use railer_sim::mission::MissionOffer;
 use railer_sim::next_trip::PlannedTrip;
 use railer_sim::train::{BrakeHandle, DoorState, HornTone, Reverser, WiperSpeed};
 use railer_train::names::{controls as control_names, values as value_names};
@@ -116,14 +117,24 @@ impl GameState {
             Action::NextTrip => {
                 ensure!(self.current_trip.is_some(), "no trip on a route is running");
                 self.panels.next_trip = !self.panels.next_trip;
+                self.panels.shunting = false;
                 return Ok(());
             }
+            Action::Shunting => {
+                ensure!(self.current_trip.is_some(), "no trip on a route is running");
+                self.panels.shunting = !self.panels.shunting;
+                self.panels.next_trip = false;
+                self.panels.traffic_map = false;
+                return Ok(());
+            }
+            Action::Couple => return self.couple(),
             Action::TrafficMap => {
                 ensure!(
                     self.simulation.player_train().is_some(),
                     "there is no train on the line"
                 );
                 self.panels.traffic_map = !self.panels.traffic_map;
+                self.panels.shunting = false;
                 return Ok(());
             }
             Action::LeftDoors => ControlChange {
@@ -215,9 +226,34 @@ impl GameState {
 
     /// The train stays where it is, without anything to follow.
     pub fn cancel_trip(&mut self) {
-        if let Some(id) = self.simulation.player_train_id() {
-            self.simulation.world.cancel_trip(id);
-        }
+        self.simulation.cancel_trip();
+    }
+
+    pub fn take_mission(&mut self, offer: &MissionOffer) -> anyhow::Result<()> {
+        ensure!(self.current_trip.is_some(), "no trip on a route is running");
+        ensure!(self.cab_fade.is_none(), "a cab change is under way");
+        self.simulation
+            .take_mission(offer)
+            .inspect_err(|error| self.show_refusal(error))?;
+        self.panels.next_trip = false;
+        self.fast_run = None;
+        Ok(())
+    }
+
+    pub fn give_up_mission(&mut self) {
+        self.simulation.give_up_mission();
+        self.fast_run = None;
+    }
+
+    /// The simulation has already moved the driver: the screen starts black, and comes back.
+    pub(crate) fn follow_mission_cab_change(&mut self, renderer: &mut Renderer) {
+        self.let_go_of_controls();
+        self.fast_run = None;
+        self.sit_in_new_cab(renderer);
+        self.cab_fade = Some(CabFade {
+            elapsed: CAB_FADE_DURATION,
+            pending: None,
+        });
     }
 
     /// With the fade of a cab change when the plan needs one.
@@ -268,6 +304,40 @@ impl GameState {
         Ok(())
     }
 
+    /// At once: the driver does not move.
+    pub fn couple(&mut self) -> anyhow::Result<()> {
+        ensure!(self.cab_fade.is_none(), "a cab change is under way");
+        self.let_go_of_controls();
+        self.simulation
+            .couple()
+            .inspect_err(|error| self.show_refusal(error))?;
+        self.follow_consist_change();
+        Ok(())
+    }
+
+    /// Cuts after this vehicle, counted from the front. The driver does not move.
+    pub fn uncouple(&mut self, after_vehicle: usize) -> anyhow::Result<()> {
+        ensure!(self.cab_fade.is_none(), "a cab change is under way");
+        self.let_go_of_controls();
+        self.simulation
+            .uncouple(after_vehicle)
+            .inspect_err(|error| self.show_refusal(error))?;
+        self.follow_consist_change();
+        Ok(())
+    }
+
+    fn let_go_of_controls(&mut self) {
+        self.move_held_controls(Duration::ZERO, true);
+        self.release_cab_part();
+    }
+
+    fn follow_consist_change(&mut self) {
+        self.fast_run = None;
+        // Known by vehicle number: nothing in the new order has just changed.
+        self.sound.vehicles.clear();
+        self.cameras.cut();
+    }
+
     fn sit_in_new_cab(&mut self, renderer: &mut Renderer) {
         self.load_cab(renderer);
         self.levers = LeverMemory::default();
@@ -302,7 +372,7 @@ impl GameState {
         }
     }
 
-    fn show_refusal(&mut self, error: &anyhow::Error) {
+    pub(crate) fn show_refusal(&mut self, error: &anyhow::Error) {
         self.simulation.last_refusal = Some(error.to_string());
         self.simulation.refused_at = Some(Instant::now());
     }

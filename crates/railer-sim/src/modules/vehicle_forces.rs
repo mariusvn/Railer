@@ -22,6 +22,7 @@ pub fn step(world: &mut World) {
         train.pass_train_lines();
         let train_length = train.length();
         let leading_index = train.leading_vehicle_index();
+        let has_driver = train.has_driver();
         // Systems and wheels work in the direction of travel, the rest along the body.
         let travel_sign = match train.leading_end() {
             VehicleEnd::Front => 1.0,
@@ -33,7 +34,7 @@ pub fn step(world: &mut World) {
             vehicle.systems.step(&StepConditions {
                 speed: travel_speed,
                 line_voltage_volts: *line_voltage_volts,
-                is_leading: index == leading_index,
+                is_leading: has_driver && index == leading_index,
                 train_length,
                 vehicle_mass_kilograms: vehicle.mass_kilograms,
                 pipes_bar: &vehicle.pipes_bar,

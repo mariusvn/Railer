@@ -3,9 +3,12 @@
 pub mod planner;
 pub mod slots;
 
-use std::collections::BTreeMap;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::Arc;
+
+use anyhow::ensure;
 
 use self::planner::{PlannedRun, PlannedStop, RunRequest, plan_run, project};
 use self::slots::{SectionQueues, Slot};
@@ -31,7 +34,7 @@ pub struct TrainRun {
 }
 
 /// Along the path of the run.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 pub struct TrainPosition {
     pub front_distance: f64,
     pub rear_distance: f64,
@@ -43,11 +46,30 @@ pub struct TrainPosition {
 pub struct Dispatcher {
     queues: SectionQueues,
     runs: BTreeMap<TrainId, TrainRun>,
+    /// Those that can never arrive as things are, such as at a platform where a train stays. They get
+    /// no more way: they would only end nose to nose with what is there.
+    stuck: BTreeSet<TrainId>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct SavedDispatcher {
+    queues: SectionQueues,
+    runs: BTreeMap<TrainId, SavedRun>,
+    stuck: BTreeSet<TrainId>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct SavedRun {
+    path: Path,
+    profile: RunningProfile,
+    stops: Vec<PlannedStop>,
 }
 
 /// What a look at all the trains gives.
 pub struct Review {
     queues: SectionQueues,
+    /// Of the runs looked at: it says nothing of a train that was given another one since.
+    paths: BTreeMap<TrainId, Path>,
     /// Per train, its arrival at each stop still ahead, infinite when it can never get there.
     pub expected_arrivals: BTreeMap<TrainId, Vec<f64>>,
     /// Those that gain from another place in the order.
@@ -80,7 +102,56 @@ impl Dispatcher {
         Self {
             queues: SectionQueues::new(section_count),
             runs: BTreeMap::new(),
+            stuck: BTreeSet::new(),
         }
+    }
+
+    pub fn save(&self) -> SavedDispatcher {
+        SavedDispatcher {
+            queues: self.queues.clone(),
+            runs: self
+                .runs
+                .iter()
+                .map(|(&id, run)| {
+                    let saved = SavedRun {
+                        path: run.way.path.clone(),
+                        profile: (*run.profile).clone(),
+                        stops: (*run.stops).clone(),
+                    };
+                    (id, saved)
+                })
+                .collect(),
+            stuck: self.stuck.clone(),
+        }
+    }
+
+    /// `way_along` is `DispatchSnapshot::way_along` on the same track.
+    pub fn from_saved(
+        saved: SavedDispatcher,
+        section_count: usize,
+        way_along: impl Fn(Path) -> FollowedTrain,
+    ) -> anyhow::Result<Self> {
+        ensure!(
+            saved.queues.section_count() == section_count,
+            "the saved order of the trains is not that of this track"
+        );
+        let runs = saved
+            .runs
+            .into_iter()
+            .map(|(id, run)| {
+                let run = TrainRun {
+                    way: Arc::new(way_along(run.path)),
+                    profile: Arc::new(run.profile),
+                    stops: Arc::new(run.stops),
+                };
+                (id, run)
+            })
+            .collect();
+        Ok(Self {
+            queues: saved.queues,
+            runs,
+            stuck: saved.stuck,
+        })
     }
 
     /// Whether the train was given a place in the order for this path.
@@ -91,6 +162,7 @@ impl Dispatcher {
     /// The train stays where it is, for ever as far as the others know.
     pub fn stand(&mut self, id: TrainId, way: &FollowedTrain, now_seconds: f64) {
         self.runs.remove(&id);
+        self.stuck.remove(&id);
         let slots = way
             .held_sections()
             .map(|index| {
@@ -105,6 +177,7 @@ impl Dispatcher {
 
     pub fn forget(&mut self, id: TrainId) {
         self.runs.remove(&id);
+        self.stuck.remove(&id);
         self.queues.drop_train(id);
     }
 
@@ -124,6 +197,19 @@ impl Dispatcher {
     pub fn commit(&mut self, id: TrainId, run: TrainRun, planned: &PlannedRun) {
         self.queues.replace_train(id, planned.slots.clone());
         self.runs.insert(id, run);
+        self.stuck.remove(&id);
+    }
+
+    /// Whether the train still has the run that this review looked at.
+    pub fn runs_as_in(&self, review: &Review, id: TrainId) -> bool {
+        review
+            .paths
+            .get(&id)
+            .is_some_and(|path| self.knows(id, path))
+    }
+
+    pub fn set_stuck(&mut self, stuck: BTreeSet<TrainId>) {
+        self.stuck = stuck;
     }
 
     /// Whether no train holds a part of the way between two distances.
@@ -139,7 +225,7 @@ impl Dispatcher {
 
     /// Whether all those due before it on these sections have left them, or hold them already.
     pub fn has_turn(&self, id: TrainId, way: &FollowedTrain, sections: Range<usize>) -> bool {
-        self.first_ahead(id, way, sections).is_none()
+        !self.stuck.contains(&id) && self.first_ahead(id, way, sections).is_none()
     }
 
     /// The train that another one waits for, and the section it waits for it on. Its own number when
@@ -256,6 +342,11 @@ impl Dispatcher {
             }
         }
         Review {
+            paths: self
+                .runs
+                .iter()
+                .map(|(&id, run)| (id, run.way.path.clone()))
+                .collect(),
             queues: present_queues,
             expected_arrivals,
             changed_trains,
@@ -271,7 +362,14 @@ impl Dispatcher {
         positions: &BTreeMap<TrainId, (TrainPosition, usize)>,
         now_seconds: f64,
     ) {
-        self.queues.take_times(&review.queues);
+        let same_runs: BTreeSet<TrainId> = self
+            .runs
+            .keys()
+            .copied()
+            .filter(|&id| self.runs_as_in(review, id))
+            .collect();
+        self.queues
+            .take_times(&review.queues, |id| same_runs.contains(&id));
         for id in review.changed_trains.iter().take(MOST_CHANGES) {
             let (Some(run), Some((position, held_end))) = (self.runs.get(id), positions.get(id))
             else {

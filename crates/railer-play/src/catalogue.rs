@@ -254,7 +254,7 @@ fn is_powered(vehicles: &[LoadedVehicle]) -> anyhow::Result<bool> {
     Ok(is_powered)
 }
 
-fn read_train_file(folder: &str) -> anyhow::Result<TrainFile> {
+pub(crate) fn read_train_file(folder: &str) -> anyhow::Result<TrainFile> {
     ensure_content_name(folder).context("train")?;
     read_file(&Path::new(TRAINS_FOLDER).join(folder).join("train.ron"))
 }

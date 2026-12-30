@@ -43,10 +43,10 @@ Most train simulators have no progression. You choose a trip, you drive it, and 
 |---|---|---|
 | World that outlives the trips, next trip, cab change | Everything | Done, see [PERSISTENT_WORLD.md](PERSISTENT_WORLD.md) |
 | AI driver, dispatcher, generated timetables | Living traffic, missions | Done, see [TRAFFIC.md](TRAFFIC.md) |
-| Any journey asked for by the player, through the same planner | Missions | Screen to be made |
+| Missions taken in the world that runs, and the list of those done | Career | Done, see [MISSIONS.md](MISSIONS.md). No money yet |
 | Depots, and edges where trains enter | Living traffic | Not planned. For now trains appear and leave out of sight of the player |
-| Coupling and uncoupling | Freight: a locomotive has to go round its wagons | Stage 10 |
-| Save and resume | Career | Stage 10 |
+| Coupling and uncoupling | Freight: a locomotive has to go round its wagons | Done, see [MISSIONS.md](MISSIONS.md) |
+| Save and resume | Career | Done, see [MISSIONS.md](MISSIONS.md) |
 | More rolling stock | Career, varied traffic | Stage 11 |
 | Track loaded by areas, not the whole route at once | Large network | Not planned |
 | Interiors, collisions, a walking character | Out of the cab | Not planned |

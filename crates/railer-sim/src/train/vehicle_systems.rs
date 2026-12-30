@@ -10,6 +10,7 @@ use railer_train::{
     CONTRACT_VERSION, ControlKind, CreatedVehicle, StepInput, StepOutput, TracksideMessage, Value,
     ValueKind, VehicleDeclaration, VehicleSimulation, WheelState,
 };
+use serde::{Deserialize, Serialize};
 
 use super::moving_parts::PublishedParts;
 use super::{Reverser, WiperSpeed};
@@ -44,6 +45,29 @@ pub struct VehicleSystems {
     /// Spent in the simulation, over `step_count` steps.
     step_time: Duration,
     step_count: u64,
+}
+
+/// All that changes in the systems of a vehicle from step to step.
+#[derive(Deserialize, Serialize)]
+pub(super) struct SavedSystems {
+    /// Of the declaration: the lists below are indexed by them.
+    names: [Vec<String>; 6],
+    /// Missing when the simulation does not know how to save itself, or has failed.
+    simulation: Option<Vec<u8>>,
+    output: StepOutput,
+    positions: Vec<f64>,
+    presses: Vec<bool>,
+    inputs: Vec<f64>,
+    wheels: Vec<WheelState>,
+    events: Vec<usize>,
+    refusal: Option<usize>,
+    failure: Option<String>,
+}
+
+impl SavedSystems {
+    pub(super) fn pipe_names(&self) -> &[String] {
+        &self.names[2]
+    }
 }
 
 /// What the game reads during a step, found once so that no step searches by name.
@@ -133,6 +157,82 @@ impl VehicleSystems {
 
     pub fn declaration(&self) -> &VehicleDeclaration {
         &self.declaration
+    }
+
+    pub(super) fn save(&self) -> SavedSystems {
+        SavedSystems {
+            names: names_of(&self.declaration),
+            // A failed simulation is never called again.
+            simulation: match self.failure {
+                None => self.simulation.save(),
+                Some(_) => None,
+            },
+            output: self.output.clone(),
+            positions: self.positions.clone(),
+            presses: self.presses.clone(),
+            inputs: self.inputs.clone(),
+            wheels: self.wheels.clone(),
+            events: self.events.clone(),
+            refusal: self.refusal,
+            failure: self.failure.clone(),
+        }
+    }
+
+    /// On systems just created as the saved ones were. After an error, they must be created anew.
+    pub(super) fn restore(&mut self, saved: &SavedSystems) -> Result<(), String> {
+        let declaration = &self.declaration;
+        let output = &saved.output;
+        let fits = saved.names == names_of(declaration)
+            && self.are_valid_positions(&saved.positions)
+            && self.are_valid_positions(&saved.inputs)
+            && saved.presses.len() == self.presses.len()
+            && saved.wheels.len() == self.wheels.len()
+            && output.wheels.len() == self.wheels.len()
+            && output.pipe_flows.len() == declaration.pipes.len()
+            && output.blocked_by.len() == declaration.reasons.len()
+            && check_values(declaration, &output.values).is_ok()
+            && output.train_lines.len() == declaration.train_lines.len();
+        if !fits {
+            return Err("the vehicle has changed since the save".to_owned());
+        }
+        if saved.failure.is_none() {
+            let state = saved
+                .simulation
+                .as_deref()
+                .ok_or("its simulation was not saved")?;
+            self.simulation.restore(state)?;
+        }
+        self.output = output.clone();
+        self.positions.clone_from(&saved.positions);
+        self.presses.clone_from(&saved.presses);
+        self.inputs.clone_from(&saved.inputs);
+        self.wheels.clone_from(&saved.wheels);
+        self.events.clone_from(&saved.events);
+        self.refusal = saved.refusal;
+        self.failure.clone_from(&saved.failure);
+        Ok(())
+    }
+
+    /// For a vehicle started again: the controls it still has go back where they were.
+    pub(super) fn move_back(&mut self, saved: &SavedSystems) {
+        for (name, &position) in saved.names[0].iter().zip(&saved.positions) {
+            if let Some(control) = self.control(name)
+                && is_valid_position(&self.declaration.controls[control].kind, position)
+            {
+                // Not `move_control`: a button that was held is not pressed again.
+                self.positions[control] = position;
+                self.inputs[control] = position;
+            }
+        }
+    }
+
+    fn are_valid_positions(&self, positions: &[f64]) -> bool {
+        let controls = &self.declaration.controls;
+        positions.len() == controls.len()
+            && controls
+                .iter()
+                .zip(positions)
+                .all(|(control, &position)| is_valid_position(&control.kind, position))
     }
 
     pub fn control(&self, name: &str) -> Option<usize> {
@@ -424,6 +524,20 @@ impl VehicleSystems {
         }
         Ok(())
     }
+}
+
+fn names_of(declaration: &VehicleDeclaration) -> [Vec<String>; 6] {
+    let controls = declaration.controls.iter();
+    let values = declaration.values.iter();
+    let pipes = declaration.pipes.iter();
+    [
+        controls.map(|control| control.name.clone()).collect(),
+        values.map(|value| value.name.clone()).collect(),
+        pipes.map(|pipe| pipe.name.clone()).collect(),
+        declaration.train_lines.clone(),
+        declaration.events.clone(),
+        declaration.reasons.clone(),
+    ]
 }
 
 fn check_values(declaration: &VehicleDeclaration, values: &[Value]) -> anyhow::Result<()> {

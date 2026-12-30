@@ -2,12 +2,13 @@
 
 use crate::signals::sections::Branch;
 use crate::train::TrainId;
+use serde::{Deserialize, Serialize};
 
 /// Kept between two trains that follow one another on the same way.
 pub(super) const HEADWAY_SECONDS: f64 = 20.0;
 
 /// The stay of a train on a section, in seconds of the world clock.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 pub struct Slot {
     pub train: TrainId,
     /// In `FollowedTrain::sections`.
@@ -40,7 +41,7 @@ pub fn is_before(first: &Slot, second: &Slot) -> bool {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct SectionQueues {
     /// Per section, in the order of the trains.
     queues: Vec<Vec<Slot>>,
@@ -51,6 +52,10 @@ impl SectionQueues {
         Self {
             queues: vec![Vec::new(); section_count],
         }
+    }
+
+    pub fn section_count(&self) -> usize {
+        self.queues.len()
     }
 
     pub fn queue(&self, section: usize) -> &[Slot] {
@@ -98,10 +103,11 @@ impl SectionQueues {
         has_moved
     }
 
-    /// From a copy of these queues made a moment ago: only for the slots still there.
-    pub fn take_times(&mut self, copy: &Self) {
+    /// From a copy of these queues made a moment ago: only for the slots still there, of the trains
+    /// that still have the same run.
+    pub fn take_times(&mut self, copy: &Self, has_same_run: impl Fn(TrainId) -> bool) {
         for (queue, copied) in self.queues.iter_mut().zip(&copy.queues) {
-            for slot in queue {
+            for slot in queue.iter_mut().filter(|slot| has_same_run(slot.train)) {
                 let known = copied
                     .iter()
                     .find(|known| known.train == slot.train && known.index == slot.index);

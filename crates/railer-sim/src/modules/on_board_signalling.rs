@@ -6,6 +6,7 @@ use crate::format::track::SignKind;
 use crate::signals::Signalling;
 use crate::track::{Path, PathSection, Track};
 use crate::train::Train;
+use crate::trip::Trip;
 use crate::world::{Event, World};
 use railer_train::{NextSignalBalises, SignalBalises, SpeedZone, TracksideMessage};
 
@@ -23,6 +24,7 @@ pub fn step(world: &mut World) {
     let World {
         track,
         trains,
+        trips,
         signalling,
         events,
         ..
@@ -30,11 +32,12 @@ pub fn step(world: &mut World) {
     for event in events.iter() {
         match *event {
             Event::SignalPassed { train, aspect, .. } => {
+                let trip = trips.get(&train);
                 let Some(train) = trains.get_mut(&train) else {
                     continue;
                 };
                 let aspect = signalling.aspect_at(aspect);
-                let balises = signal_balises(track, signalling, train, aspect);
+                let balises = signal_balises(track, signalling, train, trip, aspect);
                 send(
                     train,
                     &TracksideMessage::Crocodile {
@@ -68,13 +71,16 @@ pub fn step(world: &mut World) {
 }
 
 fn send(train: &mut Train, message: &TracksideMessage) {
-    train.leading_vehicle_mut().systems.receive(message);
+    if train.has_driver() {
+        train.leading_vehicle_mut().systems.receive(message);
+    }
 }
 
 fn signal_balises(
     track: &Track,
     signalling: &Signalling,
     train: &Train,
+    trip: Option<&Trip>,
     aspect: &Aspect,
 ) -> SignalBalises {
     let (path, front) = (train.travel_path(), train.front_distance());
@@ -82,6 +88,11 @@ fn signal_balises(
         .next_signal(path, front)
         .map(|(_, distance)| distance);
     let block_end = next_distance.map_or(path.length(), |distance| front + distance);
+    // Wagons stand past the last switch: a shunting trip stays slow up to its end.
+    let shunting_end = trip
+        .and_then(|trip| trip.shunting)
+        .map(|shunting| shunting.end_distance)
+        .filter(|&end_distance| end_distance > front && end_distance <= block_end);
     SignalBalises {
         stop: aspect.stop,
         speed_zone: aspect.speed.map(|speed| {
@@ -89,8 +100,9 @@ fn signal_balises(
             SpeedZone {
                 kilometres_per_hour,
                 start_distance: 0.0,
-                end_distance: end_of_slow_way(track, path, kilometres_per_hour, front, block_end)
-                    - front,
+                end_distance: shunting_end.unwrap_or_else(|| {
+                    end_of_slow_way(track, path, kilometres_per_hour, front, block_end)
+                }) - front,
                 rise_per_metre: 0.0,
             }
         }),

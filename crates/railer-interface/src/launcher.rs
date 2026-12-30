@@ -501,6 +501,21 @@ impl Launcher {
         ) {
             commands.push(PlayerCommand::ShowScreen(Screen::Options));
         }
+        let width = text_width(ui, "Saved trips") + 3.0 * PADDING;
+        let saved_trips = Rect::from_min_size(
+            pos2(options.left() - PADDING - width, button_top),
+            vec2(width, FIELD_HEIGHT),
+        );
+        if show_button(
+            ui,
+            saved_trips,
+            "saved trips",
+            "Saved trips",
+            ButtonKind::Normal,
+            &STUDIO,
+        ) {
+            commands.push(PlayerCommand::ShowScreen(Screen::Saves));
+        }
     }
 
     fn show_open_line(&mut self, ui: &Ui, bar: Rect) {

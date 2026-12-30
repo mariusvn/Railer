@@ -1,0 +1,85 @@
+{
+  "title": "Railer: coupling, save and missions",
+  "document": "MISSIONS.md",
+  "chart": "missions_gantt.svg",
+  "blocks": [
+    "summary",
+    "critical",
+    "tasks",
+    "inputs"
+  ],
+  "seconds_per_thousand_tokens": 7.25,
+  "parallel_agents": 3,
+  "stages": [
+    {
+      "id": "A",
+      "name": "Coupling, simulation"
+    },
+    {
+      "id": "B",
+      "name": "Coupling, in the game"
+    },
+    {
+      "id": "C",
+      "name": "Save, simulation"
+    },
+    {
+      "id": "D",
+      "name": "Save, in the game"
+    },
+    {
+      "id": "E",
+      "name": "Report of a trip"
+    },
+    {
+      "id": "F",
+      "name": "Missions"
+    }
+  ],
+  "tasks": [
+    {"id": "A1", "status": "done", "stage": "A", "stream": "Orchestrator", "kind": "gate", "name": "Throwaway trial on test_yard: join, cut, occupied track", "tokens": 40, "machine_minutes": 5, "after": []},
+    {"id": "A2", "status": "done", "stage": "A", "stream": "Sonnet, sim", "kind": "agent", "name": "Cut and join trains, brakes of the cut part", "tokens": 40, "machine_minutes": 0, "after": ["A1"]},
+    {"id": "A3", "status": "done", "stage": "A", "stream": "Sonnet, sim", "kind": "agent", "name": "Contact between trains", "tokens": 25, "machine_minutes": 0, "after": ["A2"]},
+    {"id": "A4", "status": "done", "stage": "A", "stream": "Sonnet, signals", "kind": "agent", "name": "Shunting trips and routes, limit on sight", "tokens": 45, "machine_minutes": 0, "after": ["A5"]},
+    {"id": "A5", "status": "done", "stage": "A", "stream": "Sonnet, sim", "kind": "agent", "name": "Trains without a driver", "tokens": 20, "machine_minutes": 0, "after": ["A2"]},
+    {"id": "A6", "status": "done", "stage": "A", "stream": "Sonnet, formats", "kind": "agent", "name": "Wagons that stand on a route, from its file", "tokens": 20, "machine_minutes": 0, "after": ["A5"]},
+    {"id": "A7", "status": "done", "stage": "A", "stream": "Sonnet, sim", "kind": "agent", "name": "Scripted shunting driver, for the tests", "tokens": 17, "machine_minutes": 0, "after": ["A4"]},
+    {"id": "GA", "status": "done", "stage": "A", "stream": "Gate", "kind": "gate", "name": "GATE A: round the wagons, no game", "tokens": 60, "machine_minutes": 8, "after": ["A3", "A6", "A7"]},
+    {"id": "B1", "status": "done", "stage": "B", "stream": "Orchestrator", "kind": "gate", "name": "Mockup: couple and uncouple", "tokens": 15, "machine_minutes": 2, "after": []},
+    {"id": "B2", "status": "done", "stage": "B", "stream": "Sonnet, play", "kind": "agent", "name": "Models, cab, sounds, breakers after a change", "tokens": 35, "machine_minutes": 0, "after": ["GA"]},
+    {"id": "B3", "status": "done", "stage": "B", "stream": "Sonnet, interface", "kind": "agent", "name": "Keys and panel to couple, trips to a siding", "tokens": 25, "machine_minutes": 0, "after": ["B1", "B2"]},
+    {"id": "B4", "status": "done", "stage": "B", "stream": "Haiku, API", "kind": "agent", "name": "Commands to couple and uncouple", "tokens": 8, "machine_minutes": 0, "after": ["B2"]},
+    {"id": "GB", "status": "done", "stage": "B", "stream": "Gate", "kind": "gate", "name": "GATE B: wagons fetched in the game", "tokens": 40, "machine_minutes": 10, "after": ["B3", "B4"]},
+    {"id": "C1", "status": "done", "stage": "C", "stream": "Sonnet, trains", "kind": "agent", "name": "Save and restore in the contract, simple version", "tokens": 25, "machine_minutes": 0, "after": ["GA"]},
+    {"id": "C2", "status": "done", "stage": "C", "stream": "Sonnet, trains", "kind": "agent", "name": "State of the Z 27500", "tokens": 20, "machine_minutes": 0, "after": ["C1"]},
+    {"id": "C3", "status": "done", "stage": "C", "stream": "Sonnet, play", "kind": "agent", "name": "Memory of the WASM trains", "tokens": 17, "machine_minutes": 0, "after": ["C1", "B2"]},
+    {"id": "C4", "status": "done", "stage": "C", "stream": "Sonnet, sim", "kind": "agent", "name": "File of the world: trains, wagons, paths, trips", "tokens": 45, "machine_minutes": 0, "after": ["C1"]},
+    {"id": "C5", "status": "done", "stage": "C", "stream": "Sonnet, signals", "kind": "agent", "name": "Signals, pending searches, drivers, day", "tokens": 50, "machine_minutes": 0, "after": ["C4"]},
+    {"id": "GC", "status": "done", "stage": "C", "stream": "Gate", "kind": "gate", "name": "GATE C: saved, loaded, same future", "tokens": 45, "machine_minutes": 6, "after": ["C2", "C3", "C5"]},
+    {"id": "D1", "status": "done", "stage": "D", "stream": "Orchestrator", "kind": "gate", "name": "Mockup: saves in the menu and the pause", "tokens": 20, "machine_minutes": 3, "after": []},
+    {"id": "D2", "status": "done", "stage": "D", "stream": "Sonnet, play", "kind": "agent", "name": "Rest of the state, files, automatic saves", "tokens": 25, "machine_minutes": 0, "after": ["GC", "GB"]},
+    {"id": "D3", "status": "done", "stage": "D", "stream": "Sonnet, game", "kind": "agent", "name": "Loading a trip from a save", "tokens": 25, "machine_minutes": 0, "after": ["D2"]},
+    {"id": "D4", "status": "done", "stage": "D", "stream": "Sonnet, interface", "kind": "agent", "name": "Screens of the saves", "tokens": 25, "machine_minutes": 0, "after": ["D1", "D3"]},
+    {"id": "D5", "status": "done", "stage": "D", "stream": "Haiku, API", "kind": "agent", "name": "Commands to save and resume", "tokens": 8, "machine_minutes": 0, "after": ["D3"]},
+    {"id": "GD", "status": "done", "stage": "D", "stream": "Gate", "kind": "gate", "name": "GATE D: quit and resume in the game", "tokens": 35, "machine_minutes": 8, "after": ["D4", "D5"]},
+    {"id": "E1", "status": "done", "stage": "E", "stream": "Sonnet, sim", "kind": "agent", "name": "Times kept, measures of a trip, its mark", "tokens": 30, "machine_minutes": 0, "after": ["GC"]},
+    {"id": "E2", "status": "done", "stage": "E", "stream": "Orchestrator", "kind": "gate", "name": "Mockup: report of a trip", "tokens": 15, "machine_minutes": 2, "after": []},
+    {"id": "E3", "status": "done", "stage": "E", "stream": "Sonnet, interface", "kind": "agent", "name": "Report screen, saved with the rest", "tokens": 20, "machine_minutes": 0, "after": ["E1", "E2", "GD"]},
+    {"id": "GE", "status": "done", "stage": "E", "stream": "Gate", "kind": "gate", "name": "GATE E: a good trip and a bad one", "tokens": 25, "machine_minutes": 6, "after": ["E3"]},
+    {"id": "F1", "status": "done", "stage": "F", "stream": "Sonnet, sim", "kind": "agent", "name": "Mission, free ones included: tasks, end, list of those done", "tokens": 25, "machine_minutes": 0, "after": ["E1"]},
+    {"id": "F2", "status": "done", "stage": "F", "stream": "Sonnet, sim", "kind": "agent", "name": "Departures offered, taken, given back", "tokens": 40, "machine_minutes": 0, "after": ["F1", "D2"]},
+    {"id": "F3", "status": "done", "stage": "F", "stream": "Sonnet, sim", "kind": "agent", "name": "Missions that move wagons", "tokens": 20, "machine_minutes": 0, "after": ["F2"]},
+    {"id": "F4", "status": "done", "stage": "F", "stream": "Sonnet, play", "kind": "agent", "name": "Mission and those done in the save", "tokens": 12, "machine_minutes": 0, "after": ["F2", "D3"]},
+    {"id": "F5", "status": "done", "stage": "F", "stream": "Orchestrator", "kind": "gate", "name": "Mockup: missions in the next trip panel, present task", "tokens": 25, "machine_minutes": 3, "after": []},
+    {"id": "F6", "status": "done", "stage": "F", "stream": "Sonnet, interface", "kind": "agent", "name": "Missions in the next trip panel", "tokens": 25, "machine_minutes": 0, "after": ["F2", "F5", "GE"]},
+    {"id": "F7", "status": "done", "stage": "F", "stream": "Sonnet, interface", "kind": "agent", "name": "Present task while driving", "tokens": 17, "machine_minutes": 0, "after": ["F6"]},
+    {"id": "GF", "status": "in progress", "stage": "F", "stream": "Gate", "kind": "gate", "name": "GATE F: the whole of \"Done when\"", "tokens": 50, "machine_minutes": 14, "after": ["F3", "F4", "F7"]}
+  ],
+  "user_inputs": [
+    {"id": "U1", "name": "Approval of the mockup of the coupling", "needed_by": "B3", "without_it": "Coupling only works by the control API"},
+    {"id": "U2", "name": "Approval of the mockup of the saves", "needed_by": "D4", "without_it": "Saves only work by the control API"},
+    {"id": "U3", "name": "Approval of the mockup of the report", "needed_by": "E3", "without_it": "The report is read by the control API"},
+    {"id": "U4", "name": "Approval of the mockup of the missions", "needed_by": "F6", "without_it": "Missions are only taken by the control API"},
+    {"id": "U5", "name": "A drive of a mission of each kind, with ears and hands", "needed_by": "GF", "without_it": "Sounds and mouse are only checked by the control API"}
+  ]
+}

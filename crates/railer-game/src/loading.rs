@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::anyhow;
 use glam::DVec3;
+use railer_play::cameras::View;
+use railer_play::saves::{Header, SavedTrip};
 use railer_play::streaming::{Streaming, Viewer};
 use railer_play::trip_request::TripRequest;
 use railer_renderer::{Renderer, StaticMeshGroup};
@@ -19,7 +21,8 @@ use railer_train::names::controls;
 
 use crate::game::{CurrentTrip, GameState, LoadedRoute};
 use crate::trip_preparation::{
-    KnownContent, Preparation, PreparationError, Prepared, PreparedRoute, TripContent, start_places,
+    KnownContent, Preparation, PreparationError, Prepared, PreparedRoute, ResumedContent,
+    TripContent,
 };
 
 /// Metres between two points of the track kept to place the trackside camera.
@@ -37,6 +40,12 @@ const TRAIN_ERROR: &str = "The train could not be loaded";
 
 pub struct Loading {
     pub request: TripRequest,
+    /// The saved trip to go on with, instead of a new one.
+    resumed: Option<Box<SavedTrip>>,
+    /// The station near a saved trip.
+    resumed_place: Option<String>,
+    /// Set once a saved trip has started.
+    pub resumed_view: Option<View>,
     pub route_name: String,
     pub train_name: String,
     /// Such as `Vic-Mireval to Sète`.
@@ -117,7 +126,25 @@ impl LoadingStep {
 }
 
 impl Loading {
-    pub fn new(request: TripRequest, state: &mut GameState, renderer: &mut Renderer) -> Self {
+    pub fn new(
+        request: TripRequest,
+        resumed: Option<(Header, SavedTrip)>,
+        state: &mut GameState,
+        renderer: &mut Renderer,
+    ) -> Self {
+        let mut resumed_place = None;
+        let mut content = None;
+        let resumed = resumed.map(|(header, mut saved)| {
+            content = Some(ResumedContent {
+                train_name: header.train,
+                player: saved.simulation.player,
+                fleet: std::mem::take(&mut saved.simulation.fleet),
+                day: saved.simulation.day.take(),
+                position: saved.position,
+            });
+            resumed_place = Some(header.place);
+            Box::new(saved)
+        });
         let route = state
             .loaded_route
             .take()
@@ -147,7 +174,7 @@ impl Loading {
             error: None,
             start: Instant::now(),
             longest_step: Duration::ZERO,
-            preparation: Preparation::start(request.clone(), known, renderer),
+            preparation: Preparation::start(request.clone(), content, known, renderer),
             content: None,
             route,
             track: ArrivingTrack {
@@ -163,6 +190,9 @@ impl Loading {
             most_missing_tiles: 1,
             missing_tiles: 1,
             request,
+            resumed,
+            resumed_place,
+            resumed_view: None,
         }
     }
 
@@ -319,7 +349,10 @@ impl Loading {
                     .collect::<Vec<_>>()
                     .join(" ");
                 self.route_name = route.name;
-                self.trip_name = trip_name;
+                self.trip_name = match &self.resumed_place {
+                    Some(place) => format!("Saved trip near {place}"),
+                    None => trip_name,
+                };
                 self.track_step.total_count = segment_count;
             }
             Prepared::Content(content) => {
@@ -399,7 +432,7 @@ impl Loading {
         let Some(streaming) = &mut route.streaming else {
             return true;
         };
-        let places = start_places(&content.track, self.request.origin).unwrap_or_default();
+        let places = content.start_places;
         let viewer = Viewer {
             camera: places[0],
             way: None,
@@ -438,6 +471,32 @@ impl Loading {
         let (Some(content), Some(mut route)) = (self.content.take(), self.route.take()) else {
             return Ok(());
         };
+        match self.resumed.take() {
+            Some(saved) => self.resume_trip(*saved, &content, state)?,
+            None => self.start_new_trip(&content, state)?,
+        }
+        if let Some(streaming) = &mut route.streaming {
+            streaming.stop_hurrying();
+            route.objects = streaming.place_objects(&route.terrain);
+            if cfg!(debug_assertions) {
+                report_platform_faults(&route.terrain, streaming, &content.track);
+            }
+        }
+        state.loaded_route = Some(route);
+        state.current_trip = Some(CurrentTrip {
+            request: self.request.clone(),
+            train_name: self.train_name.clone(),
+            route: content.route.clone(),
+            fingerprints: content.fingerprints.clone(),
+        });
+        Ok(())
+    }
+
+    fn start_new_trip(
+        &mut self,
+        content: &TripContent,
+        state: &mut GameState,
+    ) -> anyhow::Result<()> {
         let train_length = content
             .vehicles
             .iter()
@@ -460,24 +519,39 @@ impl Loading {
         {
             train.move_control(controls::SAFETY_ISOLATION, 1.0)?;
         }
-        if let (Some(day), Some(traffic)) = (self.day_traffic.take(), &content.traffic) {
+        // Before the traffic, whose dispatcher plans around them.
+        if let Some(yard) = &content.yard {
             state
                 .simulation
-                .start_traffic(*day, traffic.consists.clone());
+                .place_standing_trains(yard, &content.consists);
         }
-        if let Some(streaming) = &mut route.streaming {
-            streaming.stop_hurrying();
-            route.objects = streaming.place_objects(&route.terrain);
-            if cfg!(debug_assertions) {
-                report_platform_faults(&route.terrain, streaming, &content.track);
-            }
+        if let Some(day) = self.day_traffic.take() {
+            state
+                .simulation
+                .start_traffic(*day, content.consists.clone());
         }
-        state.loaded_route = Some(route);
-        state.current_trip = Some(CurrentTrip {
-            request: self.request.clone(),
-            train_name: self.train_name.clone(),
-            route: content.route.clone(),
-        });
+        // After the traffic, whose times the mission takes.
+        state.simulation.start_free_mission(None)?;
+        Ok(())
+    }
+
+    fn resume_trip(
+        &mut self,
+        saved: SavedTrip,
+        content: &TripContent,
+        state: &mut GameState,
+    ) -> anyhow::Result<()> {
+        state.simulation.resume(
+            saved.simulation,
+            content.track.clone(),
+            self.day_traffic.take().map(|day| *day),
+            content.yard.clone(),
+            &content.saved_trains,
+            content.consists.clone(),
+        )?;
+        state.scene.weather = saved.weather;
+        state.rain = saved.rain;
+        self.resumed_view = Some(saved.view);
         Ok(())
     }
 

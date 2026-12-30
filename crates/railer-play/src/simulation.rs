@@ -15,13 +15,15 @@ use railer_sim::format::track::{
 };
 use railer_sim::format::train::TrainFile;
 use railer_sim::format::vehicle::{VehicleEnd, VehicleFile};
+use railer_sim::format::yard::{Siding, StandingTrainEntry, YardFile};
+use railer_sim::mission::{MissionBook, MissionKind, MissionOffer};
 use railer_sim::next_trip::PlannedTrip;
 use railer_sim::signals::Signalling;
 use railer_sim::track::{Direction, Path as TrackPath, Track, TrackPose, TrackPosition};
 use railer_sim::train::{
-    DrivenBy, Reverser, Start, StartState, Train, TrainId, TrainStart, VehiclePlacement,
+    DrivenBy, Reverser, SavedTrain, Start, StartState, Train, TrainId, TrainStart, VehiclePlacement,
 };
-use railer_sim::trip::{StopAssessment, Trip};
+use railer_sim::trip::{ShuntingPlace, StopAssessment, Trip};
 use railer_sim::world::{Event, STEP_SECONDS, World, adhesion_at};
 use railer_train::names::{controls as control_names, values};
 use railer_train::{ControlDeclaration, ControlKind, Handling};
@@ -29,6 +31,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalogue::TRAINS_FOLDER;
 use crate::safety_watch::SafetyWatch;
+use crate::saves::{SavedFleet, SavedSimulation, VehicleRef};
 use crate::train_modules;
 use railer_renderer::night::{
     Darkness, SaloonLight, add_headlights, add_tail_lights, add_window_lights,
@@ -45,6 +48,14 @@ const MAXIMUM_STEPS_PER_FRAME: u32 = 20;
 const CAB_VEHICLE_INDEX: usize = 0xFFFF;
 /// Metres from the viewer to the nearest end of a train, beyond which it is not placed.
 const DRAWN_TRAIN_DISTANCE: f64 = 4_000.0;
+/// Below the numbers of the day traffic, and out of reach of that of the player.
+const FIRST_STANDING_TRAIN_NUMBER: u32 = 500;
+/// Parts cut off take the free numbers between the standing trains and this one.
+const END_OF_STANDING_TRAIN_NUMBERS: u32 = 1000;
+/// Metres of track kept past each end of the segment of a standing train, so that it can be pushed.
+const STANDING_PATH_MARGIN: f64 = 100.0;
+/// Metres before the end of a shunting trip, from which a train that stands has arrived.
+const SHUNTING_ARRIVAL_DISTANCE: f64 = 20.0;
 const GRAVITY: f64 = 9.81;
 /// Kilometres per hour, for the times of a train that does not say its own. Estimated.
 pub const UNKNOWN_MAXIMUM_SPEED: f64 = 100.0;
@@ -84,7 +95,9 @@ pub struct VehicleFiles {
 }
 
 struct VehicleLabel {
+    folder: String,
     name: String,
+    maximum_speed_kilometres_per_hour: Option<f64>,
     files: VehicleFiles,
     /// Shared by the vehicles of the same folder. Missing when the model is.
     rig: Option<Arc<VehicleRig>>,
@@ -120,6 +133,14 @@ pub struct SimulationNews {
     pub is_signal_repeated: bool,
 }
 
+/// A siding of the route, as the shunting panel lists it.
+pub struct SidingState<'a> {
+    pub name: &'a str,
+    pub what_stands_there: String,
+    /// Straight from the front of the player's train, in metres.
+    pub straight_distance: f64,
+}
+
 /// Of a full service braking, once applied.
 struct ServiceBraking {
     /// Metres per second squared, on level track.
@@ -143,6 +164,15 @@ pub struct Simulation {
     pub is_paused: bool,
     /// The train that the player drives, if any.
     player_train_id: Option<TrainId>,
+    /// Of the route: its sidings and what stands there.
+    yard: Option<YardFile>,
+    /// What the player does and has done in this world.
+    pub missions: MissionBook,
+    /// `Mission::run_count` as last seen.
+    mission_run_count: u32,
+    /// A mission has ended, and its report was not shown yet.
+    is_report_due: bool,
+    is_cab_changed_by_mission: bool,
     /// Of the player's train.
     pub maximum_speed_kilometres_per_hour: Option<f64>,
     /// That the signal repetition of the player's train gives.
@@ -189,6 +219,11 @@ impl Simulation {
             rails: RailSurface::new(&WeatherConditions::default()),
             is_paused: false,
             player_train_id: None,
+            yard: None,
+            missions: MissionBook::default(),
+            mission_run_count: 0,
+            is_report_due: false,
+            is_cab_changed_by_mission: false,
             maximum_speed_kilometres_per_hour: None,
             acknowledge_seconds: None,
             last_refusal: None,
@@ -241,6 +276,109 @@ impl Simulation {
         }
     }
 
+    /// Those that stand included: the route is left.
+    pub fn remove_all_trains(&mut self) {
+        self.stop_traffic();
+        self.remove_player_train();
+        let standing: Vec<TrainId> = self.world.trains.keys().copied().collect();
+        for id in standing {
+            self.world.remove_train(id);
+        }
+        self.vehicle_labels.clear();
+        self.yard = None;
+        self.forget_missions();
+    }
+
+    /// Once the trip of the player has started, before the traffic. Every model of the consists must
+    /// be there already.
+    pub fn place_standing_trains(
+        &mut self,
+        yard: &YardFile,
+        consists: &BTreeMap<String, Vec<LoadedVehicle>>,
+    ) {
+        self.yard = Some(yard.clone());
+        let mut taken_places = Vec::new();
+        for (number, entry) in (FIRST_STANDING_TRAIN_NUMBER..).zip(&yard.standing_trains) {
+            match self.make_standing_train(yard, entry, consists, &mut taken_places) {
+                Ok((train, labels)) => {
+                    let id = TrainId(number);
+                    self.vehicle_labels.insert(id, labels);
+                    self.world.add_standing_train(id, train);
+                }
+                Err(error) => log::error!("no standing train {:?}: {error:#}", entry.train),
+            }
+        }
+    }
+
+    fn make_standing_train(
+        &self,
+        yard: &YardFile,
+        entry: &StandingTrainEntry,
+        consists: &BTreeMap<String, Vec<LoadedVehicle>>,
+        taken_places: &mut Vec<(SegmentId, f64, f64)>,
+    ) -> anyhow::Result<(Train, Vec<VehicleLabel>)> {
+        let siding = yard
+            .sidings
+            .iter()
+            .find(|siding| siding.id == entry.siding)
+            .context("its siding does not exist")?;
+        let vehicles = consists
+            .get(&entry.train)
+            .context("its consist was not read")?;
+        let files: Vec<&VehicleFile> = vehicles.iter().map(|vehicle| &vehicle.file).collect();
+        let length: f64 = files.iter().map(|file| file.shape.length).sum();
+        let start_distance = siding.start_distance + entry.distance;
+        let end_distance = start_distance + length;
+        ensure!(
+            end_distance <= siding.end_distance,
+            "its {length} m do not fit in siding {:?}",
+            siding.name
+        );
+        ensure!(
+            !taken_places.iter().any(|&(segment, start, end)| {
+                segment == siding.segment && start_distance < end && start < end_distance
+            }),
+            "another one already stands there, in siding {:?}",
+            siding.name
+        );
+
+        let track = &self.world.track;
+        let direction = if entry.is_forward {
+            Direction::Forward
+        } else {
+            Direction::Backward
+        };
+        let origin = TrackPosition {
+            segment: siding.segment,
+            distance: start_distance,
+        };
+        let mut path = TrackPath::find(track, origin, direction, &[])?;
+        // The path is the segment alone for now.
+        let front_distance = if entry.is_forward {
+            end_distance
+        } else {
+            path.length() - start_distance
+        };
+        let front_distance = front_distance + path.extend_behind(track, STANDING_PATH_MARGIN);
+        path.extend_ahead(track, STANDING_PATH_MARGIN);
+        let start = TrainStart {
+            driven_by: DrivenBy::Ai,
+            state: StartState::Ready,
+            handling: Handling::Easy,
+            speed: 0.0,
+            is_service_brake_applied: true,
+        };
+        let train = Train::with_simulations(
+            path,
+            front_distance,
+            &files,
+            &start,
+            &|index, start: &Start| train_modules::create(&vehicles[index], start),
+        )?;
+        taken_places.push((siding.segment, start_distance, end_distance));
+        Ok((train, label_vehicles(&self.loaded_models, vehicles)))
+    }
+
     /// Once the trip of the player has started. Every model of the consists must be there already.
     pub fn start_traffic(
         &mut self,
@@ -271,8 +409,8 @@ impl Simulation {
             }
         }
         self.traffic_consists.clear();
-        let player = self.player_train_id;
-        self.vehicle_labels.retain(|&id, _| Some(id) == player);
+        let trains = &self.world.trains;
+        self.vehicle_labels.retain(|id, _| trains.contains_key(id));
     }
 
     pub fn day_traffic(&self) -> Option<&DayTraffic> {
@@ -354,6 +492,306 @@ impl Simulation {
         Ok(())
     }
 
+    /// The train that `couple` would accept now.
+    pub fn coupling_candidate(&self) -> Option<TrainId> {
+        self.world.coupling_candidate(self.player_train_id?)
+    }
+
+    /// Whether the train that `couple` would take is at the leading end.
+    pub fn is_touching_ahead(&self) -> bool {
+        let candidate = self.coupling_candidate();
+        let other = candidate.and_then(|id| self.world.trains.get(&id));
+        let Some((train, other)) = self.player_train().zip(other) else {
+            return false;
+        };
+        let (leading, trailing) = self.buffer_positions(train);
+        self.distance_to_train(other, leading) < self.distance_to_train(other, trailing)
+    }
+
+    /// Of the leading end, then of the other one.
+    fn buffer_positions(&self, train: &Train) -> (DVec3, DVec3) {
+        let first = &train.vehicles[0];
+        let last = &train.vehicles[train.vehicles.len() - 1];
+        let [front, rear] = [
+            first.front_distance,
+            last.front_distance - last.shape.length,
+        ]
+        .map(|distance| {
+            train
+                .body_path()
+                .pose_at(&self.world.track, distance)
+                .position
+        });
+        match train.leading_end() {
+            VehicleEnd::Front => (front, rear),
+            VehicleEnd::Rear => (rear, front),
+        }
+    }
+
+    /// The trip ends. The error is for the player.
+    pub fn couple(&mut self) -> anyhow::Result<()> {
+        let id = self.player_train_id.context("there is no train to drive")?;
+        // Without a candidate, the nearest one gives the reason of the refusal.
+        let other = self
+            .coupling_candidate()
+            .or_else(|| {
+                let (leading, _) = self.buffer_positions(self.player_train()?);
+                self.world
+                    .trains
+                    .iter()
+                    .filter(|(_, train)| !train.has_driver())
+                    .map(|(&other, train)| (self.distance_to_train(train, leading), other))
+                    .min_by(|first, second| first.0.total_cmp(&second.0))
+                    .map(|(_, other)| other)
+            })
+            .context("there is no train close enough to couple")?;
+        self.change_consist(&[id, other], &[id], |world| world.couple(id, other))
+    }
+
+    /// Cuts after this vehicle, counted from the front. The trip ends. The error is for the player.
+    pub fn uncouple(&mut self, after_vehicle: usize) -> anyhow::Result<()> {
+        let id = self.player_train_id.context("there is no train to drive")?;
+        let new_id = (FIRST_STANDING_TRAIN_NUMBER..END_OF_STANDING_TRAIN_NUMBERS)
+            .map(TrainId)
+            .find(|new_id| !self.world.trains.contains_key(new_id))
+            .context("there are too many trains to cut one more")?;
+        self.change_consist(&[id], &[id, new_id], |world| {
+            world.uncouple(id, after_vehicle, new_id)
+        })
+    }
+
+    /// Couples or cuts the player's train, then makes what is known by vehicle number follow.
+    fn change_consist(
+        &mut self,
+        ids_before: &[TrainId],
+        ids_after: &[TrainId],
+        change: impl FnOnce(&mut World) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.release_buttons();
+        // No vehicle moves, but a train may be turned round: each is known again by where it is.
+        let places: Vec<DVec3> = ids_before
+            .iter()
+            .flat_map(|&id| self.vehicle_middles(id))
+            .collect();
+        let player_middles = self
+            .player_train_id
+            .map_or_else(Vec::new, |id| self.vehicle_middles(id));
+        let tripped: Vec<(DVec3, usize)> = self
+            .breakers
+            .iter()
+            .filter(|breaker| breaker.is_tripped)
+            .map(|breaker| (player_middles[breaker.vehicle], breaker.control))
+            .collect();
+        change(&mut self.world)?;
+
+        let labels = ids_before
+            .iter()
+            .filter_map(|id| self.vehicle_labels.remove(id))
+            .flatten();
+        let mut known_places: Vec<(DVec3, VehicleLabel)> = places.into_iter().zip(labels).collect();
+        for &id in ids_after {
+            let labels = self
+                .vehicle_middles(id)
+                .into_iter()
+                .filter_map(|middle| {
+                    let distance = |index: &usize| known_places[*index].0.distance_squared(middle);
+                    let nearest = (0..known_places.len())
+                        .min_by(|first, second| distance(first).total_cmp(&distance(second)))?;
+                    Some(known_places.swap_remove(nearest).1)
+                })
+                .collect();
+            self.vehicle_labels.insert(id, labels);
+        }
+
+        self.maximum_speed_kilometres_per_hour = self.slowest_maximum_speed();
+        if let Some(braking) = self.player_train().map(ServiceBraking::of) {
+            self.service_braking = braking;
+        }
+        // Instances and panels are known by vehicle number too.
+        self.placed_train_count = self.placed_train_count.wrapping_add(1);
+        self.follow_active_cab();
+        let player_middles = self
+            .player_train_id
+            .map_or_else(Vec::new, |id| self.vehicle_middles(id));
+        for breaker in &mut self.breakers {
+            breaker.is_tripped = tripped.iter().any(|&(middle, control)| {
+                control == breaker.control && middle.distance(player_middles[breaker.vehicle]) < 1.0
+            });
+        }
+        Ok(())
+    }
+
+    fn slowest_maximum_speed(&self) -> Option<f64> {
+        self.player_labels()
+            .into_iter()
+            .flatten()
+            .filter_map(|label| label.maximum_speed_kilometres_per_hour)
+            .min_by(f64::total_cmp)
+    }
+
+    /// Everything that `resume` needs. Changes nothing.
+    pub fn save_state(&self) -> anyhow::Result<SavedSimulation> {
+        let player = self.player_train_id.context("there is no train to drive")?;
+        let trains = self
+            .vehicle_labels
+            .iter()
+            .map(|(&id, labels)| {
+                let vehicles = labels
+                    .iter()
+                    .map(|label| VehicleRef::new(&label.folder, &label.files));
+                (id, vehicles.collect())
+            })
+            .collect();
+        let consists = self
+            .traffic_consists
+            .iter()
+            .map(|(name, vehicles)| {
+                let vehicles = vehicles
+                    .iter()
+                    .map(|vehicle| VehicleRef::new(&vehicle.folder, &vehicle.files));
+                (name.clone(), vehicles.collect())
+            })
+            .collect();
+        Ok(SavedSimulation {
+            world: self.world.save(),
+            day: self.day_traffic.as_ref().map(DayTraffic::save),
+            fleet: SavedFleet { trains, consists },
+            player,
+            handling: self.handling,
+            safety_watch: self.safety_watch.clone(),
+            tripped_breakers: self
+                .breakers
+                .iter()
+                .filter(|breaker| breaker.is_tripped)
+                .map(|breaker| (breaker.vehicle, breaker.control))
+                .collect(),
+            rails: self.rails,
+            missions: postcard::to_allocvec(&self.missions)?,
+        })
+    }
+
+    /// Goes on from a save, on its track. `day` and the vehicles of its trains were read from it
+    /// beforehand, and every model of them must be there. Level crossings are left to the caller:
+    /// add them, then call `World::restore_level_crossings`.
+    pub fn resume(
+        &mut self,
+        saved: SavedSimulation,
+        track: Track,
+        day: Option<DayTraffic>,
+        yard: Option<YardFile>,
+        trains: &BTreeMap<TrainId, Vec<LoadedVehicle>>,
+        consists: BTreeMap<String, Vec<LoadedVehicle>>,
+    ) -> anyhow::Result<()> {
+        let mut warnings = Vec::new();
+        let mut restore_train = |id: TrainId, saved: SavedTrain, warnings: &mut Vec<String>| {
+            let vehicles = trains.get(&id).context("its vehicles were not read")?;
+            let files: Vec<&VehicleFile> = vehicles.iter().map(|vehicle| &vehicle.file).collect();
+            Train::from_saved(
+                saved,
+                &files,
+                &|index, start: &Start| train_modules::create(&vehicles[index], start),
+                warnings,
+            )
+        };
+        let missions: MissionBook = postcard::from_bytes(&saved.missions)?;
+        let rules = signalling_rules(&track);
+        let world =
+            World::from_saved(track, rules, saved.world, &mut restore_train, &mut warnings)?;
+        ensure!(
+            world.trains.contains_key(&saved.player),
+            "the train of the player is not in this save"
+        );
+
+        self.world = world;
+        self.player_train_id = Some(saved.player);
+        self.vehicle_labels = trains
+            .iter()
+            .map(|(&id, vehicles)| (id, label_vehicles(&self.loaded_models, vehicles)))
+            .collect();
+        self.day_traffic = day;
+        self.traffic_consists = consists;
+        self.logged_removal_count = self.world.traffic.removed_trains.len();
+        self.yard = yard;
+        self.mission_run_count = missions
+            .current
+            .as_ref()
+            .map_or(0, |current| current.run_count);
+        self.missions = missions;
+        self.is_report_due = false;
+        self.is_cab_changed_by_mission = false;
+        self.rails = saved.rails;
+        self.handling = saved.handling;
+        self.is_paused = false;
+        self.is_failure_logged = false;
+        self.remaining_seconds = 0.0;
+        self.trip_count = self.trip_count.wrapping_add(1);
+        self.placed_train_count = self.placed_train_count.wrapping_add(1);
+        self.news = SimulationNews::default();
+        self.maximum_speed_kilometres_per_hour = self.slowest_maximum_speed();
+        if let Some(braking) = self.player_train().map(ServiceBraking::of) {
+            self.service_braking = braking;
+        }
+        self.diverging_switches = self.trip().map_or_else(HashSet::new, |trip| {
+            diverging_switches(&self.world.track, &trip.path)
+        });
+        self.cab_hidden_node_names = None;
+        self.follow_active_cab();
+        // After the cab, which forgets them.
+        self.safety_watch = saved.safety_watch;
+        for breaker in &mut self.breakers {
+            let place = (breaker.vehicle, breaker.control);
+            breaker.is_tripped = saved.tripped_breakers.contains(&place);
+        }
+        if !warnings.is_empty() {
+            for warning in &warnings {
+                log::warn!("{warning}");
+            }
+            self.last_refusal = Some(warnings.join(", "));
+            self.refused_at = Some(Instant::now());
+        }
+        Ok(())
+    }
+
+    /// From the front of the train.
+    fn vehicle_middles(&self, id: TrainId) -> Vec<DVec3> {
+        self.world.trains.get(&id).map_or_else(Vec::new, |train| {
+            train
+                .vehicles
+                .iter()
+                .map(|vehicle| {
+                    let distance = vehicle.front_distance - vehicle.shape.length / 2.0;
+                    train
+                        .body_path()
+                        .pose_at(&self.world.track, distance)
+                        .position
+                })
+                .collect()
+        })
+    }
+
+    /// Whoever holds a button down would let go of another vehicle's.
+    fn release_buttons(&mut self) {
+        let Some(train) = self.player_train_mut() else {
+            return;
+        };
+        for vehicle in &mut train.vehicles {
+            let buttons: Vec<usize> = vehicle
+                .systems
+                .declaration()
+                .controls
+                .iter()
+                .enumerate()
+                .filter(|(_, control)| matches!(control.kind, ControlKind::Button))
+                .map(|(index, _)| index)
+                .collect();
+            for control in buttons {
+                if let Err(error) = vehicle.systems.move_control(control, 0.0) {
+                    log::warn!("{error:#}");
+                }
+            }
+        }
+    }
+
     /// From where the player's train stands.
     pub fn plan_next_trip(
         &self,
@@ -372,13 +810,277 @@ impl Simulation {
 
     /// The world goes on: same train, same clock.
     pub fn start_next_trip(&mut self, plan: PlannedTrip) -> anyhow::Result<()> {
+        self.start_free_mission(Some(plan))?;
+        self.follow_new_trip();
+        Ok(())
+    }
+
+    /// Without a plan, the trip that the train has already is the mission: the first one of a game.
+    pub fn start_free_mission(&mut self, plan: Option<PlannedTrip>) -> anyhow::Result<()> {
         let id = self.player_train_id.context("there is no train to drive")?;
-        self.world.start_next_trip(id, plan, self.handling)?;
-        if let Some(trip) = self.world.trips.get(&id) {
+        let maximum_speed = self
+            .maximum_speed_kilometres_per_hour
+            .unwrap_or(UNKNOWN_MAXIMUM_SPEED);
+        self.missions.start_free(
+            &mut self.world,
+            self.day_traffic.as_mut(),
+            id,
+            plan,
+            self.handling,
+            maximum_speed,
+        )?;
+        self.is_report_due = false;
+        self.mission_run_count = 0;
+        Ok(())
+    }
+
+    /// Those of the services made of the same vehicles as the player's train.
+    fn consist_names(&self) -> Vec<String> {
+        self.traffic_consists
+            .iter()
+            .filter(|(_, vehicles)| {
+                let folders = vehicles.iter().map(|vehicle| vehicle.folder.as_str());
+                folders.eq(self.vehicle_folders())
+            })
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
+    pub fn mission_offers(&self) -> Vec<MissionOffer> {
+        let Some(id) = self.player_train_id else {
+            return Vec::new();
+        };
+        self.missions.offers(
+            &self.world,
+            self.day_traffic.as_ref(),
+            self.yard.as_ref(),
+            id,
+            &self.consist_names(),
+        )
+    }
+
+    /// When the next service leaves from the station of the player, however far that is.
+    pub fn next_departure_seconds(&self) -> Option<f64> {
+        self.missions.next_departure_seconds(
+            &self.world,
+            self.day_traffic.as_ref()?,
+            self.player_train_id?,
+            &self.consist_names(),
+        )
+    }
+
+    pub fn take_mission(&mut self, offer: &MissionOffer) -> anyhow::Result<()> {
+        let id = self.player_train_id.context("there is no train to drive")?;
+        self.missions.take(
+            &mut self.world,
+            self.day_traffic.as_mut(),
+            self.yard.as_ref(),
+            id,
+            offer,
+            self.handling,
+        )?;
+        self.is_report_due = false;
+        self.mission_run_count = 0;
+        Ok(())
+    }
+
+    pub fn give_up_mission(&mut self) {
+        let done_count = self.missions.done.len();
+        self.missions
+            .give_up(&mut self.world, self.day_traffic.as_mut());
+        // Only one that was under way is kept, and reported.
+        self.is_report_due |= self.missions.done.len() > done_count;
+        self.mission_run_count = 0;
+    }
+
+    /// The train stays where it is, without anything to follow. A mission that moves wagons goes on:
+    /// its shunting trips are only parts of it.
+    pub fn cancel_trip(&mut self) {
+        let is_whole_mission = self
+            .missions
+            .current
+            .as_ref()
+            .is_some_and(|mission| !matches!(mission.kind, MissionKind::Wagons { .. }));
+        if is_whole_mission {
+            self.give_up_mission();
+        } else if let Some(id) = self.player_train_id {
+            self.world.cancel_trip(id);
+        }
+    }
+
+    /// Once, `delay_seconds` after a mission has ended.
+    pub fn take_due_report(&mut self, delay_seconds: f64) -> bool {
+        let is_due = self.is_report_due
+            && self.missions.done.last().is_some_and(|finished| {
+                self.world.clock_seconds() >= finished.end_seconds + delay_seconds
+            });
+        self.is_report_due &= !is_due;
+        is_due
+    }
+
+    /// Whether a mission has moved the driver to the other cab since the last call.
+    pub fn take_cab_change(&mut self) -> bool {
+        std::mem::take(&mut self.is_cab_changed_by_mission)
+    }
+
+    fn forget_missions(&mut self) {
+        self.missions = MissionBook::default();
+        self.mission_run_count = 0;
+        self.is_report_due = false;
+        self.is_cab_changed_by_mission = false;
+    }
+
+    /// After each step of the world.
+    fn follow_missions(&mut self) {
+        let leading_end = self.player_train().map(Train::leading_end);
+        if self.missions.follow(&mut self.world).is_some() {
+            self.is_report_due = true;
+        }
+        let run_count = self
+            .missions
+            .current
+            .as_ref()
+            .map_or(0, |mission| mission.run_count);
+        if run_count > self.mission_run_count {
+            self.follow_new_trip();
+            self.is_cab_changed_by_mission |=
+                leading_end != self.player_train().map(Train::leading_end);
+        }
+        self.mission_run_count = run_count;
+    }
+
+    fn follow_new_trip(&mut self) {
+        if let Some(trip) = self.trip() {
             self.diverging_switches = diverging_switches(&self.world.track, &trip.path);
         }
         self.follow_active_cab();
-        Ok(())
+    }
+
+    fn yard_sidings(&self) -> &[Siding] {
+        self.yard.as_ref().map_or(&[], |yard| &yard.sidings)
+    }
+
+    pub fn has_sidings(&self) -> bool {
+        !self.yard_sidings().is_empty()
+    }
+
+    pub fn sidings(&self) -> Vec<SidingState<'_>> {
+        let front = self.player_train().map(|train| {
+            train
+                .travel_path()
+                .pose_at(&self.world.track, train.front_distance())
+                .position
+        });
+        self.yard_sidings()
+            .iter()
+            .map(|siding| {
+                let middle = (siding.start_distance + siding.end_distance) / 2.0;
+                let position = self
+                    .world
+                    .track
+                    .segment(siding.segment)
+                    .map(|segment| segment.pose_at(middle).position);
+                SidingState {
+                    name: &siding.name,
+                    what_stands_there: self.describe_siding(siding),
+                    straight_distance: front
+                        .zip(position)
+                        .map_or(0.0, |(front, position)| front.distance(position)),
+                }
+            })
+            .collect()
+    }
+
+    /// The player's train aside.
+    fn describe_siding(&self, siding: &Siding) -> String {
+        let is_on_siding = |train: &Train| {
+            train.vehicles.iter().any(|vehicle| {
+                [0.0, 0.5, 1.0].iter().any(|share| {
+                    let distance = vehicle.front_distance - share * vehicle.shape.length;
+                    let (position, _) = train.body_path().locate(&self.world.track, distance);
+                    position.segment == siding.segment
+                        && (siding.start_distance..=siding.end_distance)
+                            .contains(&position.distance)
+                })
+            })
+        };
+        let trains: Vec<(TrainId, &Train)> = self
+            .world
+            .trains
+            .iter()
+            .filter(|&(&id, train)| Some(id) != self.player_train_id && is_on_siding(train))
+            .map(|(&id, train)| (id, train))
+            .collect();
+        if trains.is_empty() {
+            "Free".to_owned()
+        } else if trains.iter().any(|(_, train)| train.has_driver()) {
+            "Another train".to_owned()
+        } else {
+            list_vehicles(
+                trains
+                    .iter()
+                    .flat_map(|&(id, _)| self.train_vehicle_names(id)),
+            )
+        }
+    }
+
+    /// Such as `4 Eaos wagons`.
+    pub fn describe_train(&self, id: TrainId) -> String {
+        list_vehicles(self.train_vehicle_names(id))
+    }
+
+    fn train_vehicle_names(&self, id: TrainId) -> impl Iterator<Item = &str> {
+        self.vehicle_labels
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .map(|label| label.name.as_str())
+    }
+
+    /// From where the player's train stands. `siding_index` counts in `sidings`.
+    pub fn plan_shunting(&self, siding_index: usize) -> anyhow::Result<PlannedTrip> {
+        let id = self.player_train_id.context("there is no train to drive")?;
+        let siding = self
+            .yard_sidings()
+            .get(siding_index)
+            .context("there is no such siding")?;
+        let place = ShuntingPlace {
+            segment: siding.segment,
+            start_distance: siding.start_distance,
+            end_distance: siding.end_distance,
+        };
+        self.world.plan_shunting(
+            id,
+            &place,
+            self.maximum_speed_kilometres_per_hour
+                .unwrap_or(UNKNOWN_MAXIMUM_SPEED),
+        )
+    }
+
+    /// The siding where the shunting trip of the player ends, and the metres left to its end.
+    pub fn shunting_destination(&self) -> Option<(&str, f64)> {
+        let (train, trip) = (self.player_train()?, self.trip()?);
+        let end_distance = trip.shunting.as_ref()?.end_distance;
+        // Just short of the end, which may be where the next segment begins.
+        let (position, _) = trip.path.locate(&self.world.track, end_distance - 0.1);
+        let distance_outside = |siding: &Siding| {
+            (siding.start_distance - position.distance)
+                .max(position.distance - siding.end_distance)
+                .max(0.0)
+        };
+        let siding = self
+            .yard_sidings()
+            .iter()
+            .filter(|siding| siding.segment == position.segment)
+            .min_by(|first, second| distance_outside(first).total_cmp(&distance_outside(second)))?;
+        Some((&siding.name, end_distance - train.front_distance()))
+    }
+
+    /// The siding of the shunting trip, when the train stands at its end.
+    pub fn arrived_siding(&self) -> Option<&str> {
+        let (name, distance_left) = self.shunting_destination()?;
+        let is_standing = self.player_train()?.speed() == 0.0;
+        (is_standing && distance_left < SHUNTING_ARRIVAL_DISTANCE).then_some(name)
     }
 
     /// Why `change_cab` would refuse.
@@ -461,6 +1163,7 @@ impl Simulation {
         start: &TrainStart,
     ) -> anyhow::Result<()> {
         self.stop_traffic();
+        self.forget_missions();
         let track = &self.world.track;
         self.world.signalling = Signalling::new(track, signalling_rules(track));
         self.trip_count = self.trip_count.wrapping_add(1);
@@ -503,7 +1206,10 @@ impl Simulation {
             speed: request.speed_kilometres_per_hour / 3.6,
             is_service_brake_applied: false,
         };
-        self.place_player_train(trip, request.front_distance, &vehicles, &start)
+        self.place_player_train(trip, request.front_distance, &vehicles, &start)?;
+        // It was for the train that this one replaces.
+        self.missions.current = None;
+        Ok(())
     }
 
     fn place_player_train(
@@ -625,7 +1331,8 @@ impl Simulation {
         })
     }
 
-    /// Changes with every train placed, also at the same place with the same vehicles.
+    /// Changes with every train placed, also at the same place with the same vehicles, and with every
+    /// coupling or cut.
     pub fn placed_train_count(&self) -> u16 {
         self.placed_train_count
     }
@@ -652,6 +1359,7 @@ impl Simulation {
             self.follow_breakers(false);
             self.world.step();
             self.follow_traffic();
+            self.follow_missions();
             self.follow_breakers(true);
             if let Some(id) = self.player_train_id {
                 self.safety_watch.follow(&self.world, id);
@@ -767,6 +1475,14 @@ impl Simulation {
             message = format!("{message} ({name})");
         }
         Some(message)
+    }
+
+    /// Of the vehicles of the player's train, from the front.
+    pub fn vehicle_folders(&self) -> impl Iterator<Item = &str> {
+        self.player_labels()
+            .into_iter()
+            .flatten()
+            .map(|label| label.folder.as_str())
     }
 
     /// Of the vehicles of the player's train, from the front.
@@ -918,7 +1634,9 @@ impl Simulation {
             };
             let vehicle = &train.vehicles[vehicle_index];
             let reverser = train.controls().reverser;
-            let are_headlights_lit = vehicle.flag(values::HEADLIGHTS_LIT);
+            // One switch for the whole train: wagons have none. A train left standing is dark.
+            let are_headlights_lit =
+                train.has_driver() && train.leading_vehicle().flag(values::HEADLIGHTS_LIT);
             let end_light = |end| {
                 let is_end_of_train = match end {
                     VehicleEnd::Front => vehicle_index == 0,
@@ -1032,7 +1750,9 @@ fn label_vehicles(
                     Some(Arc::new(VehicleRig::new(folder, file, *id, model)))
                 });
                 VehicleLabel {
+                    folder: folder.clone(),
                     name: file.name.clone(),
+                    maximum_speed_kilometres_per_hour: file.maximum_speed_kilometres_per_hour,
                     files: files.clone(),
                     rig: rig.clone(),
                     cab_glass: CabGlass::of(file),
@@ -1040,6 +1760,19 @@ fn label_vehicles(
             },
         )
         .collect()
+}
+
+/// Equal neighbours are counted: `4 Eaos wagons, BB 26000`.
+fn list_vehicles<'a>(names: impl Iterator<Item = &'a str>) -> String {
+    let names: Vec<&str> = names.collect();
+    names
+        .chunk_by(|first, second| first == second)
+        .map(|group| match group.len() {
+            1 => group[0].to_owned(),
+            count => format!("{count} {}s", group[0]),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn standing_start(state: StartState, handling: Handling) -> TrainStart {

@@ -1,5 +1,8 @@
 //! Parts that move without any effect on the train: only the image needs them.
 
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
 use super::WiperSpeed;
 use crate::world::STEP_SECONDS;
 
@@ -11,7 +14,7 @@ const FAST_WIPER_CYCLE_SECONDS: f64 = 1.1;
 pub const WIPER_PLACE_COUNT: usize = 64;
 
 /// Each one from 0, at rest, to 1.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 pub struct PartPositions {
     pub left_doors: f64,
     pub right_doors: f64,
@@ -30,6 +33,7 @@ pub(crate) struct PublishedParts {
     pub pantograph: Option<f64>,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
 pub struct MovingParts {
     pub(crate) is_rear_cab_active: bool,
     previous: PartPositions,
@@ -38,7 +42,24 @@ pub struct MovingParts {
     wiper_phase: f64,
     seconds: f64,
     /// When the wipers last went over each slice of their sweep, on the clock of `seconds`.
+    #[serde(serialize_with = "write_places", deserialize_with = "read_places")]
     wiped_at: [f64; WIPER_PLACE_COUNT],
+}
+
+/// serde only knows arrays of up to 32.
+pub(crate) fn write_places<S: Serializer, const COUNT: usize>(
+    places: &[f64; COUNT],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    places.as_slice().serialize(serializer)
+}
+
+pub(crate) fn read_places<'de, D: Deserializer<'de>, const COUNT: usize>(
+    deserializer: D,
+) -> Result<[f64; COUNT], D::Error> {
+    Vec::deserialize(deserializer)?
+        .try_into()
+        .map_err(|_| D::Error::custom("wrong number of values"))
 }
 
 impl Default for MovingParts {

@@ -43,20 +43,35 @@ pub fn step(world: &mut World) {
 fn coupler_force(front: &Vehicle, rear: &Vehicle) -> f64 {
     let gap = front.front_distance - front.shape.length - rear.front_distance;
     let slack = front.coupler.slack_metres + rear.coupler.slack_metres;
-    let force = |stretch: f64, stiffness: fn(&CouplerSettings) -> f64| {
-        let (front_stiffness, rear_stiffness) =
-            (stiffness(&front.coupler), stiffness(&rear.coupler));
-        let stiffness = front_stiffness * rear_stiffness / (front_stiffness + rear_stiffness);
-        let (front_mass, rear_mass) = (front.moving_mass(), rear.moving_mass());
-        let reduced_mass = front_mass * rear_mass / (front_mass + rear_mass);
-        let damping = 2.0 * COUPLER_DAMPING_RATIO * (stiffness * reduced_mass).sqrt();
-        stiffness * stretch + damping * (front.speed - rear.speed)
-    };
+    let stretch_rate = front.speed - rear.speed;
     if gap < 0.0 {
-        force(gap, |coupler| coupler.buffer_stiffness).min(0.0)
+        buffer_force(front, rear, gap, stretch_rate)
     } else if gap > slack {
-        force(gap - slack, |coupler| coupler.draw_stiffness).max(0.0)
+        let draw = |coupler: &CouplerSettings| coupler.draw_stiffness;
+        spring_force(front, rear, gap - slack, stretch_rate, draw).max(0.0)
     } else {
         0.0
     }
+}
+
+/// Never positive. `gap` is negative, and `gap_rate` is how fast it grows.
+pub(super) fn buffer_force(first: &Vehicle, second: &Vehicle, gap: f64, gap_rate: f64) -> f64 {
+    let buffers = |coupler: &CouplerSettings| coupler.buffer_stiffness;
+    spring_force(first, second, gap, gap_rate, buffers).min(0.0)
+}
+
+fn spring_force(
+    first: &Vehicle,
+    second: &Vehicle,
+    stretch: f64,
+    stretch_rate: f64,
+    stiffness: fn(&CouplerSettings) -> f64,
+) -> f64 {
+    let (first_stiffness, second_stiffness) =
+        (stiffness(&first.coupler), stiffness(&second.coupler));
+    let stiffness = first_stiffness * second_stiffness / (first_stiffness + second_stiffness);
+    let (first_mass, second_mass) = (first.moving_mass(), second.moving_mass());
+    let reduced_mass = first_mass * second_mass / (first_mass + second_mass);
+    let damping = 2.0 * COUPLER_DAMPING_RATIO * (stiffness * reduced_mass).sqrt();
+    stiffness * stretch + damping * stretch_rate
 }

@@ -8,7 +8,7 @@ use anyhow::{Context, ensure};
 use crate::ai_driver::AiDriver;
 use crate::format::signalling::{AspectIndex, SignallingFile};
 use crate::format::track::{NodeId, SignId, SignalId};
-use crate::level_crossing::LevelCrossing;
+use crate::level_crossing::{LevelCrossing, SavedCrossing};
 use crate::modules::MODULES;
 use crate::signals::{Signalling, SwitchPosition};
 use crate::track::Track;
@@ -54,6 +54,13 @@ pub enum Event {
     },
     /// The way of a train is locked from this signal on.
     RouteSet { train: TrainId, signal: SignalId },
+    /// The buffers of two trains touch. Sent once for each of them.
+    BuffersMet {
+        train: TrainId,
+        other: TrainId,
+        /// Closing speed in metres per second, never negative.
+        speed: f64,
+    },
 }
 
 pub struct World {
@@ -71,12 +78,15 @@ pub struct World {
     pub signalling: Signalling,
     /// Added from outside: they come from the scenery.
     pub level_crossings: Vec<LevelCrossing>,
+    /// Of a save, until `restore_level_crossings`.
+    pub(crate) saved_crossings: Vec<SavedCrossing>,
     /// Friction between wheels and rails at rest, as a share of the weight. Set from outside, before
     /// a step.
     pub rail_adhesion: f64,
     /// Of the overhead line, over every track. Set from outside, before a step.
     // shortcut: every track is electrified, until routes describe their overhead line.
     pub line_voltage_volts: f64,
+    pub(crate) contacts: crate::modules::contact::Contacts,
     /// Sent during the current step, in order.
     pub events: Vec<Event>,
 }
@@ -98,6 +108,7 @@ impl World {
             track: Arc::new(track),
             signalling,
             level_crossings: Vec::new(),
+            saved_crossings: Vec::new(),
             trains: BTreeMap::new(),
             trips: BTreeMap::new(),
             ai_drivers: BTreeMap::new(),
@@ -107,6 +118,7 @@ impl World {
             rail_adhesion: DRY_RAIL_ADHESION,
             line_voltage_volts: 1500.0,
             events: Vec::new(),
+            contacts: Default::default(),
         }
     }
 
@@ -122,6 +134,10 @@ impl World {
 
     pub(crate) fn step_count(&self) -> u64 {
         self.step_count
+    }
+
+    pub(crate) fn set_step_count(&mut self, step_count: u64) {
+        self.step_count = step_count;
     }
 
     pub fn elapsed_seconds(&self) -> f64 {
@@ -147,6 +163,7 @@ impl World {
         front_distance: f64,
     ) -> anyhow::Result<()> {
         let train = self.trains.get_mut(&id).context("there is no such train")?;
+        ensure!(train.has_driver(), "this train has no driver");
         ensure!(
             train
                 .vehicles
@@ -195,6 +212,7 @@ impl World {
         if let Some(train) = self.trains.get_mut(&id) {
             train.end_path_here();
         }
+        self.review_soon();
     }
 
     pub fn remove_train(&mut self, id: TrainId) {

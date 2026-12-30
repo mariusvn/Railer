@@ -88,18 +88,39 @@ pub fn show_pause_menu(context: &Context, state: &GameState, commands: &mut Vec<
         buttons.insert(
             3,
             (
-                "Next trip",
+                "Next mission",
                 ButtonKind::Normal,
                 PlayerCommand::Press(Action::NextTrip),
             ),
         );
+        if state.simulation.has_sidings() {
+            buttons.insert(
+                4,
+                (
+                    "Shunting",
+                    ButtonKind::Normal,
+                    PlayerCommand::Press(Action::Shunting),
+                ),
+            );
+        }
         buttons.insert(
-            4,
+            4 + usize::from(state.simulation.has_sidings()),
             (
                 "Trains on the line",
                 ButtonKind::Normal,
                 PlayerCommand::Press(Action::TrafficMap),
             ),
+        );
+        buttons.splice(
+            1..1,
+            [
+                ("Save trip", ButtonKind::Normal, PlayerCommand::SaveTrip),
+                (
+                    "Saved trips",
+                    ButtonKind::Normal,
+                    PlayerCommand::ShowScreen(Screen::Saves),
+                ),
+            ],
         );
     }
     let height = 2.0 * WINDOW_PADDING + (buttons.len() - 1) as f32 * BUTTON_STEP + FIELD_HEIGHT;
@@ -116,6 +137,7 @@ pub fn show_pause_menu(context: &Context, state: &GameState, commands: &mut Vec<
                     // The action toggles: an open panel stays open.
                     let is_open = match action {
                         Action::NextTrip => state.panels.next_trip,
+                        Action::Shunting => state.panels.shunting,
                         _ => state.panels.traffic_map,
                     };
                     if is_open {

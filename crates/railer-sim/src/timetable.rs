@@ -3,6 +3,7 @@
 use crate::format::track::PlatformId;
 use crate::track::PathPlatform;
 use crate::trip::Trip;
+use serde::{Deserialize, Serialize};
 
 /// Average up to speed, in m/s². Estimated.
 const ACCELERATION: f64 = 0.4;
@@ -48,6 +49,7 @@ fn ahead(trip: &Trip, front_distance: f64) -> (Vec<&PathPlatform>, Vec<&PathPlat
 }
 
 /// Between two points, where the speed limit is constant.
+#[derive(Clone, Deserialize, Serialize)]
 struct Stretch {
     start_distance: f64,
     end_distance: f64,
@@ -80,6 +82,7 @@ impl Stretch {
 }
 
 /// How a train runs from where it stands to its last stop, when nothing holds it.
+#[derive(Clone, Deserialize, Serialize)]
 pub struct RunningProfile {
     stretches: Vec<Stretch>,
 }

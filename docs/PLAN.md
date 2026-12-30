@@ -2,7 +2,7 @@
 
 Train simulator in Rust with a homemade engine. First playable target: **free driving** on a real line in Occitanie, with a real TER train.
 
-**Where it is, on 2026-12-30.** Stages 1 to 6 are done. Stage 7 only lacks its last gate, v0.1. Stages 8 (signals) and 9 (AI traffic) were done before that release, and so was the track of the whole line, 304 km from Avignon to Port-Bou. Next come activities, stage 10. Details in [ROADMAP.md](ROADMAP.md).
+**Where it is, on 2026-12-30.** Stages 1 to 6 are done. Stage 7 only lacks its last gate, v0.1. Stages 8 (signals) and 9 (AI traffic) were done before that release, and so was the track of the whole line, 304 km from Avignon to Port-Bou. So is stage 10: coupling, saves and missions. Next comes rolling stock, stage 11. Details in [ROADMAP.md](ROADMAP.md).
 
 ## Decisions
 
@@ -280,6 +280,7 @@ Undo and safe saving from day one: write to a temporary file, then replace. A re
 | 1 | Z 27500 (electric AGC) | Largest series of TER Occitanie, photographed at Port-Bou |
 | 2 | Z 56300 (Régio 2N) | Double-deck, very recognisable |
 | 3 | Régiolis | Comes next, version to be chosen |
+| - | BB 26000 | Model and simple simulation done, chosen by the user before the Régio 2N: it pulls Corail coaches, to be modelled, and freight. [Data sheet](vehicles/bb26000.md) |
 
 The Z 27500 is confirmed on Avignon - Port-Bou by dated photos, and a B 81500 has been photographed there too. Sources in [vehicles/z27500.md](vehicles/z27500.md).
 
@@ -329,7 +330,7 @@ Tasks, dependencies, critical path and parallel work are in [ROADMAP.md](ROADMAP
 | 7. Rendering polish | Done, except the gate of v0.1: performance on a mid-range card, installer |
 | 8. Signals | Done, on the whole line |
 | 9. AI traffic | Done, but for the opinion of the user after a drive: sounds, busy stations |
-| 10. Activities | Next |
+| 10. Missions | Done, but for a drive by the user |
 | 11. Other rolling stock | To do |
 
 ### Towards v0.1, free driving
@@ -362,7 +363,7 @@ Left: every model from Narbonne to Port-Bou, with its 21 level crossings, and pa
 8. **Signals.** Import, block sections, routes, interlocking, rules described as data to welcome other countries, speeds, on-board speed control. An occupied switch cannot move.
    Then a world that outlives the trips, and a cab change that never turns the train. See [PERSISTENT_WORLD.md](PERSISTENT_WORLD.md).
 9. **AI traffic and timetables.** Automatic driving, route reservation, deadlocks, timetable, dispatcher map. See [TRAFFIC.md](TRAFFIC.md).
-10. **Activities.** Objectives, stops, coupling and uncoupling, events, evaluation, save and resume.
+10. **Missions.** Coupling and uncoupling, save and resume, report of a trip, missions taken in the world that runs. No written scenarios: they do not lead to the career. See [MISSIONS.md](MISSIONS.md).
 11. **Other rolling stock.** Régio 2N, Régiolis and diesel mode, then freight, steam and vacuum brakes.
 
 ### Later, on request

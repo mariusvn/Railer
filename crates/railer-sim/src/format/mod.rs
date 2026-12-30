@@ -12,6 +12,7 @@ pub mod terrain_layers;
 pub mod track;
 pub mod train;
 pub mod vehicle;
+pub mod yard;
 
 use std::path::Path;
 

@@ -5,9 +5,16 @@ use anyhow::{Context, ensure};
 use crate::format::track::PlatformId;
 use crate::planning::{PlannedTrain, TripRequest};
 use crate::timetable::PlatformTime;
-use crate::train::{Handling, TrainId, is_same_place};
-use crate::trip::Trip;
+use crate::train::{Handling, Train, TrainId, is_same_place};
+use crate::trip::{ShuntingEnd, ShuntingPlace, Trip, WayToPlace};
 use crate::world::World;
+
+/// Between the buffers and the end of a trip that goes to couple.
+const COUPLING_GAP: f64 = 1.0;
+/// Kilometres per hour, on sight, up to the end of a shunting trip.
+const ON_SIGHT_SPEED: f64 = 30.0;
+/// Metres before the end where this limit starts when no signal is left to obey.
+const ON_SIGHT_LENGTH: f64 = 500.0;
 
 pub struct PlannedTrip {
     pub trip: Trip,
@@ -41,6 +48,114 @@ impl World {
                 start_seconds: self.clock_seconds(),
             },
         )
+    }
+
+    /// To a place without a platform, up to the wagons that stand there if any. It may need the
+    /// other cab, like `plan_next_trip`, and never turns back on the way.
+    pub fn plan_shunting(
+        &self,
+        id: TrainId,
+        place: &ShuntingPlace,
+        maximum_speed_kilometres_per_hour: f64,
+    ) -> anyhow::Result<PlannedTrip> {
+        let train = self.trains.get(&id).context("there is no such train")?;
+        let planned_train = PlannedTrain::of(id, train);
+        let (way, needs_cab_change) = planned_train.either_way(
+            |standing| Trip::way_to_place(&self.track, &standing, place),
+            |way| way.path.cost(&self.track),
+        )?;
+        let end = self.shunting_end(id, &way, place, planned_train.length())?;
+        let mut trip = Trip::shunting_along(&self.track, way.path, end);
+
+        let mut distance = way.front_distance;
+        let mut last_signal = None;
+        while let Some((_, metres)) = self.signalling.next_signal(&trip.path, distance)
+            && distance + metres < end.end_distance
+        {
+            last_signal = Some(distance + metres);
+            // Past it, whatever the rounding.
+            distance += metres + 0.01;
+        }
+        let slow_from = last_signal.unwrap_or(end.end_distance - ON_SIGHT_LENGTH);
+        trip.limit_from(slow_from, ON_SIGHT_SPEED);
+
+        Ok(PlannedTrip {
+            trip,
+            front_distance: way.front_distance,
+            needs_cab_change,
+            times: Vec::new(),
+            maximum_speed_kilometres_per_hour,
+        })
+    }
+
+    fn shunting_end(
+        &self,
+        id: TrainId,
+        way: &WayToPlace,
+        place: &ShuntingPlace,
+        train_length: f64,
+    ) -> anyhow::Result<ShuntingEnd> {
+        let mut nearest: Option<(f64, TrainId)> = None;
+        for (&other_id, other) in self.trains.iter().filter(|&(&other, _)| other != id) {
+            let Some(distance) = self.distance_on_way(other, way, place) else {
+                continue;
+            };
+            ensure!(!other.has_driver(), "a train with a driver stands there");
+            if nearest.is_none_or(|(known, _)| distance < known) {
+                nearest = Some((distance, other_id));
+            }
+        }
+        let end_distance = match nearest {
+            Some((distance, _)) => distance - COUPLING_GAP,
+            None => {
+                ensure!(
+                    train_length <= way.far_distance - way.near_distance,
+                    "the train is longer than this siding"
+                );
+                way.far_distance
+            }
+        };
+        ensure!(
+            end_distance > way.front_distance + 1.0,
+            "the train is there already"
+        );
+        Ok(ShuntingEnd {
+            end_distance,
+            joins: nearest.map(|(_, other)| other),
+        })
+    }
+
+    /// Along the way, the nearest point of a train that stands on the last segment, ahead and before
+    /// the far end of the place.
+    fn distance_on_way(
+        &self,
+        other: &Train,
+        way: &WayToPlace,
+        place: &ShuntingPlace,
+    ) -> Option<f64> {
+        let length = self.track.segment(place.segment)?.length();
+        let way_direction = way.path.segments().last()?.direction;
+        let segment_start = way.path.length() - length;
+        let front = other.vehicles.first()?.front_distance;
+        let last_vehicle = other.vehicles.last()?;
+        let rear = last_vehicle.front_distance - last_vehicle.shape.length;
+        other
+            .body_path()
+            .segments_between(rear, front)
+            .filter(|(step, _)| step.segment == place.segment)
+            .filter_map(|(step, start_distance)| {
+                let from = (rear - start_distance).clamp(0.0, length);
+                let to = (front - start_distance).clamp(0.0, length);
+                // From the entrance of the segment, as the way runs it.
+                let (near, far) = if step.direction == way_direction {
+                    (from, to)
+                } else {
+                    (length - to, length - from)
+                };
+                let (near, far) = (segment_start + near, segment_start + far);
+                (from < to && far > way.front_distance && near < way.far_distance).then_some(near)
+            })
+            .min_by(f64::total_cmp)
     }
 
     /// Changes the cab first when the trip needs it. Nothing changes when it is refused.

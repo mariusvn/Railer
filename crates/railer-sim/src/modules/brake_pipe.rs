@@ -1,19 +1,21 @@
 //! What opens each section of the pipes, and how the air goes from vehicle to vehicle: a pressure
 //! wave in the brake pipe, a balance in the others.
 
-use crate::train::Train;
+use crate::train::{PipeJoint, Train, Vehicle};
 use crate::world::{STEP_SECONDS, World};
 
 /// Metres per second.
 const PRESSURE_WAVE_SPEED: f64 = 250.0;
 
 pub fn step(world: &mut World) {
-    for Train {
-        vehicles,
-        pipe_joints,
-        ..
-    } in world.trains.values_mut()
-    {
+    for train in world.trains.values_mut() {
+        // The one that feeds the brake pipe: its pressure goes away from it, both ways.
+        let driver_vehicle = train.leading_vehicle_index();
+        let Train {
+            vehicles,
+            pipe_joints,
+            ..
+        } = train;
         for vehicle in vehicles.iter_mut() {
             // What the vehicle asked at the previous step.
             let flows = &vehicle.systems.output().pipe_flows;
@@ -23,33 +25,72 @@ pub fn step(world: &mut World) {
             }
         }
 
-        // From front to rear.
-        for joint in pipe_joints.iter() {
-            let (ahead, behind) = vehicles.split_at_mut(joint.front_vehicle + 1);
-            let caught_up_share = wave_share(behind[0].shape.length);
-            let front_bar = &mut ahead[joint.front_vehicle].pipes_bar[joint.front_pipe];
-            let rear_bar = &mut behind[0].pipes_bar[joint.rear_pipe];
+        let first_behind =
+            pipe_joints.partition_point(|joint| joint.front_vehicle < driver_vehicle);
+        let (joints_ahead, joints_behind) = pipe_joints.split_at(first_behind);
+        let away_from_driver = joints_behind.iter().chain(joints_ahead.iter().rev());
+        for joint in away_from_driver.clone() {
+            let joined = JoinedSections::of(vehicles, joint, driver_vehicle);
+            let caught_up_share = wave_share(joined.far_length);
             if joint.is_brake_pipe {
-                *rear_bar += (*front_bar - *rear_bar) * caught_up_share;
+                *joined.far_bar += (*joined.near_bar - *joined.far_bar) * caught_up_share;
             } else {
-                let balance_bar = (*front_bar * joint.front_volume_litres
-                    + *rear_bar * joint.rear_volume_litres)
-                    / (joint.front_volume_litres + joint.rear_volume_litres);
-                *front_bar += (balance_bar - *front_bar) * caught_up_share;
-                *rear_bar += (balance_bar - *rear_bar) * caught_up_share;
+                let balance_bar = (*joined.near_bar * joined.near_volume_litres
+                    + *joined.far_bar * joined.far_volume_litres)
+                    / (joined.near_volume_litres + joined.far_volume_litres);
+                *joined.near_bar += (balance_bar - *joined.near_bar) * caught_up_share;
+                *joined.far_bar += (balance_bar - *joined.far_bar) * caught_up_share;
             }
         }
 
-        // A drop of the brake pipe also goes towards the front.
-        for joint in pipe_joints.iter().rev().filter(|joint| joint.is_brake_pipe) {
-            let (ahead, behind) = vehicles.split_at_mut(joint.front_vehicle + 1);
-            let rear_bar = behind[0].pipes_bar[joint.rear_pipe];
-            let front = &mut ahead[joint.front_vehicle];
-            let caught_up_share = wave_share(front.shape.length);
-            let front_bar = &mut front.pipes_bar[joint.front_pipe];
-            if rear_bar < *front_bar {
-                *front_bar += (rear_bar - *front_bar) * caught_up_share;
+        // A drop of the brake pipe also goes towards the driver.
+        for joint in away_from_driver.rev().filter(|joint| joint.is_brake_pipe) {
+            let joined = JoinedSections::of(vehicles, joint, driver_vehicle);
+            if *joined.far_bar < *joined.near_bar {
+                *joined.near_bar +=
+                    (*joined.far_bar - *joined.near_bar) * wave_share(joined.near_length);
             }
+        }
+    }
+}
+
+/// Both sides of a joint: the near one is that of the driver.
+struct JoinedSections<'a> {
+    near_bar: &'a mut f64,
+    far_bar: &'a mut f64,
+    near_volume_litres: f64,
+    far_volume_litres: f64,
+    near_length: f64,
+    far_length: f64,
+}
+
+impl<'a> JoinedSections<'a> {
+    fn of(vehicles: &'a mut [Vehicle], joint: &PipeJoint, driver_vehicle: usize) -> Self {
+        let (ahead, behind) = vehicles.split_at_mut(joint.front_vehicle + 1);
+        let front = &mut ahead[joint.front_vehicle];
+        let rear = &mut behind[0];
+        let front = (
+            front.shape.length,
+            joint.front_volume_litres,
+            &mut front.pipes_bar[joint.front_pipe],
+        );
+        let rear = (
+            rear.shape.length,
+            joint.rear_volume_litres,
+            &mut rear.pipes_bar[joint.rear_pipe],
+        );
+        let (near, far) = if joint.front_vehicle >= driver_vehicle {
+            (front, rear)
+        } else {
+            (rear, front)
+        };
+        Self {
+            near_length: near.0,
+            far_length: far.0,
+            near_volume_litres: near.1,
+            far_volume_litres: far.1,
+            near_bar: near.2,
+            far_bar: far.2,
         }
     }
 }

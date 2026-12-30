@@ -9,14 +9,19 @@ mod sections;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+use anyhow::{Context, bail};
+use serde::{Deserialize, Serialize};
+
 use crate::format::signalling::{Aspect, AspectIndex, SignallingFile};
 use crate::format::track::{NodeId, SegmentId, SignId, SignalId, SignalKind};
 use crate::track::{Path, Track};
 use crate::train::{Train, TrainId};
 use crate::world::Event;
+pub(crate) use dispatcher::SavedDispatcher;
 use dispatcher::{Dispatcher, TrainPosition};
 use followed_train::FollowedTrain;
 use interlocking::Interlocking;
+pub(crate) use interlocking::SavedInterlocking;
 use places::TracksidePlaces;
 use sections::Sections;
 
@@ -31,13 +36,13 @@ static UNLIT: Aspect = Aspect {
     is_repeated: false,
 };
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum SwitchPosition {
     Through,
     Diverging,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub struct SwitchState {
     /// Where it stands, or where it is going.
     pub position: SwitchPosition,
@@ -228,6 +233,40 @@ impl Signalling {
             signals: Arc::clone(&self.signals),
             kinds: Arc::clone(interlocking.kinds()),
             dispatcher: interlocking.dispatcher()?.clone(),
+        })
+    }
+
+    pub(crate) fn save(&self) -> Option<SavedInterlocking> {
+        self.interlocking.as_ref().map(Interlocking::save)
+    }
+
+    /// On signals just made from the same track and rules.
+    pub(crate) fn restore(
+        &mut self,
+        track: &Track,
+        saved: Option<SavedInterlocking>,
+    ) -> anyhow::Result<()> {
+        match (&mut self.interlocking, saved) {
+            (Some(interlocking), Some(saved)) => interlocking.restore(track, &self.signals, saved),
+            (None, None) => Ok(()),
+            _ => bail!("the save and this route do not agree on having signals"),
+        }
+    }
+
+    /// A snapshot as it was saved, with the order of the trains of then.
+    pub(crate) fn restore_snapshot(
+        &self,
+        saved: SavedDispatcher,
+    ) -> anyhow::Result<DispatchSnapshot> {
+        let interlocking = self
+            .interlocking
+            .as_ref()
+            .context("a saved search for a line without signals")?;
+        Ok(DispatchSnapshot {
+            sections: Arc::clone(interlocking.sections()),
+            signals: Arc::clone(&self.signals),
+            kinds: Arc::clone(interlocking.kinds()),
+            dispatcher: interlocking.restore_dispatcher(&self.signals, saved)?,
         })
     }
 

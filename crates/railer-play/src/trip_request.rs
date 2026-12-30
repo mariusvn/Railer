@@ -16,7 +16,7 @@ const SECONDS_PER_DAY: f64 = 86_400.0;
 /// Of every trip: the sun hardly changes from one year to the next.
 const YEAR: i32 = 2026;
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TripRequest {
     /// Folder of `content/routes`.
@@ -67,7 +67,7 @@ pub enum HandlingChoice {
     Manual,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct IntermediateCall {
     pub platform: PlatformId,

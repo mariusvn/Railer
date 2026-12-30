@@ -5,8 +5,10 @@
 //! other one when the cab at the rear end leads.
 
 mod controls;
-mod moving_parts;
+mod coupling;
+pub(crate) mod moving_parts;
 mod safety_readings;
+mod saved;
 mod shape;
 mod vehicle_systems;
 
@@ -17,6 +19,7 @@ pub use railer_train::{
 };
 pub use railer_train_parts::simple::speed_control::ON_SIGHT_SPEED;
 pub use safety_readings::{SignalRepetitionState, SpeedControlState, SpeedTarget};
+pub use saved::SavedTrain;
 pub use shape::{BodyShape, BogieShape, VehiclePlacement, VehicleShape};
 pub use vehicle_systems::{StepConditions, VehicleSystems};
 
@@ -25,14 +28,14 @@ use railer_train::names::pipes::{BRAKE_PIPE, FULL_SERVICE_PIPE_BAR, RELEASED_PIP
 use railer_train::names::{controls as control_names, values as value_names};
 use railer_train::{CreatedVehicle, Value};
 use railer_train_parts::simple;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::format::track::Side;
 use crate::format::vehicle::{CouplerSettings, RunningResistance, VehicleEnd, VehicleFile};
 use crate::track::{Path, Track};
 use crate::world::STANDSTILL_SPEED;
 
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct TrainId(pub u32);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -48,7 +51,11 @@ pub struct Train {
     body_path: Path,
     /// `body_path`, or its reverse when the rear end leads.
     travel_path: Path,
+    /// Ahead in the direction of travel.
     leading_end: VehicleEnd,
+    /// Whose cab is active. Not the one at the leading end when the driver pushes.
+    driver_vehicle: usize,
+    has_driver: bool,
     /// From the front of the train to its rear.
     pub vehicles: Vec<Vehicle>,
     /// Front to rear.
@@ -95,6 +102,8 @@ pub(crate) fn is_same_place(
 
 /// What moves as one block along the track: a wagon, or a whole articulated trainset.
 pub struct Vehicle {
+    /// As it was created, to create it the same way from a save.
+    start: Start,
     pub shape: VehicleShape,
     /// Where its front stands along the body path of the train, in metres.
     pub front_distance: f64,
@@ -182,6 +191,24 @@ impl Train {
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
 
+        let mut train = Self {
+            travel_path: path.clone(),
+            body_path: path,
+            leading_end: VehicleEnd::Front,
+            driver_vehicle: 0,
+            has_driver: true,
+            vehicles,
+            pipe_joints: Vec::new(),
+            line_sources: Vec::new(),
+            published_lines: Vec::new(),
+        };
+        train.connect();
+        Ok(train)
+    }
+
+    /// Joins the pipes and the lines of the vehicles as they are now in the list.
+    fn connect(&mut self) {
+        let vehicles = &self.vehicles;
         let mut pipe_joints = Vec::new();
         for (front_vehicle, pair) in vehicles.windows(2).enumerate() {
             let rear_pipes = &pair[1].systems.declaration().pipes;
@@ -225,15 +252,13 @@ impl Train {
             .iter()
             .map(|vehicle| vehicle.systems.output().train_lines.clone())
             .collect();
-        Ok(Self {
-            travel_path: path.clone(),
-            body_path: path,
-            leading_end: VehicleEnd::Front,
-            vehicles,
-            pipe_joints,
-            line_sources,
-            published_lines,
-        })
+        self.pipe_joints = pipe_joints;
+        self.line_sources = line_sources;
+        self.published_lines = published_lines;
+        // Nothing computes it for the last one, which may have had a vehicle behind it.
+        if let Some(last) = self.vehicles.last_mut() {
+            last.rear_coupler_force = 0.0;
+        }
     }
 
     pub fn length(&self) -> f64 {
@@ -257,12 +282,35 @@ impl Train {
         (&self.body_path, &mut self.vehicles)
     }
 
+    pub fn has_driver(&self) -> bool {
+        self.has_driver
+    }
+
+    /// No cab is active any more, and the travel path ends where the train stands.
+    pub fn remove_driver(&mut self) {
+        self.has_driver = false;
+        self.end_path_here();
+    }
+
     pub fn leading_end(&self) -> VehicleEnd {
         self.leading_end
     }
 
     pub fn leading_vehicle_index(&self) -> usize {
-        self.end_vehicle_index(self.leading_end)
+        self.driver_vehicle
+    }
+
+    /// The vehicle at the leading end is not the driver's.
+    pub fn is_pushing(&self) -> bool {
+        self.end_vehicle_index(self.leading_end) != self.driver_vehicle
+    }
+
+    /// The vehicle the driver goes to, or stays in, to drive towards the other end.
+    pub(crate) fn cab_change_vehicle(&self) -> Option<usize> {
+        let new_end = opposite_end(self.leading_end);
+        [self.end_vehicle_index(new_end), self.driver_vehicle]
+            .into_iter()
+            .find(|&index| self.vehicles[index].cabs.contains(&new_end))
     }
 
     /// The one with the active cab.
@@ -363,20 +411,20 @@ impl Train {
     /// Asks the interlocking for nothing further on.
     pub(crate) fn end_path_here(&mut self) {
         self.travel_path.destination = Some(self.front_distance());
+        self.travel_path.joins = None;
     }
 
     /// Why `change_cab` would refuse, for the player.
     pub fn check_cab_change(&self, handling: Handling) -> anyhow::Result<()> {
+        ensure!(self.has_driver, "this train has no driver");
         ensure!(
             self.vehicles
                 .iter()
                 .all(|vehicle| vehicle.speed.abs() < STANDSTILL_SPEED),
             "the train is moving"
         );
-        let new_end = opposite_end(self.leading_end);
-        let new_index = self.end_vehicle_index(new_end);
         ensure!(
-            self.vehicles[new_index].cabs.contains(&new_end),
+            self.cab_change_vehicle().is_some(),
             "there is no cab at the other end"
         );
         if handling == Handling::Manual {
@@ -399,31 +447,51 @@ impl Train {
         Ok(())
     }
 
-    /// The driver goes to the cab at the other end. No vehicle moves: the travel path turns round,
+    /// The driver goes to the cab at the other end, or else to the one of their vehicle that looks
+    /// that way, and pushes. No vehicle moves: the travel path turns round,
     /// and asks the interlocking for nothing until a new trip. In easy handling, the train first
     /// sets its power, reverser and brake by itself. The error is for the player.
     pub fn change_cab(&mut self, handling: Handling) -> anyhow::Result<()> {
         self.check_cab_change(handling)?;
         let new_end = opposite_end(self.leading_end);
-        let new_index = self.end_vehicle_index(new_end);
-        let brake_position = self.position(control_names::AIR_BRAKE);
-        // Service, or emergency when it already was.
-        let brake_position = brake_position.map_or(2.0, |position| position.max(2.0));
-        let isolation = self.position(control_names::SAFETY_ISOLATION);
-
-        let old_index = self.leading_vehicle_index();
-        let old_vehicle = &mut self.vehicles[old_index];
-        old_vehicle.end_isolation_pulse();
-        old_vehicle.set_if_present(control_names::POWER, 0.0)?;
-        old_vehicle.set_if_present(control_names::DIRECTION, 1.0)?;
-        old_vehicle.set_if_present(control_names::AIR_BRAKE, brake_position)?;
-
+        let new_index = self
+            .cab_change_vehicle()
+            .context("there is no cab at the other end")?;
+        self.move_driver(new_index, handling)?;
         self.leading_end = new_end;
         self.travel_path = match new_end {
             VehicleEnd::Front => self.body_path.clone(),
             VehicleEnd::Rear => self.body_path.reversed(),
         };
         self.end_path_here();
+        Ok(())
+    }
+
+    /// To another cab, of the same vehicle or not. The leading end and the travel path are left to
+    /// the caller.
+    fn move_driver(&mut self, new_index: usize, handling: Handling) -> anyhow::Result<()> {
+        let old_index = self.driver_vehicle;
+        let old_vehicle = &self.vehicles[old_index];
+        let position = |name: &str| {
+            let systems = &old_vehicle.systems;
+            systems
+                .control(name)
+                .map(|control| systems.position(control))
+        };
+        // Service, or emergency when it already was.
+        let brake_position =
+            position(control_names::AIR_BRAKE).map_or(2.0, |position| position.max(2.0));
+        let isolation = old_vehicle
+            .isolation_to_restore
+            .or_else(|| position(control_names::SAFETY_ISOLATION));
+
+        let old_vehicle = &mut self.vehicles[old_index];
+        old_vehicle.end_isolation_pulse();
+        old_vehicle.set_if_present(control_names::POWER, 0.0)?;
+        old_vehicle.set_if_present(control_names::DIRECTION, 1.0)?;
+        old_vehicle.set_if_present(control_names::AIR_BRAKE, brake_position)?;
+
+        self.driver_vehicle = new_index;
         if old_index != new_index {
             let (ahead, behind) = self.vehicles.split_at_mut(old_index.max(new_index));
             ahead[old_index.min(new_index)]
@@ -608,6 +676,7 @@ impl Vehicle {
         let mut moving_parts = MovingParts::default();
         moving_parts.settle(systems.published_parts());
         Ok(Self {
+            start: *start,
             shape: file.shape.clone(),
             front_distance,
             previous_front_distance: front_distance,

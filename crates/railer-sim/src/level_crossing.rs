@@ -2,7 +2,7 @@
 //! from where the trains are and how fast they go, and opens behind the last axle.
 
 use glam::{DVec2, DVec3};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::format::track::SegmentId;
 use crate::track::{Direction, SegmentGeometry, Track};
@@ -42,6 +42,15 @@ pub struct LevelCrossing {
     is_closed_for_train: bool,
 }
 
+/// The lights and arms of a crossing. The rest comes from the track.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub(crate) struct SavedCrossing {
+    pub(crate) id: u32,
+    warning_seconds: f64,
+    lowered_shares: [f64; 2],
+    is_closed_for_train: bool,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LevelCrossingState {
@@ -70,6 +79,22 @@ impl LevelCrossing {
             lowered_shares: [0.0; 2],
             is_closed_for_train: false,
         }
+    }
+
+    pub(crate) fn save(&self) -> SavedCrossing {
+        SavedCrossing {
+            id: self.id,
+            warning_seconds: self.warning_seconds,
+            lowered_shares: self.lowered_shares,
+            is_closed_for_train: self.is_closed_for_train,
+        }
+    }
+
+    /// `saved` is that of the crossing with this `id`.
+    pub(crate) fn restore(&mut self, saved: &SavedCrossing) {
+        self.warning_seconds = saved.warning_seconds;
+        self.lowered_shares = saved.lowered_shares;
+        self.is_closed_for_train = saved.is_closed_for_train;
     }
 
     pub fn segments(&self) -> impl Iterator<Item = SegmentId> {
@@ -131,17 +156,20 @@ impl LevelCrossing {
     fn has_to_close_for(&self, track: &Track, train: &Train) -> bool {
         let speed = train.speed();
         let is_moving = speed.abs() > STANDSTILL_SPEED;
+        // Without a driver, only the track under the train counts.
         let reverser = train.leading_vehicle().systems.reverser();
-        let goes_forward = if is_moving {
-            speed > 0.0
-        } else {
-            reverser == Reverser::Forward
-        };
-        let goes_back = if is_moving {
-            speed < 0.0
-        } else {
-            reverser == Reverser::Reverse
-        };
+        let goes_forward = train.has_driver()
+            && if is_moving {
+                speed > 0.0
+            } else {
+                reverser == Reverser::Forward
+            };
+        let goes_back = train.has_driver()
+            && if is_moving {
+                speed < 0.0
+            } else {
+                reverser == Reverser::Reverse
+            };
         let reach = farthest_reach(
             speed.abs(),
             WARNING_SECONDS + ARM_SECONDS + CLOSED_SECONDS + STEP_SECONDS,

@@ -1,9 +1,13 @@
-//! A trip: from one platform to another, by way of chosen platforms.
+//! A trip: from one platform to another, by way of chosen platforms, or a shunting one to a place
+//! without any.
 
 use anyhow::{Context, ensure};
+use serde::{Deserialize, Serialize};
 
-use crate::format::track::PlatformId;
+use crate::format::track::{PlatformId, SegmentId, Side};
+use crate::format::yard::Siding;
 use crate::track::{Direction, Path, PathPlatform, PathSection, Track, TrackPosition};
+use crate::train::TrainId;
 
 /// Between the front of the train and the end of the platform, when it starts.
 const START_MARGIN: f64 = 2.0;
@@ -19,7 +23,43 @@ pub struct PlatformCall {
     pub is_stop: bool,
 }
 
-#[derive(Clone)]
+/// A stretch of a segment without a platform, where a shunting trip goes.
+#[derive(Clone, Copy, Debug)]
+pub struct ShuntingPlace {
+    pub segment: SegmentId,
+    /// From the start of the segment, as for a siding.
+    pub start_distance: f64,
+    pub end_distance: f64,
+}
+
+impl From<&Siding> for ShuntingPlace {
+    fn from(siding: &Siding) -> Self {
+        Self {
+            segment: siding.segment,
+            start_distance: siding.start_distance,
+            end_distance: siding.end_distance,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub struct ShuntingEnd {
+    /// Along the path, where the front of the train stops at the latest.
+    pub end_distance: f64,
+    /// The train without a driver that stands there.
+    pub joins: Option<TrainId>,
+}
+
+/// The way of a train to a place, before it is known where on it the trip ends.
+pub(crate) struct WayToPlace {
+    pub path: Path,
+    pub front_distance: f64,
+    /// Both ends of the place along the path, in the order the train meets them.
+    pub near_distance: f64,
+    pub far_distance: f64,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Trip {
     pub path: Path,
     /// The origin first, if the train stands at a platform, and the destination last. Empty when the
@@ -32,6 +72,8 @@ pub struct Trip {
     pub platforms: Vec<PathPlatform>,
     pub speed_limits: Vec<PathSection<Option<f64>>>,
     pub gradients: Vec<PathSection<f64>>,
+    /// Such a trip has no stops.
+    pub shunting: Option<ShuntingEnd>,
 }
 
 /// Where a train stands, along the path it follows.
@@ -74,6 +116,7 @@ impl Trip {
             platforms: path.platforms(track),
             speed_limits: path.speed_limits(track),
             gradients: path.gradients(track),
+            shunting: None,
             path,
         }
     }
@@ -183,18 +226,7 @@ impl Trip {
             return Err(failure.unwrap_or_else(|| anyhow::anyhow!("no destination platform")));
         };
 
-        let entrance_distance =
-            path.join_behind(train.path, train.rear_distance, train.front_distance);
-        // From inside the segment of the front, so that the train does not move.
-        let segment_length = track
-            .segment(position.segment)
-            .context("the segment of the front does not exist")?
-            .length();
-        let front_distance = entrance_distance
-            + match direction {
-                Direction::Forward => position.distance,
-                Direction::Backward => segment_length - position.distance,
-            };
+        let front_distance = join_standing(track, &mut path, train)?;
         let train_length = train.front_distance - train.rear_distance;
         let rear_distance = front_distance - train_length;
 
@@ -252,6 +284,103 @@ impl Trip {
             trip,
             front_distance,
         })
+    }
+
+    /// Going on in the direction of travel, without ever turning back.
+    pub(crate) fn way_to_place(
+        track: &Track,
+        train: &StandingTrain,
+        place: &ShuntingPlace,
+    ) -> anyhow::Result<WayToPlace> {
+        let segment_length = track
+            .segment(place.segment)
+            .with_context(|| format!("segment {} does not exist", place.segment.0))?
+            .length();
+        let (position, direction) = train.path.locate(track, train.front_distance);
+        // In the segment of the front, the middle may already be behind it.
+        let target_distance = if place.segment != position.segment {
+            (place.start_distance + place.end_distance) / 2.0
+        } else if direction == Direction::Forward {
+            place.end_distance
+        } else {
+            place.start_distance
+        };
+        let target = TrackPosition {
+            segment: place.segment,
+            distance: target_distance,
+        };
+        let mut path = Path::find(track, position, direction, &[target])
+            .ok()
+            .context("no way without turning back; go past the switches first")?;
+        let front_distance = join_standing(track, &mut path, train)?;
+        let last = path.segments().last().context("the way is empty")?;
+        let last_distance = path.length() - segment_length;
+        let (near, far) = match last.direction {
+            Direction::Forward => (place.start_distance, place.end_distance),
+            Direction::Backward => (
+                segment_length - place.end_distance,
+                segment_length - place.start_distance,
+            ),
+        };
+        Ok(WayToPlace {
+            path,
+            front_distance,
+            near_distance: last_distance + near,
+            far_distance: last_distance + far,
+        })
+    }
+
+    /// A trip without stops along a way that ends at this place of it.
+    pub(crate) fn shunting_along(track: &Track, mut path: Path, end: ShuntingEnd) -> Self {
+        path.extend_ahead(track, OVERRUN_LENGTH);
+        path.destination = Some(end.end_distance);
+        path.joins = end.joins;
+        Self {
+            shunting: Some(end),
+            starts_at_origin: false,
+            ..Self::along(track, path)
+        }
+    }
+
+    /// A shunting trip as the planning of runs sees it: a stop at its end, that keeps its last
+    /// sections for the train. Missing for the other trips.
+    pub(crate) fn with_stop_at_shunting_end(&self) -> Option<Self> {
+        let end_distance = self.shunting?.end_distance;
+        let mut trip = self.clone();
+        trip.stops = vec![PathPlatform {
+            // Of no platform: only the distances count for a run.
+            platform: PlatformId(0),
+            start_distance: end_distance,
+            end_distance,
+            side: Side::Left,
+        }];
+        Some(trip)
+    }
+
+    /// No faster than this from a distance on, whatever the line allows.
+    pub(crate) fn limit_from(&mut self, from_distance: f64, kilometres_per_hour: f64) {
+        let index = self
+            .speed_limits
+            .partition_point(|section| section.end_distance <= from_distance);
+        if let Some(section) = self.speed_limits.get_mut(index)
+            && section.start_distance < from_distance
+        {
+            let before = PathSection {
+                end_distance: from_distance,
+                ..*section
+            };
+            section.start_distance = from_distance;
+            self.speed_limits.insert(index, before);
+        }
+        for section in &mut self.speed_limits {
+            if section.start_distance >= from_distance {
+                section.value = Some(
+                    section
+                        .value
+                        .map_or(kilometres_per_hour, |limit| limit.min(kilometres_per_hour)),
+                );
+            }
+        }
     }
 
     /// Extends the path past the destination, which is the last stop.
@@ -337,6 +466,22 @@ impl Trip {
                 && front_distance <= stop.end_distance,
         })
     }
+}
+
+/// Puts under a new path the track under the train, and returns where its front stands on it. The
+/// path starts in the segment of the front, so that the train does not move.
+fn join_standing(track: &Track, path: &mut Path, train: &StandingTrain) -> anyhow::Result<f64> {
+    let (position, direction) = train.path.locate(track, train.front_distance);
+    let segment_length = track
+        .segment(position.segment)
+        .context("the segment of the front does not exist")?
+        .length();
+    let entrance_distance = path.join_behind(train.path, train.rear_distance, train.front_distance);
+    Ok(entrance_distance
+        + match direction {
+            Direction::Forward => position.distance,
+            Direction::Backward => segment_length - position.distance,
+        })
 }
 
 /// Ends each stop before a protected signal that stands inside its platform, when the train has room

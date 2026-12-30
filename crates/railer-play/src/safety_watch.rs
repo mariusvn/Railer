@@ -4,11 +4,12 @@ use railer_sim::format::signalling::Aspect;
 use railer_sim::format::track::{SignKind, SignalId};
 use railer_sim::train::{SafetyStop as BrakingCause, Train, TrainId};
 use railer_sim::world::{Event, World};
+use serde::{Deserialize, Serialize};
 
 /// Metres per second.
 const STANDSTILL_SPEED: f64 = 0.05;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct SeenSignal {
     pub signal: SignalId,
     /// As the driver saw it: it may have changed since.
@@ -18,7 +19,7 @@ pub struct SeenSignal {
 }
 
 /// What sounded in the cab, for the driver to acknowledge.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub enum RepeatedPlace {
     Signal(SeenSignal),
     SpeedAnnounced {
@@ -27,7 +28,7 @@ pub enum RepeatedPlace {
     },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub enum StopReason {
     ClosedSignalPassed(SeenSignal),
     /// The signal ahead was announced closed.
@@ -44,7 +45,7 @@ pub enum StopReason {
 }
 
 /// An emergency braking of the safety systems, from its start.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct SafetyStop {
     pub reason: StopReason,
     /// When the braking began.
@@ -55,7 +56,7 @@ pub struct SafetyStop {
     pub stopped_distance: Option<f64>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 pub struct SafetyWatch {
     last_signal: Option<SeenSignal>,
     last_repeated: Option<RepeatedPlace>,

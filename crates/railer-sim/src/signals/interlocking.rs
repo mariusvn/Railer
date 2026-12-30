@@ -5,8 +5,11 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-use super::dispatcher::{Dispatcher, TrainPosition};
-use super::followed_train::{FollowedTrain, Route};
+use anyhow::ensure;
+use serde::{Deserialize, Serialize};
+
+use super::dispatcher::{Dispatcher, SavedDispatcher, TrainPosition};
+use super::followed_train::{FollowedTrain, Route, SavedFollowedTrain};
 use super::places::TracksidePlaces;
 use super::sections::{Branch, MetSection, Sections};
 use super::{BlockStretch, RouteState, SignalBlock, SwitchPosition, SwitchState};
@@ -14,9 +17,20 @@ use crate::format::signalling::{
     AspectIndex, BlockCondition, RouteCondition, Rule, SignallingFile,
 };
 use crate::format::track::{NodeId, Side, Signal, SignalId, SignalKind, SignalMount};
-use crate::track::{DirectedSegment, Direction, Track};
+use crate::track::{DirectedSegment, Direction, Path, Track};
 use crate::train::{Train, TrainId};
 use crate::world::{Event, STANDSTILL_SPEED, STEP_SECONDS};
+
+/// What a save holds of the interlocking. The ways and the blocks come again from it.
+#[derive(Deserialize, Serialize)]
+pub struct SavedInterlocking {
+    shown_aspects: Vec<usize>,
+    switches: Vec<SwitchState>,
+    trains: BTreeMap<TrainId, SavedFollowedTrain>,
+    is_run_past: Vec<bool>,
+    dispatcher: Option<SavedDispatcher>,
+    is_order_changed: bool,
+}
 
 pub struct Interlocking {
     pub rules: SignallingFile,
@@ -159,6 +173,77 @@ impl Interlocking {
         interlocking
     }
 
+    pub fn save(&self) -> SavedInterlocking {
+        SavedInterlocking {
+            shown_aspects: self.shown_aspects.iter().map(|aspect| aspect.0).collect(),
+            switches: self.switches.clone(),
+            trains: self
+                .trains
+                .iter()
+                .map(|(&id, train)| (id, train.save()))
+                .collect(),
+            is_run_past: self.is_run_past.clone(),
+            dispatcher: self.dispatcher.as_ref().map(Dispatcher::save),
+            is_order_changed: self.is_order_changed,
+        }
+    }
+
+    /// On an interlocking just made from the same track and rules.
+    pub fn restore(
+        &mut self,
+        track: &Track,
+        places: &TracksidePlaces<usize>,
+        saved: SavedInterlocking,
+    ) -> anyhow::Result<()> {
+        ensure!(
+            saved.shown_aspects.len() == self.signals.len()
+                && saved.is_run_past.len() == self.signals.len()
+                && saved.switches.len() == self.switches.len()
+                && saved
+                    .shown_aspects
+                    .iter()
+                    .all(|&aspect| aspect < self.rules.aspects.len()),
+            "the saved signals are not those of this track and these rules"
+        );
+        self.shown_aspects = saved.shown_aspects.into_iter().map(AspectIndex).collect();
+        self.switches = saved.switches;
+        self.is_run_past = saved.is_run_past;
+        self.is_order_changed = saved.is_order_changed;
+        self.trains = saved
+            .trains
+            .into_iter()
+            .map(|(id, train)| {
+                let train = FollowedTrain::from_saved(train, |path| self.way_along(places, path));
+                (id, train)
+            })
+            .collect();
+        self.dispatcher = saved
+            .dispatcher
+            .map(|dispatcher| self.restore_dispatcher(places, dispatcher))
+            .transpose()?;
+        self.way_positions = self.switch_positions();
+        self.ways = self.all_ways(track, places);
+        // Empty, the blocks count as changed: the aspects are chosen again at the next change.
+        self.blocks = Vec::new();
+        Ok(())
+    }
+
+    pub fn restore_dispatcher(
+        &self,
+        places: &TracksidePlaces<usize>,
+        saved: SavedDispatcher,
+    ) -> anyhow::Result<Dispatcher> {
+        Dispatcher::from_saved(saved, self.sections.count, |path| {
+            self.way_along(places, path)
+        })
+    }
+
+    fn way_along(&self, places: &TracksidePlaces<usize>, path: Path) -> FollowedTrain {
+        FollowedTrain::from_path(path, &self.sections, places, |signal| {
+            self.signals[signal].kind
+        })
+    }
+
     pub fn step(
         &mut self,
         track: &Track,
@@ -255,7 +340,7 @@ impl Interlocking {
 
     /// The train that keeps this one from its next route, and where along its path.
     pub fn waits_for(&self, id: TrainId) -> Option<(TrainId, f64)> {
-        let train = self.trains.get(&id)?;
+        let train = self.trains.get(&id).filter(|train| train.has_driver)?;
         // One that is in its way, though it has its route: it passed a closed signal.
         let held_end = train.held_sections().max().map_or(0, |last| last + 1);
         let in_the_way = (train.front_section + 1..held_end).find_map(|index| {
@@ -264,7 +349,8 @@ impl Interlocking {
                 let is_there = occupier.sections[occupier.rear_section..=occupier.front_section]
                     .iter()
                     .any(|met| met.section == held.section && met.is_forward != held.is_forward);
-                (other != id && is_there).then_some((other, held.start_distance))
+                (other != id && train.path.joins != Some(other) && is_there)
+                    .then_some((other, held.start_distance))
             })
         });
         if in_the_way.is_some() {
@@ -293,6 +379,7 @@ impl Interlocking {
                 .iter()
                 .find(|&(&other, holder)| {
                     other != id
+                        && train.path.joins != Some(other)
                         && holder
                             .held_sections()
                             .any(|held| holder.sections[held].section == wanted.section)
@@ -332,6 +419,11 @@ impl Interlocking {
                 && previous.has_new_trip(track, train)
             {
                 followed.take_over(previous);
+            }
+            if !train.has_driver() {
+                followed.has_driver = false;
+                followed.may_depart = false;
+                followed.routes.clear();
             }
             if let Some(dispatcher) = &mut self.dispatcher {
                 followed.may_depart = false;
@@ -483,7 +575,7 @@ impl Interlocking {
             .path
             .destination
             .is_none_or(|end_distance| end_distance > train.front_distance + 1.0);
-        if train.may_depart || !has_way_to_go {
+        if train.may_depart || !train.has_driver || !has_way_to_go {
             return;
         }
         let way = train.front_section + 1..train.first_section_after_protected_signal();
@@ -497,16 +589,18 @@ impl Interlocking {
     /// Whether a section of the path of a train is not held for another way. Past the first block of
     /// a route, trains may follow one another.
     fn is_available(&self, id: TrainId, index: usize, is_exclusive: bool) -> bool {
-        let wanted = &self.trains[&id].sections[index];
+        let train = &self.trains[&id];
+        let wanted = &train.sections[index];
         self.trains.iter().all(|(&holder_id, holder)| {
-            holder.held_sections().all(|held_index| {
-                let held = &holder.sections[held_index];
-                held.section != wanted.section
-                    || (holder_id == id && held.branch == wanted.branch)
-                    || (!is_exclusive
-                        && held.is_forward == wanted.is_forward
-                        && held.branch == wanted.branch)
-            })
+            train.path.joins == Some(holder_id)
+                || holder.held_sections().all(|held_index| {
+                    let held = &holder.sections[held_index];
+                    held.section != wanted.section
+                        || (holder_id == id && held.branch == wanted.branch)
+                        || (!is_exclusive
+                            && held.is_forward == wanted.is_forward
+                            && held.branch == wanted.branch)
+                })
         })
     }
 

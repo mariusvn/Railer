@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 
@@ -5,13 +6,14 @@ use anyhow::{Context, ensure};
 
 use super::{SegmentGeometry, Track, TrackPose};
 use crate::format::track::{NodeId, SegmentEnd, SegmentId, TravelDirection};
+use crate::train::TrainId;
 
 /// Added to a way for each diverging branch, so that no train changes track to save a few metres.
 const DIVERGING_COST_MILLIMETRES: u64 = 1_000_000;
 /// A metre run against the usual direction of its track counts for this many.
 const AGAINST_TRAFFIC_FACTOR: u64 = 10;
 
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub enum Direction {
     /// From the start of the segment to its end.
     Forward,
@@ -36,7 +38,7 @@ impl From<TravelDirection> for Direction {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct DirectedSegment {
     pub segment: SegmentId,
     pub direction: Direction,
@@ -49,7 +51,7 @@ pub struct TrackPosition {
     pub distance: f64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 struct PathStep {
     directed_segment: DirectedSegment,
     /// Along the path.
@@ -58,7 +60,7 @@ struct PathStep {
 
 /// The segments a train takes, in order. Every axle follows the same list, so a switch cannot
 /// split a train. Distances along the path start at the entrance of its first segment.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Path {
     steps: Vec<PathStep>,
     /// Between two consecutive steps, so one fewer than the steps.
@@ -67,6 +69,9 @@ pub struct Path {
     /// Where the trip ends: the first stop signal after it stays closed. Missing when the train only
     /// follows the path.
     pub(crate) destination: Option<f64>,
+    /// The train without a driver that this one goes to couple: the only one it may share its way
+    /// with.
+    pub(crate) joins: Option<TrainId>,
 }
 
 impl DirectedSegment {
@@ -150,25 +155,113 @@ impl Path {
             current_distance = destination.distance;
         }
 
+        Ok(Self::along(track, directed_segments))
+    }
+
+    /// The segments must exist and follow one another.
+    fn along(track: &Track, directed_segments: impl IntoIterator<Item = DirectedSegment>) -> Self {
         let mut length = 0.0;
-        let mut steps = Vec::with_capacity(directed_segments.len());
-        for directed_segment in directed_segments {
-            steps.push(PathStep {
-                directed_segment,
-                start_distance: length,
-            });
-            length += segment_length(track, directed_segment.segment)?;
-        }
+        let steps: Vec<PathStep> = directed_segments
+            .into_iter()
+            .map(|directed_segment| {
+                let start_distance = length;
+                length += track.segments[&directed_segment.segment].length();
+                PathStep {
+                    directed_segment,
+                    start_distance,
+                }
+            })
+            .collect();
         let nodes = steps
             .windows(2)
             .map(|steps| track.nodes[&steps[0].directed_segment.exit()])
             .collect();
-        Ok(Self {
+        Self {
             steps,
             nodes,
             length,
             destination: None,
+            joins: None,
+        }
+    }
+
+    fn index_at(&self, path_distance: f64) -> usize {
+        self.steps
+            .partition_point(|step| step.start_distance <= path_distance)
+            .saturating_sub(1)
+    }
+
+    /// The segment at a distance, and how far into it in the direction of the path.
+    pub(crate) fn run_position(&self, track: &Track, path_distance: f64) -> (DirectedSegment, f64) {
+        let (position, direction) = self.locate(track, path_distance);
+        let travelled = match direction {
+            Direction::Forward => position.distance,
+            Direction::Backward => track.segments[&position.segment].length() - position.distance,
+        };
+        let directed_segment = DirectedSegment {
+            segment: position.segment,
+            direction,
+        };
+        (directed_segment, travelled)
+    }
+
+    /// Metres from one run position to another one ahead of it, whatever the switches, with the
+    /// segments strictly between theirs. Missing when more than `reach` apart. Both may overlap by
+    /// `reach` within one segment.
+    // shortcut: an overlap across a joint is not seen, which contact between trains will prevent.
+    pub(crate) fn way_between(
+        track: &Track,
+        (from, from_travelled): (DirectedSegment, f64),
+        (to, to_travelled): (DirectedSegment, f64),
+        reach: f64,
+    ) -> Option<(f64, Vec<DirectedSegment>)> {
+        if from == to {
+            let gap = to_travelled - from_travelled;
+            return (gap.abs() <= reach).then(|| (gap, Vec::new()));
+        }
+        let remaining = track.segments[&from.segment].length() - from_travelled;
+        if remaining > reach {
+            return None;
+        }
+        track.connected_ends(from.exit()).iter().find_map(|&end| {
+            let next = DirectedSegment::entering_by(end);
+            let (gap, mut between) =
+                Self::way_between(track, (next, -remaining), (to, to_travelled), reach)?;
+            if next != to {
+                between.insert(0, next);
+            }
+            Some((gap, between))
         })
+    }
+
+    /// `rear` up to `rear_distance`, then `between`, then `front` from `front_distance` on: see
+    /// `way_between`. Distances of `rear` stay the same. Also returns what to add to those of
+    /// `front`.
+    pub(crate) fn joined(
+        track: &Track,
+        (rear, rear_distance): (&Path, f64),
+        between: &[DirectedSegment],
+        (front, front_distance): (&Path, f64),
+    ) -> (Path, f64) {
+        let rear_index = rear.index_at(rear_distance);
+        let front_index = front.index_at(front_distance);
+        let front_step = front.steps[front_index];
+        let is_same_segment =
+            rear.steps[rear_index].directed_segment == front_step.directed_segment;
+        let front_rest = &front.steps[front_index + usize::from(is_same_segment)..];
+        let segments = rear.steps[..=rear_index]
+            .iter()
+            .map(|step| step.directed_segment)
+            .chain(between.iter().copied())
+            .chain(front_rest.iter().map(|step| step.directed_segment));
+        let path = Self::along(track, segments);
+        let joined_index = if is_same_segment {
+            rear_index
+        } else {
+            rear_index + 1 + between.len()
+        };
+        let offset = path.steps[joined_index].start_distance - front_step.start_distance;
+        (path, offset)
     }
 
     /// What the search minimises, over the whole segments of the path.
@@ -292,6 +385,7 @@ impl Path {
             nodes: self.nodes.iter().rev().copied().collect(),
             length: self.length,
             destination: None,
+            joins: None,
         }
     }
 

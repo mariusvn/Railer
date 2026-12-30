@@ -1,5 +1,6 @@
 //! The earliest run of one train around the slots of the others.
 
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use super::slots::{HEADWAY_SECONDS, SectionQueues, Slot, is_before};
@@ -22,7 +23,7 @@ const MOST_RAISES: usize = 20_000;
 /// Through all the trains, while their times still move one another.
 const MOST_PASSES: usize = 60;
 
-#[derive(Clone)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct PlannedStop {
     /// Where the front of the train stops, along the path.
     pub end_distance: f64,
@@ -326,6 +327,9 @@ pub fn plan_run(queues: &SectionQueues, request: &RunRequest) -> Option<PlannedR
                     is_ahead &= other.index != need.index;
                     continue;
                 }
+                if request.way.path.joins == Some(other.train) {
+                    continue;
+                }
                 let Some(place) = need.place else {
                     // It holds it: it stays behind those ahead of it, and leaves before the others.
                     if is_ahead {
@@ -458,7 +462,7 @@ fn missing_wait(queues: &SectionQueues, run: &Run, needs: &[Need]) -> Option<(us
             .queue(section)
             .iter()
             .take_while(|other| other.train != id || other.index != need.index)
-            .filter(|other| other.train != id);
+            .filter(|other| other.train != id && run.request.way.path.joins != Some(other.train));
         let Some(place) = need.place else {
             return ahead.find_map(|other| run.missing_wait_behind(need.index, &mine, other));
         };

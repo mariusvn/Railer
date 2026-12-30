@@ -261,12 +261,13 @@ Part of this was done before v0.1, which is still to be released. The large piec
 | Persistent world, cab change, next trip. Done, see [PERSISTENT_WORLD.md](PERSISTENT_WORLD.md) | Stage 8 | - |
 | Stage 9: AI traffic and timetables, with a live map. Done on `avignon_narbonne` and `vic_mireval_sete`, see [TRAFFIC.md](TRAFFIC.md). Left: a drive by the user to judge the sounds and the busy stations, and fewer departures given up at busy hours | Stage 8, persistent world | - |
 | Generated structures: bridges, level crossings, walls, tunnels and their mouths, with their tool in the editor. Done, see [PLAN.md](PLAN.md#hard-surface-models). Left: place them on the real line | - | Lines, rolling stock |
-| **Stage 10: activities, save and resume. Next** | Stages 8 and 9 | Lines, rolling stock |
+| Stage 10: coupling, save and resume, missions. Done, see [MISSIONS.md](MISSIONS.md). Left: a drive by the user, and yards with wagons on the real lines | Stages 8 and 9 | Lines, rolling stock |
 | Terrain layers in the editor: areas and 3D paths that change heights, ground materials and what stands there. Done, and used on the Avignon - Narbonne route, see [TERRAIN_LAYERS.md](TERRAIN_LAYERS.md) | - | Lines, rolling stock |
 | Smaller terrain, on disk and in video memory. Done, see [TERRAIN_MEMORY_PLAN.md](TERRAIN_MEMORY_PLAN.md) | - | Lines, rolling stock |
+| Turntables: turned by the player, and joined to the tracks around them. The two of the Nîmes-Courbessac depot (`avignon_narbonne`) come first: their places are left empty, with the tracks around them not laid | Depot of Nîmes, stage 10 | Lines, rolling stock |
 | Stage 11: Régio 2N, Régiolis, then diesel, freight, steam | - | Lines, stage 10 |
 
-The critical path is now v0.1 on one side, activities on the other.
+The critical path is now v0.1 on one side, rolling stock and yards on the other.
 
 ## Updating this roadmap
 

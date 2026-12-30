@@ -52,7 +52,7 @@ pub enum TrafficLevel {
 }
 
 /// One train of a day: `service` is an index in `ServicesFile::services`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Departure {
     pub service: usize,
     pub is_reversed: bool,

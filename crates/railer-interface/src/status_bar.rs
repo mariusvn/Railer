@@ -2,10 +2,11 @@
 //! docs/ui-mockups/driving.html.
 
 use egui::{Align2, CornerRadius, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use railer_sim::mission::Mission;
 use railer_sim::track::PathPlatform;
 
 use super::driving_display::format_distance;
-use super::next_trip::{arrived_platform, track_name};
+use super::next_trip::{arrived_platform, short_time, track_name};
 use railer_game::game::{GameState, PlayerCommand};
 use railer_play::actions::{Action, key_label};
 use railer_play::cameras::View;
@@ -100,7 +101,71 @@ pub fn show_status_bar(ui: &Ui, rect: Rect, state: &GameState, commands: &mut Ve
         pos2(stop_left, rect.top() + 1.0),
         pos2(right.max(stop_left), rect.bottom()),
     );
-    show_text_within(ui, stop_rect, &describe_next_stop(state), DARK.text);
+    match state.simulation.missions.current.as_ref() {
+        Some(mission) => show_mission(ui, stop_rect, mission, state),
+        None => {
+            show_text_within(ui, stop_rect, &describe_next_stop(state), DARK.text);
+        }
+    }
+}
+
+/// The mission and its present task.
+fn show_mission(ui: &Ui, rect: Rect, mission: &Mission, state: &GameState) {
+    let simulation = &state.simulation;
+    let departure = mission
+        .departure_seconds
+        .filter(|&departure| state.trip_seconds() < departure)
+        .map(short_time);
+    let title = match &departure {
+        Some(departure) => format!("Mission: {}, departs {departure}", mission.title),
+        None => format!("Mission: {}", mission.title),
+    };
+    let Some(task) = simulation.missions.present_task(&simulation.world) else {
+        show_text_within(ui, rect, &title, DARK.text);
+        return;
+    };
+    let mut instruction = task.instruction;
+    if simulation.shunting_destination().is_some() || simulation.arrived_siding().is_some() {
+        // More precise than the task: the siding and the metres left.
+        if instruction == "Shunting" {
+            instruction = describe_next_stop(state);
+        }
+    } else if let Some((trip, train)) = simulation.trip().zip(simulation.player_train())
+        && let Some(stop) = trip.next_stop(train.front_distance())
+        && let Some(platform) = simulation.world.track.platform(stop.platform)
+        && instruction == format!("Next stop: {}", platform.station)
+    {
+        let distance = format_distance(stop.end_distance - train.front_distance());
+        instruction = format!("{instruction}, {distance}");
+    }
+    if let Some(planned) = task.planned_seconds {
+        instruction = format!("{instruction}, planned {}", short_time(planned));
+    }
+    let late_minutes = (task.late_seconds / 60.0).floor();
+    let late = if late_minutes >= 1.0 {
+        format!("{late_minutes:.0} min late")
+    } else {
+        String::new()
+    };
+
+    // What to do now comes first: the title gives way when both do not fit.
+    let task_width = text_width(ui, &instruction) + KEY_SPACING + text_width(ui, &late);
+    let short_title =
+        departure.map_or_else(String::new, |departure| format!("Departs {departure}"));
+    let title = [title, short_title]
+        .into_iter()
+        .find(|title| text_width(ui, title) + GROUP_SPACING + task_width <= rect.width())
+        .unwrap_or_default();
+    let mut left = rect.left();
+    if !title.is_empty() {
+        left = show_text_within(ui, rect, &title, DARK.text).right() + GROUP_SPACING;
+    }
+    let rest = rect.with_min_x(left.min(rect.right()));
+    let shown = show_text_within(ui, rest, &instruction, DARK.text);
+    if !late.is_empty() {
+        let rest = rect.with_min_x((shown.right() + KEY_SPACING).min(rect.right()));
+        show_text_within(ui, rest, &late, DARK.warning);
+    }
 }
 
 /// The key that does this action, as short as the bar needs.
@@ -156,6 +221,13 @@ fn describe_next_stop(state: &GameState) -> String {
         return format!("Trip over: {}, track {track}", platform.station);
     }
     let simulation = &state.simulation;
+    if let Some(siding) = simulation.arrived_siding() {
+        return format!("Trip over: {siding}");
+    }
+    if let Some((siding, distance_left)) = simulation.shunting_destination() {
+        let distance = format_distance(distance_left.max(0.0));
+        return format!("Next stop: {siding}, {distance}");
+    }
     let Some((trip, train)) = simulation.trip().zip(simulation.player_train()) else {
         return String::new();
     };

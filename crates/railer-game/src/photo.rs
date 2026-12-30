@@ -161,6 +161,13 @@ impl GameState {
         ));
     }
 
+    /// Not that of the picture while photo mode is open.
+    pub(crate) fn trip_weather(&self) -> WeatherConditions {
+        self.photo
+            .as_ref()
+            .map_or(self.scene.weather, |photo| photo.trip_weather)
+    }
+
     /// Returns false when photo mode was not open.
     pub fn restore_after_photo(&mut self) -> bool {
         let Some(photo) = self.photo.take() else {
@@ -306,6 +313,7 @@ mod tests {
             request: serde_json::from_str(request).unwrap(),
             train_name: String::new(),
             route: parse(route).unwrap(),
+            fingerprints: Default::default(),
         });
         state.simulation.world.start_seconds = 30_767.0;
         state.cameras.select(View::Free);

@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Railer - Saved trips</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body { display: flex; flex-direction: column; background: var(--window); overflow: hidden; }
+  .view { flex: 1; min-height: 0; position: relative; display: grid; place-items: center; background: linear-gradient(rgb(12 16 17 / .5) 0 100%), url("../images/cab.jpg") center / cover; }
+  .dialog { width: 720px; background: var(--window); border: 1px solid var(--border); }
+  .saves { background: var(--field); height: 256px; overflow: auto; border-bottom: 1px solid var(--border); }
+  .saves table { width: 100%; border-collapse: collapse; }
+  .saves th { text-align: left; font-weight: 400; color: var(--muted); height: 28px; padding: 0 12px; }
+  .saves td { height: 38px; padding: 0 12px; white-space: nowrap; border-top: 1px solid var(--window); }
+  .saves td small { color: var(--muted); font-size: 13px; margin-left: 8px; }
+  .saves tbody tr { cursor: pointer; }
+  .saves tbody tr:hover { background: var(--hover); }
+  .saves tbody tr.chosen { background: var(--accent); color: #fff; }
+  .saves tbody tr.chosen small { color: inherit; }
+  .saves tbody tr.faulty { color: var(--muted); }
+  .empty { padding: 16px 12px; color: var(--muted); }
+  .note { min-height: 40px; padding: 10px 12px; color: var(--muted); }
+  .note.problem { color: var(--warning); }
+  .buttons { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border); }
+  .buttons span { flex: 1; }
+  .notice { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); min-height: 44px; display: flex; align-items: center; padding: 7px 14px; background: var(--window); border: 1px solid var(--border); }
+  .notice strong { font-size: 18px; font-weight: 600; }
+  .status { min-height: 37px; padding: 8px 14px; background: var(--caption); border-top: 1px solid var(--border); }
+</style>
+</head>
+<body class="dark">
+<main class="view">
+  <label class="mock-state">State <select id="state"></select></label>
+  <section class="dialog" id="dialog" role="dialog" aria-labelledby="heading">
+    <h1 class="caption" id="heading">Saved trips</h1>
+    <div class="saves" id="saves"></div>
+    <p class="note" id="note" role="status"></p>
+    <div class="buttons"><button id="delete">Delete</button><span></span><button>Close</button><button class="primary" id="resume">Resume</button></div>
+  </section>
+  <div class="notice" id="notice" role="status"><strong>Trip saved</strong></div>
+</main>
+<footer class="status">08:56:12</footer>
+<script>
+/* Saved on, line, train, where, clock in the game, automatic, why it cannot be resumed. */
+const saves = [
+  ["Today 21:14", "Avignon - Port-Bou", "Z 27500, 4 cars", "Near Agde", "09:42", false],
+  ["Today 20:58", "Avignon - Port-Bou", "Z 27500, 4 cars", "Sète", "09:26", true],
+  ["Yesterday 18:03", "Vic-Mireval - Sète", "BB 26000, 4 wagons", "Sète", "08:31", true],
+  ["28 December 22:40", "Avignon - Port-Bou", "Z 27500, 4 cars", "Nîmes", "17:12", false, "The track of this line has changed since this trip was saved."],
+];
+const states = {
+  list: { title: "List, from the menu or the pause", chosen: 0, note: "Everything comes back as it was: the train, the other trains, the signals and the clock." },
+  faulty: { title: "The line has changed", chosen: 3 },
+  confirm: { title: "Delete, second click", chosen: 1, isDeleting: true, note: "Click Delete again to erase this trip for good." },
+  empty: { title: "No saved trip", isEmpty: true, note: "Save from the pause menu. The game also saves by itself at each stop, and keeps the last three." },
+  saved: { title: "Just saved", isSaved: true },
+};
+const element = id => document.getElementById(id);
+function show(name) {
+  const state = states[name];
+  element("dialog").hidden = Boolean(state.isSaved);
+  element("notice").hidden = !state.isSaved;
+  if (state.isSaved) return;
+  element("saves").innerHTML = state.isEmpty ? `<p class="empty">No saved trip.</p>` : `<table><thead><tr><th>Saved</th><th>Line</th><th>Train</th><th>Where</th></tr></thead><tbody>${saves.map(([when, line, train, place, clock, isAutomatic, fault], index) => `<tr class="${index === state.chosen ? "chosen" : ""} ${fault ? "faulty" : ""}" data-index="${index}"><td>${when}${isAutomatic ? "<small>automatic</small>" : ""}</td><td>${line}</td><td>${train}</td><td>${place}, ${clock}</td></tr>`).join("")}</tbody></table>`;
+  const fault = state.isEmpty ? undefined : saves[state.chosen][6];
+  element("note").textContent = fault ?? state.note;
+  element("note").classList.toggle("problem", Boolean(fault || state.isDeleting));
+  element("resume").disabled = Boolean(state.isEmpty || fault);
+  element("delete").disabled = Boolean(state.isEmpty);
+}
+element("saves").onclick = event => { const row = event.target.closest("[data-index]"); if (row) { states.list.chosen = Number(row.dataset.index); element("state").value = "list"; show("list"); } };
+element("state").innerHTML = Object.entries(states).map(([name, { title }]) => `<option value="${name}">${title}</option>`).join("");
+element("state").onchange = event => show(event.target.value);
+element("state").value = new URLSearchParams(location.search).get("state") ?? "list";
+show(element("state").value);
+</script>
+</body>
+</html>

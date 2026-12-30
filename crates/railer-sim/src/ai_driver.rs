@@ -3,6 +3,7 @@
 
 use railer_train::names::controls;
 use railer_train::names::pipes::{FULL_SERVICE_PIPE_BAR, RELEASED_PIPE_BAR};
+use serde::{Deserialize, Serialize};
 
 use crate::format::track::{Side, SignalId};
 use crate::signals::Signalling;
@@ -37,7 +38,7 @@ const EMERGENCY_DECELERATION: f64 = 1.0;
 const HOLDING_PIPE_BAR: f64 = 4.0;
 const PIPE_DEAD_BAND: f64 = 0.1;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub enum DriverState {
     Running,
     WaitingForSignal,
@@ -48,7 +49,7 @@ pub enum DriverState {
     WithoutTrip,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 enum Phase {
     #[default]
     WaitingToDepart,
@@ -60,6 +61,7 @@ enum Phase {
     Finished,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
 pub struct AiDriver {
     pub maximum_speed_kilometres_per_hour: f64,
     /// Earliest departure from each of `Trip::stops`, in `World::clock_seconds`.

@@ -4,7 +4,6 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashMap};
 
 use crate::format::track::PlatformId;
-use crate::format::vehicle::VehicleEnd;
 use crate::track::{DirectedSegment, Direction, Track, TrackPosition};
 use crate::train::{Train, TrainId};
 use crate::world::World;
@@ -21,13 +20,9 @@ pub struct LineStation {
 }
 
 impl Train {
-    /// A cab at the end that does not lead.
+    /// A cab to drive towards the end that does not lead.
     pub fn has_other_cab(&self) -> bool {
-        let (vehicle, end) = match self.leading_end() {
-            VehicleEnd::Front => (self.vehicles.last(), VehicleEnd::Rear),
-            VehicleEnd::Rear => (self.vehicles.first(), VehicleEnd::Front),
-        };
-        vehicle.is_some_and(|vehicle| vehicle.cabs.contains(&end))
+        self.cab_change_vehicle().is_some()
     }
 }
 

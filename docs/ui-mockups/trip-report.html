@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Railer - Trip report</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body { display: flex; flex-direction: column; background: var(--window); overflow: hidden; }
+  .view { flex: 1; min-height: 0; position: relative; display: grid; place-items: center; background: linear-gradient(rgb(12 16 17 / .5) 0 100%), url("../images/sete.jpg") center / cover; }
+  .dialog { width: 640px; background: var(--window); border: 1px solid var(--border); }
+  .result { display: grid; grid-template-columns: 130px 1fr; }
+  .mark { padding: 14px 12px; border-right: 1px solid var(--border); }
+  .mark strong { font-size: 44px; line-height: 1; font-weight: 600; }
+  .mark span { color: var(--muted); }
+  .losses { list-style: none; padding: 10px 12px; min-height: 84px; }
+  .losses li { display: flex; justify-content: space-between; min-height: 24px; }
+  .losses li.none { color: var(--muted); }
+  .stops { background: var(--field); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); max-height: 220px; overflow: auto; }
+  .stops table { width: 100%; border-collapse: collapse; }
+  .stops th { text-align: left; font-weight: 400; color: var(--muted); height: 28px; }
+  .stops th, .stops td { padding: 0 12px; white-space: nowrap; }
+  .stops td { height: 28px; }
+  .stops .number { text-align: right; }
+  .stops .bad { color: var(--warning); }
+  .facts { display: grid; grid-template-columns: 136px 1fr 110px 1fr; gap: 5px 10px; margin: 0; padding: 12px; }
+  .facts dt { color: var(--muted); }
+  .facts dd { margin: 0; }
+  .buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border); }
+  .key { opacity: .75; margin-left: 8px; }
+  .status { min-height: 37px; padding: 8px 14px; background: var(--caption); border-top: 1px solid var(--border); }
+</style>
+</head>
+<body class="dark">
+<main class="view">
+  <label class="mock-state">State <select id="state"></select></label>
+  <section class="dialog" role="dialog" aria-labelledby="heading">
+    <h1 class="caption" id="heading"></h1>
+    <div class="result"><div class="mark"><strong id="points"></strong> <span>/ 100</span></div><ul class="losses" id="losses"></ul></div>
+    <div class="stops"><table><thead><tr><th>Stop</th><th class="number">Planned</th><th class="number">Arrived</th><th class="number">Stop board</th><th>Doors</th></tr></thead><tbody id="stops"></tbody></table></div>
+    <dl class="facts" id="facts"></dl>
+    <div class="buttons"><button>Close<span class="key">Esc</span></button><button class="primary">Next mission<span class="key">N</span></button></div>
+  </section>
+</main>
+<footer class="status">09:02:41</footer>
+<script>
+const states = {
+  good: { title: "Good trip", heading: "Vic-Mireval - Sète", points: 97, losses: [["1 minute late at Sète", 2], ["1 jolt", 1]],
+    stops: [["Frontignan, track 1", "08:39", "08:39", "2 m", "Opened"], ["Sète, track C", "08:47", "08:48", "3 m", "Opened"]],
+    facts: [["Distance", "13.7 km"], ["Time", "16 min"], ["Emergency brakings", "None"], ["Closed signals", "None passed"], ["Above the limit", "Never"], ["Energy used", "84 kWh"]] },
+  bad: { title: "Bad trip", heading: "Vic-Mireval - Sète", points: 38, losses: [["Stop missed at Frontignan", 20], ["1 emergency braking", 10], ["Wrong doors opened at Sète", 15], ["6 minutes late at Sète", 12], ["27 seconds above the speed limit", 4], ["1 jolt", 1]],
+    stops: [["Frontignan, track 1", "08:39", "Missed", "", "", true], ["Sète, track C", "08:47", "08:53", "3 m", "Wrong side", true]],
+    facts: [["Distance", "13.7 km"], ["Time", "21 min"], ["Emergency brakings", "1, too fast, 112 km/h"], ["Closed signals", "None passed"], ["Above the limit", "27 s, 14 km/h at most"], ["Energy used", "131 kWh"]] },
+  perfect: { title: "Nothing to say", heading: "Frontignan - Sète", points: 100, losses: [],
+    stops: [["Sète, track C", "08:47", "08:47", "1 m", "Opened"]],
+    facts: [["Distance", "6.9 km"], ["Time", "8 min"], ["Emergency brakings", "None"], ["Closed signals", "None passed"], ["Above the limit", "Never"], ["Energy used", "41 kWh"]] },
+};
+const element = id => document.getElementById(id);
+function show(name) {
+  const state = states[name];
+  element("heading").textContent = `Mission over: ${state.heading}`;
+  element("points").textContent = state.points;
+  element("losses").innerHTML = state.losses.sort((a, b) => b[1] - a[1]).map(([reason, points]) => `<li><span>${reason}</span><span>-${points}</span></li>`).join("") || `<li class="none">No fault.</li>`;
+  element("stops").innerHTML = state.stops.map(([stop, planned, arrived, board, doors, isBad]) => `<tr><td>${stop}</td><td class="number">${planned}</td><td class="number ${arrived === "Missed" ? "bad" : ""}">${arrived}</td><td class="number">${board}</td><td class="${doors === "Wrong side" ? "bad" : ""}">${doors}</td></tr>`).join("");
+  element("facts").innerHTML = state.facts.map(([label, value]) => `<dt>${label}</dt><dd>${value}</dd>`).join("");
+}
+element("state").innerHTML = Object.entries(states).map(([name, { title }]) => `<option value="${name}">${title}</option>`).join("");
+element("state").onchange = event => show(event.target.value);
+element("state").value = new URLSearchParams(location.search).get("state") ?? "good";
+show(element("state").value);
+</script>
+</body>
+</html>

@@ -79,6 +79,31 @@ impl VehicleShape {
         Ok(())
     }
 
+    /// Whether its bogies and bodies are the same seen from the other end, within 1 cm.
+    pub(crate) fn is_symmetric(&self) -> bool {
+        let is_close = |first: f64, second: f64| (first - second).abs() <= 0.01;
+        let pivot = |index: usize| self.bogies[index].pivot_distance;
+        let has_mirrored_bogies = self.bogies.iter().all(|bogie| {
+            self.bogies.iter().any(|other| {
+                is_close(other.pivot_distance, self.length - bogie.pivot_distance)
+                    && is_close(other.wheelbase, bogie.wheelbase)
+                    && is_close(other.wheel_diameter, bogie.wheel_diameter)
+            })
+        });
+        has_mirrored_bogies
+            && self.bodies.iter().all(|body| {
+                self.bodies.iter().any(|other| {
+                    is_close(
+                        pivot(other.front_bogie),
+                        self.length - pivot(body.rear_bogie),
+                    ) && is_close(
+                        pivot(other.rear_bogie),
+                        self.length - pivot(body.front_bogie),
+                    )
+                })
+            })
+    }
+
     /// Distances of the axles from the front, in the order of `VehiclePlacement::wheelsets`.
     pub fn axle_distances(&self) -> impl Iterator<Item = f64> {
         self.bogies.iter().flat_map(|bogie| {

@@ -6,6 +6,7 @@ use railer_sim::format::vehicle::{AnimationDriver, NodeMovement, VehicleFile, Wi
 use railer_sim::track::TrackPose;
 use railer_sim::train::WIPER_PLACE_COUNT;
 use railer_sim::world::{DRY_RAIL_ADHESION, STEP_SECONDS};
+use serde::{Deserialize, Serialize};
 
 use crate::weather::WeatherConditions;
 
@@ -36,7 +37,7 @@ const DRIFT_TRAIN_SPEED: f64 = 20.0;
 const RAIN_FALL_SPEED: f64 = 7.5;
 
 /// What goes on from one image to the next.
-#[derive(Default)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
 pub struct RainMemory {
     seconds: f64,
     pub running_water: RunningWater,
@@ -44,7 +45,7 @@ pub struct RainMemory {
 
 /// The top of the rails. Advances with the simulation, and not with the images like the rest: the same
 /// weather always gives the same grip.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 pub struct RailSurface {
     rain: f32,
     wetness: f32,
@@ -53,7 +54,7 @@ pub struct RailSurface {
 }
 
 /// Speeds in metres per second, then how far the drops went since the start.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 pub struct RunningWater {
     /// Up the windscreen, negative when they fall.
     pub climb_speed: f64,

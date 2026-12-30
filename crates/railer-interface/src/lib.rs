@@ -13,6 +13,8 @@ mod pause_menu;
 mod photo_mode;
 mod safety_alert;
 mod safety_message;
+mod saves;
+mod shunting;
 mod signals;
 mod status_bar;
 mod tool_panel;
@@ -20,6 +22,7 @@ mod traffic_map;
 mod train_forces;
 mod train_messages;
 mod train_systems;
+mod trip_report;
 
 use egui::{
     Area, Color32, Context, FullOutput, Id, LayerId, Order, Pos2, RawInput, Rect, Sense, Theme, Ui,
@@ -47,12 +50,15 @@ use railer_renderer::scene::Camera;
 use railer_renderer::{InterfaceFrame, Renderer};
 use safety_alert::show_safety_alert;
 use safety_message::show_safety_message;
+use saves::{SavesPanel, show_saved_notice};
+use shunting::ShuntingPanel;
 use status_bar::{STATUS_BAR_HEIGHT, show_status_bar};
 use tool_panel::PANEL_WIDTH;
 use traffic_map::{BOTTOM_BAR_HEIGHT, TrafficMap};
 use train_forces::show_train_forces;
 use train_messages::show_train_messages;
 use train_systems::TrainSystemsPanel;
+pub use trip_report::show_trip_report;
 
 /// Around the panels opened over the 3D view.
 const VIEW_MARGIN: f32 = 12.0;
@@ -68,7 +74,9 @@ pub struct Interface {
     debug_panel: DebugPanel,
     train_systems: TrainSystemsPanel,
     next_trip: NextTripPanel,
+    shunting: ShuntingPanel,
     traffic_map: TrafficMap,
+    saves: SavesPanel,
     /// Only while a route is edited.
     editor: Option<EditorInterface>,
     /// The mouse holds the acknowledge button down: now, and as the game knows it.
@@ -97,7 +105,9 @@ impl Interface {
             debug_panel: DebugPanel::default(),
             train_systems: TrainSystemsPanel::default(),
             next_trip: NextTripPanel::default(),
+            shunting: ShuntingPanel::default(),
             traffic_map: TrafficMap::default(),
+            saves: SavesPanel::default(),
             editor: None,
             is_acknowledge_held: false,
             was_acknowledge_held: false,
@@ -139,14 +149,22 @@ impl Interface {
                 ..
             } = event
             && (self.traffic_map.take_key(*key, state.is_pressed())
-                // Under the map, the panel of the next trip takes nothing.
+                // Under the map, the panels of the next trip and of shunting take nothing.
                 || !self.traffic_map.is_open()
-                    && self.next_trip.take_key(*key, state.is_pressed()))
+                    && (self.next_trip.take_key(*key, state.is_pressed())
+                        || self.shunting.take_key(*key, state.is_pressed())))
         {
             return true;
         }
         // There, everything belongs to the interface, the view included.
         if screen == Screen::Editor {
+            let _ = self.window_state.on_window_event(window, event);
+            return true;
+        }
+        // Escape, Enter and N are those of the dialog. Releases still reach the game.
+        if matches!(screen, Screen::Saves | Screen::Report)
+            && matches!(event, WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed())
+        {
             let _ = self.window_state.on_window_event(window, event);
             return true;
         }
@@ -187,7 +205,8 @@ impl Interface {
         self.window_state
             .handle_platform_output(window, platform_output);
         let frame = InterfaceFrame {
-            hides_scene: matches!(state.screen, Screen::Launcher | Screen::Loading),
+            hides_scene: matches!(state.screen, Screen::Launcher | Screen::Loading)
+                || state.screen == Screen::Saves && state.simulation.player_train().is_none(),
             ..self.build_frame(output)
         };
         (frame, commands)
@@ -224,6 +243,9 @@ impl Interface {
         if state.screen != Screen::Options {
             self.options = None;
         }
+        if state.screen != Screen::Saves {
+            self.saves = SavesPanel::default();
+        }
         if state.editor.is_none() {
             self.editor = None;
         }
@@ -232,10 +254,15 @@ impl Interface {
         let mut commands = Vec::new();
         let mut editor_actions = Vec::new();
         let context = self.context.clone();
+        // The saved trips open over the menu or over the trip.
+        let has_train = state.simulation.player_train().is_some();
         context.set_theme(match state.screen {
-            Screen::Driving
+            Screen::Saves if !has_train => Theme::Light,
+            Screen::Saves
+            | Screen::Driving
             | Screen::PauseMenu
             | Screen::SafetyStop
+            | Screen::Report
             | Screen::Photo
             | Screen::Editor => Theme::Dark,
             Screen::Launcher | Screen::Loading | Screen::Options => Theme::Light,
@@ -260,10 +287,19 @@ impl Interface {
                 .options
                 .get_or_insert_with(|| Options::new(&state.settings))
                 .show(ui, state.options_page, &mut commands),
+            Screen::Saves => {
+                if has_train {
+                    self.show_driving_screen(ui.ctx(), state, renderer, &mut commands);
+                } else {
+                    // Only seen behind the dialog: nothing it asks for counts.
+                    self.launcher.show(ui, &state.settings, &mut Vec::new());
+                }
+                self.saves.show(ui.ctx(), state, &mut commands);
+            }
             Screen::Photo => {
                 show_photo_mode(ui.ctx(), state, renderer.window_image_size(), &mut commands);
             }
-            Screen::Driving | Screen::PauseMenu | Screen::SafetyStop => {
+            Screen::Driving | Screen::PauseMenu | Screen::SafetyStop | Screen::Report => {
                 let fade = state.fade();
                 if fade > 0.0 {
                     // Under every area: the panels and menus stay.
@@ -278,6 +314,16 @@ impl Interface {
                         show_pause_menu(ui.ctx(), state, &mut commands);
                     }
                     Screen::SafetyStop => show_safety_message(ui.ctx(), state, &mut commands),
+                    Screen::Report => {
+                        if let Some(finished) = state.simulation.missions.done.last() {
+                            show_trip_report(
+                                ui.ctx(),
+                                &finished.title,
+                                &finished.report,
+                                &mut commands,
+                            );
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -338,13 +384,16 @@ impl Interface {
 
         // The message says the same, and more.
         let mut alert_rect = None;
-        if state.screen != Screen::SafetyStop {
+        if !matches!(state.screen, Screen::SafetyStop | Screen::Report) {
             if let Some((rect, is_button_down)) = show_safety_alert(context, display_top, state) {
                 alert_rect = Some(rect);
                 self.is_acknowledge_held = is_button_down;
             } else {
                 alert_rect = show_trip_notice(context, display_top, state, commands);
             }
+        }
+        if matches!(state.screen, Screen::Driving | Screen::PauseMenu) {
+            alert_rect = show_saved_notice(context, display_top, alert_rect, state).or(alert_rect);
         }
         show_train_messages(context, display_top, alert_rect, state);
 
@@ -357,12 +406,23 @@ impl Interface {
         }
         let mut top_right = pos2(screen.right() - VIEW_MARGIN, view_top + VIEW_MARGIN);
         let largest_height = display_top - view_top - 2.0 * VIEW_MARGIN;
-        if !state.panels.next_trip || state.current_trip.is_none() {
+        // Reset under a report, so that it opens on the missions afterwards.
+        if !state.panels.next_trip || state.current_trip.is_none() || state.screen == Screen::Report
+        {
             self.next_trip.reset();
         } else if state.screen == Screen::Driving {
             let height = status_top - view_top - 2.0 * VIEW_MARGIN;
             self.next_trip
                 .show(context, top_right, height, state, commands);
+            top_right.x -= NEXT_TRIP_WIDTH + PANEL_SPACING;
+        }
+        if !state.panels.shunting || state.current_trip.is_none() {
+            self.shunting.reset();
+        } else if state.screen == Screen::Driving {
+            let height = status_top - view_top - 2.0 * VIEW_MARGIN;
+            self.shunting
+                .show(context, top_right, height, state, commands);
+            // As wide as the panel of the next trip, which is never open with it.
             top_right.x -= NEXT_TRIP_WIDTH + PANEL_SPACING;
         }
         if state.panels.train_forces {

@@ -1,0 +1,328 @@
+//! Wagons fetched from the depot of the test yard and left elsewhere, by a scripted driver.
+
+use std::path::{Path as FilePath, PathBuf};
+
+use glam::DVec3;
+use railer_sim::format::read_file;
+use railer_sim::format::track::SegmentId;
+use railer_sim::format::vehicle::VehicleFile;
+use railer_sim::format::yard::{Siding, YardFile};
+use railer_sim::track::{Direction, Path, Track, TrackPosition};
+use railer_sim::train::{
+    BrakeHandle, DrivenBy, Handling, Reverser, StartState, Train, TrainId, TrainStart,
+};
+use railer_sim::trip::ShuntingPlace;
+use railer_sim::world::{Event, STEP_SECONDS, World};
+use railer_train::names::controls;
+use railer_train::names::pipes::RELEASED_PIPE_BAR;
+
+const LOCOMOTIVE: TrainId = TrainId(1);
+const WAGONS: TrainId = TrainId(2);
+const OTHER_WAGONS: TrainId = TrainId(3);
+const CUT_WAGONS: TrainId = TrainId(4);
+const WAGON_COUNT: usize = 4;
+const EAST_HALT_SEGMENT: SegmentId = SegmentId(238);
+const MAXIMUM_SPEED: f64 = 60.0;
+const BRAKING: f64 = 0.3;
+
+fn content(path: &str) -> PathBuf {
+    FilePath::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../content")
+        .join(path)
+}
+
+fn train_on(
+    world: &World,
+    segment: SegmentId,
+    front_distance: f64,
+    vehicle_files: &[&VehicleFile],
+) -> Train {
+    let position = |distance| TrackPosition { segment, distance };
+    let path = Path::find(
+        &world.track,
+        position(0.0),
+        Direction::Forward,
+        &[position(front_distance)],
+    )
+    .unwrap();
+    let start = TrainStart {
+        driven_by: DrivenBy::Player,
+        state: StartState::Ready,
+        handling: Handling::Easy,
+        speed: 0.0,
+        is_service_brake_applied: true,
+    };
+    Train::new(path, front_distance, vehicle_files, &start).unwrap()
+}
+
+fn vehicle_places(world: &World, id: TrainId) -> Vec<DVec3> {
+    let train = &world.trains[&id];
+    train
+        .vehicles
+        .iter()
+        .map(|vehicle| {
+            let middle = vehicle.front_distance - vehicle.shape.length / 2.0;
+            train.body_path().pose_at(&world.track, middle).position
+        })
+        .collect()
+}
+
+/// One step, with what must never happen.
+fn step(world: &mut World) {
+    world.step();
+    for event in &world.events {
+        match *event {
+            Event::SignalPassed { signal, aspect, .. } => {
+                let aspect = world.signalling.aspect_at(aspect);
+                assert!(
+                    aspect.stop.is_none(),
+                    "signal {} passed at {}",
+                    signal.0,
+                    aspect.name
+                );
+            }
+            Event::SwitchMoved { node, .. } => {
+                for (id, train) in &world.trains {
+                    let front = train.front_distance();
+                    let is_under = train
+                        .travel_path()
+                        .nodes_between(train.rear_distance(), front)
+                        .any(|under| under == node);
+                    assert!(!is_under, "switch {} moved under train {}", node.0, id.0);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn run(world: &mut World, seconds: f64) {
+    for _ in 0..(seconds / STEP_SECONDS) as u32 {
+        step(world);
+    }
+}
+
+/// Drives the trip of the locomotive until it stands at its end.
+fn drive_to_the_end(world: &mut World) {
+    let mut power = 0.0_f64;
+    for step_index in 0..(1800.0 / STEP_SECONDS) as u32 {
+        step(world);
+        if step_index % 10 != 0 {
+            continue;
+        }
+        let trip = &world.trips[&LOCOMOTIVE];
+        // Where the front aims, and how close is close enough.
+        let (mut aim, tolerance) = match trip.shunting {
+            // Within reach of the couplers.
+            Some(end) if end.joins.is_some() => (end.end_distance + 0.7, 0.25),
+            Some(end) => (end.end_distance - 1.0, 1.5),
+            None => (trip.stops.last().unwrap().end_distance - 3.0, 1.5),
+        };
+        let train = &world.trains[&LOCOMOTIVE];
+        let (front, speed) = (train.front_distance(), train.speed());
+
+        let mut from_distance = front;
+        let mut is_held_by_signal = false;
+        while let Some((signal, metres)) = world
+            .signalling
+            .next_signal(train.travel_path(), from_distance)
+            && from_distance + metres < aim
+        {
+            if world.signalling.aspect(signal).stop.is_some() {
+                aim = from_distance + metres - 4.0;
+                is_held_by_signal = true;
+                break;
+            }
+            from_distance += metres + 0.01;
+        }
+        let distance = aim - front;
+        let is_standing = train
+            .vehicles
+            .iter()
+            .all(|vehicle| vehicle.speed.abs() < 0.01);
+        if is_standing && distance <= tolerance && !is_held_by_signal {
+            return;
+        }
+
+        let limit = trip
+            .speed_limit(train.rear_distance(), front)
+            .unwrap_or(MAXIMUM_SPEED)
+            .min(MAXIMUM_SPEED);
+        let mut target = (limit - 3.0) / 3.6;
+        for section in &trip.speed_limits {
+            if let Some(limit) = section.value
+                && section.start_distance > front
+            {
+                let at_limit = (limit - 3.0) / 3.6;
+                let to_limit = section.start_distance - front;
+                target = target.min((at_limit * at_limit + 2.0 * BRAKING * to_limit).sqrt());
+            }
+        }
+        let braking_distance = (distance - 3.0 * speed).max(0.0);
+        // Creeps up to the aim once the curve is down.
+        target = target.min((2.0 * BRAKING * braking_distance).sqrt().max(0.2));
+
+        let pipe_bar = if !world.signalling.may_depart(LOCOMOTIVE) || distance <= 2.0 * speed + 0.05
+        {
+            power = 0.0;
+            3.5
+        } else if speed > target + 0.15 {
+            power = 0.0;
+            RELEASED_PIPE_BAR - (0.4 + 0.5 * (speed - target)).min(1.5)
+        } else {
+            power = if speed < target - 0.05 {
+                (power + 0.005).min(0.6)
+            } else {
+                0.0
+            };
+            RELEASED_PIPE_BAR
+        };
+
+        let train = world.trains.get_mut(&LOCOMOTIVE).unwrap();
+        if train.safety_stop().is_some() && train.position(controls::SAFETY_ISOLATION) == Some(0.0)
+        {
+            let _ = train.move_control(controls::SAFETY_ISOLATION, 1.0);
+        }
+        let present_bar = train.leading_vehicle().brake_pipe_bar();
+        let mut orders = train.controls();
+        orders.power = power;
+        orders.reverser = Reverser::Forward;
+        orders.pantograph_raised = true;
+        orders.line_breaker_closed = true;
+        orders.brake = if pipe_bar >= RELEASED_PIPE_BAR || present_bar < pipe_bar - 0.1 {
+            BrakeHandle::Release
+        } else if present_bar > pipe_bar + 0.1 {
+            BrakeHandle::Apply
+        } else {
+            BrakeHandle::Hold
+        };
+        let _ = train.set_controls(&orders);
+    }
+    let train = &world.trains[&LOCOMOTIVE];
+    panic!(
+        "the end of the trip was not reached: front at {}, speed {}, {}",
+        train.front_distance(),
+        train.speed(),
+        world.describe_wait(LOCOMOTIVE)
+    );
+}
+
+fn shunt_to(world: &mut World, place: &ShuntingPlace) {
+    let plan = world
+        .plan_shunting(LOCOMOTIVE, place, MAXIMUM_SPEED)
+        .unwrap();
+    world
+        .start_next_trip(LOCOMOTIVE, plan, Handling::Easy)
+        .unwrap();
+}
+
+/// Both ends of each vehicle stand on the place.
+fn assert_stands_on(world: &World, id: TrainId, place: &ShuntingPlace) {
+    let train = &world.trains[&id];
+    for vehicle in &train.vehicles {
+        for distance in [
+            vehicle.front_distance,
+            vehicle.front_distance - vehicle.shape.length,
+        ] {
+            let (position, _) = train.body_path().locate(&world.track, distance);
+            assert_eq!(position.segment, place.segment, "train {}", id.0);
+            assert!(
+                (place.start_distance..=place.end_distance).contains(&position.distance),
+                "train {} at {}",
+                id.0,
+                position.distance
+            );
+        }
+    }
+}
+
+// The sidings of the depot open to the east: from one to another, the train goes out as far as "Depot
+// exit", then comes back pushing its wagons.
+#[test]
+fn a_locomotive_takes_wagons_out_of_the_depot_and_leaves_them() {
+    let route = "routes/test_yard";
+    let track_file = read_file(&content(&format!("{route}/track.ron"))).unwrap();
+    let rules = read_file(&content("signalling/france.ron")).unwrap();
+    let mut world = World::with_signalling(Track::new(&track_file).unwrap(), rules);
+    let yard: YardFile = read_file(&content(&format!("{route}/yard.ron"))).unwrap();
+    let vehicle = |name: &str| -> VehicleFile {
+        read_file(&content(&format!("vehicles/{name}/vehicle.ron"))).unwrap()
+    };
+    let locomotive = vehicle("bb26000");
+    let wagon = vehicle("eaos_wagon");
+
+    for (id, entry) in [WAGONS, OTHER_WAGONS]
+        .into_iter()
+        .zip(&yard.standing_trains)
+    {
+        let siding: &Siding = yard
+            .sidings
+            .iter()
+            .find(|siding| siding.id == entry.siding)
+            .unwrap();
+        let wagons = [&wagon; WAGON_COUNT];
+        let front_distance =
+            siding.start_distance + entry.distance + WAGON_COUNT as f64 * wagon.shape.length;
+        let train = train_on(&world, siding.segment, front_distance, &wagons);
+        world.add_standing_train(id, train);
+    }
+    let train = train_on(&world, EAST_HALT_SEGMENT, 700.0, &[&locomotive]);
+    world.trains.insert(LOCOMOTIVE, train);
+    world.start_dispatching();
+    step(&mut world);
+
+    let wagon_places = vehicle_places(&world, WAGONS);
+    let other_places = vehicle_places(&world, OTHER_WAGONS);
+    let depot: ShuntingPlace = (&yard.sidings[0]).into();
+    shunt_to(&mut world, &depot);
+    let end = world.trips[&LOCOMOTIVE].shunting.unwrap();
+    assert_eq!(end.joins, Some(WAGONS));
+    drive_to_the_end(&mut world);
+    run(&mut world, 5.0);
+    for (before, after) in wagon_places.iter().zip(vehicle_places(&world, WAGONS)) {
+        assert!(before.distance(after) < 0.05, "the wagons moved");
+    }
+    world.couple(LOCOMOTIVE, WAGONS).unwrap();
+    // The couplers pull the wagons in.
+    run(&mut world, 5.0);
+
+    let exit: ShuntingPlace = siding_named(&yard, "Depot exit").into();
+    shunt_to(&mut world, &exit);
+    assert!(!world.trains[&LOCOMOTIVE].is_pushing());
+    drive_to_the_end(&mut world);
+
+    let new_siding: ShuntingPlace = siding_named(&yard, "Depot 4").into();
+    shunt_to(&mut world, &new_siding);
+    assert!(world.trains[&LOCOMOTIVE].is_pushing());
+    drive_to_the_end(&mut world);
+    let after_vehicle = if world.trains[&LOCOMOTIVE].leading_vehicle_index() == 0 {
+        0
+    } else {
+        WAGON_COUNT - 1
+    };
+    world
+        .uncouple(LOCOMOTIVE, after_vehicle, CUT_WAGONS)
+        .unwrap();
+    run(&mut world, 5.0);
+    let left_places = vehicle_places(&world, CUT_WAGONS);
+
+    shunt_to(&mut world, &exit);
+    drive_to_the_end(&mut world);
+
+    assert_eq!(world.trains[&LOCOMOTIVE].vehicles.len(), 1);
+    assert_eq!(world.trains[&CUT_WAGONS].vehicles.len(), WAGON_COUNT);
+    assert_stands_on(&world, LOCOMOTIVE, &exit);
+    assert_stands_on(&world, CUT_WAGONS, &new_siding);
+    for (places, id) in [(left_places, CUT_WAGONS), (other_places, OTHER_WAGONS)] {
+        for (before, after) in places.iter().zip(vehicle_places(&world, id)) {
+            assert!(before.distance(after) < 0.05, "train {} moved", id.0);
+        }
+    }
+}
+
+fn siding_named<'a>(yard: &'a YardFile, name: &str) -> &'a Siding {
+    yard.sidings
+        .iter()
+        .find(|siding| siding.name == name)
+        .unwrap()
+}
