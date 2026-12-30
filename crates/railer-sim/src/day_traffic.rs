@@ -27,6 +27,8 @@ const LATEST_SECONDS: f64 = 1800.0;
 const TURNAROUND_SECONDS: f64 = 180.0;
 /// A train with nothing to do for this long leaves the line, once out of sight: platforms are few.
 const LONGEST_REST_SECONDS: f64 = 1500.0;
+/// A train that arrives takes a departure this late, rather than none.
+const TAKEN_LATE_SECONDS: f64 = 1200.0;
 const RETRY_SECONDS: f64 = 30.0;
 /// Good enough, compared with a run without any other train.
 const ACCEPTED_DELAY_SECONDS: f64 = 180.0;
@@ -246,7 +248,8 @@ impl DayTraffic {
                 let next = self.departures.iter().position(|day| {
                     let service = &self.services.services[day.departure.service];
                     day.state == DepartureState::Waiting
-                        && day.departure.departure_seconds >= since_seconds + TURNAROUND_SECONDS
+                        && day.departure.departure_seconds
+                            >= since_seconds + TURNAROUND_SECONDS - TAKEN_LATE_SECONDS
                         && service.train == consist
                         && stations_of(service, day.departure.is_reversed)[0] == station
                 });
@@ -256,7 +259,9 @@ impl DayTraffic {
                 if let Some(index) = next {
                     self.departures[index].state = DepartureState::Taken;
                     train.departure = index;
-                    train.state = ServiceState::AskingAgain { at_seconds: now };
+                    train.state = ServiceState::AskingAgain {
+                        at_seconds: (since_seconds + TURNAROUND_SECONDS).max(now),
+                    };
                 } else if !world.is_in_sight_of_player(id) {
                     world.remove_train(id);
                     self.trains.remove(&id);
@@ -562,8 +567,8 @@ fn ways_of(track: &Track, stations: &[&str], size: &ConsistSize) -> Vec<ServiceW
         }
     }
     ways.sort_by_key(|(cost, _)| *cost);
-    // Those that go a long way round are for nobody.
-    let longest_cost = ways.first().map_or(0, |(cost, _)| cost + cost / 5);
+    // Those that go a long way round, or far on the wrong track, are for nobody.
+    let longest_cost = ways.first().map_or(0, |(cost, _)| cost + cost * 3 / 5);
     ways.into_iter()
         .take_while(|(cost, _)| *cost <= longest_cost)
         .map(|(_, way)| way)
