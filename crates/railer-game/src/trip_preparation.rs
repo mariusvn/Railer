@@ -503,16 +503,17 @@ fn prepare_route(
         let [east, north] = object.position;
         DVec2::new(east - start.x, -north - start.z).length() < START_MODELS_RANGE
     };
-    let near_objects = scenery.objects.iter().filter(is_near);
-    let mut near_names: Vec<&str> = platform_furniture::model_names().collect();
-    near_names.extend(near_objects.map(|object| object.model.as_str()));
-    shapes.load_all(&near_names, models);
-    let all_names: Vec<&str> = scenery
+    let near_objects: Vec<&PlacedObject> = scenery
         .objects
         .iter()
-        .map(|object| object.model.as_str())
+        .filter(is_near)
+        .map(Arc::as_ref)
         .collect();
-    shapes.load_all(&all_names, far_models);
+    let furniture_names: Vec<&str> = platform_furniture::model_names().collect();
+    shapes.load_all(&furniture_names, models);
+    shapes.load_objects(&near_objects, models);
+    let all_objects: Vec<&PlacedObject> = scenery.objects.iter().map(Arc::as_ref).collect();
+    shapes.load_objects(&all_objects, far_models);
     let objects = load_objects(scenery, &mut shapes, &mut models.clone());
     thread::scope(|scope| {
         let furniture = scope.spawn(|| {

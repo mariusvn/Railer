@@ -8,6 +8,7 @@ pub mod platform_mesh;
 pub mod processor_cores;
 pub mod signal_placement;
 pub mod sky_visibility;
+pub mod structures;
 pub mod terrain;
 pub mod track_mesh;
 pub mod vegetation;

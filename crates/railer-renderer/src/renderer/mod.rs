@@ -45,6 +45,7 @@ mod signal_lights;
 mod sky_visibility;
 mod start_image;
 mod static_mesh;
+mod structure_model;
 mod temporal;
 mod terrain_drawer;
 mod texture_pool;
@@ -87,7 +88,7 @@ use material_textures::{
     WHITE_TEXTURE,
 };
 pub use model::{INTERIOR_NODES, ModelData, ModelSummary, NodeSummary, read_model_file};
-use model_uploader::ModelNames;
+use model_uploader::{ModelNames, SharedSheets};
 pub use model_uploader::{ModelSink, ModelUploader, UploadedModel};
 use motion_blur::{MotionBlurPass, shutter_seconds, shutter_share};
 use passes::{COLOR_FORMAT, FrameImage, FrameImages, PASS_COUNT};
@@ -232,6 +233,7 @@ pub struct Renderer {
     /// On the way to `profile`, after an automatic change.
     blended_profile: Option<RenderingProfile>,
     model_names: ModelNames,
+    shared_sheets: SharedSheets,
     interface_painter: InterfacePainter,
     /// For the screens of the cab, which have their own fonts.
     screen_painter: InterfacePainter,
@@ -408,6 +410,7 @@ impl Renderer {
             light_passes,
             texture_pool: TexturePool::default(),
             model_names: ModelNames::default(),
+            shared_sheets: SharedSheets::default(),
             timings,
         };
         renderer.resize(window_size.width, window_size.height);
@@ -442,6 +445,7 @@ impl Renderer {
     pub fn model_uploader(&self) -> ModelUploader {
         ModelUploader {
             names: self.model_names.clone(),
+            shared_sheets: self.shared_sheets.clone(),
             materials: self.material_uploader(),
         }
     }

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use glam::{DVec2, DVec3, Quat, Vec3};
 use railer_sim::format::scenery::{ObjectHeight, PlacedObject, SceneryFile};
+use railer_sim::format::structure::Structure;
 
 use crate::simulation::model_path;
 use railer_renderer::level_crossings::CrossingRig;
@@ -12,6 +13,7 @@ use railer_renderer::night::NightLamps;
 use railer_renderer::scene::{InstanceLight, ModelId, ModelInstance};
 use railer_renderer::{ModelData, ModelSink, read_model_file};
 use railer_scenery::processor_cores::map_in_parallel;
+use railer_scenery::structures;
 use railer_scenery::terrain::Terrain;
 
 /// Apart from the instances of trains.
@@ -43,19 +45,75 @@ pub struct ObjectShape {
 
 /// The models read so far. Nothing for those that cannot be read: their objects stay invisible.
 #[derive(Clone, Default)]
-pub struct ObjectShapes(BTreeMap<String, Option<Arc<ObjectShape>>>);
+pub struct ObjectShapes(BTreeMap<String, KnownShape>);
+
+#[derive(Clone)]
+struct KnownShape {
+    /// What it was built from, when it is not from a file.
+    structure: Option<Arc<Structure>>,
+    shape: Option<Arc<ObjectShape>>,
+}
 
 impl ObjectShapes {
     /// Reads the model the first time.
     pub fn load(&mut self, model: &str, models: &mut impl ModelSink) -> Option<Arc<ObjectShape>> {
-        if !self.0.contains_key(model) {
-            let shape = load_shape(model, models)
+        self.load_shape(model, None, models)
+    }
+
+    /// Reads the model of an object, or builds it, the first time and after each change of its
+    /// structure.
+    // shortcut: the renderer keeps the model of the structure as it was. Remove models from it if long
+    // sessions in the editor ever fill the graphics memory.
+    pub fn load_object(
+        &mut self,
+        object: &PlacedObject,
+        models: &mut impl ModelSink,
+    ) -> Option<Arc<ObjectShape>> {
+        self.load_shape(&object.model, object.structure.as_ref(), models)
+    }
+
+    fn load_shape(
+        &mut self,
+        model: &str,
+        structure: Option<&Arc<Structure>>,
+        models: &mut impl ModelSink,
+    ) -> Option<Arc<ObjectShape>> {
+        if !self.is_known(model, structure) {
+            let data = match structure {
+                Some(structure) => Ok(ModelData::of_structure(
+                    model,
+                    &structures::build(structure),
+                )),
+                None => read_model_file(model, &model_path(model)),
+            };
+            let shape = data
+                .and_then(|data| shape_of(model, data, models))
                 .inspect_err(|error| log::warn!("objects without their model {model}: {error:#}"))
                 .ok()
                 .map(Arc::new);
-            self.0.insert(model.to_owned(), shape);
+            let structure = structure.cloned();
+            self.0
+                .insert(model.to_owned(), KnownShape { structure, shape });
         }
         self.get(model).cloned()
+    }
+
+    /// Reads the models of several objects at the same time. This thread waits for them.
+    pub fn load_objects<Models: ModelSink + Clone + Sync>(
+        &mut self,
+        objects: &[&PlacedObject],
+        models: &Models,
+    ) {
+        let mut missing: Vec<&PlacedObject> = objects.to_vec();
+        missing.sort_unstable_by_key(|object| &object.model);
+        missing.dedup_by_key(|object| &object.model);
+        missing.retain(|object| !self.contains(object));
+        let shapes = map_in_parallel(&missing, |object| {
+            let mut one = Self::default();
+            one.load_object(object, &mut models.clone());
+            one
+        });
+        self.0.extend(shapes.into_iter().flat_map(|one| one.0));
     }
 
     /// Reads several models at the same time. This thread waits for them.
@@ -63,7 +121,7 @@ impl ObjectShapes {
         let mut missing: Vec<&str> = names.to_vec();
         missing.sort_unstable();
         missing.dedup();
-        missing.retain(|name| !self.contains(name));
+        missing.retain(|name| !self.is_known(name, None));
         let shapes = map_in_parallel(&missing, |name| {
             let mut one = Self::default();
             one.load(name, &mut models.clone());
@@ -72,12 +130,22 @@ impl ObjectShapes {
         self.0.extend(shapes.into_iter().flat_map(|one| one.0));
     }
 
-    pub fn contains(&self, model: &str) -> bool {
-        self.0.contains_key(model)
+    fn is_known(&self, model: &str, structure: Option<&Arc<Structure>>) -> bool {
+        self.0.get(model).is_some_and(|known| {
+            match (&known.structure, structure) {
+                // Most of the time they are the same one.
+                (Some(known), Some(wanted)) => Arc::ptr_eq(known, wanted) || known == wanted,
+                (known, wanted) => known.is_none() && wanted.is_none(),
+            }
+        })
+    }
+
+    pub fn contains(&self, object: &PlacedObject) -> bool {
+        self.is_known(&object.model, object.structure.as_ref())
     }
 
     pub fn get(&self, model: &str) -> Option<&Arc<ObjectShape>> {
-        self.0.get(model)?.as_ref()
+        self.0.get(model)?.shape.as_ref()
     }
 }
 
@@ -120,14 +188,17 @@ pub fn load_objects(
         .filter_map(|object| {
             Some(LoadedObject {
                 object: Arc::clone(object),
-                shape: shapes.load(&object.model, models)?,
+                shape: shapes.load_object(object, models)?,
             })
         })
         .collect()
 }
 
-fn load_shape(model: &str, models: &mut impl ModelSink) -> anyhow::Result<ObjectShape> {
-    let data = read_model_file(model, &model_path(model))?;
+fn shape_of(
+    model: &str,
+    data: ModelData,
+    models: &mut impl ModelSink,
+) -> anyhow::Result<ObjectShape> {
     let summary = Arc::clone(&data.summary);
     let radius = [summary.minimum, summary.maximum]
         .map(|[x, _, z]| [f64::from(x).abs(), f64::from(z).abs()])

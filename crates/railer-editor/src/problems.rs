@@ -631,7 +631,9 @@ impl Finder<'_> {
                 obstacles.push((building.id, "Building", position, fix));
             }
         }
-        for object in &scenery.objects {
+        // A structure is made for the track that it meets.
+        let placed = scenery.objects.iter();
+        for object in placed.filter(|object| object.structure.is_none()) {
             let object_position = DVec2::from_array(object.position);
             let touched = places_near(&[object.position]).find(|place| {
                 let is_above = match object.height {

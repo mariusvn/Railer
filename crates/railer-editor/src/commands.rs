@@ -829,6 +829,7 @@ impl EditCommand {
                 height: *height,
                 heading_degrees: *heading_degrees,
                 is_always_shown: false,
+                structure: None,
             })),
             Self::AddBuilding { footprint, height } => {
                 scenery.buildings.push(Arc::new(GeneratedBuilding {

@@ -52,7 +52,7 @@ use railer_renderer::scene::{Camera, ModelInstance};
 use railer_scenery::terrain::{Terrain, terrain_directory};
 use railer_scenery::vegetation::GrassField;
 use storage::{KnownFiles, LoadedFiles, RouteFiles};
-pub use storage::{RouteFolders, finish_interrupted_save};
+pub use storage::{RouteFolders, finish_interrupted_save, to_ron};
 use survey::{Survey, plan};
 use workspace::{ImportRequest, LayerDisplay, Workspace};
 
@@ -579,8 +579,8 @@ impl Editor {
     pub fn draw(&mut self, is_urgent: bool, viewer: DVec3, renderer: &mut Renderer) {
         let RouteContent { scenery, .. } = self.document.content();
         for object in &scenery.objects {
-            if !self.shapes.contains(&object.model)
-                && let Some(shape) = self.shapes.load(&object.model, renderer)
+            if !self.shapes.contains(object)
+                && let Some(shape) = self.shapes.load_object(object, renderer)
             {
                 self.problem_finder
                     .set_model_box(&object.model, shape.minimum, shape.maximum);

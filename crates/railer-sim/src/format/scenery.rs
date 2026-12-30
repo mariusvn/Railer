@@ -9,6 +9,7 @@ use anyhow::{Context, ensure};
 use serde::{Deserialize, Serialize};
 
 use super::shared_list::SharedList;
+use super::structure::{GENERATED_FOLDER, Structure};
 use super::terrain_layers::{TerrainGroup, TerrainLayer, validate_groups};
 use super::track::{SegmentId, TrackFile};
 use super::{ContentFile, ensure_finite, ensure_not_negative, ensure_positive, from_ron};
@@ -77,7 +78,8 @@ pub struct Earthworks {
 #[serde(deny_unknown_fields)]
 pub struct PlacedObject {
     pub id: SceneryId,
-    /// Folder of `content-packs`, such as `structures/frontignan_station`.
+    /// Folder of `content-packs`, such as `structures/frontignan_station`. Only a name, starting with
+    /// `generated/`, for a structure.
     pub model: String,
     pub position: [f64; 2],
     pub height: ObjectHeight,
@@ -86,6 +88,9 @@ pub struct PlacedObject {
     /// Even where a terrain layer clears the objects.
     #[serde(default)]
     pub is_always_shown: bool,
+    /// Its shape, when it is computed instead of read from a file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structure: Option<Arc<Structure>>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -240,10 +245,17 @@ impl SceneryFile {
     /// Everything but the buildings, the vegetation and the ids.
     fn validate_other_elements(&self) -> anyhow::Result<()> {
         self.earthworks.validate().context("earthworks")?;
+        let mut generated = HashSet::new();
         for object in &self.objects {
             object
                 .validate()
                 .with_context(|| format!("object {}", object.id.0))?;
+            ensure!(
+                object.structure.is_none() || generated.insert(&object.model),
+                "object {}: another structure is also named {}",
+                object.id.0,
+                object.model
+            );
         }
         for range in &self.catenary {
             ensure_not_negative("start_distance", range.start_distance)
@@ -336,6 +348,20 @@ impl PlacedObject {
             "model: expected folder names in lowercase letters, digits and underscores, separated by /, got {:?}",
             self.model
         );
+        ensure!(
+            self.structure.is_some() == self.model.starts_with(GENERATED_FOLDER),
+            "model: {GENERATED_FOLDER} is for the objects with a structure, and only them, got {:?}",
+            self.model
+        );
+        if let Some(structure) = &self.structure {
+            ensure!(
+                self.model.ends_with(structure.model_ending()),
+                "model: expected a name ending with {} for this structure, got {:?}",
+                structure.model_ending(),
+                self.model
+            );
+            structure.validate().context("structure")?;
+        }
         let (ObjectHeight::AboveGround { metres } | ObjectHeight::Absolute { metres }) =
             self.height;
         ensure_finite("height.metres", metres)?;

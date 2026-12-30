@@ -110,7 +110,8 @@ impl RouteFiles {
 }
 
 /// With the same options as the reader in `railer_sim::format`.
-fn to_ron<T: Serialize>(value: &T) -> anyhow::Result<Vec<u8>> {
+/// As the files of a route are written.
+pub fn to_ron<T: Serialize>(value: &T) -> anyhow::Result<Vec<u8>> {
     let options = ron::Options::default()
         .with_default_extension(Extensions::IMPLICIT_SOME | Extensions::UNWRAP_VARIANT_NEWTYPES);
     let layout = PrettyConfig::new()
