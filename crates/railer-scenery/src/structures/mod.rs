@@ -2,7 +2,7 @@
 //! rules they follow.
 //!
 //! One node is drawn at once: a structure has one for itself and one for its railings, and one more for
-//! each part that moves.
+//! each part that moves. A tunnel has one for each piece of its length.
 
 mod bridge;
 mod crossing;
@@ -14,6 +14,7 @@ pub mod samples;
 pub mod shape;
 #[cfg(test)]
 mod tests;
+mod tunnel;
 mod tunnel_portal;
 mod wall;
 pub mod way;
@@ -84,6 +85,14 @@ pub fn build(structure: &Structure) -> Vec<StructureNode> {
                 tunnel_portal::build(portal, level)
             })]
         }
+        Structure::Tunnel(tunnel) => tunnel::chunks(tunnel)
+            .iter()
+            .map(|chunk| {
+                StructureNode::new("tunnel", Mat4::IDENTITY, |level| {
+                    tunnel::build(tunnel, chunk, level)
+                })
+            })
+            .collect(),
     };
     nodes.retain(|node| !node.levels[0].vertices.is_empty());
     nodes

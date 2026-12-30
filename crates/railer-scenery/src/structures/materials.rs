@@ -63,7 +63,12 @@ pub static TARGET_BLACK: StructureMaterial =
     material("crossing_target_black", [0x17, 0x18, 0x1A], 0.6);
 /// The game lights what has this name.
 pub static RED_LAMP: StructureMaterial = material("crossing_lamp_red", [0x8E, 0x15, 0x12], 0.25);
-pub static LINING: StructureMaterial = material("tunnel_lining", [0x6B, 0x64, 0x5A], 0.95);
+static STONE_LINING: StructureMaterial = material("tunnel_lining", [0x6B, 0x64, 0x5A], 0.95);
+static CONCRETE_LINING: StructureMaterial = material("bridge_concrete", [0x82, 0x7E, 0x75], 0.93);
+static RUBBLE_LINING: StructureMaterial = material("rubble_stone", [0x62, 0x5B, 0x52], 0.95);
+static BRICK_LINING: StructureMaterial = material("brick", [0x65, 0x3C, 0x31], 0.9);
+/// Of a tunnel, beside the ballast.
+pub static FLOOR: StructureMaterial = material("bridge_concrete_dark", [0x4E, 0x4A, 0x43], 0.95);
 
 static WEATHERED_STONE: StructureMaterial =
     material("weathered_stone_painted", [0xA3, 0x9A, 0x8A], 0.95);
@@ -94,6 +99,16 @@ pub fn walls(masonry: Masonry) -> &'static StructureMaterial {
         Masonry::Stone => &STONE,
         Masonry::Rubble => &RUBBLE,
         Masonry::Brick => &BRICK,
+    }
+}
+
+/// The inside of a tunnel: darker, and without the marks of the rain.
+pub fn lining(masonry: Masonry) -> &'static StructureMaterial {
+    match masonry {
+        Masonry::Concrete => &CONCRETE_LINING,
+        Masonry::Stone => &STONE_LINING,
+        Masonry::Rubble => &RUBBLE_LINING,
+        Masonry::Brick => &BRICK_LINING,
     }
 }
 

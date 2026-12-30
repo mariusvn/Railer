@@ -7,19 +7,27 @@ use std::thread;
 
 use glam::{DVec2, DVec3};
 use railer_scenery::structures::Level;
+use railer_scenery::structures::fitting::tunnel::{TunnelJoint, joints_of};
 use railer_scenery::structures::fitting::{Fitted, FittedKind, Fitter, natural_ground};
 use railer_scenery::structures::way::Way;
 use railer_scenery::terrain::{TerrainFolder, terrain_directory};
-use railer_sim::format::scenery::{ObjectHeight, PlacedObject};
-use railer_sim::format::structure::{Bridge, Carried, LevelCrossing, Pier, PierKind, Structure};
+use railer_sim::format::scenery::{ObjectHeight, PlacedObject, SceneryFile, SceneryId};
+use railer_sim::format::structure::{
+    Bridge, Carried, LevelCrossing, Pier, PierKind, Structure, Tunnel, TunnelPortal, TunnelSize,
+};
 use railer_sim::format::track::TrackFile;
 
 use super::Editor;
+use super::commands::EditCommand;
 
 /// Metres. The least of a deck, of its half width and of a road.
 const SHORTEST_DECK: f64 = 1.0;
 const NARROWEST_HALF: f64 = 0.8;
 const STEEPEST_SKEW: f64 = 70.0;
+const NARROWEST_TUNNEL: f64 = 2.0;
+const SHORTEST_LINING: f64 = 2.0;
+/// The handle of an end is this far beyond it, clear of those of its size.
+const END_HANDLE_DISTANCE: f64 = 3.0;
 /// Under a deck, for the wires: 5.5 m of the contact wire, and the other one just above.
 pub const WIRE_CLEARANCE: f64 = 5.75;
 
@@ -105,6 +113,7 @@ pub fn kind_of(structure: &Structure) -> FittedKind {
         Structure::LevelCrossing(_) => FittedKind::LevelCrossing,
         Structure::RetainingWall(_) => FittedKind::RetainingWall,
         Structure::TunnelPortal(_) => FittedKind::TunnelPortal,
+        Structure::Tunnel(_) => FittedKind::Tunnel,
     }
 }
 
@@ -115,6 +124,7 @@ pub fn kind_title(kind: FittedKind) -> &'static str {
         FittedKind::LevelCrossing => "Level crossing",
         FittedKind::RetainingWall => "Retaining wall",
         FittedKind::TunnelPortal => "Tunnel mouth",
+        FittedKind::Tunnel => "Tunnel",
     }
 }
 
@@ -172,6 +182,11 @@ pub enum StructureHandle {
     Corner(usize, usize),
     /// Of a wall.
     Point(usize),
+    /// The width of a tunnel at one of its points: the point, then the side. A mouth has two of them,
+    /// at its face and at the end of its lining.
+    Width(usize, usize),
+    /// The middle of a tunnel at one of its points.
+    Middle(usize),
 }
 
 fn deck(bridge: &Bridge) -> Way {
@@ -229,17 +244,12 @@ pub fn outlines(structure: &Structure) -> Vec<Vec<DVec3>> {
         }
         Structure::TunnelPortal(portal) => {
             let way = Way::new(&portal.path, [0.0; 2], Level::Full);
-            let half = portal.opening_width / 2.0;
             let face = portal.width / 2.0;
             let stations = way.stations(0.0..way.length());
-            let edge = |offset: f64| {
-                let places = stations
-                    .iter()
-                    .map(|station| way.place(*station, offset, 0.0));
-                places.collect::<Vec<_>>()
-            };
-            let mut lining = edge(half);
-            lining.extend(edge(-half).into_iter().rev());
+            let (opening, end) = (portal.opening(), portal.end_of_lining());
+            let size_at = |distance: f64| opening.lerp(end, distance / way.length());
+            let mut lining = tunnel_edge(&way, &stations, size_at, 0);
+            lining.extend(tunnel_edge(&way, &stations, size_at, 1).into_iter().rev());
             vec![
                 [face, -face]
                     .map(|offset| way.place(0.0, offset, 0.0))
@@ -247,7 +257,188 @@ pub fn outlines(structure: &Structure) -> Vec<Vec<DVec3>> {
                 lining,
             ]
         }
+        Structure::Tunnel(tunnel) => {
+            let way = Way::new(&tunnel.path, [0.0; 2], Level::Full);
+            let mut stations = way.stations(0.0..way.length());
+            stations.extend(tunnel.points.iter().map(|point| point.distance));
+            stations.sort_by(f64::total_cmp);
+            let size_at = |distance: f64| tunnel.size_at(distance);
+            let mut lines: Vec<Vec<DVec3>> = [0, 1]
+                .map(|side| tunnel_edge(&way, &stations, size_at, side))
+                .to_vec();
+            for point in &tunnel.points {
+                let place = |side| tunnel_side(&way, point.distance, point.size, side);
+                lines.push([0, 1].map(place).to_vec());
+            }
+            lines
+        }
     }
+}
+
+/// `side` is 0 on the left.
+fn tunnel_side(way: &Way, distance: f64, size: TunnelSize, side: usize) -> DVec3 {
+    let half = size.width / 2.0;
+    let from_middle = if side == 0 { half } else { -half };
+    way.place(distance, size.offset + from_middle, 0.0)
+}
+
+fn tunnel_edge(
+    way: &Way,
+    stations: &[f64],
+    size_at: impl Fn(f64) -> TunnelSize,
+    side: usize,
+) -> Vec<DVec3> {
+    let places = stations.iter();
+    places
+        .map(|distance| tunnel_side(way, *distance, size_at(*distance), side))
+        .collect()
+}
+
+/// Of the size at one point of a tunnel, or of the lining of a mouth.
+fn size_handles(
+    way: &Way,
+    index: usize,
+    distance: f64,
+    size: TunnelSize,
+) -> [(StructureHandle, DVec3); 3] {
+    let side = |side| {
+        let place = tunnel_side(way, distance, size, side);
+        (StructureHandle::Width(index, side), place)
+    };
+    let middle = way.place(distance, size.offset, 0.0);
+    [side(0), side(1), (StructureHandle::Middle(index), middle)]
+}
+
+/// Its walls or its middle once a handle is at this offset from the path.
+fn moved_size(size: TunnelSize, handle: StructureHandle, offset: f64) -> TunnelSize {
+    match handle {
+        StructureHandle::Width(_, side) => {
+            let from_middle = if side == 0 {
+                offset - size.offset
+            } else {
+                size.offset - offset
+            };
+            TunnelSize {
+                width: (2.0 * from_middle).max(NARROWEST_TUNNEL),
+                ..size
+            }
+        }
+        _ => TunnelSize { offset, ..size },
+    }
+}
+
+/// So that the face stays around its opening.
+pub fn widen_face(portal: &mut TunnelPortal) {
+    const LEAST_BORDER: f64 = 1.2;
+    let opening = portal.opening();
+    let least = opening.width + 2.0 * opening.offset.abs() + LEAST_BORDER;
+    portal.width = portal.width.max(least);
+    portal.height = portal.height.max(opening.height + LEAST_BORDER);
+}
+
+/// Where the tunnels of the route can be joined, but for one object.
+pub fn joints(scenery: &SceneryFile, left_out: Option<SceneryId>) -> Vec<TunnelJoint> {
+    let objects = scenery.objects.iter();
+    objects
+        .filter(|object| Some(object.id) != left_out)
+        .flat_map(|object| joints_of(object))
+        .collect()
+}
+
+fn world_path(axes: &StructureAxes, tunnel: &Tunnel) -> Vec<DVec3> {
+    let points = tunnel.path.iter();
+    points
+        .map(|point| axes.world(DVec3::from_array(*point)))
+        .collect()
+}
+
+/// A tunnel on its tracks again, or with one of its ends at a new place.
+pub fn fitted_tunnel(
+    fitter: &Fitter,
+    scenery: &SceneryFile,
+    object: SceneryId,
+    (axes, tunnel): (&StructureAxes, &Tunnel),
+    moved: Option<(usize, [f64; 2])>,
+) -> Option<Fitted> {
+    let joints = joints(scenery, Some(object));
+    fitter.tunnel_again(&world_path(axes, tunnel), tunnel, moved, &joints)
+}
+
+/// What the end of a tunnel or of the lining of a mouth does once its handle is at `place`, as east and
+/// north. Nothing for the other structures.
+pub fn with_end_at(
+    fitter: &Fitter,
+    scenery: &SceneryFile,
+    object: &PlacedObject,
+    (axes, structure): (&StructureAxes, &Structure),
+    end: usize,
+    place: DVec2,
+) -> Option<EditCommand> {
+    match structure {
+        Structure::Tunnel(tunnel) => {
+            let way = Way::new(&tunnel.path, [0.0; 2], Level::Full);
+            let distance = if end == 0 { 0.0 } else { way.length() };
+            let outward = way.forward(distance) * if end == 0 { -1.0 } else { 1.0 };
+            let outward = axes.world(outward) - axes.origin;
+            let place = place - DVec2::new(outward.x, -outward.z) * END_HANDLE_DISTANCE;
+            let moved = Some((end, place.to_array()));
+            let fitted = fitted_tunnel(fitter, scenery, object.id, (axes, tunnel), moved)?;
+            Some(EditCommand::ChangeStructure {
+                object: object.id,
+                structure: Box::new(fitted.structure),
+                position: Some(fitted.position),
+                altitude: Some(fitted.altitude),
+                heading_degrees: Some(fitted.heading_degrees),
+            })
+        }
+        Structure::TunnelPortal(portal) => {
+            let way = Way::new(&portal.path, [0.0; 2], Level::Full);
+            let place = axes.local(place);
+            let [along, _] = way.locate(DVec3::new(place.x, 0.0, place.y));
+            let length = along - END_HANDLE_DISTANCE;
+            with_lining_length(fitter, object, portal, length)
+        }
+        _ => None,
+    }
+}
+
+pub fn with_lining_length(
+    fitter: &Fitter,
+    object: &PlacedObject,
+    portal: &TunnelPortal,
+    length: f64,
+) -> Option<EditCommand> {
+    const LONGEST_LINING: f64 = 200.0;
+    let length = length.clamp(SHORTEST_LINING, LONGEST_LINING);
+    let portal = TunnelPortal {
+        path: fitter.lining_path(object, length)?,
+        ..portal.clone()
+    };
+    Some(EditCommand::ChangeStructure {
+        object: object.id,
+        structure: Box::new(Structure::TunnelPortal(portal)),
+        position: None,
+        altitude: None,
+        heading_degrees: None,
+    })
+}
+
+/// The farthest that a tunnel is from where its track wants it, in metres.
+pub fn tunnel_misfit(axes: &StructureAxes, tunnel: &Tunnel, fitted: &Fitted) -> f64 {
+    let Structure::Tunnel(wanted) = &fitted.structure else {
+        return 0.0;
+    };
+    let wanted_axes = StructureAxes::new(fitted.position, fitted.altitude, fitted.heading_degrees);
+    let way = Way::new(&wanted.path, [0.0; 2], Level::Full);
+    let places = world_path(axes, tunnel).into_iter().map(|place| {
+        let on_plan = wanted_axes.local(DVec2::new(place.x, -place.z));
+        let local = DVec3::new(on_plan.x, 0.0, on_plan.y);
+        let [along, offset] = way.locate(local);
+        let height = way.place(along, 0.0, 0.0).y + wanted_axes.origin.y;
+        let beyond = along - along.clamp(0.0, way.length());
+        offset.abs().max((height - place.y).abs()).max(beyond.abs())
+    });
+    places.fold(0.0, f64::max)
 }
 
 pub fn handles(structure: &Structure) -> Vec<(StructureHandle, DVec3)> {
@@ -295,10 +486,29 @@ pub fn handles(structure: &Structure) -> Vec<(StructureHandle, DVec3)> {
             .collect(),
         Structure::TunnelPortal(portal) => {
             let half = portal.width / 2.0;
-            vec![
+            let mut handles = vec![
                 (StructureHandle::Side(0), DVec3::new(half, 0.0, 0.0)),
                 (StructureHandle::Side(1), DVec3::new(-half, 0.0, 0.0)),
-            ]
+            ];
+            let way = Way::new(&portal.path, [0.0; 2], Level::Full);
+            let length = way.length();
+            handles.extend(size_handles(&way, 0, 0.0, portal.opening()));
+            handles.extend(size_handles(&way, 1, length, portal.end_of_lining()));
+            let end = way.place(length + END_HANDLE_DISTANCE, 0.0, 0.0);
+            handles.push((StructureHandle::End(1), end));
+            handles
+        }
+        Structure::Tunnel(tunnel) => {
+            let way = Way::new(&tunnel.path, [0.0; 2], Level::Full);
+            let mut handles = Vec::new();
+            for (index, point) in tunnel.points.iter().enumerate() {
+                handles.extend(size_handles(&way, index, point.distance, point.size));
+            }
+            let ends = [-END_HANDLE_DISTANCE, way.length() + END_HANDLE_DISTANCE];
+            for (end, distance) in ends.into_iter().enumerate() {
+                handles.push((StructureHandle::End(end), way.place(distance, 0.0, 0.0)));
+            }
+            handles
         }
     }
 }
@@ -362,7 +572,32 @@ pub fn with_handle_at(structure: &Structure, handle: StructureHandle, place: DVe
             }
         }
         (Structure::TunnelPortal(portal), StructureHandle::Side(_)) => {
-            portal.width = (2.0 * place.x.abs()).max(portal.opening_width + 1.2);
+            portal.width = 2.0 * place.x.abs();
+            widen_face(portal);
+        }
+        (
+            Structure::TunnelPortal(portal),
+            StructureHandle::Width(index, _) | StructureHandle::Middle(index),
+        ) => {
+            let way = Way::new(&portal.path, [0.0; 2], Level::Full);
+            let [_, offset] = way.locate(DVec3::new(place.x, 0.0, place.y));
+            if index == 0 {
+                let size = moved_size(portal.opening(), handle, offset);
+                (portal.opening_width, portal.opening_offset) = (size.width, size.offset);
+                widen_face(portal);
+            } else {
+                portal.lining_end = Some(moved_size(portal.end_of_lining(), handle, offset));
+            }
+        }
+        (
+            Structure::Tunnel(tunnel),
+            StructureHandle::Width(index, _) | StructureHandle::Middle(index),
+        ) => {
+            let way = Way::new(&tunnel.path, [0.0; 2], Level::Full);
+            let [_, offset] = way.locate(DVec3::new(place.x, 0.0, place.y));
+            if let Some(point) = tunnel.points.get_mut(index) {
+                point.size = moved_size(point.size, handle, offset);
+            }
         }
         _ => {}
     }
@@ -463,6 +698,7 @@ pub fn refitted(old: &Structure, new: &Structure) -> Structure {
             portal.path.clone_from(&new.path);
             Structure::TunnelPortal(portal)
         }
+        (Structure::Tunnel(_), Structure::Tunnel(new)) => Structure::Tunnel(new.clone()),
         _ => old.clone(),
     }
 }
@@ -473,7 +709,8 @@ pub fn distance_from_fit(axes: &StructureAxes, fitted: &Fitted) -> f64 {
     let aside = match kind_of(&fitted.structure) {
         // It can stand anywhere along the track.
         FittedKind::BridgeUnder | FittedKind::TunnelPortal => local.x.abs(),
-        FittedKind::RetainingWall => 0.0,
+        // See `tunnel_misfit`.
+        FittedKind::RetainingWall | FittedKind::Tunnel => 0.0,
         FittedKind::BridgeOver | FittedKind::LevelCrossing => local.length(),
     };
     aside.max((axes.origin.y - fitted.altitude).abs())

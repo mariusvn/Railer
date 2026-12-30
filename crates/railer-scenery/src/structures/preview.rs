@@ -149,6 +149,7 @@ pub fn surroundings(structure: &Structure) -> Vec<Triangle> {
             triangles.extend(ground(portal.foot + 0.9));
             triangles.extend(track(DVec3::ZERO, DVec3::Z));
         }
+        Structure::Tunnel(_) => triangles.extend(track(DVec3::ZERO, DVec3::Z)),
     }
     triangles
 }

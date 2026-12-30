@@ -3,7 +3,7 @@
 //! They belong to a [`super::scenery::PlacedObject`], whose position and heading are their axes. In
 //! these axes, points are `[left, up, forward]` in metres, as in the models of vehicles.
 
-use anyhow::ensure;
+use anyhow::{Context, ensure};
 use serde::{Deserialize, Serialize};
 
 use super::{ensure_finite, ensure_not_negative, ensure_positive};
@@ -21,6 +21,7 @@ pub enum Structure {
     LevelCrossing(LevelCrossing),
     RetainingWall(RetainingWall),
     TunnelPortal(TunnelPortal),
+    Tunnel(Tunnel),
 }
 
 /// Under or over the line: what it carries follows its path, and what passes below gives the angle of
@@ -186,6 +187,14 @@ pub struct TunnelPortal {
     pub path: Vec<[f64; 3]>,
     pub opening_width: f64,
     pub opening_height: f64,
+    /// From the path to the middle of the opening, to the left.
+    #[serde(default)]
+    pub opening_offset: f64,
+    #[serde(default)]
+    pub shape: TunnelShape,
+    /// At the end of the lining. The same as the opening by default.
+    #[serde(default)]
+    pub lining_end: Option<TunnelSize>,
     /// Of the whole face.
     pub width: f64,
     pub height: f64,
@@ -193,6 +202,107 @@ pub struct TunnelPortal {
     pub masonry: Masonry,
     #[serde(default)]
     pub wing_walls: WingWalls,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub enum TunnelShape {
+    #[default]
+    Vault,
+    Square,
+}
+
+/// Of the inside of a tunnel, square to its path.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TunnelSize {
+    pub width: f64,
+    /// Above the rails.
+    pub height: f64,
+    /// From the path to its middle, to the left.
+    #[serde(default)]
+    pub offset: f64,
+}
+
+/// The inside of a tunnel, between two mouths.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tunnel {
+    /// At the top of the rails.
+    pub path: Vec<[f64; 3]>,
+    pub shape: TunnelShape,
+    /// In order, with one at each end. The size changes evenly from one to the next.
+    pub points: Vec<TunnelPoint>,
+    /// Between two points, for those that a longer path adds.
+    pub point_spacing: f64,
+    pub masonry: Masonry,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TunnelPoint {
+    /// Along the path.
+    pub distance: f64,
+    pub size: TunnelSize,
+}
+
+impl TunnelSize {
+    pub fn lerp(self, other: Self, share: f64) -> Self {
+        let mix = |from: f64, to: f64| from + (to - from) * share;
+        Self {
+            width: mix(self.width, other.width),
+            height: mix(self.height, other.height),
+            offset: mix(self.offset, other.offset),
+        }
+    }
+
+    fn validate(self) -> anyhow::Result<()> {
+        ensure_positive("width", self.width)?;
+        ensure_positive("height", self.height)?;
+        ensure_finite("offset", self.offset)
+    }
+}
+
+impl Tunnel {
+    pub fn length(&self) -> f64 {
+        path_length(&self.path)
+    }
+
+    pub fn size_at(&self, distance: f64) -> TunnelSize {
+        let after = self
+            .points
+            .partition_point(|point| point.distance <= distance)
+            .clamp(1, self.points.len() - 1);
+        let [first, second] = [self.points[after - 1], self.points[after]];
+        let share = (distance - first.distance) / (second.distance - first.distance);
+        first.size.lerp(second.size, share.clamp(0.0, 1.0))
+    }
+
+    fn validate(&self) -> anyhow::Result<()> {
+        const ROUNDING: f64 = 0.02;
+        ensure_path(&self.path)?;
+        ensure_positive("point_spacing", self.point_spacing)?;
+        ensure!(
+            self.points.len() >= 2,
+            "points: expected one at each end of the path"
+        );
+        let ends = [self.points[0], self.points[self.points.len() - 1]];
+        for (point, expected) in ends.into_iter().zip([0.0, self.length()]) {
+            ensure!(
+                (point.distance - expected).abs() < ROUNDING,
+                "points: expected one at {expected:.3} m, the end of the path, got {}",
+                point.distance
+            );
+        }
+        for pair in self.points.windows(2) {
+            ensure!(
+                pair[1].distance > pair[0].distance,
+                "points: expected them in order along the path"
+            );
+        }
+        self.points
+            .iter()
+            .try_for_each(|point| point.size.validate())
+    }
 }
 
 impl Structure {
@@ -207,6 +317,7 @@ impl Structure {
             Self::LevelCrossing(_) => "_level_crossing",
             Self::RetainingWall(_) => "_wall",
             Self::TunnelPortal(_) => "_portal",
+            Self::Tunnel(_) => "_tunnel",
         }
     }
 
@@ -220,6 +331,7 @@ impl Structure {
                 ensure_below("foot", wall.foot, &wall.path, 0.0)
             }
             Self::TunnelPortal(portal) => portal.validate(),
+            Self::Tunnel(tunnel) => tunnel.validate(),
         }
     }
 }
@@ -310,15 +422,25 @@ impl LevelCrossing {
 }
 
 impl TunnelPortal {
+    pub fn opening(&self) -> TunnelSize {
+        TunnelSize {
+            width: self.opening_width,
+            height: self.opening_height,
+            offset: self.opening_offset,
+        }
+    }
+
+    pub fn end_of_lining(&self) -> TunnelSize {
+        self.lining_end.unwrap_or_else(|| self.opening())
+    }
+
     fn validate(&self) -> anyhow::Result<()> {
         ensure_path(&self.path)?;
-        ensure_positive("opening_width", self.opening_width)?;
+        self.opening().validate().context("opening")?;
+        self.end_of_lining().validate().context("lining_end")?;
         ensure!(
-            self.opening_height > self.opening_width / 2.0,
-            "opening_height: expected more than half of opening_width"
-        );
-        ensure!(
-            self.width > self.opening_width + 1.0 && self.height > self.opening_height + 0.8,
+            self.width > self.opening_width + 2.0 * self.opening_offset.abs() + 1.0
+                && self.height > self.opening_height + 0.8,
             "width and height: the face must be larger than its opening"
         );
         ensure_below("foot", self.foot, &self.path, 0.0)

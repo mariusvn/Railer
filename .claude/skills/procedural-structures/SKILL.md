@@ -94,6 +94,8 @@ The name of the model of a generated structure starts with `generated/` and ends
 - `railer-renderer/src/level_crossings.rs`: arms (nodes named `half_barrier...`, drawn raised) and lights (material `crossing_lamp_red`).
 - `railer-editor/src/drawing.rs`: redraws when an object moves.
 
+Tunnels (`structures/tunnel.rs`, `fitting/tunnel.rs`) have one node for each 40 m, and only their inside. The lining of a mouth and a tunnel share `outline`, so that they join without a gap: change it for both.
+
 A new kind also needs, in the editor: its fit in `Fitter::fit`, its lines and handles in `railer-editor/src/structures.rs`, its panel in `structure_properties.rs`, its entry in `STRUCTURE_KINDS`, and its state in `docs/ui-mockups/editor-structures.html`.
 
 Also check the ground under and around it, the water, the vegetation, and the tracks marked `StructureKind::Bridge`. `grep` for the endings again: this list can be out of date.

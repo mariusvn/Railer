@@ -112,6 +112,7 @@
       <option value="crossing">Level crossing</option>
       <option value="wall">Retaining wall</option>
       <option value="tunnel">Tunnel mouth</option>
+      <option value="inside">Tunnel</option>
       <option value="moved">Track moved since</option>
       <option value="too-low">Too low for the wires</option>
       <option value="several">Several selected</option>
@@ -136,7 +137,7 @@
 
 <script>
 const element = id => document.getElementById(id);
-const types = { under: "Bridge under the line", over: "Bridge over the line", crossing: "Level crossing", wall: "Retaining wall", tunnel: "Tunnel mouth" };
+const types = { under: "Bridge under the line", over: "Bridge over the line", crossing: "Level crossing", wall: "Retaining wall", tunnel: "Tunnel mouth", inside: "Tunnel" };
 const styles = ["Concrete slab", "Concrete beams", "Steel girders", "Steel trough", "Steel truss", "Arches"];
 const materials = ["Concrete", "Stone", "Rubble", "Brick"], railings = ["None", "Rails", "Balusters", "Solid wall"], paints = ["Grey", "Green", "Blue", "Rust", "White"], wings = ["None", "In line", "Splayed"];
 const defaults = {
@@ -144,7 +145,8 @@ const defaults = {
   over: { style: "Concrete beams", length: 42, left: 5, right: 5, footLeft: 1.4, footRight: 1.4, start: 28, end: 28, isSame: true, thickness: 1, height: 7.2, rise: 30, truss: 1.6, piers: 2, pierKind: "Columns", pierThickness: 0.8, material: "Concrete", wing: "In line", railing: "Balusters", paint: "Green", screens: true },
   crossing: { width: 6, before: 12, after: 12, hut: "Before the tracks, left" },
   wall: { length: 46, height: 3.4, material: "Rubble", pilasters: 5, railing: "Rails", paint: "Grey" },
-  tunnel: { width: 8.4, height: 6.6, faceWidth: 13, faceHeight: 9, lining: 24, material: "Stone", wing: "Splayed" },
+  tunnel: { shape: "Vault", width: 8.4, height: 6.6, offset: 0, isSame: true, endWidth: 8.4, endHeight: 6.6, endOffset: 0, faceWidth: 13, faceHeight: 9, lining: 24, material: "Stone", wing: "Splayed" },
+  inside: { shape: "Vault", material: "Stone", spacing: 50, point: "3, at 100 m", width: 11, height: 7.4, offset: 0.8 },
 };
 let state = "under", type = "under", values, fit = "good", scale = 13;
 
@@ -202,10 +204,10 @@ function drawCrossing() {
 
 function draw() {
   const labels = [], label = (point, text, kind = "") => { const [x, y] = screen(point); labels.push(`<span class="label ${kind}" style="left:${x}px;top:${y}px">${text}</span>`); };
-  scale = { over: 11, wall: 13, tunnel: 13 }[type] ?? 16;
+  scale = { over: 11, wall: 13, tunnel: 13, inside: 4 }[type] ?? 16;
   let drawing = `<rect width="100%" height="100%" fill="#7c8068"/>`;
   const roadWidth = type === "over" ? values.left + values.right - 3.5 : 6, isOver = type === "over";
-  const hasRoad = !["wall", "tunnel"].includes(type);
+  const hasRoad = !["wall", "tunnel", "inside"].includes(type);
   if (hasRoad && !isOver) drawing += strip(roadAngle, -90, 90, -roadWidth / 2, roadWidth / 2, "#97988c");
   if (isOver) drawing += strip(roadAngle, -90, -values.length / 2, -3.2, 3.2, "#97988c") + strip(roadAngle, values.length / 2, 90, -3.2, 3.2, "#97988c");
   drawing += drawTracks();
@@ -220,6 +222,16 @@ function draw() {
     const path = [-23, -12, 0, 12, 23].map(forward => along(trackAngle, forward * values.length / 46, 9 + forward * forward / 160));
     drawing += line(path, "#857c70", 9) + line(path, "#8fe6f5", 2) + path.map(point => handle(point)).join("");
     label(along(trackAngle, 2, 14), "Retaining wall, KP 52.332", "selected");
+  } else if (type === "inside") {
+    const sizes = [[-100, 8.4, 0], [-50, 8.4, 0], [0, values.width, values.offset], [50, 8.4, 0], [100, 8.4, 0]], middle = 1.85;
+    const wall = side => sizes.map(([forward, width, offset]) => along(trackAngle, forward, middle + offset + side * width / 2));
+    drawing += strip(trackAngle, -100, 100, middle - 30, middle + 30, "#6c7159") + `<polygon points="${points([...wall(1), ...wall(-1).reverse()])}" fill="#3f3c37" stroke="#8fe6f5" stroke-width="2"/>`;
+    sizes.forEach(([forward, width, offset], index) => {
+      const sides = [1, -1].map(side => along(trackAngle, forward, middle + offset + side * width / 2));
+      drawing += line(sides, "#8fe6f5", 1.5) + sides.map(side => handle(side)).join("") + handle(along(trackAngle, forward, middle + offset), "turn");
+    });
+    drawing += handle(along(trackAngle, -106, middle)) + handle(along(trackAngle, 106, middle));
+    label(along(trackAngle, 0, -26), "Tunnel, KP 52.332", "selected");
   } else {
     const middle = 1.85, half = values.faceWidth / 2;
     drawing += strip(trackAngle, 0, 90, middle - 20, middle + 20, "#6c7159") + strip(trackAngle, 0, values.lining, middle - values.width / 2, middle + values.width / 2, "#3f3c37", `stroke="#8fe6f5" stroke-width="1.5" stroke-dasharray="6 5"`);
@@ -272,14 +284,17 @@ function showProperties() {
   }
   element("title").textContent = types[type];
   const isMoved = state === "moved";
-  const fitted = type === "wall" ? "" : value("Fit", isMoved ? "0.4 m from its track" : `Fits the ${type === "tunnel" ? "track" : "road and 2 tracks"}`, isMoved ? "over" : "");
+  const fitted = type === "wall" ? "" : value("Fit", isMoved ? "0.4 m from its track" : `Fits ${["tunnel", "inside"].includes(type) ? "2 tracks" : "the road and 2 tracks"}`, isMoved ? "over" : "");
   const place = section("", value("KP", "52.332") + `<label for="rotation">Rotation</label><span class="number-field"><input type="text" id="rotation" value="${type === "over" || type === "crossing" ? "152.0" : "124.0"}"> °</span>` + `<label for="altitude">Altitude</label><span class="number-field"><input type="text" id="altitude" value="12.60"> m</span>` + fitted);
   let content = "";
   if (type === "under" || type === "over") content = heightSection() + deckSection() + supportSection() + finishSection();
   if (type === "crossing") content = section("Road", number("Width", "width") + pair("Length", "before", "after", "m", 1, ["before the tracks", "after the tracks"])) +
     section("Tracks", value("Track 1", "at 62° to the road, level") + value("Track 2", "at 62° to the road, level")) + section("Equipment", value("Barriers", "Two half barriers") + choice("Relay hut", "hut", ["Before the tracks, left", "Before the tracks, right", "After the tracks, left", "After the tracks, right", "None"]));
   if (type === "wall") content = section("Wall", value("Length", `${values.length.toFixed(1)} m`) + number("Height", "height") + choice("Material", "material", materials) + number("Pilasters every", "pilasters", "m", 1)) + section("Finish", choice("Railing", "railing", railings) + choice("Paint", "paint", paints));
-  if (type === "tunnel") content = section("Opening", number("Width", "width") + number("Height", "height") + value("Lining", `${values.lining.toFixed(1)} m deep`)) + section("Face", number("Face width", "faceWidth") + number("Face height", "faceHeight") + choice("Material", "material", materials) + choice("Wing walls", "wing", wings));
+  if (type === "tunnel") content = section("Opening", choice("Shape", "shape", ["Vault", "Square"]) + number("Width", "width") + number("Height", "height") + number("Middle to the left", "offset")) +
+    section("Lining", number("Length", "lining", "m", 1) + check("", "isSame", "Same size at its end") + (values.isSame ? "" : number("End width", "endWidth") + number("End height", "endHeight") + number("End to the left", "endOffset"))) + section("Face", number("Face width", "faceWidth") + number("Face height", "faceHeight") + choice("Material", "material", materials) + choice("Wing walls", "wing", wings));
+  if (type === "inside") content = section("Tunnel", value("Length", "200.0 m") + choice("Shape", "shape", ["Vault", "Square"]) + choice("Material", "material", materials)) +
+    section("Size", number("A point every", "spacing", "m", 0) + choice("Point", "point", ["All", "1, at 0 m", "2, at 50 m", "3, at 100 m", "4, at 150 m", "5, at 200 m"]) + number("Width", "width") + number("Height", "height") + number("Middle to the left", "offset"));
   const actions = `${type === "wall" ? "" : `<button ${isMoved ? `class="primary"` : ""}>Fit again</button>`}<button>Delete<span class="key">Del</span></button>`;
   element("property-body").innerHTML = place + content + `<div class="actions">${actions}</div>`;
 }
@@ -288,7 +303,7 @@ function showTools() {
   const tools = [["Select", "V"], ["Object", "O"], ["Structure", "S"], ["Building", "B"], ["Platform", "P"], ["Vegetation", "G"], ["Catenary", "C"]];
   const isPlacing = state === "placing";
   element("tool-bar").innerHTML = `<div class="group">${tools.map(([name, key]) => `<button aria-pressed="${name === (isPlacing ? "Structure" : "Select")}">${name}<span class="key">${key}</span></button>`).join("")}</div>` +
-    (isPlacing ? `<label>Kind <select>${Object.values(types).map(name => `<option>${name}</option>`).join("")}</select></label><label>Style <select><option>From its size</option>${styles.map(name => `<option>${name}</option>`).join("")}</select></label><span class="hint">Click where a road meets the track, or on the track. R turns a tunnel mouth.</span>` : "") +
+    (isPlacing ? `<label>Kind <select>${Object.values(types).map(name => `<option>${name}</option>`).join("")}</select></label><label>Style <select><option>From its size</option>${styles.map(name => `<option>${name}</option>`).join("")}</select></label><span class="hint">Click where a road meets the track, or on the track. Drag for a tunnel. R turns a mouth.</span>` : "") +
     (isPlacing ? "" : `<button>Import buildings</button><button>Import vegetation</button><button id="find" aria-pressed="${state === "missing"}">Missing structures</button>`);
   if (!isPlacing) element("find").onclick = () => showState("missing");
 }
@@ -323,6 +338,7 @@ element("property-body").addEventListener("change", ({ target }) => {
   if (target.type === "checkbox") values[key] = target.checked;
   else if (target.tagName === "SELECT") values[key] = target.value;
   else if (Number.isFinite(parseFloat(target.value))) values[key] = key === "piers" ? Math.min(12, Math.max(0, Math.round(parseFloat(target.value)))) : parseFloat(target.value);
+  if (type === "tunnel") return show();
   if (values.isSame && key === "end") values.start = values.end;
   else if (values.isSame) values.end = values.start;
   show();

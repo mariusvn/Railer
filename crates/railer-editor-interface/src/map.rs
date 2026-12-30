@@ -5,7 +5,7 @@ use std::sync::Arc;
 use egui::{CursorIcon, PointerButton, Pos2, Response, Ui, Vec2};
 use glam::{DVec2, DVec3};
 use railer_import::laying::edit::TURNOUTS;
-use railer_scenery::structures::fitting::Fitted;
+use railer_scenery::structures::fitting::{Fitted, FittedKind};
 use railer_sim::format::scenery::{ObjectHeight, SceneryId};
 use railer_sim::format::structure::Structure;
 use railer_sim::format::track::{Platform, SegmentId, Side, SignalMount, TravelDirection};
@@ -16,7 +16,7 @@ use super::marks::MarkPlace;
 use super::missing_structures::place_commands;
 use super::profile::ProfileLine;
 use super::scenery_properties::owned_plants;
-use super::structure_properties::style_at;
+use super::structure_properties::{TUNNEL_SHAPES, style_at};
 use super::terrain_map::{self, TerrainDrag};
 use super::tool_row::{
     MASTS, MOUNTS, PLANT_MIXES, REDUCED_SPEEDS, SIDES, SIGNAL_KINDS, STRUCTURE_KINDS, ToolOptions,
@@ -28,7 +28,7 @@ use railer_editor::overlay::{
     ElementShape, Outline, Overlay, TrackPlace, height_of_ground, height_of_shown_ground,
 };
 use railer_editor::structures::{
-    StructureAxes, StructureHandle, handles, outlines, with_handle_at,
+    StructureAxes, StructureHandle, handles, joints, outlines, with_end_at, with_handle_at,
 };
 use railer_editor::survey::{is_inside, plan, world};
 use railer_editor::view::{Mode, Tool, ViewFrame};
@@ -80,6 +80,11 @@ pub enum MapDrag {
         axes: StructureAxes,
         /// Of the handle.
         height: f64,
+    },
+    /// A tunnel being drawn, as east and north.
+    Tunnel {
+        start: DVec2,
+        end: DVec2,
     },
     /// Of a platform or of the catenary.
     Stretch {
@@ -226,6 +231,11 @@ impl MapState {
                     start,
                     end,
                 }) => self.finish_stretch(run, segment, (start.min(end), start.max(end))),
+                Some(MapDrag::Tunnel { start, end }) => {
+                    if let Some(fitted) = self.tunnel_target(run, start, end) {
+                        run.apply_all(place_commands(&[&fitted]));
+                    }
+                }
                 Some(MapDrag::Area { start, end }) => {
                     terrain_map::finish_area(run, &self.options, start, end);
                 }
@@ -280,6 +290,12 @@ impl MapState {
                 }
                 if let Some(taken) = structure_handle_at(run, frame, origin) {
                     *next_gesture += 1;
+                    if let StructureHandle::Width(point, _) | StructureHandle::Middle(point) =
+                        taken.handle
+                        && matches!(*taken.structure, Structure::Tunnel(_))
+                    {
+                        run.view.tunnel_point = Some(point);
+                    }
                     return MapDrag::Structure {
                         gesture: *next_gesture,
                         object: taken.object,
@@ -303,6 +319,9 @@ impl MapState {
                 terrain_map::begin_drag(run, frame, origin, next_gesture)
                     .map_or(MapDrag::Pan, MapDrag::Terrain)
             }
+            Tool::Structure if self.is_drawing_tunnel() => frame
+                .ground(origin)
+                .map_or(MapDrag::Pan, |start| MapDrag::Tunnel { start, end: start }),
             Tool::TerrainRectangle | Tool::TerrainEllipse => {
                 terrain_map::pointed_ground(run.editor, frame, origin)
                     .map_or(MapDrag::Pan, |start| MapDrag::Area { start, end: start })
@@ -376,7 +395,24 @@ impl MapState {
                 axes,
                 height,
             }) => {
-                if let Some(pointed) = frame.at_height(pointer, *height) {
+                if let (Some(pointed), StructureHandle::End(end), true) = (
+                    frame.at_height(pointer, *height),
+                    *handle,
+                    matches!(
+                        **structure,
+                        Structure::Tunnel(_) | Structure::TunnelPortal(_)
+                    ),
+                ) {
+                    let scenery = &run.editor.content().scenery;
+                    let shown = scenery.objects.iter().find(|known| known.id == *object);
+                    let command = run.editor.found_structures().and_then(|found| {
+                        let taken = (&*axes, &**structure);
+                        with_end_at(&found.fitter, scenery, shown?, taken, end, pointed)
+                    });
+                    if let Some(command) = command {
+                        run.drag(*gesture, command);
+                    }
+                } else if let Some(pointed) = frame.at_height(pointer, *height) {
                     let changed = with_handle_at(structure, *handle, axes.local(pointed));
                     let command = EditCommand::ChangeStructure {
                         object: *object,
@@ -386,6 +422,11 @@ impl MapState {
                         heading_degrees: None,
                     };
                     run.drag(*gesture, command);
+                }
+            }
+            Some(MapDrag::Tunnel { end, .. }) => {
+                if let Some(ground) = frame.ground(pointer) {
+                    *end = ground;
                 }
             }
             Some(MapDrag::Stretch { segment, end, .. }) => {
@@ -567,6 +608,20 @@ impl MapState {
         }
     }
 
+    /// The structure tool is about to draw a tunnel, and not to place something with a click.
+    pub fn is_drawing_tunnel(&self) -> bool {
+        STRUCTURE_KINDS[self.options.structure_kind] == FittedKind::Tunnel
+    }
+
+    /// The tunnel along the track between two places, as east and north.
+    pub fn tunnel_target(&self, run: &EditorRun<'_>, start: DVec2, end: DVec2) -> Option<Fitted> {
+        let found = run.editor.found_structures()?;
+        let joints = joints(&run.editor.content().scenery, None);
+        let shape = TUNNEL_SHAPES[self.options.tunnel_shape].0;
+        let ends = [start.to_array(), end.to_array()];
+        found.fitter.tunnel(ends, shape, &joints)
+    }
+
     /// What a click with the structure tool places.
     pub fn structure_target(
         &self,
@@ -584,6 +639,9 @@ impl MapState {
             && let Some(style) = options.structure_style.checked_sub(1)
         {
             bridge.style = style_at(style, bridge.carries);
+        }
+        if let Structure::TunnelPortal(portal) = &mut fitted.structure {
+            portal.shape = TUNNEL_SHAPES[options.tunnel_shape].0;
         }
         Some(fitted)
     }

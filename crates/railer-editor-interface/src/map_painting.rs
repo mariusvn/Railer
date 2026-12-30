@@ -43,7 +43,7 @@ use railer_editor::overlay::{
 };
 use railer_editor::problems::{Problem, Severity};
 use railer_editor::signals::BlockEnd;
-use railer_editor::structures::{StructureAxes, StructureHandle, outlines};
+use railer_editor::structures::{StructureAxes, StructureHandle, joints, outlines};
 use railer_editor::survey::{plan, world};
 use railer_editor::view::{Bounds, Mode, Tool, ViewFrame};
 use railer_editor::workspace::LayerDisplay;
@@ -722,8 +722,19 @@ impl Map<'_> {
         }
         for handle in structure_handles(run) {
             if let Some(place) = self.frame.project(handle.position) {
-                if matches!(handle.handle, StructureHandle::Corner(..)) {
-                    self.dots.push((place, 5.0, SELECTED));
+                let is_chosen = matches!(
+                    handle.handle,
+                    StructureHandle::Width(point, _) | StructureHandle::Middle(point)
+                        if run.view.tunnel_point == Some(point)
+                );
+                if matches!(
+                    handle.handle,
+                    StructureHandle::Corner(..) | StructureHandle::Middle(_)
+                ) {
+                    let radius = if is_chosen { 7.0 } else { 5.0 };
+                    self.dots.push((place, radius, SELECTED));
+                } else if is_chosen {
+                    self.mesh.square(place, 14.0, SELECTED, INK);
                 } else {
                     self.mesh.square(place, 10.0, SELECTED, INK);
                 }
@@ -748,6 +759,11 @@ impl Map<'_> {
             )
         } else if !is_new {
             ("Not placed yet".to_owned(), LabelKind::Warning)
+        } else if let Structure::Tunnel(tunnel) = &fitted.structure {
+            (
+                format!("{:.0} m, around {tracks}", tunnel.length()),
+                LabelKind::Selected,
+            )
         } else if let Some(width) = fitted.road_width {
             (
                 format!("Road {width:.1} m wide, {tracks}"),
@@ -1048,7 +1064,18 @@ impl Map<'_> {
         if matches!(run.view.tool, Tool::Signal | Tool::Sign) {
             self.add_mark_preview(ui, map, pointer);
         }
-        if run.view.tool == Tool::Structure
+        if run.view.tool == Tool::Structure && map.is_drawing_tunnel() {
+            for joint in joints(&run.editor.content().scenery, None) {
+                if let Some(place) = self.frame.project(joint.place) {
+                    self.dots.push((place, 6.0, SELECTED));
+                }
+            }
+            if let Some(MapDrag::Tunnel { start, end }) = map.drag
+                && let Some(fitted) = map.tunnel_target(run, start, end)
+            {
+                self.add_fitted(ui, &fitted, true);
+            }
+        } else if run.view.tool == Tool::Structure
             && let Some(pointer) = pointer
             && let Some(fitted) = map.structure_target(run, self.frame, pointer)
         {

@@ -523,6 +523,8 @@ pub struct EditorView {
     pub frame_places: Vec<DVec3>,
     /// In place of the layers.
     pub shows_missing_structures: bool,
+    /// The point of the selected tunnel whose size is shown. All of them without one.
+    pub tunnel_point: Option<usize>,
     pub mode: Mode,
     pub tool: Tool,
     pub panels: EditorPanels,
@@ -551,6 +553,7 @@ impl Default for EditorView {
             must_frame: true,
             frame_places: Vec::new(),
             shows_missing_structures: false,
+            tunnel_point: None,
             mode: Mode::Track,
             tool: Tool::Select,
             panels: EditorPanels {
@@ -708,6 +711,7 @@ impl Editor {
         if elements != self.selection {
             self.view.terrain.open_effect = Some(0);
             self.view.terrain.chosen_point = None;
+            self.view.tunnel_point = None;
         }
         self.select(elements)
     }

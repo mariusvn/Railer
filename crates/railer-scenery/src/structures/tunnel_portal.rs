@@ -1,13 +1,14 @@
 //! The face of a tunnel, with the first metres of its lining.
 
-use std::f64::consts::{FRAC_1_SQRT_2, PI};
+use std::f64::consts::FRAC_1_SQRT_2;
 
 use glam::DVec3;
-use railer_sim::format::structure::{TunnelPortal, WingWalls};
+use railer_sim::format::structure::{TunnelPortal, TunnelShape, WingWalls};
 
 use super::Level;
-use super::materials::{LINING, trim, walls};
+use super::materials::{FLOOR, trim, walls};
 use super::shape::Shape;
+use super::tunnel::{FLOOR_HEIGHT, Lining, outline, springing};
 use super::way::Way;
 
 const FACE_THICKNESS: f64 = 0.8;
@@ -27,24 +28,10 @@ pub fn build(portal: &TunnelPortal, level: Level) -> Shape {
         portal.height - COURSE_HEIGHT,
         portal.height - foot,
     );
-    let piece_count = match level {
-        Level::Full => 20,
-        Level::Reduced => 10,
-        Level::Distant => 6,
-    };
-    let springing = portal.opening_height - portal.opening_width / 2.0;
-    // From the foot on the left, over the crown, to the foot on the right.
-    let outline = |extra: f64| {
-        let radius = portal.opening_width / 2.0 + extra;
-        let mut points = vec![(radius, foot)];
-        points.extend((0..=piece_count).map(|index| {
-            let angle = PI * index as f64 / piece_count as f64;
-            (radius * angle.cos(), springing + radius * angle.sin())
-        }));
-        points.push((-radius, foot));
-        points
-    };
-    let room = (portal.width - portal.opening_width) / 2.0;
+    let opening = portal.opening();
+    let springing = springing(portal.shape, opening);
+    let outline = |extra: f64| outline(portal.shape, opening, foot, extra, level);
+    let room = (portal.width - portal.opening_width) / 2.0 - portal.opening_offset.abs();
     let ring = if level == Level::Distant {
         0.0
     } else {
@@ -56,23 +43,31 @@ pub fn build(portal: &TunnelPortal, level: Level) -> Shape {
     let [inner, outer] = [outline(0.0), outline(ring)];
     let backward = -way.forward(0.0);
     let at = |(offset, height): (f64, f64), distance: f64| way.place(distance, offset, height);
-    let axis = |distance: f64| at((0.0, springing), distance);
+    let axis = at((opening.offset, springing.min(opening.height / 2.0)), 0.0);
 
     // The lining, seen from inside.
     let mut stations = way.stations(0.0..way.length());
     stations[0] = -relief;
-    for places in stations.windows(2) {
-        for pair in inner.windows(2) {
-            let quad = [
-                at(pair[0], places[0]),
-                at(pair[1], places[0]),
-                at(pair[1], places[1]),
-                at(pair[0], places[1]),
-            ];
-            let inward = (axis(places[0]).midpoint(axis(places[1])) - super::shape::middle(&quad))
-                .reject_from(way.forward(places[0]));
-            shape.face(&LINING, &quad, inward);
-        }
+    let end = portal.end_of_lining();
+    Lining {
+        way: &way,
+        shape: portal.shape,
+        masonry: portal.masonry,
+        level,
+    }
+    .build(&mut shape, &stations, |distance| {
+        opening.lerp(end, (distance / way.length()).max(0.0))
+    });
+    // Under its floor, where the ground stops lower.
+    let edges = [inner[0].0, inner[inner.len() - 1].0];
+    let step = [
+        (edges[0], foot),
+        (edges[1], foot),
+        (edges[1], FLOOR_HEIGHT),
+        (edges[0], FLOOR_HEIGHT),
+    ];
+    if foot < FLOOR_HEIGHT {
+        shape.face(&FLOOR, &step.map(|point| at(point, -relief)), backward);
     }
 
     // The ring of dressed stones, in front of the face.
@@ -88,7 +83,7 @@ pub fn build(portal: &TunnelPortal, level: Level) -> Shape {
                 at(outer[second], 0.0),
                 at(outer[first], 0.0),
             ];
-            shape.face(dressed, &rim, super::shape::middle(&rim) - axis(0.0));
+            shape.face(dressed, &rim, super::shape::middle(&rim) - axis);
         }
     }
 
@@ -101,26 +96,20 @@ pub fn build(portal: &TunnelPortal, level: Level) -> Shape {
         shape.face(wall, &quad.map(|point| at(point, 0.0)), backward);
     }
     for side in [1.0, -1.0] {
-        let edge = side * (portal.opening_width / 2.0 + ring);
+        let edge = opening.offset + side * (portal.opening_width / 2.0 + ring);
         let quad = [
             (edge, foot),
             (side * half, foot),
             (side * half, top),
             (edge, top),
         ];
-        // Split at the springing, where the columns begin.
-        let low = [
-            quad[0],
-            quad[1],
-            (side * half, springing),
-            (edge, springing),
-        ];
-        let high = [
-            (edge, springing),
-            (side * half, springing),
-            quad[2],
-            quad[3],
-        ];
+        // Split where the columns begin.
+        let split = match portal.shape {
+            TunnelShape::Vault => springing,
+            TunnelShape::Square => springing + ring,
+        };
+        let low = [quad[0], quad[1], (side * half, split), (edge, split)];
+        let high = [(edge, split), (side * half, split), quad[2], quad[3]];
         for part in [low, high] {
             shape.face(wall, &part.map(|point| at(point, 0.0)), backward);
         }

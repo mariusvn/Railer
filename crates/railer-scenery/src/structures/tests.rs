@@ -15,6 +15,8 @@ fn budget(name: &str) -> [usize; 3] {
         Some("under") => [3700, 1800, 700],
         Some("over") => [4200, 2200, 850],
         Some("crossing") => [3000, 1200, 700],
+        // Two pieces of it.
+        Some("tunnel") => [400, 200, 120],
         _ => [800, 600, 350],
     }
 }
@@ -144,6 +146,8 @@ fn problems_of(name: &str, structure: &Structure) -> Vec<String> {
             let is_behind = match structure {
                 Structure::RetainingWall(_) => eye.x < 0.0,
                 Structure::TunnelPortal(_) => eye.z > -13.0,
+                // Only its inside is ever seen.
+                Structure::Tunnel(_) => true,
                 _ => false,
             };
             if is_behind {

@@ -13,7 +13,7 @@ use super::colours::{LOWERED, RAISED};
 use super::fields::{
     FieldEdit, KeyButtonLook, key_button_width, show_key_button, show_number_field,
 };
-use super::structure_properties::STYLES;
+use super::structure_properties::{STYLES, TUNNEL_SHAPES};
 use super::{BAR_PADDING, BUTTON_SPACING, EditorRun, GROUP_SPACING, show_bar};
 use railer_editor::commands::EditCommand;
 use railer_editor::structures::kind_title;
@@ -84,7 +84,7 @@ pub fn describe_tool(tool: Tool) -> ToolDescription {
             "Structure",
             Key::S,
             "S",
-            "Click where a road meets the track, or on the track. R turns a tunnel mouth.",
+            "Click where a road meets the track, or on the track. Drag for a tunnel. R turns a mouth.",
         ),
         Tool::Building => ("Building", Key::B, "B", "Click the corners. Enter ends."),
         Tool::Platform => ("Platform", Key::P, "P", "Drag along a track."),
@@ -104,12 +104,13 @@ pub fn describe_tool(tool: Tool) -> ToolDescription {
 }
 
 /// The first two are bridges.
-pub const STRUCTURE_KINDS: [FittedKind; 5] = [
+pub const STRUCTURE_KINDS: [FittedKind; 6] = [
     FittedKind::BridgeUnder,
     FittedKind::BridgeOver,
     FittedKind::LevelCrossing,
     FittedKind::RetainingWall,
     FittedKind::TunnelPortal,
+    FittedKind::Tunnel,
 ];
 
 pub struct PlantMix {
@@ -222,6 +223,8 @@ pub struct ToolOptions {
     /// From its size at 0, then those of `STYLES`.
     pub structure_style: usize,
     pub is_structure_turned: bool,
+    /// Of the next tunnel or tunnel mouth, in `TUNNEL_SHAPES`.
+    pub tunnel_shape: usize,
     pub building_height: f64,
     pub platform_side: usize,
     pub plant_mix: usize,
@@ -251,6 +254,7 @@ impl ToolOptions {
             structure_kind: 0,
             structure_style: 0,
             is_structure_turned: false,
+            tunnel_shape: 0,
             building_height: 6.0,
             platform_side: 0,
             plant_mix: 0,
@@ -520,6 +524,13 @@ fn show_options(
                 let mut titles = vec!["From its size"];
                 titles.extend(STYLES);
                 choose(row, "Style", &titles, &mut options.structure_style);
+            }
+            if matches!(
+                STRUCTURE_KINDS[options.structure_kind],
+                FittedKind::TunnelPortal | FittedKind::Tunnel
+            ) {
+                let titles = TUNNEL_SHAPES.map(|(_, title)| title);
+                choose(row, "Shape", &titles, &mut options.tunnel_shape);
             }
         }
         Tool::Building => {

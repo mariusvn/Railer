@@ -3,7 +3,8 @@
 
 use railer_sim::format::structure::{
     Bridge, BridgeStyle, Carried, CrossedTrack, LevelCrossing, Masonry, Paint, Pier, PierKind,
-    Railing, RetainingWall, Structure, TunnelPortal, WingWalls,
+    Railing, RetainingWall, Structure, Tunnel, TunnelPoint, TunnelPortal, TunnelShape, TunnelSize,
+    WingWalls,
 };
 
 fn under_line() -> Bridge {
@@ -286,18 +287,62 @@ pub fn samples() -> Vec<(&'static str, Structure)> {
             paint: Paint::Grey,
         }),
     ));
-    samples.push((
-        "portal",
-        Structure::TunnelPortal(TunnelPortal {
+    let size = |width: f64, height: f64, offset: f64| TunnelSize {
+        width,
+        height,
+        offset,
+    };
+    let points = |sizes: [TunnelSize; 3]| {
+        (0..)
+            .zip(sizes)
+            .map(|(index, size)| TunnelPoint {
+                distance: 30.0 * f64::from(index),
+                size,
+            })
+            .collect()
+    };
+    let sizes = [
+        size(8.4, 6.6, 0.0),
+        size(11.0, 7.4, 0.8),
+        size(5.0, 6.0, -0.6),
+    ];
+    for (name, shape, masonry) in [
+        ("tunnel_vault", TunnelShape::Vault, Masonry::Stone),
+        ("tunnel_square", TunnelShape::Square, Masonry::Concrete),
+    ] {
+        samples.push((
+            name,
+            Structure::Tunnel(Tunnel {
+                path: vec![[0.0, 0.0, -30.0], [0.0, 0.0, 0.0], [0.0, 0.0, 30.0]],
+                shape,
+                points: points(sizes),
+                point_spacing: 30.0,
+                masonry,
+            }),
+        ));
+    }
+    let portal = |name: &str| -> TunnelPortal {
+        let is_square = name == "portal_square";
+        TunnelPortal {
             path: curved_path(24.0, 600.0, 0.0),
             opening_width: 8.4,
             opening_height: 6.6,
+            opening_offset: if is_square { 0.7 } else { 0.0 },
+            shape: if is_square {
+                TunnelShape::Square
+            } else {
+                TunnelShape::Vault
+            },
+            lining_end: is_square.then_some(size(9.6, 7.0, 0.2)),
             width: 13.0,
             height: 9.0,
             foot: -1.5,
             masonry: Masonry::Stone,
             wing_walls: WingWalls::Splayed,
-        }),
-    ));
+        }
+    };
+    for name in ["portal", "portal_square"] {
+        samples.push((name, Structure::TunnelPortal(portal(name))));
+    }
     samples
 }

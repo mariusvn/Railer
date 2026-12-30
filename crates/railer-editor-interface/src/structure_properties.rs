@@ -1,25 +1,27 @@
-//! Properties of the structures that are computed from a few sizes: bridges, level crossings, walls and
-//! tunnel mouths. Mockup: docs/ui-mockups/editor-structures.html.
+//! Properties of the structures that are computed from a few sizes: bridges, level crossings, walls,
+//! tunnels and their mouths. Mockup: docs/ui-mockups/editor-structures.html.
 
 use std::sync::Arc;
 
 use railer_editor::commands::EditCommand;
 use railer_editor::overlay::height_of_ground;
 use railer_editor::structures::{
-    StructureAxes, WIRE_CLEARANCE, distance_from_fit, kind_of, refitted, resize, road_height,
-    set_pier_count, set_road_height,
+    StructureAxes, WIRE_CLEARANCE, distance_from_fit, fitted_tunnel, kind_of, refitted, resize,
+    road_height, set_pier_count, set_road_height, tunnel_misfit, widen_face, with_lining_length,
 };
-use railer_scenery::structures::fitting::{Fitted, FittedKind};
+use railer_scenery::structures::fitting::tunnel::respaced;
+use railer_scenery::structures::fitting::{Fitted, FittedKind, Fitter};
 use railer_sim::format::scenery::{ObjectHeight, PlacedObject, SceneryId};
 use railer_sim::format::structure::{
     Bridge, BridgeStyle, Carried, LevelCrossing, Masonry, Paint, PierKind, Railing, RetainingWall,
-    Structure, TunnelPortal, WingWalls, path_length,
+    Structure, Tunnel, TunnelPortal, TunnelShape, TunnelSize, WingWalls, path_length,
 };
 use railer_widgets::style::DARK;
 use railer_widgets::widgets::ButtonKind;
 
 use super::EditorRun;
 use super::fields::Fields;
+use super::missing_structures::opening_commands;
 
 /// Metres. More, and the structure no longer fits its track.
 const LARGEST_MISFIT: f64 = 0.15;
@@ -54,6 +56,10 @@ const RAILINGS: [(Railing, &str); 4] = [
     (Railing::Rails, "Rails"),
     (Railing::Balusters, "Balusters"),
     (Railing::Parapet, "Solid wall"),
+];
+pub const TUNNEL_SHAPES: [(TunnelShape, &str); 2] = [
+    (TunnelShape::Vault, "Vault"),
+    (TunnelShape::Square, "Square"),
 ];
 const WINGS: [(WingWalls, &str); 3] = [
     (WingWalls::None, "None"),
@@ -358,20 +364,96 @@ fn show_wall(fields: &mut Fields<'_>, wall: &mut RetainingWall) {
     choose(fields, "Paint", &mut wall.paint, &PAINTS);
 }
 
-fn show_portal(fields: &mut Fields<'_>, portal: &mut TunnelPortal) {
+fn show_size(fields: &mut Fields<'_>, size: &mut TunnelSize) {
+    change_number(fields, "Width", &mut size.width, "m", 2);
+    change_number(fields, "Height", &mut size.height, "m", 2);
+    change_number(fields, "Middle to the left", &mut size.offset, "m", 2);
+}
+
+/// Returns the new length of the lining, which only the track can give.
+fn show_portal(fields: &mut Fields<'_>, portal: &mut TunnelPortal) -> Option<f64> {
     fields.show_heading("Opening");
-    change_number(fields, "Width", &mut portal.opening_width, "m", 2);
-    change_number(fields, "Height", &mut portal.opening_height, "m", 2);
-    fields.show_value(
-        "Lining",
-        &format!("{:.1} m deep", path_length(&portal.path)),
-    );
+    choose(fields, "Shape", &mut portal.shape, &TUNNEL_SHAPES);
+    let mut opening = portal.opening();
+    show_size(fields, &mut opening);
+    if opening != portal.opening() {
+        portal.opening_width = opening.width;
+        portal.opening_height = opening.height;
+        portal.opening_offset = opening.offset;
+        widen_face(portal);
+    }
+    fields.show_rule();
+    fields.show_heading("Lining");
+    let length = format!("{:.1}", path_length(&portal.path));
+    let length = fields.show_number("Length", &length, "m", true);
+    let is_same = portal.lining_end.is_none();
+    if let Some(is_same) = fields.show_check("Same size at its end", is_same, "") {
+        portal.lining_end = (!is_same).then(|| portal.opening());
+    }
+    if let Some(end) = &mut portal.lining_end {
+        change_number(fields, "End width", &mut end.width, "m", 2);
+        change_number(fields, "End height", &mut end.height, "m", 2);
+        change_number(fields, "End to the left", &mut end.offset, "m", 2);
+    }
     fields.show_rule();
     fields.show_heading("Face");
     change_number(fields, "Face width", &mut portal.width, "m", 2);
     change_number(fields, "Face height", &mut portal.height, "m", 2);
     choose(fields, "Material", &mut portal.masonry, &MASONRY);
     choose(fields, "Wing walls", &mut portal.wing_walls, &WINGS);
+    length
+}
+
+/// `chosen` is the point whose size is shown. Without one, a change is for all of them.
+fn show_tunnel(fields: &mut Fields<'_>, tunnel: &mut Tunnel, chosen: &mut Option<usize>) {
+    const CLOSEST_POINTS: f64 = 5.0;
+    fields.show_heading("Tunnel");
+    fields.show_value("Length", &format!("{:.1} m", tunnel.length()));
+    choose(fields, "Shape", &mut tunnel.shape, &TUNNEL_SHAPES);
+    choose(fields, "Material", &mut tunnel.masonry, &MASONRY);
+    fields.show_rule();
+    fields.show_heading("Size");
+    let mut spacing = tunnel.point_spacing;
+    change_number(fields, "A point every", &mut spacing, "m", 0);
+    if spacing.to_bits() != tunnel.point_spacing.to_bits() {
+        *tunnel = respaced(tunnel, spacing.max(CLOSEST_POINTS));
+        *chosen = None;
+    }
+    *chosen = chosen.filter(|index| *index < tunnel.points.len());
+    let mut titles = vec!["All".to_owned()];
+    let points = (1..).zip(&tunnel.points);
+    titles.extend(points.map(|(number, point)| format!("{number}, at {:.0} m", point.distance)));
+    let names: Vec<&str> = titles.iter().map(String::as_str).collect();
+    let selected = names[chosen.map_or(0, |index| index + 1)];
+    if let Some(index) = fields.show_choice("Point", selected, &names, true) {
+        *chosen = index.checked_sub(1);
+    }
+    let old = tunnel.points[chosen.unwrap_or(0)].size;
+    let mut size = old;
+    show_size(fields, &mut size);
+    if let Some(index) = *chosen {
+        tunnel.points[index].size = size;
+        return;
+    }
+    // Only what was changed: the rest can differ from one point to the next.
+    for point in &mut tunnel.points {
+        for (value, old, new) in [
+            (&mut point.size.width, old.width, size.width),
+            (&mut point.size.height, old.height, size.height),
+            (&mut point.size.offset, old.offset, size.offset),
+        ] {
+            if new.to_bits() != old.to_bits() {
+                *value = new;
+            }
+        }
+    }
+    let is_varied = tunnel.points.iter().any(|point| point.size != size);
+    if is_varied {
+        fields.show_note(
+            "Sizes differ along the tunnel: these are those of the first point.",
+            DARK.muted,
+        );
+    }
 }
 
 pub fn show_structure_object(
@@ -406,23 +488,33 @@ pub fn show_structure_object(
     let fitted = (kind != FittedKind::RetainingWall)
         .then(|| fit_of(run, object, kind))
         .flatten();
-    let misfit = fitted
-        .as_ref()
-        .map(|fitted| distance_from_fit(&axes, fitted));
+    let misfit = fitted.as_ref().map(|fitted| match &**structure {
+        Structure::Tunnel(tunnel) => tunnel_misfit(&axes, tunnel, fitted),
+        _ => distance_from_fit(&axes, fitted),
+    });
     if kind != FittedKind::RetainingWall {
         show_fit(fields, run, fitted.as_ref(), misfit);
     }
 
     fields.show_rule();
     let mut changed = Structure::clone(structure);
+    let mut lining = None;
     match &mut changed {
         Structure::Bridge(bridge) => show_bridge(fields, bridge),
         Structure::LevelCrossing(crossing) => show_crossing(fields, crossing),
         Structure::RetainingWall(wall) => show_wall(fields, wall),
-        Structure::TunnelPortal(portal) => show_portal(fields, portal),
+        Structure::TunnelPortal(portal) => lining = show_portal(fields, portal),
+        Structure::Tunnel(tunnel) => show_tunnel(fields, tunnel, &mut run.view.tunnel_point),
     }
-    if changed != **structure {
+    // A size that cannot be built is left as it was.
+    if changed != **structure && changed.validate().is_ok() {
         run.apply(change(object.id, changed));
+    }
+    if let (Some(length), Structure::TunnelPortal(portal)) = (lining, &**structure)
+        && let Some(found) = run.editor.found_structures()
+        && let Some(command) = with_lining_length(&found.fitter, object, portal, length)
+    {
+        run.apply(command);
     }
 
     let is_moved = misfit.is_some_and(|misfit| misfit > LARGEST_MISFIT);
@@ -441,7 +533,7 @@ pub fn show_structure_object(
     match clicked.map(|index| shown[index].0) {
         Some("Fit again") => {
             if let Some(fitted) = &fitted {
-                run.apply(fit_again(object.id, structure, fitted));
+                run.apply_all(fit_again(object.id, structure, fitted));
             }
         }
         Some(_) => run.delete_selection(),
@@ -483,13 +575,18 @@ fn show_fit(
 fn fit_of(run: &EditorRun<'_>, object: &PlacedObject, kind: FittedKind) -> Option<Fitted> {
     let found = run.editor.found_structures()?;
     let fitter = &found.fitter;
+    if let Some(Structure::Tunnel(tunnel)) = object.structure.as_deref() {
+        let axes = StructureAxes::of(object, |place| height_of_ground(run.editor, place));
+        let scenery = &run.editor.content().scenery;
+        return fitted_tunnel(fitter, scenery, object.id, (&axes, tunnel), None);
+    }
     let fitted = fitter.fit(kind, object.position, false)?;
     // Its own way round.
     let turn = (fitted.heading_degrees - object.heading_degrees).rem_euclid(360.0);
     if kind == FittedKind::TunnelPortal && (90.0..270.0).contains(&turn) {
-        return fitter.fit(kind, object.position, true);
+        return with_same_lining(fitter, object, fitter.fit(kind, object.position, true)?);
     }
-    Some(fitted)
+    with_same_lining(fitter, object, fitted)
 }
 
 fn change(object: SceneryId, structure: Structure) -> EditCommand {
@@ -502,14 +599,29 @@ fn change(object: SceneryId, structure: Structure) -> EditCommand {
     }
 }
 
-fn fit_again(object: SceneryId, old: &Structure, fitted: &Fitted) -> EditCommand {
-    EditCommand::ChangeStructure {
+/// A mouth keeps the length that its lining had.
+fn with_same_lining(fitter: &Fitter, object: &PlacedObject, mut fitted: Fitted) -> Option<Fitted> {
+    let Some(Structure::TunnelPortal(old)) = object.structure.as_deref() else {
+        return Some(fitted);
+    };
+    let path = fitter.lining_path(&fitted.object(object.id), path_length(&old.path))?;
+    if let Structure::TunnelPortal(portal) = &mut fitted.structure {
+        portal.path = path;
+    }
+    Some(fitted)
+}
+
+/// With the tunnels that the track misses there.
+fn fit_again(object: SceneryId, old: &Structure, fitted: &Fitted) -> Vec<EditCommand> {
+    let mut commands = opening_commands(fitted);
+    commands.push(EditCommand::ChangeStructure {
         object,
         structure: Box::new(refitted(old, &fitted.structure)),
         position: Some(fitted.position),
         altitude: Some(fitted.altitude),
         heading_degrees: Some(fitted.heading_degrees),
-    }
+    });
+    commands
 }
 
 type BridgeEdit = Box<dyn Fn(&mut Bridge)>;
@@ -588,12 +700,17 @@ pub fn show_bridges(fields: &mut Fields<'_>, run: &mut EditorRun<'_>, ids: &[Sce
         .is_some()
     {
         let chosen = objects.iter().filter(|object| ids.contains(&object.id));
-        commands.extend(chosen.filter_map(|object| {
-            let structure = object.structure.as_ref()?;
-            let kind = kind_of(structure);
-            let fitted = fit_of(run, object, kind)?;
-            (kind != FittedKind::RetainingWall).then(|| fit_again(object.id, structure, &fitted))
-        }));
+        commands.extend(
+            chosen
+                .filter_map(|object| {
+                    let structure = object.structure.as_ref()?;
+                    let kind = kind_of(structure);
+                    let fitted = fit_of(run, object, kind)?;
+                    (kind != FittedKind::RetainingWall)
+                        .then(|| fit_again(object.id, structure, &fitted))
+                })
+                .flatten(),
+        );
     }
     run.apply_all(commands);
 }

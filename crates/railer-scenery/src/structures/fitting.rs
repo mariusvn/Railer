@@ -4,6 +4,8 @@
 //! Nothing is proposed near a model placed by hand. What is proposed is only a start: the types are
 //! guessed from the sizes, and the author can change or delete each one.
 
+pub mod tunnel;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -11,7 +13,7 @@ use glam::{DVec2, DVec3, IVec2};
 use railer_sim::format::scenery::{ObjectHeight, PlacedObject, SceneryFile, SceneryId};
 use railer_sim::format::structure::{
     Bridge, BridgeStyle, Carried, CrossedTrack, GENERATED_FOLDER, LevelCrossing, Masonry, Paint,
-    Pier, PierKind, Railing, RetainingWall, Structure, TunnelPortal, WingWalls,
+    Pier, PierKind, Railing, RetainingWall, Structure, TunnelPortal, TunnelShape, WingWalls,
 };
 use railer_sim::format::track::{SegmentId, StructureKind, StructureSection, TrackFile};
 use railer_sim::track::{SegmentGeometry, Track};
@@ -61,6 +63,7 @@ pub enum FittedKind {
     LevelCrossing,
     RetainingWall,
     TunnelPortal,
+    Tunnel,
 }
 
 /// A structure with its place in the scenery.
@@ -137,6 +140,21 @@ struct Axes {
 }
 
 impl Axes {
+    fn from_heading(origin: DVec3, heading_degrees: f64) -> Self {
+        let (sine, cosine) = heading_degrees.to_radians().sin_cos();
+        Self {
+            origin,
+            forward: DVec3::new(sine, 0.0, -cosine),
+        }
+    }
+
+    fn world(&self, local: DVec3) -> DVec3 {
+        self.origin
+            + DVec3::Y.cross(self.forward) * local.x
+            + DVec3::Y * local.y
+            + self.forward * local.z
+    }
+
     /// `[left, up, forward]`.
     fn local(&self, position: DVec3) -> DVec3 {
         let offset = position - self.origin;
@@ -288,7 +306,9 @@ pub fn is_taken(scenery: &SceneryFile, place: [f64; 2]) -> bool {
     scenery.objects.iter().any(|object| {
         let distance = DVec2::from_array(object.position).distance(place);
         if object.structure.is_some() {
-            return distance < SAME_PLACE;
+            // A tunnel is as long as it is: only its middle is here.
+            let is_tunnel = matches!(object.structure.as_deref(), Some(Structure::Tunnel(_)));
+            return !is_tunnel && distance < SAME_PLACE;
         }
         let name = object.model.rsplit('/').next().unwrap_or_default();
         distance < LANDMARK_REACH && LANDMARKS.iter().any(|landmark| name.contains(landmark))
@@ -400,6 +420,8 @@ impl Fitter {
             }
             FittedKind::RetainingWall => self.retaining_wall(place),
             FittedKind::TunnelPortal => self.tunnel_portal(place, is_turned),
+            // It needs two places: see `Fitter::tunnel`.
+            FittedKind::Tunnel => None,
         }
     }
 
@@ -589,49 +611,29 @@ impl Fitter {
     /// Around all the tracks that are close enough to share a tunnel.
     fn tunnel_portal(&self, place: DVec2, is_turned: bool) -> Option<Fitted> {
         const LINING: f64 = 24.0;
-        const STEP: f64 = 4.0;
-        const LARGEST_GAP: f64 = 5.0;
-        const ONE_TRACK: f64 = 5.0;
-        let (id, distance) = self.nearest_track(place)?;
-        let segment = self.track().segment(id)?;
+        let start = self.nearest_track(place)?;
         let direction = if is_turned { -1.0 } else { 1.0 };
-        let pose = segment.pose_at(distance);
+        let pose = self.track().segment(start.0)?.pose_at(start.1);
         let track_axes = Axes {
             origin: pose.position,
             forward: pose.forward().with_y(0.0).normalize() * direction,
         };
-        let (mut low, mut high, mut count) = (0.0_f64, 0.0_f64, 0);
-        for (offset, ..) in self.tracks_beside(&track_axes) {
-            if offset.abs() < LARGEST_GAP {
-                (low, high) = (low.min(offset), high.max(offset));
-                count += 1;
-            }
-        }
-        let middle = low.midpoint(high);
+        let (low, high, count) = self.shared_tracks(&track_axes);
         let left = DVec3::Y.cross(track_axes.forward);
         let axes = Axes {
-            origin: track_axes.origin + left * middle,
+            origin: track_axes.origin + left * low.midpoint(high),
             forward: track_axes.forward,
         };
-        let steps = (LINING / STEP) as usize;
-        let mut path: Vec<[f64; 3]> = Vec::new();
-        for index in 0..=steps {
-            let along = distance + direction * STEP * index as f64;
-            let inside = along.clamp(0.0, segment.length());
-            let pose = segment.pose_at(inside);
-            let forward = pose.forward().with_y(0.0).normalize() * direction;
-            let beyond = pose.forward() * (along - inside);
-            let point = pose.position + beyond + DVec3::Y.cross(forward) * middle;
-            path.push(axes.local(point).to_array().map(rounded));
-        }
-        let opening_width = rounded(ONE_TRACK + high - low);
-        let opening_height = 6.6_f64.max(opening_width / 2.0 + 2.0);
+        let size = tunnel::usual_size(low, high);
         let portal = TunnelPortal {
-            path,
-            opening_width,
-            opening_height,
-            width: opening_width + 4.6,
-            height: opening_height + 2.4,
+            path: self.lining(start, direction, LINING, &axes)?,
+            opening_width: size.width,
+            opening_height: size.height,
+            opening_offset: 0.0,
+            shape: TunnelShape::Vault,
+            lining_end: None,
+            width: size.width + 4.6,
+            height: size.height + 2.4,
             foot: -0.9 - FOUNDATION,
             masonry: Masonry::Stone,
             wing_walls: WingWalls::Splayed,

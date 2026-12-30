@@ -2,6 +2,7 @@
 
 use glam::{DVec2, DVec3};
 use railer_sim::format::scenery::{ObjectHeight, SceneryFile, SceneryId};
+use railer_sim::format::structure::Structure;
 use railer_sim::format::terrain_layers::{PathPoint, TerrainGroupId, TerrainShape};
 use railer_sim::format::track::{
     NodeId, NodeKind, Platform, PlatformId, SegmentId, Side, SignId, SignalId, StartPose, TrackFile,
@@ -10,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::document::RouteContent;
 use super::layers::Layers;
+use super::structures::{StructureAxes, outlines};
 use super::survey::{Survey, distance_to_outline, is_inside, nearest_on_line, plan, world};
 use super::terrain_layers::{follows_path, footprint, main_size, visible_layers};
 use super::workspace::Workspace;
@@ -433,11 +435,20 @@ impl Picker<'_> {
                 ObjectHeight::Absolute { metres } => metres,
             };
             let position = world(position, height);
-            hits.push(Hit {
+            let mut hit = Hit {
                 element: ElementId::Scenery(object.id),
                 position,
                 offset: aim.offset(position),
-            });
+            };
+            if let Some(tunnel @ Structure::Tunnel(_)) = object.structure.as_deref() {
+                let axes = StructureAxes::new(object.position, height, object.heading_degrees);
+                for (position, offset) in places_on_walls(tunnel, &axes, aim) {
+                    if offset < hit.offset {
+                        (hit.position, hit.offset) = (position, offset);
+                    }
+                }
+            }
+            hits.push(hit);
         }
         // Asking for the ground under everything on a long route would be felt at each click.
         for building in buildings {
@@ -669,6 +680,22 @@ impl Picker<'_> {
         }
         elements
     }
+}
+
+/// A tunnel is taken by its walls, all along: the track stays free in its middle.
+fn places_on_walls(tunnel: &Structure, axes: &StructureAxes, aim: &Aim) -> Vec<(DVec3, f64)> {
+    const STEP: f64 = 0.5;
+    let walls = outlines(tunnel).into_iter().take(2);
+    let pieces = walls.flat_map(|wall| {
+        let places: Vec<DVec3> = wall.into_iter().map(|place| axes.world(place)).collect();
+        let pairs = places.windows(2).map(|pair| [pair[0], pair[1]]);
+        pairs.collect::<Vec<_>>()
+    });
+    let places = pieces.flat_map(|[start, end]| {
+        let count = (start.distance(end) / STEP).ceil().max(1.0) as usize;
+        (0..=count).map(move |index| start.lerp(end, index as f64 / count as f64))
+    });
+    places.map(|place| (place, aim.offset(place))).collect()
 }
 
 /// `heights` are those of the surfaces that can be clicked, the highest first.

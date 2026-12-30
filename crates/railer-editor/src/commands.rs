@@ -14,6 +14,7 @@ use railer_import::laying::{
     select_line_tracks,
 };
 use railer_import::{Area, ImportedFeatures, Track as SourceTrack};
+use railer_scenery::structures::fitting::tunnel::{mouth_joint, tunnel_after_mouth};
 use railer_scenery::structures::fitting::{Fitted, model_name};
 use railer_sim::format::imported_scenery::rounded;
 use railer_sim::format::route::SourceCredit;
@@ -963,6 +964,7 @@ impl EditCommand {
                 heading_degrees,
             } => {
                 let object = find_object(scenery, *object)?;
+                let mouth = mouth_joint(object);
                 ensure!(
                     object.structure.is_some(),
                     "object {}: expected a structure",
@@ -974,6 +976,15 @@ impl EditCommand {
                 replace(&mut object.heading_degrees, heading_degrees);
                 if let Some(metres) = *altitude {
                     object.height = ObjectHeight::Absolute { metres };
+                }
+                // The tunnel behind a mouth stays joined to it.
+                if let Some((before, after)) = mouth.zip(mouth_joint(object)) {
+                    for object in &mut scenery.objects {
+                        if let Some(tunnel) = tunnel_after_mouth(object, &before, &after) {
+                            let object = Arc::make_mut(object);
+                            object.structure = Some(Arc::new(Structure::Tunnel(tunnel)));
+                        }
+                    }
                 }
             }
             Self::MoveObjectToFootprint { object } => {

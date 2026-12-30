@@ -85,7 +85,9 @@ fn size_text(structure: &Structure) -> String {
             };
             format!("{:.1} m wide, {tracks}", crossing.road_width)
         }
-        Structure::RetainingWall(_) | Structure::TunnelPortal(_) => String::new(),
+        Structure::RetainingWall(_) | Structure::TunnelPortal(_) | Structure::Tunnel(_) => {
+            String::new()
+        }
     }
 }
 
@@ -309,17 +311,24 @@ impl MissingStructures {
     }
 }
 
-/// The bridges that the tracks need come first: the last command names the change.
-pub fn place_commands(placed: &[&Fitted]) -> Vec<EditCommand> {
-    let mut commands: Vec<EditCommand> = placed
-        .iter()
-        .flat_map(|fitted| &fitted.openings)
+/// What the tracks need to be marked as, where they are not yet.
+pub fn opening_commands(fitted: &Fitted) -> Vec<EditCommand> {
+    let openings = fitted.openings.iter();
+    openings
         .map(|opening| EditCommand::SetStructure {
             segment: opening.segment,
             start_distance: opening.start_distance,
             end_distance: opening.end_distance,
             kind: Some(opening.kind),
         })
+        .collect()
+}
+
+/// The bridges and the tunnels that the tracks need come first: the last command names the change.
+pub fn place_commands(placed: &[&Fitted]) -> Vec<EditCommand> {
+    let mut commands: Vec<EditCommand> = placed
+        .iter()
+        .flat_map(|fitted| opening_commands(fitted))
         .collect();
     commands.push(EditCommand::AddStructures {
         structures: placed
