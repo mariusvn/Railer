@@ -180,13 +180,14 @@ fn change_viewpoint(editor: &mut Editor, request: &ViewRequest) {
         let centre = DVec2::from_array(centre);
         editor.view.viewpoint.centre = world(centre, height_of_ground(editor, centre));
     }
-    if let Some(scale) = request.metres_per_point {
-        editor.view.viewpoint.set_scale(scale);
-    }
     if let Some(name) = request.view {
         let heading = track_heading(&Overlay::new(editor), &editor.view);
         let is_tilted = name == ViewName::Tilted;
         editor.view.viewpoint.set_tilted(is_tilted, heading);
+    }
+    // The closest one depends on the view.
+    if let Some(scale) = request.metres_per_point {
+        editor.view.viewpoint.set_scale(scale);
     }
     if let Some(heading) = request.heading_degrees {
         editor.view.viewpoint.heading = heading.to_radians();

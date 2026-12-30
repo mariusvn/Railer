@@ -24,9 +24,13 @@ use super::tool_row::{
 };
 use railer_editor::commands::EditCommand;
 use railer_editor::elements::{ElementId, Hit, SIGNS_LAYER};
-use railer_editor::overlay::{ElementShape, Outline, Overlay, TrackPlace, height_of_ground};
-use railer_editor::structures::{StructureAxes, StructureHandle, handles, with_handle_at};
-use railer_editor::survey::plan;
+use railer_editor::overlay::{
+    ElementShape, Outline, Overlay, TrackPlace, height_of_ground, height_of_shown_ground,
+};
+use railer_editor::structures::{
+    StructureAxes, StructureHandle, handles, outlines, with_handle_at,
+};
+use railer_editor::survey::{is_inside, plan, world};
 use railer_editor::view::{Mode, Tool, ViewFrame};
 
 const ZOOM_PER_STEP: f64 = 1.18;
@@ -115,6 +119,34 @@ pub struct MapState {
     pub missing_structure: Option<Fitted>,
 }
 
+/// In the 3D view, the deck of a generated bridge or else the ground, under the pointer.
+fn pointed_surface(run: &EditorRun<'_>, frame: &ViewFrame, pointer: Pos2) -> Option<DVec3> {
+    if !frame.viewpoint.is_tilted {
+        return None;
+    }
+    let editor = run.editor;
+    let objects = &editor.content().scenery.objects;
+    let decks = objects.iter().filter_map(|object| {
+        let structure = object.structure.as_deref()?;
+        if !matches!(structure, Structure::Bridge(_)) {
+            return None;
+        }
+        let axes = StructureAxes::of(object, |place| height_of_shown_ground(editor, place));
+        let outline = outlines(structure).into_iter().next()?;
+        let corners: Vec<DVec3> = outline.iter().map(|corner| axes.world(*corner)).collect();
+        let height = corners.iter().map(|corner| corner.y).sum::<f64>() / corners.len() as f64;
+        let place = frame.at_height(pointer, height)?;
+        let corners: Vec<[f64; 2]> = corners.iter().map(|corner| [corner.x, -corner.z]).collect();
+        is_inside(&corners, place).then(|| world(place, height))
+    });
+    let ground = terrain_map::pointed_ground(editor, frame, pointer)
+        .map(|place| world(place, height_of_shown_ground(editor, place)));
+    let distance = |place: &DVec3| place.distance_squared(frame.camera.position);
+    decks
+        .chain(ground)
+        .min_by(|first, second| distance(first).total_cmp(&distance(second)))
+}
+
 impl MapState {
     pub fn new() -> Self {
         Self {
@@ -147,7 +179,10 @@ impl MapState {
             let steps = ui.input(|input| input.smooth_scroll_delta().y) / POINTS_PER_STEP;
             if steps != 0.0 {
                 let factor = ZOOM_PER_STEP.powf(-f64::from(steps));
-                run.view.viewpoint.zoom(frame, factor, pointer);
+                match pointed_surface(run, frame, pointer) {
+                    Some(place) => run.view.viewpoint.zoom_towards(frame, factor, place),
+                    None => run.view.viewpoint.zoom(frame, factor, pointer),
+                }
             }
             if run.view.tool != Tool::Select {
                 ui.ctx().set_cursor_icon(CursorIcon::Crosshair);

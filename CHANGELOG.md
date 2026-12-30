@@ -15,6 +15,7 @@ First version, being tested.
 - The route editor works by tiles and only loads a few kilometres around the camera: on 196 km with 356,000 buildings, no tool freezes the screen any more.
 - Editor: buildings, objects and paths stand on the ground everywhere on a route made of several imports, not only in the last one.
 - Contour lines of the editor are thin, grey and hidden behind the relief.
+- The 3D view of the editor comes up to 2 m from what the pointer shows, bridges included.
 - Photo mode.
 - Full-screen dark menu: choice of the line, then of the trip on a map that pans and zooms, with the track, the platform and the door side of every station.
 - Detailed Z 27500, about 919,000 triangles outside and in the saloon, and a cab of about 225,000, with textures painted for it.
