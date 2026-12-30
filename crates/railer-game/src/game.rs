@@ -30,7 +30,7 @@ use railer_play::platform_furniture::PlatformFurniture;
 use railer_play::settings::UserSettings;
 use railer_play::signal_scenery::{SignalScenery, SignalledTrack, show_light};
 use railer_play::simulation::{PlacedVehicle, Simulation, TrainRequest};
-use railer_play::sound_state::{Bell, Listener, RainAround, SoundState};
+use railer_play::sound_state::{Bell, Listener, RainAround, SOUNDING_TRAIN_DISTANCE, SoundState};
 use railer_play::streaming::{Streaming, Viewer, Way};
 use railer_play::trip_request::{
     DEFAULT_START_TIME, TripRequest, format_clock_time, parse_clock_time,
@@ -49,6 +49,8 @@ use railer_scenery::vegetation::{Air, MovingVehicle};
 const MAXIMUM_FRAME_TIME: Duration = Duration::from_millis(100);
 /// Height of the sun, as the vertical part of its direction, below which the desk needs lighting.
 const DUSK_SUN_HEIGHT: f32 = 0.0;
+/// Metres the camera may move in one frame before the trains around it are placed again.
+const VIEWER_JUMP_DISTANCE: f64 = 500.0;
 /// Metres in front of the camera, where the darkness of the place is looked for.
 const DARKNESS_DISTANCES: [f64; 3] = [0.0, 12.0, 24.0];
 /// Wide open: with a usual lens, nothing else would show at the size of a train.
@@ -348,7 +350,9 @@ impl GameState {
         if self.screen != Screen::Photo && self.restore_after_photo() {
             self.cameras.restart_image();
         }
-        let placed_vehicles = self.simulation.place_vehicles();
+        // The camera of the previous frame: that of this one follows the placed vehicles.
+        let viewer = self.scene.camera.position;
+        let mut placed_vehicles = self.simulation.place_vehicles(viewer);
         let targets = CameraTargets {
             simulation: &self.simulation,
             placed_vehicles: &placed_vehicles,
@@ -375,6 +379,9 @@ impl GameState {
         {
             let track = &self.simulation.world.track;
             run.place_camera(&mut self.scene.camera, &trip.path, track);
+        }
+        if self.scene.camera.position.distance(viewer) > VIEWER_JUMP_DISTANCE {
+            placed_vehicles = self.simulation.place_vehicles(self.scene.camera.position);
         }
         self.choose_lens();
         self.follow_detail_focus(is_cut, elapsed);
@@ -627,7 +634,7 @@ impl GameState {
         };
         let vehicles = self
             .simulation
-            .place_vehicles()
+            .place_vehicles(self.scene.camera.position)
             .iter()
             .filter_map(|placed| {
                 let wheelsets = &placed.placement.wheelsets;
@@ -849,7 +856,7 @@ impl GameState {
                 .map_or(1.0, |body| sky_openness(body.position)),
         };
         let news = self.simulation.take_news();
-        self.sound.bells = list_bells(&self.simulation);
+        self.sound.bells = list_bells(&self.simulation, listener.position);
         self.sound.update(
             &mut self.simulation,
             placed_vehicles,
@@ -1131,10 +1138,11 @@ impl GameState {
     }
 }
 
-fn list_bells(simulation: &Simulation) -> Vec<Bell> {
+fn list_bells(simulation: &Simulation, listener: DVec3) -> Vec<Bell> {
     let crossings = simulation.world.level_crossings.iter();
     crossings
         .filter(|crossing| crossing.is_bell_ringing())
+        .filter(|crossing| crossing.position.distance(listener) <= SOUNDING_TRAIN_DISTANCE)
         .map(|crossing| Bell {
             crossing: crossing.id,
             position: crossing.position,

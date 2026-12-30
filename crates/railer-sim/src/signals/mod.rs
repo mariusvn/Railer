@@ -1,19 +1,24 @@
 //! Signals, block sections, routes and switches. See docs/SIGNALS.md.
 
+pub mod dispatcher;
 mod followed_train;
 mod interlocking;
 mod places;
 mod sections;
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use crate::format::signalling::{Aspect, AspectIndex, SignallingFile};
-use crate::format::track::{NodeId, SegmentId, SignId, SignalId};
+use crate::format::track::{NodeId, SegmentId, SignId, SignalId, SignalKind};
 use crate::track::{Path, Track};
 use crate::train::{Train, TrainId};
 use crate::world::Event;
+use dispatcher::{Dispatcher, TrainPosition};
+use followed_train::FollowedTrain;
 use interlocking::Interlocking;
 use places::TracksidePlaces;
+use sections::Sections;
 
 /// Of a signal without rules.
 static UNLIT: Aspect = Aspect {
@@ -83,11 +88,27 @@ pub struct BlockStretch {
     pub end_distance: f64,
 }
 
+/// The order of the trains at one time, with what never changes on the line.
+pub(crate) struct DispatchSnapshot {
+    sections: Arc<Sections>,
+    signals: Arc<TracksidePlaces<usize>>,
+    kinds: Arc<[SignalKind]>,
+    pub dispatcher: Dispatcher,
+}
+
+impl DispatchSnapshot {
+    pub fn way_along(&self, path: Path) -> FollowedTrain {
+        FollowedTrain::from_path(path, &self.sections, &self.signals, |signal| {
+            self.kinds[signal]
+        })
+    }
+}
+
 pub struct Signalling {
     signal_ids: Vec<SignalId>,
     signal_indices: HashMap<SignalId, usize>,
     /// Indices of signals, in the order of the track file.
-    signals: TracksidePlaces<usize>,
+    signals: Arc<TracksidePlaces<usize>>,
     signs: TracksidePlaces<SignId>,
     /// Missing without rules or without signals: nothing is lit and no switch moves.
     interlocking: Option<Interlocking>,
@@ -117,7 +138,7 @@ impl Signalling {
                 .filter(|_| !signal_ids.is_empty())
                 .map(|rules| Interlocking::new(track, &signals, rules)),
             signal_ids,
-            signals,
+            signals: Arc::new(signals),
             signs: TracksidePlaces::new(track, signs),
         }
     }
@@ -179,14 +200,62 @@ impl Signalling {
             .is_none_or(|interlocking| interlocking.may_depart(id))
     }
 
+    /// Whether trains wait for their turn, rather than take their ways as these get free.
+    pub fn is_dispatching(&self) -> bool {
+        self.dispatcher().is_some()
+    }
+
+    /// Without signals there is nothing to dispatch.
+    pub(crate) fn start_dispatching(&mut self, clock_seconds: f64) {
+        if let Some(interlocking) = &mut self.interlocking {
+            interlocking.start_dispatching(clock_seconds);
+        }
+    }
+
+    pub(crate) fn dispatcher(&self) -> Option<&Dispatcher> {
+        self.interlocking.as_ref()?.dispatcher()
+    }
+
+    pub(crate) fn change_order(&mut self) -> Option<&mut Dispatcher> {
+        self.interlocking.as_mut()?.change_order()
+    }
+
+    /// What the planning needs, as it is now. Missing without signals or without a dispatcher.
+    pub(crate) fn snapshot(&self) -> Option<DispatchSnapshot> {
+        let interlocking = self.interlocking.as_ref()?;
+        Some(DispatchSnapshot {
+            sections: Arc::clone(interlocking.sections()),
+            signals: Arc::clone(&self.signals),
+            kinds: Arc::clone(interlocking.kinds()),
+            dispatcher: interlocking.dispatcher()?.clone(),
+        })
+    }
+
+    /// See `Interlocking::positions`.
+    pub(crate) fn positions(
+        &self,
+        trains: &BTreeMap<TrainId, Train>,
+    ) -> BTreeMap<TrainId, (TrainPosition, usize)> {
+        self.interlocking
+            .as_ref()
+            .map(|interlocking| interlocking.positions(trains))
+            .unwrap_or_default()
+    }
+
+    /// The train that keeps this one from its next route, and where along its path.
+    pub fn waits_for(&self, id: TrainId) -> Option<(TrainId, f64)> {
+        self.interlocking.as_ref()?.waits_for(id)
+    }
+
     pub(crate) fn step(
         &mut self,
         track: &Track,
         trains: &BTreeMap<TrainId, Train>,
+        clock_seconds: f64,
         events: &mut Vec<Event>,
     ) {
         if let Some(interlocking) = &mut self.interlocking {
-            interlocking.step(track, &self.signals, trains, events);
+            interlocking.step(track, &self.signals, trains, clock_seconds, events);
         }
     }
 

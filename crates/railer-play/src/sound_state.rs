@@ -4,6 +4,7 @@
 //! World axes: X east, Y up, Z south, in metres. Everything is interpolated between two simulation
 //! steps, like the image.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use glam::{DVec3, Quat};
@@ -28,13 +29,18 @@ const WIPED_DRYING_SECONDS: f64 = 5.0;
 const DRYING_SECONDS: f64 = 60.0;
 /// Of wipers that turn round, in sweeps per second: only parked ones have none.
 const LEAST_WIPER_SPEED: f64 = 0.01;
+/// Metres from the listener, beyond which another train than the player's is not heard.
+pub const SOUNDING_TRAIN_DISTANCE: f64 = 1_500.0;
+/// Besides the player's.
+const MOST_OTHER_SOUNDING_TRAINS: usize = 3;
 
 #[derive(Debug, Default, Serialize)]
 pub struct SoundState {
     /// In a menu, or stopped through the control API: nothing moves, and nothing should be heard.
     pub is_paused: bool,
     pub listener: Listener,
-    /// Of every train, each from its front to its rear. Empty outside a trip.
+    /// Of the player's train first, then of the nearest ones, each from its front to its rear. Empty
+    /// outside a trip.
     pub vehicles: Vec<VehicleSound>,
     /// Of the player's train, like the two values below.
     pub horn: Option<HornTone>,
@@ -205,24 +211,33 @@ impl SoundState {
         self.is_paused = is_paused;
         self.listener = listener;
         self.events.clear();
-        self.events
-            .extend(news.axle_crossings.into_iter().map(SoundEvent::AxleCrossed));
 
         let elapsed_seconds = simulation.elapsed_seconds() - self.simulated_seconds;
         self.simulated_seconds = simulation.elapsed_seconds();
+        let player = simulation.player_train_id();
         // What the other cab reads did not just change.
         let leading_end = simulation.player_train().map(Train::leading_end);
         if self.leading_end != leading_end {
             self.leading_end = leading_end;
-            self.vehicles.clear();
+            self.vehicles
+                .retain(|vehicle| Some(vehicle.train) != player);
         }
         // What is already on when a trip starts did not just change.
-        let is_first_frame = self.vehicles.is_empty();
-        let mut previous_vehicles = std::mem::take(&mut self.vehicles).into_iter();
+        let is_first_frame = !self
+            .vehicles
+            .iter()
+            .any(|vehicle| Some(vehicle.train) == player);
+        let mut previous_vehicles: BTreeMap<(TrainId, usize), VehicleSound> =
+            std::mem::take(&mut self.vehicles)
+                .into_iter()
+                .map(|vehicle| ((vehicle.train, vehicle.vehicle_index), vehicle))
+                .collect();
+        let sounding_trains = sounding_trains(simulation, placed_vehicles, listener.position);
         for placed in placed_vehicles {
-            let previous = previous_vehicles.next().filter(|previous| {
-                previous.train == placed.train && previous.vehicle_index == placed.vehicle_index
-            });
+            if !sounding_trains.contains(&placed.train) {
+                continue;
+            }
+            let previous = previous_vehicles.remove(&(placed.train, placed.vehicle_index));
             let sent_events = simulation
                 .world
                 .trains
@@ -231,8 +246,8 @@ impl SoundState {
                 .unwrap_or_default();
             let mut vehicle =
                 describe_vehicle(simulation, placed, previous.as_ref(), elapsed_seconds);
-            // What a train sent before the first frame of a trip is not heard.
-            if !is_first_frame {
+            // What a train sent before it could be heard is not heard.
+            if previous.is_some() {
                 vehicle.events = sent_events
                     .into_iter()
                     .filter_map(|event| vehicle.names.events.get(event).cloned())
@@ -272,6 +287,14 @@ impl SoundState {
             self.vehicles.push(vehicle);
         }
 
+        let heard_crossings = news
+            .axle_crossings
+            .into_iter()
+            .filter(|crossing| sounding_trains.contains(&crossing.train));
+        self.events
+            .extend(heard_crossings.map(SoundEvent::AxleCrossed));
+
+        let first_own_event = self.events.len();
         let horn = simulation
             .player_train()
             .and_then(|train| train.controls().horn);
@@ -306,7 +329,7 @@ impl SoundState {
         }
         self.follow_safety_systems(simulation.player_train(), news.is_signal_repeated);
         if is_first_frame {
-            self.events.clear();
+            self.events.truncate(first_own_event);
         }
     }
 }
@@ -369,6 +392,31 @@ impl RainSound {
         self.windscreen_water = (self.windscreen_water * water_left).max(self.on_train);
         has_turned
     }
+}
+
+/// The player's train, then the nearest ones within hearing.
+fn sounding_trains(
+    simulation: &Simulation,
+    placed_vehicles: &[PlacedVehicle],
+    listener: DVec3,
+) -> Vec<TrainId> {
+    let player = simulation.player_train_id();
+    let mut others: Vec<(f64, TrainId)> = placed_vehicles
+        .chunk_by(|first, second| first.train == second.train)
+        .map(|vehicles| vehicles[0].train)
+        .filter(|&id| Some(id) != player)
+        .filter_map(|id| {
+            let train = simulation.world.trains.get(&id)?;
+            Some((simulation.distance_to_train(train, listener), id))
+        })
+        .filter(|&(distance, _)| distance <= SOUNDING_TRAIN_DISTANCE)
+        .collect();
+    others.sort_by(|first, second| first.0.total_cmp(&second.0));
+    others.truncate(MOST_OTHER_SOUNDING_TRAINS);
+    player
+        .into_iter()
+        .chain(others.into_iter().map(|(_, id)| id))
+        .collect()
 }
 
 fn describe_vehicle(

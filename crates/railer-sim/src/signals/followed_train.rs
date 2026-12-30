@@ -75,7 +75,16 @@ impl FollowedTrain {
         signals: &TracksidePlaces<usize>,
         kind_of: impl Fn(usize) -> SignalKind,
     ) -> Self {
-        let path = train.travel_path().clone();
+        Self::from_path(train.travel_path().clone(), sections, signals, kind_of)
+    }
+
+    /// Of a train that is not on the track yet, or only as a plan.
+    pub fn from_path(
+        path: Path,
+        sections: &Sections,
+        signals: &TracksidePlaces<usize>,
+        kind_of: impl Fn(usize) -> SignalKind,
+    ) -> Self {
         let signals: Vec<MetSignal> = signals
             .between(&path, f64::NEG_INFINITY, path.length())
             .map(|(signal, distance)| MetSignal {

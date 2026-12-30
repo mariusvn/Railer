@@ -3,7 +3,9 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::sync::Arc;
 
+use super::dispatcher::{Dispatcher, TrainPosition};
 use super::followed_train::{FollowedTrain, Route};
 use super::places::TracksidePlaces;
 use super::sections::{Branch, MetSection, Sections};
@@ -14,7 +16,7 @@ use crate::format::signalling::{
 use crate::format::track::{NodeId, Side, Signal, SignalId, SignalKind, SignalMount};
 use crate::track::{DirectedSegment, Direction, Track};
 use crate::train::{Train, TrainId};
-use crate::world::{Event, STEP_SECONDS};
+use crate::world::{Event, STANDSTILL_SPEED, STEP_SECONDS};
 
 pub struct Interlocking {
     pub rules: SignallingFile,
@@ -22,7 +24,9 @@ pub struct Interlocking {
     pub shown_aspects: Vec<AspectIndex>,
     /// In the same order.
     signals: Vec<SignalSettings>,
-    sections: Sections,
+    sections: Arc<Sections>,
+    /// In the order of the track file.
+    kinds: Arc<[SignalKind]>,
     /// In the order of `Sections::switches`.
     switches: Vec<SwitchState>,
     trains: BTreeMap<TrainId, FollowedTrain>,
@@ -34,6 +38,9 @@ pub struct Interlocking {
     way_positions: Vec<SwitchPosition>,
     /// Those the shown aspects were chosen from.
     blocks: Vec<Block>,
+    /// Gives each section an order of trains. Missing when they take their ways as these get free.
+    dispatcher: Option<Dispatcher>,
+    is_order_changed: bool,
 }
 
 struct SignalSettings {
@@ -136,14 +143,17 @@ impl Interlocking {
                 };
                 sections.switches.len()
             ],
-            sections,
+            sections: Arc::new(sections),
+            kinds: track.signals().iter().map(|signal| signal.kind).collect(),
             trains: BTreeMap::new(),
             is_run_past: vec![false; track.signals().len()],
             ways: Vec::new(),
             way_positions: Vec::new(),
             blocks: Vec::new(),
+            dispatcher: None,
+            is_order_changed: false,
         };
-        interlocking.way_positions = interlocking.positions();
+        interlocking.way_positions = interlocking.switch_positions();
         interlocking.ways = interlocking.all_ways(track, places);
         interlocking.choose_aspects(track, places);
         interlocking
@@ -154,12 +164,14 @@ impl Interlocking {
         track: &Track,
         places: &TracksidePlaces<usize>,
         trains: &BTreeMap<TrainId, Train>,
+        clock_seconds: f64,
         events: &mut Vec<Event>,
     ) {
-        let have_trains_moved = self.follow_trains(track, places, trains);
+        let have_trains_moved = self.follow_trains(track, places, trains, clock_seconds);
         let have_switches_moved = self.move_switches(events);
-        if have_trains_moved || have_switches_moved {
-            self.request_routes();
+        if have_trains_moved || have_switches_moved || self.is_order_changed {
+            self.is_order_changed = false;
+            self.request_routes(clock_seconds);
             self.lock_routes(events);
             self.choose_aspects(track, places);
         }
@@ -190,14 +202,119 @@ impl Interlocking {
         self.trains.get(&id).is_none_or(|train| train.may_depart)
     }
 
+    pub fn sections(&self) -> &Arc<Sections> {
+        &self.sections
+    }
+
+    pub fn kinds(&self) -> &Arc<[SignalKind]> {
+        &self.kinds
+    }
+
+    pub fn dispatcher(&self) -> Option<&Dispatcher> {
+        self.dispatcher.as_ref()
+    }
+
+    /// Its changes count from the next step on.
+    pub fn change_order(&mut self) -> Option<&mut Dispatcher> {
+        self.is_order_changed = true;
+        self.dispatcher.as_mut()
+    }
+
+    /// From now on no train gets a way before its turn. They all stay where they are until then.
+    pub fn start_dispatching(&mut self, clock_seconds: f64) {
+        let mut dispatcher = Dispatcher::new(self.sections.count);
+        for (&id, train) in &mut self.trains {
+            train.may_depart = false;
+            train.routes.clear();
+            dispatcher.stand(id, train, clock_seconds);
+        }
+        self.dispatcher = Some(dispatcher);
+        self.is_order_changed = true;
+    }
+
+    /// Of the trains that the dispatcher follows, with one past the last section that each holds.
+    pub fn positions(
+        &self,
+        trains: &BTreeMap<TrainId, Train>,
+    ) -> BTreeMap<TrainId, (TrainPosition, usize)> {
+        self.trains
+            .iter()
+            .filter_map(|(&id, followed)| {
+                let train = trains.get(&id)?;
+                let position = TrainPosition {
+                    front_distance: train.front_distance(),
+                    rear_distance: train.rear_distance(),
+                    first_axle_distance: train.front_distance() - train.front_overhang(),
+                    is_standing: train.speed().abs() < STANDSTILL_SPEED,
+                };
+                let held_end = followed.held_sections().max().map_or(0, |last| last + 1);
+                Some((id, (position, held_end)))
+            })
+            .collect()
+    }
+
+    /// The train that keeps this one from its next route, and where along its path.
+    pub fn waits_for(&self, id: TrainId) -> Option<(TrainId, f64)> {
+        let train = self.trains.get(&id)?;
+        // One that is in its way, though it has its route: it passed a closed signal.
+        let held_end = train.held_sections().max().map_or(0, |last| last + 1);
+        let in_the_way = (train.front_section + 1..held_end).find_map(|index| {
+            let held = &train.sections[index];
+            self.trains.iter().find_map(|(&other, occupier)| {
+                let is_there = occupier.sections[occupier.rear_section..=occupier.front_section]
+                    .iter()
+                    .any(|met| met.section == held.section && met.is_forward != held.is_forward);
+                (other != id && is_there).then_some((other, held.start_distance))
+            })
+        });
+        if in_the_way.is_some() {
+            return in_the_way;
+        }
+        let sections = if train.may_depart {
+            let entry = self.next_entry(train)?;
+            train.route_from(entry).sections
+        } else {
+            train.front_section + 1..train.first_section_after_protected_signal()
+        };
+        if let Some(dispatcher) = &self.dispatcher
+            && let Some((other, section)) = dispatcher.first_ahead(id, train, sections.clone())
+        {
+            let met = train.sections[sections]
+                .iter()
+                .find(|met| met.section == section);
+            return Some((
+                other,
+                met.map_or(train.front_distance, |met| met.start_distance),
+            ));
+        }
+        sections.into_iter().find_map(|index| {
+            let wanted = &train.sections[index];
+            self.trains
+                .iter()
+                .find(|&(&other, holder)| {
+                    other != id
+                        && holder
+                            .held_sections()
+                            .any(|held| holder.sections[held].section == wanted.section)
+                })
+                .map(|(&other, _)| (other, wanted.start_distance))
+        })
+    }
+
     /// Returns whether any train changed section, or met a new signal.
     fn follow_trains(
         &mut self,
         track: &Track,
         places: &TracksidePlaces<usize>,
         trains: &BTreeMap<TrainId, Train>,
+        clock_seconds: f64,
     ) -> bool {
         let followed_count = self.trains.len();
+        if let Some(dispatcher) = &mut self.dispatcher {
+            for &id in self.trains.keys().filter(|id| !trains.contains_key(id)) {
+                dispatcher.forget(id);
+            }
+        }
         self.trains.retain(|id, _| trains.contains_key(id));
         let mut has_changed = self.trains.len() != followed_count;
         for (&id, train) in trains {
@@ -215,6 +332,12 @@ impl Interlocking {
                 && previous.has_new_trip(track, train)
             {
                 followed.take_over(previous);
+            }
+            if let Some(dispatcher) = &mut self.dispatcher {
+                followed.may_depart = false;
+                if !dispatcher.knows(id, &followed.path) {
+                    dispatcher.stand(id, &followed, clock_seconds);
+                }
             }
             self.trains.insert(id, followed);
             has_changed = true;
@@ -241,9 +364,22 @@ impl Interlocking {
         has_changed
     }
 
-    fn request_routes(&mut self) {
+    fn request_routes(&mut self, clock_seconds: f64) {
+        if let Some(dispatcher) = &mut self.dispatcher {
+            for (&id, train) in &self.trains {
+                dispatcher.follow(id, train, clock_seconds);
+            }
+        }
+        // A way that one train gets may bring the turn of another one.
+        while self.request_routes_once(clock_seconds) && self.dispatcher.is_some() {}
+    }
+
+    /// Returns whether any train got something.
+    fn request_routes_once(&mut self, clock_seconds: f64) -> bool {
+        let mut has_given = false;
         let ids: Vec<TrainId> = self.trains.keys().copied().collect();
         for id in ids {
+            let could_depart = self.may_depart(id);
             self.give_permission_to_depart(id);
             self.set_switches_without_route(id);
             while let Some(route) = self.next_route(id) {
@@ -263,11 +399,37 @@ impl Interlocking {
                     let place = train.routes.partition_point(|set| set.entry < route.entry);
                     train.routes.insert(place, route);
                 }
+                has_given = true;
             }
+            has_given |= self.may_depart(id) != could_depart;
             if let Some(train) = self.trains.get_mut(&id) {
                 train.is_new = false;
+                if let Some(dispatcher) = &mut self.dispatcher {
+                    dispatcher.hold(id, train, train.held_sections(), clock_seconds);
+                }
             }
         }
+        has_given
+    }
+
+    /// The first protected signal ahead without a route, as far as routes are asked.
+    fn next_entry(&self, train: &FollowedTrain) -> Option<usize> {
+        let end = train
+            .destination
+            .map_or(train.horizon, |destination| destination.min(train.horizon));
+        (train.next_signal..end).find(|&index| {
+            train.signals[index].is_protected()
+                && !train
+                    .routes
+                    .iter()
+                    .any(|route| (route.entry..route.end).contains(&index))
+        })
+    }
+
+    fn has_turn(&self, id: TrainId, sections: Range<usize>) -> bool {
+        self.dispatcher
+            .as_ref()
+            .is_none_or(|dispatcher| dispatcher.has_turn(id, &self.trains[&id], sections))
     }
 
     /// The nearest one that the train needs and does not have yet, if nothing prevents it.
@@ -276,19 +438,11 @@ impl Interlocking {
         if !train.may_depart {
             return None;
         }
-        let end = train
-            .destination
-            .map_or(train.horizon, |destination| destination.min(train.horizon));
-        let entry = (train.next_signal..end).find(|&index| {
-            train.signals[index].is_protected()
-                && !train
-                    .routes
-                    .iter()
-                    .any(|route| (route.entry..route.end).contains(&index))
-        })?;
+        let entry = self.next_entry(train)?;
         let route = train.route_from(entry);
-        self.is_way_available(id, route.sections.clone(), entry + 1)
-            .then_some(route)
+        (self.has_turn(id, route.sections.clone())
+            && self.is_way_available(id, route.sections.clone(), entry + 1))
+        .then_some(route)
     }
 
     /// Exclusive up to the first signal of any kind but shunting, from `first_signal` on.
@@ -316,7 +470,8 @@ impl Interlocking {
             return;
         }
         let way = train.front_section + 1..train.first_section_after_protected_signal();
-        let may_depart = self.is_way_available(id, way, train.next_signal);
+        let may_depart =
+            self.has_turn(id, way.clone()) && self.is_way_available(id, way, train.next_signal);
         if let Some(train) = self.trains.get_mut(&id) {
             train.may_depart = may_depart;
         }
@@ -436,7 +591,7 @@ impl Interlocking {
         (section_states, is_route_locked, is_run_past)
     }
 
-    fn positions(&self) -> Vec<SwitchPosition> {
+    fn switch_positions(&self) -> Vec<SwitchPosition> {
         self.switches.iter().map(|switch| switch.position).collect()
     }
 
@@ -446,7 +601,7 @@ impl Interlocking {
         places: &TracksidePlaces<usize>,
         previous_run_past: &[bool],
     ) {
-        let positions = self.positions();
+        let positions = self.switch_positions();
         if positions == self.way_positions && previous_run_past == self.is_run_past {
             return;
         }
@@ -509,11 +664,7 @@ impl Interlocking {
 
     /// Computes everything again, to check what was kept.
     #[cfg(test)]
-    pub fn assert_matches_full_computation(
-        &self,
-        track: &Track,
-        places: &TracksidePlaces<usize>,
-    ) {
+    pub fn assert_matches_full_computation(&self, track: &Track, places: &TracksidePlaces<usize>) {
         let (section_states, is_route_locked, is_run_past) = self.train_states();
         assert_eq!(self.is_run_past, is_run_past);
         let ways = self.all_ways(track, places);
@@ -640,12 +791,7 @@ impl Interlocking {
             })
     }
 
-    fn block_way(
-        &self,
-        track: &Track,
-        places: &TracksidePlaces<usize>,
-        signal: usize,
-    ) -> BlockWay {
+    fn block_way(&self, track: &Track, places: &TracksidePlaces<usize>, signal: usize) -> BlockWay {
         let way = self.way_after(track, places, signal, |next| self.is_run_past[next]);
         let mut sections = Vec::new();
         let mut length = 0.0;

@@ -115,7 +115,8 @@ impl AiDriver {
             return;
         }
         self.steps_since_decision = 0;
-        if train.safety_stop().is_some() && train.position(controls::SAFETY_ISOLATION) == Some(0.0) {
+        if train.safety_stop().is_some() && train.position(controls::SAFETY_ISOLATION) == Some(0.0)
+        {
             // A refusal changes nothing, and the next decision asks again.
             let _ = train.move_control(controls::SAFETY_ISOLATION, 1.0);
         }
@@ -220,7 +221,13 @@ impl AiDriver {
         let _ = train.set_controls(&orders);
     }
 
-    fn drive(&mut self, train: &mut Train, trip: &Trip, signalling: &Signalling, clock_seconds: f64) {
+    fn drive(
+        &mut self,
+        train: &mut Train,
+        trip: &Trip,
+        signalling: &Signalling,
+        clock_seconds: f64,
+    ) {
         let speed = train.speed();
         let front = train.front_distance();
         let Some(stop) = trip.stops.get(self.stop_index) else {
@@ -255,16 +262,14 @@ impl AiDriver {
             if let Some(limit) = section.value
                 && section.start_distance > front
             {
-                allowed.approach(
-                    (limit - SPEED_MARGIN) / 3.6,
-                    section.start_distance - front,
-                );
+                allowed.approach((limit - SPEED_MARGIN) / 3.6, section.start_distance - front);
             }
         }
         allowed.approach(0.0, stop.end_distance - STOP_AIM - front);
 
         let mut is_held_by_signal = false;
-        if let Some((_, distance)) = closed_signal_ahead(signalling, train.travel_path(), front, speed)
+        if let Some((_, distance)) =
+            closed_signal_ahead(signalling, train.travel_path(), front, speed)
         {
             is_held_by_signal = allowed.approach(0.0, distance - SIGNAL_AIM);
             if speed > WALKING_SPEED

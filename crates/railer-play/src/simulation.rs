@@ -42,6 +42,8 @@ use railer_renderer::{ModelSink, ModelSummary, Renderer, read_model_file};
 const MAXIMUM_STEPS_PER_FRAME: u32 = 20;
 /// In place of the number of a vehicle, in the identifiers of the instances of the cab.
 const CAB_VEHICLE_INDEX: usize = 0xFFFF;
+/// Metres from the viewer to the nearest end of a train, beyond which it is not placed.
+const DRAWN_TRAIN_DISTANCE: f64 = 4_000.0;
 const GRAVITY: f64 = 9.81;
 /// Kilometres per hour, for the times of a train that does not say its own. Estimated.
 const UNKNOWN_MAXIMUM_SPEED: f64 = 100.0;
@@ -642,10 +644,16 @@ impl Simulation {
         }
     }
 
+    /// Empty, so silent, for a train whose vehicles were not labelled.
     pub fn sound_set(&self, placed: &PlacedVehicle) -> &str {
-        &self.vehicle_labels[&placed.train][placed.vehicle_index]
-            .files
-            .sound_set
+        self.label(placed)
+            .map_or("", |label| label.files.sound_set.as_str())
+    }
+
+    fn label(&self, placed: &PlacedVehicle) -> Option<&VehicleLabel> {
+        self.vehicle_labels
+            .get(&placed.train)?
+            .get(placed.vehicle_index)
     }
 
     /// Of the leading vehicle of the player's train.
@@ -740,11 +748,36 @@ impl Simulation {
         speed * delay_seconds + speed.powi(2) / (2.0 * deceleration)
     }
 
-    /// Between the last two steps, so that movement stays smooth at any frame rate.
-    pub fn place_vehicles(&self) -> Vec<PlacedVehicle> {
+    /// From a place to the nearest end of a train, in metres.
+    pub fn distance_to_train(&self, train: &Train, place: DVec3) -> f64 {
+        let (Some(first), Some(last)) = (train.vehicles.first(), train.vehicles.last()) else {
+            return f64::INFINITY;
+        };
+        let progress = self.step_progress();
+        let [front, rear] = [
+            first.interpolated_front_distance(progress),
+            last.interpolated_front_distance(progress) - last.shape.length,
+        ]
+        .map(|distance| {
+            let pose = train.body_path().pose_at(&self.world.track, distance);
+            pose.position.distance(place)
+        });
+        front.min(rear)
+    }
+
+    /// Between the last two steps, so that movement stays smooth at any frame rate. The player's
+    /// train comes first, wherever it is. The others only when near the viewer.
+    pub fn place_vehicles(&self, viewer: DVec3) -> Vec<PlacedVehicle> {
         let progress = self.step_progress();
         let mut placed_vehicles = Vec::new();
-        for (&train_id, train) in &self.world.trains {
+        let player_train = self
+            .player_train_id
+            .and_then(|id| self.world.trains.get_key_value(&id));
+        let other_trains = self.world.trains.iter().filter(|&(&id, train)| {
+            Some(id) != self.player_train_id
+                && self.distance_to_train(train, viewer) <= DRAWN_TRAIN_DISTANCE
+        });
+        for (&train_id, train) in player_train.into_iter().chain(other_trains) {
             for (vehicle_index, vehicle) in train.vehicles.iter().enumerate() {
                 let front_distance = vehicle.interpolated_front_distance(progress);
                 placed_vehicles.push(PlacedVehicle {
@@ -776,7 +809,7 @@ impl Simulation {
         let mut poses = Vec::new();
         for placed in placed_vehicles {
             let vehicle_index = placed.vehicle_index;
-            let Some(rig) = &self.vehicle_labels[&placed.train][vehicle_index].rig else {
+            let Some(rig) = self.label(placed).and_then(|label| label.rig.as_ref()) else {
                 continue;
             };
             let train = &self.world.trains[&placed.train];

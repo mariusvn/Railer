@@ -3,9 +3,10 @@
 use anyhow::{Context, ensure};
 
 use crate::format::track::PlatformId;
-use crate::timetable::{PlatformTime, RunningSettings, plan};
+use crate::planning::{PlannedTrain, TripRequest};
+use crate::timetable::PlatformTime;
 use crate::train::{Handling, TrainId, is_same_place};
-use crate::trip::{StandingTrain, Trip};
+use crate::trip::Trip;
 use crate::world::World;
 
 pub struct PlannedTrip {
@@ -14,11 +15,12 @@ pub struct PlannedTrip {
     pub front_distance: f64,
     pub needs_cab_change: bool,
     pub times: Vec<PlatformTime>,
+    pub(crate) maximum_speed_kilometres_per_hour: f64,
 }
 
 impl World {
-    /// Looks both ways from where the train stands and takes the cheaper one; the present direction
-    /// when they are equal.
+    /// To the platform that can be reached first when the line has a dispatcher, to the nearest one
+    /// otherwise.
     pub fn plan_next_trip(
         &self,
         id: TrainId,
@@ -27,47 +29,18 @@ impl World {
         maximum_speed_kilometres_per_hour: f64,
     ) -> anyhow::Result<PlannedTrip> {
         let train = self.trains.get(&id).context("there is no such train")?;
-        let path = train.travel_path();
-        let (front_distance, rear_distance) = (train.front_distance(), train.rear_distance());
-        let reversed = path.reversed();
-        let find =
-            |standing| Trip::find_onwards(&self.track, &standing, destinations, stations_between);
-        let ahead = find(StandingTrain {
-            path,
-            rear_distance,
-            front_distance,
-        });
-        let back = find(StandingTrain {
-            path: &reversed,
-            rear_distance: path.length() - front_distance,
-            front_distance: path.length() - rear_distance,
-        });
-        let has_other_cab = train.has_other_cab();
-        let (next, needs_cab_change) = match (ahead, back) {
-            (Ok(ahead), Ok(back))
-                if has_other_cab
-                    && back.trip.path.cost(&self.track) < ahead.trip.path.cost(&self.track) =>
-            {
-                (back, true)
-            }
-            (Ok(ahead), _) => (ahead, false),
-            (Err(_), Ok(back)) => {
-                ensure!(has_other_cab, "this train has no cab at its other end");
-                (back, true)
-            }
-            (Err(error), Err(_)) => return Err(error),
-        };
-        let settings = RunningSettings {
-            maximum_speed_kilometres_per_hour,
-            train_length: train.length(),
-        };
-        let times = plan(&next.trip, next.front_distance, &settings);
-        Ok(PlannedTrip {
-            trip: next.trip,
-            front_distance: next.front_distance,
-            needs_cab_change,
-            times,
-        })
+        self.planning().next_trip(
+            &PlannedTrain::of(id, train),
+            &TripRequest {
+                destinations: destinations.to_vec(),
+                stations_between: stations_between
+                    .iter()
+                    .map(|&station| station.to_owned())
+                    .collect(),
+                maximum_speed_kilometres_per_hour,
+                start_seconds: self.clock_seconds(),
+            },
+        )
     }
 
     /// Changes the cab first when the trip needs it. Nothing changes when it is refused.
@@ -77,21 +50,54 @@ impl World {
         plan: PlannedTrip,
         handling: Handling,
     ) -> anyhow::Result<()> {
+        let start_seconds = self.clock_seconds();
+        self.start_next_trip_from(id, plan, handling, start_seconds)
+    }
+
+    /// The same, for a train that leaves later, in seconds of the clock.
+    pub fn start_next_trip_from(
+        &mut self,
+        id: TrainId,
+        plan: PlannedTrip,
+        handling: Handling,
+        start_seconds: f64,
+    ) -> anyhow::Result<()> {
+        let train = self.trains.get(&id).context("there is no such train")?;
+        let path = train.travel_path();
+        // Checked before the change of cab: afterwards it is too late to refuse.
+        let is_in_place = if plan.needs_cab_change {
+            is_same_place(
+                &self.track,
+                (&path.reversed(), path.length() - train.rear_distance()),
+                (&plan.trip.path, plan.front_distance),
+            )
+        } else {
+            is_same_place(
+                &self.track,
+                (path, train.front_distance()),
+                (&plan.trip.path, plan.front_distance),
+            )
+        };
+        ensure!(
+            is_in_place,
+            "the train has moved since this trip was planned"
+        );
+        // The other trains went on since it was planned.
+        let found = if self.signalling.is_dispatching() {
+            let train = PlannedTrain::of(id, train);
+            let found = self.planning().run_of(&train, &plan, start_seconds);
+            Some(found.context("other trains now hold the way or the platform")?)
+        } else {
+            None
+        };
         if plan.needs_cab_change {
-            // Checked before the change: afterwards it is too late to refuse.
-            let train = self.trains.get(&id).context("there is no such train")?;
-            let path = train.travel_path();
-            ensure!(
-                is_same_place(
-                    &self.track,
-                    (&path.reversed(), path.length() - train.rear_distance()),
-                    (&plan.trip.path, plan.front_distance)
-                ),
-                "the train has moved since this trip was planned"
-            );
             self.change_cab(id, handling)?;
         }
-        self.give_trip(id, plan.trip, plan.front_distance)
+        self.give_trip(id, plan.trip, plan.front_distance)?;
+        if let Some(found) = found {
+            self.give_run(id, found);
+        }
+        Ok(())
     }
 }
 

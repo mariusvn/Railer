@@ -1,6 +1,7 @@
 //! Everything the simulation knows. Modules read and change it, and never call one another.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use anyhow::{Context, ensure};
 
@@ -11,6 +12,7 @@ use crate::level_crossing::LevelCrossing;
 use crate::modules::MODULES;
 use crate::signals::{Signalling, SwitchPosition};
 use crate::track::Track;
+use crate::traffic::Traffic;
 use crate::train::{Handling, Train, TrainId, is_same_place};
 use crate::trip::Trip;
 
@@ -55,12 +57,14 @@ pub enum Event {
 }
 
 pub struct World {
-    pub track: Track,
+    /// Shared with the thread that plans.
+    pub track: Arc<Track>,
     pub trains: BTreeMap<TrainId, Train>,
     /// What each train follows, if anything.
     pub trips: BTreeMap<TrainId, Trip>,
     /// The trains without one are driven from outside.
     pub ai_drivers: BTreeMap<TrainId, AiDriver>,
+    pub traffic: Traffic,
     /// Since midnight, when the world was made.
     pub start_seconds: f64,
     step_count: u64,
@@ -91,12 +95,13 @@ impl World {
 
     fn with(track: Track, signalling: Signalling) -> Self {
         Self {
-            track,
+            track: Arc::new(track),
             signalling,
             level_crossings: Vec::new(),
             trains: BTreeMap::new(),
             trips: BTreeMap::new(),
             ai_drivers: BTreeMap::new(),
+            traffic: Traffic::default(),
             start_seconds: 0.0,
             step_count: 0,
             rail_adhesion: DRY_RAIL_ADHESION,
@@ -113,6 +118,10 @@ impl World {
             module(self);
         }
         self.step_count += 1;
+    }
+
+    pub(crate) fn step_count(&self) -> u64 {
+        self.step_count
     }
 
     pub fn elapsed_seconds(&self) -> f64 {
@@ -192,5 +201,6 @@ impl World {
         self.trains.remove(&id);
         self.trips.remove(&id);
         self.ai_drivers.remove(&id);
+        self.traffic.expected_arrivals.remove(&id);
     }
 }

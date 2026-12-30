@@ -260,6 +260,7 @@ impl Cameras {
         let cars: Vec<TrackPose> = targets
             .placed_vehicles
             .iter()
+            .filter(|placed| Some(placed.train) == targets.simulation.player_train_id())
             .flat_map(|placed| placed.placement.bodies.iter().copied())
             .collect();
         let Some(last_car) = cars.len().checked_sub(1) else {

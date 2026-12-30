@@ -257,7 +257,7 @@ impl<B: Backend> Engine<B> {
         };
 
         let ear = self.follow_listener(state.listener, elapsed_seconds);
-        // shortcut: the player's train is the first one, until `SoundState` names it for AI traffic.
+        // `SoundState` puts the player's train first.
         let first_vehicle = state.vehicles.first();
         let is_powered = state.is_pantograph_raised && state.is_line_breaker_closed;
         let own_train = first_vehicle.map(|vehicle| OwnTrain {

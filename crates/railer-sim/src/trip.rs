@@ -315,6 +315,15 @@ impl Trip {
             .find(|stop| stop.end_distance > front_distance)
     }
 
+    /// Those whose end is still ahead, the origin aside.
+    pub fn stops_ahead(&self, front_distance: f64) -> &[PathPlatform] {
+        let origin_count = usize::from(self.starts_at_origin);
+        let passed = self
+            .stops
+            .partition_point(|stop| stop.end_distance <= front_distance);
+        &self.stops[passed.max(origin_count).min(self.stops.len())..]
+    }
+
     /// For a train that stands still.
     pub fn assess_stop(&self, rear_distance: f64, front_distance: f64) -> Option<StopAssessment> {
         let (stop_index, stop) = self.stops.iter().enumerate().find(|(_, stop)| {

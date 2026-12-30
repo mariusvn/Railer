@@ -96,14 +96,13 @@ impl ServicesFile {
             .iter()
             .enumerate()
             .flat_map(|(service_index, service)| {
-                service
-                    .departure_times(level)
-                    .into_iter()
-                    .map(move |(is_reversed, departure_seconds)| Departure {
+                service.departure_times(level).into_iter().map(
+                    move |(is_reversed, departure_seconds)| Departure {
                         service: service_index,
                         is_reversed,
                         departure_seconds,
-                    })
+                    },
+                )
             })
             .collect();
         departures.sort_by(|first, second| {
@@ -138,7 +137,8 @@ impl Service {
                 } else {
                     seconds
                 };
-                kept.into_iter().map(move |departure| (is_reversed, departure))
+                kept.into_iter()
+                    .map(move |departure| (is_reversed, departure))
             })
             .collect()
     }
@@ -202,7 +202,12 @@ impl Service {
         for hours in &self.busy_hours {
             let from = parse_clock("busy_hours: from", &hours.from)?;
             let to = parse_clock("busy_hours: to", &hours.to)?;
-            ensure!(from < to, "busy_hours: from {} is not before to {}", hours.from, hours.to);
+            ensure!(
+                from < to,
+                "busy_hours: from {} is not before to {}",
+                hours.from,
+                hours.to
+            );
             ensure_interval("busy_hours: interval_minutes", hours.interval_minutes)?;
         }
         Ok(())
@@ -219,7 +224,9 @@ fn parse_clock(name: &str, text: &str) -> anyhow::Result<f64> {
     let (hours, minutes) = text
         .split_once(':')
         .filter(|(hours, minutes)| is_digits(hours) && is_digits(minutes))
-        .and_then(|(hours, minutes)| Some((hours.parse::<u32>().ok()?, minutes.parse::<u32>().ok()?)))
+        .and_then(|(hours, minutes)| {
+            Some((hours.parse::<u32>().ok()?, minutes.parse::<u32>().ok()?))
+        })
         .with_context(|| format!("{name}: expected HH:MM, such as 06:00, got {text:?}"))?;
     ensure!(
         hours < 24 && minutes < 60,

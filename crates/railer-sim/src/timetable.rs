@@ -1,6 +1,7 @@
 //! The times of a trip, worked out before it starts.
 
 use crate::format::track::PlatformId;
+use crate::track::PathPlatform;
 use crate::trip::Trip;
 
 /// Average up to speed, in m/s². Estimated.
@@ -27,9 +28,8 @@ pub struct PlatformTime {
     pub is_stop: bool,
 }
 
-/// One per platform met from the front of the train on, in order, up to the last stop. The one the
-/// train stands at is not among them, even when its front is far from the end.
-pub fn plan(trip: &Trip, front_distance: f64, settings: &RunningSettings) -> Vec<PlatformTime> {
+/// The stops and the platforms ahead of a train, up to the last stop, the nearest first.
+fn ahead(trip: &Trip, front_distance: f64) -> (Vec<&PathPlatform>, Vec<&PathPlatform>) {
     let stops: Vec<_> = trip
         .stops
         .iter()
@@ -44,101 +44,187 @@ pub fn plan(trip: &Trip, front_distance: f64, settings: &RunningSettings) -> Vec
         })
         .collect();
     platforms.sort_by(|a, b| a.end_distance.total_cmp(&b.end_distance));
-    let Some(end_distance) = platforms
-        .last()
-        .map(|platform| platform.end_distance)
-        .into_iter()
-        .chain(stops.last().map(|stop| stop.end_distance))
-        .max_by(f64::total_cmp)
-    else {
-        return Vec::new();
-    };
+    (stops, platforms)
+}
 
-    // A limit holds from the moment the front enters it until the rear has left it.
-    let limits: Vec<(f64, f64, f64)> = trip
-        .speed_limits
-        .iter()
-        .filter_map(|section| {
-            let end = section.end_distance + settings.train_length;
-            section
-                .value
-                .map(|limit| (section.start_distance, end, limit))
-        })
-        .collect();
+/// Between two points, where the speed limit is constant.
+struct Stretch {
+    start_distance: f64,
+    end_distance: f64,
+    entry_speed: f64,
+    exit_speed: f64,
+    peak_speed: f64,
+    /// Running time from the start of the trip to the start of the stretch, dwell times excluded.
+    start_seconds: f64,
+    /// Margin included.
+    seconds: f64,
+}
 
-    // Between two consecutive points the limit is constant, so each stretch is solved exactly.
-    let mut points: Vec<f64> = limits
-        .iter()
-        .flat_map(|&(start, end, _)| [start, end])
-        .chain(platforms.iter().map(|platform| platform.end_distance))
-        .filter(|&point| point > front_distance && point < end_distance)
-        .chain([front_distance, end_distance])
-        .collect();
-    points.sort_by(f64::total_cmp);
-    points.dedup();
-
-    let maximum_speeds: Vec<f64> = points
-        .windows(2)
-        .map(|stretch| {
-            let middle = (stretch[0] + stretch[1]) / 2.0;
-            limits
-                .iter()
-                .filter(|&&(start, end, _)| start <= middle && middle < end)
-                .fold(
-                    settings.maximum_speed_kilometres_per_hour,
-                    |lowest, limit| lowest.min(limit.2),
-                )
-                / 3.6
-        })
-        .collect();
-
-    let is_stop_at = |point: f64| stops.iter().any(|stop| stop.end_distance == point);
-    let mut speeds: Vec<f64> = (0..points.len())
-        .map(|index| {
-            if index == 0 || is_stop_at(points[index]) {
-                return 0.0;
-            }
-            let after = maximum_speeds.get(index).copied().unwrap_or(f64::INFINITY);
-            maximum_speeds[index - 1].min(after)
-        })
-        .collect();
-    for index in 1..points.len() {
-        let length = points[index] - points[index - 1];
-        let reachable = (speeds[index - 1].powi(2) + 2.0 * ACCELERATION * length).sqrt();
-        speeds[index] = speeds[index].min(reachable);
+impl Stretch {
+    fn seconds_at(&self, distance: f64) -> f64 {
+        let (entry, exit, peak) = (self.entry_speed, self.exit_speed, self.peak_speed);
+        let travelled = distance - self.start_distance;
+        let remaining = self.end_distance - distance;
+        let accelerating_length = (peak * peak - entry * entry) / (2.0 * ACCELERATION);
+        let braking_length = (peak * peak - exit * exit) / (2.0 * BRAKING);
+        let seconds = if travelled <= accelerating_length {
+            ((entry * entry + 2.0 * ACCELERATION * travelled).sqrt() - entry) / ACCELERATION
+        } else if remaining >= braking_length {
+            (peak - entry) / ACCELERATION + (travelled - accelerating_length) / peak
+        } else {
+            let speed = (exit * exit + 2.0 * BRAKING * remaining).sqrt();
+            return self.start_seconds + self.seconds - (speed - exit) / BRAKING * RUNNING_MARGIN;
+        };
+        self.start_seconds + seconds * RUNNING_MARGIN
     }
-    for index in (0..points.len() - 1).rev() {
-        let length = points[index + 1] - points[index];
-        let brakeable = (speeds[index + 1].powi(2) + 2.0 * BRAKING * length).sqrt();
-        speeds[index] = speeds[index].min(brakeable);
+}
+
+/// How a train runs from where it stands to its last stop, when nothing holds it.
+pub struct RunningProfile {
+    stretches: Vec<Stretch>,
+}
+
+impl RunningProfile {
+    pub fn new(trip: &Trip, front_distance: f64, settings: &RunningSettings) -> Self {
+        let (stops, platforms) = ahead(trip, front_distance);
+        let Some(end_distance) = platforms
+            .last()
+            .map(|platform| platform.end_distance)
+            .into_iter()
+            .chain(stops.last().map(|stop| stop.end_distance))
+            .max_by(f64::total_cmp)
+        else {
+            return Self {
+                stretches: Vec::new(),
+            };
+        };
+
+        // A limit holds from the moment the front enters it until the rear has left it.
+        let limits: Vec<(f64, f64, f64)> = trip
+            .speed_limits
+            .iter()
+            .filter_map(|section| {
+                let end = section.end_distance + settings.train_length;
+                section
+                    .value
+                    .map(|limit| (section.start_distance, end, limit))
+            })
+            .collect();
+
+        // Between two consecutive points the limit is constant, so each stretch is solved exactly.
+        let mut points: Vec<f64> = limits
+            .iter()
+            .flat_map(|&(start, end, _)| [start, end])
+            .chain(platforms.iter().map(|platform| platform.end_distance))
+            .filter(|&point| point > front_distance && point < end_distance)
+            .chain([front_distance, end_distance])
+            .collect();
+        points.sort_by(f64::total_cmp);
+        points.dedup();
+
+        let maximum_speeds: Vec<f64> = points
+            .windows(2)
+            .map(|stretch| {
+                let middle = (stretch[0] + stretch[1]) / 2.0;
+                limits
+                    .iter()
+                    .filter(|&&(start, end, _)| start <= middle && middle < end)
+                    .fold(
+                        settings.maximum_speed_kilometres_per_hour,
+                        |lowest, limit| lowest.min(limit.2),
+                    )
+                    / 3.6
+            })
+            .collect();
+
+        let is_stop_at = |point: f64| stops.iter().any(|stop| stop.end_distance == point);
+        let mut speeds: Vec<f64> = (0..points.len())
+            .map(|index| {
+                if index == 0 || is_stop_at(points[index]) {
+                    return 0.0;
+                }
+                let after = maximum_speeds.get(index).copied().unwrap_or(f64::INFINITY);
+                maximum_speeds[index - 1].min(after)
+            })
+            .collect();
+        for index in 1..points.len() {
+            let length = points[index] - points[index - 1];
+            let reachable = (speeds[index - 1].powi(2) + 2.0 * ACCELERATION * length).sqrt();
+            speeds[index] = speeds[index].min(reachable);
+        }
+        for index in (0..points.len() - 1).rev() {
+            let length = points[index + 1] - points[index];
+            let brakeable = (speeds[index + 1].powi(2) + 2.0 * BRAKING * length).sqrt();
+            speeds[index] = speeds[index].min(brakeable);
+        }
+
+        let mut stretches = Vec::with_capacity(points.len().saturating_sub(1));
+        let mut start_seconds = 0.0;
+        for index in 1..points.len() {
+            let length = points[index] - points[index - 1];
+            let (entry, exit) = (speeds[index - 1], speeds[index]);
+            let peak = ((2.0 * ACCELERATION * BRAKING * length
+                + BRAKING * entry * entry
+                + ACCELERATION * exit * exit)
+                / (ACCELERATION + BRAKING))
+                .sqrt()
+                .min(maximum_speeds[index - 1]);
+            let cruise_length = length
+                - (peak * peak - entry * entry) / (2.0 * ACCELERATION)
+                - (peak * peak - exit * exit) / (2.0 * BRAKING);
+            let running_seconds = (peak - entry) / ACCELERATION
+                + (peak - exit) / BRAKING
+                + cruise_length.max(0.0) / peak;
+            let seconds = running_seconds * RUNNING_MARGIN;
+            stretches.push(Stretch {
+                start_distance: points[index - 1],
+                end_distance: points[index],
+                entry_speed: entry,
+                exit_speed: exit,
+                peak_speed: peak,
+                start_seconds,
+                seconds,
+            });
+            start_seconds += seconds;
+        }
+        Self { stretches }
     }
 
+    /// Running time from the start to a distance along the path, without the dwell times.
+    pub fn seconds_at(&self, distance: f64) -> f64 {
+        let index = self
+            .stretches
+            .partition_point(|stretch| stretch.end_distance < distance);
+        match self.stretches.get(index) {
+            Some(stretch) => stretch.seconds_at(distance.max(stretch.start_distance)),
+            None => self
+                .stretches
+                .last()
+                .map_or(0.0, |last| last.start_seconds + last.seconds),
+        }
+    }
+}
+
+/// One per platform met from the front of the train on, in order, up to the last stop. The one the
+/// train stands at is not among them, even when its front is far from the end.
+pub fn plan(trip: &Trip, front_distance: f64, settings: &RunningSettings) -> Vec<PlatformTime> {
+    let (stops, platforms) = ahead(trip, front_distance);
+    let profile = RunningProfile::new(trip, front_distance, settings);
     let mut times = Vec::with_capacity(platforms.len());
     let mut remaining_platforms = platforms.into_iter().peekable();
     let mut seconds = 0.0;
-    for index in 1..points.len() {
-        let length = points[index] - points[index - 1];
-        let (entry, exit) = (speeds[index - 1], speeds[index]);
-        let peak = ((2.0 * ACCELERATION * BRAKING * length
-            + BRAKING * entry * entry
-            + ACCELERATION * exit * exit)
-            / (ACCELERATION + BRAKING))
-            .sqrt()
-            .min(maximum_speeds[index - 1]);
-        let cruise_length = length
-            - (peak * peak - entry * entry) / (2.0 * ACCELERATION)
-            - (peak * peak - exit * exit) / (2.0 * BRAKING);
-        let running_seconds =
-            (peak - entry) / ACCELERATION + (peak - exit) / BRAKING + cruise_length.max(0.0) / peak;
-        seconds += running_seconds * RUNNING_MARGIN;
+    for (index, stretch) in profile.stretches.iter().enumerate() {
+        seconds += stretch.seconds;
 
         let arrival_seconds = seconds;
-        let is_stop = is_stop_at(points[index]);
-        if is_stop && index < points.len() - 1 {
+        let is_stop = stops
+            .iter()
+            .any(|stop| stop.end_distance == stretch.end_distance);
+        if is_stop && index < profile.stretches.len() - 1 {
             seconds += DWELL_SECONDS;
         }
         while let Some(platform) =
-            remaining_platforms.next_if(|platform| platform.end_distance <= points[index])
+            remaining_platforms.next_if(|platform| platform.end_distance <= stretch.end_distance)
         {
             times.push(PlatformTime {
                 platform: platform.platform,

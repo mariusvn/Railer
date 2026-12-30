@@ -62,18 +62,27 @@ fn run_trip(world: &mut World, times: &[PlatformTime]) {
         let train = &world.trains[&TRAIN];
         let (rear, front) = (train.rear_distance(), train.front_distance());
         if let Some(limit) = world.trips[&TRAIN].speed_limit(rear, front) {
-            assert!(train.speed() * 3.6 <= limit + 3.0, "{limit}: {}", status(world));
+            assert!(
+                train.speed() * 3.6 <= limit + 3.0,
+                "{limit}: {}",
+                status(world)
+            );
         }
         // Past the start of the platform, the doors of the previous stop have long closed.
         let Some(stop) = next.filter(|stop| front > stop.start_distance) else {
             continue;
         };
         // The doors start to open as soon as it has arrived.
-        if arrivals.len() == opened_count && train.door_state(stop.side) != Some(DoorState::Closed) {
+        if arrivals.len() == opened_count && train.door_state(stop.side) != Some(DoorState::Closed)
+        {
             arrivals.push(world.elapsed_seconds() - departure_seconds);
         }
         if train.door_state(stop.side) == Some(DoorState::Open) {
-            assert!((stop.end_distance - front).abs() <= 5.0, "{}", status(world));
+            assert!(
+                (stop.end_distance - front).abs() <= 5.0,
+                "{}",
+                status(world)
+            );
             assert!(stop.start_distance <= rear, "{}", status(world));
             opened_count += 1;
             next = remaining.next();
@@ -136,12 +145,15 @@ fn an_ai_train_runs_there_and_back() {
     run_trip(&mut world, &times);
 
     let next = world
-        .plan_next_trip(TRAIN, &[PlatformId(1), PlatformId(2)], &["Frontignan"], MAXIMUM_SPEED)
+        .plan_next_trip(
+            TRAIN,
+            &[PlatformId(1), PlatformId(2)],
+            &["Frontignan"],
+            MAXIMUM_SPEED,
+        )
         .unwrap();
     assert!(next.needs_cab_change);
     let times = next.times.clone();
-    world
-        .start_next_trip(TRAIN, next, Handling::Easy)
-        .unwrap();
+    world.start_next_trip(TRAIN, next, Handling::Easy).unwrap();
     run_trip(&mut world, &times);
 }

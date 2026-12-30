@@ -3,6 +3,7 @@
 mod ai_driving;
 mod brake_pipe;
 mod crossings;
+mod dispatching;
 mod doors;
 mod level_crossings;
 mod motion;
@@ -15,6 +16,7 @@ use crate::world::World;
 
 /// Run in this order. To add a module, add its line here.
 pub const MODULES: &[fn(&mut World)] = &[
+    dispatching::step,
     ai_driving::step,
     brake_pipe::step,
     vehicle_forces::step,

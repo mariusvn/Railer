@@ -3,6 +3,7 @@
 use crate::world::World;
 
 pub fn step(world: &mut World) {
+    let clock_seconds = world.clock_seconds();
     let World {
         track,
         trains,
@@ -10,5 +11,5 @@ pub fn step(world: &mut World) {
         events,
         ..
     } = world;
-    signalling.step(track, trains, events);
+    signalling.step(track, trains, clock_seconds, events);
 }
