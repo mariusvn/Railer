@@ -339,7 +339,7 @@ It grows in parallel with the next stages: Sète - Montpellier, then Montpellier
 
 8. **Signals.** Import, block sections, routes, interlocking, rules described as data to welcome other countries, speeds, on-board speed control. An occupied switch cannot move.
    Before stage 9: a world that outlives the trips, and a cab change that never turns the train. See [PERSISTENT_WORLD.md](PERSISTENT_WORLD.md).
-9. **AI traffic and timetables.** Automatic driving, route reservation, deadlocks, timetable, dispatcher map.
+9. **AI traffic and timetables.** Automatic driving, route reservation, deadlocks, timetable, dispatcher map. See [TRAFFIC.md](TRAFFIC.md).
 10. **Activities.** Objectives, stops, coupling and uncoupling, events, evaluation, save and resume.
 11. **Other rolling stock.** Régio 2N, Régiolis and diesel mode, then freight, steam and vacuum brakes.
 

@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 788" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="12">
+<title>Railer: AI traffic</title>
+<desc>Gantt chart of 26 tasks. Critical chain: A2, A1, D4, A3, GA, B1, B3, B4, B5, B6, GB, C3, E1, C5, C4, GC, D1, D2, D3, D5, GD, GE.</desc>
+<rect width="1000" height="788" fill="#ffffff"/>
+<text x="16" y="26" font-size="17" font-weight="600" fill="#191919">Railer: AI traffic</text>
+<text x="16" y="45" fill="#666666">Hours of Claude working time from now, 3 agents in parallel. Waiting for the user is not counted.</text>
+<rect x="16" y="56" width="18" height="10" rx="3" fill="#257de0"/>
+<text x="40" y="65" fill="#191919">Critical: less than 5 min of margin</text>
+<rect x="262" y="56" width="18" height="10" rx="3" fill="#b4b4b4"/>
+<text x="286" y="65" fill="#191919">Can wait</text>
+<path d="M372 61h18" stroke="#b4b4b4" stroke-width="2"/>
+<text x="396" y="65" fill="#191919">How long it can wait</text>
+<path d="M551 55l6 6l-6 6l-6-6z" fill="#f47230"/>
+<text x="566" y="65" fill="#191919">Needed from the user by then</text>
+<path d="M352.0 84V776" stroke="#e4e4e4"/>
+<text x="352.0" y="80" text-anchor="middle" font-size="11" fill="#666666">0h</text>
+<path d="M776.1 84V776" stroke="#e4e4e4"/>
+<text x="776.1" y="80" text-anchor="middle" font-size="11" fill="#666666">1h</text>
+<path d="M16 93.5H980" stroke="#e4e4e4"/>
+<text x="16" y="107" font-weight="600" fill="#191919">A. One AI train</text>
+<text x="16" y="126" fill="#666666">A2</text><text x="52" y="126" fill="#191919">AI version chosen in the train file</text>
+<rect x="352.0" y="116" width="5.8" height="12" rx="3" fill="#257de0"><title>AI version chosen in the train file: 0h00 to 0h01</title></rect>
+<text x="16" y="146" fill="#666666">A1</text><text x="52" y="146" fill="#191919">AI driver: signals, limits, stops, doors</text>
+<rect x="352.0" y="136" width="20.4" height="12" rx="3" fill="#257de0"><title>AI driver: signals, limits, stops, doors: 0h00 to 0h03</title></rect>
+<text x="16" y="166" fill="#666666">A3</text><text x="52" y="166" fill="#191919">One trip after the other, there and back</text>
+<rect x="373.4" y="156" width="13.5" height="12" rx="3" fill="#257de0"><title>One trip after the other, there and back: 0h03 to 0h05</title></rect>
+<text x="16" y="186" fill="#666666">GA</text><text x="52" y="186" font-weight="600" fill="#191919">GATE A: one AI train alone, no game</text>
+<rect x="387.9" y="176" width="30.2" height="12" rx="3" fill="#257de0"><title>GATE A: one AI train alone, no game: 0h05 to 0h09</title></rect>
+<path d="M16 193.5H980" stroke="#e4e4e4"/>
+<text x="16" y="207" font-weight="600" fill="#191919">B. Dispatcher</text>
+<text x="16" y="226" fill="#666666">B1</text><text x="52" y="226" fill="#191919">Free time slots of each section and platform</text>
+<rect x="419.1" y="216" width="20.4" height="12" rx="3" fill="#257de0"><title>Free time slots of each section and platform: 0h09 to 0h13</title></rect>
+<text x="16" y="246" fill="#666666">B2</text><text x="52" y="246" fill="#191919">Aspects computed again only near a change</text>
+<path d="M439.5 242H525.9" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="419.1" y="236" width="20.4" height="12" rx="3" fill="#b4b4b4"><title>Aspects computed again only near a change: 0h09 to 0h13</title></rect>
+<text x="16" y="266" fill="#666666">B3</text><text x="52" y="266" fill="#191919">Planner: around the plan and what is held now</text>
+<rect x="440.5" y="256" width="28.9" height="12" rx="3" fill="#257de0"><title>Planner: around the plan and what is held now: 0h13 to 0h17</title></rect>
+<text x="16" y="286" fill="#666666">B4</text><text x="52" y="286" fill="#191919">Order of trains kept, route given at its turn</text>
+<rect x="470.3" y="276" width="24.6" height="12" rx="3" fill="#257de0"><title>Order of trains kept, route given at its turn: 0h17 to 0h20</title></rect>
+<text x="16" y="306" fill="#666666">B5</text><text x="52" y="306" fill="#191919">Who waits for whom, one train removed at worst</text>
+<rect x="496.0" y="296" width="13.5" height="12" rx="3" fill="#257de0"><title>Who waits for whom, one train removed at worst: 0h20 to 0h22</title></rect>
+<text x="16" y="326" fill="#666666">B6</text><text x="52" y="326" fill="#191919">Late trains: swap order or change platform</text>
+<rect x="496.0" y="316" width="28.9" height="12" rx="3" fill="#257de0"><title>Late trains: swap order or change platform: 0h20 to 0h25</title></rect>
+<text x="16" y="346" fill="#666666">GB</text><text x="52" y="346" font-weight="600" fill="#191919">GATE B: breakdowns and a bad player, none stuck</text>
+<rect x="525.9" y="336" width="129.5" height="12" rx="3" fill="#257de0"><title>GATE B: breakdowns and a bad player, none stuck: 0h25 to 0h43</title></rect>
+<path d="M16 353.5H980" stroke="#e4e4e4"/>
+<text x="16" y="367" font-weight="600" fill="#191919">C. Timetable</text>
+<text x="16" y="386" fill="#666666">C1</text><text x="52" y="386" fill="#191919">Real frequencies of the line</text>
+<path d="M363.8 382H698.9" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="352.0" y="376" width="11.8" height="12" rx="3" fill="#b4b4b4"><title>Real frequencies of the line: 0h00 to 0h02</title></rect>
+<text x="16" y="406" fill="#666666">C2</text><text x="52" y="406" fill="#191919">File of services, one per line</text>
+<path d="M432.6 402H660.5" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="419.1" y="396" width="13.5" height="12" rx="3" fill="#b4b4b4"><title>File of services, one per line: 0h09 to 0h12</title></rect>
+<text x="16" y="426" fill="#666666">C3</text><text x="52" y="426" fill="#191919">Day of traffic, a last platform for each train</text>
+<rect x="656.4" y="416" width="16.1" height="12" rx="3" fill="#257de0"><title>Day of traffic, a last platform for each train: 0h43 to 0h45</title></rect>
+<text x="16" y="446" fill="#666666">C5</text><text x="52" y="446" fill="#191919">Dispatcher and planner on their own thread</text>
+<rect x="673.4" y="436" width="13.5" height="12" rx="3" fill="#257de0"><title>Dispatcher and planner on their own thread: 0h45 to 0h48</title></rect>
+<text x="16" y="466" fill="#666666">C4</text><text x="52" y="466" fill="#191919">Trains in place at the hour of the start</text>
+<rect x="673.4" y="456" width="20.4" height="12" rx="3" fill="#257de0"><title>Trains in place at the hour of the start: 0h45 to 0h48</title></rect>
+<text x="16" y="486" fill="#666666">GC</text><text x="52" y="486" font-weight="600" fill="#191919">GATE C: a whole day, no game</text>
+<rect x="698.9" y="476" width="89.7" height="12" rx="3" fill="#257de0"><title>GATE C: a whole day, no game: 0h49 to 1h02</title></rect>
+<path d="M16 493.5H980" stroke="#e4e4e4"/>
+<text x="16" y="507" font-weight="600" fill="#191919">D. In the game</text>
+<text x="16" y="526" fill="#666666">D4</text><text x="52" y="526" font-weight="600" fill="#191919">Mockup: traffic choice in the launcher</text>
+<rect x="352.0" y="516" width="26.0" height="12" rx="3" fill="#257de0"><title>Mockup: traffic choice in the launcher: 0h00 to 0h04</title></rect>
+<text x="16" y="546" fill="#666666">D1</text><text x="52" y="546" fill="#191919">Traffic in the simulation of the game</text>
+<rect x="789.6" y="536" width="20.4" height="12" rx="3" fill="#257de0"><title>Traffic in the simulation of the game: 1h02 to 1h05</title></rect>
+<text x="16" y="566" fill="#666666">D2</text><text x="52" y="566" fill="#191919">Far trains not drawn, sounds of near ones</text>
+<rect x="789.6" y="556" width="20.4" height="12" rx="3" fill="#257de0"><title>Far trains not drawn, sounds of near ones: 1h02 to 1h05</title></rect>
+<text x="16" y="586" fill="#666666">D3</text><text x="52" y="586" fill="#191919">Commands to read and set the traffic</text>
+<rect x="811.0" y="576" width="7.5" height="12" rx="3" fill="#257de0"><title>Commands to read and set the traffic: 1h05 to 1h06</title></rect>
+<text x="16" y="606" fill="#666666">D5</text><text x="52" y="606" fill="#191919">Traffic choice in the launcher</text>
+<rect x="811.0" y="596" width="13.5" height="12" rx="3" fill="#257de0"><title>Traffic choice in the launcher: 1h05 to 1h07</title></rect>
+<text x="16" y="626" fill="#666666">GD</text><text x="52" y="626" font-weight="600" fill="#191919">GATE D: meet, follow and wait for trains</text>
+<rect x="825.5" y="616" width="89.7" height="12" rx="3" fill="#257de0"><title>GATE D: meet, follow and wait for trains: 1h07 to 1h20</title></rect>
+<path d="M16 633.5H980" stroke="#e4e4e4"/>
+<text x="16" y="647" font-weight="600" fill="#191919">E. Live map</text>
+<text x="16" y="666" fill="#666666">E1</text><text x="52" y="666" font-weight="600" fill="#191919">Mockup: live map of the trains</text>
+<rect x="656.4" y="656" width="41.6" height="12" rx="3" fill="#257de0"><title>Mockup: live map of the trains: 0h43 to 0h49</title></rect>
+<text x="16" y="686" fill="#666666">E2</text><text x="52" y="686" fill="#191919">Live map</text>
+<path d="M839.9 682H916.2" stroke="#b4b4b4" stroke-width="2"/>
+<rect x="811.0" y="676" width="28.9" height="12" rx="3" fill="#b4b4b4"><title>Live map: 1h05 to 1h09</title></rect>
+<text x="16" y="706" fill="#666666">GE</text><text x="52" y="706" font-weight="600" fill="#191919">GATE E: everything together</text>
+<rect x="916.2" y="696" width="62.8" height="12" rx="3" fill="#257de0"><title>GATE E: everything together: 1h20 to 1h29</title></rect>
+<path d="M16 713.5H980" stroke="#e4e4e4"/>
+<text x="16" y="727" font-weight="600" fill="#191919">Needed from the user</text>
+<text x="16" y="746" fill="#666666">U1</text><text x="52" y="746" fill="#191919">Approval of the launcher mockup</text>
+<path d="M811.0 736l6 6l-6 6l-6-6z" fill="#f47230"><title>Approval of the launcher mockup</title></path>
+<text x="16" y="766" fill="#666666">U2</text><text x="52" y="766" fill="#191919">Approval of the map mockup</text>
+<path d="M811.0 756l6 6l-6 6l-6-6z" fill="#f47230"><title>Approval of the map mockup</title></path>
+</svg>

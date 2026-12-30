@@ -1,0 +1,47 @@
+{
+  "title": "Railer: AI traffic",
+  "document": "TRAFFIC.md",
+  "chart": "traffic_gantt.svg",
+  "blocks": ["summary", "critical", "tasks", "inputs"],
+  "seconds_per_thousand_tokens": 7.25,
+  "parallel_agents": 3,
+  "stages": [
+    {"id": "A", "name": "One AI train"},
+    {"id": "B", "name": "Dispatcher"},
+    {"id": "C", "name": "Timetable"},
+    {"id": "D", "name": "In the game"},
+    {"id": "E", "name": "Live map"}
+  ],
+  "tasks": [
+    {"id": "A1", "status": "to do", "stage": "A", "stream": "Sonnet, sim", "kind": "agent", "name": "AI driver: signals, limits, stops, doors", "tokens": 25, "machine_minutes": 0, "after": []},
+    {"id": "A2", "status": "to do", "stage": "A", "stream": "Haiku, formats", "kind": "agent", "name": "AI version chosen in the train file", "tokens": 8, "machine_minutes": 0, "after": []},
+    {"id": "A3", "status": "to do", "stage": "A", "stream": "Sonnet, sim", "kind": "agent", "name": "One trip after the other, there and back", "tokens": 17, "machine_minutes": 0, "after": ["A1"]},
+    {"id": "GA", "status": "to do", "stage": "A", "stream": "Gate", "kind": "gate", "name": "GATE A: one AI train alone, no game", "tokens": 20, "machine_minutes": 2, "after": ["A2", "A3"]},
+    {"id": "B1", "status": "to do", "stage": "B", "stream": "Sonnet, sim", "kind": "agent", "name": "Free time slots of each section and platform", "tokens": 25, "machine_minutes": 0, "after": ["GA"]},
+    {"id": "B2", "status": "to do", "stage": "B", "stream": "Sonnet, signals", "kind": "agent", "name": "Aspects computed again only near a change", "tokens": 25, "machine_minutes": 0, "after": ["GA"]},
+    {"id": "B3", "status": "to do", "stage": "B", "stream": "Sonnet, sim", "kind": "agent", "name": "Planner: around the plan and what is held now", "tokens": 35, "machine_minutes": 0, "after": ["B1"]},
+    {"id": "B4", "status": "to do", "stage": "B", "stream": "Sonnet, signals", "kind": "agent", "name": "Order of trains kept, route given at its turn", "tokens": 30, "machine_minutes": 0, "after": ["B3"]},
+    {"id": "B5", "status": "to do", "stage": "B", "stream": "Sonnet, sim", "kind": "agent", "name": "Who waits for whom, one train removed at worst", "tokens": 17, "machine_minutes": 0, "after": ["B4"]},
+    {"id": "B6", "status": "to do", "stage": "B", "stream": "Sonnet, sim", "kind": "agent", "name": "Late trains: swap order or change platform", "tokens": 35, "machine_minutes": 0, "after": ["B4"]},
+    {"id": "GB", "status": "to do", "stage": "B", "stream": "Gate", "kind": "gate", "name": "GATE B: breakdowns and a bad player, none stuck", "tokens": 70, "machine_minutes": 10, "after": ["B2", "B5", "B6"]},
+    {"id": "C1", "status": "to do", "stage": "C", "stream": "Haiku, research", "kind": "agent", "name": "Real frequencies of the line", "tokens": 15, "machine_minutes": 0, "after": []},
+    {"id": "C2", "status": "to do", "stage": "C", "stream": "Sonnet, sim", "kind": "agent", "name": "File of services, one per line", "tokens": 17, "machine_minutes": 0, "after": ["GA"]},
+    {"id": "C3", "status": "to do", "stage": "C", "stream": "Sonnet, sim", "kind": "agent", "name": "Day of traffic, a last platform for each train", "tokens": 20, "machine_minutes": 0, "after": ["C2", "GB"]},
+    {"id": "C4", "status": "to do", "stage": "C", "stream": "Sonnet, sim", "kind": "agent", "name": "Trains in place at the hour of the start", "tokens": 25, "machine_minutes": 0, "after": ["C3"]},
+    {"id": "C5", "status": "to do", "stage": "C", "stream": "Sonnet, sim", "kind": "agent", "name": "Dispatcher and planner on their own thread", "tokens": 17, "machine_minutes": 0, "after": ["C3"]},
+    {"id": "GC", "status": "to do", "stage": "C", "stream": "Gate", "kind": "gate", "name": "GATE C: a whole day, no game", "tokens": 40, "machine_minutes": 8, "after": ["C1", "C4", "C5"]},
+    {"id": "D1", "status": "to do", "stage": "D", "stream": "Sonnet, play", "kind": "agent", "name": "Traffic in the simulation of the game", "tokens": 25, "machine_minutes": 0, "after": ["GC"]},
+    {"id": "D2", "status": "to do", "stage": "D", "stream": "Sonnet, play", "kind": "agent", "name": "Far trains not drawn, sounds of near ones", "tokens": 25, "machine_minutes": 0, "after": ["GC"]},
+    {"id": "D3", "status": "to do", "stage": "D", "stream": "Haiku, API", "kind": "agent", "name": "Commands to read and set the traffic", "tokens": 10, "machine_minutes": 0, "after": ["D1"]},
+    {"id": "D4", "status": "to do", "stage": "D", "stream": "Orchestrator", "kind": "gate", "name": "Mockup: traffic choice in the launcher", "tokens": 15, "machine_minutes": 2, "after": []},
+    {"id": "D5", "status": "to do", "stage": "D", "stream": "Sonnet, interface", "kind": "agent", "name": "Traffic choice in the launcher", "tokens": 17, "machine_minutes": 0, "after": ["D4", "D1"]},
+    {"id": "GD", "status": "to do", "stage": "D", "stream": "Gate", "kind": "gate", "name": "GATE D: meet, follow and wait for trains", "tokens": 40, "machine_minutes": 8, "after": ["D2", "D3", "D5"]},
+    {"id": "E1", "status": "to do", "stage": "E", "stream": "Orchestrator", "kind": "gate", "name": "Mockup: live map of the trains", "tokens": 25, "machine_minutes": 3, "after": ["GB"]},
+    {"id": "E2", "status": "to do", "stage": "E", "stream": "Sonnet, interface", "kind": "agent", "name": "Live map", "tokens": 35, "machine_minutes": 0, "after": ["E1", "D1"]},
+    {"id": "GE", "status": "to do", "stage": "E", "stream": "Gate", "kind": "gate", "name": "GATE E: everything together", "tokens": 25, "machine_minutes": 6, "after": ["E2", "GD"]}
+  ],
+  "user_inputs": [
+    {"id": "U1", "name": "Approval of the launcher mockup", "needed_by": "D5", "without_it": "The traffic is only set by the control API"},
+    {"id": "U2", "name": "Approval of the map mockup", "needed_by": "E2", "without_it": "No map: the traffic is read by the control API"}
+  ]
+}
