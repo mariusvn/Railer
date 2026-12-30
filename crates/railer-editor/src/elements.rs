@@ -31,7 +31,7 @@ const FARTHEST_PICKED_AREA: f64 = 5000.0;
 /// Metres in height, between the ground and the place found on it.
 const GROUND_TOLERANCE: f64 = 0.05;
 /// Of one metre, up and down from the last guess, where the ground is steeper than the view.
-const SEARCHED_STEPS: u8 = 50;
+const SEARCHED_STEPS: i32 = 50;
 /// Metres from the middle of the track to the edge of a platform, then to its far side.
 pub const PLATFORM_EDGES: (f64, f64) = (1.6, 5.0);
 
@@ -709,7 +709,7 @@ pub fn place_on_ground(
         place = at_height(height)?;
     }
     let is_below = |height: f64| at_height(height).filter(|&place| ground(place) >= height);
-    let steps = (0..=2 * SEARCHED_STEPS).map(|step| height + f64::from(SEARCHED_STEPS - step));
+    let steps = (-SEARCHED_STEPS..=SEARCHED_STEPS).map(|step| height - f64::from(step));
     let Some(mut low) = steps.into_iter().find(|&height| is_below(height).is_some()) else {
         return Some(place);
     };
@@ -776,4 +776,17 @@ fn platform_outline(survey: &Survey, platform: &Platform) -> Vec<[f64; 2]> {
     let mut outline = edge(PLATFORM_EDGES.0);
     outline.extend(edge(PLATFORM_EDGES.1).into_iter().rev());
     outline
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ground_is_found_below_the_last_guess_on_a_steep_bank() {
+        // The guesses jump from one side of the bank to the other, and end 10 m above the ground.
+        let bank = |place: DVec2| (-2.0 * place.x).clamp(-10.0, 10.0);
+        let place = place_on_ground(1.0, |height| Some(DVec2::new(height, 0.0)), bank);
+        assert!(place.is_some_and(|place| place.x.abs() < 0.01), "{place:?}");
+    }
 }
