@@ -28,7 +28,8 @@ use railer_editor::overlay::{
     ElementShape, Outline, Overlay, TrackPlace, height_of_ground, height_of_shown_ground,
 };
 use railer_editor::structures::{
-    StructureAxes, StructureHandle, handles, joints, outlines, with_end_at, with_handle_at,
+    StructureAxes, StructureHandle, handles, heading_towards, joints, outlines, road_parts,
+    turns_over_tracks, with_end_at, with_handle_at, with_heading, with_road_raised,
 };
 use railer_editor::survey::{is_inside, plan, world};
 use railer_editor::view::{Mode, Tool, ViewFrame};
@@ -78,8 +79,10 @@ pub enum MapDrag {
         /// As it was when the drag began.
         structure: Arc<Structure>,
         axes: StructureAxes,
-        /// Of the handle.
-        height: f64,
+        /// Of the handle, in the world.
+        position: DVec3,
+        /// Where it was taken on the screen.
+        origin: Pos2,
     },
     /// A tunnel being drawn, as east and north.
     Tunnel {
@@ -122,6 +125,8 @@ pub struct MapState {
     pub drag: Option<MapDrag>,
     /// The one chosen in the list of the missing structures.
     pub missing_structure: Option<Fitted>,
+    /// Command on a Mac.
+    pub is_ctrl_held: bool,
 }
 
 /// In the 3D view, the deck of a generated bridge or else the ground, under the pointer.
@@ -159,6 +164,7 @@ impl MapState {
             drawing: Vec::new(),
             drag: None,
             missing_structure: None,
+            is_ctrl_held: false,
         }
     }
 
@@ -180,6 +186,7 @@ impl MapState {
         line: Option<&ProfileLine>,
         next_gesture: &mut u64,
     ) -> Option<f64> {
+        self.is_ctrl_held = ui.input(|input| input.modifiers.command);
         if let Some(pointer) = response.hover_pos() {
             let steps = ui.input(|input| input.smooth_scroll_delta().y) / POINTS_PER_STEP;
             if steps != 0.0 {
@@ -302,7 +309,8 @@ impl MapState {
                         handle: taken.handle,
                         structure: taken.structure,
                         axes: taken.axes,
-                        height: taken.position.y,
+                        position: taken.position,
+                        origin,
                     };
                 }
                 if let Some((object, position)) = selected_object_at(run, frame, origin)
@@ -393,10 +401,40 @@ impl MapState {
                 handle,
                 structure,
                 axes,
-                height,
+                position,
+                origin,
             }) => {
+                let height = position.y;
+                if let StructureHandle::Height(part) = *handle {
+                    // Whole centimetres or decimetres over the rails.
+                    let steps = terrain_map::lift_steps(frame, *position);
+                    let up = terrain_map::lifted_by(frame, *position, *origin, pointer);
+                    let old = height - axes.origin.y;
+                    let up = ((old + up) * steps).round() / steps - old;
+                    let command = EditCommand::ChangeStructure {
+                        object: *object,
+                        structure: Box::new(with_road_raised(structure, part, up)),
+                        position: None,
+                        altitude: None,
+                        heading_degrees: None,
+                    };
+                    run.drag(*gesture, command);
+                    return;
+                }
+                if let StructureHandle::Turn(end) = *handle {
+                    let command = frame.at_height(pointer, height).and_then(|pointed| {
+                        let found = run.editor.found_structures();
+                        let fitter = found.as_ref().map(|found| &found.fitter);
+                        let heading = heading_towards(axes, structure, end, pointed)?;
+                        with_heading(fitter, *object, (&*axes, structure), heading)
+                    });
+                    if let Some(command) = command {
+                        run.drag(*gesture, command);
+                    }
+                    return;
+                }
                 if let (Some(pointed), StructureHandle::End(end), true) = (
-                    frame.at_height(pointer, *height),
+                    frame.at_height(pointer, height),
                     *handle,
                     matches!(
                         **structure,
@@ -412,7 +450,7 @@ impl MapState {
                     if let Some(command) = command {
                         run.drag(*gesture, command);
                     }
-                } else if let Some(pointed) = frame.at_height(pointer, *height) {
+                } else if let Some(pointed) = frame.at_height(pointer, height) {
                     let changed = with_handle_at(structure, *handle, axes.local(pointed));
                     let command = EditCommand::ChangeStructure {
                         object: *object,
@@ -622,6 +660,12 @@ impl MapState {
         found.fitter.tunnel(ends, shape, &joints)
     }
 
+    /// A road bridge that needs no track, with Ctrl and one of the kinds of bridges.
+    fn places_free_bridge(&self) -> bool {
+        let kind = STRUCTURE_KINDS[self.options.structure_kind];
+        self.is_ctrl_held && matches!(kind, FittedKind::BridgeUnder | FittedKind::BridgeOver)
+    }
+
     /// What a click with the structure tool places.
     pub fn structure_target(
         &self,
@@ -630,11 +674,17 @@ impl MapState {
         pointer: Pos2,
     ) -> Option<Fitted> {
         let found = run.editor.found_structures()?;
-        let ground = frame.ground(pointer)?;
         let options = &self.options;
         let kind = STRUCTURE_KINDS[options.structure_kind];
         let fitter = &found.fitter;
-        let mut fitted = fitter.fit(kind, ground.to_array(), options.is_structure_turned)?;
+        let mut fitted = if self.places_free_bridge() {
+            let place = terrain_map::pointed_ground(run.editor, frame, pointer)?;
+            let height = height_of_shown_ground(run.editor, place);
+            fitter.bridge_anywhere(place.to_array(), height, options.free_bridge_turn)
+        } else {
+            let ground = frame.ground(pointer)?;
+            fitter.fit(kind, ground.to_array(), options.is_structure_turned)?
+        };
         if let Structure::Bridge(bridge) = &mut fitted.structure
             && let Some(style) = options.structure_style.checked_sub(1)
         {
@@ -752,6 +802,7 @@ impl MapState {
             }
             Tool::Structure => {
                 self.options.is_structure_turned = !self.options.is_structure_turned;
+                self.options.free_bridge_turn = turned(self.options.free_bridge_turn);
             }
             Tool::Object | Tool::Select => {
                 let objects = &run.editor.content().scenery.objects;
@@ -762,7 +813,21 @@ impl MapState {
                 if run.view.tool == Tool::Object {
                     self.options.object_heading = turned(self.options.object_heading);
                 }
-                if let Some(object) = selected {
+                if let Some(object) = selected
+                    && run.view.tool == Tool::Select
+                    && let Some(structure) = object.structure.as_deref()
+                    && turns_over_tracks(structure)
+                {
+                    let axes =
+                        StructureAxes::of(object, |place| height_of_ground(run.editor, place));
+                    let found = run.editor.found_structures();
+                    let fitter = found.as_ref().map(|found| &found.fitter);
+                    let heading = turned(object.heading_degrees);
+                    let command = with_heading(fitter, object.id, (&axes, structure), heading);
+                    if let Some(command) = command {
+                        run.apply(command);
+                    }
+                } else if let Some(object) = selected {
                     run.apply(EditCommand::ChangeObject {
                         object: object.id,
                         model: None,
@@ -867,8 +932,28 @@ pub struct TakenHandle {
     pub position: DVec3,
 }
 
+/// The arrows that change the heights of the road of the only selected structure, in the 3D view.
+pub fn height_handles(run: &EditorRun<'_>, frame: &ViewFrame) -> Vec<TakenHandle> {
+    if !frame.viewpoint.is_tilted {
+        return Vec::new();
+    }
+    taken_handles(run, |structure| {
+        let parts = road_parts(structure).into_iter();
+        parts
+            .map(|(part, place)| (StructureHandle::Height(part), place))
+            .collect()
+    })
+}
+
 /// Those of the only selected structure.
 pub fn structure_handles(run: &EditorRun<'_>) -> Vec<TakenHandle> {
+    taken_handles(run, handles)
+}
+
+fn taken_handles(
+    run: &EditorRun<'_>,
+    handles: impl Fn(&Structure) -> Vec<(StructureHandle, DVec3)>,
+) -> Vec<TakenHandle> {
     let [ElementId::Scenery(id)] = run.editor.selection() else {
         return Vec::new();
     };
@@ -897,6 +982,13 @@ fn structure_handle_at(
     frame: &ViewFrame,
     pointer: Pos2,
 ) -> Option<TakenHandle> {
+    let arrow = height_handles(run, frame).into_iter().find(|handle| {
+        let foot = frame.project(handle.position);
+        foot.is_some_and(|foot| terrain_map::is_on_lift(foot, pointer))
+    });
+    if arrow.is_some() {
+        return arrow;
+    }
     structure_handles(run)
         .into_iter()
         .filter_map(|handle| {

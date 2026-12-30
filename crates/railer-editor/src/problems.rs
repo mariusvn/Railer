@@ -676,7 +676,7 @@ impl Finder<'_> {
             let Some(Structure::Bridge(bridge)) = object.structure.as_deref() else {
                 continue;
             };
-            if matches!(bridge.carries, Carried::Track) {
+            if matches!(bridge.carries, Carried::Track) || bridge.is_away_from_line {
                 continue;
             }
             let height = road_height(bridge);

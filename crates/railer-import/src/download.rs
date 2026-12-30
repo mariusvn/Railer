@@ -1,5 +1,6 @@
 //! Downloads with a cache on disk, kept outside git. Cached data is used without any network access.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
@@ -248,11 +249,26 @@ fn cache_key(address: &str) -> String {
         .collect()
 }
 
-/// Whether the answer to this request is in the cache.
-pub fn is_downloaded(cache_folder: &Path, address: &str) -> bool {
-    cache_folder
-        .join(format!("{}.data", cache_key(address)))
-        .exists()
+/// Names of the files in the cache. Listing the folder once is much faster than looking at each of its
+/// thousands of files, which may be on a hard disk.
+pub struct DownloadedFiles(HashSet<String>);
+
+impl DownloadedFiles {
+    /// Empty when the folder cannot be read.
+    pub fn list(cache_folder: &Path) -> Self {
+        let entries = fs::read_dir(cache_folder).into_iter().flatten();
+        let names = entries.filter_map(|entry| entry.ok()?.file_name().into_string().ok());
+        Self(names.collect())
+    }
+
+    /// Whether the answer to this request is in the cache.
+    pub fn contains(&self, address: &str) -> bool {
+        // Requests are made with the address as `Url` writes it.
+        Url::parse(address).is_ok_and(|url| {
+            self.0
+                .contains(&format!("{}.data", cache_key(url.as_str())))
+        })
+    }
 }
 
 /// The user has only been shown the server of the source, so a redirect stays on it.
@@ -298,6 +314,19 @@ fn excerpt(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn downloaded_files_are_found_by_address() {
+        let folder = std::env::temp_dir().join(format!("railer-cache-test-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let key = cache_key("https://example.org/a%20b");
+        fs::write(folder.join(format!("{key}.data")), "").unwrap();
+        let files = DownloadedFiles::list(&folder);
+        fs::remove_dir_all(&folder).unwrap();
+        assert!(files.contains("https://example.org/a b"));
+        assert!(!files.contains("https://example.org/a"));
+        assert!(!DownloadedFiles::list(&folder).contains("https://example.org/a b"));
+    }
 
     #[test]
     fn redirects_stay_on_the_same_server() {

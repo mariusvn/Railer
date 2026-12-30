@@ -13,7 +13,7 @@ mod projection;
 mod raster;
 mod source;
 
-pub use download::{Downloader, is_downloaded};
+pub use download::{DownloadedFiles, Downloader};
 pub use features::{
     Building, CurveSection, GradientSection, ImportedFeatures, LineSection, LineShape, PavedArea,
     PlantedArea, RailwayPoint, RailwayPointKind, Road, RunningDirection, Side, SkippedFeature,

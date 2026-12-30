@@ -150,7 +150,12 @@ impl GameState {
             self.editor.as_ref().is_none_or(Editor::is_saved),
             "the route being edited has unsaved changes: save it, or close it without saving"
         );
-        let editor = Editor::open(folder, new_route)?;
+        self.show_editor(Editor::open(folder, new_route)?, renderer);
+        Ok(())
+    }
+
+    /// `editor` was just opened. Its track and its ground arrive during the next frames.
+    pub fn show_editor(&mut self, editor: Editor, renderer: &mut Renderer) {
         self.leave_train();
         let first_pose = editor
             .survey()
@@ -168,8 +173,7 @@ impl GameState {
         self.screen = Screen::Editor;
         // Of the last trip, or of the route that was edited before.
         renderer.clear_static_meshes(StaticMeshGroup::Track);
-        self.draw_editor(true, renderer);
-        Ok(())
+        self.draw_editor(false, renderer);
     }
 
     pub fn close_editor(

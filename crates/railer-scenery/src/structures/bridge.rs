@@ -12,7 +12,7 @@ use super::Level;
 use super::materials::{CONCRETE, DARK_CONCRETE, MARKING, PAVEMENT, ROAD, painted, trim, walls};
 use super::railing::{RailingLine, spread};
 use super::shape::{Shape, StructureMaterial};
-use super::way::{OPEN, Profile, Way, chamfered, closed, rectangle};
+use super::way::{OPEN, Profile, Way, chamfered, closed, pier_limits, pier_way, rectangle};
 
 /// Of the slab under the ballast, from the top of the rails. The ballast made by the engine stops
 /// just above it.
@@ -738,14 +738,28 @@ impl Builder<'_> {
         let foot = self.foot(pier.distance);
         let top = self.layout.underside;
         let half = pier.thickness / 2.0;
+        let (way, skew) = pier_way(self.bridge, pier, &self.way);
+        // With its own angle, a pier keeps its thickness and its columns whatever this angle is.
+        let cosine = match pier.skew_degrees {
+            Some(_) => skew.to_radians().cos(),
+            None => 1.0,
+        };
+        let limits = pier_limits(
+            self.bridge,
+            pier,
+            &self.way,
+            BEARING + (half + 0.1) / cosine,
+        );
+        let (left, right) = (left.min(limits[0]), right.max(limits[1]));
         let has_visible_top = self.shows_bearings();
         match pier.kind {
             PierKind::Wall => {
                 let visible = [false, has_visible_top];
                 self.build_crossbeam(
                     shape,
+                    &way,
                     pier.distance,
-                    [half, left, right],
+                    [half / cosine, left, right],
                     [foot, top],
                     visible,
                 );
@@ -755,8 +769,9 @@ impl Builder<'_> {
                 let visible = [true, has_visible_top];
                 self.build_crossbeam(
                     shape,
+                    &way,
                     pier.distance,
-                    [half + 0.1, left, right],
+                    [(half + 0.1) / cosine, left, right],
                     heights,
                     visible,
                 );
@@ -765,9 +780,13 @@ impl Builder<'_> {
                     Level::Reduced => 8,
                     Level::Distant => 5,
                 };
-                for offset in spread(right + half + 0.3, left - half - 0.3, COLUMN_SPACING) {
+                for offset in spread(
+                    right + half + 0.3,
+                    left - half - 0.3,
+                    COLUMN_SPACING * cosine,
+                ) {
                     let ends = [foot, top - CAP_HEIGHT]
-                        .map(|height| self.way.place(pier.distance, offset, height));
+                        .map(|height| way.place(pier.distance, offset, height));
                     shape.cylinder(self.wall, ends, half, side_count, [false; 2]);
                 }
             }
@@ -789,6 +808,7 @@ impl Builder<'_> {
     fn build_crossbeam(
         &self,
         shape: &mut Shape,
+        way: &Way,
         distance: f64,
         [half, left, right]: [f64; 3],
         heights: [f64; 2],
@@ -809,9 +829,9 @@ impl Builder<'_> {
         }));
         sections.push((left, half - cut));
         let corner = |(offset, half): (f64, f64), side: f64, height: f64| {
-            self.way.place(distance + side * half, offset, height)
+            way.place(distance + side * half, offset, height)
         };
-        let forward = self.way.forward(distance);
+        let forward = way.forward(distance);
         for pair in sections.windows(2) {
             for side in [1.0, -1.0] {
                 let wall = [
@@ -845,7 +865,7 @@ impl Builder<'_> {
                 corner(section, -1.0, heights[1]),
                 corner(section, 1.0, heights[1]),
             ];
-            shape.face(self.wall, &end, self.way.leftward(distance) * side);
+            shape.face(self.wall, &end, way.leftward(distance) * side);
         }
     }
 

@@ -54,6 +54,10 @@ pub struct Bridge {
     /// Distances along the path between which screens protect the wires below.
     #[serde(default)]
     pub screens: Option<[f64; 2]>,
+    /// A road somewhere else, whose heights are those over the ground at its origin: it has no wires to
+    /// leave room for.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_away_from_line: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -90,6 +94,10 @@ pub struct Pier {
     pub distance: f64,
     pub thickness: f64,
     pub kind: PierKind,
+    /// From square to the path, as for the ends. Between the angles of both ends by default. Arches never
+    /// have their own: their vaults join the piers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skew_degrees: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -324,6 +332,8 @@ impl Structure {
                 carries: Carried::Track,
                 ..
             }) => "_rail_bridge",
+            // The wires go down under what ends with road_bridge.
+            Self::Bridge(bridge) if bridge.is_away_from_line => "_other_bridge",
             Self::Bridge(_) => "_road_bridge",
             Self::LevelCrossing(_) => "_level_crossing",
             Self::RetainingWall(_) => "_wall",
@@ -372,6 +382,9 @@ impl Bridge {
         let mut last = 0.0;
         for pier in &self.piers {
             ensure_positive("piers.thickness", pier.thickness)?;
+            if let Some(skew) = pier.skew_degrees {
+                ensure_skew(skew).context("piers")?;
+            }
             ensure!(
                 pier.distance - pier.thickness / 2.0 > last
                     && pier.distance + pier.thickness / 2.0 < length,

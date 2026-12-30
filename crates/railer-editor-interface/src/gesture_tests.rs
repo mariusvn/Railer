@@ -18,7 +18,7 @@ use railer_sim::format::track::StructureKind;
 use glam::{DVec2, DVec3};
 use railer_editor::commands::EditCommand;
 use railer_editor::elements::ElementId;
-use railer_editor::structures::{StructureAxes, StructureHandle, handles};
+use railer_editor::structures::{StructureAxes, StructureHandle, handles, road_parts};
 use railer_editor::test_support::{TemporaryFolders, open_sample_editor};
 use railer_editor::view::{self, EditorAction, Mode};
 use railer_editor::{ApplyRequest, Editor, survey};
@@ -594,6 +594,234 @@ fn a_tunnel_drawn_along_the_track_joins_its_mouth_and_follows_it() {
     let length = tunnel_of(object).length();
     assert!((length - old_length - 20.0).abs() < 1.0, "{length}");
     assert!(near(object, joint).is_some());
+}
+
+#[test]
+fn the_heights_and_the_piers_of_a_road_bridge_move_one_by_one() {
+    let folders = TemporaryFolders::new("bridge heights");
+    let mut desk = Desk::new(&folders);
+    let survey = Arc::clone(desk.editor.survey());
+    let (_, segment) = survey
+        .track
+        .segments()
+        .max_by(|first, second| first.1.length().total_cmp(&second.1.length()))
+        .unwrap();
+    desk.editor.view.choose_mode(Mode::Scenery);
+    desk.editor.view.viewpoint.centre = segment.pose_at(segment.length() / 2.0).position;
+    desk.editor.view.viewpoint.set_scale(0.1);
+    while desk.editor.found_structures().is_none() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    desk.key(Key::S, Modifiers::NONE);
+    let over = STRUCTURE_KINDS
+        .iter()
+        .position(|kind| *kind == FittedKind::BridgeOver);
+    desk.interface.map.options.structure_kind = over.unwrap();
+    desk.click(MIDDLE);
+    desk.key(Key::V, Modifiers::NONE);
+    let placed = |desk: &Desk| {
+        let mut objects = desk.editor.content().scenery.objects.iter();
+        let object = objects.find(|object| object.structure.is_some()).unwrap();
+        (object.id, object.structure.clone().unwrap())
+    };
+    let heights = |desk: &Desk| {
+        let parts = road_parts(&placed(desk).1).into_iter();
+        parts.map(|(_, place)| place.y).collect::<Vec<f64>>()
+    };
+    let piers = |desk: &Desk| match &*placed(desk).1 {
+        Structure::Bridge(bridge) => bridge.piers.clone(),
+        other => panic!("expected a bridge, got {other:?}"),
+    };
+    let (id, structure) = placed(&desk);
+    let before = piers(&desk);
+    assert!(!before.is_empty());
+
+    // Seen from above, the first pier goes towards the end of the bridge.
+    let pier = structure_handles_of(&desk, id, StructureHandle::Pier(0));
+    let end = structure_handles_of(&desk, id, StructureHandle::End(0));
+    let nearer = pier + (end - pier).normalize() * 2.0;
+    let frame = desk.view_frame();
+    let places = [pier, nearer].map(|place| frame.project(place).unwrap());
+    desk.drag(places[0], places[1]);
+    let after = piers(&desk);
+    assert!((before[0].distance - after[0].distance - 2.0).abs() < 0.3);
+    assert_eq!(before[1..], after[1..]);
+
+    // In the 3D view, each arrow moves its own part.
+    desk.editor.view.viewpoint.set_tilted(true, None);
+    desk.frame(Vec::new());
+    let objects = &desk.editor.content().scenery.objects;
+    let object = objects.iter().find(|object| object.id == id).unwrap();
+    let axes = StructureAxes::of(object, |_| 0.0);
+    for moved in 0..3 {
+        let old = heights(&desk);
+        let place = road_parts(&placed(&desk).1)[moved].1;
+        let foot = desk.view_frame().project(axes.world(place)).unwrap();
+        let arrow = foot - vec2(0.0, 40.0);
+        desk.drag(arrow, arrow - vec2(0.0, 25.0));
+        for (index, (old, new)) in old.into_iter().zip(heights(&desk)).enumerate() {
+            let change = new - old;
+            if index == moved {
+                assert!(change > 0.8, "part {moved}: {change}");
+            } else {
+                assert!(change.abs() < 0.05, "part {index} with {moved}: {change}");
+            }
+        }
+    }
+    desk.key(Key::Z, Modifiers::COMMAND);
+    desk.key(Key::Z, Modifiers::COMMAND);
+    desk.key(Key::Z, Modifiers::COMMAND);
+    desk.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(placed(&desk).1, structure);
+}
+
+#[test]
+fn a_level_crossing_turns_and_its_panels_stay_on_the_rails() {
+    let folders = TemporaryFolders::new("turned crossing");
+    let mut desk = Desk::new(&folders);
+    let survey = Arc::clone(desk.editor.survey());
+    let (_, segment) = survey
+        .track
+        .segments()
+        .max_by(|first, second| first.1.length().total_cmp(&second.1.length()))
+        .unwrap();
+    desk.editor.view.choose_mode(Mode::Scenery);
+    desk.editor.view.viewpoint.centre = segment.pose_at(segment.length() / 2.0).position;
+    desk.editor.view.viewpoint.set_scale(0.1);
+    while desk.editor.found_structures().is_none() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    desk.key(Key::S, Modifiers::NONE);
+    let kind = STRUCTURE_KINDS
+        .iter()
+        .position(|kind| *kind == FittedKind::LevelCrossing);
+    desk.interface.map.options.structure_kind = kind.unwrap();
+    desk.click(MIDDLE);
+    desk.key(Key::V, Modifiers::NONE);
+    let placed = |desk: &Desk| {
+        let mut objects = desk.editor.content().scenery.objects.iter();
+        let object = objects.find(|object| object.structure.is_some()).unwrap();
+        let Some(Structure::LevelCrossing(crossing)) = object.structure.as_deref() else {
+            panic!("expected a level crossing");
+        };
+        (Arc::clone(object), crossing.clone())
+    };
+    // From the line of each track in the crossing to the real one, on both sides of the road.
+    let farthest = |desk: &Desk| {
+        let (object, crossing) = placed(desk);
+        let axes = StructureAxes::of(&object, |_| 0.0);
+        let sides = crossing.tracks.iter().flat_map(|track| {
+            let rise = track.skew_degrees.to_radians().tan();
+            [-3.0, 0.0, 3.0]
+                .map(|left| axes.world(DVec3::new(left, track.height, track.forward + left * rise)))
+        });
+        let from_track = |place: DVec3| {
+            let along = (0..=(segment.length() * 20.0) as usize).map(|step| step as f64 / 20.0);
+            let distances = along.map(|along| segment.pose_at(along).position.distance(place));
+            distances.fold(f64::INFINITY, f64::min)
+        };
+        sides.map(from_track).fold(0.0, f64::max)
+    };
+    let (object, crossing) = placed(&desk);
+    assert!(farthest(&desk) < 0.06);
+
+    for degrees in [25.0_f64, -50.0] {
+        let (now, _) = placed(&desk);
+        let handle = structure_handles_of(&desk, now.id, StructureHandle::Turn(1));
+        let axes = StructureAxes::of(&now, |_| 0.0);
+        let away = handle - axes.origin;
+        let (sine, cosine) = degrees.to_radians().sin_cos();
+        // Clockwise seen from above.
+        let turned = DVec3::new(
+            away.x * cosine - away.z * sine,
+            away.y,
+            away.x * sine + away.z * cosine,
+        );
+        let frame = desk.view_frame();
+        let places = [handle, axes.origin + turned].map(|place| frame.project(place).unwrap());
+        desk.drag(places[0], places[1]);
+        let (after, changed) = placed(&desk);
+        let change = (after.heading_degrees - now.heading_degrees + 180.0).rem_euclid(360.0);
+        assert!((change - 180.0 - degrees).abs() < 0.3, "{change}");
+        assert_eq!(changed.tracks.len(), crossing.tracks.len());
+        assert!(farthest(&desk) < 0.06, "{}", farthest(&desk));
+    }
+    let (turned, _) = placed(&desk);
+    desk.key(Key::R, Modifiers::NONE);
+    let (after, _) = placed(&desk);
+    let change = (after.heading_degrees - turned.heading_degrees).rem_euclid(360.0);
+    assert!((change - 15.0).abs() < 0.01, "{change}");
+    assert!(farthest(&desk) < 0.06);
+    for _ in 0..3 {
+        desk.key(Key::Z, Modifiers::COMMAND);
+    }
+    assert_eq!(placed(&desk).1, crossing);
+
+    // In the 3D view, an arrow raises one end of the road, which stays raised when the road turns.
+    desk.editor.view.viewpoint.set_tilted(true, None);
+    desk.frame(Vec::new());
+    let axes = StructureAxes::of(&object, |_| 0.0);
+    let (_, place) = road_parts(object.structure.as_ref().unwrap())[1];
+    let foot = desk.view_frame().project(axes.world(place)).unwrap();
+    let arrow = foot - vec2(0.0, 40.0);
+    desk.drag(arrow, arrow - vec2(0.0, 25.0));
+    let (_, raised) = placed(&desk);
+    let up = raised.road_ends[1][0] - crossing.road_ends[1][0];
+    assert!(up > 0.8, "{up}");
+    assert_eq!(raised.road_ends[0], crossing.road_ends[0]);
+    desk.key(Key::R, Modifiers::NONE);
+    let (_, turned) = placed(&desk);
+    let kept = turned.road_ends[1][0] - turned.road_ends[0][0];
+    assert!(kept > 0.5 * up, "{kept}");
+}
+
+#[test]
+fn ctrl_places_a_road_bridge_away_from_the_line() {
+    let folders = TemporaryFolders::new("free bridge");
+    let mut desk = Desk::new(&folders);
+    let survey = Arc::clone(desk.editor.survey());
+    let (_, segment) = survey
+        .track
+        .segments()
+        .max_by(|first, second| first.1.length().total_cmp(&second.1.length()))
+        .unwrap();
+    let pose = segment.pose_at(segment.length() / 2.0);
+    desk.editor.view.choose_mode(Mode::Scenery);
+    // Farther than any track is looked for.
+    let side = DVec3::Y.cross(pose.forward()).normalize();
+    desk.editor.view.viewpoint.centre = pose.position + side * 150.0;
+    desk.editor.view.viewpoint.set_scale(0.1);
+    while desk.editor.found_structures().is_none() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let bridges = |desk: &Desk| {
+        let objects = desk.editor.content().scenery.objects.iter();
+        let bridges = objects.filter_map(|object| match object.structure.as_deref() {
+            Some(Structure::Bridge(bridge)) => Some((object.model.clone(), bridge.clone())),
+            _ => None,
+        });
+        bridges.collect::<Vec<_>>()
+    };
+    desk.key(Key::S, Modifiers::NONE);
+    desk.click(MIDDLE);
+    assert!(bridges(&desk).is_empty());
+
+    desk.modifiers = Modifiers::COMMAND;
+    desk.click(MIDDLE);
+    desk.modifiers = Modifiers::NONE;
+    let placed = bridges(&desk);
+    let [(model, bridge)] = &placed[..] else {
+        panic!("expected one bridge, got {}", placed.len());
+    };
+    assert!(bridge.is_away_from_line);
+    // The wires of the line go down under the models that end with road_bridge.
+    assert!(model.ends_with("_other_bridge"), "{model}");
+    let problems = desk.editor.find_problems();
+    assert!(
+        problems
+            .iter()
+            .all(|problem| !problem.text.contains("wires"))
+    );
 }
 
 fn structure_handles_of(desk: &Desk, id: SceneryId, handle: StructureHandle) -> DVec3 {

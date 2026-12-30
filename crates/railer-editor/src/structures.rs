@@ -9,11 +9,12 @@ use glam::{DVec2, DVec3};
 use railer_scenery::structures::Level;
 use railer_scenery::structures::fitting::tunnel::{TunnelJoint, joints_of};
 use railer_scenery::structures::fitting::{Fitted, FittedKind, Fitter, natural_ground};
-use railer_scenery::structures::way::Way;
+use railer_scenery::structures::way::{Way, pier_limits, pier_way};
 use railer_scenery::terrain::{TerrainFolder, terrain_directory};
 use railer_sim::format::scenery::{ObjectHeight, PlacedObject, SceneryFile, SceneryId};
 use railer_sim::format::structure::{
-    Bridge, Carried, LevelCrossing, Pier, PierKind, Structure, Tunnel, TunnelPortal, TunnelSize,
+    Bridge, BridgeStyle, Carried, LevelCrossing, Pier, PierKind, Structure, Tunnel, TunnelPortal,
+    TunnelSize, path_length,
 };
 use railer_sim::format::track::TrackFile;
 
@@ -128,6 +129,14 @@ pub fn kind_title(kind: FittedKind) -> &'static str {
     }
 }
 
+/// What the author calls it.
+pub fn structure_title(structure: &Structure) -> &'static str {
+    match structure {
+        Structure::Bridge(bridge) if bridge.is_away_from_line => "Road bridge",
+        _ => kind_title(kind_of(structure)),
+    }
+}
+
 /// The axes of a structure on the route.
 #[derive(Clone, Copy)]
 pub struct StructureAxes {
@@ -154,6 +163,11 @@ impl StructureAxes {
             }
         };
         Self::new(object.position, altitude, object.heading_degrees)
+    }
+
+    pub fn heading_degrees(&self) -> f64 {
+        let heading = self.forward.x.atan2(-self.forward.z);
+        heading.to_degrees().rem_euclid(360.0)
     }
 
     /// From `[left, up, forward]`.
@@ -187,7 +201,24 @@ pub enum StructureHandle {
     Width(usize, usize),
     /// The middle of a tunnel at one of its points.
     Middle(usize),
+    /// Of a bridge, along its deck.
+    Pier(usize),
+    /// Beyond an end of a road that crosses the line, on a bridge or not, which turns with it.
+    Turn(usize),
+    /// Of a road over the line, up and down.
+    Height(RoadPart),
 }
+
+/// What goes up and down by itself in a road over the line. The road slopes evenly between two parts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RoadPart {
+    Start,
+    /// Between the piers on both sides of the tracks.
+    Middle,
+    End,
+}
+
+pub const ROAD_PARTS: [RoadPart; 3] = [RoadPart::Start, RoadPart::Middle, RoadPart::End];
 
 fn deck(bridge: &Bridge) -> Way {
     Way::new(&bridge.path, bridge.skew_degrees, Level::Full)
@@ -211,6 +242,9 @@ pub fn outlines(structure: &Structure) -> Vec<Vec<DVec3>> {
             let mut lines = vec![outline];
             for pier in &bridge.piers {
                 let ends = [bridge.left - 0.4, -bridge.right + 0.4];
+                let limits = pier_limits(bridge, pier, &way, 1.0);
+                let ends = [ends[0].min(limits[0]), ends[1].max(limits[1])];
+                let (way, _) = pier_way(bridge, pier, &way);
                 lines.push(ends.map(|end| way.place(pier.distance, end, 0.0)).to_vec());
             }
             lines
@@ -402,6 +436,181 @@ pub fn with_end_at(
     }
 }
 
+/// A road that goes towards another heading over the same tracks: the panels of a level crossing and the
+/// piers of a bridge stay along them. Nothing when it would be almost parallel to them, or for what the
+/// track carries or gives its heading.
+pub fn with_heading(
+    fitter: Option<&Fitter>,
+    object: SceneryId,
+    (axes, structure): (&StructureAxes, &Structure),
+    heading_degrees: f64,
+) -> Option<EditCommand> {
+    let old_heading = axes.heading_degrees();
+    match structure {
+        Structure::LevelCrossing(crossing) => {
+            let origin = axes.origin;
+            let fitted = fitter?.turned_crossing(origin, old_heading, crossing, heading_degrees)?;
+            Some(EditCommand::ChangeStructure {
+                object,
+                structure: Box::new(fitted.structure),
+                position: Some(fitted.position),
+                altitude: Some(fitted.altitude),
+                heading_degrees: Some(fitted.heading_degrees),
+            })
+        }
+        Structure::Bridge(bridge) if !matches!(bridge.carries, Carried::Track) => {
+            let bridge = turned_bridge(bridge, heading_degrees - old_heading)?;
+            Some(EditCommand::ChangeStructure {
+                object,
+                structure: Box::new(Structure::Bridge(bridge)),
+                position: None,
+                altitude: None,
+                heading_degrees: Some(heading_degrees.rem_euclid(360.0)),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Whether it is a road that turns while something under it stays along the tracks.
+pub fn turns_over_tracks(structure: &Structure) -> bool {
+    match structure {
+        Structure::LevelCrossing(_) => true,
+        Structure::Bridge(bridge) => !matches!(bridge.carries, Carried::Track),
+        _ => false,
+    }
+}
+
+/// Of a pier, from square to the deck.
+pub fn pier_skew(bridge: &Bridge, pier: &Pier) -> f64 {
+    pier_way(bridge, pier, &deck(bridge)).1
+}
+
+/// Gives a pier its own angle. Its thickness is the one that was seen, which was measured along the deck.
+pub fn set_pier_skew(bridge: &mut Bridge, index: usize, degrees: f64) {
+    let Some(pier) = bridge.piers.get(index).copied() else {
+        return;
+    };
+    let old = pier_skew(bridge, &pier);
+    let pier = &mut bridge.piers[index];
+    if pier.skew_degrees.is_none() && pier.kind == PierKind::Wall {
+        pier.thickness *= old.to_radians().cos();
+    }
+    pier.skew_degrees = Some(degrees.clamp(-STEEPEST_SKEW, STEEPEST_SKEW));
+}
+
+/// The deck turns to the right around the origin, and each pier stays on its line on the ground.
+fn turned_bridge(bridge: &Bridge, degrees: f64) -> Option<Bridge> {
+    let (sine, cosine) = degrees.to_radians().sin_cos();
+    // What stays in the world, as left and forward for the deck once it turned.
+    let seen = |place: DVec3| {
+        DVec2::new(
+            place.x * cosine + place.z * sine,
+            place.z * cosine - place.x * sine,
+        )
+    };
+    let flat = |place: DVec3| DVec2::new(place.x, place.z);
+    let old_deck = deck(bridge);
+    let is_arched = matches!(bridge.style, BridgeStyle::Arches { .. });
+    let mut turned = bridge.clone();
+    if is_arched {
+        // The vaults join the piers and both abutments, which turn together.
+        for skew in &mut turned.skew_degrees {
+            *skew -= degrees;
+        }
+    }
+    for (index, pier) in bridge.piers.iter().enumerate() {
+        let (way, _) = pier_way(bridge, pier, &old_deck);
+        let [middle, aside] = [0.0, 1.0].map(|offset| way.place(pier.distance, offset, 0.0));
+        let (line, along) = (seen(middle), seen(aside - middle).normalize());
+        // Where the deck meets this line. More than one step where its path bends.
+        let mut distance = pier.distance;
+        for _ in 0..12 {
+            let forward = flat(old_deck.forward(distance));
+            let slope = forward.perp_dot(along);
+            if slope.abs() < STEEPEST_SKEW.to_radians().cos() {
+                return None;
+            }
+            let place = flat(old_deck.square_place(distance, 0.0, 0.0));
+            distance -= (place - line).perp_dot(along) / slope;
+        }
+        let forward = old_deck.forward(distance);
+        let across = along.dot(flat(DVec3::Y.cross(forward)));
+        let skew = (along.dot(flat(forward)) / across).atan().to_degrees();
+        if !is_arched {
+            set_pier_skew(&mut turned, index, skew);
+        }
+        turned.piers[index].distance = distance;
+    }
+    let piers = &mut turned.piers;
+    piers.sort_by(|first, second| first.distance.total_cmp(&second.distance));
+    let is_possible = turned
+        .skew_degrees
+        .iter()
+        .all(|skew| skew.abs() <= STEEPEST_SKEW);
+    let is_possible = is_possible && Structure::Bridge(turned.clone()).validate().is_ok();
+    is_possible.then_some(turned)
+}
+
+/// The heading that brings a handle of `Turn` to `place`, as east and north.
+pub fn heading_towards(
+    axes: &StructureAxes,
+    structure: &Structure,
+    end: usize,
+    place: DVec2,
+) -> Option<f64> {
+    let pivot = match structure {
+        Structure::LevelCrossing(crossing) => {
+            let (first, last) = (crossing.tracks.first()?, crossing.tracks.last()?);
+            DVec3::new(0.0, 0.0, first.forward.midpoint(last.forward))
+        }
+        _ => DVec3::ZERO,
+    };
+    let (_, handle) = handles(structure)
+        .into_iter()
+        .find(|(handle, _)| *handle == StructureHandle::Turn(end))?;
+    let on_plan = |place: DVec3| DVec2::new(place.x, -place.z);
+    let pivot = on_plan(axes.world(pivot));
+    let bearing = |place: DVec2| {
+        let away = place - pivot;
+        (away.length() > 1.0).then(|| away.x.atan2(away.y).to_degrees())
+    };
+    let change = bearing(place)? - bearing(on_plan(axes.world(handle)))?;
+    let heading = axes.heading_degrees() + change;
+    Some(((heading * 10.0).round() / 10.0).rem_euclid(360.0))
+}
+
+/// How far the panels of a level crossing are from its rails, in metres. Its road can go anywhere.
+pub fn crossing_misfit(
+    fitter: &Fitter,
+    axes: &StructureAxes,
+    crossing: &LevelCrossing,
+) -> Option<f64> {
+    /// Metres from the middle of the road to where an angle is measured.
+    const EDGE: f64 = 3.0;
+    let heading = axes.heading_degrees();
+    let fitted = fitter.turned_crossing(axes.origin, heading, crossing, heading)?;
+    let Structure::LevelCrossing(wanted) = &fitted.structure else {
+        return None;
+    };
+    let wanted_axes = StructureAxes::new(fitted.position, fitted.altitude, fitted.heading_degrees);
+    let places = |axes: &StructureAxes, crossing: &LevelCrossing| {
+        let places = crossing.tracks.iter().flat_map(|track| {
+            let rise = track.skew_degrees.to_radians().tan();
+            [-EDGE, EDGE]
+                .map(|left| axes.world(DVec3::new(left, track.height, track.forward + left * rise)))
+        });
+        places.collect::<Vec<_>>()
+    };
+    let pairs = places(axes, crossing);
+    let pairs = pairs.into_iter().zip(places(&wanted_axes, wanted));
+    Some(
+        pairs
+            .map(|(now, wanted)| now.distance(wanted))
+            .fold(0.0, f64::max),
+    )
+}
+
 pub fn with_lining_length(
     fitter: &Fitter,
     object: &PlacedObject,
@@ -459,6 +668,18 @@ pub fn handles(structure: &Structure) -> Vec<(StructureHandle, DVec3)> {
                 let place = way.place(length / 2.0, offset, 0.0);
                 handles.push((StructureHandle::Side(side), place));
             }
+            for (index, pier) in bridge.piers.iter().enumerate() {
+                let place = way.place(pier.distance, 0.0, 0.0);
+                handles.push((StructureHandle::Pier(index), place));
+            }
+            // The track gives the heading of a bridge that carries it.
+            if !matches!(bridge.carries, Carried::Track) {
+                let ends = [-END_HANDLE_DISTANCE, length + END_HANDLE_DISTANCE];
+                for (end, distance) in ends.into_iter().enumerate() {
+                    let place = way.square_place(distance, 0.0, 0.0);
+                    handles.push((StructureHandle::Turn(end), place));
+                }
+            }
             handles
         }
         Structure::LevelCrossing(LevelCrossing {
@@ -478,6 +699,14 @@ pub fn handles(structure: &Structure) -> Vec<(StructureHandle, DVec3)> {
                 ),
                 (StructureHandle::Side(0), DVec3::new(half, 0.0, 0.0)),
                 (StructureHandle::Side(1), DVec3::new(-half, 0.0, 0.0)),
+                (
+                    StructureHandle::Turn(0),
+                    DVec3::new(0.0, 0.0, road_ends[0][1] - END_HANDLE_DISTANCE),
+                ),
+                (
+                    StructureHandle::Turn(1),
+                    DVec3::new(0.0, 0.0, road_ends[1][1] + END_HANDLE_DISTANCE),
+                ),
             ]
         }
         Structure::RetainingWall(wall) => (0..)
@@ -553,6 +782,10 @@ pub fn with_handle_at(structure: &Structure, handle: StructureHandle, place: DVe
             } else {
                 bridge.skew_degrees[end] = degrees;
             }
+        }
+        (Structure::Bridge(bridge), StructureHandle::Pier(index)) => {
+            let [along, _] = deck(bridge).locate(DVec3::new(place.x, 0.0, place.y));
+            move_pier(bridge, index, along);
         }
         (Structure::LevelCrossing(crossing), StructureHandle::End(end)) => {
             let first = crossing.tracks.first().map_or(0.0, |track| track.forward);
@@ -638,6 +871,7 @@ pub fn set_pier_count(bridge: &mut Bridge, count: usize) {
         } else {
             PierKind::Columns
         },
+        skew_degrees: None,
     };
     let model = bridge.piers.first().copied().unwrap_or(usual);
     let length = bridge.length();
@@ -656,11 +890,151 @@ pub fn road_height(bridge: &Bridge) -> f64 {
     way.place(distance, 0.0, 0.0).y
 }
 
+/// Moves the middle of the road only: both ends stay where they meet the ground.
 pub fn set_road_height(bridge: &mut Bridge, height: f64) {
-    let change = height - road_height(bridge);
-    for point in &mut bridge.path {
-        point[1] += change;
+    // More than once for tracks at the foot of a slope, which only take a share of the movement.
+    for _ in 0..4 {
+        raise_road(bridge, RoadPart::Middle, height - road_height(bridge));
     }
+}
+
+/// Puts a pier at another distance along the deck, between the supports on both sides of it.
+pub fn move_pier(bridge: &mut Bridge, index: usize, distance: f64) {
+    /// Metres of deck that are left between two supports.
+    const SHORTEST_SPAN: f64 = 1.0;
+    /// Of the deck on its abutments.
+    const BEARING: f64 = 0.8;
+    let length = bridge.length();
+    let Some(pier) = bridge.piers.get(index) else {
+        return;
+    };
+    let half = pier.thickness / 2.0;
+    let face = |other: &Pier, side: f64| other.distance + side * other.thickness / 2.0;
+    let before = index
+        .checked_sub(1)
+        .and_then(|other| bridge.piers.get(other));
+    let after = bridge.piers.get(index + 1);
+    let low = before.map_or(BEARING, |other| face(other, 1.0)) + SHORTEST_SPAN + half;
+    let high = after.map_or(length - BEARING, |other| face(other, -1.0)) - SHORTEST_SPAN - half;
+    // Nothing to do where there is no room already.
+    if low <= high {
+        bridge.piers[index].distance = distance.clamp(low, high);
+    }
+}
+
+/// Distances along the deck between which the road over the tracks goes up and down in one piece.
+fn middle_part(bridge: &Bridge, way: &Way) -> [f64; 2] {
+    /// Metres on both sides of the tracks, where there is no pier.
+    const LEAST_HALF: f64 = 4.0;
+    /// Of the length: each end keeps a slope.
+    const LEAST_SLOPE: f64 = 0.1;
+    let length = way.length();
+    let [tracks, _] = way.locate(DVec3::ZERO);
+    let piers = || bridge.piers.iter().map(|pier| pier.distance);
+    let before = piers().filter(|pier| *pier < tracks).reduce(f64::max);
+    let after = piers().filter(|pier| *pier > tracks).reduce(f64::min);
+    let start = before.unwrap_or(f64::MAX).min(tracks - LEAST_HALF);
+    let end = after.unwrap_or(f64::MIN).max(tracks + LEAST_HALF);
+    let low = LEAST_SLOPE * length;
+    [start, end].map(|distance| distance.clamp(low, length - low))
+}
+
+/// How much of a movement of the middle a place of a slope takes. `share` goes from 0 at the end of the
+/// bridge to 1 at the middle part, where the road becomes level again without a bump.
+fn slope_share(share: f64) -> f64 {
+    /// Of the slope, where it gets rounder.
+    const ROUNDED: f64 = 0.4;
+    let share = share.clamp(0.0, 1.0);
+    let rounded = (share - (1.0 - ROUNDED)).max(0.0);
+    (share - rounded * rounded / (2.0 * ROUNDED)) / (1.0 - ROUNDED / 2.0)
+}
+
+/// Moves one part of the road of a bridge over the line up or down, and leaves the two others.
+pub fn raise_road(bridge: &mut Bridge, part: RoadPart, up: f64) {
+    const STEP: f64 = 2.0;
+    const MOST_STEPS: f64 = 100.0;
+    /// Two points of the path are not closer than this.
+    const CLOSEST: f64 = 0.5;
+    /// Of the supports under the lowest place of the deck.
+    const LEAST_DEPTH: f64 = 1.0;
+    if up == 0.0 {
+        return;
+    }
+    let way = Way::new(&bridge.path, [0.0; 2], Level::Full);
+    let length = way.length();
+    let [start, end] = middle_part(bridge, &way);
+    let taken = |distance: f64| {
+        let from_start = slope_share(distance / start);
+        let from_end = slope_share((length - distance) / (length - end));
+        match part {
+            RoadPart::Start => 1.0 - from_start,
+            RoadPart::Middle => from_start.min(from_end),
+            RoadPart::End => 1.0 - from_end,
+        }
+    };
+    // The points that are there stay, and there are more where the road bends now.
+    let mut places: Vec<(f64, DVec3)> = Vec::new();
+    let mut distance = 0.0;
+    for (index, point) in bridge.path.iter().enumerate() {
+        if let Some(before) = index.checked_sub(1) {
+            distance += path_length(&bridge.path[before..=index]);
+        }
+        places.push((distance, DVec3::from_array(*point)));
+    }
+    let count = (length / STEP).ceil().clamp(1.0, MOST_STEPS);
+    let steps = (1..count as usize).map(|step| length * step as f64 / count);
+    for distance in steps.chain([start, end]) {
+        if places
+            .iter()
+            .all(|(known, _)| (known - distance).abs() >= CLOSEST)
+        {
+            places.push((distance, way.place(distance, 0.0, 0.0)));
+        }
+    }
+    places.sort_by(|first, second| first.0.total_cmp(&second.0));
+    bridge.path = places
+        .into_iter()
+        .map(|(distance, place)| (place + DVec3::Y * up * taken(distance)).to_array())
+        .collect();
+    let lowest = bridge.path.iter().map(|point| point[1]);
+    let lowest = lowest.fold(f64::MAX, f64::min);
+    bridge.foot = bridge.foot.min(lowest - bridge.depth - LEAST_DEPTH);
+}
+
+/// Where the height of each part of a road is changed: both ends of a level crossing, and the three parts
+/// of a bridge over the line. Nothing for the bridges that carry the track, which gives their height.
+pub fn road_parts(structure: &Structure) -> Vec<(RoadPart, DVec3)> {
+    match structure {
+        Structure::Bridge(bridge) if !matches!(bridge.carries, Carried::Track) => {
+            let way = Way::new(&bridge.path, [0.0; 2], Level::Full);
+            let [start, end] = middle_part(bridge, &way);
+            let places = [0.0, start.midpoint(end), way.length()];
+            let places = places.map(|distance| way.place(distance, 0.0, 0.0));
+            ROAD_PARTS.into_iter().zip(places).collect()
+        }
+        Structure::LevelCrossing(crossing) => {
+            let places = crossing
+                .road_ends
+                .map(|[height, forward]| DVec3::new(0.0, height, forward));
+            [RoadPart::Start, RoadPart::End]
+                .into_iter()
+                .zip(places)
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The structure once one part of its road went up by some metres.
+pub fn with_road_raised(structure: &Structure, part: RoadPart, up: f64) -> Structure {
+    let mut changed = structure.clone();
+    match (&mut changed, part) {
+        (Structure::Bridge(bridge), _) => raise_road(bridge, part, up),
+        (Structure::LevelCrossing(crossing), RoadPart::Start) => crossing.road_ends[0][0] += up,
+        (Structure::LevelCrossing(crossing), RoadPart::End) => crossing.road_ends[1][0] += up,
+        _ => {}
+    }
+    changed
 }
 
 /// The structure in its new place, with the look that the author gave to the old one.
@@ -751,6 +1125,106 @@ mod tests {
             assert!((bridge.length() - length - 4.0).abs() < 0.05);
             assert_eq!(bridge.piers.len(), count);
             Structure::Bridge(bridge).validate().unwrap();
+        }
+    }
+
+    #[test]
+    fn each_part_of_a_road_moves_alone_and_comes_back() {
+        for (name, structure) in samples() {
+            let Structure::Bridge(bridge) = &structure else {
+                continue;
+            };
+            let before = road_parts(&structure);
+            if before.is_empty() {
+                continue;
+            }
+            for (moved, part) in ROAD_PARTS.into_iter().enumerate() {
+                let mut changed = bridge.clone();
+                raise_road(&mut changed, part, -1.5);
+                let lowered = Structure::Bridge(changed.clone());
+                lowered
+                    .validate()
+                    .unwrap_or_else(|error| panic!("{name}, {part:?}: {error:#}"));
+                let after = road_parts(&lowered);
+                for (index, ((_, old), (_, new))) in before.iter().zip(after).enumerate() {
+                    let expected = if index == moved { -1.5 } else { 0.0 };
+                    let change = new.y - old.y;
+                    assert!(
+                        (change - expected).abs() < 0.02,
+                        "{name}, {part:?}: {change}"
+                    );
+                }
+                assert!((changed.length() - bridge.length()).abs() < 0.01);
+                raise_road(&mut changed, part, 1.5);
+                let back = Way::new(&changed.path, [0.0; 2], Level::Full);
+                let old = Way::new(&bridge.path, [0.0; 2], Level::Full);
+                for step in 0..=20 {
+                    let distance = bridge.length() * f64::from(step) / 20.0;
+                    let [old, new] = [&old, &back].map(|way| way.place(distance, 0.0, 0.0));
+                    assert!(old.distance(new) < 0.001, "{name}, {part:?}: {old} {new}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_piers_stay_on_their_lines_when_a_bridge_turns() {
+        // Two places of each pier in the world, for a bridge at this heading.
+        let lines = |bridge: &Bridge, heading: f64| {
+            let axes = StructureAxes::new([100.0, 50.0], 0.0, heading);
+            let lines = bridge.piers.iter().map(move |pier| {
+                let (way, _) = pier_way(bridge, pier, &deck(bridge));
+                [-3.0, 3.0].map(|offset| axes.world(way.place(pier.distance, offset, 0.0)))
+            });
+            lines.collect::<Vec<_>>()
+        };
+        let mut turned_count = 0;
+        for (name, structure) in samples() {
+            let Structure::Bridge(bridge) = structure else {
+                continue;
+            };
+            for degrees in [-25.0, -8.0, 12.0, 30.0] {
+                let Some(turned) = turned_bridge(&bridge, degrees) else {
+                    continue;
+                };
+                // Arched piers follow the ends, which a curved path does not keep in line.
+                let is_exact =
+                    bridge.path.len() == 2 || !matches!(bridge.style, BridgeStyle::Arches { .. });
+                for (old, new) in lines(&bridge, 40.0)
+                    .iter()
+                    .zip(lines(&turned, 40.0 + degrees))
+                    .filter(|_| is_exact)
+                {
+                    let along = (old[1] - old[0]).with_y(0.0);
+                    for place in new {
+                        let away = (place - old[0]).with_y(0.0).reject_from(along).length();
+                        // A pier bends with the path of its bridge.
+                        let allowed = if bridge.path.len() == 2 { 0.001 } else { 0.3 };
+                        assert!(away < allowed, "{name}, {degrees}: {away}");
+                    }
+                    turned_count += 1;
+                }
+                assert_eq!(turned.path, bridge.path);
+            }
+        }
+        assert!(turned_count > 20, "{turned_count}");
+    }
+
+    #[test]
+    fn a_pier_stops_before_the_next_support() {
+        for (name, structure) in samples() {
+            let Structure::Bridge(bridge) = structure else {
+                continue;
+            };
+            for index in 0..bridge.piers.len() {
+                for distance in [-50.0, 500.0] {
+                    let mut changed = bridge.clone();
+                    move_pier(&mut changed, index, distance);
+                    Structure::Bridge(changed)
+                        .validate()
+                        .unwrap_or_else(|error| panic!("{name}: {error:#}"));
+                }
+            }
         }
     }
 }

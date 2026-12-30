@@ -36,6 +36,8 @@ pub struct PreparedGame {
     renderer: Renderer,
     launcher: Launcher,
     audio: Audio,
+    /// When the game starts in it.
+    editor: Option<Editor>,
 }
 
 pub struct RunningGame {
@@ -96,13 +98,7 @@ impl App {
             return event_loop.exit();
         }
         let Some(window) = &self.window else { return };
-        let game = prepared.and_then(|prepared| {
-            let mut game = RunningGame::start(Arc::clone(window), prepared)?;
-            if let Some(route) = self.edited_route.take() {
-                game.state.open_editor(&route, None, &mut game.renderer)?;
-            }
-            Ok(game)
-        });
+        let game = prepared.and_then(|prepared| RunningGame::start(Arc::clone(window), prepared));
         match game {
             Ok(game) => {
                 log::info!("ready in {:.2} s", self.start.elapsed().as_secs_f64());
@@ -126,7 +122,11 @@ impl App {
 }
 
 impl PreparedGame {
-    fn new(surface: WindowSurface, settings: &UserSettings) -> anyhow::Result<Self> {
+    fn new(
+        surface: WindowSurface,
+        settings: &UserSettings,
+        edited_route: Option<&str>,
+    ) -> anyhow::Result<Self> {
         let start = Instant::now();
         let seconds = || start.elapsed().as_secs_f64();
         thread::scope(|scope| {
@@ -141,6 +141,13 @@ impl PreparedGame {
                 log::debug!("sound started after {:.2} s", seconds());
                 audio
             });
+            let editor = edited_route.map(|route| {
+                scope.spawn(move || {
+                    let editor = Editor::open(route, None);
+                    log::debug!("edited route read after {:.2} s", seconds());
+                    editor
+                })
+            });
             let mut renderer = Renderer::new(surface, settings.quality, settings.upscaling)
                 .context("cannot start the renderer")?;
             log::debug!("renderer started after {:.2} s", seconds());
@@ -149,7 +156,16 @@ impl PreparedGame {
                 Ok(library) => renderer.load_plants(&library),
                 Err(error) => log::error!("no plants but the grass: {error:#}"),
             }
+            let editor = editor
+                .map(|editor| editor.join().map_err(|_| anyhow!(STOPPED))?)
+                .transpose()?
+                .map(|mut editor| {
+                    editor.load_models(&mut renderer);
+                    log::debug!("its models read after {:.2} s", seconds());
+                    editor
+                });
             Ok(Self {
+                editor,
                 renderer,
                 launcher: launcher.join().map_err(|_| anyhow!(STOPPED))?,
                 audio: audio.join().map_err(|_| anyhow!(STOPPED))?,
@@ -173,6 +189,7 @@ impl RunningGame {
             mut renderer,
             launcher,
             audio,
+            editor,
         } = prepared;
         // It may have changed since the renderer started.
         let size = window.inner_size();
@@ -193,6 +210,9 @@ impl RunningGame {
             window,
         };
         game.apply_sound_settings();
+        if let Some(editor) = editor {
+            game.state.show_editor(editor, &mut game.renderer);
+        }
         Ok(game)
     }
 
@@ -298,8 +318,10 @@ impl ApplicationHandler<AppEvent> for App {
             Err(error) => return self.fail(event_loop, error),
         };
         let event_proxy = self.event_proxy.clone();
+        let edited_route = self.edited_route.take();
         thread::spawn(move || {
-            let prepared = PreparedGame::new(surface, &UserSettings::load());
+            let prepared =
+                PreparedGame::new(surface, &UserSettings::load(), edited_route.as_deref());
             // Fails when the window was closed meanwhile.
             let _ = event_proxy.send_event(AppEvent::Prepared(Box::new(prepared)));
         });

@@ -23,7 +23,8 @@ use super::colours::{
 use super::layers_panel::{attribution_text, layer_colour};
 use super::line_mesh::{Dashes, LineMesh};
 use super::map::{
-    MapDrag, MapState, TRACK_RADIUS, signed, structure_handles, track_handle, visible_part,
+    MapDrag, MapState, TRACK_RADIUS, height_handles, signed, structure_handles, track_handle,
+    visible_part,
 };
 use super::marks::MarkPlace;
 use super::names::label;
@@ -243,6 +244,23 @@ pub fn paint_map(
         painter.circle(centre, radius, colour, Stroke::new(1.5, INK));
     }
     painter.extend(handles);
+    let taken = match map.drag {
+        Some(MapDrag::Structure { handle, .. }) => Some(handle),
+        _ => None,
+    };
+    for handle in height_handles(run, frame) {
+        if let Some(foot) = frame.project(handle.position) {
+            let is_pointed = taken.map_or_else(
+                || pointer.is_some_and(|pointer| terrain_map::is_on_lift(foot, pointer)),
+                |taken| taken == handle.handle,
+            );
+            painter.extend(terrain_map::lift_shapes(
+                foot,
+                frame.viewpoint.tilt,
+                is_pointed,
+            ));
+        }
+    }
     paint_labels(ui, &painter, labels, &kept_free, frame.view);
     paint_scale(ui, frame);
     paint_attribution(ui, run, frame.view);
@@ -729,7 +747,9 @@ impl Map<'_> {
                 );
                 if matches!(
                     handle.handle,
-                    StructureHandle::Corner(..) | StructureHandle::Middle(_)
+                    StructureHandle::Corner(..)
+                        | StructureHandle::Middle(_)
+                        | StructureHandle::Turn(_)
                 ) {
                     let radius = if is_chosen { 7.0 } else { 5.0 };
                     self.dots.push((place, radius, SELECTED));
@@ -742,6 +762,16 @@ impl Map<'_> {
         }
     }
 
+    /// Over the rails, beside the arrows that change them.
+    fn add_road_heights(&mut self, ui: &Ui) {
+        for handle in height_handles(self.run, self.frame) {
+            let height = handle.position.y - handle.axes.origin.y;
+            let right = self.track_right(handle.position);
+            let text = format!("{height:.2} m");
+            self.add_label(ui, handle.position, right, text, LabelKind::Selected, 18.0);
+        }
+    }
+
     /// Where the pointer would place a structure, or the missing one chosen in the list.
     fn add_fitted(&mut self, ui: &Ui, fitted: &Fitted, is_new: bool) {
         let run = self.run;
@@ -749,6 +779,7 @@ impl Map<'_> {
         self.add_structure(&fitted.structure, &axes, SELECTED);
         let is_occupied = is_taken(&run.editor.content().scenery, fitted.position);
         let tracks = match fitted.track_count {
+            0 => "away from the line".to_owned(),
             1 => "the track".to_owned(),
             count => format!("{count} tracks"),
         };
@@ -771,7 +802,11 @@ impl Map<'_> {
             )
         } else {
             (
-                format!("Square to {tracks}, without a road"),
+                if fitted.track_count == 0 {
+                    "No road near it, away from the line".to_owned()
+                } else {
+                    format!("Square to {tracks}, without a road")
+                },
                 LabelKind::Selected,
             )
         };
@@ -790,6 +825,7 @@ impl Map<'_> {
     fn add_selection(&mut self, ui: &Ui) {
         let run = self.run;
         self.add_structures();
+        self.add_road_heights(ui);
         let selection = run.editor.selection();
         self.add_block(ui);
         for element in selection {

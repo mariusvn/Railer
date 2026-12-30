@@ -23,6 +23,7 @@ fn under_line() -> Bridge {
         railing: Railing::Rails,
         wing_walls: WingWalls::Along,
         screens: None,
+        is_away_from_line: false,
     }
 }
 
@@ -31,6 +32,7 @@ fn over_line() -> Bridge {
         distance,
         thickness: 0.8,
         kind: PierKind::Columns,
+        skew_degrees: None,
     };
     Bridge {
         carries: Carried::Road {
@@ -49,6 +51,7 @@ fn over_line() -> Bridge {
         railing: Railing::Balusters,
         wing_walls: WingWalls::Along,
         screens: Some([12.0, 28.0]),
+        is_away_from_line: false,
     }
 }
 
@@ -68,11 +71,13 @@ pub fn samples() -> Vec<(&'static str, Structure)> {
         distance,
         thickness,
         kind: PierKind::Wall,
+        skew_degrees: None,
     };
     let columns = |distance: f64| Pier {
         distance,
         thickness: 0.8,
         kind: PierKind::Columns,
+        skew_degrees: None,
     };
     let bridges = [
         ("under_slab", under_line()),
@@ -236,8 +241,52 @@ pub fn samples() -> Vec<(&'static str, Structure)> {
             },
         ),
     ];
+    let turned = |distance: f64, thickness: f64, kind: PierKind| Pier {
+        distance,
+        thickness,
+        kind,
+        skew_degrees: Some(-38.0),
+    };
+    let turned = [
+        (
+            "over_turned_columns",
+            Bridge {
+                skew_degrees: [5.0, 0.0],
+                piers: vec![
+                    turned(12.0, 0.8, PierKind::Columns),
+                    turned(28.0, 0.8, PierKind::Columns),
+                ],
+                screens: None,
+                ..over_line()
+            },
+        ),
+        (
+            "over_turned_wide",
+            Bridge {
+                left: 13.0,
+                right: 11.0,
+                skew_degrees: [0.0; 2],
+                piers: vec![
+                    turned(9.0, 0.8, PierKind::Columns),
+                    turned(30.0, 0.8, PierKind::Wall),
+                ],
+                screens: None,
+                ..over_line()
+            },
+        ),
+        (
+            "over_turned_wall",
+            Bridge {
+                skew_degrees: [0.0; 2],
+                piers: vec![turned(20.0, 0.9, PierKind::Wall)],
+                screens: None,
+                ..over_line()
+            },
+        ),
+    ];
     let mut samples: Vec<_> = bridges
         .into_iter()
+        .chain(turned)
         .map(|(name, bridge)| (name, Structure::Bridge(bridge)))
         .collect();
     let track = |forward: f64, skew_degrees: f64, slope: f64| CrossedTrack {

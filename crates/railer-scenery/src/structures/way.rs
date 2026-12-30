@@ -3,6 +3,7 @@
 use std::ops::Range;
 
 use glam::{DVec2, DVec3};
+use railer_sim::format::structure::{Bridge, BridgeStyle, Pier};
 
 use super::Level;
 use super::shape::{Shape, StructureMaterial, WallPlace};
@@ -91,7 +92,7 @@ impl Way {
     }
 
     /// Square to the path.
-    fn square_place(&self, distance: f64, offset: f64, height: f64) -> DVec3 {
+    pub fn square_place(&self, distance: f64, offset: f64, height: f64) -> DVec3 {
         let (index, share) = self.piece(distance);
         self.points[index].lerp(self.points[index + 1], share)
             + self.normals[index].lerp(self.normals[index + 1], share) * offset
@@ -273,6 +274,50 @@ impl Way {
         self.cap(shape, &profile, stations[0], false);
         self.cap(shape, &profile, stations[stations.len() - 1], true);
     }
+}
+
+/// The lines that a pier follows across its bridge, and its angle in degrees. `deck` has the angles of
+/// both ends.
+pub fn pier_way(bridge: &Bridge, pier: &Pier, deck: &Way) -> (Way, f64) {
+    let is_arched = matches!(bridge.style, BridgeStyle::Arches { .. });
+    match pier.skew_degrees.filter(|_| !is_arched) {
+        Some(skew) => {
+            let way = Way {
+                slides: [skew.to_radians().tan(); 2],
+                ..deck.clone()
+            };
+            (way, skew)
+        }
+        None => (deck.clone(), deck.slide(pier.distance).atan().to_degrees()),
+    }
+}
+
+/// The offsets between which a pier with its own angle is under the deck, the left one first: it would
+/// come out at a corner of a wide bridge. `margin` is along the deck, from the lines of both ends.
+pub fn pier_limits(bridge: &Bridge, pier: &Pier, deck: &Way, margin: f64) -> [f64; 2] {
+    let (way, _) = pier_way(bridge, pier, deck);
+    let (mut left, mut right) = (f64::INFINITY, f64::NEG_INFINITY);
+    let is_arched = matches!(bridge.style, BridgeStyle::Arches { .. });
+    if pier.skew_degrees.is_none() || is_arched {
+        return [left, right];
+    }
+    // How fast the pier comes nearer to each end for a metre to the left, and what is left before it.
+    let ends = [
+        (deck.slides[0] - way.slides[0], pier.distance - margin),
+        (
+            way.slides[1] - deck.slides[1],
+            deck.length() - margin - pier.distance,
+        ),
+    ];
+    for (nearer, room) in ends {
+        let reach = room.max(0.0) / nearer.abs().max(1e-6);
+        if nearer > 0.0 {
+            left = left.min(reach);
+        } else {
+            right = right.max(-reach);
+        }
+    }
+    [left, right]
 }
 
 /// `offsets` and `heights` are the lowest ones first.

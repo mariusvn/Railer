@@ -10,7 +10,7 @@ mod route;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 
 use glam::{DVec2, DVec3};
@@ -20,7 +20,10 @@ use super::saved_ground::SavedGround;
 use super::survey::Survey;
 use planting::{GroundToPlant, NewGround, PlantingOrder, PlantingThreads};
 use railer_renderer::Renderer;
-use railer_scenery::terrain::{GroundTrack, TILE_SIZE, Terrain, TerrainLoader, TileCoordinates};
+use railer_scenery::processor_cores::give_way;
+use railer_scenery::terrain::{
+    GroundTrack, TILE_SIZE, Terrain, TerrainLayers, TerrainLoader, TileCoordinates,
+};
 use railer_scenery::vegetation::GrassField;
 use route::{PreparedRoute, RouteChange, RouteVersion};
 
@@ -63,6 +66,7 @@ pub struct EditorGround {
     /// By order number, until their result is shown.
     in_progress: BTreeMap<u64, TileCoordinates>,
     last_order: u64,
+    opening: Option<OpeningTerrain>,
     loader: Option<TerrainLoader>,
     planting: Option<PlantingThreads>,
     /// What the tiles follow now.
@@ -71,6 +75,15 @@ pub struct EditorGround {
     asked: Option<RouteVersion>,
     preparation: Option<Receiver<RouteChange>>,
     was_importing: bool,
+}
+
+/// A loader on its way, and what it follows.
+struct OpeningTerrain {
+    track: Arc<GroundTrack>,
+    layers: Arc<TerrainLayers>,
+    result: Receiver<anyhow::Result<TerrainLoader>>,
+    /// Not tried again before the next import.
+    has_failed: bool,
 }
 
 #[derive(Default)]
@@ -139,6 +152,7 @@ impl EditorGround {
         self.choice = None;
         self.outdated.clear();
         self.in_progress.clear();
+        self.opening = None;
         self.loader = None;
         self.planting = None;
     }
@@ -197,6 +211,7 @@ impl EditorGround {
         thread::spawn(move || drop(old));
     }
 
+    /// Another thread lists the thousands of tiles and reads the roads of the route.
     fn start_loading(&mut self, directory: &Path, renderer: &Renderer) {
         let Some(route) = &self.route else { return };
         if self.loader.is_some() {
@@ -204,12 +219,45 @@ impl EditorGround {
         }
         let track = Arc::clone(&route.ground_track);
         let layers = Arc::clone(&route.terrain_layers);
-        match TerrainLoader::new(directory.to_owned(), track, layers) {
-            Ok(loader) => {
-                self.loader = Some(loader);
-                self.planting = Some(PlantingThreads::start(&renderer.plant_uploader()));
+        let Some(opening) = &mut self.opening else {
+            let (sender, result) = mpsc::channel();
+            self.opening = Some(OpeningTerrain {
+                track: Arc::clone(&track),
+                layers: Arc::clone(&layers),
+                result,
+                has_failed: false,
+            });
+            let directory = directory.to_owned();
+            thread::spawn(move || {
+                give_way();
+                // The editor may be closed.
+                let _ = sender.send(TerrainLoader::new(directory, track, layers));
+            });
+            return;
+        };
+        if opening.has_failed {
+            return;
+        }
+        match opening.result.try_recv() {
+            Ok(Ok(loader)) => {
+                let is_current =
+                    Arc::ptr_eq(&opening.track, &track) && Arc::ptr_eq(&opening.layers, &layers);
+                self.opening = None;
+                // Otherwise the route changed meanwhile: the next frame opens it again.
+                if is_current {
+                    self.loader = Some(loader);
+                    self.planting = Some(PlantingThreads::start(&renderer.plant_uploader()));
+                }
             }
-            Err(error) => log::error!("terrain: {error:#}"),
+            Ok(Err(error)) => {
+                log::error!("terrain: {error:#}");
+                opening.has_failed = true;
+            }
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => {
+                log::error!("terrain: its opening stopped unexpectedly");
+                opening.has_failed = true;
+            }
         }
     }
 
@@ -403,6 +451,10 @@ impl EditorGround {
     /// Until the terrain follows the route, and every tile within range is shown.
     pub fn is_loading(&self) -> bool {
         self.preparation.is_some()
+            || self
+                .opening
+                .as_ref()
+                .is_some_and(|opening| !opening.has_failed)
             || !self.in_progress.is_empty()
             || self.loader.as_ref().is_some_and(TerrainLoader::is_loading)
     }

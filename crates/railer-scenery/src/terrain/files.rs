@@ -20,12 +20,16 @@
 //! `tile_<east>_<south>.land`: `RLLD`, the version on 4 bytes, then what `TileLand::encode` gives, as a
 //! zlib stream.
 //!
+//! `index.txt`: the number of intervals of every tile, so that listing them does not open thousands of
+//! files. `list` writes it, and reads again the tiles whose size or date is no longer the same.
+//!
 //! `paving.bin`, beside the folder: see `paving.rs`.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{BufReader, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use anyhow::{Context, ensure};
 use flate2::Compression;
@@ -39,6 +43,7 @@ use super::natural::{NaturalTile, Water};
 use super::paving::Paving;
 use super::textures::AerialImage;
 use super::{BLOCK_QUADS, FINEST_INTERVALS, TileCoordinates};
+use crate::processor_cores::map_in_parallel;
 
 const SIGNATURE: [u8; 4] = *b"RLTR";
 const VERSION: u32 = 2;
@@ -48,6 +53,8 @@ const LAND_VERSION: u32 = 1;
 /// Limits what a file can make the game allocate.
 const LARGEST_LAND: u64 = (LAND_SIDE * LAND_SIDE) as u64 + 16_000_000;
 const PAVING_FILE: &str = "paving.bin";
+const INDEX_FILE: &str = "index.txt";
+const INDEX_TITLE: &str = "railer terrain index 1";
 const JPEG_QUALITY: u8 = 85;
 /// Limits what a file can make the game allocate.
 const LARGEST_IMAGE_SIDE: u32 = 8192;
@@ -57,6 +64,16 @@ pub const HEIGHT_STEPS: f64 = 64.0;
 
 pub struct TerrainFolder {
     pub path: PathBuf,
+}
+
+/// A line of the index.
+#[derive(Clone, Copy, PartialEq)]
+struct IndexedTile {
+    intervals: usize,
+    /// Of the file, in bytes.
+    size: u64,
+    /// Of the last change of the file, since 1970.
+    nanoseconds: u128,
 }
 
 struct Header {
@@ -78,7 +95,7 @@ impl Header {
         );
         let intervals = u32::from_le_bytes(intervals) as usize;
         ensure!(
-            intervals.is_power_of_two() && (BLOCK_QUADS..=FINEST_INTERVALS).contains(&intervals),
+            are_valid(intervals),
             "intervals: expected a power of 2 from {BLOCK_QUADS} to {FINEST_INTERVALS}, got {intervals}"
         );
         let body_count = u32::from_le_bytes(body_count) as usize;
@@ -109,6 +126,10 @@ impl Header {
     }
 }
 
+fn are_valid(intervals: usize) -> bool {
+    intervals.is_power_of_two() && (BLOCK_QUADS..=FINEST_INTERVALS).contains(&intervals)
+}
+
 impl TerrainFolder {
     fn tile_path(&self, coordinates: TileCoordinates, extension: &str) -> PathBuf {
         let TileCoordinates { east, south } = coordinates;
@@ -117,27 +138,83 @@ impl TerrainFolder {
 
     /// The natural tiles, with their number of intervals. None when the folder does not exist.
     pub fn list(&self) -> anyhow::Result<BTreeMap<TileCoordinates, usize>> {
-        let mut tiles = BTreeMap::new();
         if !self.path.exists() {
-            return Ok(tiles);
+            return Ok(BTreeMap::new());
         }
+        let index = self.read_index();
+        let mut tiles = BTreeMap::new();
+        let mut changed = Vec::new();
         let entries = fs::read_dir(&self.path)
             .with_context(|| format!("cannot read {}", self.path.display()))?;
         for entry in entries {
-            let path = entry?.path();
-            let Some(coordinates) = path.file_name().and_then(|name| parse_name(name.to_str()?))
-            else {
+            let entry = entry?;
+            let Some(coordinates) = entry.file_name().to_str().and_then(parse_name) else {
                 continue;
             };
-            let read = || {
-                let mut header = [0; HEADER_SIZE];
-                File::open(&path)?.read_exact(&mut header)?;
-                Header::decode(&header)
-            };
-            let header = read().with_context(|| format!("invalid file {}", path.display()))?;
-            tiles.insert(coordinates, header.intervals);
+            let metadata = entry.metadata()?;
+            let nanoseconds = metadata.modified()?.duration_since(UNIX_EPOCH)?.as_nanos();
+            let known = index
+                .get(&coordinates)
+                .filter(|known| known.size == metadata.len() && known.nanoseconds == nanoseconds);
+            let tile = known.copied().unwrap_or(IndexedTile {
+                intervals: 0,
+                size: metadata.len(),
+                nanoseconds,
+            });
+            if known.is_none() {
+                changed.push(coordinates);
+            }
+            tiles.insert(coordinates, tile);
         }
-        Ok(tiles)
+        let read = map_in_parallel(&changed, |tile| self.read_intervals(*tile));
+        for (coordinates, intervals) in changed.iter().zip(read) {
+            if let Some(tile) = tiles.get_mut(coordinates) {
+                tile.intervals = intervals?;
+            }
+        }
+        if tiles != index
+            && let Err(error) = self.write_index(&tiles)
+        {
+            log::warn!("the terrain will be slow to list again: {error:#}");
+        }
+        Ok(tiles
+            .into_iter()
+            .map(|(coordinates, tile)| (coordinates, tile.intervals))
+            .collect())
+    }
+
+    fn read_intervals(&self, coordinates: TileCoordinates) -> anyhow::Result<usize> {
+        let path = self.tile_path(coordinates, "terrain");
+        let read = || {
+            let mut header = [0; HEADER_SIZE];
+            File::open(&path)?.read_exact(&mut header)?;
+            Header::decode(&header)
+        };
+        let header = read().with_context(|| format!("invalid file {}", path.display()))?;
+        Ok(header.intervals)
+    }
+
+    /// Without the lines that are not valid: their tiles are read again.
+    fn read_index(&self) -> BTreeMap<TileCoordinates, IndexedTile> {
+        let text = fs::read_to_string(self.path.join(INDEX_FILE)).unwrap_or_default();
+        let mut lines = text.lines();
+        if lines.next() != Some(INDEX_TITLE) {
+            return BTreeMap::new();
+        }
+        lines.filter_map(parse_index_line).collect()
+    }
+
+    fn write_index(&self, tiles: &BTreeMap<TileCoordinates, IndexedTile>) -> anyhow::Result<()> {
+        let mut text = format!("{INDEX_TITLE}\n");
+        for (TileCoordinates { east, south }, tile) in tiles {
+            let IndexedTile {
+                intervals,
+                size,
+                nanoseconds,
+            } = tile;
+            text += &format!("{east} {south} {intervals} {size} {nanoseconds}\n");
+        }
+        replace_file(&self.path.join(INDEX_FILE), text.as_bytes())
     }
 
     pub fn read_natural(&self, coordinates: TileCoordinates) -> anyhow::Result<NaturalTile> {
@@ -383,6 +460,20 @@ fn parse_name(name: &str) -> Option<TileCoordinates> {
         east: east.parse().ok()?,
         south: south.parse().ok()?,
     })
+}
+
+fn parse_index_line(line: &str) -> Option<(TileCoordinates, IndexedTile)> {
+    let mut fields = line.split(' ');
+    let coordinates = TileCoordinates {
+        east: fields.next()?.parse().ok()?,
+        south: fields.next()?.parse().ok()?,
+    };
+    let tile = IndexedTile {
+        intervals: fields.next()?.parse().ok()?,
+        size: fields.next()?.parse().ok()?,
+        nanoseconds: fields.next()?.parse().ok()?,
+    };
+    are_valid(tile.intervals).then_some((coordinates, tile))
 }
 
 /// Goes through a temporary file, so that a crash never leaves half a file.

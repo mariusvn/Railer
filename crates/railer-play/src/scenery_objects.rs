@@ -1,7 +1,7 @@
 //! Models placed along a route, such as stations.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 
 use glam::{DVec2, DVec3, Quat, Vec3};
 use railer_sim::format::scenery::{ObjectHeight, PlacedObject, SceneryFile};
@@ -11,7 +11,9 @@ use crate::simulation::model_path;
 use railer_renderer::level_crossings::CrossingRig;
 use railer_renderer::night::NightLamps;
 use railer_renderer::scene::{InstanceLight, ModelId, ModelInstance};
-use railer_renderer::{ModelData, ModelSink, read_model_file};
+use railer_renderer::{
+    ModelData, ModelSink, ModelUploader, Renderer, UploadedModel, read_model_file,
+};
 use railer_scenery::processor_cores::map_in_parallel;
 use railer_scenery::structures;
 use railer_scenery::terrain::Terrain;
@@ -41,6 +43,22 @@ pub struct ObjectShape {
     pub maximum: [f32; 3],
     pub night_lamps: Option<Arc<NightLamps>>,
     level_crossing: Option<Arc<CrossingRig>>,
+}
+
+/// Uploads the models on the threads that read them, and gives them to the one of the renderer.
+#[derive(Clone)]
+struct UploadingModels {
+    uploader: ModelUploader,
+    uploaded: mpsc::Sender<UploadedModel>,
+}
+
+impl ModelSink for UploadingModels {
+    fn add(&mut self, model: ModelData) -> anyhow::Result<ModelId> {
+        let model = self.uploader.upload(model)?;
+        let id = model.id;
+        self.uploaded.send(model)?;
+        Ok(id)
+    }
 }
 
 /// The models read so far. Nothing for those that cannot be read: their objects stay invisible.
@@ -114,6 +132,19 @@ impl ObjectShapes {
             one
         });
         self.0.extend(shapes.into_iter().flat_map(|one| one.0));
+    }
+
+    /// The same, and shows them.
+    pub fn show_objects(&mut self, objects: &[&PlacedObject], renderer: &mut Renderer) {
+        let (sender, uploaded) = mpsc::channel();
+        let models = UploadingModels {
+            uploader: renderer.model_uploader(),
+            uploaded: sender,
+        };
+        self.load_objects(objects, &models);
+        for model in uploaded.try_iter() {
+            renderer.show_model(model);
+        }
     }
 
     /// Reads several models at the same time. This thread waits for them.

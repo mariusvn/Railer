@@ -999,13 +999,13 @@ fn handle_at(run: &EditorRun<'_>, frame: &ViewFrame, pointer: Pos2) -> Option<(H
         .map(|(handle, _, position)| (handle, position))
 }
 
-fn is_on_lift(foot: Pos2, pointer: Pos2) -> bool {
+pub fn is_on_lift(foot: Pos2, pointer: Pos2) -> bool {
     let offset = pointer - foot;
     offset.x.abs() <= GRAB_RADIUS && (-LIFT - GRAB_RADIUS..=-LIFT_START).contains(&offset.y)
 }
 
 /// An arrow with a round head, standing on a ring that lies on the ground.
-fn lift_shapes(foot: Pos2, tilt: f64, is_pointed: bool) -> Vec<Shape> {
+pub fn lift_shapes(foot: Pos2, tilt: f64, is_pointed: bool) -> Vec<Shape> {
     let colour = if is_pointed { Color32::WHITE } else { GIZMO };
     let shade = colour.lerp_to_gamma(INK, 0.4);
     let flat = (tilt.sin() as f32).max(0.2);
@@ -1232,15 +1232,8 @@ pub fn continue_drag(
             };
             // The arrow only goes up and down: it does not need the ground.
             let command = if let Handle::Lift(target) = handle {
-                let scale = frame.scale_at(drag.position);
-                let up = f64::from(drag.origin.y - pointer.y) * scale
-                    / frame.viewpoint.tilt.cos().max(LEAST_TILT_COSINE);
-                lifted(
-                    layer,
-                    target,
-                    up,
-                    if scale < PRECISE_SCALE { 100.0 } else { 10.0 },
-                )
+                let up = lifted_by(frame, drag.position, drag.origin, pointer);
+                lifted(layer, target, up, lift_steps(frame, drag.position))
             } else {
                 let Some(pointed) = pointed else {
                     return;
@@ -1264,6 +1257,21 @@ pub fn continue_drag(
         name: None,
         gesture: Some(drag.gesture),
     }));
+}
+
+/// Metres that an arrow went up, when it was taken at `origin`. `position` is what it moves.
+pub fn lifted_by(frame: &ViewFrame, position: DVec3, origin: Pos2, pointer: Pos2) -> f64 {
+    let up = f64::from(origin.y - pointer.y) * frame.scale_at(position);
+    up / frame.viewpoint.tilt.cos().max(LEAST_TILT_COSINE)
+}
+
+/// Of a height changed with an arrow, per metre.
+pub fn lift_steps(frame: &ViewFrame, position: DVec3) -> f64 {
+    if frame.scale_at(position) < PRECISE_SCALE {
+        100.0
+    } else {
+        10.0
+    }
 }
 
 /// The change of a layer when its arrow went up by some metres. `steps` is the precision of the

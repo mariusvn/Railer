@@ -16,6 +16,9 @@ First version, being tested.
 - Editor: buildings, objects and paths stand on the ground everywhere on a route made of several imports, not only in the last one.
 - Contour lines of the editor are thin, grey and hidden behind the relief.
 - Real walls on bridges, retaining walls, tunnels and their mouths, from free scans: cast or sprayed concrete, cut stone, rubble, rock blocks, red or dark brick, bare rock. No repetition is seen along a tunnel, and the lining of a mouth can differ from its face.
+- Bridges over the line in the route editor: each end and the middle of the road go up and down by themselves, with arrows in the 3D view, and each pier slides along the deck. They turn with a handle, R or an angle, while their piers stay along the tracks.
+- Level crossings turn in the route editor, with a handle, R or an angle, while their panels and barriers stay on the rails. Each end of their road goes up and down.
+- Road bridges anywhere with Ctrl in the route editor: from one end of a cut road to the other, or over the road that is there, with their piers along it.
 - Tunnels drawn along the track in the route editor, as a vault or square, with their own width, height and middle at regular points. They join the lining of the tunnel mouths, and follow them when they change.
 - The 3D view of the editor comes up to 2 m from what the pointer shows, bridges included.
 - Real signals of the line: block sections, routes, interlocked switches, signal repetition and KVB speed control.
@@ -25,6 +28,8 @@ First version, being tested.
 - Photo mode.
 - Full-screen dark menu: choice of the line, then of the trip on a map that pans and zooms, with the track, the platform and the door side of every station.
 - Detailed Z 27500, about 919,000 triangles outside and in the saloon, and a cab of about 225,000, with textures painted for it.
+- Tracks of the Nîmes-Courbessac depot on the line Avignon - Port-Bou, with two places to start or end a trip.
+- BB 26000 locomotive with its cab, alone or in front of 20 wagons. Its bolts, joints and markings are baked in its textures: about 113,000 triangles outside.
 - Surfaces of 37 materials (plastic, leather, fabric, metals, stone, tiles...) on trains, stations and buildings.
 - Real roads, car parks and forecourts along the line, from IGN and OpenStreetMap.
 - Light of the cab through its windows, shade under trees and roofs, darker nights with lit dials.

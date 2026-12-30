@@ -6,8 +6,10 @@ use std::sync::Arc;
 use railer_editor::commands::EditCommand;
 use railer_editor::overlay::height_of_ground;
 use railer_editor::structures::{
-    StructureAxes, WIRE_CLEARANCE, distance_from_fit, fitted_tunnel, kind_of, refitted, resize,
-    road_height, set_pier_count, set_road_height, tunnel_misfit, widen_face, with_lining_length,
+    RoadPart, StructureAxes, WIRE_CLEARANCE, crossing_misfit, distance_from_fit, fitted_tunnel,
+    kind_of, move_pier, pier_skew, raise_road, refitted, resize, road_height, road_parts,
+    set_pier_count, set_pier_skew, set_road_height, tunnel_misfit, turns_over_tracks, widen_face,
+    with_heading, with_lining_length,
 };
 use railer_scenery::structures::fitting::tunnel::respaced;
 use railer_scenery::structures::fitting::{Fitted, FittedKind, Fitter};
@@ -26,6 +28,7 @@ use super::missing_structures::opening_commands;
 /// Metres. More, and the structure no longer fits its track.
 const LARGEST_MISFIT: f64 = 0.15;
 const MOST_PIERS: f64 = 40.0;
+const MOST_LISTED_PIERS: usize = 8;
 /// Under the ballast, from the top of the rails.
 const BALLAST_FLOOR: f64 = 0.79;
 const LEAST_HEADROOM: f64 = 2.5;
@@ -160,18 +163,41 @@ fn show_height(fields: &mut Fields<'_>, bridge: &mut Bridge) {
     }
     let mut height = road_height(bridge);
     let known = height;
-    change_number(fields, "Road over rails", &mut height, "m", 2);
+    let is_over_line = !bridge.is_away_from_line;
+    let name = if is_over_line {
+        "Road over rails"
+    } else {
+        "Road over ground"
+    };
+    change_number(fields, name, &mut height, "m", 2);
     if height.to_bits() != known.to_bits() {
         set_road_height(bridge, height);
     }
+    if let [(_, start), _, (_, end)] = road_parts(&Structure::Bridge(bridge.clone()))[..] {
+        let mut ends = [start.y, end.y];
+        let [first, last] = &mut ends;
+        fields.change_pair("Both ends", [first, last], "m", 2);
+        for (part, (old, new)) in [RoadPart::Start, RoadPart::End]
+            .into_iter()
+            .zip([start.y, end.y].into_iter().zip(ends))
+        {
+            raise_road(bridge, part, new - old);
+        }
+    }
     let headroom = height - bridge.depth;
-    let (text, colour) = if headroom < WIRE_CLEARANCE {
+    let (text, colour) = if is_over_line && headroom < WIRE_CLEARANCE {
         let text = format!("{headroom:.2} m, {WIRE_CLEARANCE:.2} needed");
         (text, DARK.danger)
     } else {
         (format!("{headroom:.2} m"), DARK.text)
     };
     fields.show_coloured_value("Under the deck", &text, colour);
+    if fields
+        .show_check("Over the line", is_over_line, "")
+        .is_some()
+    {
+        bridge.is_away_from_line = is_over_line;
+    }
 }
 
 fn show_bridge(fields: &mut Fields<'_>, bridge: &mut Bridge) {
@@ -227,6 +253,29 @@ fn show_bridge(fields: &mut Fields<'_>, bridge: &mut Bridge) {
         if model != first {
             for pier in &mut bridge.piers {
                 (pier.kind, pier.thickness) = (model.kind, model.thickness);
+            }
+        }
+    }
+    let is_arched = matches!(bridge.style, BridgeStyle::Arches { .. });
+    if let Some(first) = bridge.piers.first().filter(|_| !is_arched) {
+        let known = pier_skew(bridge, first);
+        let mut skew = known;
+        change_number(fields, "Angle of piers", &mut skew, "°", 1);
+        if skew.to_bits() != known.to_bits() {
+            for index in 0..bridge.piers.len() {
+                set_pier_skew(bridge, index, skew);
+            }
+        }
+    }
+    // More of them are moved on the map.
+    if bridge.piers.len() <= MOST_LISTED_PIERS {
+        for index in 0..bridge.piers.len() {
+            let known = bridge.piers[index].distance;
+            let mut distance = known;
+            let name = format!("Pier {} at", index + 1);
+            change_number(fields, &name, &mut distance, "m", 2);
+            if distance.to_bits() != known.to_bits() {
+                move_pier(bridge, index, distance);
             }
         }
     }
@@ -306,6 +355,7 @@ fn show_crossing(fields: &mut Fields<'_>, crossing: &mut LevelCrossing) {
     let (mut before, mut after) = (first - start[1], end[1] - last);
     fields.change_pair("Length", [&mut before, &mut after], "m", 1);
     (start[1], end[1]) = (first - before, last + after);
+    fields.change_pair("Both ends", [&mut start[0], &mut end[0]], "m", 2);
 
     fields.show_rule();
     fields.show_heading("Tracks");
@@ -482,6 +532,31 @@ pub fn show_structure_object(
     change_number(fields, "Rotation", &mut heading, "°", 1);
     let mut altitude = axes.origin.y;
     change_number(fields, "Altitude", &mut altitude, "m", 2);
+    // The rails and the piers do not turn with the road.
+    if turns_over_tracks(structure) {
+        let track = match &**structure {
+            Structure::LevelCrossing(crossing) => crossing.tracks.first(),
+            _ => None,
+        };
+        let known = track.map_or(0.0, |track| track.skew_degrees);
+        let mut angle = known;
+        if track.is_some() {
+            change_number(fields, "From square", &mut angle, "°", 1);
+        }
+        // Only once something was typed: a rounding must not turn what is only looked at.
+        if heading.to_bits() != object.heading_degrees.to_bits()
+            || angle.to_bits() != known.to_bits()
+        {
+            // To the right, the track seems to turn to the left.
+            let wanted = heading + known - angle;
+            let found = run.editor.found_structures();
+            let fitter = found.as_ref().map(|found| &found.fitter);
+            if let Some(command) = with_heading(fitter, object.id, (&axes, structure), wanted) {
+                run.apply(command);
+            }
+            heading = object.heading_degrees;
+        }
+    }
     if heading.to_bits() != object.heading_degrees.to_bits()
         || altitude.to_bits() != axes.origin.y.to_bits()
     {
@@ -494,14 +569,20 @@ pub fn show_structure_object(
             is_always_shown: None,
         });
     }
-    let fitted = (kind != FittedKind::RetainingWall)
-        .then(|| fit_of(run, object, kind))
-        .flatten();
+    // The line says nothing about them.
+    let is_free = kind == FittedKind::RetainingWall
+        || matches!(&**structure, Structure::Bridge(bridge) if bridge.is_away_from_line);
+    let fitted = (!is_free).then(|| fit_of(run, object, kind)).flatten();
     let misfit = fitted.as_ref().map(|fitted| match &**structure {
         Structure::Tunnel(tunnel) => tunnel_misfit(&axes, tunnel, fitted),
+        Structure::LevelCrossing(crossing) => run
+            .editor
+            .found_structures()
+            .and_then(|found| crossing_misfit(&found.fitter, &axes, crossing))
+            .unwrap_or_else(|| distance_from_fit(&axes, fitted)),
         _ => distance_from_fit(&axes, fitted),
     });
-    if kind != FittedKind::RetainingWall {
+    if !is_free {
         show_fit(fields, run, fitted.as_ref(), misfit);
     }
 
@@ -533,11 +614,7 @@ pub fn show_structure_object(
         None => ButtonKind::Disabled,
     };
     let buttons = [("Fit again", fit_kind), ("Delete", ButtonKind::Normal)];
-    let shown = if kind == FittedKind::RetainingWall {
-        &buttons[1..]
-    } else {
-        &buttons[..]
-    };
+    let shown = if is_free { &buttons[1..] } else { &buttons[..] };
     let clicked = fields.show_buttons(shown);
     match clicked.map(|index| shown[index].0) {
         Some("Fit again") => {
@@ -582,6 +659,10 @@ fn show_fit(
 
 /// The structure that the road and the tracks ask for, where an object is.
 fn fit_of(run: &EditorRun<'_>, object: &PlacedObject, kind: FittedKind) -> Option<Fitted> {
+    if matches!(object.structure.as_deref(), Some(Structure::Bridge(bridge)) if bridge.is_away_from_line)
+    {
+        return None;
+    }
     let found = run.editor.found_structures()?;
     let fitter = &found.fitter;
     if let Some(Structure::Tunnel(tunnel)) = object.structure.as_deref() {

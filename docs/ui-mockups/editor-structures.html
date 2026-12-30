@@ -109,6 +109,7 @@
       <option value="placing">Placing a structure</option>
       <option value="under">Bridge under the line</option>
       <option value="over">Bridge over the line</option>
+      <option value="heights">Bridge over the line, 3D view</option>
       <option value="crossing">Level crossing</option>
       <option value="wall">Retaining wall</option>
       <option value="tunnel">Tunnel mouth</option>
@@ -142,8 +143,8 @@ const styles = ["Concrete slab", "Concrete beams", "Steel girders", "Steel troug
 const materials = ["Concrete", "Sprayed concrete", "Cut stone", "Rubble", "Rock blocks", "Red brick", "Dark brick", "Bare rock"], railings = ["None", "Rails", "Balusters", "Solid wall"], paints = ["Grey", "Green", "Blue", "Rust", "White"], wings = ["None", "In line", "Splayed"];
 const defaults = {
   under: { style: "Concrete slab", length: 9.6, left: 5.4, right: 3.6, start: 28, end: 28, isSame: true, thickness: 0.55, below: 5.2, rise: 50, truss: 5, piers: 0, pierKind: "Wall", pierThickness: 0.8, material: "Cut stone", wing: "In line", railing: "Rails", paint: "Grey" },
-  over: { style: "Concrete beams", length: 42, left: 5, right: 5, footLeft: 1.4, footRight: 1.4, start: 28, end: 28, isSame: true, thickness: 1, height: 7.2, rise: 30, truss: 1.6, piers: 2, pierKind: "Columns", pierThickness: 0.8, material: "Concrete", wing: "In line", railing: "Balusters", paint: "Green", screens: true },
-  crossing: { width: 6, before: 12, after: 12, hut: "Before the tracks, left" },
+  over: { startHeight: 5.6, endHeight: 5.9, style: "Concrete beams", length: 42, left: 5, right: 5, footLeft: 1.4, footRight: 1.4, start: 28, end: 28, isSame: true, thickness: 1, height: 7.2, rise: 30, truss: 1.6, piers: 2, pierKind: "Columns", pierThickness: 0.8, material: "Concrete", wing: "In line", railing: "Balusters", paint: "Green", screens: true },
+  crossing: { square: 28, startHeight: -0.25, endHeight: -0.4, width: 6, before: 12, after: 12, hut: "Before the tracks, left" },
   wall: { length: 46, height: 3.4, material: "Rubble", pilasters: 5, railing: "Rails", paint: "Grey" },
   tunnel: { linedWith: "Cut stone", shape: "Vault", width: 8.4, height: 6.6, offset: 0, isSame: true, endWidth: 8.4, endHeight: 6.6, endOffset: 0, faceWidth: 13, faceHeight: 9, lining: 24, material: "Cut stone", wing: "Splayed" },
   inside: { shape: "Vault", material: "Cut stone", spacing: 50, point: "3, at 100 m", width: 11, height: 7.4, offset: 0.8 },
@@ -190,6 +191,8 @@ function drawDeck(degrees, isCarryingRoad) {
   for (const [distance, side] of [[0, -1], [values.length, 1]]) {
     drawing += handle(deckPlace(degrees, distance, 0)) + handle(deckPlace(degrees, distance, values.left), "turn") + handle(deckPlace(degrees, distance, -values.right), "turn");
   }
+  for (let index = 1; index <= values.piers; index++) drawing += handle(deckPlace(degrees, values.length * index / (values.piers + 1), 0));
+  if (isCarryingRoad) for (const distance of [-3, values.length + 3]) drawing += handle(along(degrees, distance - values.length / 2, 0), "turn");
   return drawing + handle(deckPlace(degrees, values.length / 2 + 0.01, values.left)) + handle(deckPlace(degrees, values.length / 2 + 0.01, -values.right));
 }
 
@@ -199,6 +202,7 @@ function drawCrossing() {
   for (const track of [0, 3.7]) for (const rail of [-0.75, 0.75]) drawing += line([along(trackAngle, -half - 3, track + rail), along(trackAngle, half + 3, track + rail)], "#f1f3f1", 1.6);
   for (const [forward, side] of [[-values.before + 6.5, 1], [values.after - 3, -1]]) drawing += line([along(roadAngle, forward, side * (half + 0.9)), along(roadAngle, forward + side * 1.5, 0)], "#d8453f", 4);
   drawing += values.hut === "None" ? "" : strip(roadAngle, -9.5, -7.1, half + 2.5, half + 4.9, "#c3b9a6");
+  drawing += handle(along(roadAngle, -values.before - 5, 0), "turn") + handle(along(roadAngle, values.after + 9, 0), "turn");
   return drawing + handle(along(roadAngle, -values.before - 2, 0)) + handle(along(roadAngle, values.after + 6, 0)) + handle(along(roadAngle, 6, half)) + handle(along(roadAngle, 6, -half));
 }
 
@@ -246,6 +250,19 @@ function draw() {
   element("labels").innerHTML = labels.join("");
 }
 
+/* The 3D view, from the side: an arrow for each height, as those of the terrain layers. */
+function drawHeights() {
+  const { width, height } = size(), metre = width / 62, ground = height * 0.62, x = metres => width / 2 + metres * metre, y = metres => ground - metres * metre;
+  const half = values.length / 2, pier = values.length / 6, top = values.height, list = [[-half, values.startHeight], [-pier, top], [pier, top], [half, values.endHeight]].map(([a, b]) => [x(a), y(b)]);
+  const path = points => points.map(point => point.join(",")).join(" ");
+  const arrow = ([a, b], text) => `<ellipse cx="${a}" cy="${b}" rx="13" ry="5" fill="none" stroke="#8fe6f5" stroke-width="2"/><path d="M${a} ${b}V${b - 52}" stroke="#8fe6f5" stroke-width="3"/><path d="M${a - 8} ${b - 52}h16l-8 -20z" fill="#8fe6f5" stroke="#15191a"/><text x="${a + 18}" y="${b - 28}" fill="#8fe6f5" font-size="15">${text.toFixed(2)} m</text>`;
+  element("scene").innerHTML = `<rect width="100%" height="100%" fill="#9fb8c9"/><polygon points="0,${y(values.startHeight)} ${x(-half)},${y(values.startHeight)} ${x(-half + 5)},${ground} ${x(half - 5)},${ground} ${x(half)},${y(values.endHeight)} ${width},${y(values.endHeight)} ${width},${height} 0,${height}" fill="#7c8068"/>` +
+    [-pier, pier].map(a => `<rect x="${x(a) - 0.4 * metre}" y="${y(top)}" width="${0.8 * metre}" height="${y(0) - y(top)}" fill="#a59f92"/>`).join("") +
+    `<polyline points="${path(list)}" fill="none" stroke="#a59f92" stroke-width="${values.thickness * metre}" stroke-linejoin="round"/>` + [-pier, pier].map(a => `<rect x="${x(a) - 5}" y="${y(top) - 5}" width="10" height="10" fill="#8fe6f5" stroke="#15191a"/>`).join("") +
+    arrow(list[0], values.startHeight) + arrow([x(0), y(top)], top) + arrow(list[3], values.endHeight);
+  element("labels").innerHTML = "";
+}
+
 /* The properties. */
 const number = (name, key, unit = "m", digits = 2) => `<label for="${key}">${name}</label><span class="number-field"><input type="text" id="${key}" data-key="${key}" value="${values[key].toFixed(digits)}"> ${unit}</span>`;
 const pair = (name, first, second, unit, digits, titles) => `<span>${name}</span><span class="pair">${[first, second].map((key, index) => `<span class="number-field"><input type="text" data-key="${key}" aria-label="${name}, ${titles[index]}" title="${titles[index]}" value="${values[key].toFixed(digits)}"> ${unit}</span>`).join("")}</span>`;
@@ -264,12 +281,12 @@ function deckSection() {
 function heightSection() {
   if (type === "over") {
     const free = values.height - values.thickness, isLow = free < 5.75;
-    return section("Height", number("Road over rails", "height") + value("Under the deck", `${free.toFixed(2)} m${isLow ? `, 5.75 needed` : ""}`, isLow ? "bad" : ""));
+    return section("Height", number("Road over rails", "height") + pair("Both ends", "startHeight", "endHeight", "m", 2, ["first end", "last end"]) + value("Under the deck", `${free.toFixed(2)} m${isLow ? `, 5.75 needed` : ""}`, isLow ? "bad" : "") + `<span></span><label class="check"><input type="checkbox" checked> Over the line</label>`);
   }
   const free = values.below - 0.79 - values.thickness, isLow = free < 2.5;
   return section("Height", number("Rails over road", "below") + value("Under the deck", `${free.toFixed(2)} m`, isLow ? "over" : ""));
 }
-const supportSection = () => section("Supports", choice("Material", "material", materials) + number("Piers", "piers", "", 0) + (values.piers > 0 ? choice("Kind", "pierKind", ["Wall", "Columns"]) + number("Pier thickness", "pierThickness") : "") + choice("Wing walls", "wing", wings));
+const supportSection = () => section("Supports", choice("Material", "material", materials) + number("Piers", "piers", "", 0) + (values.piers > 0 ? choice("Kind", "pierKind", ["Wall", "Columns"]) + number("Pier thickness", "pierThickness") + number("Angle of piers", "start", "°", 1) + Array.from({ length: values.piers }, (_, index) => value(`Pier ${index + 1} at`, `<input type="text" style="width:84px;text-align:right" value="${(values.length * (index + 1) / (values.piers + 1)).toFixed(2)}"> m`)).join("") : "") + choice("Wing walls", "wing", wings));
 const hasRailing = () => !["Steel trough", "Steel truss"].includes(values.style);
 const finishSection = () => section("Finish", (hasRailing() ? choice("Railing", "railing", railings) : "") + choice("Paint", "paint", paints) + (type === "over" ? check("Screens", "screens", "Above the tracks") : ""));
 
@@ -285,10 +302,10 @@ function showProperties() {
   element("title").textContent = types[type];
   const isMoved = state === "moved";
   const fitted = type === "wall" ? "" : value("Fit", isMoved ? "0.4 m from its track" : `Fits ${["tunnel", "inside"].includes(type) ? "2 tracks" : "the road and 2 tracks"}`, isMoved ? "over" : "");
-  const place = section("", value("KP", "52.332") + `<label for="rotation">Rotation</label><span class="number-field"><input type="text" id="rotation" value="${type === "over" || type === "crossing" ? "152.0" : "124.0"}"> °</span>` + `<label for="altitude">Altitude</label><span class="number-field"><input type="text" id="altitude" value="12.60"> m</span>` + fitted);
+  const place = section("", value("KP", "52.332") + `<label for="rotation">Rotation</label><span class="number-field"><input type="text" id="rotation" value="${type === "over" || type === "crossing" ? "152.0" : "124.0"}"> °</span>` + `<label for="altitude">Altitude</label><span class="number-field"><input type="text" id="altitude" value="12.60"> m</span>` + (type === "crossing" ? number("From square", "square", "°", 1) : "") + fitted);
   let content = "";
   if (type === "under" || type === "over") content = heightSection() + deckSection() + supportSection() + finishSection();
-  if (type === "crossing") content = section("Road", number("Width", "width") + pair("Length", "before", "after", "m", 1, ["before the tracks", "after the tracks"])) +
+  if (type === "crossing") content = section("Road", number("Width", "width") + pair("Length", "before", "after", "m", 1, ["before the tracks", "after the tracks"]) + pair("Both ends", "startHeight", "endHeight", "m", 2, ["first end", "last end"])) +
     section("Tracks", value("Track 1", "at 62° to the road, level") + value("Track 2", "at 62° to the road, level")) + section("Equipment", value("Barriers", "Two half barriers") + choice("Relay hut", "hut", ["Before the tracks, left", "Before the tracks, right", "After the tracks, left", "After the tracks, right", "None"]));
   if (type === "wall") content = section("Wall", value("Length", `${values.length.toFixed(1)} m`) + number("Height", "height") + choice("Material", "material", materials) + number("Pilasters every", "pilasters", "m", 1)) + section("Finish", choice("Railing", "railing", railings) + choice("Paint", "paint", paints));
   if (type === "tunnel") content = section("Opening", choice("Shape", "shape", ["Vault", "Square"]) + number("Width", "width") + number("Height", "height") + number("Middle to the left", "offset")) +
@@ -303,7 +320,7 @@ function showTools() {
   const tools = [["Select", "V"], ["Object", "O"], ["Structure", "S"], ["Building", "B"], ["Platform", "P"], ["Vegetation", "G"], ["Catenary", "C"]];
   const isPlacing = state === "placing";
   element("tool-bar").innerHTML = `<div class="group">${tools.map(([name, key]) => `<button aria-pressed="${name === (isPlacing ? "Structure" : "Select")}">${name}<span class="key">${key}</span></button>`).join("")}</div>` +
-    (isPlacing ? `<label>Kind <select>${Object.values(types).map(name => `<option>${name}</option>`).join("")}</select></label><label>Style <select><option>From its size</option>${styles.map(name => `<option>${name}</option>`).join("")}</select></label><span class="hint">Click where a road meets the track, or on the track. Drag for a tunnel. R turns a mouth.</span>` : "") +
+    (isPlacing ? `<label>Kind <select>${Object.values(types).map(name => `<option>${name}</option>`).join("")}</select></label><label>Style <select><option>From its size</option>${styles.map(name => `<option>${name}</option>`).join("")}</select></label><span class="hint">Click where a road meets the track, or on the track. Ctrl: a road bridge anywhere. Drag for a tunnel. R turns.</span>` : "") +
     (isPlacing ? "" : `<button>Import buildings</button><button>Import vegetation</button><button id="find" aria-pressed="${state === "missing"}">Missing structures</button>`);
   if (!isPlacing) element("find").onclick = () => showState("missing");
 }
@@ -322,10 +339,10 @@ function showProblems() {
   element("problem-list").innerHTML = list.length ? list.map(([kind, text, fix]) => `<button class="problem"><span class="kind ${kind}">${kind === "error" ? "Error" : "Warning"}</span><span>${text}<br><span class="muted">${fix}</span></span></button>`).join("") : `<p class="empty">No problem found.</p>`;
 }
 
-function show() { showTools(); showProperties(); showProblems(); showMissing(); draw(); }
+function show() { showTools(); showProperties(); showProblems(); showMissing(); state === "heights" ? drawHeights() : draw(); }
 function showState(name) {
   state = name;
-  type = types[name] ? name : { "too-low": "over" }[name] ?? "under";
+  type = types[name] ? name : { "too-low": "over", heights: "over" }[name] ?? "under";
   values = structuredClone(defaults[type]);
   if (name === "too-low") values.height = 6.3;
   element("state").value = name;
@@ -345,7 +362,7 @@ element("property-body").addEventListener("change", ({ target }) => {
 });
 element("close-missing").onclick = () => showState("under");
 element("state").onchange = ({ target }) => showState(target.value);
-addEventListener("resize", draw);
+addEventListener("resize", show);
 showState(new URLSearchParams(location.search).get("state") ?? "under");
 </script>
 </body>

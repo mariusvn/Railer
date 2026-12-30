@@ -3,7 +3,6 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
@@ -12,14 +11,13 @@ use std::thread;
 use anyhow::{Context, ensure};
 use glam::{DVec2, Vec2, dvec2};
 use railer_import::{
-    Area, Converter, Downloader, ElevationContent, ElevationGrid, FeatureContent, ImportedFeatures,
-    LandCover, Source, SourceFile, SourceKind, Surface, import_elevation, import_features,
-    import_image, import_land_cover, is_downloaded, raster_addresses,
+    Area, Converter, DownloadedFiles, Downloader, ElevationContent, ElevationGrid, FeatureContent,
+    ImportedFeatures, LandCover, Source, SourceFile, SourceKind, Surface, import_elevation,
+    import_features, import_image, import_land_cover, raster_addresses,
 };
 use railer_sim::format::read_file;
 use railer_sim::format::route::Projection;
 use serde::Serialize;
-use serde_json::Value;
 
 use super::layers::{Layer, LayerData, found_text, short_reason};
 use super::workspace::ImportRequest;
@@ -258,7 +256,7 @@ impl ImportPlan {
             detailed_count <= MOST_DETAILED_TILES,
             "{detailed_count} km² around the track would be detailed, the most is {MOST_DETAILED_TILES}: choose points closer to each other"
         );
-        let downloaded_names = downloaded_sources(Path::new(DOWNLOAD_FOLDER));
+        let downloaded = DownloadedFiles::list(Path::new(DOWNLOAD_FOLDER));
 
         if let Some(chosen) = &request.sources {
             for id in chosen {
@@ -281,19 +279,18 @@ impl ImportPlan {
             .map(|source| {
                 let is_whole_file = !source.address.contains('{');
                 let reads = raster_reads(&source, &tiles, request.corridor_metres);
-                let estimated_megabytes =
-                    if is_whole_file && downloaded_names.contains(&source.name) {
-                        Some(0.0)
-                    } else if is_wms(&source) {
-                        let excess = if is_track_laid {
-                            1.0
-                        } else {
-                            STRAIGHT_LINE_EXCESS
-                        };
-                        Some(raster_megabytes(&source, &projection, &reads)? * excess)
+                let estimated_megabytes = if is_whole_file && downloaded.contains(&source.address) {
+                    Some(0.0)
+                } else if is_wms(&source) {
+                    let excess = if is_track_laid {
+                        1.0
                     } else {
-                        features_megabytes(&source, &feature_area(&source, &area, &request))
+                        STRAIGHT_LINE_EXCESS
                     };
+                    Some(raster_megabytes(&source, &projection, &reads, &downloaded)? * excess)
+                } else {
+                    features_megabytes(&source, &feature_area(&source, &area, &request))
+                };
                 Ok(PlannedSource {
                     host: host(&source.address),
                     is_on_disk: estimated_megabytes == Some(0.0) && host(&source.address).is_some(),
@@ -343,24 +340,6 @@ fn host(address: &str) -> Option<String> {
     let (_, after_scheme) = address.split_once("://")?;
     let end = after_scheme.find(['/', '?']).unwrap_or(after_scheme.len());
     Some(after_scheme[..end].to_owned())
-}
-
-/// Names of the sources in the download cache, which describes each file it holds.
-fn downloaded_sources(cache: &Path) -> BTreeSet<String> {
-    let Ok(entries) = fs::read_dir(cache) else {
-        return BTreeSet::new();
-    };
-    entries
-        .filter_map(|entry| {
-            let path = entry.ok()?.path();
-            let is_description = path.extension()? == "json";
-            if !is_description || !path.with_extension("data").exists() {
-                return None;
-            }
-            let description: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
-            Some(description["source"].as_str()?.to_owned())
-        })
-        .collect()
 }
 
 fn is_wms(source: &Source) -> bool {
@@ -444,6 +423,7 @@ fn raster_megabytes(
     source: &Source,
     projection: &Projection,
     reads: &[RasterRead],
+    downloaded: &DownloadedFiles,
 ) -> anyhow::Result<f64> {
     let (SourceKind::WmsImage { tile_pixels, .. }
     | SourceKind::WmsLandCover { tile_pixels, .. }
@@ -460,8 +440,7 @@ fn raster_megabytes(
             read.spacing(),
         )?);
     }
-    let cache = Path::new(DOWNLOAD_FOLDER);
-    addresses.retain(|address| !is_downloaded(cache, address));
+    addresses.retain(|address| !downloaded.contains(address));
     let bytes_per_pixel = if is_image(source) {
         IMAGE_SIZE
     } else if matches!(source.kind, SourceKind::WmsLandCover { .. }) {

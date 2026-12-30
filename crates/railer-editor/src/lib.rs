@@ -33,7 +33,7 @@ use anyhow::{Context, ensure};
 use glam::{DVec2, DVec3};
 use railer_sim::format::ContentFile;
 use railer_sim::format::route::{Projection, RouteFile, default_line_voltage_volts};
-use railer_sim::format::scenery::SceneryFile;
+use railer_sim::format::scenery::{PlacedObject, SceneryFile};
 use railer_sim::format::track::TrackFile;
 use serde::Deserialize;
 
@@ -578,19 +578,33 @@ impl Editor {
         self.problem_finder.problems()
     }
 
-    /// Gives the renderer what it is missing. The track and the buildings are built on other threads, and
-    /// `is_urgent` only waits for the track.
-    pub fn draw(&mut self, is_urgent: bool, viewer: DVec3, renderer: &mut Renderer) {
-        let RouteContent { scenery, .. } = self.document.content();
-        for object in &scenery.objects {
-            if !self.shapes.contains(object)
-                && let Some(shape) = self.shapes.load_object(object, renderer)
+    /// Reads the models of the objects that are missing. Slow after the route was opened.
+    pub fn load_models(&mut self, renderer: &mut Renderer) {
+        let objects = &self.document.content().scenery.objects;
+        let missing: Vec<&PlacedObject> = objects
+            .iter()
+            .map(Arc::as_ref)
+            .filter(|object| !self.shapes.contains(object))
+            .collect();
+        // A single one is often a structure that is being dragged: threads would only delay it.
+        if missing.len() > 1 {
+            self.shapes.show_objects(&missing, renderer);
+        }
+        for object in missing {
+            if let Some(shape) = self.shapes.load_object(object, renderer)
                 && object.structure.is_none()
             {
                 self.problem_finder
                     .set_model_box(&object.model, shape.minimum, shape.maximum);
             }
         }
+    }
+
+    /// Gives the renderer what it is missing. The track and the buildings are built on other threads, and
+    /// `is_urgent` only waits for the track.
+    pub fn draw(&mut self, is_urgent: bool, viewer: DVec3, renderer: &mut Renderer) {
+        self.load_models(renderer);
+        let RouteContent { scenery, .. } = self.document.content();
         let version = Version {
             survey: Arc::clone(&self.survey),
             scenery: Arc::clone(scenery),
@@ -618,7 +632,10 @@ impl Editor {
                     slope_degrees: shown.scenery.earthworks.slope_degrees,
                     scenery: &shown.scenery,
                 },
-                self.import.as_ref().is_some_and(|job| !job.is_finished),
+                // Reading the layers again does not write any terrain.
+                self.import
+                    .as_ref()
+                    .is_some_and(|job| !job.is_finished && !job.is_offline),
                 &viewer,
                 renderer,
             );

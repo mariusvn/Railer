@@ -9,7 +9,7 @@ pub mod tunnel;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use glam::{DVec2, DVec3, IVec2};
+use glam::{DVec2, DVec3, IVec2, Vec2};
 use railer_sim::format::scenery::{ObjectHeight, PlacedObject, SceneryFile, SceneryId};
 use railer_sim::format::structure::{
     Bridge, BridgeStyle, Carried, CrossedTrack, GENERATED_FOLDER, LevelCrossing, Masonry, Paint,
@@ -53,7 +53,10 @@ pub struct Fitter {
     pieces: TrackPieces,
     meetings: Vec<Meeting>,
     /// Both ends of the roads that stop on each side of the line, and their widths.
-    gaps: Vec<([DVec2; 2], f64)>,
+    gaps: Vec<Gap>,
+    /// The same where the line is not between them.
+    other_gaps: Vec<Gap>,
+    roads: RoadSquares,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -120,6 +123,55 @@ pub fn natural_ground(folder: TerrainFolder) -> Ground {
             cell.y,
         ))
     })
+}
+
+/// Both ends of a road that stops and goes on farther, and its width.
+type Gap = ([DVec2; 2], f64);
+
+/// Straight pieces of all roads, by the squares of the ground that they touch.
+struct RoadSquares(HashMap<IVec2, Vec<([Vec2; 2], f32)>>);
+
+impl RoadSquares {
+    const SQUARE: f64 = 100.0;
+
+    fn new(roads: &[Road]) -> Self {
+        let mut squares: HashMap<IVec2, Vec<([Vec2; 2], f32)>> = HashMap::new();
+        for road in roads.iter().filter(|road| road.width >= NARROWEST_ROAD) {
+            for pair in road.shape.windows(2) {
+                let square = |place: DVec2| (place / Self::SQUARE).floor().as_ivec2();
+                let low = square(pair[0].min(pair[1]));
+                let high = square(pair[0].max(pair[1]));
+                // To the centimetre, 100 km away: enough for a direction.
+                let piece = ([pair[0].as_vec2(), pair[1].as_vec2()], road.width as f32);
+                for x in low.x..=high.x {
+                    for y in low.y..=high.y {
+                        squares.entry(IVec2::new(x, y)).or_default().push(piece);
+                    }
+                }
+            }
+        }
+        Self(squares)
+    }
+
+    /// The nearest place of a road, its direction, its width and how far it is.
+    fn nearest(&self, place: DVec2, reach: f64) -> Option<(DVec2, DVec2, f64, f64)> {
+        let square = |place: DVec2| (place / Self::SQUARE).floor().as_ivec2();
+        let (low, high) = (square(place - reach), square(place + reach));
+        (low.x..=high.x)
+            .flat_map(|x| (low.y..=high.y).map(move |y| IVec2::new(x, y)))
+            .filter_map(|square| self.0.get(&square))
+            .flatten()
+            .filter_map(|(ends, width)| {
+                let [start, end] = ends.map(|end| end.as_dvec2());
+                let along = end - start;
+                let direction = along.try_normalize()?;
+                let share = ((place - start).dot(along) / along.length_squared()).clamp(0.0, 1.0);
+                let nearest = start + along * share;
+                let distance = nearest.distance(place);
+                (distance < reach).then_some((nearest, direction, f64::from(*width), distance))
+            })
+            .min_by(|first, second| first.3.total_cmp(&second.3))
+    }
 }
 
 /// Where a road and a track meet, seen from above.
@@ -324,9 +376,12 @@ impl Fitter {
     ) -> Self {
         let pieces = TrackPieces::new((*track).as_ref());
         let meetings = roads.iter().flat_map(|road| pieces.meetings(road));
+        let (gaps, other_gaps) = list_gaps(roads, &pieces);
         Self {
             meetings: meetings.collect(),
-            gaps: list_gaps(roads, &pieces),
+            gaps,
+            other_gaps,
+            roads: RoadSquares::new(roads),
             file,
             track,
             ground,
@@ -755,6 +810,7 @@ impl Fitter {
                     distance: rounded(distance),
                     thickness: 0.8,
                     kind: PierKind::Wall,
+                    skew_degrees: None,
                 }
             })
             .collect();
@@ -797,6 +853,7 @@ impl Fitter {
             railing: Railing::Rails,
             wing_walls: WingWalls::Along,
             screens: None,
+            is_away_from_line: false,
         };
         let width = road.map(|road| road.road_width);
         Some(axes.fitted(Structure::Bridge(bridge), width, offsets.len(), Vec::new()))
@@ -887,6 +944,7 @@ impl Fitter {
                 distance: rounded(distance),
                 thickness: 0.8,
                 kind: PierKind::Columns,
+                skew_degrees: None,
             })
             .collect();
         let supports: Vec<f64> = std::iter::once(0.0)
@@ -960,9 +1018,310 @@ impl Fitter {
                 let range = [first - reach - start, last + reach - start];
                 Some(range.map(|distance| rounded(distance).clamp(0.0, rounded(length) - 0.01)))
             },
+            is_away_from_line: false,
         };
         let count = meetings.len();
         Some(axes.fitted(Structure::Bridge(bridge), Some(width), count, Vec::new()))
+    }
+
+    /// The same level crossing with its road towards another heading. It turns around the middle of its
+    /// tracks, which stay where they are: the panels, the barriers and the hut follow them. `origin` and
+    /// `heading_degrees` are those of its object now. Nothing when the road would go along the track.
+    pub fn turned_crossing(
+        &self,
+        origin: DVec3,
+        heading_degrees: f64,
+        crossing: &LevelCrossing,
+        new_heading_degrees: f64,
+    ) -> Option<Fitted> {
+        /// Of the road, on both sides of the middle.
+        const SEARCHED: f64 = 60.0;
+        /// Between a track as it was and as it is, in a curve too.
+        const SAME_TRACK: f64 = 1.0;
+        let old = Axes::from_heading(origin, heading_degrees);
+        let (old_first, old_last) = (crossing.tracks.first()?, crossing.tracks.last()?);
+        let middle = old_first.forward.midpoint(old_last.forward);
+        let pivot = old.origin + old.forward * middle;
+        let new_heading = rounded(new_heading_degrees.rem_euclid(360.0));
+        let forward = Axes::from_heading(pivot, new_heading).forward;
+        let ends = [-SEARCHED, SEARCHED].map(|along| plan(pivot + forward * along));
+        let road = straight_road(ends, crossing.road_width);
+        let meetings = self.pieces.meetings(&road);
+        // Not the other tracks that the longer line meets.
+        let crossed: Vec<&Meeting> = crossing
+            .tracks
+            .iter()
+            .map(|track| {
+                let place = old.world(DVec3::new(0.0, track.height, track.forward));
+                let (sine, cosine) = track.skew_degrees.to_radians().sin_cos();
+                let along = old.world(DVec3::new(cosine, 0.0, sine)) - old.origin;
+                let distance = |meeting: &&Meeting| {
+                    let from_place = (meeting.position - place).with_y(0.0);
+                    from_place.reject_from(along).length()
+                };
+                meetings
+                    .iter()
+                    .filter(|meeting| distance(meeting) < SAME_TRACK)
+                    .min_by(|first, second| distance(first).total_cmp(&distance(second)))
+            })
+            .collect::<Option<_>>()?;
+        // The track that gave the origin still does.
+        let main = (0..crossed.len()).min_by(|first, second| {
+            let from_origin = |index: usize| crossing.tracks[index].forward.abs();
+            from_origin(*first).total_cmp(&from_origin(*second))
+        })?;
+        let origin = crossed[main].position.to_array().map(rounded);
+        let axes = Axes::from_heading(DVec3::from_array(origin), new_heading);
+        let mut tracks: Vec<CrossedTrack> = crossed
+            .iter()
+            .map(|meeting| {
+                let place = axes.local(meeting.position);
+                CrossedTrack {
+                    forward: rounded(place.z),
+                    height: rounded(place.y),
+                    skew_degrees: skew_of(meeting.track_direction, &axes),
+                    slope: rounded(self.cant_slope(meeting)),
+                }
+            })
+            .collect();
+        if tracks
+            .iter()
+            .any(|track| track.skew_degrees.abs() >= STEEPEST_SKEW)
+        {
+            return None;
+        }
+        tracks.sort_by(|first, second| first.forward.total_cmp(&second.forward));
+        let (first, last) = (tracks[0], tracks[tracks.len() - 1]);
+        // As much road as before beyond the corner of the panels.
+        let slant = |track: &CrossedTrack| {
+            crossing.road_width / 2.0 * track.skew_degrees.to_radians().tan().abs()
+        };
+        // An end that the author raised stays as high over the ground.
+        let end = |[old_height, old_forward]: [f64; 2],
+                   old_track: &CrossedTrack,
+                   track: &CrossedTrack,
+                   side: f64| {
+            const SHORTEST: f64 = 3.0;
+            let old_length = side * (old_forward - old_track.forward);
+            let raised = old_height - self.road_end_height(&old, old_forward, old_track.height);
+            let length = (old_length - slant(old_track)).max(SHORTEST) + slant(track);
+            let forward = track.forward + side * length;
+            [
+                rounded(self.road_end_height(&axes, forward, track.height) + raised),
+                rounded(forward),
+            ]
+        };
+        let [old_start, old_end] = crossing.road_ends;
+        let road_ends = [
+            end(old_start, old_first, &first, -1.0),
+            end(old_end, old_last, &last, 1.0),
+        ];
+        let hut = crossing.hut.map(|[left, forward]| {
+            let square_to = |track: &CrossedTrack| {
+                let (sine, cosine) = track.skew_degrees.to_radians().sin_cos();
+                (forward - track.forward) * cosine - left * sine
+            };
+            let is_before = square_to(old_first) < 0.0;
+            let (old_track, track) = if is_before {
+                (old_first, &first)
+            } else {
+                (old_last, &last)
+            };
+            let (sine, cosine) = track.skew_degrees.to_radians().sin_cos();
+            let away = square_to(old_track);
+            [left, track.forward + (away + left * sine) / cosine].map(rounded)
+        });
+        let count = tracks.len();
+        let turned = LevelCrossing {
+            road_width: crossing.road_width,
+            road_ends,
+            tracks,
+            hut,
+        };
+        Some(axes.fitted(Structure::LevelCrossing(turned), None, count, Vec::new()))
+    }
+
+    /// A few centimetres over the ground, which has its own road, and not far from the rails.
+    fn road_end_height(&self, axes: &Axes, forward: f64, rails: f64) -> f64 {
+        let ground = (self.ground)(plan(axes.origin + axes.forward * forward));
+        let height = ground.map_or(rails, |ground| ground - axes.origin.y + 0.03);
+        height.clamp(rails - 1.2, rails + 1.2)
+    }
+
+    /// A bridge for a road away from the line, around a place that somebody points at, as east and north.
+    /// It joins both ends of a road that stops there, or goes over the road that is there, or else
+    /// follows the nearest one. `turn_degrees` is added to its heading, and `shown_height` is that of the
+    /// ground there, for a route without its own terrain.
+    pub fn bridge_anywhere(&self, place: [f64; 2], shown_height: f64, turn_degrees: f64) -> Fitted {
+        const GAP_REACH: f64 = 60.0;
+        const ROAD_REACH: f64 = 25.0;
+        const USUAL_LENGTH: f64 = 30.0;
+        const USUAL_WIDTH: f64 = 6.0;
+        const LONGEST_SPAN: f64 = 25.0;
+        /// Under the deck, over a road and over anything else.
+        const ROAD_ROOM: f64 = 5.0;
+        const LEAST_ROOM: f64 = 1.5;
+        /// Beside a road below, up to the supports.
+        const VERGE: f64 = 2.0;
+        let place = DVec2::new(place[0], -place[1]);
+        let from_gap = |gap: &Gap| {
+            let [start, end] = gap.0;
+            let along = end - start;
+            let share = ((place - start).dot(along) / along.length_squared()).clamp(0.0, 1.0);
+            start.lerp(end, share).distance(place)
+        };
+        let is_over = |gap: &&Gap| from_gap(gap) < gap.1.max(8.0);
+        let gap = self
+            .other_gaps
+            .iter()
+            .filter(|gap| from_gap(gap) < GAP_REACH)
+            .filter(is_over)
+            .min_by(|first, second| from_gap(first).total_cmp(&from_gap(second)));
+        let near = self.roads.nearest(place, ROAD_REACH);
+        // The one that goes under the deck.
+        let below = near.filter(|(.., width, distance)| *distance < width / 2.0 + 1.0);
+        let square_to = |direction: DVec2| DVec2::new(-direction.y, direction.x);
+        let (ends, width) = match (gap, below, near) {
+            (Some((ends, width)), ..) => (*ends, *width),
+            (None, Some((middle, direction, below_width, _)), _) => {
+                let half = square_to(direction) * (below_width / 2.0 + VERGE + 9.0);
+                ([middle - half, middle + half], USUAL_WIDTH)
+            }
+            (None, None, Some((_, direction, width, _))) => {
+                let half = direction * USUAL_LENGTH / 2.0;
+                ([place - half, place + half], width)
+            }
+            (None, None, None) => {
+                let half = DVec2::X * USUAL_LENGTH / 2.0;
+                ([place - half, place + half], USUAL_WIDTH)
+            }
+        };
+        let (sine, cosine) = turn_degrees.to_radians().sin_cos();
+        let middle = ends[0].midpoint(ends[1]);
+        // Clockwise seen from above.
+        let ends = ends.map(|end| {
+            let away = end - middle;
+            middle
+                + DVec2::new(
+                    away.x * cosine - away.y * sine,
+                    away.x * sine + away.y * cosine,
+                )
+        });
+        let length = ends[0].distance(ends[1]);
+        let direction = (ends[1] - ends[0]) / length;
+        let from_start = (place - ends[0])
+            .dot(direction)
+            .clamp(0.2 * length, 0.8 * length);
+        let from_start = below.map_or(from_start, |(middle, ..)| {
+            (middle - ends[0])
+                .dot(direction)
+                .clamp(0.2 * length, 0.8 * length)
+        });
+        let under = ends[0] + direction * from_start;
+        let ground = (self.ground)(under).unwrap_or(shown_height);
+        let axes = Axes {
+            origin: DVec3::new(under.x, ground, under.y),
+            forward: DVec3::new(direction.x, 0.0, direction.y),
+        };
+        // The piers stand along the road below.
+        let below_skew = below
+            .map(|(_, direction, ..)| skew_of(DVec3::new(direction.x, 0.0, direction.y), &axes));
+        let mut piers: Vec<f64> = match below {
+            Some((_, _, below_width, _)) => {
+                let slant = below_skew.unwrap_or(0.0).to_radians().cos();
+                let away = (below_width / 2.0 + VERGE) / slant;
+                vec![from_start - away, from_start + away]
+            }
+            None => {
+                let count = (length / LONGEST_SPAN).ceil() as usize;
+                (1..count)
+                    .map(|index| length * index as f64 / count as f64)
+                    .collect()
+            }
+        };
+        piers.retain(|distance| *distance > 6.0 && *distance < length - 6.0);
+        let supports = std::iter::once(0.0)
+            .chain(piers.iter().copied())
+            .chain([length])
+            .collect::<Vec<f64>>();
+        let span = supports
+            .windows(2)
+            .map(|pair| pair[1] - pair[0])
+            .fold(0.0, f64::max);
+        let depth = (0.3 + 0.035 * span).min(1.8);
+        let mut heights =
+            ends.map(|end| (self.ground)(end).map_or(0.0, |height| height - axes.origin.y));
+        let share = from_start / length;
+        let level = heights[0] + (heights[1] - heights[0]) * share;
+        // Over a valley, the road goes straight from one side to the other. Elsewhere it has to rise.
+        let room = if below.is_some() {
+            ROAD_ROOM
+        } else {
+            LEAST_ROOM
+        };
+        let mut rise = 0.0;
+        if level - depth < room {
+            let missing = ROAD_ROOM + depth - level;
+            if gap.is_some() {
+                rise = missing / (share * (1.0 - share));
+            } else {
+                heights = heights.map(|height| height + missing);
+            }
+        }
+        let pieces = if rise > 0.0 { 10 } else { 1 };
+        let path: Vec<[f64; 3]> = (0..=pieces)
+            .map(|index| {
+                let along = f64::from(index) / f64::from(pieces);
+                let height = heights[0] + (heights[1] - heights[0]) * along;
+                [
+                    0.0,
+                    height + rise * along * (1.0 - along),
+                    length * along - from_start,
+                ]
+                .map(rounded)
+            })
+            .collect();
+        let along = (0..=10).map(|step| {
+            let place = ends[0].lerp(ends[1], f64::from(step) / 10.0);
+            DVec3::new(place.x, 0.0, place.y)
+        });
+        let lowest = self.lowest_ground(along).map_or(0.0, |low| low - ground);
+        let footway = if width > 5.0 { 1.2 } else { 0.0 };
+        let half = width / 2.0 + footway + 0.35;
+        let bridge = Bridge {
+            carries: Carried::Road {
+                footways: [footway; 2],
+            },
+            path,
+            left: half,
+            right: half,
+            skew_degrees: [0.0; 2],
+            style: if span > 9.0 {
+                BridgeStyle::ConcreteBeams
+            } else {
+                BridgeStyle::ConcreteSlab
+            },
+            depth: rounded(depth),
+            foot: rounded(lowest.min(0.0) - FOUNDATION),
+            piers: piers
+                .into_iter()
+                .map(|distance| Pier {
+                    distance: rounded(distance),
+                    thickness: 0.8,
+                    kind: PierKind::Columns,
+                    skew_degrees: below_skew,
+                })
+                .collect(),
+            supports: Masonry::Concrete,
+            paint: Paint::Grey,
+            railing: Railing::Rails,
+            wing_walls: WingWalls::Along,
+            screens: None,
+            is_away_from_line: true,
+        };
+        let known_width = near.is_some() || gap.is_some();
+        let road_width = known_width.then_some(width);
+        axes.fitted(Structure::Bridge(bridge), road_width, 0, Vec::new())
     }
 
     /// Where a road on the ground meets the line on the ground.
@@ -999,10 +1358,12 @@ impl Fitter {
                     continue;
                 }
                 is_done[other] = true;
+                let skew = skew_of(open[other].track_direction, &axes);
                 tracks.push(CrossedTrack {
-                    forward: rounded(place.z),
+                    // The road can bend between two tracks: back to the line of the first one.
+                    forward: rounded(place.z - place.x * skew.to_radians().tan()),
                     height: rounded(place.y),
-                    skew_degrees: skew_of(open[other].track_direction, &axes),
+                    skew_degrees: skew,
                     slope: rounded(self.cant_slope(open[other])),
                 });
             }
@@ -1035,14 +1396,7 @@ impl Fitter {
             let slant = half * steepness.to_radians().tan();
             let end = |track: &CrossedTrack, side: f64| {
                 let forward = track.forward + side * (ROAD_LENGTH + slant);
-                let place = axes.origin + axes.forward * forward;
-                let ground = (self.ground)(plan(place)).map(|ground| ground - axes.origin.y);
-                // A few centimetres over the ground, which has its own road.
-                let height = ground.map_or(track.height, |ground| ground + 0.03);
-                [
-                    height.clamp(track.height - 1.2, track.height + 1.2),
-                    forward,
-                ]
+                [self.road_end_height(&axes, forward, track.height), forward]
             };
             let (first, last) = (tracks[0], tracks[tracks.len() - 1]);
             let crossing = LevelCrossing {
@@ -1082,7 +1436,8 @@ impl Fitter {
 
 /// The imported roads stop where a bridge starts: two ends that face each other over the line are
 /// those of a missing deck.
-fn list_gaps(roads: &[Road], pieces: &TrackPieces) -> Vec<([DVec2; 2], f64)> {
+/// Those over the line, then the others.
+fn list_gaps(roads: &[Road], pieces: &TrackPieces) -> (Vec<Gap>, Vec<Gap>) {
     const LONGEST: f64 = 130.0;
     const LEAST_ALIGNMENT: f64 = 0.93;
     let key = |place: DVec2| (place * 100.0).round().as_i64vec2();
@@ -1109,7 +1464,7 @@ fn list_gaps(roads: &[Road], pieces: &TrackPieces) -> Vec<([DVec2; 2], f64)> {
             }
         }
     }
-    let mut found = Vec::new();
+    let (mut found, mut others) = (Vec::new(), Vec::new());
     for (index, (start, start_direction, width)) in ends.iter().enumerate() {
         let best = ends[index + 1..]
             .iter()
@@ -1130,11 +1485,13 @@ fn list_gaps(roads: &[Road], pieces: &TrackPieces) -> Vec<([DVec2; 2], f64)> {
             continue;
         };
         let ends = [*start, *end];
-        if !pieces.meetings(&straight_road(ends, *width)).is_empty() {
+        if pieces.meetings(&straight_road(ends, *width)).is_empty() {
+            others.push((ends, *width));
+        } else {
             found.push((ends, *width));
         }
     }
-    found
+    (found, others)
 }
 
 fn straight_road(ends: [DVec2; 2], width: f64) -> Road {

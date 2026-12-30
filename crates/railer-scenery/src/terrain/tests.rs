@@ -339,6 +339,12 @@ fn bodies_that_touch_share_one_level_across_tiles_and_survive_the_disk() {
     let list = folder.list().unwrap();
     assert_eq!(list.len(), 2);
     assert_eq!(list[&far_away], 256);
+    // From the index this time, then after a change of a tile.
+    assert_eq!(folder.list().unwrap(), list);
+    let coarse = natural_tile(far_away, 128);
+    folder.write_natural(far_away, &coarse).unwrap();
+    assert_eq!(folder.list().unwrap()[&far_away], 128);
+    folder.write_natural(far_away, &hills).unwrap();
     assert_eq!(folder.read_natural(west).unwrap(), *west_tile);
     assert_eq!(folder.read_natural(far_away).unwrap(), hills);
     let image = folder.read_image(west).unwrap().unwrap();

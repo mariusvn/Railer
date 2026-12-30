@@ -84,7 +84,7 @@ pub fn describe_tool(tool: Tool) -> ToolDescription {
             "Structure",
             Key::S,
             "S",
-            "Click where a road meets the track, or on the track. Drag for a tunnel. R turns a mouth.",
+            "Click where a road meets the track, or on the track. Ctrl: a road bridge anywhere. Drag for a tunnel. R turns.",
         ),
         Tool::Building => ("Building", Key::B, "B", "Click the corners. Enter ends."),
         Tool::Platform => ("Platform", Key::P, "P", "Drag along a track."),
@@ -223,6 +223,8 @@ pub struct ToolOptions {
     /// From its size at 0, then those of `STYLES`.
     pub structure_style: usize,
     pub is_structure_turned: bool,
+    /// Of the next bridge away from the line, from the heading of its road.
+    pub free_bridge_turn: f64,
     /// Of the next tunnel or tunnel mouth, in `TUNNEL_SHAPES`.
     pub tunnel_shape: usize,
     pub building_height: f64,
@@ -254,6 +256,7 @@ impl ToolOptions {
             structure_kind: 0,
             structure_style: 0,
             is_structure_turned: false,
+            free_bridge_turn: 0.0,
             tunnel_shape: 0,
             building_height: 6.0,
             platform_side: 0,
