@@ -1,5 +1,6 @@
 //! One file or folder per topic. A module is a function that runs once per step.
 
+mod ai_driving;
 mod brake_pipe;
 mod crossings;
 mod doors;
@@ -14,6 +15,7 @@ use crate::world::World;
 
 /// Run in this order. To add a module, add its line here.
 pub const MODULES: &[fn(&mut World)] = &[
+    ai_driving::step,
     brake_pipe::step,
     vehicle_forces::step,
     motion::step,

@@ -167,6 +167,7 @@ content/                              in git
   routes/<route>/route.ron            name, projection, sources and their licences
   routes/<route>/track.ron            layout, profile, switches, speeds, signals
   routes/<route>/scenery.ron          placed objects, buildings and vegetation areas the author changed
+  routes/<route>/services.ron         services: trains, stations in order, frequency and busy hours
   vehicles/<vehicle>/vehicle.ron      mass, resistance, traction, brakes, sounds
   consists/<consist>.ron              ordered list of vehicles
   packs.json                          expected archives: version, size, SHA-256

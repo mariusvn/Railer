@@ -204,7 +204,7 @@ Our own trains stay in `content/` and `content-packs/`, and the game reads both 
 
 ### 13. Player or AI: the train decides what to simulate
 
-**The game only says who drives**, `Player` or `Ai`, when it creates the simulation of a vehicle. The author of the train chooses what to do with it: the same systems for both, fewer of them, or a simple version. The game never asks for one, and makes no difference afterwards: same contract, same checks.
+**The game only says who drives**, `Player` or `Ai`, when it creates the simulation of a vehicle. The author of the train chooses what to do with it in the vehicle file, with `ai_simulation`: `Own` (the default, their own code, told that the AI drives) or `Simple` (the simple version, made from the `equipment` of the file). The game never asks for one, and makes no difference afterwards: same contract, same checks.
 
 **A ready-made simple version.** The present equipment of `railer-sim` (traction curve, air brake, pantograph, doors) is already a simple train described by data. It moves to the shared parts, so that an author gets a light AI version in a few lines. Wagons and trains made without code use it for everything.
 

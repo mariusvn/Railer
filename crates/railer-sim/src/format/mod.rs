@@ -4,6 +4,7 @@ pub mod consist;
 pub mod imported_scenery;
 pub mod route;
 pub mod scenery;
+pub mod services;
 pub mod shared_list;
 pub mod signalling;
 pub mod structure;

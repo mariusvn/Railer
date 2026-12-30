@@ -21,7 +21,7 @@ use anyhow::Context;
 use railer_train::names::pipes::{BRAKE_PIPE, FULL_SERVICE_PIPE_BAR, RELEASED_PIPE_BAR};
 use railer_train::names::reasons;
 use railer_train::{
-    CONTRACT_VERSION, CreatedVehicle, Handling, PipeDeclaration, PipeFlow, SafetyStop,
+    CONTRACT_VERSION, CreatedVehicle, DrivenBy, Handling, PipeDeclaration, PipeFlow, SafetyStop,
     ServiceBrake, Start, StartState, StepInput, StepOutput, TracksideMessage, Value,
     VehicleDeclaration, VehicleSimulation, WheelGroup, WheelState,
 };
@@ -234,9 +234,17 @@ pub fn create(settings: &SimpleVehicleSettings, start: &Start) -> CreatedVehicle
     }
 
     let mut status = VehicleStatus::default();
+    let is_ai_driven = start.driven_by == DrivenBy::Ai;
     let equipment: Vec<Box<dyn Equipment>> = settings
         .equipment
         .iter()
+        .filter(|settings| {
+            !(is_ai_driven
+                && matches!(
+                    settings,
+                    EquipmentSettings::SignalRepetition(_) | EquipmentSettings::SpeedControl(_)
+                ))
+        })
         .map(EquipmentSettings::build)
         .collect();
     for piece in &equipment {

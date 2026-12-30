@@ -425,6 +425,45 @@ fn a_train_that_changes_cab_holds_nothing_ahead_until_it_gets_a_trip() {
     );
 }
 
+fn assert_kept_blocks_are_right(world: &World) {
+    let signalling = &world.signalling;
+    signalling
+        .interlocking
+        .as_ref()
+        .unwrap()
+        .assert_matches_full_computation(&world.track, &signalling.signals);
+}
+
+/// One step at a time, checking after each of them.
+fn drive_checked(world: &mut World, id: TrainId, front_distance: f64) {
+    while world.trains[&id].front_distance() < front_distance {
+        let next_distance = world.trains[&id].front_distance() + 0.01;
+        drive_to(world, id, next_distance);
+        assert_kept_blocks_are_right(world);
+    }
+}
+
+#[test]
+fn kept_blocks_match_a_full_computation_while_trains_cross_the_switch() {
+    let mut world = world();
+    let to_siding = path(&world, 1, Direction::Forward, SIDING);
+    let south = path(&world, LINE, Direction::Backward, 1);
+    world.trains.insert(NORTHBOUND, train(to_siding, 900.0));
+    world.trains.insert(SOUTHBOUND, train(south, 100.0));
+    world.step();
+    assert_kept_blocks_are_right(&world);
+
+    drive_checked(&mut world, NORTHBOUND, 4640.0);
+    for _ in 0..500 {
+        world.step();
+        assert_kept_blocks_are_right(&world);
+    }
+    drive_checked(&mut world, SOUTHBOUND, 3500.0);
+    world.remove_train(NORTHBOUND);
+    world.step();
+    assert_kept_blocks_are_right(&world);
+}
+
 /// Needs the signals of the real route.
 #[test]
 fn free_ways_of_the_real_route_never_slow_a_train() {

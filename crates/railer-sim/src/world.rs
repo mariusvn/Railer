@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use anyhow::{Context, ensure};
 
+use crate::ai_driver::AiDriver;
 use crate::format::signalling::{AspectIndex, SignallingFile};
 use crate::format::track::{NodeId, SignId, SignalId};
 use crate::level_crossing::LevelCrossing;
@@ -58,6 +59,8 @@ pub struct World {
     pub trains: BTreeMap<TrainId, Train>,
     /// What each train follows, if anything.
     pub trips: BTreeMap<TrainId, Trip>,
+    /// The trains without one are driven from outside.
+    pub ai_drivers: BTreeMap<TrainId, AiDriver>,
     /// Since midnight, when the world was made.
     pub start_seconds: f64,
     step_count: u64,
@@ -93,6 +96,7 @@ impl World {
             level_crossings: Vec::new(),
             trains: BTreeMap::new(),
             trips: BTreeMap::new(),
+            ai_drivers: BTreeMap::new(),
             start_seconds: 0.0,
             step_count: 0,
             rail_adhesion: DRY_RAIL_ADHESION,
@@ -187,5 +191,6 @@ impl World {
     pub fn remove_train(&mut self, id: TrainId) {
         self.trains.remove(&id);
         self.trips.remove(&id);
+        self.ai_drivers.remove(&id);
     }
 }

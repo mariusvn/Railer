@@ -56,7 +56,9 @@ body { display: grid; grid-template-rows: 32px 1fr 26px; grid-template-columns: 
 <div class="panel"><div class="head">Trip</div><div class="properties"><label for="train">Train</label><select id="train"></select><label for="origin">From</label><select id="origin"></select><label for="destination">To</label><select id="destination"></select></div>
 <div class="head">Conditions</div><div class="properties"><label for="time">Start time</label><input type="text" id="time" value="08:30" maxlength="5" size="5">
 <label for="season">Season</label><select id="season"><option>Spring</option><option selected>Summer</option><option>Autumn</option><option>Winter</option></select>
-<label for="weather">Weather</label><select id="weather"><option>Clear</option><option>Cloudy</option><option>Rain</option><option>Fog</option></select></div>
+<label for="weather">Weather</label><select id="weather"><option>Clear</option><option>Cloudy</option><option>Rain</option><option>Fog</option></select>
+<label for="traffic">Traffic</label><select id="traffic" title="Other trains on the line, by the timetable of the start time.
+None: you are alone. Light: one train in two. Normal: the usual service. Heavy: extra trains at busy hours."><option>None</option><option>Light</option><option selected>Normal</option><option>Heavy</option></select></div>
 <div class="head">Driving</div><div class="properties"><label for="departure">Train state</label><select id="departure"><option>Ready</option><option>Cold</option></select>
 <label for="handling">Handling</label><select id="handling"><option>Easy</option><option>Manual</option></select>
 <label for="safety">Speed control</label><select id="safety"><option>On</option><option>Off</option></select></div></div>

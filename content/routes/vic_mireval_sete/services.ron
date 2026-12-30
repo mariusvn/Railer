@@ -1,0 +1,23 @@
+(
+    version: 1,
+    services: [
+        // Test service, invented to try the timetable: not a real timetable.
+        (
+            name: "Vic-Mireval - Sète (test)",
+            train: "z27500_4_cars",
+            stations: [
+                "Vic-Mireval",
+                "Frontignan",
+                "Sète",
+            ],
+            is_both_ways: true,
+            first_departure: "06:00",
+            last_departure: "22:00",
+            interval_minutes: 30,
+            busy_hours: [
+                (from: "07:00", to: "09:00", interval_minutes: 15),
+                (from: "16:30", to: "19:00", interval_minutes: 15),
+            ],
+        ),
+    ],
+)

@@ -6,9 +6,9 @@ use crate::trip::Trip;
 /// Average up to speed, in m/s². Estimated.
 const ACCELERATION: f64 = 0.4;
 /// In m/s². Estimated.
-const BRAKING: f64 = 0.5;
+pub(crate) const BRAKING: f64 = 0.5;
 /// At each intermediate stop. Estimated.
-const DWELL_SECONDS: f64 = 60.0;
+pub(crate) const DWELL_SECONDS: f64 = 60.0;
 /// Added to the running time. Estimated.
 const RUNNING_MARGIN: f64 = 1.05;
 

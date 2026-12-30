@@ -87,9 +87,14 @@ When your train does not pull or refuses something, say why: put the text in `re
 The game says once, in `Start`, who drives (`Player` or `Ai`) and in which state (`Ready` or `Cold`), and whether the player wants `Easy` handling. What you simulate is your choice. For `Ai`:
 
 - Start `Ready`, and obey power, air brake, direction, doors and lights. Nobody will press your own buttons.
-- Keep safety systems off: the driver already obeys the signals, and a stopped AI train blocks the line.
+- With `Own`, keep safety systems off: the driver already obeys the signals, and a stopped AI train blocks the line.
 - Publish the common values, so that models and sounds work.
 - Start and stop like the version of the player, or timetables will be wrong.
+
+`ai_simulation` in `vehicle.ron` chooses what simulates the vehicle when the AI drives it:
+
+- `Own` (default): your code, which is told that the AI drives. A heavy train left on `Own` slows the game when many run at once.
+- `Simple`: the simple version of the game, made from the `equipment` of the file. Signal repetition and speed control are left out, since the AI obeys the signals itself. Animations driven by your own values stay still, because only the simple values are published.
 
 A `Ready` train pulls as soon as the player asks. A `Cold` one needs its start-up, which `Easy` handling may do by itself.
 

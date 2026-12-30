@@ -1,5 +1,6 @@
 //! Asks for the routes of the trains, moves and locks the switches, and chooses the aspects.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -27,6 +28,12 @@ pub struct Interlocking {
     trains: BTreeMap<TrainId, FollowedTrain>,
     /// One per signal: a shunting signal opened by the route of a train that only runs past it.
     is_run_past: Vec<bool>,
+    /// One per signal, computed again only when a switch or a signal it met changes.
+    ways: Vec<BlockWay>,
+    /// Those of the switches when `ways` was last brought up to date.
+    way_positions: Vec<SwitchPosition>,
+    /// Those the shown aspects were chosen from.
+    blocks: Vec<Block>,
 }
 
 struct SignalSettings {
@@ -54,8 +61,26 @@ struct Way {
     next_signal: Option<usize>,
     /// It ends at a switch set for the other branch.
     is_cut: bool,
+    /// Those whose position chose the way.
+    met_switches: Vec<usize>,
+    /// Those that end it, or that it goes past because they are run past.
+    met_signals: Vec<usize>,
 }
 
+/// What the block of a signal keeps as long as its way stays the same.
+struct BlockWay {
+    /// With whether the way goes through them forward.
+    sections: Vec<(usize, bool)>,
+    length: f64,
+    stopping_distance: f64,
+    diverging_speed: Option<f64>,
+    next_signal: Option<usize>,
+    is_cut: bool,
+    met_switches: Vec<usize>,
+    met_signals: Vec<usize>,
+}
+
+#[derive(Debug, PartialEq)]
 struct Block {
     is_route_set: bool,
     is_occupied: bool,
@@ -114,7 +139,12 @@ impl Interlocking {
             sections,
             trains: BTreeMap::new(),
             is_run_past: vec![false; track.signals().len()],
+            ways: Vec::new(),
+            way_positions: Vec::new(),
+            blocks: Vec::new(),
         };
+        interlocking.way_positions = interlocking.positions();
+        interlocking.ways = interlocking.all_ways(track, places);
         interlocking.choose_aspects(track, places);
         interlocking
     }
@@ -364,6 +394,24 @@ impl Interlocking {
     }
 
     fn choose_aspects(&mut self, track: &Track, places: &TracksidePlaces<usize>) {
+        let (section_states, is_route_locked, is_run_past) = self.train_states();
+        let previous_run_past = std::mem::replace(&mut self.is_run_past, is_run_past);
+        for (switch, section) in self.switches.iter_mut().zip(&section_states) {
+            switch.is_locked = section.is_held.contains(&true) && switch.moved_share == 1.0;
+        }
+        self.update_ways(track, places, &previous_run_past);
+
+        // shortcut: every block and aspect is read again from the kept ways, which is cheap. Follow
+        // only the changed sections if this ever shows in a profile.
+        let blocks = self.blocks_along(&self.ways, &section_states, &is_route_locked);
+        if blocks != self.blocks {
+            self.shown_aspects = self.aspects_of(&blocks);
+            self.blocks = blocks;
+        }
+    }
+
+    /// The state of the sections, the locked routes and the run past signals, as the trains make them.
+    fn train_states(&self) -> (Vec<SectionState>, Vec<bool>, Vec<bool>) {
         let mut section_states = vec![SectionState::default(); self.sections.count];
         let mut is_route_locked = vec![false; self.signals.len()];
         let mut is_run_past = vec![false; self.signals.len()];
@@ -385,22 +433,61 @@ impl Interlocking {
                 }
             }
         }
-        self.is_run_past = is_run_past;
-        for (switch, section) in self.switches.iter_mut().zip(&section_states) {
-            switch.is_locked = section.is_held.contains(&true) && switch.moved_share == 1.0;
-        }
+        (section_states, is_route_locked, is_run_past)
+    }
 
-        let blocks: Vec<Block> = (0..self.signals.len())
-            .map(|signal| {
-                self.block_after(
-                    track,
-                    places,
-                    signal,
-                    &section_states,
-                    is_route_locked[signal],
-                )
+    fn positions(&self) -> Vec<SwitchPosition> {
+        self.switches.iter().map(|switch| switch.position).collect()
+    }
+
+    fn update_ways(
+        &mut self,
+        track: &Track,
+        places: &TracksidePlaces<usize>,
+        previous_run_past: &[bool],
+    ) {
+        let positions = self.positions();
+        if positions == self.way_positions && previous_run_past == self.is_run_past {
+            return;
+        }
+        for signal in 0..self.ways.len() {
+            let way = &self.ways[signal];
+            let is_outdated = way
+                .met_switches
+                .iter()
+                .any(|&switch| positions[switch] != self.way_positions[switch])
+                || way
+                    .met_signals
+                    .iter()
+                    .any(|&met| previous_run_past[met] != self.is_run_past[met]);
+            if is_outdated {
+                self.ways[signal] = self.block_way(track, places, signal);
+            }
+        }
+        self.way_positions = positions;
+    }
+
+    fn all_ways(&self, track: &Track, places: &TracksidePlaces<usize>) -> Vec<BlockWay> {
+        (0..self.signals.len())
+            .map(|signal| self.block_way(track, places, signal))
+            .collect()
+    }
+
+    fn blocks_along(
+        &self,
+        ways: &[BlockWay],
+        section_states: &[SectionState],
+        is_route_locked: &[bool],
+    ) -> Vec<Block> {
+        ways.iter()
+            .enumerate()
+            .map(|(signal, way)| {
+                self.block_along(signal, way, section_states, is_route_locked[signal])
             })
-            .collect();
+            .collect()
+    }
+
+    fn aspects_of(&self, blocks: &[Block]) -> Vec<AspectIndex> {
         let mut aspects: Vec<Option<AspectIndex>> = vec![None; blocks.len()];
         for first_signal in 0..blocks.len() {
             // From the nearest signal to the farthest, then back: each aspect depends on the next one.
@@ -414,10 +501,25 @@ impl Interlocking {
                 ahead = blocks[signal].next_signal;
             }
             for signal in chain.into_iter().rev() {
-                aspects[signal] = Some(self.choose_aspect(signal, &blocks, &aspects));
+                aspects[signal] = Some(self.choose_aspect(signal, blocks, &aspects));
             }
         }
-        self.shown_aspects = aspects.into_iter().flatten().collect();
+        aspects.into_iter().flatten().collect()
+    }
+
+    /// Computes everything again, to check what was kept.
+    #[cfg(test)]
+    pub fn assert_matches_full_computation(
+        &self,
+        track: &Track,
+        places: &TracksidePlaces<usize>,
+    ) {
+        let (section_states, is_route_locked, is_run_past) = self.train_states();
+        assert_eq!(self.is_run_past, is_run_past);
+        let ways = self.all_ways(track, places);
+        let blocks = self.blocks_along(&ways, &section_states, &is_route_locked);
+        assert_eq!(self.blocks, blocks);
+        assert_eq!(self.shown_aspects, self.aspects_of(&blocks));
     }
 
     /// The one of a signal, for the switches as they stand. Trains run past the shunting signals.
@@ -475,6 +577,8 @@ impl Interlocking {
             stretches: Vec::new(),
             next_signal: None,
             is_cut: false,
+            met_switches: Vec::new(),
+            met_signals: Vec::new(),
         };
         let mut directed_segment = settings.directed_segment;
         let mut start_distance = settings.distance;
@@ -488,7 +592,11 @@ impl Interlocking {
                 .along(directed_segment)
                 .iter()
                 .find(|&&(distance, next)| {
-                    (distance > start_distance || !is_first_segment) && !is_skipped(next)
+                    let is_ahead = distance > start_distance || !is_first_segment;
+                    if is_ahead {
+                        way.met_signals.push(next);
+                    }
+                    is_ahead && !is_skipped(next)
                 });
             let end_distance = next_signal.map_or(length, |&(distance, _)| distance);
             if end_distance > start_distance {
@@ -500,9 +608,12 @@ impl Interlocking {
                 break;
             }
             let exit = directed_segment.exit();
-            let next_segment = self
-                .sections
-                .next_segment(track, exit, |switch| self.switches[switch].position);
+            let met_switch = Cell::new(None);
+            let next_segment = self.sections.next_segment(track, exit, |switch| {
+                met_switch.set(Some(switch));
+                self.switches[switch].position
+            });
+            way.met_switches.extend(met_switch.get());
             let Some(next_segment) = next_segment else {
                 way.is_cut = !track.connected_ends(exit).is_empty();
                 break;
@@ -529,41 +640,64 @@ impl Interlocking {
             })
     }
 
-    fn block_after(
+    fn block_way(
         &self,
         track: &Track,
         places: &TracksidePlaces<usize>,
         signal: usize,
-        section_states: &[SectionState],
-        is_route_locked: bool,
-    ) -> Block {
+    ) -> BlockWay {
         let way = self.way_after(track, places, signal, |next| self.is_run_past[next]);
-        let mut block = Block {
-            is_route_set: is_route_locked,
-            is_occupied: false,
-            length: 0.0,
-            stopping_distance: self.stopping_distance(track, &way),
-            diverging_speed: None,
-            next_signal: way.next_signal,
-        };
-        let mut is_held_for_it = false;
-        let mut is_held_against_it = false;
+        let mut sections = Vec::new();
+        let mut length = 0.0;
+        let mut diverging_speed: Option<f64> = None;
         for (met, metres) in self.sections_along(&way) {
-            let state = &section_states[met.section];
-            block.is_occupied |= state.is_occupied;
-            is_held_for_it |= state.is_held[usize::from(!met.is_forward)];
-            is_held_against_it |= state.is_held[usize::from(met.is_forward)];
-            block.length += metres;
+            sections.push((met.section, met.is_forward));
+            length += metres;
             if let Some((switch, SwitchPosition::Diverging)) = met.branch {
                 let speed = self.sections.switches[switch].diverging_speed;
-                block.diverging_speed = [block.diverging_speed, speed]
+                diverging_speed = [diverging_speed, speed]
                     .into_iter()
                     .flatten()
                     .min_by(f64::total_cmp);
             }
         }
-        if block.next_signal.is_none() {
-            block.length = f64::INFINITY;
+        if way.next_signal.is_none() {
+            length = f64::INFINITY;
+        }
+        BlockWay {
+            sections,
+            length,
+            stopping_distance: self.stopping_distance(track, &way),
+            diverging_speed,
+            next_signal: way.next_signal,
+            is_cut: way.is_cut,
+            met_switches: way.met_switches,
+            met_signals: way.met_signals,
+        }
+    }
+
+    fn block_along(
+        &self,
+        signal: usize,
+        way: &BlockWay,
+        section_states: &[SectionState],
+        is_route_locked: bool,
+    ) -> Block {
+        let mut block = Block {
+            is_route_set: is_route_locked,
+            is_occupied: false,
+            length: way.length,
+            stopping_distance: way.stopping_distance,
+            diverging_speed: way.diverging_speed,
+            next_signal: way.next_signal,
+        };
+        let mut is_held_for_it = false;
+        let mut is_held_against_it = false;
+        for &(section, is_forward) in &way.sections {
+            let state = &section_states[section];
+            block.is_occupied |= state.is_occupied;
+            is_held_for_it |= state.is_held[usize::from(!is_forward)];
+            is_held_against_it |= state.is_held[usize::from(is_forward)];
         }
         let settings = &self.signals[signal];
         if settings.kind == SignalKind::Block {

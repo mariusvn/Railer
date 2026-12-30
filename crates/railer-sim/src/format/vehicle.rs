@@ -42,6 +42,9 @@ pub struct VehicleFile {
     /// Native module of the game that simulates the vehicle, instead of the simple version.
     #[serde(default)]
     pub simulation: Option<String>,
+    /// Who simulates the vehicle when the AI drives it.
+    #[serde(default)]
+    pub ai_simulation: AiSimulation,
     /// Runs in this order.
     pub equipment: Vec<EquipmentSettings>,
     pub shape: VehicleShape,
@@ -53,6 +56,16 @@ pub struct VehicleFile {
     /// Missing when the rain does not show on them.
     #[serde(default)]
     pub cab_windows: Option<CabWindows>,
+}
+
+/// What simulates the vehicle when the AI drives it.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+pub enum AiSimulation {
+    /// The simulation of the vehicle, which is told that the AI drives.
+    #[default]
+    Own,
+    /// The simple version, made from the `equipment` of the file.
+    Simple,
 }
 
 /// Those that the driver sees through. In metres, in the axes of the leading body: X left, Y up, Z
@@ -215,6 +228,10 @@ impl ContentFile for VehicleFile {
                 .validate()
                 .with_context(|| format!("equipment {}", index + 1))?;
         }
+        ensure!(
+            self.ai_simulation == AiSimulation::Own || !self.equipment.is_empty(),
+            "ai_simulation: Simple needs equipment"
+        );
         self.shape.validate().context("shape")?;
         for (index, animation) in self.animations.iter().enumerate() {
             animation

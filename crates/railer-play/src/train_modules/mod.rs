@@ -4,8 +4,9 @@
 mod wasm;
 
 use anyhow::Context;
+use railer_sim::format::vehicle::AiSimulation;
 use railer_sim::train::Start;
-use railer_train::CreatedVehicle;
+use railer_train::{CreatedVehicle, DrivenBy};
 use railer_train_parts::simple::{self, SimpleVehicleSettings};
 
 use crate::simulation::LoadedVehicle;
@@ -17,6 +18,9 @@ const NATIVE_MODULES: [(&str, NativeModule); 1] = [("z27500", railer_z27500::cre
 
 pub fn create(vehicle: &LoadedVehicle, start: &Start) -> anyhow::Result<CreatedVehicle> {
     let settings = vehicle.file.simple_settings();
+    if start.driven_by == DrivenBy::Ai && vehicle.file.ai_simulation == AiSimulation::Simple {
+        return Ok(simple::create(&settings, start));
+    }
     if let Some(name) = &vehicle.file.simulation {
         let (_, create_native) = NATIVE_MODULES
             .iter()

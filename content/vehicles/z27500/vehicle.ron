@@ -5,6 +5,8 @@
     version: 2,
     name: "Z 27500",
     simulation: "z27500",
+    // The AI drives the simple version, with the values of this file.
+    ai_simulation: Simple,
     empty_mass_kilograms: 152600,
     // Normal load, 165 t in all.
     payload_kilograms: 12400,

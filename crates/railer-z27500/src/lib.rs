@@ -16,16 +16,11 @@ mod traction;
 mod values;
 mod vehicle;
 
-use railer_train::{CreatedVehicle, DrivenBy, Start};
+use railer_train::{CreatedVehicle, Start};
 use railer_train_parts::simple::{self, SimpleVehicleSettings};
 
-/// The detailed train for the player, the simple one for the AI. The settings of the vehicle file
-/// stay the calibrated reference of both.
+/// The detailed train, whoever drives it. The simple one only when the vehicle file lacks the
+/// equipment the detailed train is built on.
 pub fn create(settings: &SimpleVehicleSettings, start: &Start) -> CreatedVehicle {
-    if start.driven_by == DrivenBy::Player
-        && let Some(detailed) = vehicle::create(settings, start)
-    {
-        return detailed;
-    }
-    simple::create(settings, start)
+    vehicle::create(settings, start).unwrap_or_else(|| simple::create(settings, start))
 }
