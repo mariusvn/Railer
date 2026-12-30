@@ -126,6 +126,17 @@ impl Dispatcher {
         self.runs.insert(id, run);
     }
 
+    /// Whether no train holds a part of the way between two distances.
+    pub fn is_free(&self, way: &FollowedTrain, from_distance: f64, to_distance: f64) -> bool {
+        way.sections
+            .iter()
+            .filter(|met| met.end_distance > from_distance && met.start_distance < to_distance)
+            .all(|met| {
+                let queue = self.queues.queue(met.section);
+                queue.iter().all(|slot| !slot.is_held)
+            })
+    }
+
     /// Whether all those due before it on these sections have left them, or hold them already.
     pub fn has_turn(&self, id: TrainId, way: &FollowedTrain, sections: Range<usize>) -> bool {
         self.first_ahead(id, way, sections).is_none()

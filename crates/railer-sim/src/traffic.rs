@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use anyhow::Context;
+use glam::DVec3;
 
 use crate::format::track::PlatformId;
 use crate::planning::{FoundRun, PlannedTrain, Planning, TripRequest};
@@ -16,17 +17,23 @@ use crate::world::{STANDSTILL_SPEED, World};
 const REVIEW_STEPS: u64 = 3000;
 /// Half a second: far more than any search takes.
 const ANSWER_STEPS: u64 = 50;
+/// Metres from the camera within which trains are left alone.
+const SIGHT_DISTANCE: f64 = 4500.0;
 /// Trains that wait for one another for this long will never leave.
 const DEADLOCK_SECONDS: f64 = 300.0;
 
 /// What the dispatcher tells about the trains.
 #[derive(Default)]
 pub struct Traffic {
-    /// Never removed: those of the player, and those in sight. Set from outside.
+    /// Never removed, such as that of the player. Set from outside.
     pub kept_trains: BTreeSet<TrainId>,
     /// Per train, when it should reach each of its last stops, in seconds of the clock. Infinite when
     /// it can never get there as things are.
     pub expected_arrivals: BTreeMap<TrainId, Vec<f64>>,
+    /// Per train, what it was given when it got its trip: the late trains are late on these.
+    pub timetables: BTreeMap<TrainId, Vec<StopTime>>,
+    /// Of the camera. Trains neither appear nor vanish around it.
+    pub viewer: Option<DVec3>,
     /// Each one is a fault of the dispatcher, to look into.
     pub removed_trains: Vec<RemovedTrain>,
     /// Trains that wait for one another, and since when.
@@ -40,6 +47,15 @@ impl Traffic {
     pub fn take_answer(&mut self, id: TrainId) -> Option<anyhow::Result<()>> {
         self.answers.remove(&id)
     }
+}
+
+/// Seconds of the clock.
+#[derive(Clone, Copy, Debug)]
+pub struct StopTime {
+    pub platform: PlatformId,
+    pub arrival_seconds: f64,
+    /// Missing where the trip ends.
+    pub departure_seconds: Option<f64>,
 }
 
 pub struct RemovedTrain {
@@ -91,7 +107,7 @@ impl World {
                 self.clock_seconds(),
             )
             .context("no way is free for this trip")?;
-        self.give_run(id, found);
+        self.give_run(id, found, None);
         Ok(())
     }
 
@@ -159,13 +175,34 @@ impl World {
     }
 
     /// The train must already have the trip of the run.
-    pub(crate) fn give_run(&mut self, id: TrainId, found: FoundRun) {
+    /// `departure_seconds` is that of a train that waits at its origin.
+    pub(crate) fn give_run(
+        &mut self,
+        id: TrainId,
+        found: FoundRun,
+        departure_seconds: Option<f64>,
+    ) {
         if let (Some(driver), Some(trip)) = (self.ai_drivers.get_mut(&id), self.trips.get(&id)) {
             let passed_count = trip.stops.len() - found.run.stops.len();
             let ahead = found.planned.departure_seconds.iter();
-            driver.departure_times = std::iter::repeat_n(None, passed_count)
+            driver.departure_times = std::iter::repeat_n(departure_seconds, passed_count)
                 .chain(ahead.map(|&seconds| seconds.is_finite().then_some(seconds)))
                 .collect();
+        }
+        if let Some(trip) = self.trips.get(&id) {
+            let times = found.planned.arrival_seconds.iter();
+            let times = times.zip(&found.planned.departure_seconds);
+            let first = trip.stops.len() - found.run.stops.len();
+            let timetable = trip.stops[first..]
+                .iter()
+                .zip(times)
+                .map(|(stop, (&arrival_seconds, &departure))| StopTime {
+                    platform: stop.platform,
+                    arrival_seconds,
+                    departure_seconds: departure.is_finite().then_some(departure),
+                })
+                .collect();
+            self.traffic.timetables.insert(id, timetable);
         }
         self.traffic
             .expected_arrivals
@@ -189,6 +226,23 @@ impl World {
             .expected_arrivals
             .retain(|id, _| trains.contains_key(id));
         self.solve_deadlocks(clock_seconds);
+    }
+
+    /// Whether the player could see something there.
+    pub fn is_in_sight(&self, position: DVec3) -> bool {
+        self.traffic
+            .viewer
+            .is_some_and(|viewer| viewer.distance(position) < SIGHT_DISTANCE)
+    }
+
+    pub fn is_in_sight_of_player(&self, id: TrainId) -> bool {
+        self.traffic.kept_trains.contains(&id)
+            || self.trains.get(&id).is_some_and(|train| {
+                let pose = train
+                    .travel_path()
+                    .pose_at(&self.track, train.front_distance());
+                self.is_in_sight(pose.position)
+            })
     }
 
     /// Why a train that stands does not go on. Missing when nothing holds it.
@@ -239,7 +293,7 @@ impl World {
             .filter(|&(_, &since)| clock_seconds - since >= DEADLOCK_SECONDS)
             .find_map(|(trains, _)| {
                 let train = trains.iter().rev().find(|id| {
-                    self.ai_drivers.contains_key(id) && !self.traffic.kept_trains.contains(id)
+                    self.ai_drivers.contains_key(id) && !self.is_in_sight_of_player(**id)
                 })?;
                 Some((*train, trains.clone()))
             });

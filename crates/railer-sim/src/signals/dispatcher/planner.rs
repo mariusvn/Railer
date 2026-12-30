@@ -49,6 +49,8 @@ pub struct RunRequest<'a> {
 
 #[derive(Clone)]
 pub struct PlannedRun {
+    /// When it leaves the place where it is.
+    pub start_seconds: f64,
     /// Each slot with its section.
     pub slots: Vec<(usize, Slot)>,
     /// One per stop.
@@ -377,6 +379,7 @@ pub fn plan_run(queues: &SectionQueues, request: &RunRequest) -> Option<PlannedR
         })
         .collect();
     Some(PlannedRun {
+        start_seconds: run.leave_seconds[0],
         slots: needs.iter().map(|need| run.slot(need)).collect(),
         arrival_seconds: request
             .stops

@@ -370,8 +370,25 @@ impl Interlocking {
                 dispatcher.follow(id, train, clock_seconds);
             }
         }
+        self.repeat_switch_orders();
         // A way that one train gets may bring the turn of another one.
         while self.request_routes_once(clock_seconds) && self.dispatcher.is_some() {}
+    }
+
+    /// A train that passed a closed signal may have moved a switch of a route since.
+    fn repeat_switch_orders(&mut self) {
+        let branches: Vec<Branch> = self
+            .trains
+            .values()
+            .flat_map(|train| {
+                let routes = train.routes.iter().filter(|route| !route.is_locked);
+                routes.flat_map(|route| &train.sections[route.sections.clone()])
+            })
+            .filter_map(|met| met.branch)
+            .collect();
+        for branch in branches {
+            self.command_switch(branch, false);
+        }
     }
 
     /// Returns whether any train got something.

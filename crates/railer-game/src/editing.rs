@@ -258,6 +258,7 @@ impl GameState {
         self.restore_after_photo();
         // The top view of the editor uses a narrow one.
         self.scene.camera.vertical_field_of_view = USUAL_FIELD_OF_VIEW;
+        self.simulation.stop_traffic();
         self.simulation.remove_player_train();
         self.current_trip = None;
         self.cab_fade = None;

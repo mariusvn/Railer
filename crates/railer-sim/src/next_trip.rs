@@ -95,7 +95,7 @@ impl World {
         }
         self.give_trip(id, plan.trip, plan.front_distance)?;
         if let Some(found) = found {
-            self.give_run(id, found);
+            self.give_run(id, found, Some(start_seconds));
         }
         Ok(())
     }

@@ -1,9 +1,10 @@
 (
     version: 1,
     services: [
-        // Sourced: liO timetable Narbonne - Port-Bou, valid from 14 December 2025.
+        // Sourced: liO timetable Narbonne - Port-Bou, valid from 14 December 2025, about one train per
+        // hour. Estimated: which of them end at Cerbère, where Port-Bou has a single platform.
         (
-            name: "Narbonne - Port-Bou",
+            name: "Narbonne - Cerbère",
             train: "z27500_4_cars",
             stations: [
                 "Narbonne",
@@ -18,7 +19,6 @@
                 "Port-Vendres",
                 "Banyuls-sur-Mer",
                 "Cerbère",
-                "Port-Bou",
             ],
             is_both_ways: true,
             first_departure: "07:00",
@@ -28,6 +28,25 @@
                 (from: "07:00", to: "08:30", interval_minutes: 30),
                 (from: "17:00", to: "18:30", interval_minutes: 30),
             ],
+        ),
+        // Estimated.
+        (
+            name: "Perpignan - Port-Bou",
+            train: "z27500_4_cars",
+            stations: [
+                "Perpignan",
+                "Elne",
+                "Argelès-sur-Mer",
+                "Collioure",
+                "Port-Vendres",
+                "Banyuls-sur-Mer",
+                "Cerbère",
+                "Port-Bou",
+            ],
+            is_both_ways: true,
+            first_departure: "06:40",
+            last_departure: "20:40",
+            interval_minutes: 120,
         ),
         // Estimated.
         (

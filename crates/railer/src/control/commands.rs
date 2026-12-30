@@ -6,11 +6,12 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use glam::{DVec3, Vec2};
+use railer_sim::day_traffic::DayTraffic;
 use railer_sim::format::track::{PlatformId, Side, SignalId, TravelDirection};
 use railer_sim::format::vehicle::VehicleEnd;
 use railer_sim::next_trip::PlannedTrip;
 use railer_sim::track::{DirectedSegment, Direction, PathPlatform};
-use railer_sim::train::{SafetyStop, Train, Vehicle};
+use railer_sim::train::{SafetyStop, Train, TrainId, Vehicle};
 use railer_train::names::{controls as control_names, values};
 use railer_train::{ControlDeclaration, ControlKind, Value as ValueReading, ValueKind};
 use serde::Deserialize;
@@ -140,7 +141,7 @@ pub static COMMANDS: &[Command] = &[
         method: "GET",
         path: "/state",
         query_parameters: &[],
-        description: "Screen, trip (stops, limits, next stop), controls, view, camera, status of each vehicle, frame time, window, graphics adapter, streaming (tiles of the surroundings: loaded, waiting, late; megabytes sent and kept; longest time taken from a frame since the last call), graphics_memory_megabytes, rendering (GPU time of each pass in the window, quality, profile, options, reload errors), loaded models and placed instances.",
+        description: "Screen, trip (stops, limits, next stop), controls, view, camera, status of each vehicle, frame time, window, graphics adapter, streaming (tiles of the surroundings: loaded, waiting, late; megabytes sent and kept; longest time taken from a frame since the last call), graphics_memory_megabytes, rendering (GPU time of each pass in the window, quality, profile, options, reload errors), simulation (every vehicle of the player's train; only name, position, speed and driver state of the other trains), traffic (level of the trip, count of the other trains, departures given up, trains removed), loaded models and placed instances.",
         example_arguments: "",
         handler: describe_state,
     },
@@ -170,6 +171,14 @@ pub static COMMANDS: &[Command] = &[
     },
     Command {
         method: "GET",
+        path: "/traffic",
+        query_parameters: &[],
+        description: "Every train on the line: id, name (of its service, or player), east and north of its front in metres (for POST /camera: X is east, Z is minus north), speed_kilometres_per_hour, driver_state (null for the player), next_stop (station, track, planned and expected arrival as clock times, seconds_late; the times are null without a plan) and waits_for (the train that holds it, and the station and track when it waits for a platform). Also level, departures_given_up, removed_trains.",
+        example_arguments: "",
+        handler: describe_traffic,
+    },
+    Command {
+        method: "GET",
         path: "/sound",
         query_parameters: &[],
         description: "What can be heard: listener, state of each vehicle, and the events of the last frame.",
@@ -180,7 +189,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/trip",
         query_parameters: &[],
-        description: "Loads a trip and starts it, whatever the screen. Fields: route (folder of content/routes), train (file of content/consists, or <folder of trains>/<index of the consist>), origin and destination (platform ids of the route), and if needed between (platforms on the way, in order, which choose the branches; stop is true unless given), start_time (HH:MM), season (spring, summer, autumn, winter), weather (clear, cloudy, rain, fog), weather_conditions (replaces those of weather: cloud_coverage, fog_density and wind, all needed, then rain and wetness, 0 unless given, see /weather), safety_systems_isolated (true turns off the signal repetition and the speed control), train_state (ready unless given, cold: everything is off), handling (easy unless given: the train does its start-up and resets by itself, manual).",
+        description: "Loads a trip and starts it, whatever the screen. Fields: route (folder of content/routes), train (file of content/consists, or <folder of trains>/<index of the consist>), origin and destination (platform ids of the route), and if needed between (platforms on the way, in order, which choose the branches; stop is true unless given), start_time (HH:MM), season (spring, summer, autumn, winter), weather (clear, cloudy, rain, fog), weather_conditions (replaces those of weather: cloud_coverage, fog_density and wind, all needed, then rain and wetness, 0 unless given, see /weather), safety_systems_isolated (true turns off the signal repetition and the speed control), train_state (ready unless given, cold: everything is off), handling (easy unless given: the train does its start-up and resets by itself, manual), traffic (none unless given, light, normal, heavy: the other trains of the services of the route, see GET /traffic).",
         example_arguments: r#"-d '{"route":"test_route","train":"z27500_4_cars","origin":1,"destination":4,"between":[{"platform":3,"stop":true}],"start_time":"08:30"}'"#,
         handler: start_trip,
     },
@@ -457,6 +466,7 @@ fn describe_state(_input: &CommandInput, game: &mut RunningGame) -> CommandResul
             .map(|bytes| bytes as f64 / f64::from(1 << 20)),
         "rendering": describe_rendering(state, renderer),
         "simulation": describe_simulation(&state.simulation),
+        "traffic": describe_traffic_summary(state),
         "weather": state.scene.weather,
         "models": renderer.models().collect::<Vec<_>>(),
         "instances": describe_instances(state, renderer),
@@ -626,7 +636,10 @@ fn describe_simulation(simulation: &Simulation) -> Value {
         .world
         .trains
         .iter()
-        .map(|(id, train)| {
+        .map(|(&id, train)| {
+            if Some(id) != simulation.player_train_id() {
+                return describe_other_train(simulation, id, train);
+            }
             let (position, _) = train
                 .travel_path()
                 .locate(&simulation.world.track, train.front_distance());
@@ -649,6 +662,104 @@ fn describe_simulation(simulation: &Simulation) -> Value {
         "paused": simulation.is_paused,
         "rail_adhesion": simulation.world.rail_adhesion,
         "trains": trains,
+    })
+}
+
+fn train_name(simulation: &Simulation, id: TrainId) -> Option<&str> {
+    if Some(id) == simulation.player_train_id() {
+        return Some("player");
+    }
+    let train = simulation.day_traffic()?.trains.get(&id)?;
+    Some(&train.name)
+}
+
+/// Without the detail of its vehicles.
+fn describe_other_train(simulation: &Simulation, id: TrainId, train: &Train) -> Value {
+    let pose = train
+        .travel_path()
+        .pose_at(&simulation.world.track, train.front_distance());
+    let driver_state = simulation
+        .world
+        .ai_drivers
+        .get(&id)
+        .map(|driver| format!("{:?}", driver.state()));
+    json!({
+        "id": id.0,
+        "name": train_name(simulation, id),
+        "east": pose.position.x,
+        "north": -pose.position.z,
+        "speed_kilometres_per_hour": train.speed() * 3.6,
+        "driver_state": driver_state,
+    })
+}
+
+fn describe_traffic_summary(state: &GameState) -> Value {
+    let simulation = &state.simulation;
+    let day = simulation.day_traffic();
+    json!({
+        "level": state.current_trip.as_ref().map(|trip| trip.request.traffic),
+        "train_count": day.map_or(0, |day| day.trains.len()),
+        "departures_given_up": day.map_or(0, DayTraffic::given_up_count),
+        "removed_trains": simulation.world.traffic.removed_trains.len(),
+    })
+}
+
+fn describe_traffic(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let simulation = &game.state.simulation;
+    let trains: Vec<Value> = simulation
+        .world
+        .trains
+        .iter()
+        .map(|(&id, train)| {
+            let mut described = describe_other_train(simulation, id, train);
+            described["next_stop"] = describe_next_stop(simulation, id, train);
+            described["waits_for"] = simulation.world.train_wait(id).map_or(Value::Null, |wait| {
+                json!({
+                    "id": wait.waits_for.0,
+                    "name": train_name(simulation, wait.waits_for),
+                    "station": wait.platform.as_ref().map(|(station, _)| station),
+                    "track": wait.platform.as_ref().map(|(_, track)| track),
+                })
+            });
+            described
+        })
+        .collect();
+    let mut reply = describe_traffic_summary(&game.state);
+    reply["trains"] = trains.into();
+    Ok(CommandOutput::Json(reply))
+}
+
+fn describe_next_stop(simulation: &Simulation, id: TrainId, train: &Train) -> Value {
+    let world = &simulation.world;
+    let Some(trip) = world.trips.get(&id) else {
+        return Value::Null;
+    };
+    let Some(next) = trip.next_stop(train.front_distance()) else {
+        return Value::Null;
+    };
+    let index = trip
+        .stops
+        .iter()
+        .position(|stop| stop.end_distance == next.end_distance);
+    // The times are those of the last stops of the trip.
+    let place_in = |count: usize| index?.checked_sub(trip.stops.len().checked_sub(count)?);
+    let planned = world.traffic.timetables.get(&id).and_then(|times| {
+        let time = times.get(place_in(times.len())?)?;
+        Some(time.arrival_seconds)
+    });
+    let expected = world
+        .traffic
+        .expected_arrivals
+        .get(&id)
+        .and_then(|times| times.get(place_in(times.len())?).copied())
+        .filter(|seconds| seconds.is_finite());
+    let platform = world.track.platform(next.platform);
+    json!({
+        "station": platform.map(|platform| &platform.station),
+        "track": platform.map(|platform| &platform.track),
+        "planned": planned.filter(|seconds| seconds.is_finite()).map(format_clock_time),
+        "expected": expected.map(format_clock_time),
+        "seconds_late": planned.zip(expected).map(|(planned, expected)| expected - planned),
     })
 }
 

@@ -134,6 +134,23 @@ impl Planning {
         )
     }
 
+    /// Whether no other train holds the track under a train there, nor at this distance around.
+    pub fn is_free_around(
+        &self,
+        path: &Path,
+        position: &TrainPosition,
+        clear_distance: f64,
+    ) -> bool {
+        self.dispatch.as_ref().is_some_and(|dispatch| {
+            let way = dispatch.way_along(path.clone());
+            dispatch.dispatcher.is_free(
+                &way,
+                position.rear_distance - clear_distance,
+                position.front_distance + clear_distance,
+            )
+        })
+    }
+
     /// Around the runs of the other trains. Missing when there is none.
     pub fn find_run(
         &self,

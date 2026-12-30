@@ -19,6 +19,7 @@ pub struct PlatformCall {
     pub is_stop: bool,
 }
 
+#[derive(Clone)]
 pub struct Trip {
     pub path: Path,
     /// The origin first, if the train stands at a platform, and the destination last. Empty when the

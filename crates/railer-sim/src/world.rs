@@ -202,5 +202,6 @@ impl World {
         self.trips.remove(&id);
         self.ai_drivers.remove(&id);
         self.traffic.expected_arrivals.remove(&id);
+        self.traffic.timetables.remove(&id);
     }
 }

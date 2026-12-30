@@ -2,6 +2,7 @@
 
 use anyhow::{Context, ensure};
 use railer_sim::format::route::RouteFile;
+use railer_sim::format::services::TrafficLevel;
 use railer_sim::format::track::PlatformId;
 use railer_sim::train::StartState;
 use railer_sim::trip::PlatformCall;
@@ -43,6 +44,9 @@ pub struct TripRequest {
     pub train_state: TrainState,
     #[serde(default)]
     pub handling: HandlingChoice,
+    /// None unless given: the line is then empty, as scripts expect.
+    #[serde(default = "no_traffic")]
+    pub traffic: TrafficLevel,
 }
 
 /// How the train stands when the trip starts.
@@ -89,6 +93,10 @@ fn default_start_time() -> String {
 
 fn yes() -> bool {
     true
+}
+
+fn no_traffic() -> TrafficLevel {
+    TrafficLevel::None
 }
 
 impl TripRequest {

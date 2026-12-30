@@ -11,6 +11,7 @@ use railer_play::streaming::{Streaming, Viewer};
 use railer_play::trip_request::TripRequest;
 use railer_renderer::{Renderer, StaticMeshGroup};
 use railer_scenery::terrain::Terrain;
+use railer_sim::day_traffic::DayTraffic;
 use railer_sim::track::Track;
 use railer_sim::trip::Trip;
 use railer_sim::world::World;
@@ -55,6 +56,8 @@ pub struct Loading {
     route: Option<LoadedRoute>,
     track: ArrivingTrack,
     has_signals: bool,
+    has_traffic: bool,
+    day_traffic: Option<Box<DayTraffic>>,
     /// All those that came with the results.
     are_models_shown: bool,
     /// Whether the cab was read, with or without success.
@@ -153,6 +156,8 @@ impl Loading {
                 has_platforms: is_route_loaded,
             },
             has_signals: false,
+            has_traffic: false,
+            day_traffic: None,
             are_models_shown: false,
             has_cab: false,
             most_missing_tiles: 1,
@@ -213,6 +218,7 @@ impl Loading {
             && self.train_step.state == LoadingStepState::Loaded
             && self.is_track_ready()
             && self.has_signals
+            && self.has_traffic
             && self.are_models_shown;
         if !is_ready {
             return false;
@@ -262,6 +268,7 @@ impl Loading {
                         && self.route.is_some()
                         && self.is_track_ready()
                         && self.has_signals
+                        && self.has_traffic
                         && self.has_cab;
                     if is_complete {
                         is_idle = true;
@@ -375,6 +382,10 @@ impl Loading {
                 state.signal_scenery = *signals;
                 self.has_signals = true;
             }
+            Prepared::Traffic(day_traffic) => {
+                self.day_traffic = day_traffic;
+                self.has_traffic = true;
+            }
             Prepared::Failed(_) => {}
         }
     }
@@ -448,6 +459,11 @@ impl Loading {
             && let Some(train) = state.simulation.player_train_mut()
         {
             train.move_control(controls::SAFETY_ISOLATION, 1.0)?;
+        }
+        if let (Some(day), Some(traffic)) = (self.day_traffic.take(), &content.traffic) {
+            state
+                .simulation
+                .start_traffic(*day, traffic.consists.clone());
         }
         if let Some(streaming) = &mut route.streaming {
             streaming.stop_hurrying();

@@ -1,6 +1,7 @@
 //! Track, trains, brakes and signals. No GPU, audio or window dependency.
 
 pub mod ai_driver;
+pub mod day_traffic;
 pub mod format;
 pub mod level_crossing;
 pub mod line_stations;

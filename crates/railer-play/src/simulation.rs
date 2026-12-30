@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, ensure};
 use glam::{DVec3, Vec3};
+use railer_sim::day_traffic::{DayTraffic, TrainMaker};
 use railer_sim::format::read_file;
 use railer_sim::format::signalling::SignallingFile;
 use railer_sim::format::track::{
@@ -46,7 +47,7 @@ const CAB_VEHICLE_INDEX: usize = 0xFFFF;
 const DRAWN_TRAIN_DISTANCE: f64 = 4_000.0;
 const GRAVITY: f64 = 9.81;
 /// Kilometres per hour, for the times of a train that does not say its own. Estimated.
-const UNKNOWN_MAXIMUM_SPEED: f64 = 100.0;
+pub const UNKNOWN_MAXIMUM_SPEED: f64 = 100.0;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -156,6 +157,11 @@ pub struct Simulation {
     service_braking: ServiceBraking,
     /// One per vehicle of each train.
     vehicle_labels: BTreeMap<TrainId, Vec<VehicleLabel>>,
+    /// The other trains, when the trip has some.
+    day_traffic: Option<DayTraffic>,
+    /// Those that the services name.
+    traffic_consists: BTreeMap<String, Vec<LoadedVehicle>>,
+    logged_removal_count: usize,
     loaded_models: HashMap<String, LoadedModel>,
     /// One per node of the leading vehicle: true for those that would be in front of the driver.
     hidden_in_cab_view: Vec<bool>,
@@ -194,6 +200,9 @@ impl Simulation {
                 delay_seconds: 0.0,
             },
             vehicle_labels: BTreeMap::new(),
+            day_traffic: None,
+            traffic_consists: BTreeMap::new(),
+            logged_removal_count: 0,
             loaded_models: HashMap::new(),
             hidden_in_cab_view: Vec::new(),
             cab_hidden_node_names: None,
@@ -230,6 +239,99 @@ impl Simulation {
             self.world.remove_train(id);
             self.vehicle_labels.remove(&id);
         }
+    }
+
+    /// Once the trip of the player has started. Every model of the consists must be there already.
+    pub fn start_traffic(
+        &mut self,
+        day: DayTraffic,
+        consists: BTreeMap<String, Vec<LoadedVehicle>>,
+    ) {
+        self.world.start_dispatching();
+        if let Some(id) = self.player_train_id {
+            self.world.traffic.kept_trains.insert(id);
+            let maximum_speed = self
+                .maximum_speed_kilometres_per_hour
+                .unwrap_or(UNKNOWN_MAXIMUM_SPEED);
+            if let Err(error) = self.world.plan_current_trip(id, maximum_speed) {
+                log::warn!("the dispatcher refused the trip of the player: {error:#}");
+            }
+        }
+        self.day_traffic = Some(day);
+        self.traffic_consists = consists;
+        self.logged_removal_count = 0;
+        self.with_day_traffic(DayTraffic::start);
+    }
+
+    /// The other trains leave the line.
+    pub fn stop_traffic(&mut self) {
+        if let Some(day) = self.day_traffic.take() {
+            for &id in day.trains.keys() {
+                self.world.remove_train(id);
+            }
+        }
+        self.traffic_consists.clear();
+        let player = self.player_train_id;
+        self.vehicle_labels.retain(|&id, _| Some(id) == player);
+    }
+
+    pub fn day_traffic(&self) -> Option<&DayTraffic> {
+        self.day_traffic.as_ref()
+    }
+
+    fn with_day_traffic(&mut self, act: impl FnOnce(&mut DayTraffic, &mut World, &mut TrainMaker)) {
+        let Some(mut day) = self.day_traffic.take() else {
+            return;
+        };
+        let Self {
+            world,
+            traffic_consists,
+            loaded_models,
+            vehicle_labels,
+            ..
+        } = self;
+        let mut make_train = |id: TrainId,
+                              consist: &str,
+                              path: TrackPath,
+                              front_distance: f64,
+                              start: &TrainStart|
+         -> anyhow::Result<Train> {
+            let vehicles = traffic_consists
+                .get(consist)
+                .with_context(|| format!("no consist {consist:?}"))?;
+            let files: Vec<&VehicleFile> = vehicles.iter().map(|vehicle| &vehicle.file).collect();
+            let train = Train::with_simulations(
+                path,
+                front_distance,
+                &files,
+                start,
+                &|index, start: &Start| train_modules::create(&vehicles[index], start),
+            )?;
+            vehicle_labels.insert(id, label_vehicles(loaded_models, vehicles));
+            Ok(train)
+        };
+        act(&mut day, world, &mut make_train);
+        self.day_traffic = Some(day);
+    }
+
+    /// After each step of the world.
+    fn follow_traffic(&mut self) {
+        if self.day_traffic.is_none() {
+            return;
+        }
+        self.with_day_traffic(DayTraffic::step);
+        if let Some(day) = &mut self.day_traffic {
+            for problem in day.problems.drain(..) {
+                log::warn!("traffic: {problem}");
+            }
+        }
+        let removed_trains = &self.world.traffic.removed_trains;
+        for removed in removed_trains.iter().skip(self.logged_removal_count) {
+            log::warn!("traffic: a train was removed: {}", removed.report);
+        }
+        self.logged_removal_count = removed_trains.len();
+        let trains = &self.world.trains;
+        self.vehicle_labels.retain(|id, _| trains.contains_key(id));
     }
 
     fn unused_train_id(&self) -> TrainId {
@@ -358,6 +460,7 @@ impl Simulation {
         vehicles: &[LoadedVehicle],
         start: &TrainStart,
     ) -> anyhow::Result<()> {
+        self.stop_traffic();
         let track = &self.world.track;
         self.world.signalling = Signalling::new(track, signalling_rules(track));
         self.trip_count = self.trip_count.wrapping_add(1);
@@ -387,6 +490,12 @@ impl Simulation {
             self.load_model(&vehicle.files, renderer);
         }
         let trip = Trip::along(&self.world.track, path);
+        if self.day_traffic.is_some() {
+            self.stop_traffic();
+            // Without the dispatcher, which would hold a train that it has not planned.
+            let track = &self.world.track;
+            self.world.signalling = Signalling::new(track, signalling_rules(track));
+        }
         let start = TrainStart {
             driven_by: DrivenBy::Player,
             state: StartState::Ready,
@@ -418,7 +527,7 @@ impl Simulation {
         self.is_failure_logged = false;
         self.handling = start.handling;
         self.service_braking = ServiceBraking::of(&train);
-        let labels = self.label_vehicles(vehicles);
+        let labels = label_vehicles(&self.loaded_models, vehicles);
         self.cab_hidden_node_names = None;
         self.remove_player_train();
         let id = self.unused_train_id();
@@ -431,31 +540,6 @@ impl Simulation {
         self.news = SimulationNews::default();
         self.placed_train_count = self.placed_train_count.wrapping_add(1);
         Ok(())
-    }
-
-    fn label_vehicles(&self, vehicles: &[LoadedVehicle]) -> Vec<VehicleLabel> {
-        let mut rigs: BTreeMap<&str, Option<Arc<VehicleRig>>> = BTreeMap::new();
-        vehicles
-            .iter()
-            .map(
-                |LoadedVehicle {
-                     folder,
-                     file,
-                     files,
-                 }| {
-                    let rig = rigs.entry(folder).or_insert_with(|| {
-                        let (id, model) = self.loaded_models.get(&files.model_name)?;
-                        Some(Arc::new(VehicleRig::new(folder, file, *id, model)))
-                    });
-                    VehicleLabel {
-                        name: file.name.clone(),
-                        files: files.clone(),
-                        rig: rig.clone(),
-                        cab_glass: CabGlass::of(file),
-                    }
-                },
-            )
-            .collect()
     }
 
     fn leading_label(&self) -> Option<&VehicleLabel> {
@@ -567,6 +651,7 @@ impl Simulation {
             self.world.rail_adhesion = self.rails.adhesion();
             self.follow_breakers(false);
             self.world.step();
+            self.follow_traffic();
             self.follow_breakers(true);
             if let Some(id) = self.player_train_id {
                 self.safety_watch.follow(&self.world, id);
@@ -614,7 +699,10 @@ impl Simulation {
                 }
                 _ => continue,
             };
-            let crossing_train = &self.world.trains[&train];
+            // One that was removed during the step.
+            let Some(crossing_train) = self.world.trains.get(&train) else {
+                continue;
+            };
             let vehicle_of_axle = crossing_train
                 .vehicles
                 .iter()
@@ -924,6 +1012,34 @@ impl ServiceBraking {
             delay_seconds,
         }
     }
+}
+
+fn label_vehicles(
+    loaded_models: &HashMap<String, LoadedModel>,
+    vehicles: &[LoadedVehicle],
+) -> Vec<VehicleLabel> {
+    let mut rigs: BTreeMap<&str, Option<Arc<VehicleRig>>> = BTreeMap::new();
+    vehicles
+        .iter()
+        .map(
+            |LoadedVehicle {
+                 folder,
+                 file,
+                 files,
+             }| {
+                let rig = rigs.entry(folder).or_insert_with(|| {
+                    let (id, model) = loaded_models.get(&files.model_name)?;
+                    Some(Arc::new(VehicleRig::new(folder, file, *id, model)))
+                });
+                VehicleLabel {
+                    name: file.name.clone(),
+                    files: files.clone(),
+                    rig: rig.clone(),
+                    cab_glass: CabGlass::of(file),
+                }
+            },
+        )
+        .collect()
 }
 
 fn standing_start(state: StartState, handling: Handling) -> TrainStart {

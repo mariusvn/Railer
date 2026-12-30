@@ -10,6 +10,7 @@ use egui::{
     Align, Align2, Color32, CornerRadius, FontId, Layout, Rect, ScrollArea, Sense, Stroke,
     StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
 };
+use railer_sim::format::services::TrafficLevel;
 use railer_sim::format::track::{PlatformId, Side};
 use railer_sim::track::Track;
 use railer_sim::trip::Trip;
@@ -418,6 +419,8 @@ impl Launcher {
             safety_systems_isolated: settings.are_safety_systems_isolated,
             train_state: settings.train_state,
             handling: settings.handling,
+            // The launcher will offer the choice.
+            traffic: TrafficLevel::None,
         })
     }
 

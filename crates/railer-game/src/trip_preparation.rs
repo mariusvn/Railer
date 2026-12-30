@@ -1,13 +1,14 @@
 //! Reads and computes everything that a trip needs, away from the thread of the frames: that one only
 //! receives the results, a few milliseconds per frame, and the window never stops answering.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
+use anyhow::Context;
 use glam::{DVec2, DVec3};
 use railer_editor::{RouteFolders, finish_interrupted_save};
 use railer_play::catalogue::load_consist_vehicles;
@@ -15,7 +16,8 @@ use railer_play::platform_furniture::{self, PlatformFurniture, place_all_pieces}
 use railer_play::scenery_objects::{ObjectShapes, load_objects};
 use railer_play::signal_scenery::SignalScenery;
 use railer_play::simulation::{
-    LoadedModel, LoadedVehicle, VehicleFiles, ensure_content_name, load_track, read_vehicle_model,
+    LoadedModel, LoadedVehicle, UNKNOWN_MAXIMUM_SPEED, VehicleFiles, ensure_content_name,
+    load_track, maximum_speed, read_vehicle_model,
 };
 use railer_play::streaming::{Streaming, TileUploaders};
 use railer_play::train_modules;
@@ -28,10 +30,12 @@ use railer_scenery::processor_cores::{give_way, map_in_parallel};
 use railer_scenery::signal_placement::{SightLine, place_signals};
 use railer_scenery::terrain::TerrainLayers;
 use railer_scenery::track_mesh::{TrackBlocks, TrackMeshes};
+use railer_sim::day_traffic::{ConsistSize, DayTraffic};
 use railer_sim::format::imported_scenery::{self, PACK_FILES};
 use railer_sim::format::read_file;
 use railer_sim::format::route::RouteFile;
 use railer_sim::format::scenery::{PlacedObject, SceneryFile};
+use railer_sim::format::services::{ServicesFile, TrafficLevel};
 use railer_sim::format::track::{PlatformId, TrackFile};
 use railer_sim::track::Track;
 use railer_sim::train::{DrivenBy, Start};
@@ -53,10 +57,18 @@ pub struct TripContent {
     pub scenery: SceneryFile,
     pub train_name: String,
     pub vehicles: Vec<LoadedVehicle>,
+    /// Missing when the trip has no other train.
+    pub traffic: Option<TripTraffic>,
     /// The files of one vehicle per model.
     pub models: Vec<VehicleFiles>,
     /// Seconds since midnight.
     pub start_time: f64,
+}
+
+/// The services of the route, and the vehicles of each consist that they name.
+pub struct TripTraffic {
+    services: ServicesFile,
+    pub consists: BTreeMap<String, Vec<LoadedVehicle>>,
 }
 
 /// Everything that does not follow the train.
@@ -94,6 +106,8 @@ pub enum Prepared {
     /// Missing without a cab model.
     Cab(Option<Box<Cab>>),
     Signals(Box<SignalScenery>),
+    /// Missing when the trip has no other train.
+    Traffic(Option<Box<DayTraffic>>),
     Failed(PreparationError),
 }
 
@@ -111,6 +125,7 @@ impl Prepared {
             Self::VehicleModel(..) => "vehicle read",
             Self::Cab(_) => "cab read",
             Self::Signals(_) => "signals placed",
+            Self::Traffic(_) => "traffic prepared",
             Self::Failed(_) => "preparation failed",
         }
     }
@@ -271,6 +286,10 @@ fn prepare(
             give_way();
             prepare_train(request, &content, &vehicle_models, cab, models, results);
         });
+        scope.spawn(|| {
+            give_way();
+            send(Prepared::Traffic(prepare_traffic(request, &content)));
+        });
         let mut placement = place_signals(&content.track);
         let sight_lines = std::mem::take(&mut placement.sight_lines);
         let feet = placement.feet.clone();
@@ -335,8 +354,16 @@ fn read_files(
     let (route, track_file, track, scenery) =
         read_route(request, is_route_loaded, results).map_err(about_route)?;
     let (train_name, vehicles) = load_consist_vehicles(&request.train).map_err(about_train)?;
+    let traffic = read_traffic(request).unwrap_or_else(|error| {
+        log::error!("no traffic: {error:#}");
+        None
+    });
+    let traffic_vehicles = traffic
+        .iter()
+        .flat_map(|traffic| traffic.consists.values().flatten());
     let models: BTreeMap<&str, &VehicleFiles> = vehicles
         .iter()
+        .chain(traffic_vehicles)
         .map(|vehicle| (vehicle.files.model_name.as_str(), &vehicle.files))
         .collect();
     let models = models.into_values().cloned().collect();
@@ -347,9 +374,62 @@ fn read_files(
         scenery,
         train_name,
         vehicles,
+        traffic,
         models,
         start_time,
     })
+}
+
+fn read_traffic(request: &TripRequest) -> anyhow::Result<Option<TripTraffic>> {
+    if request.traffic == TrafficLevel::None {
+        return Ok(None);
+    }
+    let path = RouteFolders::new(&request.route).route.join("services.ron");
+    if !path.exists() {
+        log::info!("no traffic: route {} has no services.ron", request.route);
+        return Ok(None);
+    }
+    let services: ServicesFile = read_file(&path)?;
+    let names: BTreeSet<&str> = services
+        .services
+        .iter()
+        .map(|service| service.train.as_str())
+        .collect();
+    let consists = names
+        .into_iter()
+        .map(|name| {
+            let (_, vehicles) =
+                load_consist_vehicles(name).with_context(|| format!("consist {name:?}"))?;
+            Ok((name.to_owned(), vehicles))
+        })
+        .collect::<anyhow::Result<_>>()?;
+    Ok(Some(TripTraffic { services, consists }))
+}
+
+/// Searches the ways of every service, which takes a while.
+fn prepare_traffic(request: &TripRequest, content: &TripContent) -> Option<Box<DayTraffic>> {
+    let traffic = content.traffic.as_ref()?;
+    let sizes = traffic
+        .consists
+        .iter()
+        .map(|(name, vehicles)| {
+            let size = ConsistSize {
+                length: vehicles
+                    .iter()
+                    .map(|vehicle| vehicle.file.shape.length)
+                    .sum(),
+                maximum_speed_kilometres_per_hour: maximum_speed(vehicles)
+                    .unwrap_or(UNKNOWN_MAXIMUM_SPEED),
+            };
+            (name.clone(), size)
+        })
+        .collect();
+    Some(Box::new(DayTraffic::new(
+        traffic.services.clone(),
+        request.traffic,
+        sizes,
+        &content.track,
+    )))
 }
 
 fn read_route(

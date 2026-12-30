@@ -213,8 +213,11 @@ fn main() {
                 if answer.is_ok() {
                     next_departure.remove(&id);
                     moved_at.insert(id, (f64::NEG_INFINITY, now));
-                    let arrivals = &world.traffic.expected_arrivals[&id];
-                    planned_arrival.insert(id, arrivals.last().copied().unwrap_or(now));
+                    let timetable = &world.traffic.timetables[&id];
+                    planned_arrival.insert(
+                        id,
+                        timetable.last().map_or(now, |stop| stop.arrival_seconds),
+                    );
                 } else {
                     failed_count += 1;
                     next_departure.insert(id, now + 30.0);
@@ -314,7 +317,21 @@ fn main() {
             };
             report += &format!("; {} ({trip})", world.describe_wait(last));
         }
-        println!("    {report}, at a stop: {is_at_stop}");
+        let train = &world.trains[&id];
+        let next = world
+            .signalling
+            .next_signal(train.travel_path(), train.front_distance());
+        let aspect = next.map(|(signal, distance)| {
+            let name = &world.signalling.aspect(signal).name;
+            format!("signal {} shows {name} in {distance:.0} m", signal.0)
+        });
+        println!(
+            "    {report}, at a stop: {is_at_stop}, {:?}, {aspect:?}, may depart {}, still for {:.0} min, safety {:?}",
+            world.ai_drivers[&id].state(),
+            world.signalling.may_depart(id),
+            (now - moved_at[&id].1) / 60.0,
+            train.safety_stop(),
+        );
     }
     for removed in &world.traffic.removed_trains {
         println!(

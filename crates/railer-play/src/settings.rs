@@ -6,6 +6,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, ensure};
+use railer_sim::format::services::TrafficLevel;
 use serde::{Deserialize, Serialize};
 use winit::keyboard::KeyCode;
 
@@ -36,6 +37,8 @@ pub struct UserSettings {
     pub train_state: TrainState,
     #[serde(default)]
     pub handling: HandlingChoice,
+    #[serde(default)]
+    pub traffic: TrafficLevel,
     pub sound: SoundSettings,
     /// Physical keys, named after the US layout.
     keyboard: BTreeMap<Action, KeyCode>,
@@ -77,6 +80,7 @@ impl Default for UserSettings {
             are_safety_systems_isolated: false,
             train_state: TrainState::default(),
             handling: HandlingChoice::default(),
+            traffic: TrafficLevel::default(),
             sound: SoundSettings {
                 master_volume: 80,
                 own_train_volume: 100,
@@ -230,7 +234,13 @@ mod tests {
 
         // A file written before the quality levels and the departure choices existed.
         let text = fs::read_to_string(&path).unwrap();
-        let later = ["quality:", "upscaling:", "train_state:", "handling:"];
+        let later = [
+            "quality:",
+            "upscaling:",
+            "train_state:",
+            "handling:",
+            "traffic:",
+        ];
         let is_old = |line: &&str| !later.iter().any(|name| line.contains(name));
         let old_text: Vec<&str> = text.lines().filter(is_old).collect();
         assert_eq!(old_text.len() + later.len(), text.lines().count());

@@ -319,6 +319,7 @@ impl GameState {
             self.move_held_controls(elapsed, self.cab_fade.is_some());
             self.use_cab_pointer(renderer.window_size());
         }
+        self.simulation.world.traffic.viewer = Some(self.scene.camera.position);
         if !self.is_paused() {
             self.simulation.advance(frame_time);
         }
@@ -1128,6 +1129,7 @@ impl GameState {
     fn leave_trip(&mut self) {
         self.restore_after_photo();
         self.panels.next_trip = false;
+        self.simulation.stop_traffic();
         self.simulation.remove_player_train();
         self.current_trip = None;
         self.fast_run = None;
