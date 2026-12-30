@@ -1,6 +1,6 @@
 //! All the doors of one side move together.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::checks::ensure_positive;
 
@@ -18,6 +18,13 @@ impl DoorSettings {
     }
 }
 
+/// What changes, for a saved game.
+#[derive(Deserialize, Serialize)]
+pub struct DoorsMemory {
+    is_asked_open: [bool; 2],
+    openness: [f64; 2],
+}
+
 /// The two sides of a vehicle, left first.
 pub struct Doors {
     settings: DoorSettings,
@@ -33,6 +40,18 @@ impl Doors {
             is_asked_open: [false; 2],
             openness: [0.0; 2],
         }
+    }
+
+    pub fn memory(&self) -> DoorsMemory {
+        DoorsMemory {
+            is_asked_open: self.is_asked_open,
+            openness: self.openness,
+        }
+    }
+
+    pub fn restore_memory(&mut self, memory: DoorsMemory) {
+        self.is_asked_open = memory.is_asked_open;
+        self.openness = memory.openness;
     }
 
     pub fn ask(&mut self, is_asked_open: [bool; 2]) {

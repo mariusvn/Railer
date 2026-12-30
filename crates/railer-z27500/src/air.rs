@@ -5,6 +5,7 @@ use railer_train_parts::parts::AirTank;
 use railer_train_parts::simple::Brake;
 use railer_train_parts::simple::brake_valve::{PRESSURE_WAVE_SPEED, next_reservoir_bar};
 use railer_train_parts::simple::compressor::CompressorSettings;
+use serde::{Deserialize, Serialize};
 
 use crate::controls::{Control, Positions};
 use crate::vehicle::Links;
@@ -25,6 +26,16 @@ const PARKING_APPLY_BAR: f64 = 3.8;
 const SHORT_CIRCUIT_TRIP_SECONDS: f64 = 0.5;
 /// Metres per second.
 const PARKING_APPLY_SPEED: f64 = 1.0;
+
+/// What changes, for a saved game.
+#[derive(Deserialize, Serialize)]
+pub(crate) struct AirMemory {
+    reservoir_bar: f64,
+    pantograph_tank_bar: f64,
+    equalising_reservoir_bar: f64,
+    is_holding_parking_brake_off: bool,
+    short_circuit_seconds: f64,
+}
 
 pub(crate) struct Air {
     reservoir: AirTank,
@@ -73,6 +84,24 @@ impl Air {
             is_holding_parking_brake_off,
             short_circuit_seconds: 0.0,
         }
+    }
+
+    pub fn memory(&self) -> AirMemory {
+        AirMemory {
+            reservoir_bar: self.reservoir.bar,
+            pantograph_tank_bar: self.pantograph_tank.bar,
+            equalising_reservoir_bar: self.equalising_reservoir_bar,
+            is_holding_parking_brake_off: self.is_holding_parking_brake_off,
+            short_circuit_seconds: self.short_circuit_seconds,
+        }
+    }
+
+    pub fn restore_memory(&mut self, memory: AirMemory) {
+        self.reservoir.bar = memory.reservoir_bar;
+        self.pantograph_tank.bar = memory.pantograph_tank_bar;
+        self.equalising_reservoir_bar = memory.equalising_reservoir_bar;
+        self.is_holding_parking_brake_off = memory.is_holding_parking_brake_off;
+        self.short_circuit_seconds = memory.short_circuit_seconds;
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -186,6 +186,14 @@ impl Positions {
         Self(positions)
     }
 
+    pub fn to_saved(self) -> Vec<f64> {
+        self.0.to_vec()
+    }
+
+    pub fn from_saved(saved: &[f64]) -> Option<Self> {
+        saved.try_into().ok().map(Self)
+    }
+
     pub fn get(&self, control: Control) -> f64 {
         self.0[control as usize]
     }

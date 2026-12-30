@@ -3005,6 +3005,7 @@ dependencies = [
  "glam",
  "gltf",
  "log",
+ "postcard",
  "railer-renderer",
  "railer-scenery",
  "railer-sim",
@@ -3066,6 +3067,7 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "glam",
+ "postcard",
  "railer-train",
  "railer-train-parts",
  "ron",
@@ -3084,7 +3086,9 @@ name = "railer-train-parts"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "postcard",
  "railer-train",
+ "ron",
  "serde",
 ]
 
@@ -3111,6 +3115,7 @@ dependencies = [
  "railer-sim",
  "railer-train",
  "railer-train-parts",
+ "serde",
 ]
 
 [[package]]

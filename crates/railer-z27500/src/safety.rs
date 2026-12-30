@@ -3,10 +3,13 @@
 
 use railer_train::{CabLamp, SafetyStop, StepInput, TracksideMessage};
 use railer_train_parts::parts::is_safety_loop_closed;
-use railer_train_parts::simple::signal_repetition::{SignalRepetition, SignalRepetitionSettings};
-use railer_train_parts::simple::speed_control::{
-    SpeedControl, SpeedControlInput, SpeedControlSettings,
+use railer_train_parts::simple::signal_repetition::{
+    SignalRepetition, SignalRepetitionMemory, SignalRepetitionSettings,
 };
+use railer_train_parts::simple::speed_control::{
+    SpeedControl, SpeedControlInput, SpeedControlMemory, SpeedControlSettings,
+};
+use serde::{Deserialize, Serialize};
 
 use crate::controls::{Control, Positions};
 use crate::vehicle::Links;
@@ -22,7 +25,7 @@ const DISARMED_BELOW: f64 = 2.0;
 /// Metres per second.
 const STANDSTILL_SPEED: f64 = 0.05;
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
 struct Vacma {
     is_armed: bool,
     held_seconds: f64,
@@ -67,6 +70,16 @@ impl Vacma {
     }
 }
 
+/// What changes, for a saved game.
+#[derive(Deserialize, Serialize)]
+pub(crate) struct SafetyMemory {
+    speed_control: Option<SpeedControlMemory>,
+    signal_repetition: Option<SignalRepetitionMemory>,
+    vacma: Vacma,
+    is_traction_cut: bool,
+    has_been_prepared: bool,
+}
+
 pub(crate) struct Safety {
     speed_control: Option<SpeedControl>,
     signal_repetition: Option<SignalRepetition>,
@@ -90,6 +103,39 @@ impl Safety {
             is_traction_cut: !is_ready,
             has_been_prepared: is_ready,
         }
+    }
+
+    pub fn memory(&self) -> SafetyMemory {
+        SafetyMemory {
+            speed_control: self.speed_control.as_ref().map(SpeedControl::memory),
+            signal_repetition: self
+                .signal_repetition
+                .as_ref()
+                .map(SignalRepetition::memory),
+            vacma: self.vacma,
+            is_traction_cut: self.is_traction_cut,
+            has_been_prepared: self.has_been_prepared,
+        }
+    }
+
+    pub fn has_the_systems_of(&self, memory: &SafetyMemory) -> bool {
+        self.speed_control.is_some() == memory.speed_control.is_some()
+            && self.signal_repetition.is_some() == memory.signal_repetition.is_some()
+    }
+
+    pub fn restore_memory(&mut self, memory: SafetyMemory) {
+        if let (Some(speed_control), Some(saved)) = (&mut self.speed_control, memory.speed_control)
+        {
+            speed_control.restore_memory(saved);
+        }
+        if let (Some(repetition), Some(saved)) =
+            (&mut self.signal_repetition, memory.signal_repetition)
+        {
+            repetition.restore_memory(saved);
+        }
+        self.vacma = memory.vacma;
+        self.is_traction_cut = memory.is_traction_cut;
+        self.has_been_prepared = memory.has_been_prepared;
     }
 
     /// Returns why the train brakes by itself.

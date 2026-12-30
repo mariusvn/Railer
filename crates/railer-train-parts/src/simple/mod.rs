@@ -25,12 +25,12 @@ use railer_train::{
     ServiceBrake, Start, StartState, StepInput, StepOutput, TracksideMessage, Value,
     VehicleDeclaration, VehicleSimulation, WheelGroup, WheelState,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-use crate::checks::approach;
-use doors::Doors;
-use signal_repetition::SignalRepetitionState;
-use speed_control::SpeedControlState;
+use crate::checks::{approach, from_saved_bytes, to_saved_bytes};
+use doors::{Doors, DoorsMemory};
+use signal_repetition::{SignalRepetitionMemory, SignalRepetitionState};
+use speed_control::{SpeedControlMemory, SpeedControlState};
 
 pub use doors::DoorSettings;
 
@@ -52,6 +52,52 @@ trait Equipment: Send {
 
     /// What it already shows before the first step.
     fn start(&self, _status: &mut VehicleStatus) {}
+
+    /// All that changes from step to step, for a saved game.
+    fn state(&self) -> EquipmentState;
+
+    /// Only given the kind that `state` returns.
+    fn set_state(&mut self, state: EquipmentState);
+}
+
+#[derive(Deserialize, Serialize)]
+enum EquipmentState {
+    Pantograph,
+    ElectricTraction {
+        effort_newtons: f64,
+        effort_share: f64,
+    },
+    AirBrake {
+        motor_bar: f64,
+        trailer_bar: f64,
+        motor_effort_share: f64,
+        trailer_effort_share: f64,
+    },
+    TrackBrake {
+        force_newtons: f64,
+    },
+    Compressor {
+        reservoir_bar: f64,
+        is_running: bool,
+        previous_cylinder_bar: f64,
+        previous_brake_pipe_bar: Option<f64>,
+    },
+    SignalRepetition(SignalRepetitionMemory),
+    SpeedControl(SpeedControlMemory),
+}
+
+#[derive(Deserialize, Serialize)]
+struct SavedVehicle {
+    equipment: Vec<EquipmentState>,
+    status: VehicleStatus,
+    doors: Option<DoorsMemory>,
+    is_starting_up: bool,
+    positions: [f64; rules::CONTROL_COUNT],
+    pantograph_height: f64,
+    equalising_reservoir_bar: f64,
+    shows_equalising_reservoir: bool,
+    brake_pipe_bar: f64,
+    wheel_slip: f64,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -97,7 +143,7 @@ struct EquipmentInput<'a> {
 }
 
 /// Shared by the equipment of one vehicle, and published at the end of the step.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 struct VehicleStatus {
     line_voltage_volts: f64,
     line_current_amperes: f64,
@@ -439,6 +485,7 @@ impl VehicleSimulation for SimpleVehicle {
         }
 
         values::publish(self, &mut output.values);
+        output.line_current_amperes = self.status.line_current_amperes;
         for (is_blocked, reason) in output.blocked_by.iter_mut().zip(rules::REASONS) {
             *is_blocked = self.has_traction
                 && match reason {
@@ -456,6 +503,51 @@ impl VehicleSimulation for SimpleVehicle {
         for equipment in &mut self.equipment {
             equipment.receive(message);
         }
+    }
+
+    fn save(&self) -> Option<Vec<u8>> {
+        to_saved_bytes(&SavedVehicle {
+            equipment: self.equipment.iter().map(|piece| piece.state()).collect(),
+            status: self.status,
+            doors: self.doors.as_ref().map(Doors::memory),
+            is_starting_up: self.is_starting_up,
+            positions: self.positions,
+            pantograph_height: self.pantograph_height,
+            equalising_reservoir_bar: self.equalising_reservoir_bar,
+            shows_equalising_reservoir: self.shows_equalising_reservoir,
+            brake_pipe_bar: self.brake_pipe_bar,
+            wheel_slip: self.wheel_slip,
+        })
+    }
+
+    fn restore(&mut self, state: &[u8]) -> Result<(), String> {
+        let saved: SavedVehicle = from_saved_bytes(state)?;
+        let is_same_equipment = saved.equipment.len() == self.equipment.len()
+            && saved
+                .equipment
+                .iter()
+                .zip(&self.equipment)
+                .all(|(saved, piece)| {
+                    std::mem::discriminant(saved) == std::mem::discriminant(&piece.state())
+                });
+        if !is_same_equipment || saved.doors.is_some() != self.doors.is_some() {
+            return Err("the equipment of the vehicle has changed since the save".to_owned());
+        }
+        for (piece, saved) in self.equipment.iter_mut().zip(saved.equipment) {
+            piece.set_state(saved);
+        }
+        if let (Some(doors), Some(memory)) = (&mut self.doors, saved.doors) {
+            doors.restore_memory(memory);
+        }
+        self.status = saved.status;
+        self.is_starting_up = saved.is_starting_up;
+        self.positions = saved.positions;
+        self.pantograph_height = saved.pantograph_height;
+        self.equalising_reservoir_bar = saved.equalising_reservoir_bar;
+        self.shows_equalising_reservoir = saved.shows_equalising_reservoir;
+        self.brake_pipe_bar = saved.brake_pipe_bar;
+        self.wheel_slip = saved.wheel_slip;
+        Ok(())
     }
 }
 

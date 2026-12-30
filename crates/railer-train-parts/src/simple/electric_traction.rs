@@ -5,7 +5,7 @@ use railer_train::StepOutput;
 use serde::Deserialize;
 
 use super::slip_protection::SlipProtection;
-use super::{Brake, Equipment, EquipmentInput, MOTOR_AXLES, VehicleStatus};
+use super::{Brake, Equipment, EquipmentInput, EquipmentState, MOTOR_AXLES, VehicleStatus};
 use crate::checks::{approach, ensure_not_negative, ensure_positive};
 
 #[derive(Clone, Debug, Deserialize)]
@@ -170,6 +170,24 @@ impl Equipment for ElectricTraction {
             output.wheels[MOTOR_AXLES].braking_newtons += asked;
         } else {
             output.wheels[MOTOR_AXLES].driving_newtons += controls.direction * asked;
+        }
+    }
+
+    fn state(&self) -> EquipmentState {
+        EquipmentState::ElectricTraction {
+            effort_newtons: self.effort_newtons,
+            effort_share: self.protection.effort_share,
+        }
+    }
+
+    fn set_state(&mut self, state: EquipmentState) {
+        if let EquipmentState::ElectricTraction {
+            effort_newtons,
+            effort_share,
+        } = state
+        {
+            self.effort_newtons = effort_newtons;
+            self.protection.effort_share = effort_share;
         }
     }
 }

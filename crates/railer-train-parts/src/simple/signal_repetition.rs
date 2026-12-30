@@ -2,9 +2,9 @@
 //! Section 10 of docs/vehicles/z27500.md.
 
 use railer_train::{CabLamp, StepOutput, TracksideMessage};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-use super::{Equipment, EquipmentInput, VehicleStatus};
+use super::{Equipment, EquipmentInput, EquipmentState, VehicleStatus};
 use crate::checks::ensure_positive;
 
 #[derive(Clone, Debug, Deserialize)]
@@ -14,7 +14,7 @@ pub struct SignalRepetitionSettings {
     pub acknowledge_seconds: f64,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct SignalRepetitionState {
     /// Flashes until the driver reacts, then stays on until the next open signal.
     pub lamp: CabLamp,
@@ -22,6 +22,13 @@ pub struct SignalRepetitionState {
     pub seconds_to_acknowledge: Option<f64>,
     /// Until the driver acknowledges.
     pub is_emergency_braking: bool,
+}
+
+/// What changes, for a saved game.
+#[derive(Deserialize, Serialize)]
+pub struct SignalRepetitionMemory {
+    state: SignalRepetitionState,
+    was_button_held: bool,
 }
 
 pub struct SignalRepetition {
@@ -47,6 +54,18 @@ impl SignalRepetition {
             state: SignalRepetitionState::default(),
             was_button_held: false,
         }
+    }
+
+    pub fn memory(&self) -> SignalRepetitionMemory {
+        SignalRepetitionMemory {
+            state: self.state,
+            was_button_held: self.was_button_held,
+        }
+    }
+
+    pub fn restore_memory(&mut self, memory: SignalRepetitionMemory) {
+        self.state = memory.state;
+        self.was_button_held = memory.was_button_held;
     }
 
     /// Missing, and forgotten, while it does not read the signals.
@@ -117,5 +136,15 @@ impl Equipment for SignalRepetition {
 
     fn receive(&mut self, message: &TracksideMessage) {
         SignalRepetition::receive(self, message);
+    }
+
+    fn state(&self) -> EquipmentState {
+        EquipmentState::SignalRepetition(self.memory())
+    }
+
+    fn set_state(&mut self, state: EquipmentState) {
+        if let EquipmentState::SignalRepetition(memory) = state {
+            self.restore_memory(memory);
+        }
     }
 }

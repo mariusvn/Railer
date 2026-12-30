@@ -6,7 +6,7 @@ use railer_train::names::pipes::{FULL_SERVICE_PIPE_BAR, RELEASED_PIPE_BAR};
 use serde::Deserialize;
 
 use super::slip_protection::SlipProtection;
-use super::{Equipment, EquipmentInput, MOTOR_AXLES, TRAILER_AXLES, VehicleStatus};
+use super::{Equipment, EquipmentInput, EquipmentState, MOTOR_AXLES, TRAILER_AXLES, VehicleStatus};
 use crate::checks::{approach, ensure_not_negative, ensure_positive};
 
 /// Distributors ignore a smaller drop, so that a pipe almost refilled does release the brakes.
@@ -109,5 +109,29 @@ impl Equipment for AirBrake {
             trailer_axle_force * self.trailer_protection.effort_share;
         status.motor_cylinder_bar = self.motor_bar * self.motor_protection.effort_share;
         status.trailer_cylinder_bar = self.trailer_bar * self.trailer_protection.effort_share;
+    }
+
+    fn state(&self) -> EquipmentState {
+        EquipmentState::AirBrake {
+            motor_bar: self.motor_bar,
+            trailer_bar: self.trailer_bar,
+            motor_effort_share: self.motor_protection.effort_share,
+            trailer_effort_share: self.trailer_protection.effort_share,
+        }
+    }
+
+    fn set_state(&mut self, state: EquipmentState) {
+        if let EquipmentState::AirBrake {
+            motor_bar,
+            trailer_bar,
+            motor_effort_share,
+            trailer_effort_share,
+        } = state
+        {
+            self.motor_bar = motor_bar;
+            self.trailer_bar = trailer_bar;
+            self.motor_protection.effort_share = motor_effort_share;
+            self.trailer_protection.effort_share = trailer_effort_share;
+        }
     }
 }

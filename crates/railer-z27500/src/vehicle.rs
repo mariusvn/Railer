@@ -6,9 +6,11 @@ use railer_train::{
     Start, StartState, StepInput, StepOutput, TracksideMessage, Value, VehicleDeclaration,
     VehicleSimulation, WheelGroup,
 };
+use railer_train_parts::checks::{from_saved_bytes, to_saved_bytes};
 use railer_train_parts::parts::AirTank;
 use railer_train_parts::simple::air_brake::AirBrakeSettings;
 use railer_train_parts::simple::compressor::CompressorSettings;
+use railer_train_parts::simple::doors::DoorsMemory;
 use railer_train_parts::simple::electric_traction::ElectricTractionSettings;
 use railer_train_parts::simple::signal_repetition::{
     SignalRepetitionSettings, SignalRepetitionState,
@@ -16,14 +18,15 @@ use railer_train_parts::simple::signal_repetition::{
 use railer_train_parts::simple::speed_control::{SpeedControlSettings, SpeedControlState};
 use railer_train_parts::simple::track_brake::TrackBrakeSettings;
 use railer_train_parts::simple::{EquipmentSettings, SimpleVehicleSettings};
+use serde::{Deserialize, Serialize};
 
-use crate::air::Air;
+use crate::air::{Air, AirMemory};
 use crate::battery::Battery;
 use crate::brake_panel::{BOGIE_COUNT, BrakePanels};
 use crate::controls::{self, Control, Positions, Reason, Requests};
 use crate::doors::PassengerDoors;
 use crate::high_voltage::HighVoltage;
-use crate::safety::Safety;
+use crate::safety::{Safety, SafetyMemory};
 use crate::sanding::{self, Sanding};
 use crate::track_brake::TrackBrakes;
 use crate::traction::Traction;
@@ -41,7 +44,7 @@ const PIPE_FLOW_RATE: f64 = 1000.0;
 const HIGHEST_SOURCE_BAR: f64 = 20.0;
 
 /// What the systems tell one another, and what is published.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 pub(crate) struct Links {
     /// The prepared 72 V: the battery contactors are closed.
     pub is_prepared: bool,
@@ -120,6 +123,23 @@ pub(crate) struct Z27500 {
     sanding: Sanding,
     track_brakes: TrackBrakes,
     doors: PassengerDoors,
+}
+
+/// All that changes of `Z27500`, for a saved game.
+#[derive(Deserialize, Serialize)]
+struct SavedZ27500 {
+    is_starting_up: bool,
+    positions: Vec<f64>,
+    links: Links,
+    battery: Battery,
+    high_voltage: HighVoltage,
+    air: AirMemory,
+    safety: SafetyMemory,
+    brakes: [[f64; 3]; BOGIE_COUNT],
+    traction: [[f64; 3]; 2],
+    sanding: Sanding,
+    track_brakes: (f64, bool, f64),
+    doors: Option<DoorsMemory>,
 }
 
 struct Equipment<'a> {
@@ -444,5 +464,45 @@ impl VehicleSimulation for Z27500 {
 
     fn receive(&mut self, message: &TracksideMessage) {
         self.safety.receive(message);
+    }
+
+    fn save(&self) -> Option<Vec<u8>> {
+        to_saved_bytes(&SavedZ27500 {
+            is_starting_up: self.is_starting_up,
+            positions: self.positions.to_saved(),
+            links: self.links,
+            battery: self.battery,
+            high_voltage: self.high_voltage,
+            air: self.air.memory(),
+            safety: self.safety.memory(),
+            brakes: self.brakes.memory(),
+            traction: self.traction.memory(),
+            sanding: self.sanding,
+            track_brakes: self.track_brakes.memory(),
+            doors: self.doors.memory(),
+        })
+    }
+
+    fn restore(&mut self, state: &[u8]) -> Result<(), String> {
+        let saved: SavedZ27500 = from_saved_bytes(state)?;
+        let positions = Positions::from_saved(&saved.positions)
+            .filter(|_| {
+                self.safety.has_the_systems_of(&saved.safety)
+                    && saved.doors.is_some() == self.doors.memory().is_some()
+            })
+            .ok_or("the equipment of the vehicle has changed since the save")?;
+        self.is_starting_up = saved.is_starting_up;
+        self.positions = positions;
+        self.links = saved.links;
+        self.battery = saved.battery;
+        self.high_voltage = saved.high_voltage;
+        self.air.restore_memory(saved.air);
+        self.safety.restore_memory(saved.safety);
+        self.brakes.restore_memory(saved.brakes);
+        self.traction.restore_memory(saved.traction);
+        self.sanding = saved.sanding;
+        self.track_brakes.restore_memory(saved.track_brakes);
+        self.doors.restore_memory(saved.doors);
+        Ok(())
     }
 }

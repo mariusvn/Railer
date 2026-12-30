@@ -40,6 +40,27 @@ impl Traction {
         }
     }
 
+    /// Per inverter: effort, effort share of the slip protection and heat of the resistor.
+    pub fn memory(&self) -> [[f64; 3]; 2] {
+        self.inverters.each_ref().map(|inverter| {
+            [
+                inverter.effort_newtons,
+                inverter.protection.effort_share,
+                inverter.resistor_joules,
+            ]
+        })
+    }
+
+    pub fn restore_memory(&mut self, memory: [[f64; 3]; 2]) {
+        for (inverter, [effort_newtons, effort_share, resistor_joules]) in
+            self.inverters.iter_mut().zip(memory)
+        {
+            inverter.effort_newtons = effort_newtons;
+            inverter.protection.effort_share = effort_share;
+            inverter.resistor_joules = resistor_joules;
+        }
+    }
+
     pub fn step(
         &mut self,
         positions: &Positions,

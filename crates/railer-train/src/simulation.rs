@@ -8,6 +8,18 @@ pub trait VehicleSimulation: Send {
 
     /// Only on the leading vehicle, between two steps.
     fn receive(&mut self, _message: &TracksideMessage) {}
+
+    /// All that changes from step to step, for a saved game. Nothing when the train does not know
+    /// how: it is then started again.
+    fn save(&self) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// What `save` gave, on a simulation created with the same `Start`. On an error, nothing has
+    /// changed.
+    fn restore(&mut self, _state: &[u8]) -> Result<(), String> {
+        Err("this train cannot be restored".to_owned())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -30,7 +42,7 @@ pub enum Handling {
 }
 
 /// A sequence the train is doing by itself.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub struct Activity {
     /// In `reasons`.
     pub reason: usize,
@@ -86,7 +98,7 @@ pub struct ServiceBrake {
 }
 
 /// Why the train brakes by itself.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub enum SafetyStop {
     NotAcknowledged,
     ClosedSignalPassed,
@@ -129,7 +141,7 @@ pub struct StepInput<'a> {
     pub train_lines: &'a [f64],
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 pub struct WheelState {
     /// Between the wheels and the rails, in metres per second, never negative.
     pub slip_speed: f64,
@@ -138,7 +150,7 @@ pub struct WheelState {
 }
 
 /// What the train asks of a group of wheels.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 pub struct WheelEffort {
     /// Positive along the path.
     pub driving_newtons: f64,
@@ -151,7 +163,7 @@ pub struct WheelEffort {
 /// Opens a section of pipe on a source: its pressure tends to `source_bar`, and covers a share
 /// `rate_per_second` of the difference per second. A rate of 0 is a closed pipe; the open air is a
 /// source at 0.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 pub struct PipeFlow {
     pub source_bar: f64,
     pub rate_per_second: f64,
@@ -170,7 +182,7 @@ impl PipeFlow {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct StepOutput {
     // Cleared before each step, so that a train that says nothing does nothing.
     pub wheels: Vec<WheelEffort>,

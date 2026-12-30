@@ -3,6 +3,7 @@
 
 use railer_train::StepOutput;
 use railer_train_parts::parts::AirTank;
+use serde::{Deserialize, Serialize};
 
 use crate::brake_panel::MOTOR_BOGIES;
 use crate::controls::{Control, Positions};
@@ -23,6 +24,7 @@ const LOWEST_STARTING_BAR: f64 = 4.0;
 const LOWEST_HOLDING_BAR: f64 = 3.5;
 const AIR_BAR_LITRES_PER_SECOND: f64 = 1.0;
 
+#[derive(Clone, Copy, Deserialize, Serialize)]
 pub(crate) struct Sanding {
     /// At the front end, then at the rear one.
     boxes_litres: [f64; 2],

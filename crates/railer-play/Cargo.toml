@@ -16,6 +16,7 @@ gilrs.workspace = true
 glam.workspace = true
 gltf.workspace = true
 log.workspace = true
+postcard = { version = "1.2", default-features = false, features = ["alloc"] }
 railer-renderer = { path = "../railer-renderer" }
 railer-scenery = { path = "../railer-scenery" }
 railer-sim = { path = "../railer-sim" }

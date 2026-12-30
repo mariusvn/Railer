@@ -106,6 +106,7 @@ A `Ready` train pulls as soon as the player asks. A `Cold` one needs its start-u
 - Every output is checked: numbers must be finite and in range, indices must exist, a value must match its declared kind, a control must get a position it allows.
 - A trap (a panic is one, and its message is lost) or a failed check stops the simulation for good. The message box shows why, the game brakes the vehicle itself and empties its brake pipe.
 - The native code and the WASM of one train can differ in the last digits.
+- A saved game holds the memory of your module, so you have nothing to do for it. Its mutable globals are not saved, which is fine for Rust between two calls, but a module written in another language may not come back right.
 
 ## Testing your train
 

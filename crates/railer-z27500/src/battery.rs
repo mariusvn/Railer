@@ -1,6 +1,7 @@
 //! The battery, its contactors and the preparation line: the permanent and prepared 72 V.
 
 use railer_train::StepOutput;
+use serde::{Deserialize, Serialize};
 
 use crate::controls::{Control, Positions, Reason};
 use crate::vehicle::Links;
@@ -22,6 +23,7 @@ const LOWEST_HOLDING_VOLTS: f64 = 63.0;
 /// Estimated. Leaves the time to close the line breaker on a flat battery.
 const UNDER_VOLTAGE_SECONDS: f64 = 60.0;
 
+#[derive(Clone, Copy, Deserialize, Serialize)]
 pub(crate) struct Battery {
     /// From 0, empty, to 1.
     charge: f64,

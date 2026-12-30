@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 railer-train = { path = "../railer-train" }
 railer-train-parts = { path = "../railer-train-parts" }
+serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 railer-sim = { path = "../railer-sim" }

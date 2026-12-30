@@ -38,6 +38,17 @@ impl TrackBrakes {
         }
     }
 
+    /// Tank bar, whether the magnets are down, and their force.
+    pub fn memory(&self) -> (f64, bool, f64) {
+        (self.tank.bar, self.is_down, self.force_newtons)
+    }
+
+    pub fn restore_memory(&mut self, (tank_bar, is_down, force_newtons): (f64, bool, f64)) {
+        self.tank.bar = tank_bar;
+        self.is_down = is_down;
+        self.force_newtons = force_newtons;
+    }
+
     pub fn step(
         &mut self,
         positions: &Positions,

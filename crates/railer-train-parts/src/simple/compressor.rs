@@ -4,7 +4,7 @@ use anyhow::ensure;
 use railer_train::StepOutput;
 use serde::Deserialize;
 
-use super::{Equipment, EquipmentInput, VehicleStatus};
+use super::{Equipment, EquipmentInput, EquipmentState, VehicleStatus};
 use crate::checks::{ensure_not_negative, ensure_positive};
 
 // shortcut: a reservoir that is too low does not weaken the brakes, until failures are simulated.
@@ -101,6 +101,30 @@ impl Equipment for Compressor {
 
     fn start(&self, status: &mut VehicleStatus) {
         status.main_reservoir_bar = Some(self.reservoir_bar);
+    }
+
+    fn state(&self) -> EquipmentState {
+        EquipmentState::Compressor {
+            reservoir_bar: self.reservoir_bar,
+            is_running: self.is_running,
+            previous_cylinder_bar: self.previous_cylinder_bar,
+            previous_brake_pipe_bar: self.previous_brake_pipe_bar,
+        }
+    }
+
+    fn set_state(&mut self, state: EquipmentState) {
+        if let EquipmentState::Compressor {
+            reservoir_bar,
+            is_running,
+            previous_cylinder_bar,
+            previous_brake_pipe_bar,
+        } = state
+        {
+            self.reservoir_bar = reservoir_bar;
+            self.is_running = is_running;
+            self.previous_cylinder_bar = previous_cylinder_bar;
+            self.previous_brake_pipe_bar = previous_brake_pipe_bar;
+        }
     }
 }
 

@@ -2,6 +2,7 @@
 
 use railer_train::StepOutput;
 use railer_train_parts::checks::approach;
+use serde::{Deserialize, Serialize};
 
 use crate::controls::{Control, Positions, Reason};
 use crate::vehicle::Links;
@@ -18,6 +19,7 @@ const LOWEST_HOLDING_VOLTS: f64 = 900.0;
 const OVERLOAD_AMPERES: f64 = 2500.0;
 const CONVERTER_START_SECONDS: f64 = 2.0;
 
+#[derive(Clone, Copy, Deserialize, Serialize)]
 pub(crate) struct HighVoltage {
     is_pantograph_asked_up: bool,
     closing_seconds: f64,

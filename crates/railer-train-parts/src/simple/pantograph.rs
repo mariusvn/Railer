@@ -3,7 +3,7 @@
 use railer_train::StepOutput;
 use serde::Deserialize;
 
-use super::{Equipment, EquipmentInput, VehicleStatus};
+use super::{Equipment, EquipmentInput, EquipmentState, VehicleStatus};
 use crate::checks::ensure_positive;
 
 #[derive(Clone, Debug, Deserialize)]
@@ -38,4 +38,10 @@ impl Equipment for PantographSettings {
             0.0
         };
     }
+
+    fn state(&self) -> EquipmentState {
+        EquipmentState::Pantograph
+    }
+
+    fn set_state(&mut self, _state: EquipmentState) {}
 }

@@ -1,6 +1,21 @@
 //! Checks of the settings of a vehicle, and what several parts compute.
 
 use anyhow::ensure;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+/// Binary, so that every number comes back bit for bit, infinities included.
+pub fn to_saved_bytes(state: &impl Serialize) -> Option<Vec<u8>> {
+    postcard::to_allocvec(state).ok()
+}
+
+pub fn from_saved_bytes<State: DeserializeOwned>(bytes: &[u8]) -> Result<State, String> {
+    match postcard::take_from_bytes(bytes) {
+        Ok((state, [])) => Ok(state),
+        Ok(_) => Err("the saved state is longer than expected".to_owned()),
+        Err(error) => Err(format!("unreadable saved state: {error}")),
+    }
+}
 
 pub fn ensure_not_negative(name: &str, value: f64) -> anyhow::Result<()> {
     ensure!(

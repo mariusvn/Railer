@@ -83,6 +83,25 @@ impl BrakePanels {
         }
     }
 
+    /// Per bogie: tank bar, cylinder bar and effort share of the slide protection.
+    pub fn memory(&self) -> [[f64; 3]; BOGIE_COUNT] {
+        self.panels.each_ref().map(|panel| {
+            [
+                panel.tank.bar,
+                panel.cylinder.bar,
+                panel.protection.effort_share,
+            ]
+        })
+    }
+
+    pub fn restore_memory(&mut self, memory: [[f64; 3]; BOGIE_COUNT]) {
+        for (panel, [tank_bar, cylinder_bar, effort_share]) in self.panels.iter_mut().zip(memory) {
+            panel.tank.bar = tank_bar;
+            panel.cylinder.bar = cylinder_bar;
+            panel.protection.effort_share = effort_share;
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn step(
         &mut self,

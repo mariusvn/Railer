@@ -3,7 +3,7 @@
 use railer_train::StepOutput;
 use serde::Deserialize;
 
-use super::{Brake, Equipment, EquipmentInput, VehicleStatus};
+use super::{Brake, Equipment, EquipmentInput, EquipmentState, VehicleStatus};
 use crate::checks::{approach, ensure_positive};
 
 #[derive(Clone, Debug, Deserialize)]
@@ -50,5 +50,17 @@ impl Equipment for TrackBrake {
             settings.force_newtons / settings.application_seconds * input.step_seconds;
         self.force_newtons = approach(self.force_newtons, target, largest_change);
         output.track_brake_newtons += self.force_newtons;
+    }
+
+    fn state(&self) -> EquipmentState {
+        EquipmentState::TrackBrake {
+            force_newtons: self.force_newtons,
+        }
+    }
+
+    fn set_state(&mut self, state: EquipmentState) {
+        if let EquipmentState::TrackBrake { force_newtons } = state {
+            self.force_newtons = force_newtons;
+        }
     }
 }

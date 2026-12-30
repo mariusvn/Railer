@@ -4,9 +4,9 @@
 use railer_train::{
     CabLamp, SafetyStop, SignalBalises, SpeedZone, StepOutput, StopRule, TracksideMessage,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-use super::{Equipment, EquipmentInput, VehicleStatus};
+use super::{Equipment, EquipmentInput, EquipmentState, VehicleStatus};
 use crate::checks::{ensure_not_negative, ensure_positive};
 
 /// Kilometres per hour, after a closed signal that may be passed.
@@ -32,7 +32,7 @@ pub struct SpeedControlSettings {
     pub emergency_margin_kilometres_per_hour: f64,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct SpeedControlState {
     /// Now, to respect all that the balises have announced. Missing until the first ones.
     pub permitted_kilometres_per_hour: Option<f64>,
@@ -40,9 +40,12 @@ pub struct SpeedControlState {
     pub limit_kilometres_per_hour: Option<f64>,
     /// The next lower speed, or closed signal, that the balises have announced.
     pub target: Option<SpeedTarget>,
-    /// Up to three characters, yellow, on the left.
+    /// Up to three characters, yellow, on the left. The displays are not saved: every step that
+    /// reads this state writes them again first.
+    #[serde(skip)]
     pub auxiliary_display: &'static str,
     /// Up to three characters, green, on the right.
+    #[serde(skip)]
     pub main_display: &'static str,
     /// Lamp V and its sound.
     pub is_alarm_on: bool,
@@ -51,14 +54,14 @@ pub struct SpeedControlState {
     pub pass_button_lamp: CabLamp,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
 pub struct SpeedTarget {
     /// 0 for a signal that may be closed.
     pub kilometres_per_hour: f64,
     pub distance: f64,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 enum LimitKind {
     SpeedZone,
     /// Speed to have at the next signal.
@@ -69,7 +72,7 @@ enum LimitKind {
 }
 
 /// Places are in metres on the odometer of the equipment.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 struct Limit {
     kind: LimitKind,
     kilometres_per_hour: f64,
@@ -77,6 +80,18 @@ struct Limit {
     /// For the front of the train.
     end: f64,
     rise_per_metre: f64,
+}
+
+/// What changes, for a saved game.
+#[derive(Deserialize, Serialize)]
+pub struct SpeedControlMemory {
+    odometer: f64,
+    train_length: f64,
+    has_read_balises: bool,
+    limits: Vec<Limit>,
+    pass_allowance_end: Option<f64>,
+    is_emergency_shown: bool,
+    state: SpeedControlState,
 }
 
 /// What the speed control reads at each step.
@@ -164,6 +179,28 @@ impl SpeedControl {
             is_emergency_shown: false,
             state: SpeedControlState::default(),
         }
+    }
+
+    pub fn memory(&self) -> SpeedControlMemory {
+        SpeedControlMemory {
+            odometer: self.odometer,
+            train_length: self.train_length,
+            has_read_balises: self.has_read_balises,
+            limits: self.limits.clone(),
+            pass_allowance_end: self.pass_allowance_end,
+            is_emergency_shown: self.is_emergency_shown,
+            state: self.state,
+        }
+    }
+
+    pub fn restore_memory(&mut self, memory: SpeedControlMemory) {
+        self.odometer = memory.odometer;
+        self.train_length = memory.train_length;
+        self.has_read_balises = memory.has_read_balises;
+        self.limits = memory.limits;
+        self.pass_allowance_end = memory.pass_allowance_end;
+        self.is_emergency_shown = memory.is_emergency_shown;
+        self.state = memory.state;
     }
 
     fn read_zone(&mut self, zone: &SpeedZone) {
@@ -376,5 +413,15 @@ impl Equipment for SpeedControl {
 
     fn receive(&mut self, message: &TracksideMessage) {
         SpeedControl::receive(self, message);
+    }
+
+    fn state(&self) -> EquipmentState {
+        EquipmentState::SpeedControl(self.memory())
+    }
+
+    fn set_state(&mut self, state: EquipmentState) {
+        if let EquipmentState::SpeedControl(memory) = state {
+            self.restore_memory(memory);
+        }
     }
 }
