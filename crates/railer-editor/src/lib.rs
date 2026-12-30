@@ -585,6 +585,7 @@ impl Editor {
         for object in &scenery.objects {
             if !self.shapes.contains(object)
                 && let Some(shape) = self.shapes.load_object(object, renderer)
+                && object.structure.is_none()
             {
                 self.problem_finder
                     .set_model_box(&object.model, shape.minimum, shape.maximum);

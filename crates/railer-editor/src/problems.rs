@@ -112,7 +112,8 @@ pub type ModelBoxes = BTreeMap<String, [[f32; 3]; 2]>;
 pub type ProblemKey = (u64, u64);
 
 struct Search {
-    key: ProblemKey,
+    /// Nothing once a model came that it does not know.
+    key: Option<ProblemKey>,
     receiver: mpsc::Receiver<Vec<Problem>>,
 }
 
@@ -124,8 +125,10 @@ impl ProblemFinder {
     /// To be told once for each placed model.
     pub fn set_model_box(&mut self, model: &str, minimum: [f32; 3], maximum: [f32; 3]) {
         Arc::make_mut(&mut self.model_boxes).insert(model.to_owned(), [minimum, maximum]);
-        // The current search does not know it.
-        self.search = None;
+        // The current search goes on: another one beside it for each new model would fill the processor.
+        if let Some(search) = &mut self.search {
+            search.key = None;
+        }
         self.found_key = None;
     }
 
@@ -135,11 +138,11 @@ impl ProblemFinder {
             match search.receiver.try_recv() {
                 Ok(problems) => {
                     self.problems = problems;
-                    self.found_key = Some(search.key);
+                    self.found_key = search.key;
                 }
                 Err(mpsc::TryRecvError::Empty) => return,
                 // It panicked, and would again.
-                Err(mpsc::TryRecvError::Disconnected) => self.found_key = Some(search.key),
+                Err(mpsc::TryRecvError::Disconnected) => self.found_key = Some(key),
             }
             self.search = None;
         }
@@ -148,6 +151,7 @@ impl ProblemFinder {
             let (content, layers) = (content.clone(), layers.without_saved_ground());
             let model_boxes = Arc::clone(&self.model_boxes);
             thread::spawn(move || sender.send(find_problems(&content, &layers, &model_boxes)));
+            let key = Some(key);
             self.search = Some(Search { key, receiver });
         }
     }
@@ -160,7 +164,7 @@ impl ProblemFinder {
                 Ok(problems) => self.problems = problems,
                 Err(error) => log::error!("the search for problems stopped: {error}"),
             }
-            self.found_key = Some(search.key);
+            self.found_key = search.key;
             self.search = None;
             self.update(key, content, layers);
         }
@@ -929,4 +933,24 @@ fn point_along(line: &[DVec2], distance: f64) -> Option<DVec2> {
         start += length;
     }
     line.last().copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_model_does_not_start_a_second_search_beside_the_first() {
+        let (_sender, receiver) = mpsc::channel();
+        let mut finder = ProblemFinder {
+            search: Some(Search {
+                key: Some((1, 1)),
+                receiver,
+            }),
+            ..ProblemFinder::default()
+        };
+        finder.set_model_box("shed", [0.0; 3], [1.0; 3]);
+        // Its result will be out of date, but it must end before the next one starts.
+        assert!(finder.search.is_some_and(|search| search.key.is_none()));
+    }
 }
