@@ -1,7 +1,7 @@
 //! Lays real lines from the sources of France in the plane of a route, and prints how well they
 //! match them. An area may be larger than what the editor imports at once.
 //!
-//! cargo run --release -p railer-import --example lay_route -- lay <route.ron> <south> <west> <north> <east> <lines, separated by commas> <track.ron to write> [tracks to leave out, separated by commas]
+//! cargo run --release -p railer-import --example lay_route -- lay <route.ron> <south> <west> <north> <east> <lines, separated by commas> <track.ron to write> [tracks to leave out, separated by commas, or to add when they start with +]
 //!
 //! With `signals` instead of `lay`, adds the signals of the sources to an existing track file.
 
@@ -141,6 +141,19 @@ fn main() -> anyhow::Result<()> {
     );
     let left_out: Vec<&str> = left_out.iter().flat_map(|list| list.split(',')).collect();
     tracks.retain(|track| !left_out.contains(&track.identifier.as_str()));
+    // Yards and depots are only laid on request.
+    let added: Vec<&str> = left_out
+        .iter()
+        .filter_map(|track| track.strip_prefix('+'))
+        .collect();
+    tracks.retain(|track| !added.contains(&track.identifier.as_str()));
+    tracks.extend(
+        features
+            .tracks
+            .iter()
+            .filter(|track| added.contains(&track.identifier.as_str()))
+            .cloned(),
+    );
     let ground_tiles: BTreeSet<(i32, i32)> = tracks
         .iter()
         .flat_map(|track| track.shape.windows(2))

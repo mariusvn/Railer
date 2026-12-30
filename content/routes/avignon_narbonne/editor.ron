@@ -29,7 +29,7 @@
             opacity_percent: 100,
         ),
         "ign_car_parks": (
-            is_visible: true,
+            is_visible: false,
             opacity_percent: 100,
         ),
         "ign_lidar_ground": (
@@ -40,11 +40,35 @@
             is_visible: false,
             opacity_percent: 100,
         ),
-        "scenery": (
+        "ign_roads": (
             is_visible: false,
             opacity_percent: 100,
         ),
+        "ign_vegetation": (
+            is_visible: false,
+            opacity_percent: 100,
+        ),
+        "ign_water": (
+            is_visible: false,
+            opacity_percent: 100,
+        ),
+        "osm_coastline": (
+            is_visible: false,
+            opacity_percent: 100,
+        ),
+        "osm_paved_areas": (
+            is_visible: false,
+            opacity_percent: 100,
+        ),
+        "scenery": (
+            is_visible: true,
+            opacity_percent: 100,
+        ),
         "terrain_layers": (
+            is_visible: true,
+            opacity_percent: 100,
+        ),
+        "track": (
             is_visible: true,
             opacity_percent: 100,
         ),
