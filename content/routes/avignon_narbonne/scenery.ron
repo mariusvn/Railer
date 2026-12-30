@@ -4358,8 +4358,8 @@
         ),
     ],
     imported_buildings: (
-        count: 356027,
-        fingerprint: 8963682491293116973,
+        count: 523319,
+        fingerprint: 11703359799717687521,
     ),
     deleted_features: [
         (
@@ -4766,11 +4766,35 @@
             source: "ign_buildings",
             feature: "BATIMENT0000000208821861",
         ),
+        (
+            source: "ign_buildings",
+            feature: "BATIMENT0000002321570246",
+        ),
+        (
+            source: "ign_buildings",
+            feature: "BATIMENT0000000341132696",
+        ),
+        (
+            source: "ign_buildings",
+            feature: "BATIMENT0000000038644170",
+        ),
+        (
+            source: "ign_buildings",
+            feature: "BATIMENT0000000340639884",
+        ),
+        (
+            source: "ign_buildings",
+            feature: "BATIMENT0000000340347911",
+        ),
+        (
+            source: "ign_buildings",
+            feature: "BATIMENT0000000038530436",
+        ),
     ],
     vegetation: [],
     imported_vegetation: (
-        count: 42589,
-        fingerprint: 4271734451125465196,
+        count: 59092,
+        fingerprint: 16709339861198875888,
     ),
     catenary: [],
     terrain_layers: [

@@ -1,6 +1,6 @@
 (
     version: 1,
-    name: "Avignon - Narbonne",
+    name: "Avignon - Port-Bou",
     projection: (
         central_latitude_degrees: 43.46,
         central_longitude_degrees: 3.75,
@@ -64,6 +64,12 @@
             attribution: "SNCF Réseau, open data, 2018 copy republished by signal.eu.org",
         ),
         (
+            name: "CNIG, MDT 5 m, bare ground of Spain near Port-Bou",
+            address: "https://servicios.idee.es/wcs-inspire/mdt",
+            licence: "CC BY 4.0",
+            attribution: "© Instituto Geográfico Nacional de España, CC BY 4.0 scne.es",
+        ),
+        (
             name: "IGN, BD TOPO, buildings",
             address: "https://data.geopf.fr/wfs/ows",
             licence: "Licence Ouverte / Open Licence 2.0 (Etalab)",
@@ -76,7 +82,19 @@
             attribution: "© IGN, BD TOPO",
         ),
         (
+            name: "IGN, CoSIA, land cover drawn by AI from aerial photos of 2021 to 2023",
+            address: "https://data.geopf.fr/wms-r/wms",
+            licence: "Licence Ouverte / Open Licence 2.0 (Etalab)",
+            attribution: "© IGN, CoSIA",
+        ),
+        (
             name: "IGN, LiDAR HD MNT, bare ground at 50 cm",
+            address: "https://data.geopf.fr/wms-r/wms",
+            licence: "Licence Ouverte / Open Licence 2.0 (Etalab)",
+            attribution: "© IGN, LiDAR HD",
+        ),
+        (
+            name: "IGN, LiDAR HD MNH, height above the ground at 50 cm, where the trees are found",
             address: "https://data.geopf.fr/wms-r/wms",
             licence: "Licence Ouverte / Open Licence 2.0 (Etalab)",
             attribution: "© IGN, LiDAR HD",
@@ -128,6 +146,30 @@
             address: "https://overpass-api.de/api/interpreter",
             licence: "Open Database License (ODbL) 1.0",
             attribution: "© OpenStreetMap contributors",
+        ),
+        (
+            name: "CNIG, PNOA, aerial photos of Spain",
+            address: "https://www.ign.es/wms-inspire/pnoa-ma",
+            licence: "CC BY 4.0",
+            attribution: "© Instituto Geográfico Nacional de España, CC BY 4.0 scne.es",
+        ),
+        (
+            name: "OpenStreetMap, buildings of Port-Bou, with heights of the ICGC",
+            address: "https://overpass-api.de/api/interpreter",
+            licence: "Open Database License (ODbL) 1.0, and CC BY 4.0 for the heights",
+            attribution: "© OpenStreetMap contributors, © Institut Cartogràfic i Geològic de Catalunya",
+        ),
+        (
+            name: "ICGC, land cover of Catalonia, 2024",
+            address: "https://geoserveis.icgc.cat/servei/catalunya/cobertes-sol/wms",
+            licence: "CC BY 4.0",
+            attribution: "© Institut Cartogràfic i Geològic de Catalunya, CC BY 4.0",
+        ),
+        (
+            name: "ICGC, vegetation heights at 1 m, trees of Port-Bou",
+            address: "https://geoserveis.icgc.cat/servei/catalunya/elevacions-territorial/wms",
+            licence: "CC BY 4.0",
+            attribution: "© Institut Cartogràfic i Geològic de Catalunya, CC BY 4.0",
         ),
     ],
 )

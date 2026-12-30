@@ -256,7 +256,7 @@ Not estimated yet: these are split into tasks once v0.1 is done, with real figur
 |---|---|---|
 | Sète - Montpellier - Baillargues, in high detail: new route `baillargues_sete` ([survey](survey/baillargues-vic-mireval.md)). Done: 7 stations, signals tried with 316 simulated trips, 52 bridges, 4 level crossings, light under slabs and in tunnels. Left: a few buildings and pylons beside the line, false warnings of the editor on objects over the track | v0.1 | Everything below |
 | Avignon - Nîmes - Montpellier - Sète - Narbonne, 196 km: new route `avignon_narbonne`, which keeps the tracks of `baillargues_sete` as they are ([Baillargues - Nîmes](survey/baillargues-nimes.md), [Nîmes - Avignon](survey/nimes-avignon.md), [Sète - Narbonne](survey/sete-narbonne.md)). Done: tracks, platforms, signals, landscape, finished models. Also done: 86 ordinary bridges between Nîmes and Avignon. Left: those of the other parts, yards, churches and other P2 to P5 objects of the surveys | the line above | Everything below |
-| Narbonne - Port-Bou, in normal detail | v0.1 | Everything below |
+| Narbonne - Port-Bou, 108 km, in normal detail: added to the route `avignon_narbonne`, now 304 km and shown as Avignon - Port-Bou. Done: tracks, 30 platforms in 12 stations, signals, landscape, real trees and ground cover. Left: every model (station buildings, bridges, tunnel mouths), the 21 level crossings, yards | the line above | Everything below |
 | Stage 8: signals. Done on Vic-Mireval - Sète, see [SIGNALS.md](SIGNALS.md) | v0.1 | Lines, rolling stock |
 | Stage 9: AI traffic and timetables | Stage 8 | Lines, rolling stock |
 | Stage 10: activities, save and resume | Stage 8, and stage 9 for traffic | Lines, rolling stock |

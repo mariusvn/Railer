@@ -2,9 +2,9 @@
     version: 1,
     import: (
         source_file: "france",
-        first_point: (43.87613280490269, 4.772538396779153),
-        second_point: (43.94173161326615, 4.808095415394679),
-        margin_metres: 600.0,
+        first_point: (42.46395809499105, 3.1486991973295337),
+        second_point: (42.423409944248526, 3.1586560878434087),
+        margin_metres: 1377.0,
         corridor_metres: 1000.0,
         horizon_metres: 15000.0,
         sources: [
@@ -14,6 +14,8 @@
             "ign_roads",
             "ign_car_parks",
             "osm_paved_areas",
+            "ign_land_cover",
+            "ign_lidar_height",
             "ign_lidar_ground",
             "ign_rge_alti",
             "ign_orthophotos",
