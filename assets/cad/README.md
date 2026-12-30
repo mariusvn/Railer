@@ -76,6 +76,26 @@ Without a directory, both write in `build/look/vehicles/z27500/`.
 - The strength of each kind of wear is the table `WEAR` of `cab_paint.py`; the places that are touched or kicked are in `cab_wear.py`. To look at the layers, open `build/look/texturecraft/cab.tcraft` in TextureCraft. The script it was made with is `texturecraft/steps.json`.
 - `cab_parts.py` alone also prints the table of `REFERENCES.md`.
 
+## BB 26000
+
+```powershell
+python assets/cad/bb26000/build.py content-packs/vehicles/bb26000
+
+python assets/cad/bb26000/painting.py content-packs/vehicles/bb26000
+
+python assets/cad/bb26000/cab_build.py content-packs/vehicles/bb26000
+
+python assets/cad/bb26000/cab_painting.py content-packs/vehicles/bb26000
+```
+
+Without a directory, all of them write in `build/look/vehicles/bb26000/`. Each painting follows the unwrapping of the model: run it again after every build of the same half. They need Blender, TextureCraft, NumPy, SciPy, Pillow and `nvcompress`.
+
+- `build.py` writes two models with text-to-cad: a sculpted one with every bolt and joint, and the lean one of the game. `assets/blender/optimize.py` cleans the second one, then `assemble.py` unwraps it and makes both ends, bogies and wheelsets from one.
+- `painting.py` bakes the colours of the sculpted model with Blender (`bake_finishes.py`), its relief with TextureCraft, then adds the weather. The layers are the table `LAYERS`, the places of the dirt are in `masks_of`. A last argument of 4 paints at a quarter of the size, for a quick look.
+- `cab_painting.py` draws the holes of the linings, the tear plate and the cloth at their real size, then the wear of the table `WEAR`.
+- To look at the layers, open `build/bb26000/texturecraft/locomotive.tcraft` or `build/bb26000/cab_texturecraft/cab.tcraft` in TextureCraft.
+- `painted_groups.json` says which plain finishes share a texture.
+
 ## Weathered walls
 
 The upright faces of the bridges, tanks and silos share painted sheets, so that rain and rust run down from the top of each wall. After building one of these models:

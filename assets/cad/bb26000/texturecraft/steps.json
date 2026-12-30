@@ -1,0 +1,1184 @@
+{
+ "open": "build/bb26000/texturecraft/locomotive.tcraft",
+ "steps": [
+  {
+   "id": "textureSet.select",
+   "params": {
+    "ts": 1
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/body_painted_color.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/body_painted_roughness.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/body_painted_metallic.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/body_painted_clouds.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/body_painted_streaks.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/body_painted_splash.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/body_painted_soot.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/body_painted_specks.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Plain finishes"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "baseColor",
+    "image": "body_painted_color.png"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "roughness",
+    "image": "body_painted_roughness.png"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "metallic",
+    "image": "body_painted_metallic.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Faded paint",
+    "color": "#C4BFB4",
+    "roughness": 0.62,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.14
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "body_painted_clouds.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Rain streaks",
+    "color": "#4A443C",
+    "roughness": 0.75,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.3
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "body_painted_streaks.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dust of the track",
+    "color": "#5E5040",
+    "roughness": 0.9,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.5
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "body_painted_splash.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Soot under the roof",
+    "color": "#4C423A",
+    "roughness": 0.88,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.32
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "body_painted_soot.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dirt in the corners",
+    "color": "#2F2A24",
+    "roughness": 0.9,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.65
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "dirt",
+    "wearLevel": 0.4,
+    "wearContrast": 0.3,
+    "grungeAmount": 0.5,
+    "grungeScale": 8,
+    "triplanar": true
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Worn edges",
+    "color": "#8D8B86",
+    "roughness": 0.42,
+    "metallic": 0.35
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.28
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "edgeWear",
+    "wearLevel": 0.08,
+    "wearContrast": 0.5,
+    "grungeAmount": 0.7,
+    "grungeScale": 10,
+    "triplanar": true
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Stone chips",
+    "color": "#4B4036",
+    "roughness": 0.8,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.5
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "body_painted_specks.png"
+   }
+  },
+  {
+   "id": "textureSet.select",
+   "params": {
+    "ts": 2
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/nose_painted_color.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/nose_painted_roughness.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/nose_painted_metallic.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/nose_painted_clouds.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/nose_painted_streaks.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/nose_painted_splash.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/nose_painted_soot.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/nose_painted_specks.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Plain finishes"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "baseColor",
+    "image": "nose_painted_color.png"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "roughness",
+    "image": "nose_painted_roughness.png"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "metallic",
+    "image": "nose_painted_metallic.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Faded paint",
+    "color": "#B9A79A",
+    "roughness": 0.62,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.16
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "nose_painted_clouds.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Rain streaks",
+    "color": "#4E4942",
+    "roughness": 0.7,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.2
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "nose_painted_streaks.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dust of the track",
+    "color": "#5B4C3C",
+    "roughness": 0.88,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.5
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "nose_painted_splash.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Soot on the roof",
+    "color": "#3E3B37",
+    "roughness": 0.9,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.34
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "nose_painted_soot.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dirt in the corners",
+    "color": "#2F2A24",
+    "roughness": 0.9,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.6
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "dirt",
+    "wearLevel": 0.4,
+    "wearContrast": 0.3,
+    "grungeAmount": 0.5,
+    "grungeScale": 8,
+    "triplanar": true
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Worn edges",
+    "color": "#8D8B86",
+    "roughness": 0.42,
+    "metallic": 0.35
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.45
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "edgeWear",
+    "wearLevel": 0.09,
+    "wearContrast": 0.5,
+    "grungeAmount": 0.7,
+    "grungeScale": 10,
+    "triplanar": true
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Insects",
+    "color": "#2B241D",
+    "roughness": 0.8,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.75
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "nose_painted_specks.png"
+   }
+  },
+  {
+   "id": "textureSet.select",
+   "params": {
+    "ts": 3
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/locomotive_roof_painted_color.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/locomotive_roof_painted_roughness.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/locomotive_roof_painted_metallic.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/locomotive_roof_painted_clouds.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/locomotive_roof_painted_splash.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/locomotive_roof_painted_soot.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/locomotive_roof_painted_specks.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Plain finishes"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "baseColor",
+    "image": "locomotive_roof_painted_color.png"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "roughness",
+    "image": "locomotive_roof_painted_roughness.png"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "metallic",
+    "image": "locomotive_roof_painted_metallic.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Bleached dust",
+    "color": "#8C8068",
+    "roughness": 0.86,
+    "metallic": 0.15
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.28
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "locomotive_roof_painted_clouds.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Brown dust of the strips",
+    "color": "#5A4A39",
+    "roughness": 0.86,
+    "metallic": 0.15
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.42
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "locomotive_roof_painted_splash.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Oil and carbon",
+    "color": "#25211D",
+    "roughness": 0.6,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.6
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "locomotive_roof_painted_soot.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dirt in the corners",
+    "color": "#2A231C",
+    "roughness": 0.92,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.8
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "dirt",
+    "wearLevel": 0.48,
+    "wearContrast": 0.3,
+    "grungeAmount": 0.5,
+    "grungeScale": 8,
+    "triplanar": true
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Bare metal",
+    "color": "#A5A29A",
+    "roughness": 0.42,
+    "metallic": 0.8
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.6
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "edgeWear",
+    "wearLevel": 0.14,
+    "wearContrast": 0.5,
+    "grungeAmount": 0.7,
+    "grungeScale": 10,
+    "triplanar": true
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Grains",
+    "color": "#2E241B",
+    "roughness": 0.9,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.6
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "locomotive_roof_painted_specks.png"
+   }
+  },
+  {
+   "id": "textureSet.select",
+   "params": {
+    "ts": 4
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/locomotive_bogie_painted_color.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/locomotive_bogie_painted_roughness.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/locomotive_bogie_painted_metallic.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/locomotive_bogie_painted_streaks.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/locomotive_bogie_painted_clouds.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/locomotive_bogie_painted_splash.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/locomotive_bogie_painted_specks.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/locomotive_bogie_painted_soot.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Plain finishes"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "baseColor",
+    "image": "locomotive_bogie_painted_color.png"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "roughness",
+    "image": "locomotive_bogie_painted_roughness.png"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "metallic",
+    "image": "locomotive_bogie_painted_metallic.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Paint washed by the rain",
+    "color": "#43403A",
+    "roughness": 0.66,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.4
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "locomotive_bogie_painted_streaks.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Blotches of dust",
+    "color": "#6E5C45",
+    "roughness": 0.96,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.5
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "locomotive_bogie_painted_clouds.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dust on the ledges",
+    "color": "#7D6A50",
+    "roughness": 0.97,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.7
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "locomotive_bogie_painted_splash.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dark dirt in the corners",
+    "color": "#28211A",
+    "roughness": 0.92,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.85
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "dirt",
+    "wearLevel": 0.5,
+    "wearContrast": 0.3,
+    "grungeAmount": 0.5,
+    "grungeScale": 8,
+    "triplanar": true
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Bare metal",
+    "color": "#77726A",
+    "roughness": 0.4,
+    "metallic": 0.85
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.7
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "edgeWear",
+    "wearLevel": 0.1,
+    "wearContrast": 0.5,
+    "grungeAmount": 0.7,
+    "grungeScale": 10,
+    "triplanar": true
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Rust",
+    "color": "#5A3420",
+    "roughness": 0.92,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.55
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "locomotive_bogie_painted_specks.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Grease",
+    "color": "#17130F",
+    "roughness": 0.32,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.9
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "locomotive_bogie_painted_soot.png"
+   }
+  },
+  {
+   "id": "textureSet.select",
+   "params": {
+    "ts": 5
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/locomotive_wheel_painted_color.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/locomotive_wheel_painted_roughness.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/locomotive_wheel_painted_metallic.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/locomotive_wheel_painted_splash.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/locomotive_wheel_painted_streaks.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/locomotive_wheel_painted_specks.png"
+   }
+  },
+  {
+   "id": "resource.import",
+   "params": {
+    "path": "build/bb26000/texturecraft/locomotive_wheel_painted_soot.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Plain finishes"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "baseColor",
+    "image": "locomotive_wheel_painted_color.png"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "roughness",
+    "image": "locomotive_wheel_painted_roughness.png"
+   }
+  },
+  {
+   "id": "layer.fill.set",
+   "params": {
+    "channel": "metallic",
+    "image": "locomotive_wheel_painted_metallic.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Brake dust",
+    "color": "#4A3527",
+    "roughness": 0.9,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.75
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "locomotive_wheel_painted_splash.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Streaks",
+    "color": "#6E6258",
+    "roughness": 0.7,
+    "metallic": 0.3
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.5
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "locomotive_wheel_painted_streaks.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Dirt in the corners",
+    "color": "#231C16",
+    "roughness": 0.92,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.7
+   }
+  },
+  {
+   "id": "mask.add.black",
+   "params": {}
+  },
+  {
+   "id": "effect.add.generator",
+   "params": {
+    "generator": "dirt",
+    "wearLevel": 0.4,
+    "wearContrast": 0.3,
+    "grungeAmount": 0.5,
+    "grungeScale": 8,
+    "triplanar": true
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Rust",
+    "color": "#5A3420",
+    "roughness": 0.92,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.5
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "locomotive_wheel_painted_specks.png"
+   }
+  },
+  {
+   "id": "layer.add.fill",
+   "params": {
+    "name": "Grease",
+    "color": "#15110D",
+    "roughness": 0.35,
+    "metallic": 0.0
+   }
+  },
+  {
+   "id": "layer.blend",
+   "params": {
+    "channel": "all",
+    "opacity": 0.85
+   }
+  },
+  {
+   "id": "mask.add.bitmap",
+   "params": {
+    "image": "locomotive_wheel_painted_soot.png"
+   }
+  }
+ ],
+ "save": "build/bb26000/texturecraft/locomotive.tcraft"
+}

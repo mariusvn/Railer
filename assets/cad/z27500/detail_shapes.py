@@ -12,6 +12,18 @@ from ..shared.facets import cross, dot, subtract, unit
 
 
 is_coarse = False
+# Full detail for a game model whose small relief is baked: no bolts, plain boxes and hoses, fewer sides.
+is_lean = False
+
+
+@contextmanager
+def lean(wanted=True):
+    global is_lean
+    before, is_lean = is_lean, wanted
+    try:
+        yield
+    finally:
+        is_lean = before
 
 
 @contextmanager
@@ -25,6 +37,8 @@ def coarse(wanted=True):
 
 
 def roundness(sides, least=5):
+    if is_lean and not is_coarse:
+        return max(least, round(sides * 0.7))
     return max(least, round(sides * 0.55)) if is_coarse else sides
 
 
@@ -114,7 +128,7 @@ def swept(mesh, material, path, radii, sides):
 
 
 def tube(mesh, material, points, radius, sides=8, steps=4):
-    path = smooth_path(points, math.ceil(steps / 2) if is_coarse else steps)
+    path = smooth_path(points, math.ceil(steps / 2) if is_coarse else min(steps, 3) if is_lean else steps)
     swept(mesh, material, path, [radius] * len(path), roundness(sides, 4))
 
 
@@ -135,7 +149,7 @@ def resampled(path, spacing):
 
 def corrugated_hose(mesh, material, points, radius, pitch=20, sides=6, depth=0.14):
     """Ribbed conduit: every other ring is deeper."""
-    if is_coarse:
+    if is_coarse or is_lean:
         tube(mesh, material, points, radius, sides, 4)
         return
     path = resampled(smooth_path(points, 8), pitch / 2)
@@ -148,6 +162,8 @@ def coil_spring(mesh, material, centre, bottom, top, radius, wire, turns, sides=
     x, y = centre
     if is_coarse:
         sides, steps = 3, 6
+    elif is_lean:
+        sides, steps = min(sides, 5), min(steps, 10)
     count = round(turns * steps)
     path = [
         (
@@ -162,7 +178,7 @@ def coil_spring(mesh, material, centre, bottom, top, radius, wire, turns, sides=
 
 def bolt(mesh, material, position, direction, size=24, height=14, washer=True):
     """Hexagonal head standing on a surface, `size` across its corners. Small ones have no washer."""
-    if is_coarse:
+    if is_coarse or is_lean:
         return
     direction = unit(direction)
     if washer and size > 24:
@@ -182,7 +198,7 @@ def bolt_circle(centre, axis, radius, count, start=0.0):
 
 def chamfered_box(mesh, material, x_range, y_range, z_range, chamfer=8):
     """Box whose twelve edges catch the light."""
-    if is_coarse:
+    if is_coarse or is_lean:
         mesh.box(material, x_range, y_range, z_range)
         return
     limits = [sorted(axis) for axis in (x_range, y_range, z_range)]

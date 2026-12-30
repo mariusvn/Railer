@@ -1,0 +1,157 @@
+// SNCF BB 26000 "Sybic". Values and sources: docs/vehicles/bb26000.md.
+(
+    version: 2,
+    name: "BB 26000",
+    empty_mass_kilograms: 90000,
+    // Estimated: two large motors geared to 1.25 m wheels.
+    rotating_mass_factor: 1.12,
+    motor_axle_mass_share: 1.0,
+    // Estimated: a flat front, four axles.
+    running_resistance: (constant_per_tonne: 13, linear_per_tonne: 0.1, quadratic: 0.36),
+    // Screw coupling, the values of the wagons. Estimated.
+    coupler: (slack_metres: 0.01, buffer_stiffness: 1e7, draw_stiffness: 1.5e7),
+    cabs: [Front, Rear],
+    maximum_speed_kilometres_per_hour: 200,
+    equipment: [
+        Pantograph(),
+        ElectricTraction(
+            starting_effort_newtons: 320000,
+            maximum_power_watts: 5600000,
+            // Estimated, and the two next ones.
+            effort_rise_seconds: 4,
+            efficiency: 0.87,
+            auxiliary_power_watts: 120000,
+            // Resistors on the roof. Estimated.
+            electric_brake: (
+                effort_newtons: 130000,
+                maximum_power_watts: 2800000,
+                full_above_kilometres_per_hour: 30,
+                none_below_kilometres_per_hour: 10,
+            ),
+        ),
+        AirBrake(
+            // Estimated: about 0.8 m/s2 for the locomotive alone.
+            motor_axle_force_newtons: 78000,
+            trailer_axle_force_newtons: 0,
+            // Usual UIC values, position P.
+            maximum_cylinder_bar: 3.8,
+            fill_seconds: 4,
+            release_seconds: 17,
+            wheel_slide_protection: true,
+        ),
+        // Estimated.
+        Compressor(
+            start_bar: 8.0,
+            stop_bar: 9.0,
+            filling_bar_per_second: 0.05,
+            leak_bar_per_second: 0.004,
+            cylinder_consumption: 0.05,
+            brake_pipe_consumption: 0.2,
+            door_bar_per_second: 0,
+        ),
+        SignalRepetition(acknowledge_seconds: 4),
+        // The values of the Z 27500. Estimated.
+        SpeedControl(
+            maximum_speed_kilometres_per_hour: 200,
+            deceleration: 0.7,
+            reaction_seconds: 3,
+            alarm_margin_kilometres_per_hour: 5,
+            emergency_margin_kilometres_per_hour: 10,
+        ),
+    ],
+    shape: (
+        model: "vehicles/bb26000",
+        length: 17.71,
+        bogies: [
+            (
+                pivot_distance: 4.008,
+                wheelbase: 2.8,
+                wheel_diameter: 1.25,
+                node: "bogie_1",
+                wheelset_nodes: ("wheelset_1", "wheelset_2"),
+            ),
+            (
+                pivot_distance: 13.702,
+                wheelbase: 2.8,
+                wheel_diameter: 1.25,
+                node: "bogie_2",
+                wheelset_nodes: ("wheelset_3", "wheelset_4"),
+            ),
+        ],
+        bodies: [(front_bogie: 0, rear_bogie: 1, node: "body")],
+    ),
+    // Movements: assets/cad/bb26000/REFERENCES.md. Only the 1,500 V pantograph, at the rear, goes up.
+    animations: [
+        (
+            nodes: ["pantograph_lower_arm"],
+            driven_by: Pantograph,
+            movement: Rotation(
+                axis: (1, 0, 0),
+                keys: [(4.2, 0), (4.6, -7.43), (5.0, -14.69), (5.5, -24.08), (6.0, -34.17), (6.5, -45.53)],
+            ),
+        ),
+        (
+            nodes: ["pantograph_upper_arm"],
+            driven_by: Pantograph,
+            movement: Rotation(
+                axis: (1, 0, 0),
+                keys: [(4.2, 0), (4.6, 13.24), (5.0, 26.64), (5.5, 44.02), (6.0, 62.67), (6.5, 83.57)],
+            ),
+        ),
+        (
+            nodes: ["pantograph_head"],
+            driven_by: Pantograph,
+            movement: Rotation(
+                axis: (1, 0, 0),
+                keys: [(4.2, 0), (4.6, -5.81), (5.0, -11.95), (5.5, -19.94), (6.0, -28.5), (6.5, -38.04)],
+            ),
+        ),
+        // Estimated sweep, around the normal of the glass. Only the wipers of the active cab move.
+        (
+            nodes: ["wiper_front_left"],
+            driven_by: Wipers,
+            movement: Rotation(axis: (0, 0.503, 0.864), keys: [(0, 0), (1, 50)]),
+        ),
+        (
+            nodes: ["wiper_front_right"],
+            driven_by: Wipers,
+            movement: Rotation(axis: (0, 0.503, 0.864), keys: [(0, 0), (1, -50)]),
+        ),
+        (
+            nodes: ["wiper_rear_left"],
+            driven_by: RearWipers,
+            movement: Rotation(axis: (0, 0.503, -0.864), keys: [(0, 0), (1, 50)]),
+        ),
+        (
+            nodes: ["wiper_rear_right"],
+            driven_by: RearWipers,
+            movement: Rotation(axis: (0, 0.503, -0.864), keys: [(0, 0), (1, -50)]),
+        ),
+    ],
+    lamps: [
+        (
+            end: Front,
+            node: "cab_front",
+            headlight_material: "headlight",
+            tail_light_material: "tail_light",
+        ),
+        (
+            end: Rear,
+            node: "cab_rear",
+            headlight_material: "headlight",
+            tail_light_material: "tail_light",
+        ),
+    ],
+    // For the rain. Both windscreens are in the same plane.
+    cab_windows: (
+        windscreen: (corner: (-1.134, 2.704, 8.028), across: (2.268, 0, 0), up: (0, 0.721, -0.419)),
+        side_windows: (
+            (corner: (1.423, 2.768, 6.712), across: (0, 0, -0.592), up: (-0.029, 0.516, 0)),
+            (corner: (-1.423, 2.768, 6.12), across: (0, 0, 0.592), up: (0.029, 0.516, 0)),
+        ),
+        wiper: (
+            pivot: (0.56, 3.5, 7.565),
+            blade: ((0.296, 3.33, 7.664), (0.304, 2.79, 7.978)),
+        ),
+    ),
+)

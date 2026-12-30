@@ -680,10 +680,10 @@ for panel, u, v in (("outer_left", -30, -31), ("outer_right", 46, 177)):
     PRINTS.append(label(f"label_doors_{panel}", panel, u, v, "BP(A-AUT-OP)\nANNUL. OUV. PORTES", 45, 14))
 
 
-def packed():
+def packed(prints):
     """Left and top corner of every print on the image, in pixels: each in the free rectangle that it fills best."""
     places, free = {}, [(0, 0, *IMAGE_SIZE)]
-    for item in sorted(PRINTS, key=lambda item: (-max(item.height, item.width) * item.scale, item.name)):
+    for item in sorted(prints, key=lambda item: (-max(item.height, item.width) * item.scale, item.name)):
         width, height = (math.ceil(length * item.scale) + GAP for length in (item.width, item.height))
         choices = [(min(x1 - x0 - width, y1 - y0 - height), x0, y0) for x0, y0, x1, y1 in free if x0 + width <= x1 and y0 + height <= y1]
         if not choices:
@@ -704,7 +704,7 @@ def packed():
     return places
 
 
-PLACES = packed()
+PLACES = packed(PRINTS)
 
 
 def texture_coordinates(node, position, centre, normal):

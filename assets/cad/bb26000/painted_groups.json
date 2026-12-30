@@ -1,0 +1,10 @@
+{
+ "sheets": ["paint_orange", "paint_light_grey", "paint_dark_grey", "paint_roof_grey", "skirt_blue_grey", "paint_cream", "roof_metal", "roof_works"],
+ "groups": {
+  "nose_painted": ["cab_front", 4096, ["paint_orange", "paint_light_grey", "paint_dark_grey", "paint_roof_grey", "plow_steel", "underframe_works"]],
+  "body_painted": ["body", 4096, ["paint_orange", "paint_light_grey", "paint_dark_grey", "paint_roof_grey", "skirt_blue_grey", "underframe_works"]],
+  "locomotive_roof_painted": ["roof", 4096, ["roof_floor", "roof_works", "roof_metal", "roof_steel"]],
+  "locomotive_bogie_painted": ["bogie_1", 4096, ["bogie_frame", "bogie_dust", "dirty_steel", "damper_paint", "bogie_plate", "underframe_grey"]],
+  "locomotive_wheel_painted": ["wheelset_1", 1024, ["wheel_steel", "wheel_tread", "disc_steel"]]
+ }
+}
