@@ -9,11 +9,14 @@ use anyhow::{Context, ensure};
 use glam::{DVec3, Vec3};
 use railer_sim::format::read_file;
 use railer_sim::format::signalling::SignallingFile;
-use railer_sim::format::track::{NodeId, NodeKind, SegmentEnd, SegmentId, SignKind, TrackFile};
+use railer_sim::format::track::{
+    NodeId, NodeKind, PlatformId, SegmentEnd, SegmentId, SignKind, TrackFile,
+};
 use railer_sim::format::train::TrainFile;
 use railer_sim::format::vehicle::{VehicleEnd, VehicleFile};
+use railer_sim::next_trip::PlannedTrip;
 use railer_sim::signals::Signalling;
-use railer_sim::track::{Direction, Path as TrackPath, Track, TrackPosition};
+use railer_sim::track::{Direction, Path as TrackPath, Track, TrackPose, TrackPosition};
 use railer_sim::train::{
     DrivenBy, Reverser, Start, StartState, Train, TrainId, TrainStart, VehiclePlacement,
 };
@@ -37,10 +40,11 @@ use railer_renderer::{ModelSink, ModelSummary, Renderer, read_model_file};
 
 /// After a long pause the simulation slows down rather than trying to catch up at once.
 const MAXIMUM_STEPS_PER_FRAME: u32 = 20;
-const PLAYER_TRAIN: TrainId = TrainId(1);
 /// In place of the number of a vehicle, in the identifiers of the instances of the cab.
 const CAB_VEHICLE_INDEX: usize = 0xFFFF;
 const GRAVITY: f64 = 9.81;
+/// Kilometres per hour, for the times of a train that does not say its own. Estimated.
+const UNKNOWN_MAXIMUM_SPEED: f64 = 100.0;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -134,8 +138,8 @@ pub struct Simulation {
     pub rails: RailSurface,
     /// Through the control API. Menus pause the game on their own.
     pub is_paused: bool,
-    /// What the player's train follows.
-    pub trip: Option<Trip>,
+    /// The train that the player drives, if any.
+    player_train_id: Option<TrainId>,
     /// Of the player's train.
     pub maximum_speed_kilometres_per_hour: Option<f64>,
     /// That the signal repetition of the player's train gives.
@@ -153,8 +157,9 @@ pub struct Simulation {
     loaded_models: HashMap<String, LoadedModel>,
     /// One per node of the leading vehicle: true for those that would be in front of the driver.
     hidden_in_cab_view: Vec<bool>,
+    /// Given by the cab model, for the front end. Missing until it is loaded.
+    cab_hidden_node_names: Option<Vec<String>>,
     news: SimulationNews,
-    step_count: u64,
     placed_train_count: u16,
     breakers: Vec<Breaker>,
     /// Logged once, however often the same move is asked.
@@ -175,7 +180,7 @@ impl Simulation {
             world: World::new(track),
             rails: RailSurface::new(&WeatherConditions::default()),
             is_paused: false,
-            trip: None,
+            player_train_id: None,
             maximum_speed_kilometres_per_hour: None,
             acknowledge_seconds: None,
             last_refusal: None,
@@ -189,8 +194,8 @@ impl Simulation {
             vehicle_labels: BTreeMap::new(),
             loaded_models: HashMap::new(),
             hidden_in_cab_view: Vec::new(),
+            cab_hidden_node_names: None,
             news: SimulationNews::default(),
-            step_count: 0,
             placed_train_count: 0,
             breakers: Vec::new(),
             last_control_error: None,
@@ -201,17 +206,121 @@ impl Simulation {
         }
     }
 
+    pub fn player_train_id(&self) -> Option<TrainId> {
+        self.player_train_id
+    }
+
     pub fn player_train(&self) -> Option<&Train> {
-        self.world.trains.get(&PLAYER_TRAIN)
+        self.world.trains.get(&self.player_train_id?)
+    }
+
+    /// What the player's train follows.
+    pub fn trip(&self) -> Option<&Trip> {
+        self.world.trips.get(&self.player_train_id?)
     }
 
     pub fn player_train_mut(&mut self) -> Option<&mut Train> {
-        self.world.trains.get_mut(&PLAYER_TRAIN)
+        self.world.trains.get_mut(&self.player_train_id?)
     }
 
     pub fn remove_player_train(&mut self) {
-        self.world.trains.remove(&PLAYER_TRAIN);
-        self.trip = None;
+        if let Some(id) = self.player_train_id.take() {
+            self.world.remove_train(id);
+            self.vehicle_labels.remove(&id);
+        }
+    }
+
+    fn unused_train_id(&self) -> TrainId {
+        let mut number = 1;
+        while self.world.trains.contains_key(&TrainId(number)) {
+            number += 1;
+        }
+        TrainId(number)
+    }
+
+    fn player_labels(&self) -> Option<&Vec<VehicleLabel>> {
+        self.vehicle_labels.get(&self.player_train_id?)
+    }
+
+    /// The driver of the player's train goes to the cab at the other end. The trip ends.
+    pub fn change_cab(&mut self) -> anyhow::Result<()> {
+        let id = self.player_train_id.context("there is no train to drive")?;
+        self.world.change_cab(id, self.handling)?;
+        self.follow_active_cab();
+        Ok(())
+    }
+
+    /// From where the player's train stands.
+    pub fn plan_next_trip(
+        &self,
+        destinations: &[PlatformId],
+        stations_between: &[&str],
+    ) -> anyhow::Result<PlannedTrip> {
+        let id = self.player_train_id.context("there is no train to drive")?;
+        self.world.plan_next_trip(
+            id,
+            destinations,
+            stations_between,
+            self.maximum_speed_kilometres_per_hour
+                .unwrap_or(UNKNOWN_MAXIMUM_SPEED),
+        )
+    }
+
+    /// The world goes on: same train, same clock.
+    pub fn start_next_trip(&mut self, plan: PlannedTrip) -> anyhow::Result<()> {
+        let id = self.player_train_id.context("there is no train to drive")?;
+        self.world.start_next_trip(id, plan, self.handling)?;
+        if let Some(trip) = self.world.trips.get(&id) {
+            self.diverging_switches = diverging_switches(&self.world.track, &trip.path);
+        }
+        self.follow_active_cab();
+        Ok(())
+    }
+
+    /// Why `change_cab` would refuse.
+    pub fn check_cab_change(&self) -> anyhow::Result<()> {
+        let train = self.player_train().context("there is no train to drive")?;
+        train.check_cab_change(self.handling)
+    }
+
+    /// Also true without a trip.
+    pub fn may_depart(&self) -> bool {
+        self.player_train_id.is_none_or(|id| {
+            !self.world.trips.contains_key(&id) || self.world.signalling.may_depart(id)
+        })
+    }
+
+    /// Of the body that holds the active cab of the player's train, facing the direction of travel.
+    pub fn active_cab_body(&self, placed_vehicles: &[PlacedVehicle]) -> Option<TrackPose> {
+        let train = self.player_train()?;
+        let placed = placed_vehicles.iter().find(|placed| {
+            Some(placed.train) == self.player_train_id
+                && placed.vehicle_index == train.leading_vehicle_index()
+        })?;
+        match train.leading_end() {
+            VehicleEnd::Front => placed.placement.bodies.first().copied(),
+            VehicleEnd::Rear => placed.placement.bodies.last().map(|body| body.reversed()),
+        }
+    }
+
+    /// After a cab change or a new path: what was read from the other cab, or measured along the old
+    /// path, no longer holds.
+    fn follow_active_cab(&mut self) {
+        let Some(train) = self
+            .player_train_id
+            .and_then(|id| self.world.trains.get(&id))
+        else {
+            return;
+        };
+        self.acknowledge_seconds = train
+            .leading_vehicle()
+            .number(values::ACKNOWLEDGE_LIMIT_SECONDS);
+        self.breakers = list_breakers(train);
+        self.safety_watch = SafetyWatch::default();
+        self.last_refusal = None;
+        self.refused_at = None;
+        self.last_control_error = None;
+        self.hide_leading_nodes();
     }
 
     /// Replaces the player's train by one standing at the origin of the trip.
@@ -251,7 +360,7 @@ impl Simulation {
         self.world.signalling = Signalling::new(track, signalling_rules(track));
         self.trip_count = self.trip_count.wrapping_add(1);
         self.place_player_train(trip, front_distance, vehicles, start)?;
-        self.step_count = 0;
+        self.world.restart_clock();
         self.remaining_seconds = 0.0;
         Ok(())
     }
@@ -304,27 +413,19 @@ impl Simulation {
             &|index, start: &Start| train_modules::create(&vehicles[index], start),
         )?;
         self.maximum_speed_kilometres_per_hour = maximum_speed(vehicles);
-        self.acknowledge_seconds = train
-            .vehicles
-            .first()
-            .and_then(|leading| leading.number(values::ACKNOWLEDGE_LIMIT_SECONDS));
-        self.last_refusal = None;
-        self.refused_at = None;
         self.is_failure_logged = false;
         self.handling = start.handling;
-        self.safety_watch = SafetyWatch::default();
-        self.breakers = list_breakers(&train);
-        self.last_control_error = None;
         self.service_braking = ServiceBraking::of(&train);
         let labels = self.label_vehicles(vehicles);
-        self.hidden_in_cab_view = labels
-            .first()
-            .and_then(|leading| leading.rig.as_ref())
-            .map_or_else(Vec::new, |rig| rig.on_leading_body());
-        self.vehicle_labels.insert(PLAYER_TRAIN, labels);
-        self.world.trains.insert(PLAYER_TRAIN, train);
+        self.cab_hidden_node_names = None;
+        self.remove_player_train();
+        let id = self.unused_train_id();
+        self.player_train_id = Some(id);
+        self.vehicle_labels.insert(id, labels);
+        self.world.trains.insert(id, train);
         self.diverging_switches = diverging_switches(&self.world.track, &trip.path);
-        self.trip = Some(trip);
+        self.world.trips.insert(id, trip);
+        self.follow_active_cab();
         self.news = SimulationNews::default();
         self.placed_train_count = self.placed_train_count.wrapping_add(1);
         Ok(())
@@ -355,21 +456,33 @@ impl Simulation {
             .collect()
     }
 
+    fn leading_label(&self) -> Option<&VehicleLabel> {
+        self.player_labels()?
+            .get(self.player_train()?.leading_vehicle_index())
+    }
+
     /// Of the leading vehicle of the player's train.
     pub fn cab_glass(&self) -> Option<CabGlass> {
-        self.vehicle_labels.get(&PLAYER_TRAIN)?.first()?.cab_glass
+        self.leading_label()?.cab_glass
     }
 
     /// Once the cab of the leading vehicle is there to be seen. Until then, its whole leading body is
     /// hidden: it would hide the line.
     pub fn hide_in_cab_view(&mut self, node_names: &[String]) {
-        let leading = self
-            .vehicle_labels
-            .get(&PLAYER_TRAIN)
-            .and_then(|labels| labels.first());
-        if let Some(rig) = leading.and_then(|leading| leading.rig.as_ref()) {
-            self.hidden_in_cab_view = rig.named(node_names);
-        }
+        self.cab_hidden_node_names = Some(node_names.to_vec());
+        self.hide_leading_nodes();
+    }
+
+    fn hide_leading_nodes(&mut self) {
+        let Some(end) = self.player_train().map(Train::leading_end) else {
+            return;
+        };
+        let rig = self.leading_label().and_then(|label| label.rig.as_ref());
+        self.hidden_in_cab_view =
+            rig.map_or_else(Vec::new, |rig| match &self.cab_hidden_node_names {
+                Some(names) => rig.named(names, end),
+                None => rig.on_leading_body(end),
+            });
     }
 
     /// Read once per model. A missing one is reported in the log and in the list of trains.
@@ -395,7 +508,10 @@ impl Simulation {
 
     /// Only what moves during a step is moved by the train: the player moves controls in between.
     fn follow_breakers(&mut self, is_after_step: bool) {
-        let Some(train) = self.world.trains.get(&PLAYER_TRAIN) else {
+        let Some(train) = self
+            .player_train_id
+            .and_then(|id| self.world.trains.get(&id))
+        else {
             return;
         };
         for breaker in &mut self.breakers {
@@ -450,8 +566,9 @@ impl Simulation {
             self.follow_breakers(false);
             self.world.step();
             self.follow_breakers(true);
-            self.safety_watch.follow(&self.world, PLAYER_TRAIN);
-            self.step_count += 1;
+            if let Some(id) = self.player_train_id {
+                self.safety_watch.follow(&self.world, id);
+            }
         }
         if !self.is_failure_logged
             && let Some(failure) = self.failure_message()
@@ -481,13 +598,13 @@ impl Simulation {
             let (train, axle, node) = match event {
                 Event::AxleCrossedNode { train, axle, node } => (train, axle, node),
                 Event::SignalPassed { train, aspect, .. } => {
-                    self.news.is_signal_repeated |= train == PLAYER_TRAIN
+                    self.news.is_signal_repeated |= Some(train) == self.player_train_id
                         && self.world.signalling.aspect_at(aspect).is_repeated;
                     continue;
                 }
                 Event::SignPassed { train, sign } => {
                     let mut signs = self.world.track.signs().iter();
-                    self.news.is_signal_repeated |= train == PLAYER_TRAIN
+                    self.news.is_signal_repeated |= Some(train) == self.player_train_id
                         && signs.any(|known| {
                             known.id == sign && matches!(known.kind, SignKind::SpeedAnnounced(_))
                         });
@@ -533,19 +650,22 @@ impl Simulation {
 
     /// Of the leading vehicle of the player's train.
     pub fn leading_files(&self) -> Option<&VehicleFiles> {
-        let labels = self.vehicle_labels.get(&PLAYER_TRAIN)?;
-        Some(&labels.first()?.files)
+        Some(&self.leading_label()?.files)
     }
 
     /// Why a simulation of the player's train was stopped: that of the leading vehicle, or else the
     /// first one, with the name of its vehicle.
     pub fn failure_message(&self) -> Option<String> {
-        let vehicles = &self.player_train()?.vehicles;
-        let (index, failure) = vehicles.iter().enumerate().find_map(|(index, vehicle)| {
-            vehicle.systems.failure().map(|failure| (index, failure))
-        })?;
+        let train = self.player_train()?;
+        let leading_index = train.leading_vehicle_index();
+        let (index, failure) = std::iter::once(leading_index)
+            .chain(0..train.vehicles.len())
+            .find_map(|index| {
+                let failure = train.vehicles[index].systems.failure()?;
+                Some((index, failure))
+            })?;
         let mut message = format!("Simulation stopped: {failure}");
-        if index > 0
+        if index != leading_index
             && let Some(name) = self.vehicle_names().nth(index)
         {
             message = format!("{message} ({name})");
@@ -555,8 +675,7 @@ impl Simulation {
 
     /// Of the vehicles of the player's train, from the front.
     pub fn vehicle_names(&self) -> impl Iterator<Item = &str> {
-        self.vehicle_labels
-            .get(&PLAYER_TRAIN)
+        self.player_labels()
             .into_iter()
             .flatten()
             .map(|label| label.name.as_str())
@@ -568,7 +687,7 @@ impl Simulation {
 
     /// Since the start of the trip.
     pub fn elapsed_seconds(&self) -> f64 {
-        self.step_count as f64 * STEP_SECONDS
+        self.world.elapsed_seconds()
     }
 
     /// Smoother than `elapsed_seconds`, which moves one step at a time.
@@ -583,7 +702,7 @@ impl Simulation {
 
     /// The limit of the line under the train, or that of the train itself.
     pub fn speed_limit(&self) -> Option<f64> {
-        let (train, trip) = (self.player_train()?, self.trip.as_ref()?);
+        let (train, trip) = (self.player_train()?, self.trip()?);
         let line_limit = trip.speed_limit(train.rear_distance(), train.front_distance());
         [line_limit, self.maximum_speed_kilometres_per_hour]
             .into_iter()
@@ -593,7 +712,7 @@ impl Simulation {
 
     /// Only for a train that stands still at one of its stops.
     pub fn assess_stop(&self) -> Option<StopAssessment> {
-        let (train, trip) = (self.player_train()?, self.trip.as_ref()?);
+        let (train, trip) = (self.player_train()?, self.trip()?);
         if train.speed() != 0.0 {
             return None;
         }
@@ -607,7 +726,7 @@ impl Simulation {
         };
         let speed = train.speed().abs();
         let gradient = train
-            .path
+            .travel_path()
             .gradient_at(&self.world.track, train.front_distance());
         let ServiceBraking {
             deceleration,
@@ -632,9 +751,11 @@ impl Simulation {
                     train: train_id,
                     vehicle_index,
                     front_distance,
-                    placement: vehicle
-                        .shape
-                        .place(&self.world.track, &train.path, front_distance),
+                    placement: vehicle.shape.place(
+                        &self.world.track,
+                        train.body_path(),
+                        front_distance,
+                    ),
                 });
             }
         }
@@ -659,7 +780,8 @@ impl Simulation {
                 continue;
             };
             let train = &self.world.trains[&placed.train];
-            let is_leading_vehicle = placed.train == PLAYER_TRAIN && vehicle_index == 0;
+            let is_leading_vehicle = Some(placed.train) == self.player_train_id
+                && vehicle_index == train.leading_vehicle_index();
             let hidden_nodes = if is_cab_view && is_leading_vehicle {
                 self.hidden_in_cab_view.as_slice()
             } else {
@@ -682,7 +804,7 @@ impl Simulation {
                     VehicleEnd::Rear => vehicle_index == train.vehicles.len() - 1,
                 };
                 if is_end_of_train {
-                    light_at_end(are_headlights_lit, reverser, end)
+                    light_at_end(are_headlights_lit, reverser, train.leading_end(), end)
                 } else {
                     EndLight::Off
                 }
@@ -740,7 +862,8 @@ impl Simulation {
     }
 
     pub fn cab_instance_id(&self, node_index: usize) -> u64 {
-        self.instance_id(PLAYER_TRAIN, CAB_VEHICLE_INDEX, node_index)
+        let train = self.player_train_id.unwrap_or(TrainId(0));
+        self.instance_id(train, CAB_VEHICLE_INDEX, node_index)
     }
 
     /// The same for a given part from one frame to the next, and never that of an earlier train.
@@ -781,14 +904,15 @@ fn standing_start(state: StartState, handling: Handling) -> TrainStart {
 }
 
 /// White towards the way the train is set to go, red on the other side.
-fn light_at_end(are_headlights_lit: bool, reverser: Reverser, end: VehicleEnd) -> EndLight {
-    let leading_end = match reverser {
-        Reverser::Forward | Reverser::Neutral => VehicleEnd::Front,
-        Reverser::Reverse => VehicleEnd::Rear,
-    };
+fn light_at_end(
+    are_headlights_lit: bool,
+    reverser: Reverser,
+    leading_end: VehicleEnd,
+    end: VehicleEnd,
+) -> EndLight {
     if !are_headlights_lit {
         EndLight::Off
-    } else if end == leading_end {
+    } else if (end == leading_end) != (reverser == Reverser::Reverse) {
         EndLight::Headlights
     } else {
         EndLight::TailLights

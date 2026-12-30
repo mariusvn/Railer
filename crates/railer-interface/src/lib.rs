@@ -7,6 +7,7 @@ mod driving_display;
 mod launcher;
 mod line_map;
 mod loading_screen;
+mod next_trip;
 mod options;
 mod pause_menu;
 mod photo_mode;
@@ -20,7 +21,8 @@ mod train_messages;
 mod train_systems;
 
 use egui::{
-    Area, Context, FullOutput, Id, Pos2, RawInput, Rect, Sense, Theme, Ui, ViewportId, pos2, vec2,
+    Area, Color32, Context, FullOutput, Id, LayerId, Pos2, RawInput, Rect, Sense, Theme, Ui,
+    ViewportId, pos2, vec2,
 };
 use winit::event::{KeyEvent, WindowEvent};
 use winit::keyboard::PhysicalKey;
@@ -32,6 +34,7 @@ use debug_panel::DebugPanel;
 use driving_display::{display_height, show_driving_display};
 pub use launcher::Launcher;
 use loading_screen::show_loading_screen;
+use next_trip::{NEXT_TRIP_WIDTH, NextTripPanel, show_trip_notice};
 use options::Options;
 use pause_menu::show_pause_menu;
 use photo_mode::show_photo_mode;
@@ -62,6 +65,7 @@ pub struct Interface {
     options: Option<Options>,
     debug_panel: DebugPanel,
     train_systems: TrainSystemsPanel,
+    next_trip: NextTripPanel,
     /// Only while a route is edited.
     editor: Option<EditorInterface>,
     /// The mouse holds the acknowledge button down: now, and as the game knows it.
@@ -89,6 +93,7 @@ impl Interface {
             options: None,
             debug_panel: DebugPanel::default(),
             train_systems: TrainSystemsPanel::default(),
+            next_trip: NextTripPanel::default(),
             editor: None,
             is_acknowledge_held: false,
             was_acknowledge_held: false,
@@ -116,6 +121,20 @@ impl Interface {
             && state.is_pressed()
             && let Some(options) = &mut self.options
             && options.take_key(*key)
+        {
+            return true;
+        }
+        if screen == Screen::Driving
+            && let WindowEvent::KeyboardInput {
+                event:
+                    KeyEvent {
+                        physical_key: PhysicalKey::Code(key),
+                        state,
+                        ..
+                    },
+                ..
+            } = event
+            && self.next_trip.take_key(*key, state.is_pressed())
         {
             return true;
         }
@@ -238,10 +257,18 @@ impl Interface {
                 show_photo_mode(ui.ctx(), state, renderer.window_image_size(), &mut commands);
             }
             Screen::Driving | Screen::PauseMenu | Screen::SafetyStop => {
+                let fade = state.fade();
+                if fade > 0.0 {
+                    // Under every area: the panels and menus stay.
+                    let black = Color32::from_black_alpha((fade * 255.0).round() as u8);
+                    let screen = ui.ctx().content_rect();
+                    let painter = ui.ctx().layer_painter(LayerId::background());
+                    painter.rect_filled(screen, 0.0, black);
+                }
                 self.show_driving_screen(ui.ctx(), state, renderer, &mut commands);
                 match state.screen {
                     Screen::PauseMenu => {
-                        show_pause_menu(ui.ctx(), state.current_trip.is_some(), &mut commands);
+                        show_pause_menu(ui.ctx(), state, &mut commands);
                     }
                     Screen::SafetyStop => show_safety_message(ui.ctx(), state, &mut commands),
                     _ => {}
@@ -265,7 +292,9 @@ impl Interface {
     ) {
         let screen = context.content_rect();
         let status_top = screen.bottom() - STATUS_BAR_HEIGHT;
-        let display_top = if state.is_driving_display_open() {
+        // It has nothing to show without a trip.
+        let has_display = state.is_driving_display_open() && state.simulation.trip().is_some();
+        let display_top = if has_display {
             status_top - display_height(screen.width(), &state.simulation)
         } else {
             status_top
@@ -278,7 +307,7 @@ impl Interface {
         show_fixed_area(context, "status bar", status_rect, |ui| {
             show_status_bar(ui, status_rect, state, commands);
         });
-        if state.is_driving_display_open() {
+        if has_display {
             let display_rect = Rect::from_min_max(
                 pos2(screen.left(), display_top),
                 pos2(screen.right(), status_top),
@@ -290,11 +319,13 @@ impl Interface {
 
         // The message says the same, and more.
         let mut alert_rect = None;
-        if state.screen != Screen::SafetyStop
-            && let Some((rect, is_button_down)) = show_safety_alert(context, display_top, state)
-        {
-            alert_rect = Some(rect);
-            self.is_acknowledge_held = is_button_down;
+        if state.screen != Screen::SafetyStop {
+            if let Some((rect, is_button_down)) = show_safety_alert(context, display_top, state) {
+                alert_rect = Some(rect);
+                self.is_acknowledge_held = is_button_down;
+            } else {
+                alert_rect = show_trip_notice(context, display_top, state, commands);
+            }
         }
         show_train_messages(context, display_top, alert_rect, state);
 
@@ -307,6 +338,14 @@ impl Interface {
         }
         let mut top_right = pos2(screen.right() - VIEW_MARGIN, view_top + VIEW_MARGIN);
         let largest_height = display_top - view_top - 2.0 * VIEW_MARGIN;
+        if !state.panels.next_trip || state.current_trip.is_none() {
+            self.next_trip.reset();
+        } else if state.screen == Screen::Driving {
+            let height = status_top - view_top - 2.0 * VIEW_MARGIN;
+            self.next_trip
+                .show(context, top_right, height, state, commands);
+            top_right.x -= NEXT_TRIP_WIDTH + PANEL_SPACING;
+        }
         if state.panels.train_forces {
             if !show_train_forces(context, top_right, largest_height, &state.simulation) {
                 commands.push(PlayerCommand::Press(Action::TrainForces));

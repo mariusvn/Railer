@@ -68,7 +68,7 @@ pub fn step(world: &mut World) {
 }
 
 fn send(train: &mut Train, message: &TracksideMessage) {
-    train.vehicles[0].systems.receive(message);
+    train.leading_vehicle_mut().systems.receive(message);
 }
 
 fn signal_balises(
@@ -77,7 +77,7 @@ fn signal_balises(
     train: &Train,
     aspect: &Aspect,
 ) -> SignalBalises {
-    let (path, front) = (&train.path, train.front_distance());
+    let (path, front) = (train.travel_path(), train.front_distance());
     let next_distance = signalling
         .next_signal(path, front)
         .map(|(_, distance)| distance);
@@ -161,7 +161,7 @@ fn is_at_most(section: &PathSection<Option<f64>>, kilometres_per_hour: f64) -> b
 /// does the speed of a sign that only marks a start or an end.
 fn zone_of_sign(track: &Track, train: &Train, sign: &SignKind) -> Option<SpeedZone> {
     let front = train.front_distance();
-    let sections = train.path.speed_limits(track);
+    let sections = train.travel_path().speed_limits(track);
     let nearby_limits = sections
         .iter()
         .filter(|section| {
@@ -187,7 +187,7 @@ fn zone_of_sign(track: &Track, train: &Train, sign: &SignKind) -> Option<SpeedZo
         kilometres_per_hour,
         start_distance: first.start_distance - front,
         end_distance: last.end_distance - front,
-        rise_per_metre: rise_before(track, &train.path, front, first.start_distance),
+        rise_per_metre: rise_before(track, train.travel_path(), front, first.start_distance),
     })
 }
 

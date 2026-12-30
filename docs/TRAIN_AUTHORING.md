@@ -34,6 +34,8 @@ cp examples/example_train/target/wasm32-unknown-unknown/release/example_train.wa
 
 Start the game: "Example railcar" is in the list of trains. It has no model, so it is not drawn until you add `example_railcar.glb`.
 
+`cabs` in `vehicle.ron` lists the ends of a vehicle that have a cab (`Front`, `Rear`): a train only changes ends where there is one. Speeds and forces of a train module are always in the direction of travel, so a module never knows which end leads.
+
 ## The contract
 
 Your crate is a `cdylib` for `wasm32-unknown-unknown` that depends on `railer-train` and `railer-train-wasm`. It has one function and one line:

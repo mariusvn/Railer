@@ -2,12 +2,11 @@
 
 use std::ops::Range;
 
-use super::front_overhang;
 use super::places::TracksidePlaces;
 use super::sections::{MetSection, Sections};
 use crate::format::track::SignalKind;
-use crate::track::Path;
-use crate::train::Train;
+use crate::track::{Path, Track};
+use crate::train::{Train, is_same_place};
 
 /// Routes are asked for this far ahead of a train, and for this many signals at least. A driver sees
 /// two signals ahead, and each one depends on the next two.
@@ -18,6 +17,7 @@ pub struct FollowedTrain {
     pub path: Path,
     /// Of its buffers, at the end of the last step.
     pub front_distance: f64,
+    pub rear_distance: f64,
     /// All those along the path.
     pub sections: Vec<MetSection>,
     /// All those that face the train along the path.
@@ -35,6 +35,9 @@ pub struct FollowedTrain {
     pub routes: Vec<Route>,
     /// Until its first routes: it finds its switches already in place.
     pub is_new: bool,
+    /// False after a new trip, until its way to the first protected signal is free: it then only
+    /// keeps what is under it.
+    pub may_depart: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -72,7 +75,7 @@ impl FollowedTrain {
         signals: &TracksidePlaces<usize>,
         kind_of: impl Fn(usize) -> SignalKind,
     ) -> Self {
-        let path = train.path.clone();
+        let path = train.travel_path().clone();
         let signals: Vec<MetSignal> = signals
             .between(&path, f64::NEG_INFINITY, path.length())
             .map(|(signal, distance)| MetSignal {
@@ -92,25 +95,94 @@ impl FollowedTrain {
             destination,
             path,
             front_distance: 0.0,
+            rear_distance: 0.0,
             rear_section: 0,
             front_section: 0,
             next_signal: 0,
             horizon: 0,
             routes: Vec::new(),
             is_new: true,
+            may_depart: true,
         }
     }
 
     /// False when the train was replaced, or moved from outside.
     pub fn is_same(&self, train: &Train) -> bool {
-        self.front_distance == train.vehicles[0].previous_front_distance && self.path == train.path
+        self.front_distance == train.previous_front_distance() && self.path == *train.travel_path()
+    }
+
+    /// Whether the train stayed in place and only its path changed, or its leading end.
+    pub fn has_new_trip(&self, track: &Track, train: &Train) -> bool {
+        let path = train.travel_path();
+        let front_distance = train.previous_front_distance();
+        *path != self.path
+            && (is_same_place(
+                track,
+                (&self.path, self.front_distance),
+                (path, front_distance),
+            ) || self.has_turned_back(track, path, front_distance))
+    }
+
+    /// Its new front is where its rear was, facing the other way.
+    fn has_turned_back(&self, track: &Track, path: &Path, front_distance: f64) -> bool {
+        let (rear, rear_direction) = self.path.locate(track, self.rear_distance);
+        let (front, front_direction) = path.locate(track, front_distance);
+        rear.segment == front.segment
+            && rear_direction == front_direction.opposite()
+            && (rear.distance - front.distance).abs() <= 0.01
+    }
+
+    /// Of the same train before its new trip, after `advance`. Keeps the routes that go the same way.
+    pub fn take_over(&mut self, previous: &FollowedTrain) {
+        self.is_new = previous.is_new;
+        self.may_depart = false;
+        let way = |sections: &[MetSection]| {
+            sections
+                .iter()
+                .map(|met| (met.section, met.branch, met.is_forward))
+                .collect::<Vec<_>>()
+        };
+        let index_of = |index: usize| {
+            let signal = previous.signals[index].signal;
+            self.signals.iter().position(|met| met.signal == signal)
+        };
+        let routes = previous
+            .routes
+            .iter()
+            .filter_map(|route| {
+                let entry = index_of(route.entry)?;
+                if self.destination.is_some_and(|last| entry >= last) {
+                    return None;
+                }
+                let end = if route.end < previous.signals.len() {
+                    index_of(route.end)?
+                } else {
+                    self.signals.len()
+                };
+                let entry_distance = self.signals[entry].distance;
+                let start = self
+                    .sections
+                    .partition_point(|section| section.end_distance <= entry_distance);
+                let sections = start..self.first_section_after(end);
+                let is_same_way = way(self.sections.get(sections.clone())?)
+                    == way(&previous.sections[route.sections.clone()]);
+                is_same_way.then_some(Route {
+                    entry,
+                    end,
+                    sections,
+                    ..*route
+                })
+            })
+            .collect();
+        self.routes = routes;
     }
 
     /// Returns whether anything changed for the signals.
     pub fn advance(&mut self, train: &Train) -> bool {
         self.front_distance = train.front_distance();
-        let first_axle = self.front_distance - front_overhang(train);
-        let rear = train.rear_distance();
+        self.rear_distance = train.rear_distance();
+        let first_axle = self.front_distance - train.front_overhang();
+        let rear = self.rear_distance;
         let before = self.places();
 
         self.front_section = self
@@ -181,12 +253,21 @@ impl FollowedTrain {
     }
 
     /// Up to the next protected signal, whatever the signals say: the train stands on them, or
-    /// nothing stops it before them.
+    /// nothing stops it before them. Only those under it while it may not depart.
     pub fn sections_without_route(&self) -> Range<usize> {
-        let end = (self.next_signal..self.signals.len())
+        let end = if self.may_depart {
+            self.first_section_after_protected_signal()
+        } else {
+            self.front_section + 1
+        };
+        self.rear_section..end
+    }
+
+    pub fn first_section_after_protected_signal(&self) -> usize {
+        let signal = (self.next_signal..self.signals.len())
             .find(|&index| self.signals[index].is_protected())
             .unwrap_or(self.signals.len());
-        self.rear_section..self.first_section_after(end)
+        self.first_section_after(signal)
     }
 
     /// Kept for this train, those under it included.

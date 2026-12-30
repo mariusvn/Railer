@@ -15,6 +15,7 @@
     running_resistance: (constant_per_tonne: 15, linear_per_tonne: 0.1, quadratic: 0.45),
     // Estimated: an automatic coupler has no slack.
     coupler: (slack_metres: 0, buffer_stiffness: 3e7, draw_stiffness: 3e7),
+    cabs: [Front, Rear],
     maximum_speed_kilometres_per_hour: 160,
     // Estimated: usual for double-leaf plug doors.
     doors: (opening_seconds: 3, closing_seconds: 4),
@@ -189,11 +190,16 @@
                 keys: [(3.97, 0), (5.0, -16.09), (5.5, -24.56), (6.0, -33.83)],
             ),
         ),
-        // Estimated sweep. The driver sits in M1: the wiper of M2 stays parked.
+        // Estimated sweep. Only the wiper of the active cab moves.
         (
             nodes: ["wiper_m1"],
             driven_by: Wipers,
             movement: Rotation(axis: (0, 0.47, 0.88), keys: [(0, 0), (1, -65)]),
+        ),
+        (
+            nodes: ["wiper_m2"],
+            driven_by: RearWipers,
+            movement: Rotation(axis: (0, 0.47, -0.88), keys: [(0, 0), (1, -65)]),
         ),
     ],
     lamps: [

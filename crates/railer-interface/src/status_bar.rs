@@ -5,6 +5,7 @@ use egui::{Align2, CornerRadius, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2
 use railer_sim::track::PathPlatform;
 
 use super::driving_display::format_distance;
+use super::next_trip::{arrived_platform, track_name};
 use railer_game::game::{GameState, PlayerCommand};
 use railer_play::actions::{Action, key_label};
 use railer_play::cameras::View;
@@ -150,8 +151,12 @@ pub fn show_key_button(
 }
 
 fn describe_next_stop(state: &GameState) -> String {
+    if let Some(platform) = arrived_platform(state) {
+        let track = track_name(&platform.track);
+        return format!("Trip over: {}, track {track}", platform.station);
+    }
     let simulation = &state.simulation;
-    let Some((trip, train)) = simulation.trip.as_ref().zip(simulation.player_train()) else {
+    let Some((trip, train)) = simulation.trip().zip(simulation.player_train()) else {
         return String::new();
     };
     let station_of = |stop: &PathPlatform| {

@@ -4,14 +4,14 @@ mod geometry;
 mod line;
 mod path;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::{Context, ensure};
 use glam::DVec3;
 
 use crate::format::track::{
-    Node, NodeId, NodeKind, Platform, PlatformId, SegmentEnd, SegmentId, Sign, Signal, SpeedLimit,
-    TrackFile,
+    Node, NodeId, NodeKind, Platform, PlatformId, SegmentEnd, SegmentId, Sign, Signal, SignalKind,
+    SignalMount, SpeedLimit, TrackFile,
 };
 pub use geometry::{SegmentGeometry, TrackPose};
 pub use line::{PathPlatform, PathSection};
@@ -42,6 +42,9 @@ pub struct Track {
     signals: Vec<Signal>,
     signs: Vec<Sign>,
     switches: Vec<Node>,
+    diverging_ends: HashSet<SegmentEnd>,
+    /// Only the segments whose signals tell it.
+    usual_directions: HashMap<SegmentId, Direction>,
 }
 
 impl Track {
@@ -76,6 +79,15 @@ impl Track {
                 .filter(|node| matches!(node.kind, NodeKind::Switch { .. }))
                 .copied()
                 .collect(),
+            diverging_ends: file
+                .nodes
+                .iter()
+                .filter_map(|node| match node.kind {
+                    NodeKind::Switch { diverging, .. } => Some(diverging),
+                    _ => None,
+                })
+                .collect(),
+            usual_directions: usual_directions(&file.signals),
         };
         for node in &file.nodes {
             for end in node.kind.segment_ends() {
@@ -176,6 +188,33 @@ impl Track {
             SegmentEnd::End(_) => segment.pose_at(segment.length()),
         })
     }
+}
+
+/// The direction most signals of a segment are meant for.
+// shortcut: every route is French, until the file of a route names its country.
+fn usual_directions(signals: &[Signal]) -> HashMap<SegmentId, Direction> {
+    let mut leads: HashMap<SegmentId, i32> = HashMap::new();
+    // French trains run on the left, so a signal on the right is for the other direction.
+    for signal in signals {
+        if signal.kind != SignalKind::Shunting && signal.mount != SignalMount::Right {
+            *leads.entry(signal.segment).or_default() += match Direction::from(signal.direction) {
+                Direction::Forward => 1,
+                Direction::Backward => -1,
+            };
+        }
+    }
+    leads
+        .into_iter()
+        .filter(|&(_, lead)| lead != 0)
+        .map(|(segment, lead)| {
+            let direction = if lead > 0 {
+                Direction::Forward
+            } else {
+                Direction::Backward
+            };
+            (segment, direction)
+        })
+        .collect()
 }
 
 #[cfg(test)]

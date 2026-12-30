@@ -14,7 +14,7 @@ pub fn step(world: &mut World) {
         let mut first_axle = 0;
         for vehicle in &train.vehicles {
             for (axle_index, axle_distance) in vehicle.shape.axle_distances().enumerate() {
-                let crossed_nodes = train.path.nodes_between(
+                let crossed_nodes = train.body_path().nodes_between(
                     vehicle.previous_front_distance - axle_distance,
                     vehicle.front_distance - axle_distance,
                 );

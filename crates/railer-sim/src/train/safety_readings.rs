@@ -44,7 +44,7 @@ pub struct SpeedTarget {
 impl Train {
     /// Of the leading cab. Missing when it has none, or when it is isolated.
     pub fn signal_repetition(&self) -> Option<SignalRepetitionState> {
-        let leading = &self.vehicles[0];
+        let leading = self.leading_vehicle();
         let Value::Lamp(lamp) = leading.read(values::SIGNAL_REPETITION_LAMP) else {
             return None;
         };
@@ -57,7 +57,7 @@ impl Train {
 
     /// Of the leading cab. Missing when it has none, or when it is isolated.
     pub fn speed_control(&self) -> Option<SpeedControlState> {
-        let leading = &self.vehicles[0];
+        let leading = self.leading_vehicle();
         let Value::Lamp(pass_button_lamp) = leading.read(values::PASS_BUTTON_LAMP) else {
             return None;
         };

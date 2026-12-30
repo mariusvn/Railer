@@ -257,8 +257,7 @@ fn draw_information(painter: &Painter, rect: Rect, state: &GameState) {
     write(unit_left, 50.0, Align2::LEFT_CENTER, "km/h", 9.0, DARK.text);
 
     let next_stop = simulation
-        .trip
-        .as_ref()
+        .trip()
         .and_then(|trip| trip.next_stop(train.front_distance()));
     let Some(stop) = next_stop else {
         return;

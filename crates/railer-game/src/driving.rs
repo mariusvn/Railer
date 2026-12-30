@@ -1,9 +1,10 @@
 //! What the player does to the train, with a key, a button or the control API.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, ensure};
 use railer_sim::format::track::Side;
+use railer_sim::next_trip::PlannedTrip;
 use railer_sim::train::{BrakeHandle, DoorState, HornTone, Reverser, WiperSpeed};
 use railer_train::names::{controls as control_names, values as value_names};
 use serde::Deserialize;
@@ -11,6 +12,7 @@ use serde::Deserialize;
 use crate::game::GameState;
 use railer_play::actions::Action;
 use railer_play::cameras::View;
+use railer_renderer::Renderer;
 
 /// Share of the travel of the power lever per second, on each side of zero.
 const POWER_LEVER_SPEED: f64 = 0.4;
@@ -18,6 +20,19 @@ const POWER_LEVER_SPEED: f64 = 0.4;
 const HELD_AMOUNT: f32 = 0.5;
 /// Held with the key of the line breaker, on the trains that have it.
 const LINE_BREAKER_CLOSE: &str = "line_breaker_close";
+/// To black, and as long to come back.
+const CAB_FADE_DURATION: Duration = Duration::from_millis(250);
+
+pub(crate) struct CabFade {
+    elapsed: Duration,
+    /// Done once the screen is black.
+    pending: Option<PendingCabChange>,
+}
+
+enum PendingCabChange {
+    ChangeCab,
+    NextTrip(Box<PlannedTrip>),
+}
 
 /// What the held controls did in the previous frame.
 #[derive(Default)]
@@ -96,7 +111,13 @@ impl GameState {
                 pantograph_raised: Some(!controls.pantograph_raised),
                 ..Default::default()
             },
+            Action::ChangeCab => return self.fade_to_other_cab(),
             Action::LineBreaker => return self.press_line_breaker(),
+            Action::NextTrip => {
+                ensure!(self.current_trip.is_some(), "no trip on a route is running");
+                self.panels.next_trip = !self.panels.next_trip;
+                return Ok(());
+            }
             Action::LeftDoors => ControlChange {
                 left_doors_open: Some(self.are_doors_shut(Side::Left)),
                 ..Default::default()
@@ -158,6 +179,126 @@ impl GameState {
         self.change_controls(change)
     }
 
+    /// How black the screen is, from 0 to 1.
+    pub fn fade(&self) -> f32 {
+        let Some(fade) = &self.cab_fade else {
+            return 0.0;
+        };
+        let share = fade.elapsed.as_secs_f32() / CAB_FADE_DURATION.as_secs_f32();
+        if fade.pending.is_some() {
+            share.min(1.0)
+        } else {
+            (2.0 - share).clamp(0.0, 1.0)
+        }
+    }
+
+    fn fade_to_other_cab(&mut self) -> anyhow::Result<()> {
+        if self.cab_fade.is_none() {
+            self.simulation
+                .check_cab_change()
+                .inspect_err(|error| self.show_refusal(error))?;
+            self.cab_fade = Some(CabFade {
+                elapsed: Duration::ZERO,
+                pending: Some(PendingCabChange::ChangeCab),
+            });
+        }
+        Ok(())
+    }
+
+    /// The train stays where it is, without anything to follow.
+    pub fn cancel_trip(&mut self) {
+        if let Some(id) = self.simulation.player_train_id() {
+            self.simulation.world.cancel_trip(id);
+        }
+    }
+
+    /// With the fade of a cab change when the plan needs one.
+    pub fn start_next_trip(&mut self, plan: PlannedTrip) -> anyhow::Result<()> {
+        ensure!(self.cab_fade.is_none(), "a cab change is under way");
+        if !plan.needs_cab_change {
+            self.simulation
+                .start_next_trip(plan)
+                .inspect_err(|error| self.show_refusal(error))?;
+            self.fast_run = None;
+            return Ok(());
+        }
+        self.simulation
+            .check_cab_change()
+            .inspect_err(|error| self.show_refusal(error))?;
+        self.cab_fade = Some(CabFade {
+            elapsed: Duration::ZERO,
+            pending: Some(PendingCabChange::NextTrip(Box::new(plan))),
+        });
+        Ok(())
+    }
+
+    /// At once, for the control API.
+    pub fn start_next_trip_without_fade(
+        &mut self,
+        plan: PlannedTrip,
+        renderer: &mut Renderer,
+    ) -> anyhow::Result<()> {
+        self.cab_fade = None;
+        let needs_cab_change = plan.needs_cab_change;
+        if needs_cab_change {
+            self.move_held_controls(Duration::ZERO, true);
+        }
+        self.simulation.start_next_trip(plan)?;
+        self.fast_run = None;
+        if needs_cab_change {
+            self.sit_in_new_cab(renderer);
+        }
+        Ok(())
+    }
+
+    /// At once, for the control API and at the black of the fade.
+    pub fn change_cab(&mut self, renderer: &mut Renderer) -> anyhow::Result<()> {
+        self.cab_fade = None;
+        self.move_held_controls(Duration::ZERO, true);
+        self.simulation.change_cab()?;
+        self.sit_in_new_cab(renderer);
+        Ok(())
+    }
+
+    fn sit_in_new_cab(&mut self, renderer: &mut Renderer) {
+        self.load_cab(renderer);
+        self.levers = LeverMemory::default();
+        // Only fails for angles out of reach.
+        self.cameras.turn_head(Some(0.0), Some(0.0)).ok();
+        self.cameras.cut();
+    }
+
+    pub(crate) fn advance_cab_fade(&mut self, elapsed: Duration, renderer: &mut Renderer) {
+        let Some(mut fade) = self.cab_fade.take() else {
+            return;
+        };
+        fade.elapsed += elapsed;
+        if fade.elapsed >= CAB_FADE_DURATION
+            && let Some(pending) = fade.pending.take()
+        {
+            let result = match pending {
+                PendingCabChange::ChangeCab => self.change_cab(renderer),
+                PendingCabChange::NextTrip(plan) => {
+                    self.start_next_trip_without_fade(*plan, renderer)
+                }
+            };
+            if let Err(error) = result {
+                log::info!("{error:#}");
+                self.show_refusal(&error);
+            }
+            // The way back starts from black, however long the frame was.
+            fade.elapsed = CAB_FADE_DURATION;
+        }
+        if fade.elapsed < 2 * CAB_FADE_DURATION {
+            self.cab_fade = Some(fade);
+        }
+    }
+
+    fn show_refusal(&mut self, error: &anyhow::Error) {
+        self.simulation.last_refusal = Some(error.to_string());
+        self.simulation.refused_at = Some(Instant::now());
+    }
+
     /// On a train with a close button, a press sets the order on and pushes that button until the
     /// breaker is closed: only then does a press set the order off.
     fn press_line_breaker(&mut self) -> anyhow::Result<()> {
@@ -166,7 +307,9 @@ impl GameState {
             train.is_some_and(|train| train.position(LINE_BREAKER_CLOSE).is_some());
         let is_closed = train.is_some_and(|train| {
             if has_close_button {
-                train.vehicles[0].flag(value_names::LINE_BREAKER_CLOSED)
+                train
+                    .leading_vehicle()
+                    .flag(value_names::LINE_BREAKER_CLOSED)
             } else {
                 train.controls().line_breaker_closed
             }
@@ -303,8 +446,15 @@ impl GameState {
     }
 
     /// Runs once per frame. A control that nobody holds keeps the position it was given.
-    pub fn move_held_controls(&mut self, elapsed: Duration) {
-        let amount = |action| self.input.held_amount(action, &self.settings);
+    /// `is_let_go` releases them all, whatever the keys say.
+    pub fn move_held_controls(&mut self, elapsed: Duration, is_let_go: bool) {
+        let amount = |action| {
+            if is_let_go {
+                0.0
+            } else {
+                self.input.held_amount(action, &self.settings)
+            }
+        };
         let power_direction =
             amount(Action::IncreaseTraction) - amount(Action::IncreaseElectricBrake);
         let is_applying = amount(Action::ApplyAirBrake) >= HELD_AMOUNT;

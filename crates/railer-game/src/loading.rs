@@ -436,6 +436,7 @@ impl Loading {
         // The track that is still far away may be built from the other one.
         let mut world = World::new(content.track.clone());
         world.line_voltage_volts = content.route.line_voltage_volts;
+        world.start_seconds = content.start_time;
         state.simulation.world = world;
         state.simulation.start_trip(
             trip,
@@ -459,7 +460,6 @@ impl Loading {
         state.current_trip = Some(CurrentTrip {
             request: self.request.clone(),
             train_name: self.train_name.clone(),
-            start_time: content.start_time,
             route: content.route.clone(),
         });
         Ok(())

@@ -260,6 +260,7 @@ impl GameState {
         self.scene.camera.vertical_field_of_view = USUAL_FIELD_OF_VIEW;
         self.simulation.remove_player_train();
         self.current_trip = None;
+        self.cab_fade = None;
         self.loaded_route = None;
         self.levers = LeverMemory::default();
         self.input.release_scripts();

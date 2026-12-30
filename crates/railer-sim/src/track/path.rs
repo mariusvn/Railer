@@ -4,10 +4,12 @@ use std::collections::{BinaryHeap, HashMap};
 use anyhow::{Context, ensure};
 
 use super::{SegmentGeometry, Track, TrackPose};
-use crate::format::track::{NodeId, NodeKind, SegmentEnd, SegmentId, TravelDirection};
+use crate::format::track::{NodeId, SegmentEnd, SegmentId, TravelDirection};
 
 /// Added to a way for each diverging branch, so that no train changes track to save a few metres.
 const DIVERGING_COST_MILLIMETRES: u64 = 1_000_000;
+/// A metre run against the usual direction of its track counts for this many.
+const AGAINST_TRAFFIC_FACTOR: u64 = 10;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Direction {
@@ -111,7 +113,7 @@ impl DirectedSegment {
 
 impl Path {
     /// Shortest way through the destinations, in order, without ever reversing, that only changes track
-    /// when it has to or saves much by it. The whole train
+    /// or runs against the usual direction when it has to or saves much by it. The whole train
     /// must fit on the path, so the origin is where its rear stands.
     pub fn find(
         track: &Track,
@@ -169,6 +171,51 @@ impl Path {
         })
     }
 
+    /// What the search minimises, over the whole segments of the path.
+    pub(crate) fn cost(&self, track: &Track) -> u64 {
+        let joints = self.steps.windows(2).map(|steps| {
+            step_cost(
+                track,
+                steps[0].directed_segment.exit(),
+                steps[1].directed_segment,
+            )
+        });
+        running_cost(track, self.steps[0].directed_segment) + joints.sum::<u64>()
+    }
+
+    /// Puts before the start the segments `other` runs between two distances, the last of which must
+    /// be the first one of this path. Returns the distance, along this path, of the entrance of that
+    /// last one.
+    pub(crate) fn join_behind(
+        &mut self,
+        other: &Path,
+        from_distance: f64,
+        to_distance: f64,
+    ) -> f64 {
+        let index_at = |distance: f64| {
+            other.steps[1..].partition_point(|step| step.start_distance <= distance)
+        };
+        let (first, last) = (index_at(from_distance), index_at(to_distance));
+        debug_assert_eq!(
+            other.steps[last].directed_segment,
+            self.steps[0].directed_segment
+        );
+        let first_distance = other.steps[first].start_distance;
+        let added_length = other.steps[last].start_distance - first_distance;
+        for step in &mut self.steps {
+            step.start_distance += added_length;
+        }
+        let behind = other.steps[first..last].iter().map(|step| PathStep {
+            start_distance: step.start_distance - first_distance,
+            ..*step
+        });
+        self.steps.splice(0..0, behind);
+        self.nodes
+            .splice(0..0, other.nodes[first..last].iter().copied());
+        self.length += added_length;
+        added_length
+    }
+
     /// Goes on past the end by the through branch of each switch, for at least this many metres
     /// unless the track stops before.
     pub fn extend_ahead(&mut self, track: &Track, metres: f64) {
@@ -218,6 +265,34 @@ impl Path {
 
     pub fn length(&self) -> f64 {
         self.length
+    }
+
+    /// The same segments the other way, without destination: a distance `d` becomes
+    /// `length() - d`.
+    pub fn reversed(&self) -> Path {
+        let mut end_distance = self.length;
+        let steps = self
+            .steps
+            .iter()
+            .rev()
+            .map(|step| {
+                let start_distance = self.length - end_distance;
+                end_distance = step.start_distance;
+                PathStep {
+                    directed_segment: DirectedSegment {
+                        segment: step.directed_segment.segment,
+                        direction: step.directed_segment.direction.opposite(),
+                    },
+                    start_distance,
+                }
+            })
+            .collect();
+        Self {
+            steps,
+            nodes: self.nodes.iter().rev().copied().collect(),
+            length: self.length,
+            destination: None,
+        }
     }
 
     pub fn segments(&self) -> impl Iterator<Item = DirectedSegment> {
@@ -330,18 +405,41 @@ fn segment_length(track: &Track, id: SegmentId) -> anyhow::Result<f64> {
         .length())
 }
 
+fn millimetres(track: &Track, id: SegmentId) -> u64 {
+    (track.segments[&id].length() * 1000.0).round() as u64
+}
+
+fn running_cost(track: &Track, run: DirectedSegment) -> u64 {
+    let is_against_traffic = track
+        .usual_directions
+        .get(&run.segment)
+        .is_some_and(|&usual| usual != run.direction);
+    let factor = if is_against_traffic {
+        AGAINST_TRAFFIC_FACTOR
+    } else {
+        1
+    };
+    millimetres(track, run.segment) * factor
+}
+
+/// To leave by `exit` and run `next`.
+fn step_cost(track: &Track, exit: SegmentEnd, next: DirectedSegment) -> u64 {
+    let is_diverging =
+        track.diverging_ends.contains(&exit) || track.diverging_ends.contains(&next.entrance());
+    let diverging_cost = if is_diverging {
+        DIVERGING_COST_MILLIMETRES
+    } else {
+        0
+    };
+    diverging_cost + running_cost(track, next)
+}
+
 /// The segments after `origin`, up to and including the destination. Dijkstra's algorithm.
 fn shortest_way(
     track: &Track,
     origin: DirectedSegment,
     destination: SegmentId,
 ) -> anyhow::Result<Vec<DirectedSegment>> {
-    let is_diverging = |end: SegmentEnd| {
-        track
-            .switches()
-            .iter()
-            .any(|node| matches!(node.kind, NodeKind::Switch { diverging, .. } if diverging == end))
-    };
     // Whole millimetres, because the heap needs a total order.
     let mut queue = BinaryHeap::from([Reverse((0_u64, origin))]);
     let mut previous_segments = HashMap::new();
@@ -358,19 +456,15 @@ fn shortest_way(
         let exit = current.exit();
         for &end in track.connected_ends(exit) {
             let next = DirectedSegment::entering_by(end);
-            let entry_length = if is_diverging(exit) || is_diverging(end) {
-                length + DIVERGING_COST_MILLIMETRES
-            } else {
-                length
-            };
+            let next_length = length + step_cost(track, exit, next);
             if next.segment == destination {
+                // The destination adds no length, only what running it the wrong way costs more.
+                let entry_length = next_length - millimetres(track, destination);
                 if arrival.is_none_or(|(arrival_length, ..)| entry_length < arrival_length) {
                     arrival = Some((entry_length, next, current));
                 }
                 continue;
             }
-            let next_length =
-                entry_length + (segment_length(track, next.segment)? * 1000.0).round() as u64;
             if shortest_lengths
                 .get(&next)
                 .is_none_or(|&known_length| next_length < known_length)

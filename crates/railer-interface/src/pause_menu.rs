@@ -5,7 +5,8 @@ use egui::{
     pos2, vec2,
 };
 
-use railer_game::game::{PlayerCommand, Screen};
+use railer_game::game::{GameState, PlayerCommand, Screen};
+use railer_play::actions::Action;
 use railer_widgets::style::DARK;
 use railer_widgets::widgets::{
     ButtonKind, FIELD_HEIGHT, WINDOW_PADDING, show_button, show_caption,
@@ -52,13 +53,14 @@ pub fn show_dialog(
         });
 }
 
-pub fn show_pause_menu(context: &Context, can_restart: bool, commands: &mut Vec<PlayerCommand>) {
+pub fn show_pause_menu(context: &Context, state: &GameState, commands: &mut Vec<PlayerCommand>) {
+    let can_restart = state.current_trip.is_some();
     let restart_kind = if can_restart {
         ButtonKind::Normal
     } else {
         ButtonKind::Disabled
     };
-    let buttons = [
+    let mut buttons = vec![
         (
             "Resume",
             ButtonKind::Primary,
@@ -81,7 +83,18 @@ pub fn show_pause_menu(context: &Context, can_restart: bool, commands: &mut Vec<
             PlayerCommand::ShowScreen(Screen::Launcher),
         ),
     ];
-    let height = 2.0 * WINDOW_PADDING + 4.0 * BUTTON_STEP + FIELD_HEIGHT;
+    // Above those that leave the trip. A test drive of the editor has no trip on a route.
+    if state.current_trip.is_some() {
+        buttons.insert(
+            3,
+            (
+                "Next trip",
+                ButtonKind::Normal,
+                PlayerCommand::Press(Action::NextTrip),
+            ),
+        );
+    }
+    let height = 2.0 * WINDOW_PADDING + (buttons.len() - 1) as f32 * BUTTON_STEP + FIELD_HEIGHT;
     show_dialog(context, "Paused", vec2(WIDTH, height), |ui, content| {
         for (index, (text, kind, command)) in buttons.into_iter().enumerate() {
             let top = content.top() + WINDOW_PADDING + index as f32 * BUTTON_STEP;
@@ -90,6 +103,13 @@ pub fn show_pause_menu(context: &Context, can_restart: bool, commands: &mut Vec<
                 pos2(content.right() - WINDOW_PADDING, top + FIELD_HEIGHT),
             );
             if show_button(ui, button, text, text, kind, &DARK) {
+                if text == "Next trip" {
+                    commands.push(PlayerCommand::ShowScreen(Screen::Driving));
+                    // The action toggles: an open panel stays open.
+                    if state.panels.next_trip {
+                        continue;
+                    }
+                }
                 commands.push(command);
             }
         }

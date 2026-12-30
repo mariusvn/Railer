@@ -1,6 +1,7 @@
 //! Forces on each vehicle, opened with F2. Mockup: docs/ui-mockups/driving.html.
 
 use egui::{Align2, Color32, Context, Pos2, Rect, Stroke, Ui, vec2};
+use railer_sim::format::vehicle::VehicleEnd;
 use railer_sim::train::Reverser;
 use railer_train::names::values;
 
@@ -51,6 +52,11 @@ fn show_forces(ui: &mut Ui, simulation: &Simulation) {
     let mut gradient = 0.0;
     let mut net_force = 0.0;
     let mut moving_mass = 0.0;
+    // Vehicle forces are along the body, the totals along the travel.
+    let travel_sign = match train.leading_end() {
+        VehicleEnd::Front => 1.0,
+        VehicleEnd::Rear => -1.0,
+    };
     for (index, (vehicle, name)) in train
         .vehicles
         .iter()
@@ -87,7 +93,7 @@ fn show_forces(ui: &mut Ui, simulation: &Simulation) {
             Reverser::Neutral => 0.0,
             Reverser::Reverse => -traction_effort,
         };
-        gradient += vehicle.driving_force - traction;
+        gradient += travel_sign * vehicle.driving_force - traction;
         net_force += vehicle.driving_force;
         moving_mass += vehicle.moving_mass();
     }
@@ -95,7 +101,7 @@ fn show_forces(ui: &mut Ui, simulation: &Simulation) {
     let acceleration = if train.speed() == 0.0 {
         0.0
     } else {
-        net_force / moving_mass
+        travel_sign * net_force / moving_mass
     };
 
     let line = allocate_row(ui, 17.0);

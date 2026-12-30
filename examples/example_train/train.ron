@@ -10,6 +10,7 @@
             motor_axle_mass_share: 0.5,
             running_resistance: (constant_per_tonne: 15, linear_per_tonne: 0.1, quadratic: 0.4),
             coupler: (slack_metres: 0, buffer_stiffness: 2e7, draw_stiffness: 2e7),
+            cabs: [Front],
             maximum_speed_kilometres_per_hour: 100,
             // Ignored: simulation.wasm does the work.
             equipment: [],

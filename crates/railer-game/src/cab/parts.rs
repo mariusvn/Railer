@@ -227,11 +227,12 @@ impl PartFunction {
             Self::DoorsLamp => !train.are_doors_closed(),
             // It asks for the breaker to be closed.
             Self::LineBreakerLamp => {
-                let systems = &train.vehicles[0].systems;
+                let systems = &train.leading_vehicle().systems;
                 let breaker = systems.value(values::LINE_BREAKER_CLOSED);
                 breaker.map(|value| systems.read(value)) == Some(Value::Flag(false))
             }
-            Self::WheelSlideLamp => train.vehicles[0]
+            Self::WheelSlideLamp => train
+                .leading_vehicle()
                 .number(values::WHEEL_SLIP)
                 .is_some_and(|slip| slip > LIT_WHEEL_SLIP),
             Self::ClosedSignalLamp
@@ -269,7 +270,7 @@ impl PartFunction {
 
     /// Shown by a gauge: km/h, bar, volts, and kN for the effort, negative with the electric brake.
     pub fn value(&self, train: &Train) -> f64 {
-        let vehicle = &train.vehicles[0];
+        let vehicle = train.leading_vehicle();
         let number = |name: &str| vehicle.number(name).unwrap_or(0.0);
         match self {
             Self::Speed => train.speed().abs() * 3.6,
@@ -623,7 +624,7 @@ impl BoundFunction {
             None => self.represents.is_on(train),
             Some(Declared::Control { .. }) => self.position(train, false) > 0.0,
             Some(Declared::Lamp { name, .. }) => {
-                let vehicle = &train.vehicles[0];
+                let vehicle = train.leading_vehicle();
                 vehicle.flag(name) || vehicle.lamp(name) != CabLamp::Off
             }
             Some(Declared::Gauge { .. }) => false,
@@ -633,7 +634,9 @@ impl BoundFunction {
     pub fn is_flashing(&self, train: &Train) -> bool {
         match &self.declared {
             None => self.represents.is_flashing(train),
-            Some(Declared::Lamp { name, .. }) => train.vehicles[0].lamp(name) == CabLamp::Flashing,
+            Some(Declared::Lamp { name, .. }) => {
+                train.leading_vehicle().lamp(name) == CabLamp::Flashing
+            }
             Some(_) => false,
         }
     }
@@ -641,7 +644,9 @@ impl BoundFunction {
     pub fn value(&self, train: &Train) -> f64 {
         match &self.declared {
             None => self.represents.value(train),
-            Some(Declared::Gauge { name, .. }) => train.vehicles[0].number(name).unwrap_or(0.0),
+            Some(Declared::Gauge { name, .. }) => {
+                train.leading_vehicle().number(name).unwrap_or(0.0)
+            }
             Some(_) => 0.0,
         }
     }

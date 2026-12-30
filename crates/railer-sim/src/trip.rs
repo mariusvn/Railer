@@ -21,13 +21,30 @@ pub struct PlatformCall {
 
 pub struct Trip {
     pub path: Path,
-    /// The origin first, the destination last. Empty when the train only follows a path. A stop ends
-    /// before a stop signal that stands inside its platform, when the train has room there.
+    /// The origin first, if the train stands at a platform, and the destination last. Empty when the
+    /// train only follows a path. A stop ends before a stop signal that stands inside its platform,
+    /// when the train has room there.
     pub stops: Vec<PathPlatform>,
+    /// Not so for a train that was standing away from any platform.
+    starts_at_origin: bool,
     /// All those along the path, stops or not. Stops end at the same place as in `stops`.
     pub platforms: Vec<PathPlatform>,
     pub speed_limits: Vec<PathSection<Option<f64>>>,
     pub gradients: Vec<PathSection<f64>>,
+}
+
+/// Where a train stands, along the path it follows.
+pub struct StandingTrain<'a> {
+    pub path: &'a Path,
+    pub rear_distance: f64,
+    pub front_distance: f64,
+}
+
+/// A trip for a train that is already on the track.
+pub struct NextTrip {
+    pub trip: Trip,
+    /// Of the front of the train, along the new path.
+    pub front_distance: f64,
 }
 
 /// A lower limit further on.
@@ -52,6 +69,7 @@ impl Trip {
     pub fn along(track: &Track, path: Path) -> Self {
         Self {
             stops: Vec::new(),
+            starts_at_origin: true,
             platforms: path.platforms(track),
             speed_limits: path.speed_limits(track),
             gradients: path.gradients(track),
@@ -59,7 +77,8 @@ impl Trip {
         }
     }
 
-    /// The shortest way along these platforms, in this order. The first and the last ones are stops.
+    /// The shortest way, as `Path::find` judges it, along these platforms, in this order. The first
+    /// and the last ones are stops.
     pub fn find(track: &Track, calls: &[PlatformCall], train_length: f64) -> anyhow::Result<Self> {
         ensure!(
             calls.len() >= 2,
@@ -82,7 +101,7 @@ impl Trip {
             find_path(Direction::Forward),
             find_path(Direction::Backward),
         ) {
-            (Ok(forward), Ok(backward)) if backward.length() < forward.length() => backward,
+            (Ok(forward), Ok(backward)) if backward.cost(track) < forward.cost(track) => backward,
             (Ok(path), _) | (Err(_), Ok(path)) => path,
             (Err(error), Err(_)) => return Err(error),
         };
@@ -98,22 +117,10 @@ impl Trip {
             }
         }
 
-        let protected_stops = path.protected_stops(track);
-        for stop in &mut stops {
-            let first_place = stop.start_distance + train_length + SIGNAL_MARGIN;
-            if let Some(signal_distance) = protected_stops
-                .iter()
-                .copied()
-                .filter(|distance| (first_place..=stop.end_distance).contains(distance))
-                .max_by(f64::total_cmp)
-            {
-                stop.end_distance = signal_distance - SIGNAL_MARGIN;
-            }
-        }
+        end_before_signals(track, &path, &mut stops, train_length);
 
         let missing_length = train_length + START_MARGIN - stops[0].end_distance;
         let added_length = path.extend_behind(track, missing_length);
-        path.extend_ahead(track, OVERRUN_LENGTH);
         for stop in &mut stops {
             stop.start_distance += added_length;
             stop.end_distance += added_length;
@@ -123,6 +130,132 @@ impl Trip {
             "the train is {train_length:.0} m long, and only {:.0} m of track lead to the end of the first platform",
             stops[0].end_distance
         );
+        Ok(Self::with_stops(track, path, stops))
+    }
+
+    /// The cheapest way to one of the destinations for a train that is already on the track, going
+    /// on in its direction of travel. It stops at the given stations on the way.
+    pub fn find_onwards(
+        track: &Track,
+        train: &StandingTrain,
+        destinations: &[PlatformId],
+        stations_between: &[&str],
+    ) -> anyhow::Result<NextTrip> {
+        let is_under_train = |platform: &PathPlatform, rear: f64, front: f64| {
+            platform.start_distance < front && rear < platform.end_distance
+        };
+        let standing = train
+            .path
+            .platforms(track)
+            .into_iter()
+            .rfind(|platform| is_under_train(platform, train.rear_distance, train.front_distance))
+            .map(|platform| platform.platform);
+
+        let (position, direction) = train.path.locate(track, train.front_distance);
+        let mut best: Option<(u64, PlatformId, Path)> = None;
+        let mut failure = None;
+        for &destination in destinations {
+            if Some(destination) == standing {
+                continue;
+            }
+            let platform = track
+                .platform(destination)
+                .with_context(|| format!("platform {} does not exist", destination.0))?;
+            let middle = TrackPosition {
+                segment: platform.segment,
+                distance: (platform.start_distance + platform.end_distance) / 2.0,
+            };
+            match Path::find(track, position, direction, &[middle]) {
+                Ok(path) => {
+                    let cost = path.cost(track);
+                    if best
+                        .as_ref()
+                        .is_none_or(|(best_cost, ..)| cost < *best_cost)
+                    {
+                        best = Some((cost, destination, path));
+                    }
+                }
+                Err(error) => failure = Some(error),
+            }
+        }
+        let Some((_, destination, mut path)) = best else {
+            return Err(failure.unwrap_or_else(|| anyhow::anyhow!("no destination platform")));
+        };
+
+        let entrance_distance =
+            path.join_behind(train.path, train.rear_distance, train.front_distance);
+        // From inside the segment of the front, so that the train does not move.
+        let segment_length = track
+            .segment(position.segment)
+            .context("the segment of the front does not exist")?
+            .length();
+        let front_distance = entrance_distance
+            + match direction {
+                Direction::Forward => position.distance,
+                Direction::Backward => segment_length - position.distance,
+            };
+        let train_length = train.front_distance - train.rear_distance;
+        let rear_distance = front_distance - train_length;
+
+        let station_of =
+            |id: PlatformId| track.platform(id).map(|platform| platform.station.as_str());
+        let met_platforms = path.platforms(track);
+        let mut stops: Vec<PathPlatform> = met_platforms
+            .iter()
+            .find(|met| {
+                Some(met.platform) == standing && is_under_train(met, rear_distance, front_distance)
+            })
+            .copied()
+            .into_iter()
+            .collect();
+        let starts_at_origin = !stops.is_empty();
+        for met in met_platforms {
+            if met.end_distance <= front_distance || Some(met.platform) == standing {
+                continue;
+            }
+            let station = station_of(met.platform);
+            if met.platform == destination {
+                stops.push(met);
+                break;
+            }
+            if stations_between
+                .iter()
+                .any(|&wanted| station == Some(wanted))
+                && stops
+                    .iter()
+                    .all(|stop| station_of(stop.platform) != station)
+            {
+                stops.push(met);
+            }
+        }
+        ensure!(
+            stops
+                .last()
+                .is_some_and(|last| last.platform == destination),
+            "platform {} is not on the way",
+            destination.0
+        );
+        for &wanted in stations_between {
+            ensure!(
+                stops
+                    .iter()
+                    .any(|stop| station_of(stop.platform) == Some(wanted)),
+                "station {wanted} is not on the way"
+            );
+        }
+
+        end_before_signals(track, &path, &mut stops, train_length);
+        let mut trip = Self::with_stops(track, path, stops);
+        trip.starts_at_origin = starts_at_origin;
+        Ok(NextTrip {
+            trip,
+            front_distance,
+        })
+    }
+
+    /// Extends the path past the destination, which is the last stop.
+    fn with_stops(track: &Track, mut path: Path, stops: Vec<PathPlatform>) -> Self {
+        path.extend_ahead(track, OVERRUN_LENGTH);
         path.destination = stops.last().map(|last| last.end_distance);
         let mut trip = Self::along(track, path);
         for stop in &stops {
@@ -135,7 +268,7 @@ impl Trip {
             }
         }
         trip.stops = stops;
-        Ok(trip)
+        trip
     }
 
     /// Where the front of the train stands at the start.
@@ -174,11 +307,11 @@ impl Trip {
             })
     }
 
-    /// The first stop after the origin whose end is still ahead.
+    /// The first stop, the origin aside, whose end is still ahead.
     pub fn next_stop(&self, front_distance: f64) -> Option<&PathPlatform> {
         self.stops
             .iter()
-            .skip(1)
+            .skip(usize::from(self.starts_at_origin))
             .find(|stop| stop.end_distance > front_distance)
     }
 
@@ -196,14 +329,31 @@ impl Trip {
     }
 }
 
+/// Ends each stop before a protected signal that stands inside its platform, when the train has room
+/// there.
+fn end_before_signals(track: &Track, path: &Path, stops: &mut [PathPlatform], train_length: f64) {
+    let protected_stops = path.protected_stops(track);
+    for stop in stops {
+        let first_place = stop.start_distance + train_length + SIGNAL_MARGIN;
+        if let Some(signal_distance) = protected_stops
+            .iter()
+            .copied()
+            .filter(|distance| (first_place..=stop.end_distance).contains(distance))
+            .max_by(f64::total_cmp)
+        {
+            stop.end_distance = signal_distance - SIGNAL_MARGIN;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path as FilePath;
 
     use super::*;
-    use crate::format::read_file;
-    use crate::format::track::{SegmentId, Side};
+    use crate::format::track::{SegmentId, Side, TrackFile};
     use crate::format::vehicle::VehicleFile;
+    use crate::format::{parse, read_file};
     use crate::train::{
         BrakeHandle, DoorState, DrivenBy, DriverControls, Handling, Reverser, StartState, Train,
         TrainId, TrainStart,
@@ -267,6 +417,130 @@ mod tests {
         assert!(trip(&track, &[WEST_END, EAST_END], 634.4).is_err());
         let long_trip = trip(&track, &[LOOP_TRACK_1, EAST_END], 634.4).unwrap();
         assert!(long_trip.start_distance().unwrap() >= 634.4);
+    }
+
+    /// Two tracks going north, 1 and 3 to 4 on the left, 5 to 6 and 7 on the right for the trains
+    /// going south. A crossover leads from the right one to the left one near each end: 2 at 500 m,
+    /// 8 at 2,000 m, which saves 6 cm.
+    const TWO_TRACKS: &str = r#"(
+        version: 1,
+        segments: [
+            (
+                id: 1,
+                start: (east: 0, north: 0, height: 0, heading_degrees: 0),
+                layout: [Straight(length: 599.850728)],
+                profile: [Gradient(length: 599.850728, per_mille: 0)],
+            ),
+            (
+                id: 2,
+                start: (east: 4.796588, north: 500, height: 0, heading_degrees: 0),
+                layout: [Arc(length: 40, radius: -500), Straight(length: 20), Arc(length: 40, radius: 500)],
+                profile: [Gradient(length: 100, per_mille: 0)],
+            ),
+            (
+                id: 3,
+                start: (east: 0, north: 599.850728, height: 0, heading_degrees: 0),
+                layout: [Straight(length: 1540.002667)],
+                profile: [Gradient(length: 1540.002667, per_mille: 0)],
+            ),
+            (
+                id: 4,
+                start: (east: 0, north: 2139.853395, height: 0, heading_degrees: 0),
+                layout: [Straight(length: 500)],
+                profile: [Gradient(length: 500, per_mille: 0)],
+            ),
+            (
+                id: 5,
+                start: (east: 4.796588, north: 0, height: 0, heading_degrees: 0),
+                layout: [Straight(length: 500)],
+                profile: [Gradient(length: 500, per_mille: 0)],
+            ),
+            (
+                id: 6,
+                start: (east: 4.796588, north: 500, height: 0, heading_degrees: 0),
+                layout: [Straight(length: 1500)],
+                profile: [Gradient(length: 1500, per_mille: 0)],
+            ),
+            (
+                id: 7,
+                start: (east: 4.796588, north: 2000, height: 0, heading_degrees: 0),
+                layout: [Straight(length: 500)],
+                profile: [Gradient(length: 500, per_mille: 0)],
+            ),
+            (
+                id: 8,
+                start: (east: 4.796588, north: 2000, height: 0, heading_degrees: 0),
+                layout: [Arc(length: 20, radius: -500), Straight(length: 99.944006), Arc(length: 20, radius: 500)],
+                profile: [Gradient(length: 139.944006, per_mille: 0)],
+            ),
+        ],
+        nodes: [
+            (id: 1, kind: TrackEnd(Start(1))),
+            (id: 2, kind: Switch(stem: Start(3), through: End(1), diverging: End(2))),
+            (id: 3, kind: Switch(stem: Start(4), through: End(3), diverging: End(8))),
+            (id: 4, kind: TrackEnd(End(4))),
+            (id: 5, kind: TrackEnd(Start(5))),
+            (id: 6, kind: Switch(stem: End(5), through: Start(6), diverging: Start(2))),
+            (id: 7, kind: Switch(stem: End(6), through: Start(7), diverging: Start(8))),
+            (id: 8, kind: TrackEnd(End(7))),
+        ],
+        speed_limits: [],
+        platforms: [
+            (
+                id: 1, station: "South", track: "2", segment: 5,
+                start_distance: 100, end_distance: 400, side: Right, height: 0.55,
+            ),
+            (
+                id: 2, station: "North", track: "1", segment: 4,
+                start_distance: 100, end_distance: 400, side: Left, height: 0.55,
+            ),
+        ],
+        signals: [
+            (id: 1, name: "S1", kind: Block, segment: 3, distance: 700, direction: Forward, mount: Left),
+            (id: 2, name: "S2", kind: Block, segment: 5, distance: 450, direction: Backward, mount: Left),
+            (id: 4, name: "S4", kind: Block, segment: 6, distance: 700, direction: Backward, mount: Left),
+            (id: 6, name: "S6", kind: Block, segment: 7, distance: 250, direction: Backward, mount: Left),
+        ],
+    )"#;
+
+    #[test]
+    fn a_train_on_the_wrong_track_crosses_over_at_the_first_chance() {
+        let track = Track::new(&parse::<TrackFile>(TWO_TRACKS).unwrap()).unwrap();
+        // North is against the usual direction of the platform it leaves, and the only way.
+        let trip = trip(&track, &[1, 2], TRAIN_LENGTH).unwrap();
+        let segments: Vec<u32> = trip.path.segments().map(|step| step.segment.0).collect();
+        assert_eq!(segments, [5, 2, 3, 4]);
+    }
+
+    #[test]
+    fn a_trip_goes_on_from_where_the_train_stands() {
+        let track = test_track();
+        let first = trip(&track, &[WEST_END, LOOP_TRACK_1], TRAIN_LENGTH).unwrap();
+        let front_distance = first.stops[1].end_distance - START_MARGIN;
+        let train = StandingTrain {
+            path: &first.path,
+            rear_distance: front_distance - TRAIN_LENGTH,
+            front_distance,
+        };
+        let onwards = |stations: &[&str]| {
+            Trip::find_onwards(&track, &train, &[PlatformId(EAST_END)], stations)
+        };
+
+        let next = onwards(&[]).unwrap();
+        let (before, direction_before) = first.path.locate(&track, front_distance);
+        let (after, direction_after) = next.trip.path.locate(&track, next.front_distance);
+        assert_eq!(
+            (after.segment, direction_after),
+            (before.segment, direction_before)
+        );
+        assert!((after.distance - before.distance).abs() < 1e-6);
+        let stops: Vec<u32> = next.trip.stops.iter().map(|stop| stop.platform.0).collect();
+        assert_eq!(stops, [LOOP_TRACK_1, EAST_END]);
+        let next_stop = next.trip.next_stop(next.front_distance).unwrap();
+        assert_eq!(next_stop.platform, PlatformId(EAST_END));
+
+        let error = onwards(&["Nowhere"]).err().unwrap();
+        assert!(error.to_string().contains("Nowhere"));
     }
 
     #[test]

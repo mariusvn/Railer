@@ -68,7 +68,7 @@ fn an_articulated_train_at_400_km_h_misses_no_node_and_never_jumps() {
             let place = |progress| {
                 vehicle.shape.place(
                     &world.track,
-                    &train.path,
+                    train.body_path(),
                     vehicle.interpolated_front_distance(progress),
                 )
             };

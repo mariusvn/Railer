@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use glam::{DVec3, Quat};
 use railer_sim::format::track::Side;
+use railer_sim::format::vehicle::VehicleEnd;
 use railer_sim::train::{CabLamp, DoorState, HornTone, ShortText, Train, TrainId, Vehicle};
 use railer_train::Value;
 use railer_train::names::{controls, values};
@@ -50,6 +51,9 @@ pub struct SoundState {
     pub events: Vec<SoundEvent>,
     #[serde(skip)]
     simulated_seconds: f64,
+    /// Of the player's train, in the previous frame.
+    #[serde(skip)]
+    leading_end: Option<VehicleEnd>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -110,7 +114,7 @@ pub struct VehicleSound {
     pub position: DVec3,
     /// Metres per second.
     pub velocity: DVec3,
-    /// Metres per second, positive along the path of the train.
+    /// Metres per second, positive towards the front of the train.
     pub speed: f64,
     /// From 0 to 1, the starting effort.
     pub traction_share: f64,
@@ -206,6 +210,12 @@ impl SoundState {
 
         let elapsed_seconds = simulation.elapsed_seconds() - self.simulated_seconds;
         self.simulated_seconds = simulation.elapsed_seconds();
+        // What the other cab reads did not just change.
+        let leading_end = simulation.player_train().map(Train::leading_end);
+        if self.leading_end != leading_end {
+            self.leading_end = leading_end;
+            self.vehicles.clear();
+        }
         // What is already on when a trip starts did not just change.
         let is_first_frame = self.vehicles.is_empty();
         let mut previous_vehicles = std::mem::take(&mut self.vehicles).into_iter();
@@ -269,9 +279,7 @@ impl SoundState {
             self.horn = horn;
             self.events.push(SoundEvent::HornChanged(horn));
         }
-        let leading = simulation
-            .player_train()
-            .and_then(|train| train.vehicles.first());
+        let leading = simulation.player_train().map(Train::leading_vehicle);
         let is_raised = leading.is_some_and(|vehicle| vehicle.flag(values::PANTOGRAPH_RAISED));
         if self.is_pantograph_raised != is_raised {
             self.is_pantograph_raised = is_raised;
@@ -286,7 +294,7 @@ impl SoundState {
         }
         let wipers = simulation
             .player_train()
-            .map(|train| &train.vehicles[0].moving_parts);
+            .map(|train| &train.leading_vehicle().moving_parts);
         let (wiper_phase, wiper_speed) = wipers.map_or((0.0, 0.0), |parts| {
             (parts.wiper_phase(), parts.wiper_speed())
         });
@@ -373,8 +381,8 @@ fn describe_vehicle(
     let train = &simulation.world.trains[&placed.train];
     let vehicle = &train.vehicles[placed.vehicle_index];
     let middle_distance = placed.front_distance - vehicle.shape.length / 2.0;
-    let middle = train.path.pose_at(track, middle_distance);
-    let curvature = train.path.curvature_at(track, middle_distance).abs();
+    let middle = train.body_path().pose_at(track, middle_distance);
+    let curvature = train.body_path().curvature_at(track, middle_distance).abs();
     let number = |name: &str| vehicle.number(name).unwrap_or(0.0);
     let sounds = simulation.sound_set(placed).to_owned();
     let declaration = vehicle.systems.declaration();

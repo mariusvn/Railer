@@ -180,8 +180,9 @@ impl SafetyWatch {
                         distance: front_distance + target.distance,
                     });
                 }
-                let (signal, distance) =
-                    world.signalling.next_signal(&train.path, front_distance)?;
+                let (signal, distance) = world
+                    .signalling
+                    .next_signal(train.travel_path(), front_distance)?;
                 Some(StopReason::TooFastBeforeSignal(SeenSignal {
                     signal,
                     aspect: world.signalling.aspect(signal).clone(),

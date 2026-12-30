@@ -305,9 +305,9 @@ mod tests {
         state.current_trip = Some(CurrentTrip {
             request: serde_json::from_str(request).unwrap(),
             train_name: String::new(),
-            start_time: 30_767.0,
             route: parse(route).unwrap(),
         });
+        state.simulation.world.start_seconds = 30_767.0;
         state.cameras.select(View::Free);
         state.scene.camera.position = DVec3::new(700_000.0, 12.0, -4_800_000.0);
         state.scene.weather.wetness = 0.37;

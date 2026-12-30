@@ -63,6 +63,7 @@ They follow the position of the keys, so the letters below are those of a QWERTY
 | P | Pantograph | F4, Esc | Photo mode, menu |
 | O | Line breaker, held to close it | F5 | Train systems |
 | Z | Vigilance pedal | X | Sanding |
+| K | Change cab, once stopped | N | Next trip |
 
 ## Building from source
 

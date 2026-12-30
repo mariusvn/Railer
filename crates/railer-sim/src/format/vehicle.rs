@@ -30,6 +30,9 @@ pub struct VehicleFile {
     pub motor_axle_mass_share: f64,
     pub running_resistance: RunningResistance,
     pub coupler: CouplerSettings,
+    /// Ends with a cab. A train only changes ends where there is one.
+    #[serde(default)]
+    pub cabs: Vec<VehicleEnd>,
     /// Missing when the vehicle sets no limit of its own.
     #[serde(default)]
     pub maximum_speed_kilometres_per_hour: Option<f64>,
@@ -100,6 +103,8 @@ pub enum AnimationDriver {
     Pantograph,
     /// From 0, parked, to 1, the other side of the glass.
     Wipers,
+    /// The same at the rear end: only the wipers of the active cab move.
+    RearWipers,
     /// A number that the train declares, or a flag as 0 or 1.
     Value(String),
 }
@@ -192,6 +197,13 @@ impl ContentFile for VehicleFile {
         self.coupler
             .validate(self.empty_mass_kilograms)
             .context("coupler")?;
+        ensure!(
+            self.cabs
+                .iter()
+                .enumerate()
+                .all(|(index, end)| !self.cabs[..index].contains(end)),
+            "cabs: expected each end once"
+        );
         if let Some(maximum_speed) = self.maximum_speed_kilometres_per_hour {
             ensure_positive("maximum_speed_kilometres_per_hour", maximum_speed)?;
         }

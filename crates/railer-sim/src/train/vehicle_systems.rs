@@ -57,7 +57,7 @@ struct GameIndices {
 
 /// What changes at each step and does not belong to the runner.
 pub struct StepConditions<'a> {
-    /// Metres per second, positive along the path.
+    /// Metres per second, positive in the direction of travel.
     pub speed: f64,
     /// Of the overhead line above the vehicle, 0 without one.
     pub line_voltage_volts: f64,
@@ -275,6 +275,14 @@ impl VehicleSystems {
     /// The game fills it after the step.
     pub fn wheels_mut(&mut self) -> &mut [WheelState] {
         &mut self.wheels
+    }
+
+    /// Between the old and the new leading vehicle, so that the followers never read the empty
+    /// orders of a cab that was not leading at the previous step.
+    pub(super) fn swap_train_lines(&mut self, other: &mut Self) {
+        if self.declaration.train_lines == other.declaration.train_lines {
+            std::mem::swap(&mut self.output.train_lines, &mut other.output.train_lines);
+        }
     }
 
     pub fn take_events(&mut self) -> Vec<usize> {

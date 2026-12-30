@@ -2,7 +2,8 @@
 //! curves.
 
 use super::wheels;
-use crate::train::{StepConditions, Train};
+use crate::format::vehicle::VehicleEnd;
+use crate::train::StepConditions;
 use crate::world::{World, adhesion_at};
 
 const GRAVITY: f64 = 9.81;
@@ -20,38 +21,46 @@ pub fn step(world: &mut World) {
     for train in trains.values_mut() {
         train.pass_train_lines();
         let train_length = train.length();
-        let Train { path, vehicles, .. } = train;
+        let leading_index = train.leading_vehicle_index();
+        // Systems and wheels work in the direction of travel, the rest along the body.
+        let travel_sign = match train.leading_end() {
+            VehicleEnd::Front => 1.0,
+            VehicleEnd::Rear => -1.0,
+        };
+        let (body_path, vehicles) = train.body_path_and_vehicles_mut();
         for (index, vehicle) in vehicles.iter_mut().enumerate() {
+            let travel_speed = travel_sign * vehicle.speed;
             vehicle.systems.step(&StepConditions {
-                speed: vehicle.speed,
+                speed: travel_speed,
                 line_voltage_volts: *line_voltage_volts,
-                is_leading: index == 0,
+                is_leading: index == leading_index,
                 train_length,
                 vehicle_mass_kilograms: vehicle.mass_kilograms,
                 pipes_bar: &vehicle.pipes_bar,
                 train_lines: &vehicle.train_lines,
             });
+            vehicle.end_isolation_pulse();
             let weight = vehicle.mass_kilograms * GRAVITY;
             let kilometres_per_hour = vehicle.speed.abs() * 3.6;
             let (driving, braking) = wheels::transmit(
                 &mut vehicle.systems,
                 weight,
-                adhesion_at(*rail_adhesion, vehicle.speed),
-                vehicle.speed,
+                adhesion_at(*rail_adhesion, travel_speed),
+                travel_speed,
             );
 
             let mut gradient = 0.0;
             let mut curvature = 0.0;
             for bogie in &vehicle.shape.bogies {
                 let distance = vehicle.front_distance - bogie.pivot_distance;
-                gradient += path.gradient_at(track, distance);
-                curvature += path.curvature_at(track, distance).abs();
+                gradient += body_path.gradient_at(track, distance);
+                curvature += body_path.curvature_at(track, distance).abs();
             }
             let bogie_count = vehicle.shape.bogies.len() as f64;
             let resistance = &vehicle.running_resistance;
             let tonnes = vehicle.mass_kilograms / 1000.0;
 
-            vehicle.driving_force = driving - weight * gradient / bogie_count;
+            vehicle.driving_force = travel_sign * driving - weight * gradient / bogie_count;
             vehicle.braking_force = braking
                 + tonnes
                     * (resistance.constant_per_tonne

@@ -1,0 +1,45 @@
+{
+  "title": "Railer: persistent world and cab change",
+  "document": "PERSISTENT_WORLD.md",
+  "chart": "world_gantt.svg",
+  "blocks": ["summary", "critical", "tasks", "inputs"],
+  "seconds_per_thousand_tokens": 7.25,
+  "parallel_agents": 2,
+  "stages": [
+    {"id": "A", "name": "World that lasts"},
+    {"id": "B", "name": "Next trip"},
+    {"id": "C", "name": "Active cab, simulation"},
+    {"id": "D", "name": "Active cab, in the game"},
+    {"id": "E", "name": "Screen of the next trip"}
+  ],
+  "tasks": [
+    {"id": "A1", "status": "done", "stage": "A", "stream": "Sonnet, sim", "kind": "agent", "name": "Trips and clock held by the world", "tokens": 35, "machine_minutes": 0, "after": []},
+    {"id": "A2", "status": "done", "stage": "A", "stream": "Sonnet, sim", "kind": "agent", "name": "Path search that avoids the wrong direction", "tokens": 35, "machine_minutes": 0, "after": []},
+    {"id": "A3", "status": "done", "stage": "A", "stream": "Sonnet, play and game", "kind": "agent", "name": "Player's train as a number, world kept", "tokens": 60, "machine_minutes": 0, "after": ["A1"]},
+    {"id": "A4", "status": "done", "stage": "A", "stream": "Haiku, screens and API", "kind": "agent", "name": "Displays and API read the new trip", "tokens": 30, "machine_minutes": 0, "after": ["A1"]},
+    {"id": "GA", "status": "done", "stage": "A", "stream": "Gate", "kind": "gate", "name": "GATE A: the game plays as before", "tokens": 50, "machine_minutes": 15, "after": ["A2", "A3", "A4"]},
+
+    {"id": "B1", "status": "done", "stage": "B", "stream": "Sonnet, sim", "kind": "agent", "name": "Trip from where the train stands", "tokens": 35, "machine_minutes": 0, "after": ["GA"]},
+    {"id": "B2", "status": "done", "stage": "B", "stream": "Sonnet, signals", "kind": "agent", "name": "Routes kept, permission to depart", "tokens": 60, "machine_minutes": 0, "after": ["GA"]},
+    {"id": "B3", "status": "done", "stage": "B", "stream": "Sonnet, sim", "kind": "agent", "name": "Times at each station", "tokens": 35, "machine_minutes": 0, "after": ["GA"]},
+    {"id": "GB", "status": "done", "stage": "B", "stream": "Gate", "kind": "gate", "name": "GATE B: two trips in a row, no game", "tokens": 45, "machine_minutes": 6, "after": ["B1", "B2", "B3"]},
+
+    {"id": "C1", "status": "done", "stage": "C", "stream": "Sonnet, sim", "kind": "agent", "name": "Active cab, travel path, signs of forces", "tokens": 60, "machine_minutes": 0, "after": ["GB"]},
+    {"id": "C2", "status": "done", "stage": "C", "stream": "Haiku, formats", "kind": "agent", "name": "Cabs declared in the vehicle files", "tokens": 12, "machine_minutes": 0, "after": ["GB"]},
+    {"id": "C3", "status": "done", "stage": "C", "stream": "Sonnet, signals", "kind": "agent", "name": "Signals, KVB, crossings, doors follow it", "tokens": 50, "machine_minutes": 0, "after": ["C1"]},
+    {"id": "C4", "status": "done", "stage": "C", "stream": "Sonnet, sim", "kind": "agent", "name": "Cab change: conditions, easy handling", "tokens": 40, "machine_minutes": 0, "after": ["C1", "C2"]},
+    {"id": "GC", "status": "done", "stage": "C", "stream": "Gate", "kind": "gate", "name": "GATE C: there and back, no game", "tokens": 70, "machine_minutes": 10, "after": ["C3", "C4"]},
+
+    {"id": "D1", "status": "done", "stage": "D", "stream": "Sonnet, game", "kind": "agent", "name": "Cab model, cameras, mouse, rain", "tokens": 50, "machine_minutes": 0, "after": ["GC"]},
+    {"id": "D2", "status": "done", "stage": "D", "stream": "Sonnet, play", "kind": "agent", "name": "Lamps at both ends, sounds", "tokens": 30, "machine_minutes": 0, "after": ["GC"]},
+    {"id": "D3", "status": "done", "stage": "D", "stream": "Sonnet, game and API", "kind": "agent", "name": "Key, fade and API commands", "tokens": 30, "machine_minutes": 0, "after": ["D1"]},
+    {"id": "GD", "status": "done", "stage": "D", "stream": "Gate", "kind": "gate", "name": "GATE D: there and back from the cab", "tokens": 60, "machine_minutes": 20, "after": ["D2", "D3"]},
+
+    {"id": "E1", "status": "done", "stage": "E", "stream": "Orchestrator", "kind": "gate", "name": "Mockup of the screen", "tokens": 30, "machine_minutes": 3, "after": []},
+    {"id": "E2", "status": "done", "stage": "E", "stream": "Sonnet, interface", "kind": "agent", "name": "Native screen", "tokens": 50, "machine_minutes": 0, "after": ["E1", "GD"]},
+    {"id": "GE", "status": "in progress", "stage": "E", "stream": "Gate", "kind": "gate", "name": "GATE E: everything together", "tokens": 50, "machine_minutes": 20, "after": ["E2"]}
+  ],
+  "user_inputs": [
+    {"id": "U3", "name": "A drive there and back, with ears and hands", "needed_by": "GE", "without_it": "Sounds and mouse are only checked by the control API"}
+  ]
+}

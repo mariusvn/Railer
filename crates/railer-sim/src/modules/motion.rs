@@ -10,7 +10,8 @@ const COUPLER_DAMPING_RATIO: f64 = 0.3;
 
 pub fn step(world: &mut World) {
     for train in world.trains.values_mut() {
-        let Train { path, vehicles, .. } = train;
+        let path_length = train.body_path().length();
+        let Train { vehicles, .. } = train;
         for index in 1..vehicles.len() {
             let (ahead, behind) = vehicles.split_at_mut(index);
             let front_vehicle = &mut ahead[index - 1];
@@ -30,7 +31,7 @@ pub fn step(world: &mut World) {
 
             vehicle.previous_front_distance = vehicle.front_distance;
             let next_front_distance = vehicle.front_distance + vehicle.speed * STEP_SECONDS;
-            vehicle.front_distance = next_front_distance.clamp(vehicle.shape.length, path.length());
+            vehicle.front_distance = next_front_distance.clamp(vehicle.shape.length, path_length);
             if vehicle.front_distance != next_front_distance {
                 vehicle.speed = 0.0;
             }

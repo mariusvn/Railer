@@ -131,22 +131,23 @@ impl LevelCrossing {
     fn has_to_close_for(&self, track: &Track, train: &Train) -> bool {
         let speed = train.speed();
         let is_moving = speed.abs() > STANDSTILL_SPEED;
+        let reverser = train.leading_vehicle().systems.reverser();
         let goes_forward = if is_moving {
             speed > 0.0
         } else {
-            train.vehicles[0].systems.reverser() == Reverser::Forward
+            reverser == Reverser::Forward
         };
         let goes_back = if is_moving {
             speed < 0.0
         } else {
-            train.vehicles[0].systems.reverser() == Reverser::Reverse
+            reverser == Reverser::Reverse
         };
         let reach = farthest_reach(
             speed.abs(),
             WARNING_SECONDS + ARM_SECONDS + CLOSED_SECONDS + STEP_SECONDS,
         );
         // Buffers in front, last axle behind.
-        let [first_axle, last_axle] = end_axles(train);
+        let [first_axle, last_axle] = train.axle_ends();
         let first_distance = if goes_back {
             train.rear_distance() - reach
         } else {
@@ -158,7 +159,7 @@ impl LevelCrossing {
             first_axle
         };
         train
-            .path
+            .travel_path()
             .segments_between(first_distance, last_distance)
             .any(|(step, start_distance)| {
                 self.places
@@ -184,21 +185,6 @@ fn farthest_reach(speed: f64, seconds: f64) -> f64 {
     let gaining_seconds = ((top_speed - speed) / LARGEST_ACCELERATION).min(seconds);
     let reached_speed = speed + LARGEST_ACCELERATION * gaining_seconds;
     (speed + reached_speed) / 2.0 * gaining_seconds + reached_speed * (seconds - gaining_seconds)
-}
-
-/// The first and the last one, along the path.
-fn end_axles(train: &Train) -> [f64; 2] {
-    let (first, last) = train
-        .vehicles
-        .iter()
-        .flat_map(|vehicle| {
-            let axles = vehicle.shape.axle_distances();
-            axles.map(|distance| vehicle.front_distance - distance)
-        })
-        .fold((f64::NEG_INFINITY, f64::INFINITY), |(first, last), axle| {
-            (first.max(axle), last.min(axle))
-        });
-    [first, last]
 }
 
 /// Distances along a segment.

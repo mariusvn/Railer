@@ -202,8 +202,9 @@ impl VehicleRig {
     }
 
     /// For the cab view, one answer per node: hides those of the list and all they carry, but the
-    /// wipers, which the driver sees through the windscreen.
-    pub fn named(&self, names: &[String]) -> Vec<bool> {
+    /// wipers, which the driver sees through the windscreen. The names are those of the front end:
+    /// in the cab at the rear end, a named body stands for the one at the same place from the rear.
+    pub fn named(&self, names: &[String], cab_end: VehicleEnd) -> Vec<bool> {
         for name in names {
             if !self.nodes.iter().any(|node| node.name == *name) {
                 log::warn!("hidden_exterior_nodes: the vehicle has no node {name}");
@@ -211,22 +212,47 @@ impl VehicleRig {
         }
         let mut is_hidden: Vec<bool> = Vec::with_capacity(self.nodes.len());
         for node in &self.nodes {
-            let is_wiper = matches!(node.animation, Some((AnimationDriver::Wipers, _)));
+            let is_wiper = matches!(
+                node.animation,
+                Some((AnimationDriver::Wipers | AnimationDriver::RearWipers, _))
+            );
             let is_carrier_hidden = match node.base {
                 NodeBase::Node { parent, .. } => is_hidden[parent],
                 _ => false,
             };
-            is_hidden.push(names.contains(&node.name) || (is_carrier_hidden && !is_wiper));
+            let is_listed = match (cab_end, &node.base) {
+                (VehicleEnd::Front, _) => names.contains(&node.name),
+                (VehicleEnd::Rear, NodeBase::Body(index)) => self.nodes.iter().any(|front| {
+                    matches!(front.base, NodeBase::Body(front_index)
+                        if front_index + index == self.last_body())
+                        && names.contains(&front.name)
+                }),
+                // shortcut: only whole bodies are mirrored, until a cab hides a single part.
+                (VehicleEnd::Rear, _) => false,
+            };
+            is_hidden.push(is_listed || (is_carrier_hidden && !is_wiper));
         }
         is_hidden
     }
 
-    /// For the cab view of a train without a cab model: hides the leading body and all it carries.
-    pub fn on_leading_body(&self) -> Vec<bool> {
+    fn last_body(&self) -> usize {
+        let body_index = |node: &RigNode| match node.base {
+            NodeBase::Body(index) => Some(index),
+            _ => None,
+        };
+        self.nodes.iter().filter_map(body_index).max().unwrap_or(0)
+    }
+
+    /// For the cab view of a train without a cab model: hides the body of the cab and all it carries.
+    pub fn on_leading_body(&self, cab_end: VehicleEnd) -> Vec<bool> {
+        let cab_body = match cab_end {
+            VehicleEnd::Front => 0,
+            VehicleEnd::Rear => self.last_body(),
+        };
         let mut is_carried = Vec::with_capacity(self.nodes.len());
         for node in &self.nodes {
             is_carried.push(match node.base {
-                NodeBase::Body(index) => index == 0,
+                NodeBase::Body(index) => index == cab_body,
                 NodeBase::Node { parent, .. } => is_carried[parent],
                 NodeBase::Bogie(_) | NodeBase::Wheelset { .. } => false,
             });
@@ -405,6 +431,7 @@ fn moved(
         AnimationDriver::LeftDoors => parts.left_doors,
         AnimationDriver::RightDoors => parts.right_doors,
         AnimationDriver::Wipers => parts.wipers,
+        AnimationDriver::RearWipers => parts.rear_wipers,
         AnimationDriver::Pantograph => {
             first_key + (CONTACT_WIRE_HEIGHT - first_key) * parts.pantograph
         }
@@ -545,7 +572,7 @@ mod tests {
         };
         // Without the leading car, the driver still sees the wiper, but nothing else that it carries.
         assert_eq!(
-            rig.named(&["car_m1".to_owned()]),
+            rig.named(&["car_m1".to_owned()], VehicleEnd::Front),
             [true, true, true, true, false, false, false]
         );
 

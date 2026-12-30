@@ -241,7 +241,8 @@ impl GameState {
         let aspect_ratio = window_size.x / window_size.y;
         let camera = &self.scene.camera;
         let input = &self.input;
-        let is_cab_view = self.cameras.view() == View::Cab;
+        // A fade lets go of what the mouse holds.
+        let is_cab_view = self.cameras.view() == View::Cab && self.cab_fade.is_none();
         let pointer = input
             .pointer_position()
             .filter(|_| is_cab_view)

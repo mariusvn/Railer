@@ -9,6 +9,7 @@ use glam::{DVec2, DVec3, Vec3};
 use railer_sim::format::route::RouteFile;
 use railer_sim::format::track::TrackFile;
 use railer_sim::level_crossing::LevelCrossing;
+use railer_sim::next_trip::PlannedTrip;
 use railer_sim::track::Track;
 use railer_sim::train::Train;
 use serde::{Deserialize, Serialize};
@@ -16,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use winit::keyboard::KeyCode;
 
 use crate::cab::Cab;
-use crate::driving::LeverMemory;
+use crate::driving::{CabFade, LeverMemory};
 use crate::loading::{LateTrack, Loading, report_slow_step};
 use crate::photo::{PhotoMode, PhotoValues};
 use railer_editor::Editor;
@@ -100,6 +101,8 @@ pub enum PlayerCommand {
     ChangeSettings(UserSettings),
     StartTrip(TripRequest),
     RestartTrip,
+    StartNextTrip(Box<PlannedTrip>),
+    CancelTrip,
     ChangePhoto(PhotoValues),
     ResetPhoto,
     SavePhoto,
@@ -110,8 +113,6 @@ pub enum PlayerCommand {
 pub struct CurrentTrip {
     pub request: TripRequest,
     pub train_name: String,
-    /// Seconds since midnight.
-    pub start_time: f64,
     pub route: RouteFile,
 }
 
@@ -138,6 +139,8 @@ pub struct Panels {
     pub train_forces: bool,
     pub rendering_time: bool,
     pub train_systems: bool,
+    /// Opened with N.
+    pub next_trip: bool,
 }
 
 /// Everything the control API and the interface can read or change.
@@ -150,6 +153,8 @@ pub struct GameState {
     pub settings: UserSettings,
     pub input: InputState,
     pub levers: LeverMemory,
+    /// While the screen goes to black and back.
+    pub(crate) cab_fade: Option<CabFade>,
     pub simulation: Simulation,
     pub loaded_route: Option<LoadedRoute>,
     pub loading: Option<Loading>,
@@ -198,10 +203,12 @@ impl GameState {
                 train_forces: false,
                 rendering_time: false,
                 train_systems: false,
+                next_trip: false,
             },
             settings,
             input,
             levers: LeverMemory::default(),
+            cab_fade: None,
             simulation: Simulation::new(no_track),
             loaded_route: None,
             loading: None,
@@ -279,7 +286,8 @@ impl GameState {
         self.input.read_gamepads(elapsed);
         for action in self.input.triggered_actions(&self.settings) {
             // Behind a menu, the keys of the train do nothing.
-            if (self.screen == Screen::Driving || action == Action::PauseMenu)
+            let is_driving = self.screen == Screen::Driving && self.cab_fade.is_none();
+            if (is_driving || action == Action::PauseMenu)
                 && let Err(error) = self.press(action)
             {
                 log::info!("{error:#}");
@@ -304,8 +312,9 @@ impl GameState {
         if self.screen == Screen::Loading {
             self.advance_loading(renderer);
         }
+        self.advance_cab_fade(elapsed, renderer);
         if self.screen == Screen::Driving {
-            self.move_held_controls(elapsed);
+            self.move_held_controls(elapsed, self.cab_fade.is_some());
             self.use_cab_pointer(renderer.window_size());
         }
         if !self.is_paused() {
@@ -361,14 +370,14 @@ impl GameState {
         if is_cut {
             self.scene.camera_cut_count = self.scene.camera_cut_count.wrapping_add(1);
         }
-        if let (Some(run), Some(trip)) = (&self.fast_run, &self.simulation.trip)
+        if let (Some(run), Some(trip)) = (&self.fast_run, self.simulation.trip())
             && !run.is_over
         {
             let track = &self.simulation.world.track;
             run.place_camera(&mut self.scene.camera, &trip.path, track);
         }
         self.choose_lens();
-        self.follow_detail_focus(&placed_vehicles, is_cut, elapsed);
+        self.follow_detail_focus(is_cut, elapsed);
         self.update_rain(&placed_vehicles);
         if let Some(trip) = &self.current_trip {
             let local_time = match &self.photo {
@@ -468,7 +477,7 @@ impl GameState {
     fn place_signals(&mut self, renderer: &mut Renderer) {
         let signalled = if let Some(editor) = &self.editor {
             SignalledTrack::Edited(&editor.content().track)
-        } else if self.loaded_route.is_some() && self.simulation.trip.is_some() {
+        } else if self.loaded_route.is_some() && self.simulation.trip().is_some() {
             SignalledTrack::Trip(self.simulation.trip_count, &self.simulation.world.track)
         } else {
             return;
@@ -479,7 +488,7 @@ impl GameState {
     /// Those of the scenery, once for each trip.
     fn place_level_crossings(&mut self) {
         let simulation = &mut self.simulation;
-        if simulation.trip.is_none() || self.crossings_trip == Some(simulation.trip_count) {
+        if simulation.trip().is_none() || self.crossings_trip == Some(simulation.trip_count) {
             return;
         }
         let objects: Vec<ModelInstance> = match (&self.editor, &self.loaded_route) {
@@ -538,20 +547,19 @@ impl GameState {
     }
 
     /// Only for the views from the front of the train.
-    fn follow_detail_focus(
-        &mut self,
-        placed_vehicles: &[PlacedVehicle],
-        is_cut: bool,
-        elapsed: Duration,
-    ) {
+    fn follow_detail_focus(&mut self, is_cut: bool, elapsed: Duration) {
         let is_running = self.fast_run.as_ref().is_some_and(|run| !run.is_over);
         let is_front_view = self.screen != Screen::Editor && (is_running || self.is_cab_shown());
+        let progress = self.simulation.step_progress();
         let wanted = way_ahead(&self.simulation, self.fast_run.as_ref())
             .filter(|_| is_front_view)
             .map(|way| {
                 // Between two steps of the simulation, like the camera.
-                let leading = placed_vehicles.first().filter(|_| !is_running);
-                let distance = leading.map_or(way.distance, |leading| leading.front_distance);
+                let train = self.simulation.player_train().filter(|_| !is_running);
+                let distance = train.map_or(way.distance, |train| {
+                    let previous = train.previous_front_distance();
+                    previous + (train.front_distance() - previous) * progress
+                });
                 focus_ahead(&way, distance)
             });
         let focus = &mut self.scene.detail_focus;
@@ -576,10 +584,11 @@ impl GameState {
             train_speed,
         );
         self.scene.wet_cab = None;
-        self.scene.camera_velocity = match (&self.fast_run, placed_vehicles.first()) {
+        let cab_body = self.simulation.active_cab_body(placed_vehicles);
+        self.scene.camera_velocity = match (&self.fast_run, cab_body) {
             (Some(run), _) if !run.is_over => self.scene.camera.forward().as_dvec3() * run.speed,
-            (_, Some(leading)) if matches!(self.cameras.view(), View::Cab | View::External) => {
-                leading.placement.bodies[0].forward() * train_speed
+            (_, Some(body)) if matches!(self.cameras.view(), View::Cab | View::External) => {
+                body.forward() * train_speed
             }
             _ => DVec3::ZERO,
         };
@@ -717,8 +726,7 @@ impl GameState {
         );
         let trip = self
             .simulation
-            .trip
-            .as_ref()
+            .trip()
             .filter(|_| self.screen == Screen::Driving)
             .context("there is no path to follow: start a trip first")?;
         self.fast_run = Some(FastRun::new(
@@ -732,7 +740,7 @@ impl GameState {
     }
 
     fn advance_fast_run(&mut self, frame_time: Duration, renderer: &Renderer) {
-        let (Some(run), Some(trip)) = (&mut self.fast_run, &self.simulation.trip) else {
+        let (Some(run), Some(trip)) = (&mut self.fast_run, self.simulation.trip()) else {
             return;
         };
         if run.is_over {
@@ -758,14 +766,13 @@ impl GameState {
     }
 
     fn show_cab(&mut self, placed_vehicles: &[PlacedVehicle], elapsed: Duration) {
-        let (Ok(cab), Some(train), Some(leading)) = (
+        let (Ok(cab), Some(train), Some(body)) = (
             &mut self.cab,
             self.simulation.player_train(),
-            placed_vehicles.first(),
+            self.simulation.active_cab_body(placed_vehicles),
         ) else {
             return;
         };
-        let body = leading.placement.bodies[0];
         let is_night = self.scene.direction_to_sun.y < DUSK_SUN_HEIGHT;
         cab.follow(train, body, elapsed);
         self.scene.wet_cab = self.simulation.cab_glass().map(|glass| WetCab {
@@ -773,7 +780,7 @@ impl GameState {
             glass,
             desk_edge: cab.desk_edge,
             running_water: self.rain.running_water,
-            seconds_since_wiped: train.vehicles[0].moving_parts.seconds_since_wiped(),
+            seconds_since_wiped: train.leading_vehicle().moving_parts.seconds_since_wiped(),
         });
         let openness = self
             .loaded_route
@@ -793,15 +800,15 @@ impl GameState {
         }
     }
 
-    /// The vehicle at the front of a train that was just placed. Read once per vehicle.
-    fn load_cab(&mut self, renderer: &mut Renderer) {
+    /// The leading vehicle of a train that was just placed or changed cab. Read once per vehicle.
+    pub(crate) fn load_cab(&mut self, renderer: &mut Renderer) {
         let Some(train) = self.simulation.player_train() else {
             return;
         };
         let Some(files) = self.simulation.leading_files() else {
             return;
         };
-        let declaration = train.vehicles[0].systems.declaration();
+        let declaration = train.leading_vehicle().systems.declaration();
         match &mut self.cab {
             Ok(cab) if cab.folder() == files.cab_name && cab.fits(declaration) => cab.reset(),
             cab => {
@@ -836,9 +843,10 @@ impl GameState {
             rain: weather.rain.into(),
             track_wetness: weather.wetness.into(),
             sky_above_listener: sky_openness(listener.position),
-            sky_above_train: placed_vehicles.first().map_or(1.0, |leading| {
-                sky_openness(leading.placement.wheelsets[0].position)
-            }),
+            sky_above_train: self
+                .simulation
+                .active_cab_body(placed_vehicles)
+                .map_or(1.0, |body| sky_openness(body.position)),
         };
         let news = self.simulation.take_news();
         self.sound.bells = list_bells(&self.simulation);
@@ -859,11 +867,11 @@ impl GameState {
 
     /// Local time, since the midnight before the trip.
     pub fn trip_seconds(&self) -> f64 {
-        let start_time = match &self.current_trip {
-            Some(trip) => trip.start_time,
-            None => parse_clock_time(DEFAULT_START_TIME).unwrap_or(0.0),
-        };
-        start_time + self.simulation.elapsed_seconds()
+        if self.current_trip.is_some() {
+            return self.simulation.world.clock_seconds();
+        }
+        // A test drive of the editor has no start time of its own.
+        parse_clock_time(DEFAULT_START_TIME).unwrap_or(0.0) + self.simulation.elapsed_seconds()
     }
 
     pub fn execute(
@@ -914,6 +922,15 @@ impl GameState {
                     .context("no trip to restart: this train was placed by hand")?;
                 let request = trip.request.clone();
                 self.begin_trip(request, renderer);
+                Ok(())
+            }
+            PlayerCommand::StartNextTrip(plan) => {
+                self.start_next_trip(*plan)?;
+                self.panels.next_trip = false;
+                Ok(())
+            }
+            PlayerCommand::CancelTrip => {
+                self.cancel_trip();
                 Ok(())
             }
             PlayerCommand::ChangePhoto(values) => self.change_photo(values),
@@ -1035,6 +1052,7 @@ impl GameState {
     }
 
     pub fn begin_trip(&mut self, request: TripRequest, renderer: &mut Renderer) {
+        self.panels.next_trip = false;
         self.leave_trip();
         if let Some(loading) = self.loading.take() {
             self.loaded_route = loading.into_complete_route();
@@ -1092,6 +1110,7 @@ impl GameState {
         self.load_cab(renderer);
         self.current_trip = None;
         self.fast_run = None;
+        self.cab_fade = None;
         self.levers = LeverMemory::default();
         self.sound = SoundState::default();
         self.cameras.cut();
@@ -1101,9 +1120,11 @@ impl GameState {
 
     fn leave_trip(&mut self) {
         self.restore_after_photo();
+        self.panels.next_trip = false;
         self.simulation.remove_player_train();
         self.current_trip = None;
         self.fast_run = None;
+        self.cab_fade = None;
         self.levers = LeverMemory::default();
         self.input.release_scripts();
         self.sound = SoundState::default();
@@ -1148,7 +1169,7 @@ fn way_ahead<'a>(simulation: &'a Simulation, fast_run: Option<&FastRun>) -> Opti
     let track = &simulation.world.track;
     if let Some(run) = fast_run.filter(|run| !run.is_over) {
         return Some(Way {
-            path: &simulation.trip.as_ref()?.path,
+            path: &simulation.trip()?.path,
             track,
             distance: run.distance,
             speed: run.speed,
@@ -1156,7 +1177,7 @@ fn way_ahead<'a>(simulation: &'a Simulation, fast_run: Option<&FastRun>) -> Opti
     }
     let train = simulation.player_train()?;
     Some(Way {
-        path: &train.path,
+        path: train.travel_path(),
         track,
         distance: train.front_distance(),
         speed: train.speed(),

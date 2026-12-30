@@ -2,15 +2,20 @@
 
 use std::collections::BTreeMap;
 
+use anyhow::{Context, ensure};
+
 use crate::format::signalling::{AspectIndex, SignallingFile};
 use crate::format::track::{NodeId, SignId, SignalId};
 use crate::level_crossing::LevelCrossing;
 use crate::modules::MODULES;
 use crate::signals::{Signalling, SwitchPosition};
 use crate::track::Track;
-use crate::train::{Train, TrainId};
+use crate::train::{Handling, Train, TrainId, is_same_place};
+use crate::trip::Trip;
 
 pub const STEP_SECONDS: f64 = 0.01;
+/// Metres per second, below which a train may be given a trip or change cab.
+pub(crate) const STANDSTILL_SPEED: f64 = 0.01;
 /// Of dry rails, at rest.
 pub const DRY_RAIL_ADHESION: f64 = 0.33;
 
@@ -51,6 +56,11 @@ pub enum Event {
 pub struct World {
     pub track: Track,
     pub trains: BTreeMap<TrainId, Train>,
+    /// What each train follows, if anything.
+    pub trips: BTreeMap<TrainId, Trip>,
+    /// Since midnight, when the world was made.
+    pub start_seconds: f64,
+    step_count: u64,
     pub signalling: Signalling,
     /// Added from outside: they come from the scenery.
     pub level_crossings: Vec<LevelCrossing>,
@@ -82,6 +92,9 @@ impl World {
             signalling,
             level_crossings: Vec::new(),
             trains: BTreeMap::new(),
+            trips: BTreeMap::new(),
+            start_seconds: 0.0,
+            step_count: 0,
             rail_adhesion: DRY_RAIL_ADHESION,
             line_voltage_volts: 1500.0,
             events: Vec::new(),
@@ -95,5 +108,84 @@ impl World {
         for module in MODULES {
             module(self);
         }
+        self.step_count += 1;
+    }
+
+    pub fn elapsed_seconds(&self) -> f64 {
+        self.step_count as f64 * STEP_SECONDS
+    }
+
+    /// Since midnight.
+    pub fn clock_seconds(&self) -> f64 {
+        self.start_seconds + self.elapsed_seconds()
+    }
+
+    /// The elapsed time starts again from 0.
+    pub fn restart_clock(&mut self) {
+        self.step_count = 0;
+    }
+
+    /// The train stays where it is, and from now on follows the path of this trip.
+    /// `front_distance` is that of its front along this path.
+    pub fn give_trip(
+        &mut self,
+        id: TrainId,
+        trip: Trip,
+        front_distance: f64,
+    ) -> anyhow::Result<()> {
+        let train = self.trains.get_mut(&id).context("there is no such train")?;
+        ensure!(
+            train
+                .vehicles
+                .iter()
+                .all(|vehicle| vehicle.speed.abs() < STANDSTILL_SPEED),
+            "the train is moving"
+        );
+        let rear_distance = train.rear_distance() + front_distance - train.front_distance();
+        ensure!(
+            front_distance <= trip.path.length() && rear_distance >= 0.0,
+            "the train does not fit on the path of the trip"
+        );
+        ensure!(
+            is_same_place(
+                &self.track,
+                (train.travel_path(), train.front_distance()),
+                (&trip.path, front_distance)
+            ),
+            "the trip does not start where the front of the train stands, in its direction"
+        );
+        ensure!(
+            is_same_place(
+                &self.track,
+                (train.travel_path(), train.rear_distance()),
+                (&trip.path, rear_distance)
+            ),
+            "the trip does not go back along the track under the train"
+        );
+        train.replace_path(trip.path.clone(), front_distance);
+        self.trips.insert(id, trip);
+        Ok(())
+    }
+
+    /// The driver goes to the cab at the other end, and the train has no trip any more. See
+    /// `Train::change_cab`.
+    pub fn change_cab(&mut self, id: TrainId, handling: Handling) -> anyhow::Result<()> {
+        let train = self.trains.get_mut(&id).context("there is no such train")?;
+        train.change_cab(handling)?;
+        self.trips.remove(&id);
+        Ok(())
+    }
+
+    /// The train has nowhere to go any more: it gives back the way it held ahead.
+    pub fn cancel_trip(&mut self, id: TrainId) {
+        self.trips.remove(&id);
+        if let Some(train) = self.trains.get_mut(&id) {
+            train.end_path_here();
+        }
+    }
+
+    pub fn remove_train(&mut self, id: TrainId) {
+        self.trains.remove(&id);
+        self.trips.remove(&id);
     }
 }

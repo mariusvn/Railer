@@ -18,6 +18,7 @@ pub struct PartPositions {
     /// Up to the contact wire.
     pub pantograph: f64,
     pub wipers: f64,
+    pub rear_wipers: f64,
 }
 
 /// What a vehicle publishes about its moving parts. Missing keeps the part where it is.
@@ -30,6 +31,7 @@ pub(crate) struct PublishedParts {
 }
 
 pub struct MovingParts {
+    pub(crate) is_rear_cab_active: bool,
     previous: PartPositions,
     current: PartPositions,
     /// Share of the current cycle.
@@ -42,6 +44,7 @@ pub struct MovingParts {
 impl Default for MovingParts {
     fn default() -> Self {
         Self {
+            is_rear_cab_active: false,
             previous: PartPositions::default(),
             current: PartPositions::default(),
             wiper_phase: 0.0,
@@ -126,11 +129,18 @@ impl MovingParts {
             let (previous, current) = (part(&self.previous), part(&self.current));
             previous + (current - previous) * progress
         };
+        let wipers = between(|parts| parts.wipers);
+        let (wipers, rear_wipers) = if self.is_rear_cab_active {
+            (0.0, wipers)
+        } else {
+            (wipers, 0.0)
+        };
         PartPositions {
             left_doors: between(|parts| parts.left_doors),
             right_doors: between(|parts| parts.right_doors),
             pantograph: between(|parts| parts.pantograph),
-            wipers: between(|parts| parts.wipers),
+            wipers,
+            rear_wipers,
         }
     }
 }

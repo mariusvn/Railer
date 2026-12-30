@@ -172,6 +172,13 @@ impl Signalling {
         self.interlocking.iter().flat_map(Interlocking::routes)
     }
 
+    /// False after a new trip, while another train holds its way to the first protected signal.
+    pub fn may_depart(&self, id: TrainId) -> bool {
+        self.interlocking
+            .as_ref()
+            .is_none_or(|interlocking| interlocking.may_depart(id))
+    }
+
     pub(crate) fn step(
         &mut self,
         track: &Track,
@@ -186,17 +193,16 @@ impl Signalling {
     /// Signals and signs that the front axle has just passed, going forward. Those facing the other way
     /// say nothing to a train that is pushed back.
     pub(crate) fn report_passed(&self, id: TrainId, train: &Train, events: &mut Vec<Event>) {
-        let leading_vehicle = &train.vehicles[0];
-        let overhang = front_overhang(train);
-        let from_distance = leading_vehicle.previous_front_distance - overhang;
-        let to_distance = leading_vehicle.front_distance - overhang;
+        let overhang = train.front_overhang();
+        let from_distance = train.previous_front_distance() - overhang;
+        let to_distance = train.front_distance() - overhang;
         if to_distance <= from_distance {
             return;
         }
         if let Some(interlocking) = &self.interlocking {
             let passed = self
                 .signals
-                .between(&train.path, from_distance, to_distance)
+                .between(train.travel_path(), from_distance, to_distance)
                 .filter(|&(index, _)| self.is_obeyed(index));
             events.extend(passed.map(|(index, _)| Event::SignalPassed {
                 train: id,
@@ -205,19 +211,12 @@ impl Signalling {
             }));
         }
         if !self.signs.is_empty() {
-            let passed = self.signs.between(&train.path, from_distance, to_distance);
+            let passed = self
+                .signs
+                .between(train.travel_path(), from_distance, to_distance);
             events.extend(passed.map(|(sign, _)| Event::SignPassed { train: id, sign }));
         }
     }
-}
-
-/// Between the buffers and the first axle.
-fn front_overhang(train: &Train) -> f64 {
-    train.vehicles[0]
-        .shape
-        .axle_distances()
-        .next()
-        .unwrap_or(0.0)
 }
 
 #[cfg(test)]

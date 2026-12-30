@@ -6,7 +6,9 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use glam::{DVec3, Vec2};
-use railer_sim::format::track::{Side, SignalId, TravelDirection};
+use railer_sim::format::track::{PlatformId, Side, SignalId, TravelDirection};
+use railer_sim::format::vehicle::VehicleEnd;
+use railer_sim::next_trip::PlannedTrip;
 use railer_sim::track::{DirectedSegment, Direction, PathPlatform};
 use railer_sim::train::{SafetyStop, Train, Vehicle};
 use railer_train::names::{controls as control_names, values};
@@ -184,6 +186,22 @@ pub static COMMANDS: &[Command] = &[
     },
     Command {
         method: "POST",
+        path: "/change_cab",
+        query_parameters: &[],
+        description: "The driver goes to the cab at the other end, at once and without the fade of the key. Refused, with the reason, unless the train stands still, has a cab there and, in manual handling, has the power at zero, the reverser in neutral and the brake applied. No field.",
+        example_arguments: "-d '{}'",
+        handler: change_cab,
+    },
+    Command {
+        method: "POST",
+        path: "/next_trip",
+        query_parameters: &[],
+        description: "Starts a trip from the platform where the train stands, at once and without fade: the clock, the weather and the world go on, and the driver changes cab when the way needs it. Fields: destination (platform id) or destination_station (station name, any of its tracks), stops (names of the stations to stop at on the way, none unless given), plan_only (true: only replies with needs_cab_change, the stops and the times, in seconds after the departure).",
+        example_arguments: r#"-d '{"destination":5,"stops":["Frontignan"],"plan_only":true}'"#,
+        handler: start_next_trip,
+    },
+    Command {
+        method: "POST",
         path: "/controls",
         query_parameters: &[],
         description: "Sets controls of the train, which stay there. Fields: power (-1 full electric brake, to 1 full traction), air_brake (release, hold, apply, emergency), direction (forward, neutral, reverse), horn (off, low, high), wipers (off, slow, fast), and true or false for pantograph_raised, line_breaker_closed, headlights_on, cab_light_on, left_doors_open, right_doors_open, acknowledge and pass_closed_signal (buttons, held until false), and safety_systems_isolated (true: the signal repetition and the speed control leave the train alone).",
@@ -194,7 +212,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/action",
         query_parameters: &[],
-        description: "Does what a key does. Fields: action (increase_traction, increase_electric_brake, apply_air_brake, release_air_brake, emergency_brake, direction_forward, direction_reverse, pantograph, line_breaker, left_doors, right_doors, high_horn, low_horn, headlights, wipers, acknowledge, pass_closed_signal, vigilance, sanding, cab_view, external_view, trackside_view, driving_display, train_forces, rendering_time, train_systems, pause_menu), and held (true, then false) for the first four, the two horns, acknowledge, pass_closed_signal, vigilance and sanding.",
+        description: "Does what a key does. Fields: action (increase_traction, increase_electric_brake, apply_air_brake, release_air_brake, emergency_brake, direction_forward, direction_reverse, change_cab, pantograph, line_breaker, left_doors, right_doors, high_horn, low_horn, headlights, wipers, acknowledge, pass_closed_signal, vigilance, sanding, cab_view, external_view, trackside_view, driving_display, train_forces, rendering_time, train_systems, pause_menu), and held (true, then false) for the first four, the two horns, acknowledge, pass_closed_signal, vigilance and sanding.",
         example_arguments: r#"-d '{"action":"left_doors"}'"#,
         handler: perform_action,
     },
@@ -556,7 +574,7 @@ fn describe_safety_systems(train: &Train) -> Value {
 /// Distances are in metres, from the front of the train.
 fn describe_trip(state: &GameState) -> Value {
     let simulation = &state.simulation;
-    let Some((trip, train)) = simulation.trip.as_ref().zip(simulation.player_train()) else {
+    let Some((trip, train)) = simulation.trip().zip(simulation.player_train()) else {
         return Value::Null;
     };
     let front = train.front_distance();
@@ -593,6 +611,7 @@ fn describe_trip(state: &GameState) -> Value {
         "train": current_trip.map(|trip| &trip.train_name),
         "conditions": current_trip.map(|trip| trip.request.conditions()),
         "train_length": train.length(),
+        "may_depart": simulation.may_depart(),
         "stops": trip.stops.iter().map(describe_stop).collect::<Vec<_>>(),
         "next_stop": trip.next_stop(front).map(describe_stop),
         "standing_at_stop": assessment,
@@ -608,15 +627,18 @@ fn describe_simulation(simulation: &Simulation) -> Value {
         .trains
         .iter()
         .map(|(id, train)| {
-            let front = &train.vehicles[0];
             let (position, _) = train
-                .path
-                .locate(&simulation.world.track, front.front_distance);
+                .travel_path()
+                .locate(&simulation.world.track, train.front_distance());
             json!({
                 "id": id.0,
-                "speed_kilometres_per_hour": front.speed * 3.6,
-                "front_distance": front.front_distance,
-                "path_length": train.path.length(),
+                "leading_end": match train.leading_end() {
+                    VehicleEnd::Front => "front",
+                    VehicleEnd::Rear => "rear",
+                },
+                "speed_kilometres_per_hour": train.speed() * 3.6,
+                "front_distance": train.front_distance(),
+                "path_length": train.travel_path().length(),
                 "segment": position.segment.0,
                 "segment_distance": position.distance,
                 "vehicles": train.vehicles.iter().map(describe_vehicle).collect::<Vec<_>>(),
@@ -888,6 +910,90 @@ fn change_controls(input: &CommandInput, game: &mut RunningGame) -> CommandResul
     Ok(driving_reply(&mut game.state))
 }
 
+fn change_cab(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    game.state.change_cab(&mut game.renderer).map_err(refused)?;
+    Ok(driving_reply(&mut game.state))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NextTripRequest {
+    #[serde(default)]
+    destination: Option<PlatformId>,
+    #[serde(default)]
+    destination_station: Option<String>,
+    #[serde(default)]
+    stops: Vec<String>,
+    #[serde(default)]
+    plan_only: bool,
+}
+
+fn start_next_trip(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let request: NextTripRequest = parse_body(input)?;
+    let simulation = &game.state.simulation;
+    let destinations: Vec<PlatformId> = match (request.destination, &request.destination_station) {
+        (Some(platform), None) => vec![platform],
+        (None, Some(station)) => simulation
+            .world
+            .track
+            .platforms()
+            .iter()
+            .filter(|platform| platform.station == *station)
+            .map(|platform| platform.id)
+            .collect(),
+        _ => {
+            return Err(ControlError::new(
+                400,
+                "destination or destination_station: expected one of them",
+            ));
+        }
+    };
+    if destinations.is_empty() {
+        return Err(ControlError::new(
+            400,
+            "destination_station: no platform of the route has this station name",
+        ));
+    }
+    let stops: Vec<&str> = request.stops.iter().map(String::as_str).collect();
+    let plan = simulation
+        .plan_next_trip(&destinations, &stops)
+        .map_err(refused)?;
+    if request.plan_only {
+        return Ok(CommandOutput::Json(describe_plan(simulation, &plan)));
+    }
+    game.state
+        .start_next_trip_without_fade(plan, &mut game.renderer)
+        .map_err(refused)?;
+    Ok(driving_reply(&mut game.state))
+}
+
+fn describe_plan(simulation: &Simulation, plan: &PlannedTrip) -> Value {
+    let describe_platform = |id: PlatformId| {
+        let platform = simulation.world.track.platform(id);
+        json!({
+            "platform": id,
+            "station": platform.map(|platform| &platform.station),
+            "track": platform.map(|platform| &platform.track),
+        })
+    };
+    let times: Vec<Value> = plan
+        .times
+        .iter()
+        .map(|time| {
+            let mut described = describe_platform(time.platform);
+            described["arrival_seconds"] = json!(time.arrival_seconds);
+            described["departure_seconds"] = json!(time.departure_seconds);
+            described["is_stop"] = json!(time.is_stop);
+            described
+        })
+        .collect();
+    json!({
+        "needs_cab_change": plan.needs_cab_change,
+        "stops": plan.trip.stops.iter().map(|stop| describe_platform(stop.platform)).collect::<Vec<_>>(),
+        "times": times,
+    })
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ActionRequest {
@@ -925,7 +1031,7 @@ fn describe_signals(_input: &CommandInput, game: &mut RunningGame) -> CommandRes
     let path_steps: Vec<(DirectedSegment, f64)> = simulation
         .player_train()
         .iter()
-        .flat_map(|train| train.path.segments())
+        .flat_map(|train| train.travel_path().segments())
         .map(|step| {
             let start = step_start;
             step_start += world
@@ -1272,7 +1378,7 @@ fn start_fast_run(input: &CommandInput, game: &mut RunningGame) -> CommandResult
 
 fn describe_fast_run(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
     let state = &game.state;
-    let Some((run, trip)) = state.fast_run.as_ref().zip(state.simulation.trip.as_ref()) else {
+    let Some((run, trip)) = state.fast_run.as_ref().zip(state.simulation.trip()) else {
         return Err(ControlError::new(
             400,
             "there is no fast run on this trip: start one with /fast_run",

@@ -163,7 +163,7 @@ fn signals_close_behind_a_train_and_open_one_block_later() {
     let train = &world.trains[&NORTHBOUND];
     let (signal, metres) = world
         .signalling
-        .next_signal(&train.path, train.front_distance())
+        .next_signal(train.travel_path(), train.front_distance())
         .unwrap();
     assert_eq!(signal, SignalId(7));
     assert!((metres + train.front_distance() - 5700.0).abs() < 1e-6);
@@ -248,7 +248,7 @@ fn a_trip_opens_its_way_up_to_its_last_platform() {
     let train = &world.trains[&NORTHBOUND];
     let next_signal = world
         .signalling
-        .next_signal(&train.path, train.front_distance());
+        .next_signal(train.travel_path(), train.front_distance());
     assert_eq!(next_signal.unwrap().0, SignalId(9));
     events.extend(drive_to(&mut world, NORTHBOUND, 4300.0));
     let passed = passed_aspects(&world, &events);
@@ -308,6 +308,121 @@ fn a_train_stops_before_the_signal_inside_its_platform() {
     // Too long to stand before the second signal: such a train uses the whole platform.
     let long_trip = Trip::find(&world.track, &calls, 240.0);
     assert!(long_trip.is_ok_and(|trip| trip.stops[1].end_distance == 4650.0));
+}
+
+fn give_trip(world: &mut World, id: TrainId, path: Path, front_distance: f64) {
+    let trip = Trip::along(&world.track, path);
+    world.give_trip(id, trip, front_distance).unwrap();
+}
+
+#[test]
+fn a_new_trip_keeps_the_routes_of_the_same_way_and_moves_the_switches_at_their_speed() {
+    let mut world = world();
+    let line = path(&world, 1, Direction::Forward, LINE);
+    world.trains.insert(NORTHBOUND, train(line.clone(), 3000.0));
+    world.step();
+    let route = RouteState {
+        train: NORTHBOUND,
+        entry: SignalId(5),
+        exit: None,
+        is_locked: true,
+    };
+    assert!(world.signalling.routes().eq([route]));
+
+    let trip = Trip::along(&world.track, line.clone());
+    assert!(world.give_trip(NORTHBOUND, trip, 3010.0).is_err());
+
+    // The same way, to another destination.
+    let mut same_way = line;
+    same_way.destination = Some(4190.0);
+    give_trip(&mut world, NORTHBOUND, same_way, 3000.0);
+    world.step();
+    assert!(world.signalling.routes().eq([route]));
+    assert!(world.events.is_empty());
+
+    let to_siding = path(&world, 1, Direction::Forward, SIDING);
+    give_trip(&mut world, NORTHBOUND, to_siding, 3000.0);
+    world.step();
+    let state = world.signalling.switch_position(SWITCH).unwrap();
+    assert_eq!(state.position, SwitchPosition::Diverging);
+    assert!(state.moved_share < 1.0);
+    for _ in 0..500 {
+        world.step();
+    }
+    assert!(world.signalling.routes().eq([route]));
+}
+
+#[test]
+fn a_new_trip_waits_for_its_way_before_departing() {
+    let mut world = world();
+    let short = path(&world, LINE, Direction::Backward, LINE);
+    let south = path(&world, LINE, Direction::Backward, 1);
+    let to_siding = path(&world, 1, Direction::Forward, SIDING);
+    world.trains.insert(SOUTHBOUND, train(short, 1000.0));
+    world.step();
+    give_trip(&mut world, SOUTHBOUND, south, 1000.0);
+    world.trains.insert(NORTHBOUND, train(to_siding, 3000.0));
+    world.step();
+    assert!(!world.signalling.may_depart(SOUTHBOUND));
+    let state = world.signalling.switch_position(SWITCH).unwrap();
+    assert_eq!(state.position, SwitchPosition::Diverging);
+
+    drive_to(&mut world, NORTHBOUND, 4640.0);
+    world.step();
+    assert!(world.signalling.may_depart(SOUTHBOUND));
+    let state = world.signalling.switch_position(SWITCH).unwrap();
+    assert_eq!(state.position, SwitchPosition::Through);
+}
+
+#[test]
+fn a_train_that_changes_cab_holds_nothing_ahead_until_it_gets_a_trip() {
+    let mut world = world();
+    let to_siding = path(&world, 1, Direction::Forward, SIDING);
+    world.trains.insert(NORTHBOUND, train(to_siding, 3000.0));
+    drive_to(&mut world, NORTHBOUND, 4600.0);
+    world.change_cab(NORTHBOUND, Handling::Easy).unwrap();
+    world.events.clear();
+    for _ in 0..500 {
+        world.step();
+        assert!(
+            !world
+                .events
+                .iter()
+                .any(|event| matches!(event, Event::SwitchMoved { .. }))
+        );
+    }
+    assert!(!world.signalling.may_depart(NORTHBOUND));
+    assert!(world.signalling.routes().next().is_none());
+
+    // Another train leaves the switch set for the line.
+    let line = path(&world, 1, Direction::Forward, LINE);
+    world.trains.insert(SOUTHBOUND, train(line, 3000.0));
+    for _ in 0..500 {
+        world.step();
+    }
+    world.remove_train(SOUTHBOUND);
+    world.step();
+    let state = world.signalling.switch_position(SWITCH).unwrap();
+    assert_eq!(state.position, SwitchPosition::Through);
+
+    let south = path(&world, SIDING, Direction::Backward, 1);
+    let train = &world.trains[&NORTHBOUND];
+    let (position, _) = train
+        .travel_path()
+        .locate(&world.track, train.front_distance());
+    give_trip(&mut world, NORTHBOUND, south, 500.0 - position.distance);
+    world.step();
+    let state = world.signalling.switch_position(SWITCH).unwrap();
+    assert_eq!(state.position, SwitchPosition::Diverging);
+    assert!(state.moved_share < 1.0);
+    for _ in 0..500 {
+        world.step();
+    }
+    assert!(world.signalling.may_depart(NORTHBOUND));
+    assert_eq!(
+        aspects(&world, [4, 2, 3, 5]),
+        ["Manœuvre", "Voie libre", "Sémaphore", "Carré"]
+    );
 }
 
 /// Needs the signals of the real route.

@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use anyhow::ensure;
 use glam::{DQuat, DVec3, EulerRot, Vec2};
+use railer_sim::format::vehicle::VehicleEnd;
 use railer_sim::track::{Path, Track, TrackPose};
 use railer_sim::train::Train;
 use serde::{Deserialize, Serialize};
@@ -103,7 +104,8 @@ struct TracksideCamera {
 pub struct CameraTargets<'a> {
     pub simulation: &'a Simulation,
     pub placed_vehicles: &'a [PlacedVehicle],
-    /// Of the driver, in the axes of the leading body. Missing without a cab model.
+    /// Of the driver, in the axes of the body of the active cab, looking ahead. Missing without a cab
+    /// model.
     pub eye_point: Option<DVec3>,
     /// Points of every track of the route, a few metres apart.
     pub track_points: &'a [DVec3],
@@ -228,15 +230,9 @@ impl Cameras {
         let Some(train) = targets.simulation.player_train() else {
             return;
         };
-        let Some(leading) = targets.placed_vehicles.first() else {
+        let Some(body) = targets.simulation.active_cab_body(targets.placed_vehicles) else {
             return;
         };
-        let shape = &train.vehicles[0].shape;
-        let leading_body = &shape.bodies[0];
-        let body_centre = (shape.bogies[leading_body.front_bogie].pivot_distance
-            + shape.bogies[leading_body.rear_bogie].pivot_distance)
-            / 2.0;
-        let body = leading.placement.bodies[0];
         // Track axes: X left, Y up, Z forward.
         let eye = match targets.eye_point {
             Some(eye_point) => {
@@ -245,7 +241,11 @@ impl Cameras {
                 let head_turn = DQuat::from_euler(EulerRot::YXZ, yaw, -pitch, 0.0);
                 eye_point + head_turn * NECK_TO_EYES - NECK_TO_EYES
             }
-            None => DVec3::new(0.0, EYE_HEIGHT, body_centre - EYE_BEHIND_FRONT),
+            None => DVec3::new(
+                0.0,
+                EYE_HEIGHT,
+                cab_end_to_body_centre(train) - EYE_BEHIND_FRONT,
+            ),
         };
         camera.position = body.position + body.orientation * eye;
         look_along(camera, body.forward(), self.cab.yaw, self.cab.pitch);
@@ -298,11 +298,20 @@ impl Cameras {
         let Some(train) = targets.simulation.player_train() else {
             return;
         };
-        let Some(leading) = targets.placed_vehicles.first() else {
+        let Some(leading) = targets.placed_vehicles.iter().find(|placed| {
+            Some(placed.train) == targets.simulation.player_train_id()
+                && placed.vehicle_index == train.leading_vehicle_index()
+        }) else {
             return;
         };
         let track = &targets.simulation.world.track;
-        let front = leading.front_distance;
+        let path = train.travel_path();
+        let front = match train.leading_end() {
+            VehicleEnd::Front => leading.front_distance,
+            VehicleEnd::Rear => {
+                path.length() - (leading.front_distance - train.leading_vehicle().shape.length)
+            }
+        };
         let rear = front - train.length();
         let lead = (train.speed().abs() * TRACKSIDE_SECONDS_AHEAD).max(TRACKSIDE_SHORTEST_LEAD);
 
@@ -314,16 +323,34 @@ impl Cameras {
             Some(trackside) => trackside,
             None => {
                 self.is_cut_pending = true;
-                place_trackside(track, &train.path, front, lead, targets.track_points)
+                place_trackside(track, path, front, lead, targets.track_points)
             }
         };
         camera.position = trackside.position;
         let nearest_point = trackside.path_distance.clamp(rear, front);
-        let watched =
-            train.path.pose_at(track, nearest_point).position + DVec3::Y * BODY_CENTRE_HEIGHT;
+        let watched = path.pose_at(track, nearest_point).position + DVec3::Y * BODY_CENTRE_HEIGHT;
         camera.look_at(watched);
         self.watched_distance = Some(camera.position.distance(watched));
         self.trackside = Some(trackside);
+    }
+}
+
+/// Along the vehicle, from the end of the active cab to the middle of its body.
+fn cab_end_to_body_centre(train: &Train) -> f64 {
+    let shape = &train.leading_vehicle().shape;
+    let body = match train.leading_end() {
+        VehicleEnd::Front => shape.bodies.first(),
+        VehicleEnd::Rear => shape.bodies.last(),
+    };
+    let Some(body) = body else {
+        return 0.0;
+    };
+    let from_front = (shape.bogies[body.front_bogie].pivot_distance
+        + shape.bogies[body.rear_bogie].pivot_distance)
+        / 2.0;
+    match train.leading_end() {
+        VehicleEnd::Front => from_front,
+        VehicleEnd::Rear => shape.length - from_front,
     }
 }
 

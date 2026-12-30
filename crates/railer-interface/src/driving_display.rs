@@ -90,7 +90,7 @@ fn top_height(screen_width: f32, simulation: &Simulation) -> f32 {
 }
 
 pub fn show_driving_display(ui: &Ui, rect: Rect, simulation: &Simulation) {
-    let Some((train, trip)) = simulation.player_train().zip(simulation.trip.as_ref()) else {
+    let Some((train, trip)) = simulation.player_train().zip(simulation.trip()) else {
         return;
     };
     let border = Stroke::new(1.0, DARK.border);
@@ -213,7 +213,7 @@ fn show_next_signal(ui: &Ui, rect: Rect, simulation: &Simulation, train: &Train)
     let world = &simulation.world;
     let next_signal = world
         .signalling
-        .next_signal(&train.path, train.front_distance());
+        .next_signal(train.travel_path(), train.front_distance());
     let Some((signal, distance)) =
         next_signal.and_then(|(id, distance)| Some((find_signal(&world.track, id)?, distance)))
     else {
@@ -335,7 +335,10 @@ fn show_levers(ui: &Ui, rect: Rect, train: &Train) {
         Stroke::new(1.0, DARK.muted),
     );
 
-    let Some(equalising_bar) = train.vehicles[0].number(values::EQUALISING_RESERVOIR_BAR) else {
+    let Some(equalising_bar) = train
+        .leading_vehicle()
+        .number(values::EQUALISING_RESERVOIR_BAR)
+    else {
         return;
     };
     let reduction = RELEASED_PIPE_BAR - equalising_bar;
@@ -401,7 +404,7 @@ fn show_lever(
 }
 
 fn show_states(ui: &Ui, rect: Rect, train: &Train) {
-    let leading = &train.vehicles[0];
+    let leading = train.leading_vehicle();
     let effort = train
         .vehicles
         .iter()

@@ -1,6 +1,7 @@
 //! Asks for the routes of the trains, moves and locks the switches, and chooses the aspects.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use super::followed_train::{FollowedTrain, Route};
 use super::places::TracksidePlaces;
@@ -125,7 +126,7 @@ impl Interlocking {
         trains: &BTreeMap<TrainId, Train>,
         events: &mut Vec<Event>,
     ) {
-        let have_trains_moved = self.follow_trains(places, trains);
+        let have_trains_moved = self.follow_trains(track, places, trains);
         let have_switches_moved = self.move_switches(events);
         if have_trains_moved || have_switches_moved {
             self.request_routes();
@@ -155,9 +156,14 @@ impl Interlocking {
         })
     }
 
+    pub fn may_depart(&self, id: TrainId) -> bool {
+        self.trains.get(&id).is_none_or(|train| train.may_depart)
+    }
+
     /// Returns whether any train changed section, or met a new signal.
     fn follow_trains(
         &mut self,
+        track: &Track,
         places: &TracksidePlaces<usize>,
         trains: &BTreeMap<TrainId, Train>,
     ) -> bool {
@@ -175,6 +181,11 @@ impl Interlocking {
                 self.signals[signal].kind
             });
             followed.advance(train);
+            if let Some(previous) = self.trains.get(&id)
+                && previous.has_new_trip(track, train)
+            {
+                followed.take_over(previous);
+            }
             self.trains.insert(id, followed);
             has_changed = true;
         }
@@ -203,6 +214,7 @@ impl Interlocking {
     fn request_routes(&mut self) {
         let ids: Vec<TrainId> = self.trains.keys().copied().collect();
         for id in ids {
+            self.give_permission_to_depart(id);
             self.set_switches_without_route(id);
             while let Some(route) = self.next_route(id) {
                 let train = &self.trains[&id];
@@ -231,6 +243,9 @@ impl Interlocking {
     /// The nearest one that the train needs and does not have yet, if nothing prevents it.
     fn next_route(&self, id: TrainId) -> Option<Route> {
         let train = &self.trains[&id];
+        if !train.may_depart {
+            return None;
+        }
         let end = train
             .destination
             .map_or(train.horizon, |destination| destination.min(train.horizon));
@@ -242,18 +257,39 @@ impl Interlocking {
                     .any(|route| (route.entry..route.end).contains(&index))
         })?;
         let route = train.route_from(entry);
-        let first_block_end = train.signals[entry + 1..]
+        self.is_way_available(id, route.sections.clone(), entry + 1)
+            .then_some(route)
+    }
+
+    /// Exclusive up to the first signal of any kind but shunting, from `first_signal` on.
+    fn is_way_available(&self, id: TrainId, sections: Range<usize>, first_signal: usize) -> bool {
+        let train = &self.trains[&id];
+        let first_block_end = train.signals[first_signal..]
             .iter()
             .find(|signal| signal.kind != SignalKind::Shunting)
             .map_or(f64::INFINITY, |signal| signal.distance);
-        route
-            .sections
-            .clone()
-            .all(|index| {
-                let is_first_block = train.sections[index].start_distance < first_block_end;
-                self.is_available(id, index, is_first_block)
-            })
-            .then_some(route)
+        sections.into_iter().all(|index| {
+            let is_first_block = train.sections[index].start_distance < first_block_end;
+            self.is_available(id, index, is_first_block)
+        })
+    }
+
+    /// Once its way to the first protected signal is free, for the rest of its trip.
+    fn give_permission_to_depart(&mut self, id: TrainId) {
+        let train = &self.trains[&id];
+        // Without a trip further than where it stands, it would hold the way for nothing.
+        let has_way_to_go = train
+            .path
+            .destination
+            .is_none_or(|end_distance| end_distance > train.front_distance + 1.0);
+        if train.may_depart || !has_way_to_go {
+            return;
+        }
+        let way = train.front_section + 1..train.first_section_after_protected_signal();
+        let may_depart = self.is_way_available(id, way, train.next_signal);
+        if let Some(train) = self.trains.get_mut(&id) {
+            train.may_depart = may_depart;
+        }
     }
 
     /// Whether a section of the path of a train is not held for another way. Past the first block of

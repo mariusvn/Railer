@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Railer - Next trip</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body { display: flex; flex-direction: column; background: var(--window); overflow: hidden; }
+  /* Stands in for the 3D view: the world goes on behind the panel. */
+  .view { flex: 1; min-height: 0; position: relative; background: url("../images/sete.jpg") center / cover; }
+
+  .panel { position: absolute; right: 12px; top: 12px; max-height: calc(100% - 24px); width: min(480px, 100% - 24px); background: var(--window); border: 1px solid var(--border); display: flex; flex-direction: column; }
+  .panel .caption { display: flex; justify-content: space-between; align-items: center; padding-right: 0; }
+  .panel .caption button { border: 0; background: none; }
+  .panel .caption button:hover { background: var(--hover); }
+  .panel h1 { font-size: 14px; font-weight: 600; margin: 0; }
+
+  .line { flex: 0 1 auto; min-height: 90px; overflow: auto; background: var(--field); list-style: none; border-bottom: 1px solid var(--border); }
+  .station { white-space: nowrap; display: grid; grid-template-columns: 22px minmax(0, 1fr) 58px 42px 100px; gap: 8px; align-items: center; height: 32px; padding: 0 10px; cursor: pointer; }
+  .station:hover { background: var(--hover); }
+  .station.here { height: 58px; cursor: default; background: var(--caption); }
+  .station.unreachable { color: var(--muted); cursor: default; }
+  .station.destination { background: var(--accent); color: #fff; }
+  .station .distance, .station .time { text-align: right; }
+  .station .distance { color: var(--muted); }
+  .station.destination .distance { color: inherit; }
+  .station .end { justify-self: end; }
+  .station select { min-height: 24px; height: 24px; width: 100px; padding: 0 4px; }
+  .station label { display: flex; gap: 6px; align-items: center; justify-content: flex-end; cursor: pointer; }
+  .station input { margin: 0; }
+  .station strong { display: block; font-weight: 600; }
+  .station small { font-size: 13px; color: var(--muted); }
+
+  /* The line as a rail: thick where the trip goes. */
+  .rail { position: relative; align-self: stretch; }
+  .rail::before { content: ""; position: absolute; left: 10px; width: 2px; top: 0; bottom: 0; background: var(--border); }
+  .station:first-child .rail::before { top: 50%; }
+  .station:last-child .rail::before { bottom: 50%; }
+  .rail::after { content: ""; position: absolute; left: 6px; top: calc(50% - 1px); width: 10px; height: 2px; background: var(--border); }
+  .used .rail::before { left: 9px; width: 4px; background: var(--text); }
+  .destination.before .rail::before { top: 50%; }
+  .destination.after .rail::before { bottom: 50%; }
+  .used .rail::after { left: 5px; height: 4px; width: 12px; top: calc(50% - 2px); background: var(--text); }
+  .passed .rail::after { display: none; }
+  .here .rail::after { display: none; }
+  .here .half { position: absolute; left: 9px; width: 4px; background: var(--text); }
+  .here .half.up { top: 0; height: 50%; }
+  .here .half.down { bottom: 0; height: 50%; }
+  .train { position: absolute; left: 3px; top: 7px; z-index: 1; }
+
+  .result { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .facts { display: grid; grid-template-columns: 92px 1fr; gap: 5px 10px; margin: 0; }
+  .facts dt { color: var(--muted); }
+  .facts dd { margin: 0; }
+  .note { color: var(--muted); }
+  .note.problem { color: var(--warning); }
+  .buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border); }
+
+  /* Same place and look as the alerts of driving.html. */
+  .notice { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; min-height: 44px; padding: 7px 14px; background: var(--window); border: 1px solid var(--border); white-space: nowrap; }
+  .notice.warning { border-color: var(--warning); }
+  .notice.warning strong { color: var(--warning); }
+  .notice strong { font-size: 18px; font-weight: 600; }
+  .key { opacity: .75; margin-left: 8px; }
+
+  .status { min-height: 37px; padding: 8px 14px; background: var(--caption); border-top: 1px solid var(--border); display: flex; gap: 20px; }
+</style>
+</head>
+<body class="dark">
+<main class="view">
+  <label class="mock-state">State <select id="state"></select></label>
+  <section class="panel" id="panel" role="dialog" aria-labelledby="heading">
+    <div class="caption"><h1 id="heading">Next trip</h1><button id="close">Close<span class="key">Esc</span></button></div>
+    <ul class="line" id="line" role="listbox" aria-label="Stations of the line"></ul>
+    <div class="result"><dl class="facts" id="facts"></dl><p class="note" id="problem" role="status"></p></div>
+    <div class="buttons"><button class="primary" id="start">Start trip<span class="key">Enter</span></button></div>
+  </section>
+  <div class="notice" id="notice" role="status"></div>
+</main>
+<footer class="status"><span>08:56:12</span><span id="next-stop"></span></footer>
+<script>
+/* Stations, kilometres and tracks of the real routes, in the order of the line. */
+const lines = {
+  short: [["Vic-Mireval", 0, "1 2"], ["Frontignan", 6.8, "1 2"], ["Sète", 13.7, "A B C D"]],
+  onLine: [["Vic-Mireval", 0, "1 2"], ["On the line", 5.2, ""], ["Frontignan", 6.8, "1 2"], ["Sète", 13.7, "A B C D"]],
+  long: [["Narbonne", 0, "1 2 A C E"], ["Coursan", 6, "1 2"], ["Béziers", 25.5, "1 2 C D"], ["Vias", 42.7, "1 2"], ["Agde", 46, "1 1bis 2 2bis"], ["Marseillan-Plage", 52.2, "1 2"], ["Sète", 69.9, "A B C D"], ["Frontignan", 76.8, "1 2"], ["Vic-Mireval", 83.6, "1 2"], ["Villeneuve-lès-Maguelone", 89.9, "1 2"], ["Montpellier Saint-Roch", 97.1, "A B C D E F"], ["Saint-Aunès", 105.9, "1 2"], ["Baillargues", 110.1, "1 2"], ["Valergues-Lansargues", 114.9, "1 2"], ["Lunel-Viel", 117.7, "1 2"], ["Lunel", 120.8, "1 2 2bis"], ["Gallargues", 126.2, "1 2"], ["Vergèze-Codognan", 130.9, "1 2"], ["Uchaud", 135.4, "1 2"], ["Milhaud", 140, "1 2"], ["Saint-Césaire", 143.4, "1 2"], ["Nîmes", 147.1, "A B C E"], ["Nîmes-Pont-du-Gard", 160, "1 2"], ["Beaucaire", 173.4, "1 2"], ["Tarascon", 174.3, "1 2"], ["Avignon-Centre", 195.6, "1 2 A B C D E"]],
+};
+/* `faces`: the side of the list that the active cab looks at, -1 up, 1 down. */
+const states = {
+  back: { title: "Back, with a cab change", line: "short", here: 2, track: "C", faces: 1, to: 0 },
+  long: { title: "Long line, onwards", line: "long", here: 6, track: "A", faces: 1, to: 10 },
+  longBack: { title: "Long line, back", line: "long", here: 6, track: "A", faces: 1, to: 2 },
+  none: { title: "No destination yet", line: "short", here: 1, track: "2", faces: 1, to: null },
+  moving: { title: "Train still moving", line: "short", here: 2, track: "C", faces: 1, to: 0, isMoving: true },
+  noCab: { title: "No cab at the other end", line: "short", here: 1, track: "2", faces: 1, to: 2, train: "Freight, 40 wagons", hasOneCab: true },
+  onLine: { title: "Stopped between stations", line: "onLine", here: 1, faces: 1, to: null },
+  arrived: { title: "On arrival, panel closed", notice: `<strong>Arrived at Sète</strong><button>Next trip<span class="key">N</span></button>`, status: "Trip over: Sète, track C" },
+  waiting: { title: "Way out not free", isWarning: true, notice: `<strong>Wait at the platform</strong><span>Another train holds the way out of track C</span><button>Cancel trip</button>`, status: "Next stop: Frontignan, 6.9 km" },
+};
+const element = id => document.getElementById(id);
+const START_MINUTES = 8 * 60 + 58;
+let state, stations, skipped;
+
+const clock = minutes => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(Math.floor(minutes % 60)).padStart(2, "0")}`;
+/* Stands in for the timetable of the game: 105 km/h on average, 2 minutes per stop. */
+function arrivalAt(index) {
+  const { here } = state;
+  const step = Math.sign(index - here);
+  let stopCount = 0;
+  for (let between = here + step; between !== index; between += step) stopCount += skipped.has(between) ? 0 : 1;
+  return START_MINUTES + 1 + Math.abs(stations[index][1] - stations[here][1]) / 105 * 60 + stopCount * 2;
+}
+
+const trainSymbol = faces => `<svg class="train" width="16" height="44" viewBox="0 0 16 44" aria-hidden="true"><g transform="${faces < 0 ? "" : "rotate(180 8 22)"}"><path d="M1 9 8 1l7 8v34H1z" fill="var(--text)"/></g></svg>`;
+
+function showLine() {
+  const { here, to, faces } = state;
+  const isUsed = index => to !== null && index >= Math.min(here, to) && index <= Math.max(here, to);
+  element("line").innerHTML = stations.map(([name, distance, tracks], index) => {
+    if (index === here) {
+      const half = to === null ? "" : `<i class="half ${to < here ? "up" : "down"}"></i>`;
+      return `<li class="station here"><span class="rail">${half}${trainSymbol(faces)}</span><span><strong>${state.track ? `${name}, track ${state.track}` : name}</strong><small>${state.train ?? "Z 27500, 4 cars"}</small></span><span></span><span class="time">${to === null ? "" : clock(START_MINUTES)}</span></li>`;
+    }
+    const isDestination = index === to;
+    const isBetween = isUsed(index) && !isDestination;
+    const isUnreachable = state.hasOneCab && Math.sign(index - here) !== faces;
+    const last = isDestination ? `<select aria-label="Track at ${name}"><option>Any track</option>${tracks.split(" ").map(track => `<option>Track ${track.replace("bis", " bis")}</option>`).join("")}</select>`
+      : isBetween ? `<label><input type="checkbox" data-stop="${index}" ${skipped.has(index) ? "" : "checked"}>Stop</label>` : "";
+    return `<li class="station ${isUsed(index) ? "used" : ""} ${skipped.has(index) && isBetween ? "passed" : ""} ${isDestination ? "destination" : ""} ${isUnreachable ? "unreachable" : ""} ${index < here ? "before" : "after"}" data-index="${index}" role="option" aria-selected="${isDestination}" ${isUnreachable ? "" : `tabindex="0"`}>` +
+      `<span class="rail"></span><span>${name}</span><span class="distance">${Math.abs(distance - stations[here][1]).toFixed(1)} km</span><span class="time">${isUsed(index) ? clock(arrivalAt(index)) : ""}</span><span class="end">${last}</span></li>`;
+  }).join("");
+}
+
+function showResult() {
+  const { here, to, faces, isMoving, hasOneCab } = state;
+  const facts = [];
+  if (to !== null) {
+    const isBehind = Math.sign(to - here) !== faces;
+    const stopCount = Math.abs(to - here) - 1 - [...skipped].filter(index => index > Math.min(here, to) && index < Math.max(here, to)).length;
+    facts.push(["Trip", `${Math.abs(stations[to][1] - stations[here][1]).toFixed(1)} km, ${stopCount === 0 ? "no stop on the way" : stopCount === 1 ? "1 stop on the way" : `${stopCount} stops on the way`}`]);
+    facts.push(["Times", `Departs ${clock(START_MINUTES)}, arrives ${clock(arrivalAt(to))}`]);
+    facts.push(["Cab", isBehind ? `You move to the cab facing ${stations[to < here ? here - 1 : here + 1][0]}` : "You stay in this cab"]);
+  }
+  element("facts").innerHTML = facts.map(([label, value]) => `<dt>${label}</dt><dd>${value}</dd>`).join("");
+  const problem = isMoving ? "Stop the train first." : to === null ? "Choose where to go." : "";
+  element("problem").textContent = problem || (hasOneCab ? "This train has no cab at its other end: it can only go on." : "");
+  element("problem").classList.toggle("problem", Boolean(isMoving));
+  element("start").disabled = problem !== "";
+}
+
+function choose(index) {
+  if (index === state.here || (state.hasOneCab && Math.sign(index - state.here) !== state.faces)) return;
+  state.to = index;
+  const scrolled = element("line").scrollTop;
+  showLine();
+  showResult();
+  element("line").scrollTop = scrolled;
+}
+
+function showState(name) {
+  state = { ...states[name] };
+  skipped = new Set(name === "long" ? [7, 8, 9] : []);
+  element("panel").hidden = !state.line;
+  element("notice").hidden = !state.notice;
+  element("notice").classList.toggle("warning", Boolean(state.isWarning));
+  element("notice").innerHTML = state.notice ?? "";
+  element("next-stop").textContent = state.status ?? "Trip over";
+  if (!state.line) return;
+  stations = lines[state.line];
+  showLine();
+  showResult();
+  // The train a little above the middle.
+  const here = document.querySelector(".here");
+  element("line").scrollTop = here.offsetTop - element("line").offsetTop - element("line").clientHeight * 0.4;
+}
+
+element("line").onclick = event => {
+  const stop = event.target.closest("[data-stop]");
+  if (stop) {
+    const index = Number(stop.dataset.stop);
+    stop.checked ? skipped.delete(index) : skipped.add(index);
+    const scrolled = element("line").scrollTop;
+    showLine();
+    element("line").scrollTop = scrolled;
+    showResult();
+  } else if (!event.target.closest("select, label")) {
+    const station = event.target.closest("[data-index]");
+    if (station) choose(Number(station.dataset.index));
+  }
+};
+element("line").onkeydown = event => {
+  if (event.key === " " && event.target.matches("[data-index]")) { event.preventDefault(); choose(Number(event.target.dataset.index)); }
+};
+element("state").innerHTML = Object.entries(states).map(([name, { title }]) => `<option value="${name}">${title}</option>`).join("");
+element("state").onchange = event => showState(event.target.value);
+element("state").value = new URLSearchParams(location.search).get("state") ?? "back";
+showState(element("state").value);
+element("close").onclick = () => { element("state").value = "arrived"; showState("arrived"); };
+addEventListener("keydown", event => {
+  if (event.target.matches("select, button")) return;
+  if (event.key === "Escape" && state.line) element("close").click();
+  if (event.key === "Enter" && state.line) element("start").click();
+  if (event.key.toLowerCase() === "n" && state.notice && !state.isWarning) { element("state").value = "back"; showState("back"); }
+});
+element("start").onclick = () => location.href = "driving.html";
+</script>
+</body>
+</html>
