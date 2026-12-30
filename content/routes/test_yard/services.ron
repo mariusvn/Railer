@@ -1,0 +1,24 @@
+// Invented, to have trains around the shunting: not a real timetable.
+(
+    version: 1,
+    services: [
+        (
+            name: "East halt - Saint-Césaire (test)",
+            train: "z27500_4_cars",
+            stations: ["East halt", "Nîmes", "Saint-Césaire"],
+            is_both_ways: true,
+            first_departure: "06:00",
+            last_departure: "22:00",
+            interval_minutes: 30,
+        ),
+        (
+            name: "East halt - Technicentre (test)",
+            train: "z27500_4_cars",
+            stations: ["East halt", "Nîmes - Technicentre"],
+            is_both_ways: true,
+            first_departure: "06:10",
+            last_departure: "22:10",
+            interval_minutes: 120,
+        ),
+    ],
+)

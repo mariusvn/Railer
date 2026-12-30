@@ -1,0 +1,73 @@
+(
+    version: 1,
+    name: "Test yard",
+    projection: (
+        central_latitude_degrees: 43.46,
+        central_longitude_degrees: 3.75,
+    ),
+    utc_offset_hours: 1.0,
+    has_summer_time: true,
+    line_voltage_volts: 1500.0,
+    sources: [
+        (
+            name: "SNCF Réseau, track curves, copy of September 2018 (123 MB)",
+            address: "https://signal.eu.org/~pb/odbl-sncf/courbe-des-voies.json",
+            licence: "Open Database License (ODbL)",
+            attribution: "SNCF Réseau, open data, 2018 copy republished by signal.eu.org",
+        ),
+        (
+            name: "SNCF Réseau, level crossings",
+            address: "https://ressources.data.sncf.com/api/explore/v2.1/catalog/datasets/liste-des-passages-a-niveau/exports/geojson",
+            licence: "Open Database License (ODbL)",
+            attribution: "SNCF Réseau, open data",
+        ),
+        (
+            name: "SNCF Réseau, nominal maximum speed of the lines",
+            address: "https://ressources.data.sncf.com/api/explore/v2.1/catalog/datasets/vitesse-maximale-nominale-sur-ligne/exports/geojson",
+            licence: "Open Database License (ODbL)",
+            attribution: "SNCF Réseau, open data",
+        ),
+        (
+            name: "SNCF Réseau, platforms",
+            address: "https://ressources.data.sncf.com/api/explore/v2.1/catalog/datasets/liste-des-quais",
+            licence: "Open Database License (ODbL)",
+            attribution: "SNCF Réseau, open data",
+        ),
+        (
+            name: "SNCF Réseau, track shapes, to name and adjust the tracks of Montpellier",
+            address: "https://ressources.data.sncf.com/api/explore/v2.1/catalog/datasets/fichier-de-formes-des-voies-du-reseau-ferre-national",
+            licence: "Open Database License (ODbL)",
+            attribution: "SNCF Réseau, open data",
+        ),
+        (
+            name: "OpenStreetMap, tracks and railway points",
+            address: "https://overpass-api.de/api/interpreter",
+            licence: "Open Database License (ODbL) 1.0",
+            attribution: "© OpenStreetMap contributors",
+        ),
+        (
+            name: "SNCF Réseau, track characteristics and gradients",
+            address: "https://ressources.data.sncf.com/api/explore/v2.1/catalog/datasets/caracteristique-des-voies-et-declivite/exports/geojson",
+            licence: "Open Database License (ODbL)",
+            attribution: "SNCF Réseau, open data",
+        ),
+        (
+            name: "SNCF Réseau, line shapes, to place kilometre points",
+            address: "https://ressources.data.sncf.com/api/explore/v2.1/catalog/datasets/formes-des-lignes-du-rfn/exports/geojson",
+            licence: "Open Database License (ODbL)",
+            attribution: "SNCF Réseau, open data",
+        ),
+        (
+            name: "SNCF Réseau, permanent signalling, copy of September 2018 (75 MB)",
+            address: "https://signal.eu.org/~pb/odbl-sncf/signalisation-permanente.json",
+            licence: "Open Database License (ODbL)",
+            attribution: "SNCF Réseau, open data, 2018 copy republished by signal.eu.org",
+        ),
+        (
+            name: "IGN, LiDAR HD MNT, bare ground at 50 cm",
+            address: "https://data.geopf.fr/wms-r/wms",
+            licence: "Licence Ouverte / Open Licence 2.0 (Etalab)",
+            attribution: "© IGN, LiDAR HD",
+        ),
+    ],
+)
