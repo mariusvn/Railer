@@ -19,6 +19,8 @@ const SPEED_MARGIN: f64 = 1.5;
 const STOP_AIM: f64 = 3.0;
 /// Metres before the end of a stop within which a train at a stand has arrived.
 const STOP_REACH: f64 = 5.0;
+/// Metres per second, from which a train at its stop just brakes, rather than creep to the end.
+const FINAL_SPEED: f64 = 0.8;
 /// Metres before a closed signal where the front aims.
 const SIGNAL_AIM: f64 = 4.0;
 /// Metres past the braking distance within which signals are read.
@@ -246,6 +248,13 @@ impl AiDriver {
                 earliest_closing_seconds: clock_seconds + DWELL_SECONDS,
             };
             self.state = DriverState::AtStop;
+            return;
+        }
+
+        let is_stop_reached = stop.end_distance - front <= STOP_REACH - 0.5;
+        if is_stop_reached && speed < FINAL_SPEED {
+            hold(train);
+            self.state = DriverState::Running;
             return;
         }
 

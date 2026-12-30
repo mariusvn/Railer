@@ -29,10 +29,12 @@ pub(crate) enum Answer {
     Review(Review),
 }
 
+type Channels = (Sender<(Planning, Job)>, Receiver<Answer>);
+
 /// Started with its first job, and stopped with its owner.
 #[derive(Default)]
 pub(crate) struct PlanningThread {
-    channels: Option<(Sender<(Planning, Job)>, Receiver<Answer>)>,
+    channels: Option<Channels>,
     /// The steps at which the answers count, in the order of the jobs.
     due_steps: VecDeque<u64>,
 }

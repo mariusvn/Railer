@@ -1,6 +1,6 @@
 # AI traffic
 
-Plan of stage 9 of the [plan](PLAN.md), waiting for the approval of the user. It builds on the [persistent world](PERSISTENT_WORLD.md).
+Stage 9 of the [plan](PLAN.md), approved on 2026-12-30. The simulation and the trains in the game are done and checked: see [what was checked](#what-was-checked). The choice in the launcher and the live map wait for the approval of their mockups. It builds on the [persistent world](PERSISTENT_WORLD.md).
 
 *Done when*: on `vic_mireval_sete`, the player meets, follows and waits for other trains that keep a timetable. Without the game, a whole day of traffic runs on `avignon_narbonne` and no train had to be removed.
 
@@ -156,6 +156,43 @@ A pool of threads for the trains is easy to add later, since each one is simulat
 
 Vehicles are placed and drawn only near the camera. Sounds come from the nearest trains only. Distances to be chosen on measures.
 
+## Where it is
+
+| Part | File |
+|---|---|
+| AI driver | `railer-sim/src/ai_driver.rs` |
+| Order of the trains, search of a run, times worked out again | `railer-sim/src/signals/dispatcher/` |
+| Searches on a copy of the world, and their thread | `planning.rs`, `planning_thread.rs` |
+| Waits, deadlocks, timetables | `traffic.rs` |
+| Services of a route | `format/services.rs`, `content/routes/<route>/services.ron` |
+| Trains of a day: placed, given their next departure, taken away | `day_traffic.rs` |
+
+Two tools run it without the game, at about a thousand times the speed of the clock:
+
+```sh
+cargo run --release -p railer-sim --example traffic_day -- avignon_narbonne 5 20 breakdowns
+cargo run --release -p railer-sim --example traffic_run -- 20 4 1 breakdowns bad_player
+```
+
+## What was checked
+
+On 2026-12-30, in the simulation:
+
+- **Random trips**, 36 runs of 4 hours with 10 or 20 trains, breakdowns and a bad player: no train stuck nor removed without the bad player. With one who passes closed signals and stops nose to nose with others, a few trains had to be removed.
+- **Whole days** of `avignon_narbonne`, 5:00 to 1:00, up to 17 trains: nobody removed, no closed signal passed, 1 to 2 minutes late on average, 3 to 4 with breakdowns.
+- The same situation gives the same result twice.
+- A step costs 12 to 17 µs with 15 trains.
+
+In the game, on `vic_mireval_sete`: a train placed on the move, that arrives on time at the other platform, seen from outside, from the cab and from close by.
+
+Known limits:
+
+- **About one departure in ten is given up at busy hours**, for want of a free platform at Montpellier, Cerbère and Port-Bou.
+- A player without a trip who stands on the line keeps everybody waiting: nobody is removed for that.
+- A late train may keep another one waiting for more than 30 minutes with random trips. Not seen with the services.
+- Only one service has a sourced frequency, see `services.ron`.
+- Not checked: the sounds of the other trains, by ear.
+
 ## How we work on it
 
 As for the [persistent world](PERSISTENT_WORLD.md#how-we-work-on-it): simulation first, the game only for what must be seen, never on `avignon_narbonne`, tests only when necessary, Sonnet and Haiku write, the orchestrator builds and checks.
@@ -167,10 +204,10 @@ As for the [persistent world](PERSISTENT_WORLD.md#how-we-work-on-it): simulation
 <!-- generated:summary -->
 | Measure | Value |
 |---|---|
-| Tasks done | 0 of 26, gates included |
-| Work left, one task after the other | 1h59 |
-| Work left, with 3 agents in parallel | 1h29 |
-| Lower limit, with unlimited agents | 1h28 |
+| Tasks done | 22 of 26, gates included |
+| Work left, one task after the other | 0h28 |
+| Work left, with 3 agents in parallel | 0h24 |
+| Lower limit, with unlimited agents | 0h24 |
 <!-- end:summary -->
 
 Times are the working time of Claude, builds included, and do not count waiting for the user. The dispatcher (stage B) is the least certain: expect several rounds.
@@ -190,28 +227,9 @@ Times are the working time of Claude, builds included, and do not count waiting 
 <!-- generated:critical -->
 | Task | What | Starts | Lasts |
 |---|---|---|---|
-| **A2** | AI version chosen in the train file | 0h00 | 0h01 |
-| **A1** | AI driver: signals, limits, stops, doors | 0h00 | 0h03 |
-| **D4** | Mockup: traffic choice in the launcher | 0h00 | 0h04 |
-| **A3** | One trip after the other, there and back | 0h03 | 0h02 |
-| **GA** | GATE A: one AI train alone, no game | 0h05 | 0h04 |
-| **B1** | Free time slots of each section and platform | 0h09 | 0h03 |
-| **B3** | Planner: around the plan and what is held now | 0h13 | 0h04 |
-| **B4** | Order of trains kept, route given at its turn | 0h17 | 0h04 |
-| **B5** | Who waits for whom, one train removed at worst | 0h20 | 0h02 |
-| **B6** | Late trains: swap order or change platform | 0h20 | 0h04 |
-| **GB** | GATE B: breakdowns and a bad player, none stuck | 0h25 | 0h18 |
-| **C3** | Day of traffic, a last platform for each train | 0h43 | 0h02 |
-| **E1** | Mockup: live map of the trains | 0h43 | 0h06 |
-| **C5** | Dispatcher and planner on their own thread | 0h45 | 0h02 |
-| **C4** | Trains in place at the hour of the start | 0h45 | 0h03 |
-| **GC** | GATE C: a whole day, no game | 0h49 | 0h13 |
-| **D1** | Traffic in the simulation of the game | 1h02 | 0h03 |
-| **D2** | Far trains not drawn, sounds of near ones | 1h02 | 0h03 |
-| **D3** | Commands to read and set the traffic | 1h05 | 0h01 |
-| **D5** | Traffic choice in the launcher | 1h05 | 0h02 |
-| **GD** | GATE D: meet, follow and wait for trains | 1h07 | 0h13 |
-| **GE** | GATE E: everything together | 1h20 | 0h09 |
+| **D5** | Traffic choice in the launcher | 0h00 | 0h02 |
+| **GD** | GATE D: meet, follow and wait for trains | 0h02 | 0h13 |
+| **GE** | GATE E: everything together | 0h15 | 0h09 |
 <!-- end:critical -->
 
 ### Tasks
@@ -221,52 +239,52 @@ Times are the working time of Claude, builds included, and do not count waiting 
 
 | Task | What | Status | Stream | After | Starts | Lasts | Can wait |
 |---|---|---|---|---|---|---|---|
-| **A1** | AI driver: signals, limits, stops, doors | **to do** | Sonnet, sim | nothing | 0h00 | 0h03 | **critical** |
-| **A2** | AI version chosen in the train file | **to do** | Haiku, formats | nothing | 0h00 | 0h01 | **critical** |
-| **A3** | One trip after the other, there and back | **to do** | Sonnet, sim | A1 | 0h03 | 0h02 | **critical** |
-| **GA** | GATE A: one AI train alone, no game | **to do** | Gate | A2, A3 | 0h05 | 0h04 | **critical** |
+| **A1** | AI driver: signals, limits, stops, doors | done | Sonnet, sim | nothing | - | - | - |
+| **A2** | AI version chosen in the train file | done | Haiku, formats | nothing | - | - | - |
+| **A3** | One trip after the other, there and back | done | Sonnet, sim | A1 | - | - | - |
+| **GA** | GATE A: one AI train alone, no game | done | Gate | A2, A3 | - | - | - |
 
 ### Stage B: Dispatcher
 
 | Task | What | Status | Stream | After | Starts | Lasts | Can wait |
 |---|---|---|---|---|---|---|---|
-| **B1** | Free time slots of each section and platform | **to do** | Sonnet, sim | GA | 0h09 | 0h03 | **critical** |
-| **B2** | Aspects computed again only near a change | **to do** | Sonnet, signals | GA | 0h09 | 0h03 | 0h12 |
-| **B3** | Planner: around the plan and what is held now | **to do** | Sonnet, sim | B1 | 0h13 | 0h04 | **critical** |
-| **B4** | Order of trains kept, route given at its turn | **to do** | Sonnet, signals | B3 | 0h17 | 0h04 | **critical** |
-| **B5** | Who waits for whom, one train removed at worst | **to do** | Sonnet, sim | B4 | 0h20 | 0h02 | **critical** |
-| **B6** | Late trains: swap order or change platform | **to do** | Sonnet, sim | B4 | 0h20 | 0h04 | **critical** |
-| **GB** | GATE B: breakdowns and a bad player, none stuck | **to do** | Gate | B2, B5, B6 | 0h25 | 0h18 | **critical** |
+| **B1** | Free time slots of each section and platform | done | Sonnet, sim | GA | - | - | - |
+| **B2** | Aspects computed again only near a change | done | Sonnet, signals | GA | - | - | - |
+| **B3** | Planner: around the plan and what is held now | done | Sonnet, sim | B1 | - | - | - |
+| **B4** | Order of trains kept, route given at its turn | done | Sonnet, signals | B3 | - | - | - |
+| **B5** | Who waits for whom, one train removed at worst | done | Sonnet, sim | B4 | - | - | - |
+| **B6** | Late trains: swap order or change platform | done | Sonnet, sim | B4 | - | - | - |
+| **GB** | GATE B: breakdowns and a bad player, none stuck | done | Gate | B2, B5, B6 | - | - | - |
 
 ### Stage C: Timetable
 
 | Task | What | Status | Stream | After | Starts | Lasts | Can wait |
 |---|---|---|---|---|---|---|---|
-| **C1** | Real frequencies of the line | **to do** | Haiku, research | nothing | 0h00 | 0h02 | 0h47 |
-| **C2** | File of services, one per line | **to do** | Sonnet, sim | GA | 0h09 | 0h02 | 0h32 |
-| **C3** | Day of traffic, a last platform for each train | **to do** | Sonnet, sim | C2, GB | 0h43 | 0h02 | **critical** |
-| **C4** | Trains in place at the hour of the start | **to do** | Sonnet, sim | C3 | 0h45 | 0h03 | **critical** |
-| **C5** | Dispatcher and planner on their own thread | **to do** | Sonnet, sim | C3 | 0h45 | 0h02 | **critical** |
-| **GC** | GATE C: a whole day, no game | **to do** | Gate | C1, C4, C5 | 0h49 | 0h13 | **critical** |
+| **C1** | Real frequencies of the line | done | Haiku, research | nothing | - | - | - |
+| **C2** | File of services, one per line | done | Sonnet, sim | GA | - | - | - |
+| **C3** | Day of traffic, a last platform for each train | done | Sonnet, sim | C2, GB | - | - | - |
+| **C4** | Trains in place at the hour of the start | done | Sonnet, sim | C3 | - | - | - |
+| **C5** | Dispatcher and planner on their own thread | done | Sonnet, sim | C3 | - | - | - |
+| **GC** | GATE C: a whole day, no game | done | Gate | C1, C4, C5 | - | - | - |
 
 ### Stage D: In the game
 
 | Task | What | Status | Stream | After | Starts | Lasts | Can wait |
 |---|---|---|---|---|---|---|---|
-| **D4** | Mockup: traffic choice in the launcher | **to do** | Orchestrator | nothing | 0h00 | 0h04 | **critical** |
-| **D1** | Traffic in the simulation of the game | **to do** | Sonnet, play | GC | 1h02 | 0h03 | **critical** |
-| **D2** | Far trains not drawn, sounds of near ones | **to do** | Sonnet, play | GC | 1h02 | 0h03 | **critical** |
-| **D3** | Commands to read and set the traffic | **to do** | Haiku, API | D1 | 1h05 | 0h01 | **critical** |
-| **D5** | Traffic choice in the launcher | **to do** | Sonnet, interface | D4, D1 | 1h05 | 0h02 | **critical** |
-| **GD** | GATE D: meet, follow and wait for trains | **to do** | Gate | D2, D3, D5 | 1h07 | 0h13 | **critical** |
+| **D1** | Traffic in the simulation of the game | done | Sonnet, play | GC | - | - | - |
+| **D2** | Far trains not drawn, sounds of near ones | done | Sonnet, play | GC | - | - | - |
+| **D3** | Commands to read and set the traffic | done | Haiku, API | D1 | - | - | - |
+| **D4** | Mockup: traffic choice in the launcher | done | Orchestrator | nothing | - | - | - |
+| **D5** | Traffic choice in the launcher | **to do** | Sonnet, interface | D4, D1 | 0h00 | 0h02 | **critical** |
+| **GD** | GATE D: meet, follow and wait for trains | **to do** | Gate | D2, D3, D5 | 0h02 | 0h13 | **critical** |
 
 ### Stage E: Live map
 
 | Task | What | Status | Stream | After | Starts | Lasts | Can wait |
 |---|---|---|---|---|---|---|---|
-| **E1** | Mockup: live map of the trains | **to do** | Orchestrator | GB | 0h43 | 0h06 | **critical** |
-| **E2** | Live map | **to do** | Sonnet, interface | E1, D1 | 1h05 | 0h04 | 0h11 |
-| **GE** | GATE E: everything together | **to do** | Gate | E2, GD | 1h20 | 0h09 | **critical** |
+| **E1** | Mockup: live map of the trains | done | Orchestrator | GB | - | - | - |
+| **E2** | Live map | **to do** | Sonnet, interface | E1, D1 | 0h00 | 0h04 | 0h11 |
+| **GE** | GATE E: everything together | **to do** | Gate | E2, GD | 0h15 | 0h09 | **critical** |
 <!-- end:tasks -->
 
 ### What is needed from the user
@@ -274,8 +292,8 @@ Times are the working time of Claude, builds included, and do not count waiting 
 <!-- generated:inputs -->
 | Input | What | Needed by | Without it |
 |---|---|---|---|
-| **U1** | Approval of the launcher mockup | D5, at 1h05 | The traffic is only set by the control API |
-| **U2** | Approval of the map mockup | E2, at 1h05 | No map: the traffic is read by the control API |
+| **U1** | Approval of the launcher mockup | D5, at 0h00 | The traffic is only set by the control API |
+| **U2** | Approval of the map mockup | E2, at 0h00 | No map: the traffic is read by the control API |
 <!-- end:inputs -->
 
 ## Updating this roadmap
