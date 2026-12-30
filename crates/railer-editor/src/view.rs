@@ -30,7 +30,9 @@ use railer_renderer::scene::Camera;
 pub const TOP_FIELD_OF_VIEW: f32 = 10_f32.to_radians();
 /// Also that of the views of a train.
 pub const USUAL_FIELD_OF_VIEW: f32 = 60_f32.to_radians();
-pub const SCALES: RangeInclusive<f64> = 0.06..=60.0;
+/// The closest one is for the 3D view: about 2 m from the camera.
+pub const SCALES: RangeInclusive<f64> = 0.002..=60.0;
+const CLOSEST_TOP_SCALE: f64 = 0.06;
 /// When something is shown from close enough to work on it, in metres per point.
 const WORKING_SCALE: f64 = 0.4;
 const LARGEST_TILTED_SCALE: f64 = 0.6;
@@ -75,7 +77,12 @@ impl Default for Viewpoint {
 
 impl Viewpoint {
     pub fn set_scale(&mut self, metres_per_point: f64) {
-        self.metres_per_point = metres_per_point.clamp(*SCALES.start(), *SCALES.end());
+        let closest = if self.is_tilted {
+            *SCALES.start()
+        } else {
+            CLOSEST_TOP_SCALE
+        };
+        self.metres_per_point = metres_per_point.clamp(closest, *SCALES.end());
     }
 
     /// `track_heading` is that of the track in the middle of the view.
@@ -85,6 +92,7 @@ impl Viewpoint {
             self.metres_per_point = self.metres_per_point.min(LARGEST_TILTED_SCALE);
         }
         self.is_tilted = is_tilted;
+        self.set_scale(self.metres_per_point);
     }
 
     pub fn orbit(&mut self, movement: Vec2) {
@@ -98,7 +106,14 @@ impl Viewpoint {
 
     /// What was at `from` on the screen comes to `to`.
     pub fn pan(&mut self, frame: &ViewFrame, from: Pos2, to: Pos2) {
-        if let Some((from, to)) = frame.ground(from).zip(frame.ground(to)) {
+        // Close to the horizon, a small movement would go very far.
+        let farthest = 50.0 * frame.viewpoint.metres_per_point * frame.focal_length;
+        let camera = plan(frame.camera.position);
+        let ground = |point| {
+            let place = frame.ground(point)?;
+            (place.distance(camera) < farthest).then_some(place)
+        };
+        if let Some((from, to)) = ground(from).zip(ground(to)) {
             let movement = from - to;
             self.centre += DVec3::new(movement.x, 0.0, -movement.y);
         }
@@ -116,6 +131,23 @@ impl Viewpoint {
             let movement = before - after;
             self.centre += DVec3::new(movement.x, 0.0, -movement.y);
         }
+    }
+
+    /// Moves the camera towards a place, or away from it. The place stays where it is on the screen, and
+    /// its distance becomes that of the middle of the view.
+    pub fn zoom_towards(&mut self, frame: &ViewFrame, factor: f64, place: DVec3) {
+        let scale = frame.scale_at(place);
+        let mut zoomed = *self;
+        zoomed.set_scale(scale * factor);
+        let change = zoomed.metres_per_point / scale;
+        // Already as close or as far as it can be.
+        if (change - 1.0) * (factor - 1.0) <= 0.0 {
+            return;
+        }
+        let camera = place + (frame.camera.position - place) * change;
+        let distance = zoomed.metres_per_point * frame.focal_length;
+        zoomed.centre = camera + frame.direction(frame.view.center()) * distance;
+        *self = zoomed;
     }
 
     /// Shows all these places at once.
@@ -309,6 +341,7 @@ impl ViewFrame {
         let direction = self.direction(point);
         let distance = (height - self.camera.position.y) / direction.y;
         let farthest = 50.0 * self.viewpoint.metres_per_point * self.focal_length;
+        let farthest = farthest.max(FARTHEST_OVERLAY);
         (distance > 0.0 && distance < farthest)
             .then(|| plan(self.camera.position + direction * distance))
     }
@@ -372,6 +405,8 @@ pub enum Tool {
     TerrainEllipse,
     TerrainPolygon,
     TerrainPath,
+    /// What is computed from a few sizes, in the scenery.
+    Structure,
 }
 
 impl Mode {
@@ -402,6 +437,7 @@ impl Mode {
             Self::Scenery => &[
                 Tool::Select,
                 Tool::Object,
+                Tool::Structure,
                 Tool::Building,
                 Tool::Platform,
                 Tool::Vegetation,
@@ -483,6 +519,12 @@ pub struct EditorView {
     /// Shows the selection, or the whole route without one. Only the interface knows the size of the
     /// view.
     pub must_frame: bool,
+    /// Shown once instead of the selection.
+    pub frame_places: Vec<DVec3>,
+    /// In place of the layers.
+    pub shows_missing_structures: bool,
+    /// The point of the selected tunnel whose size is shown. All of them without one.
+    pub tunnel_point: Option<usize>,
     pub mode: Mode,
     pub tool: Tool,
     pub panels: EditorPanels,
@@ -509,6 +551,9 @@ impl Default for EditorView {
         Self {
             viewpoint: Viewpoint::default(),
             must_frame: true,
+            frame_places: Vec::new(),
+            shows_missing_structures: false,
+            tunnel_point: None,
             mode: Mode::Track,
             tool: Tool::Select,
             panels: EditorPanels {
@@ -666,6 +711,7 @@ impl Editor {
         if elements != self.selection {
             self.view.terrain.open_effect = Some(0);
             self.view.terrain.chosen_point = None;
+            self.view.tunnel_point = None;
         }
         self.select(elements)
     }
@@ -840,5 +886,27 @@ mod tests {
             let panned = ViewFrame::new(viewpoint, screen, view);
             assert!(panned.ground(destination).unwrap().distance(place) < 0.01);
         }
+    }
+    #[test]
+    fn the_3d_view_comes_close_to_what_is_pointed() {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0));
+        let mut viewpoint = Viewpoint::default();
+        viewpoint.set_tilted(true, None);
+        // Far above the plane of the middle of the view, like a deck or a hill.
+        let place = DVec3::new(30.0, 25.0, 10.0);
+        let pointer = ViewFrame::new(viewpoint, screen, screen).project(place);
+        for _ in 0..60 {
+            let frame = ViewFrame::new(viewpoint, screen, screen);
+            viewpoint.zoom_towards(&frame, 0.85, place);
+        }
+        let frame = ViewFrame::new(viewpoint, screen, screen);
+        let distance = frame.camera.position.distance(place);
+        assert!((1.5..3.0).contains(&distance), "{distance}");
+        assert!(frame.camera.position.y > place.y);
+        let moved = frame.project(place).unwrap().distance(pointer.unwrap());
+        assert!(moved < 0.1, "{moved}");
+
+        viewpoint.set_tilted(false, None);
+        assert_eq!(viewpoint.metres_per_point, CLOSEST_TOP_SCALE);
     }
 }

@@ -23,22 +23,21 @@ Shapes and dimensions of each type come from photos of real ones, as for every m
 - Road: `Road` in `terrain/paving.rs` has the centre line (`x`, `z` in the world) and the width. The import leaves out roads on bridges: a road over the line has none there yet.
 - Compute the crossing point, the signed skew and the two edges of the road. Then build in that frame: abutments and openings follow the road below, deck edges follow the track above, and the opposite for a road over the line.
 - Never mirror to fix an angle. Test skews of both signs.
-- Stored parameters only hold what the data cannot tell: type, material, railing, piers, and corrections made by hand. What can be computed is not stored.
+- A structure is a `PlacedObject` with a `structure` (`railer-sim/src/format/structure.rs`): its angles and sizes are stored in its own axes, so that building it needs neither the track nor the roads. `structures/fitting.rs` computes them from both, and must be run again when the track moves.
+- Nothing is generated where no object says so. The fitting keeps away from landmarks placed by hand.
 - Impossible parameters (negative opening, deck lower than the wire) give an error with the place, not a broken mesh.
 
 ## 2. One structure, few meshes
 
-`MeshBuilder` (`track_mesh.rs`) already puts all triangles of one material in one part. Use one builder per structure.
+`Shape` (`structures/shape.rs`) puts all triangles of one material in one part. Use one `Shape` per node, and `Way` (`structures/way.rs`) for all that follows a path: it slides each point along the path, so that ends can have any angle while edges stay parallel.
 
-- **One mesh for the structure, one for its railings.** One part per material, 8 materials at most.
+- **One mesh for the structure, one for its railings.** One part per material, 11 materials at most.
 - A separate object only if it **moves** (barrier arm), **repeats identically** as a model (light, hut), or must be hidden on its own. A bar, a post or a slab is never an object.
-- Structures longer than 100 m are cut in chunks along their length, as platforms are.
-- Materials are `static`: the builder compares them by address, so a material made on the fly makes a new part each time.
-- Textures are the shared tiling ones of `SURFACE_NAMES`. No texture file per structure.
+- Materials are in `structures/materials.rs`, under names that `content/surfaces.ron` knows: that file gives their relief. No texture file per structure.
 
 ## 3. Sweep profiles, do not stack boxes
 
-Follow `platform_mesh.rs`: a cross-section is a list of points with a material for each side, computed at each step, and quads join two sections.
+`Way::sweep` takes a cross-section: a list of points with a material for each side.
 
 | Part | Shape |
 |---|---|
@@ -53,10 +52,16 @@ Follow `platform_mesh.rs`: a cross-section is a list of points with a material f
 - **No hidden faces**: nothing inside another solid, against the ground, or between two parts that touch.
 - **No overlapping faces in the same plane**, also against the ballast, the road, the terrain and nearby models: they flicker. Stop one face at the other, or keep them 1 cm apart or more.
 - Edges close to the camera get a chamfer of 1 to 2 cm, as one strip of quads in the sweep: a perfectly sharp concrete edge catches no light. Not on railings or far levels.
-- `add_quad` gives a flat normal, right for concrete. Round parts need `add_triangles` with smooth normals.
-- `add_box` has **no underside**. Under a deck, the underside is what is seen from the road: do not use it there.
-- Texture coordinates are metres on the surface (`add_mapped_quad`), continuous along the sweep. Remove whole periods of the texture at the start, for precision.
-- Positions are `f64` in the world; the builder makes them relative to its origin. Put the origin at the structure.
+- `Shape::face` takes the side it is seen from, so the order of its corners does not matter. It only takes convex outlines. `cylinder` has smooth normals.
+- The relief of the materials follows the position in the node. Texture coordinates are only for the sheets below.
+
+### Weathered walls
+
+TextureCraft paints one sheet per wall material, shared by every structure (`assets/cad/weathering/paint_sheets.py`), and the upright faces of concrete, stone, rubble and brick take it by themselves. A sheet starts at the top of the wall, so that the dirt runs down from there: call `way.weather(shape, top, wall height)` once, then `shape.weather_from(...)` before each part with another top. Sheets are in `content-packs/materials/structures`; without them, walls have a plain colour. Roads have a sheet too (`crossing_road`), centred on their middle line, which every upper face of `ROAD` takes. For a new wall material: a sheet in the script, a `wall(...)` in `materials.rs`, and `<name>_painted` in `content/surfaces.ron`.
+
+### Ground and roads
+
+A road that is a flat slab with straight sides looks like a toy. Give it a crown, an edge cut unevenly (`chance` in `crossing.rs`, never a random generator: the mesh must stay the same), a verge that goes down below the ground, and its markings.
 
 ## 4. Levels of detail and budget
 
@@ -72,21 +77,28 @@ Triangles, all materials together, for one ordinary structure:
 
 | Structure | Level 0 | Level 1 | Level 2 |
 |---|---|---|---|
-| Bridge under the line | 1500 | 500 | 200 |
-| Bridge over the line | 4000 | 800 | 300 |
-| Level crossing surface | 2000 | 800 | 400 |
+| Small bridge under the line | 500 | 400 | 200 |
+| Viaduct, long bridge | 3700 | 1800 | 700 |
+| Bridge over the line | 3000 | 1000 | 400 |
+| Level crossing | 2300 | 1100 | 650 |
 
-They come from the models in use (936, 2564 and 1424 triangles at level 0), with some room. A structure over its budget usually has hidden faces or boxes: look for them before raising the number.
+The limits of the test are in `structures/tests.rs`. A structure over its budget usually has hidden faces or boxes: look for them before raising the number.
 
-`StaticMesh` has no levels of detail: models have them through their `_LOD1` and `_LOD2` nodes. The first generator has to settle how a generated mesh changes level.
+`ModelData::of_structure` in `railer-renderer` turns the nodes into a model, which changes level like any other.
 
 ## 5. What else has to know about it
 
-Several places recognise a structure by the **end of its model name** (`level_crossing`, `_road_bridge`). A generated one has no model name, so each of them must be given its position another way:
+The name of the model of a generated structure starts with `generated/` and ends with what it is (`Structure::model_ending`). Several places know a structure by this **ending**, so a new kind needs the right one:
 
-- `railer-scenery/src/track_mesh.rs`: masts kept away from crossings, wires lowered under road bridges.
-- `railer-renderer/src/level_crossings.rs`: arms and lights. `LevelCrossing::new` in `railer-sim` only needs both ends of the road.
+- `railer-scenery/src/track_mesh.rs`: masts kept away from `level_crossing`, wires lowered under `_road_bridge`.
+- `railer-renderer/src/level_crossings.rs`: arms (nodes named `half_barrier...`, drawn raised) and lights (material `crossing_lamp_red`).
 - `railer-editor/src/drawing.rs`: redraws when an object moves.
+
+Walls take the scans of `assets/materials/masonry.py`, whose size is in `materials.rs` (`tile`). A new one needs both, a row in `Masonry` and in the panel, and its `.painted` file in `content-packs/materials/structures`, which is not in git.
+
+Tunnels (`structures/tunnel.rs`, `fitting/tunnel.rs`) have one node for each 40 m, and only their inside. The lining of a mouth and a tunnel share `outline`, so that they join without a gap: change it for both.
+
+A new kind also needs, in the editor: its fit in `Fitter::fit`, its lines and handles in `railer-editor/src/structures.rs`, its panel in `structure_properties.rs`, its entry in `STRUCTURE_KINDS`, and its state in `docs/ui-mockups/editor-structures.html`.
 
 Also check the ground under and around it, the water, the vegetation, and the tracks marked `StructureKind::Bridge`. `grep` for the endings again: this list can be out of date.
 
@@ -94,17 +106,14 @@ Generation runs on the processor, off the window thread, when the area loads. It
 
 ## 6. Checks
 
-Write one test helper with the first generator, and use it for all. It takes a `StaticMesh` and fails on:
+Add each new kind or hard case to `structures/samples.rs`. The test `every_sample_is_clean_closed_and_light` then checks every level of it: normals, faces without area, faces that overlap in the same plane, holes seen from around, triangles and materials.
 
-- a position or normal that is not finite, a normal that is not of length 1 or is opposite to the winding;
-- a triangle without area;
-- two triangles in the same plane, facing the same way, that overlap (the idea is in `assets/cad/shared/trim_overlaps.py`);
-- an open edge, except where the generator says that a face is hidden on purpose;
-- more triangles or parts than the budget.
+```sh
+cargo test -p railer-scenery --lib structures
+cargo run -p railer-scenery --example draw_structures -- build/structures [part of a name]
+```
 
-Run it in **one** test over a table of cases: skew 0, 30 and -55 degrees; narrow and wide road; one, two and four tracks; canted curve; shortest and longest span; each level. Also check the clearances: deck above the contact wire, abutments outside the road, panels clear of the rails.
-
-Then look at it once, in the big test pass and on the test route: from the cab, from the road below, along the railing, and from far away. Compare with photos. Numbers do not see an ugly bridge.
+The second one makes pictures without the game nor the graphics card, in seconds: **look at them**, a clean mesh can be an ugly bridge. Magenta is the back of a face, so a hole. Compare with photos, and look in the game only once, at the end.
 
 ## Before saying it is done
 
@@ -113,4 +122,4 @@ Then look at it once, in the big test pass and on the test route: from the cab, 
 - [ ] No hidden face, no overlap, underside present where it is seen
 - [ ] Each level within budget
 - [ ] Wires, masts, barriers, terrain and editor know about it
-- [ ] Test table green, compared with photos in the game
+- [ ] Sample added, test green, pictures looked at, compared with photos

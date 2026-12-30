@@ -1,6 +1,6 @@
 # Ground, track and surface materials: references
 
-Every texture and stone here is drawn by `generate.py`, with `surfaces.py` for the trains and the buildings, without any photo or third-party texture. The only exceptions are the grounds of fields and woods, made by `library.py` from CC0 scans: see [Scanned grounds](#scanned-grounds). The photos below were opened on 27 December 2026 and are for looking only.
+Every texture and stone here is drawn by `generate.py`, with `surfaces.py` for the trains and the buildings, without any photo or third-party texture. The only exceptions come from CC0 scans: the grounds of fields and woods, made by `library.py` (see [Scanned grounds](#scanned-grounds)), and the walls of the generated structures, made by `masonry.py` (see [Scanned walls](#scanned-walls)). The photos below were opened on 27 December 2026 and are for looking only.
 
 ## Track
 
@@ -113,3 +113,18 @@ The Poly Haven and ambientCG scans are CC0. They were only looked at, like the p
 ## Missing
 
 Close photos of the fastenings, of a switch at Sète and of the salt marsh ground, the seats, the floor and the desk of the Z 27500, and one evenly lit photo of each surface with a ruler (see section 5 of the survey).
+
+## Scanned walls
+
+Used under CC0 1.0. `masonry.py` downloads them once into `build/material_sources/`, and makes sheets of four repetitions by two where no part comes back in a line. Average colours are **estimated**. The size is that of a sheet, along then up: some are larger than the real wall, so that their stones suit a structure of the railway.
+
+| Sheet | Size | Scan, Poly Haven |
+|---|---|---|
+| `masonry_concrete` | 8 x 4 m | [Concrete Layers 02](https://polyhaven.com/a/concrete_layers_02) |
+| `masonry_shotcrete` | 8 x 4 m | [Rough Concrete](https://polyhaven.com/a/rough_concrete), enlarged |
+| `masonry_cut_stone` | 12 x 6 m | [Sandstone Blocks 05](https://polyhaven.com/a/sandstone_blocks_05) |
+| `masonry_rubble` | 9.2 x 4.6 m | [Rock Wall 04](https://polyhaven.com/a/rock_wall_04) |
+| `masonry_rock_blocks` | 12 x 6 m | [Japanese Stone Wall](https://polyhaven.com/a/japanese_stone_wall), enlarged |
+| `masonry_brick` | 12 x 6 m | [Brick Wall 006](https://polyhaven.com/a/brick_wall_006) |
+| `masonry_dark_brick` | 12 x 6 m | [Brick Wall 001](https://polyhaven.com/a/brick_wall_001) |
+| `masonry_rock` | 16 x 8 m | [Rock Face 03](https://polyhaven.com/a/rock_face_03), enlarged |

@@ -9,6 +9,7 @@ use super::fields::{FieldEdit, Fields, PANEL_HEADER_HEIGHT, show_panel_header};
 use super::names::title;
 use super::scenery_properties::{show_scenery, show_source_feature};
 use super::signal_properties::{show_sign, show_signal};
+use super::structure_properties::show_bridges;
 use super::terrain_properties::{self, show_terrain_group, show_terrain_layers};
 use super::test_drive::TestChoice;
 use super::track_properties::{
@@ -198,6 +199,14 @@ fn show_several(fields: &mut Fields<'_>, run: &mut EditorRun<'_>, elements: &[El
             run.select(vec![element.clone()]);
         }
     }
+    let objects: Vec<_> = elements
+        .iter()
+        .filter_map(|element| match element {
+            ElementId::Scenery(id) => Some(*id),
+            _ => None,
+        })
+        .collect();
+    show_bridges(fields, run, &objects);
     fields.show_rule();
     fields.show_heading("For all");
 

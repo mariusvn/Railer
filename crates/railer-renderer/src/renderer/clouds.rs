@@ -1,5 +1,6 @@
 //! A layer of clouds over the sky. Their shadow is in shaders/weather_model.wgsl, with their map.
 
+use super::depth_attachment;
 use super::fullscreen_pass::update_attachment;
 use super::passes::{COLOR_FORMAT, DEPTH_FORMAT};
 
@@ -54,11 +55,9 @@ pub fn encode_clouds(
     let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("clouds"),
         color_attachments: &[Some(update_attachment(color))],
-        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-            view: depth,
-            depth_ops: None,
-            stencil_ops: None,
-        }),
+        // The pipeline writes no depth. But wgpu stores even a read-only one at the end of the pass, and
+        // then does not wait for it before the next image: a hazard for Vulkan.
+        depth_stencil_attachment: Some(depth_attachment(depth, wgpu::LoadOp::Load)),
         timestamp_writes,
         ..Default::default()
     });

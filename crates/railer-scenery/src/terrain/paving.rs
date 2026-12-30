@@ -142,6 +142,12 @@ fn touches(points: &[DVec2], low: DVec2, high: DVec2) -> bool {
 }
 
 impl Paving {
+    /// Those of every source.
+    pub fn all_roads(&self) -> Vec<Road> {
+        let sources = self.sources.values();
+        sources.flat_map(|source| &source.roads).cloned().collect()
+    }
+
     /// Replaces what this source gave in a box.
     pub fn replace(&mut self, id: String, low: DVec2, high: DVec2, new: PavedSource) {
         let known = self.sources.entry(id).or_default();

@@ -1,4 +1,4 @@
-//! Terrain layers made and moved with the mouse and the keyboard, through the whole interface of the
+//! Terrain layers and structures made and moved with the mouse and the keyboard, through the whole interface of the
 //! editor but without a window.
 
 use std::sync::Arc;
@@ -6,15 +6,24 @@ use std::sync::Arc;
 use egui::{
     Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Theme, pos2, vec2,
 };
+use railer_scenery::structures::fitting::FittedKind;
+use railer_scenery::structures::fitting::tunnel::joints_of;
+use railer_sim::format::scenery::{PlacedObject, SceneryId};
+use railer_sim::format::structure::{Structure, TunnelShape, TunnelSize};
 use railer_sim::format::terrain_layers::{
     HeightChange, TerrainEffectKind, TerrainLayer, TerrainShape,
 };
+use railer_sim::format::track::StructureKind;
 
-use glam::DVec2;
+use glam::{DVec2, DVec3};
+use railer_editor::commands::EditCommand;
+use railer_editor::elements::ElementId;
+use railer_editor::structures::{StructureAxes, StructureHandle, handles};
 use railer_editor::test_support::{TemporaryFolders, open_sample_editor};
 use railer_editor::view::{self, EditorAction, Mode};
 use railer_editor::{ApplyRequest, Editor, survey};
 
+use super::tool_row::STRUCTURE_KINDS;
 use super::*;
 
 const SIZE: egui::Vec2 = vec2(1600.0, 900.0);
@@ -419,4 +428,179 @@ fn a_path_is_selected_by_a_click_on_its_width_in_the_3d_view() {
     let place = desk.view_frame().project(survey::world(beside, ground));
     desk.click(place.unwrap());
     assert_eq!(desk.editor.selection(), [path]);
+}
+
+#[test]
+fn a_bridge_is_placed_resized_and_deleted_with_the_mouse() {
+    let folders = TemporaryFolders::new("structure gestures");
+    let mut desk = Desk::new(&folders);
+    let survey = desk.editor.survey();
+    let (_, segment) = survey
+        .track
+        .segments()
+        .max_by(|first, second| first.1.length().total_cmp(&second.1.length()))
+        .unwrap();
+    let pose = segment.pose_at(segment.length() / 2.0);
+    desk.editor.view.choose_mode(Mode::Scenery);
+    desk.editor.view.viewpoint.centre = pose.position;
+    desk.editor.view.viewpoint.set_scale(0.1);
+    while desk.editor.found_structures().is_none() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let structure_count = desk.editor.content().track.structures.len();
+
+    desk.key(Key::S, Modifiers::NONE);
+    desk.click(MIDDLE);
+    let bridge = |desk: &Desk| {
+        let objects = &desk.editor.content().scenery.objects;
+        let mut generated = objects.iter().filter_map(|object| object.structure.clone());
+        match generated.next().as_deref() {
+            Some(Structure::Bridge(bridge)) => bridge.clone(),
+            other => panic!("expected a bridge, got {other:?}"),
+        }
+    };
+    let length = bridge(&desk).length();
+    // The track is on a bridge there too, or the ground would stay in the opening.
+    assert!(desk.editor.content().track.structures.len() > structure_count);
+
+    desk.key(Key::V, Modifiers::NONE);
+    let frame = desk.view_frame();
+    let forward = pose.forward();
+    let end = frame
+        .project(pose.position + forward * length / 2.0)
+        .unwrap();
+    let farther = frame
+        .project(pose.position + forward * (length / 2.0 + 4.0))
+        .unwrap();
+    desk.drag(end, farther);
+    assert!((bridge(&desk).length() - length - 4.0).abs() < 0.5);
+
+    desk.key(Key::Delete, Modifiers::NONE);
+    let objects = &desk.editor.content().scenery.objects;
+    assert!(objects.iter().all(|object| object.structure.is_none()));
+}
+
+#[test]
+fn a_tunnel_drawn_along_the_track_joins_its_mouth_and_follows_it() {
+    let folders = TemporaryFolders::new("tunnel gestures");
+    let mut desk = Desk::new(&folders);
+    let survey = Arc::clone(desk.editor.survey());
+    let (_, segment) = survey
+        .track
+        .segments()
+        .max_by(|first, second| first.1.length().total_cmp(&second.1.length()))
+        .unwrap();
+    let pose = segment.pose_at(segment.length() / 2.0);
+    let along = |metres: f64| segment.pose_at(segment.length() / 2.0 + metres).position;
+    desk.editor.view.choose_mode(Mode::Scenery);
+    desk.editor.view.viewpoint.centre = pose.position;
+    desk.editor.view.viewpoint.set_scale(0.25);
+    while desk.editor.found_structures().is_none() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let structures = |desk: &Desk| -> Vec<Arc<PlacedObject>> {
+        let objects = desk.editor.content().scenery.objects.iter();
+        objects
+            .filter(|object| object.structure.is_some())
+            .cloned()
+            .collect()
+    };
+    let choose = |desk: &mut Desk, kind: FittedKind| {
+        let index = STRUCTURE_KINDS.iter().position(|known| *known == kind);
+        desk.interface.map.options.structure_kind = index.unwrap();
+    };
+
+    desk.key(Key::S, Modifiers::NONE);
+    choose(&mut desk, FittedKind::TunnelPortal);
+    let frame = desk.view_frame();
+    desk.click(frame.project(along(-60.0)).unwrap());
+    let mouth = structures(&desk)[0].clone();
+    let joint = joints_of(&mouth)[0].place;
+
+    desk.key(Key::S, Modifiers::NONE);
+    choose(&mut desk, FittedKind::Tunnel);
+    let from = joint + (along(1.0) - along(0.0)) * 4.0;
+    let ends = [from, along(60.0)].map(|place| frame.project(place).unwrap());
+    desk.drag(ends[0], ends[1]);
+    let tunnel_of = |object: &PlacedObject| match object.structure.as_deref() {
+        Some(Structure::Tunnel(tunnel)) => tunnel.clone(),
+        other => panic!("expected a tunnel, got {other:?}"),
+    };
+    let object = structures(&desk)[1].clone();
+    assert!(tunnel_of(&object).length() > 80.0);
+    let near = |object: &PlacedObject, place: DVec3| {
+        let joints = joints_of(object);
+        joints
+            .iter()
+            .position(|joint| joint.place.distance(place) < 0.01)
+    };
+    let end = near(&object, joint).expect("the tunnel starts at the end of the lining");
+    let inside = |desk: &Desk| {
+        let sections = desk.editor.content().track.structures.clone();
+        let tunnels = sections
+            .into_iter()
+            .filter(|section| section.kind == StructureKind::Tunnel);
+        tunnels
+            .map(|section| section.end_distance - section.start_distance)
+            .sum::<f64>()
+    };
+    // With the lining of the mouth.
+    assert!(inside(&desk) > 100.0, "{}", inside(&desk));
+
+    // A wider mouth widens the end that touches it, and not the other one.
+    let Some(Structure::TunnelPortal(portal)) = mouth.structure.as_deref() else {
+        panic!("expected a mouth");
+    };
+    let mut wider = portal.clone();
+    (wider.shape, wider.width) = (TunnelShape::Square, 20.0);
+    wider.lining_end = Some(TunnelSize {
+        width: 12.0,
+        height: 8.0,
+        offset: 0.5,
+    });
+    let command = EditCommand::ChangeStructure {
+        object: mouth.id,
+        structure: Box::new(Structure::TunnelPortal(wider)),
+        position: None,
+        altitude: None,
+        heading_degrees: None,
+    };
+    let request = ApplyRequest {
+        commands: vec![command],
+        name: None,
+        gesture: None,
+    };
+    desk.editor.apply(&request).unwrap();
+    let tunnel = tunnel_of(&structures(&desk)[1]);
+    let widths = [
+        tunnel.points[0].size.width,
+        tunnel.points[tunnel.points.len() - 1].size.width,
+    ];
+    assert_eq!(widths[end], 12.0);
+    assert!(widths[1 - end] < 10.0);
+    assert_eq!(tunnel.shape, TunnelShape::Square);
+
+    // The free end goes farther along the track, and the joint does not move.
+    desk.editor
+        .select(vec![ElementId::Scenery(object.id)])
+        .unwrap();
+    desk.key(Key::V, Modifiers::NONE);
+    let handle = structure_handles_of(&desk, object.id, StructureHandle::End(1 - end));
+    let farther = handle + (along(1.0) - along(0.0)) * 20.0;
+    let places = [handle, farther].map(|place| frame.project(place).unwrap());
+    let old_length = tunnel.length();
+    desk.drag(places[0], places[1]);
+    let object = &structures(&desk)[1];
+    let length = tunnel_of(object).length();
+    assert!((length - old_length - 20.0).abs() < 1.0, "{length}");
+    assert!(near(object, joint).is_some());
+}
+
+fn structure_handles_of(desk: &Desk, id: SceneryId, handle: StructureHandle) -> DVec3 {
+    let objects = &desk.editor.content().scenery.objects;
+    let object = objects.iter().find(|object| object.id == id).unwrap();
+    let axes = StructureAxes::of(object, |_| 0.0);
+    let all = handles(object.structure.as_ref().unwrap());
+    let place = all.iter().find(|(known, _)| *known == handle).unwrap().1;
+    axes.world(place)
 }

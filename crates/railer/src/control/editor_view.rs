@@ -22,7 +22,7 @@ pub static EDITOR_VIEW_COMMANDS: &[Command] = &[Command {
     method: "POST",
     path: "/editor/view",
     query_parameters: &[],
-    description: "Changes what the interface of the editor shows, and describes it. Fields, all optional ({} only describes): mode (track, profile, terrain, scenery), tool (select, draw, parallel, switch, cut, signal, sign, gradient_point, bridge, tunnel, object, building, platform, vegetation, catenary, terrain_rectangle, terrain_ellipse, terrain_polygon, terrain_path, among those of the mode), view (top, 3d), centre ([east, north]), metres_per_point, heading_degrees and tilt_degrees (of the 3D view), frame (true shows the selection, or the whole route), layers, properties, problems, profile (true or false for each panel), profile_range ([start, end] in metres along its line), follow_view, vertical_scale (0 for the largest that fits), earth_moved (colours of the terrain function), current_layer, problem (its number in /editor/problems, from 0), window (none, menu, open_route, leave, import, import_result, test_drive), and for the selected terrain layer: open_effect (number of the effect whose settings are open, -1 for none), chosen_point (of its path, -1 for none), shows_paint (painted places drawn over the photo).",
+    description: "Changes what the interface of the editor shows, and describes it. Fields, all optional ({} only describes): mode (track, profile, terrain, scenery), tool (select, draw, parallel, switch, cut, signal, sign, gradient_point, bridge, tunnel, object, structure, building, platform, vegetation, catenary, terrain_rectangle, terrain_ellipse, terrain_polygon, terrain_path, among those of the mode), view (top, 3d), centre ([east, north]), metres_per_point, heading_degrees and tilt_degrees (of the 3D view), frame (true shows the selection, or the whole route), layers, properties, problems, profile (true or false for each panel), profile_range ([start, end] in metres along its line), follow_view, vertical_scale (0 for the largest that fits), earth_moved (colours of the terrain function), missing_structures (true lists them in place of the layers, in the scenery function), current_layer, problem (its number in /editor/problems, from 0), window (none, menu, open_route, leave, import, import_result, test_drive), and for the selected terrain layer: open_effect (number of the effect whose settings are open, -1 for none), chosen_point (of its path, -1 for none), shows_paint (painted places drawn over the photo).",
     example_arguments: r#"-d '{"mode":"profile","view":"top","problem":0}'"#,
     handler: change_view,
 }];
@@ -53,6 +53,7 @@ struct ViewRequest {
     open_effect: Option<i64>,
     chosen_point: Option<i64>,
     shows_paint: Option<bool>,
+    missing_structures: Option<bool>,
 }
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq)]
@@ -140,6 +141,10 @@ fn change_view(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
         (&mut view.panels.problems, request.problems),
         (&mut view.panels.profile, request.profile),
         (&mut view.shows_earth_moved, request.earth_moved),
+        (
+            &mut view.shows_missing_structures,
+            request.missing_structures,
+        ),
         (&mut view.profile.is_following, request.follow_view),
     ] {
         *is_open = new.unwrap_or(*is_open);
@@ -175,13 +180,14 @@ fn change_viewpoint(editor: &mut Editor, request: &ViewRequest) {
         let centre = DVec2::from_array(centre);
         editor.view.viewpoint.centre = world(centre, height_of_ground(editor, centre));
     }
-    if let Some(scale) = request.metres_per_point {
-        editor.view.viewpoint.set_scale(scale);
-    }
     if let Some(name) = request.view {
         let heading = track_heading(&Overlay::new(editor), &editor.view);
         let is_tilted = name == ViewName::Tilted;
         editor.view.viewpoint.set_tilted(is_tilted, heading);
+    }
+    // The closest one depends on the view.
+    if let Some(scale) = request.metres_per_point {
+        editor.view.viewpoint.set_scale(scale);
     }
     if let Some(heading) = request.heading_degrees {
         editor.view.viewpoint.heading = heading.to_radians();
@@ -208,6 +214,7 @@ fn describe_view(editor: &Editor) -> Value {
             "panels": view.panels,
             "profile": view.profile,
             "earth_moved": view.shows_earth_moved,
+            "missing_structures": view.shows_missing_structures,
             "current_layer": view.current_layer,
             "shown_problem": view.shown_problem.as_ref().map(|problem| &problem.text),
             "window": view.window,

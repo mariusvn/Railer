@@ -1,12 +1,15 @@
 //! Sends the textures of the models to the graphics card. Any thread can do it: they are the slowest part
 //! of a model to send, and only the rest is left to the thread of the frames.
 
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::Renderer;
 use super::material_textures::{MaterialUploader, UploadedTextures};
 use super::model::ModelData;
 use super::painted_textures::PaintedTextures;
+use super::structure_model::SHARED_SHEETS;
 use crate::scene::ModelId;
 
 /// Takes the models that the game reads, wherever they are read.
@@ -34,7 +37,12 @@ impl ModelNames {
 pub struct ModelUploader {
     pub(super) names: ModelNames,
     pub(super) materials: MaterialUploader,
+    pub(super) shared_sheets: SharedSheets,
 }
+
+/// Painted textures that many models share, once each on the graphics card.
+#[derive(Clone, Default)]
+pub struct SharedSheets(Arc<Mutex<HashMap<PathBuf, [wgpu::Texture; 2]>>>);
 
 /// Shown by `Renderer::show_model`.
 pub struct UploadedModel {
@@ -50,15 +58,31 @@ impl ModelUploader {
         self.names.reserve(&model.summary.identifier)
     }
 
+    fn upload_painted(&self, path: &Path) -> anyhow::Result<[wgpu::Texture; 2]> {
+        let upload = || self.materials.upload_painted(&PaintedTextures::read(path)?);
+        if !path.starts_with(SHARED_SHEETS) {
+            return upload();
+        }
+        let mut sheets = self
+            .shared_sheets
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(known) = sheets.get(path) {
+            return Ok(known.clone());
+        }
+        let textures = upload()?;
+        sheets.insert(path.to_owned(), textures.clone());
+        Ok(textures)
+    }
+
     /// Also reads its images.
     pub fn upload(&self, mut data: ModelData) -> anyhow::Result<UploadedModel> {
         let mut textures = Vec::with_capacity(data.materials.len());
         for (index, material) in data.materials.iter_mut().enumerate() {
             let mut uploaded = UploadedTextures::default();
             if let Some(painted) = material.painted.take() {
-                let painted = PaintedTextures::read(&painted)
-                    .and_then(|painted| self.materials.upload_painted(&painted));
-                match painted {
+                match self.upload_painted(&painted) {
                     Ok(painted) => {
                         uploaded.painted = Some(painted);
                         material.become_painted();

@@ -7,6 +7,7 @@ use std::thread;
 use glam::{DQuat, DVec2, DVec3};
 use railer_sim::format::imported_scenery::rounded;
 use railer_sim::format::scenery::{GeneratedBuilding, ObjectHeight, PlacedObject};
+use railer_sim::format::structure::{Carried, Structure};
 use railer_sim::format::track::{NodeKind, SegmentEnd, SegmentId, StructureKind};
 use railer_sim::track::TrackPose;
 use serde::Serialize;
@@ -16,6 +17,7 @@ use super::document::RouteContent;
 use super::elements::ElementId;
 use super::layers::Layers;
 use super::signals::{Network, destination_name, leaving_by, signal_name};
+use super::structures::{StructureAxes, WIRE_CLEARANCE, road_height, set_road_height};
 use super::survey::{Survey, area_of, clip, distance_to_outline, nearest_on_line, plan, world};
 
 /// What `railer_sim::track::Track` accepts between two connected segments.
@@ -110,7 +112,8 @@ pub type ModelBoxes = BTreeMap<String, [[f32; 3]; 2]>;
 pub type ProblemKey = (u64, u64);
 
 struct Search {
-    key: ProblemKey,
+    /// Nothing once a model came that it does not know.
+    key: Option<ProblemKey>,
     receiver: mpsc::Receiver<Vec<Problem>>,
 }
 
@@ -122,8 +125,10 @@ impl ProblemFinder {
     /// To be told once for each placed model.
     pub fn set_model_box(&mut self, model: &str, minimum: [f32; 3], maximum: [f32; 3]) {
         Arc::make_mut(&mut self.model_boxes).insert(model.to_owned(), [minimum, maximum]);
-        // The current search does not know it.
-        self.search = None;
+        // The current search goes on: another one beside it for each new model would fill the processor.
+        if let Some(search) = &mut self.search {
+            search.key = None;
+        }
         self.found_key = None;
     }
 
@@ -133,11 +138,11 @@ impl ProblemFinder {
             match search.receiver.try_recv() {
                 Ok(problems) => {
                     self.problems = problems;
-                    self.found_key = Some(search.key);
+                    self.found_key = search.key;
                 }
                 Err(mpsc::TryRecvError::Empty) => return,
                 // It panicked, and would again.
-                Err(mpsc::TryRecvError::Disconnected) => self.found_key = Some(search.key),
+                Err(mpsc::TryRecvError::Disconnected) => self.found_key = Some(key),
             }
             self.search = None;
         }
@@ -146,6 +151,7 @@ impl ProblemFinder {
             let (content, layers) = (content.clone(), layers.without_saved_ground());
             let model_boxes = Arc::clone(&self.model_boxes);
             thread::spawn(move || sender.send(find_problems(&content, &layers, &model_boxes)));
+            let key = Some(key);
             self.search = Some(Search { key, receiver });
         }
     }
@@ -158,7 +164,7 @@ impl ProblemFinder {
                 Ok(problems) => self.problems = problems,
                 Err(error) => log::error!("the search for problems stopped: {error}"),
             }
-            self.found_key = Some(search.key);
+            self.found_key = search.key;
             self.search = None;
             self.update(key, content, layers);
         }
@@ -194,6 +200,7 @@ pub fn find_problems(
     finder.check_gradients();
     finder.check_signals();
     finder.check_models(model_boxes);
+    finder.check_structures();
     let mut problems = finder.problems;
     problems.sort_by(|first, second| {
         let place = |problem: &Problem| problem.kilometre_point.unwrap_or(f64::INFINITY);
@@ -631,7 +638,9 @@ impl Finder<'_> {
                 obstacles.push((building.id, "Building", position, fix));
             }
         }
-        for object in &scenery.objects {
+        // A structure is made for the track that it meets.
+        let placed = scenery.objects.iter();
+        for object in placed.filter(|object| object.structure.is_none()) {
             let object_position = DVec2::from_array(object.position);
             let touched = places_near(&[object.position]).find(|place| {
                 let is_above = match object.height {
@@ -660,6 +669,45 @@ impl Finder<'_> {
         }
     }
 
+    /// Bridges over the line that the wires would touch.
+    fn check_structures(&mut self) {
+        let content = self.content;
+        for object in &content.scenery.objects {
+            let Some(Structure::Bridge(bridge)) = object.structure.as_deref() else {
+                continue;
+            };
+            if matches!(bridge.carries, Carried::Track) {
+                continue;
+            }
+            let height = road_height(bridge);
+            let missing = WIRE_CLEARANCE - (height - bridge.depth);
+            if missing < 0.005 {
+                continue;
+            }
+            let mut raised = bridge.clone();
+            // A centimetre more than the least, which is rounded in the fields.
+            let new_height = ((height + missing) * 100.0).ceil() / 100.0;
+            set_road_height(&mut raised, new_height);
+            let axes = StructureAxes::of(object, |_| 0.0);
+            self.add(
+                Severity::Error,
+                axes.origin,
+                ElementId::Scenery(object.id),
+                format!("Bridge {missing:.1} m too low for the wires"),
+                Some(ProposedFix {
+                    title: format!("Raise it to {new_height:.2} m"),
+                    command: EditCommand::ChangeStructure {
+                        object: object.id,
+                        structure: Box::new(Structure::Bridge(raised)),
+                        position: None,
+                        altitude: None,
+                        heading_degrees: None,
+                    },
+                }),
+            );
+        }
+    }
+
     /// Imported buildings that a placed model replaces.
     fn check_models(&mut self, model_boxes: &ModelBoxes) {
         let content = self.content;
@@ -675,7 +723,9 @@ impl Finder<'_> {
                 (&**building, footprint, bounds)
             })
             .collect();
-        for object in &scenery.objects {
+        // A bridge goes over what is around it.
+        let placed = scenery.objects.iter();
+        for object in placed.filter(|object| object.structure.is_none()) {
             let Some(model_box) = model_boxes.get(&object.model) else {
                 continue;
             };
@@ -883,4 +933,24 @@ fn point_along(line: &[DVec2], distance: f64) -> Option<DVec2> {
         start += length;
     }
     line.last().copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_model_does_not_start_a_second_search_beside_the_first() {
+        let (_sender, receiver) = mpsc::channel();
+        let mut finder = ProblemFinder {
+            search: Some(Search {
+                key: Some((1, 1)),
+                receiver,
+            }),
+            ..ProblemFinder::default()
+        };
+        finder.set_model_box("shed", [0.0; 3], [1.0; 3]);
+        // Its result will be out of date, but it must end before the next one starts.
+        assert!(finder.search.is_some_and(|search| search.key.is_none()));
+    }
 }

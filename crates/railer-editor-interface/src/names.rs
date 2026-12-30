@@ -13,6 +13,7 @@ use railer_editor::Editor;
 use railer_editor::elements::ElementId;
 use railer_editor::overlay::thousands;
 use railer_editor::signals::signal_name;
+use railer_editor::structures::{kind_of, kind_title};
 
 /// Those that can be painted, in the order of the list to choose from.
 pub const GROUND_MATERIALS: [GroundMaterial; 11] = [
@@ -152,7 +153,10 @@ fn scenery_title(editor: &Editor, id: SceneryId) -> String {
         return layer.name.clone();
     }
     if let Some(object) = scenery.objects.iter().find(|object| object.id == id) {
-        return model_title(&object.model);
+        return match &object.structure {
+            Some(structure) => kind_title(kind_of(structure)).to_owned(),
+            None => model_title(&object.model),
+        };
     }
     if let Some(area) = scenery.vegetation.iter().find(|area| area.id == id) {
         return format!("Vegetation, {}", plants_name(&area.plants).to_lowercase());

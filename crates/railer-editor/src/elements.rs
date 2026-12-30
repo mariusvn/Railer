@@ -2,6 +2,7 @@
 
 use glam::{DVec2, DVec3};
 use railer_sim::format::scenery::{ObjectHeight, SceneryFile, SceneryId};
+use railer_sim::format::structure::Structure;
 use railer_sim::format::terrain_layers::{PathPoint, TerrainGroupId, TerrainShape};
 use railer_sim::format::track::{
     NodeId, NodeKind, Platform, PlatformId, SegmentId, Side, SignId, SignalId, StartPose, TrackFile,
@@ -10,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::document::RouteContent;
 use super::layers::Layers;
+use super::structures::{StructureAxes, outlines};
 use super::survey::{Survey, distance_to_outline, is_inside, nearest_on_line, plan, world};
 use super::terrain_layers::{follows_path, footprint, main_size, visible_layers};
 use super::workspace::Workspace;
@@ -31,7 +33,7 @@ const FARTHEST_PICKED_AREA: f64 = 5000.0;
 /// Metres in height, between the ground and the place found on it.
 const GROUND_TOLERANCE: f64 = 0.05;
 /// Of one metre, up and down from the last guess, where the ground is steeper than the view.
-const SEARCHED_STEPS: u8 = 50;
+const SEARCHED_STEPS: i32 = 50;
 /// Metres from the middle of the track to the edge of a platform, then to its far side.
 pub const PLATFORM_EDGES: (f64, f64) = (1.6, 5.0);
 
@@ -433,11 +435,20 @@ impl Picker<'_> {
                 ObjectHeight::Absolute { metres } => metres,
             };
             let position = world(position, height);
-            hits.push(Hit {
+            let mut hit = Hit {
                 element: ElementId::Scenery(object.id),
                 position,
                 offset: aim.offset(position),
-            });
+            };
+            if let Some(tunnel @ Structure::Tunnel(_)) = object.structure.as_deref() {
+                let axes = StructureAxes::new(object.position, height, object.heading_degrees);
+                for (position, offset) in places_on_walls(tunnel, &axes, aim) {
+                    if offset < hit.offset {
+                        (hit.position, hit.offset) = (position, offset);
+                    }
+                }
+            }
+            hits.push(hit);
         }
         // Asking for the ground under everything on a long route would be felt at each click.
         for building in buildings {
@@ -671,6 +682,22 @@ impl Picker<'_> {
     }
 }
 
+/// A tunnel is taken by its walls, all along: the track stays free in its middle.
+fn places_on_walls(tunnel: &Structure, axes: &StructureAxes, aim: &Aim) -> Vec<(DVec3, f64)> {
+    const STEP: f64 = 0.5;
+    let walls = outlines(tunnel).into_iter().take(2);
+    let pieces = walls.flat_map(|wall| {
+        let places: Vec<DVec3> = wall.into_iter().map(|place| axes.world(place)).collect();
+        let pairs = places.windows(2).map(|pair| [pair[0], pair[1]]);
+        pairs.collect::<Vec<_>>()
+    });
+    let places = pieces.flat_map(|[start, end]| {
+        let count = (start.distance(end) / STEP).ceil().max(1.0) as usize;
+        (0..=count).map(move |index| start.lerp(end, index as f64 / count as f64))
+    });
+    places.map(|place| (place, aim.offset(place))).collect()
+}
+
 /// `heights` are those of the surfaces that can be clicked, the highest first.
 fn pick_outline(
     aim: &Aim,
@@ -709,7 +736,7 @@ pub fn place_on_ground(
         place = at_height(height)?;
     }
     let is_below = |height: f64| at_height(height).filter(|&place| ground(place) >= height);
-    let steps = (0..=2 * SEARCHED_STEPS).map(|step| height + f64::from(SEARCHED_STEPS - step));
+    let steps = (-SEARCHED_STEPS..=SEARCHED_STEPS).map(|step| height - f64::from(step));
     let Some(mut low) = steps.into_iter().find(|&height| is_below(height).is_some()) else {
         return Some(place);
     };
@@ -776,4 +803,17 @@ fn platform_outline(survey: &Survey, platform: &Platform) -> Vec<[f64; 2]> {
     let mut outline = edge(PLATFORM_EDGES.0);
     outline.extend(edge(PLATFORM_EDGES.1).into_iter().rev());
     outline
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ground_is_found_below_the_last_guess_on_a_steep_bank() {
+        // The guesses jump from one side of the bank to the other, and end 10 m above the ground.
+        let bank = |place: DVec2| (-2.0 * place.x).clamp(-10.0, 10.0);
+        let place = place_on_ground(1.0, |height| Some(DVec2::new(height, 0.0)), bank);
+        assert!(place.is_some_and(|place| place.x.abs() < 0.01), "{place:?}");
+    }
 }

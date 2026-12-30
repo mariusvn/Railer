@@ -21,6 +21,7 @@ const KEY_SPACING: f32 = 6.0;
 const LABEL_WIDTH: f32 = 104.0;
 const VALUE_LEFT: f32 = 114.0;
 const NUMBER_WIDTH: f32 = 84.0;
+const PAIR_WIDTH: f32 = 62.0;
 const TEXT_HEIGHT: f32 = 20.0;
 const PERCENT_WIDTH: f32 = 42.0;
 const CHECK_HEIGHT: f32 = 24.0;
@@ -356,16 +357,39 @@ impl Fields<'_> {
     }
 
     pub fn show_value(&mut self, name: &str, value: &str) {
+        self.show_coloured_value(name, value, DARK.text);
+    }
+
+    pub fn show_coloured_value(&mut self, name: &str, value: &str, colour: Color32) {
         let width = self.ui.available_width() - VALUE_LEFT;
         let galley = self
             .ui
             .painter()
-            .layout(value.to_owned(), text_font(), DARK.text, width);
+            .layout(value.to_owned(), text_font(), colour, width);
         let rect = self.show_row(name, galley.size().y.max(TEXT_HEIGHT));
         let top = rect.center().y - galley.size().y / 2.0;
         self.ui
             .painter()
-            .galley(pos2(rect.left(), top), galley, DARK.text);
+            .galley(pos2(rect.left(), top), galley, colour);
+    }
+
+    /// Two numbers on one row: both ends, or the left and the right.
+    pub fn change_pair(&mut self, name: &str, values: [&mut f64; 2], unit: &str, decimals: usize) {
+        let row = self.show_row(name, FIELD_HEIGHT);
+        let half = row.width() / 2.0;
+        for (index, value) in values.into_iter().enumerate() {
+            let cell = row.with_min_x(row.left() + half * index as f32);
+            let field = Rect::from_min_size(cell.min, vec2(PAIR_WIDTH, FIELD_HEIGHT));
+            let position = field.right_center() + vec2(KEY_SPACING, 0.0);
+            show_text(self.ui, position, Align2::LEFT_CENTER, unit, DARK.text);
+            let id = format!("{name} {index}");
+            let text = format!("{value:.decimals$}");
+            if let Some(number) =
+                show_number_field(self.ui, field, &id, &text, unit, true, self.edit)
+            {
+                *value = number;
+            }
+        }
     }
 
     /// `unit` follows the field. Returns the new number.

@@ -1,24 +1,36 @@
 //! The mouse over the view of the route: moving it, selecting, and the tools that work on it.
 
+use std::sync::Arc;
+
 use egui::{CursorIcon, PointerButton, Pos2, Response, Ui, Vec2};
 use glam::{DVec2, DVec3};
 use railer_import::laying::edit::TURNOUTS;
+use railer_scenery::structures::fitting::{Fitted, FittedKind};
 use railer_sim::format::scenery::{ObjectHeight, SceneryId};
+use railer_sim::format::structure::Structure;
 use railer_sim::format::track::{Platform, SegmentId, Side, SignalMount, TravelDirection};
 
 use super::EditorRun;
 use super::line_mesh::visible_share;
 use super::marks::MarkPlace;
+use super::missing_structures::place_commands;
 use super::profile::ProfileLine;
 use super::scenery_properties::owned_plants;
+use super::structure_properties::{TUNNEL_SHAPES, style_at};
 use super::terrain_map::{self, TerrainDrag};
 use super::tool_row::{
-    MASTS, MOUNTS, PLANT_MIXES, REDUCED_SPEEDS, SIDES, SIGNAL_KINDS, ToolOptions, sign_kind,
+    MASTS, MOUNTS, PLANT_MIXES, REDUCED_SPEEDS, SIDES, SIGNAL_KINDS, STRUCTURE_KINDS, ToolOptions,
+    sign_kind,
 };
 use railer_editor::commands::EditCommand;
 use railer_editor::elements::{ElementId, Hit, SIGNS_LAYER};
-use railer_editor::overlay::{ElementShape, Outline, Overlay, TrackPlace};
-use railer_editor::survey::plan;
+use railer_editor::overlay::{
+    ElementShape, Outline, Overlay, TrackPlace, height_of_ground, height_of_shown_ground,
+};
+use railer_editor::structures::{
+    StructureAxes, StructureHandle, handles, joints, outlines, with_end_at, with_handle_at,
+};
+use railer_editor::survey::{is_inside, plan, world};
 use railer_editor::view::{Mode, Tool, ViewFrame};
 
 const ZOOM_PER_STEP: f64 = 1.18;
@@ -59,6 +71,21 @@ pub enum MapDrag {
         offset: DVec2,
         height: f64,
     },
+    Structure {
+        gesture: u64,
+        object: SceneryId,
+        handle: StructureHandle,
+        /// As it was when the drag began.
+        structure: Arc<Structure>,
+        axes: StructureAxes,
+        /// Of the handle.
+        height: f64,
+    },
+    /// A tunnel being drawn, as east and north.
+    Tunnel {
+        start: DVec2,
+        end: DVec2,
+    },
     /// Of a platform or of the catenary.
     Stretch {
         segment: SegmentId,
@@ -93,6 +120,36 @@ pub struct MapState {
     /// What was clicked since the start of a track or of an outline. East and north.
     pub drawing: Vec<DVec2>,
     pub drag: Option<MapDrag>,
+    /// The one chosen in the list of the missing structures.
+    pub missing_structure: Option<Fitted>,
+}
+
+/// In the 3D view, the deck of a generated bridge or else the ground, under the pointer.
+fn pointed_surface(run: &EditorRun<'_>, frame: &ViewFrame, pointer: Pos2) -> Option<DVec3> {
+    if !frame.viewpoint.is_tilted {
+        return None;
+    }
+    let editor = run.editor;
+    let objects = &editor.content().scenery.objects;
+    let decks = objects.iter().filter_map(|object| {
+        let structure = object.structure.as_deref()?;
+        if !matches!(structure, Structure::Bridge(_)) {
+            return None;
+        }
+        let axes = StructureAxes::of(object, |place| height_of_shown_ground(editor, place));
+        let outline = outlines(structure).into_iter().next()?;
+        let corners: Vec<DVec3> = outline.iter().map(|corner| axes.world(*corner)).collect();
+        let height = corners.iter().map(|corner| corner.y).sum::<f64>() / corners.len() as f64;
+        let place = frame.at_height(pointer, height)?;
+        let corners: Vec<[f64; 2]> = corners.iter().map(|corner| [corner.x, -corner.z]).collect();
+        is_inside(&corners, place).then(|| world(place, height))
+    });
+    let ground = terrain_map::pointed_ground(editor, frame, pointer)
+        .map(|place| world(place, height_of_shown_ground(editor, place)));
+    let distance = |place: &DVec3| place.distance_squared(frame.camera.position);
+    decks
+        .chain(ground)
+        .min_by(|first, second| distance(first).total_cmp(&distance(second)))
 }
 
 impl MapState {
@@ -101,6 +158,7 @@ impl MapState {
             options: ToolOptions::new(),
             drawing: Vec::new(),
             drag: None,
+            missing_structure: None,
         }
     }
 
@@ -126,11 +184,15 @@ impl MapState {
             let steps = ui.input(|input| input.smooth_scroll_delta().y) / POINTS_PER_STEP;
             if steps != 0.0 {
                 let factor = ZOOM_PER_STEP.powf(-f64::from(steps));
-                run.view.viewpoint.zoom(frame, factor, pointer);
+                match pointed_surface(run, frame, pointer) {
+                    Some(place) => run.view.viewpoint.zoom_towards(frame, factor, place),
+                    None => run.view.viewpoint.zoom(frame, factor, pointer),
+                }
             }
             if run.view.tool != Tool::Select {
                 ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
             } else if handle_at(run, frame, pointer).is_some()
+                || structure_handle_at(run, frame, pointer).is_some()
                 || terrain_map::is_over(run, frame, pointer)
             {
                 ui.ctx().set_cursor_icon(CursorIcon::Move);
@@ -169,6 +231,11 @@ impl MapState {
                     start,
                     end,
                 }) => self.finish_stretch(run, segment, (start.min(end), start.max(end))),
+                Some(MapDrag::Tunnel { start, end }) => {
+                    if let Some(fitted) = self.tunnel_target(run, start, end) {
+                        run.apply_all(place_commands(&[&fitted]));
+                    }
+                }
                 Some(MapDrag::Area { start, end }) => {
                     terrain_map::finish_area(run, &self.options, start, end);
                 }
@@ -221,6 +288,23 @@ impl MapState {
                         height: handle.position.y,
                     };
                 }
+                if let Some(taken) = structure_handle_at(run, frame, origin) {
+                    *next_gesture += 1;
+                    if let StructureHandle::Width(point, _) | StructureHandle::Middle(point) =
+                        taken.handle
+                        && matches!(*taken.structure, Structure::Tunnel(_))
+                    {
+                        run.view.tunnel_point = Some(point);
+                    }
+                    return MapDrag::Structure {
+                        gesture: *next_gesture,
+                        object: taken.object,
+                        handle: taken.handle,
+                        structure: taken.structure,
+                        axes: taken.axes,
+                        height: taken.position.y,
+                    };
+                }
                 if let Some((object, position)) = selected_object_at(run, frame, origin)
                     && let Some(pointed) = frame.at_height(origin, position.y)
                 {
@@ -235,6 +319,9 @@ impl MapState {
                 terrain_map::begin_drag(run, frame, origin, next_gesture)
                     .map_or(MapDrag::Pan, MapDrag::Terrain)
             }
+            Tool::Structure if self.is_drawing_tunnel() => frame
+                .ground(origin)
+                .map_or(MapDrag::Pan, |start| MapDrag::Tunnel { start, end: start }),
             Tool::TerrainRectangle | Tool::TerrainEllipse => {
                 terrain_map::pointed_ground(run.editor, frame, origin)
                     .map_or(MapDrag::Pan, |start| MapDrag::Area { start, end: start })
@@ -298,6 +385,48 @@ impl MapState {
                         is_always_shown: None,
                     };
                     run.drag(*gesture, command);
+                }
+            }
+            Some(MapDrag::Structure {
+                gesture,
+                object,
+                handle,
+                structure,
+                axes,
+                height,
+            }) => {
+                if let (Some(pointed), StructureHandle::End(end), true) = (
+                    frame.at_height(pointer, *height),
+                    *handle,
+                    matches!(
+                        **structure,
+                        Structure::Tunnel(_) | Structure::TunnelPortal(_)
+                    ),
+                ) {
+                    let scenery = &run.editor.content().scenery;
+                    let shown = scenery.objects.iter().find(|known| known.id == *object);
+                    let command = run.editor.found_structures().and_then(|found| {
+                        let taken = (&*axes, &**structure);
+                        with_end_at(&found.fitter, scenery, shown?, taken, end, pointed)
+                    });
+                    if let Some(command) = command {
+                        run.drag(*gesture, command);
+                    }
+                } else if let Some(pointed) = frame.at_height(pointer, *height) {
+                    let changed = with_handle_at(structure, *handle, axes.local(pointed));
+                    let command = EditCommand::ChangeStructure {
+                        object: *object,
+                        structure: Box::new(changed),
+                        position: None,
+                        altitude: None,
+                        heading_degrees: None,
+                    };
+                    run.drag(*gesture, command);
+                }
+            }
+            Some(MapDrag::Tunnel { end, .. }) => {
+                if let Some(ground) = frame.ground(pointer) {
+                    *end = ground;
                 }
             }
             Some(MapDrag::Stretch { segment, end, .. }) => {
@@ -465,6 +594,11 @@ impl MapState {
                     });
                 }
             }
+            Tool::Structure => {
+                if let Some(fitted) = self.structure_target(run, frame, pointer) {
+                    run.apply_all(place_commands(&[&fitted]));
+                }
+            }
             Tool::TerrainPolygon | Tool::TerrainPath => {
                 if let Some(ground) = terrain_map::pointed_ground(run.editor, frame, pointer) {
                     terrain_map::add_point(&mut self.drawing, ground);
@@ -472,6 +606,44 @@ impl MapState {
             }
             Tool::Platform | Tool::Catenary | Tool::TerrainRectangle | Tool::TerrainEllipse => {}
         }
+    }
+
+    /// The structure tool is about to draw a tunnel, and not to place something with a click.
+    pub fn is_drawing_tunnel(&self) -> bool {
+        STRUCTURE_KINDS[self.options.structure_kind] == FittedKind::Tunnel
+    }
+
+    /// The tunnel along the track between two places, as east and north.
+    pub fn tunnel_target(&self, run: &EditorRun<'_>, start: DVec2, end: DVec2) -> Option<Fitted> {
+        let found = run.editor.found_structures()?;
+        let joints = joints(&run.editor.content().scenery, None);
+        let shape = TUNNEL_SHAPES[self.options.tunnel_shape].0;
+        let ends = [start.to_array(), end.to_array()];
+        found.fitter.tunnel(ends, shape, &joints)
+    }
+
+    /// What a click with the structure tool places.
+    pub fn structure_target(
+        &self,
+        run: &EditorRun<'_>,
+        frame: &ViewFrame,
+        pointer: Pos2,
+    ) -> Option<Fitted> {
+        let found = run.editor.found_structures()?;
+        let ground = frame.ground(pointer)?;
+        let options = &self.options;
+        let kind = STRUCTURE_KINDS[options.structure_kind];
+        let fitter = &found.fitter;
+        let mut fitted = fitter.fit(kind, ground.to_array(), options.is_structure_turned)?;
+        if let Structure::Bridge(bridge) = &mut fitted.structure
+            && let Some(style) = options.structure_style.checked_sub(1)
+        {
+            bridge.style = style_at(style, bridge.carries);
+        }
+        if let Structure::TunnelPortal(portal) = &mut fitted.structure {
+            portal.shape = TUNNEL_SHAPES[options.tunnel_shape].0;
+        }
+        Some(fitted)
     }
 
     /// On the nearest track, and on the side of the pointer unless it hangs above.
@@ -578,6 +750,9 @@ impl MapState {
             Tool::Signal | Tool::Sign => {
                 self.options.is_mark_increasing = !self.options.is_mark_increasing;
             }
+            Tool::Structure => {
+                self.options.is_structure_turned = !self.options.is_structure_turned;
+            }
             Tool::Object | Tool::Select => {
                 let objects = &run.editor.content().scenery.objects;
                 let selected = match run.editor.selection() {
@@ -681,6 +856,55 @@ fn handle_at(run: &EditorRun<'_>, frame: &ViewFrame, pointer: Pos2) -> Option<Tr
     let handle = track_handle(run, frame)?;
     let place = frame.project(handle.position)?;
     (place.distance(pointer) <= GRAB_RADIUS).then_some(handle)
+}
+
+/// A handle of the selected structure.
+pub struct TakenHandle {
+    pub object: SceneryId,
+    pub handle: StructureHandle,
+    pub structure: Arc<Structure>,
+    pub axes: StructureAxes,
+    pub position: DVec3,
+}
+
+/// Those of the only selected structure.
+pub fn structure_handles(run: &EditorRun<'_>) -> Vec<TakenHandle> {
+    let [ElementId::Scenery(id)] = run.editor.selection() else {
+        return Vec::new();
+    };
+    let objects = &run.editor.content().scenery.objects;
+    let Some(object) = objects.iter().find(|object| object.id == *id) else {
+        return Vec::new();
+    };
+    let Some(structure) = object.structure.as_ref() else {
+        return Vec::new();
+    };
+    let axes = StructureAxes::of(object, |place| height_of_ground(run.editor, place));
+    handles(structure)
+        .into_iter()
+        .map(|(handle, place)| TakenHandle {
+            object: *id,
+            handle,
+            structure: Arc::clone(structure),
+            axes,
+            position: axes.world(place),
+        })
+        .collect()
+}
+
+fn structure_handle_at(
+    run: &EditorRun<'_>,
+    frame: &ViewFrame,
+    pointer: Pos2,
+) -> Option<TakenHandle> {
+    structure_handles(run)
+        .into_iter()
+        .filter_map(|handle| {
+            let distance = frame.project(handle.position)?.distance(pointer);
+            (distance <= GRAB_RADIUS).then_some((distance, handle))
+        })
+        .min_by(|first, second| first.0.total_cmp(&second.0))
+        .map(|(_, handle)| handle)
 }
 
 fn selected_object_at(

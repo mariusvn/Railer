@@ -15,6 +15,9 @@ First version, being tested.
 - The route editor works by tiles and only loads a few kilometres around the camera: on 196 km with 356,000 buildings, no tool freezes the screen any more.
 - Editor: buildings, objects and paths stand on the ground everywhere on a route made of several imports, not only in the last one.
 - Contour lines of the editor are thin, grey and hidden behind the relief.
+- Real walls on bridges, retaining walls, tunnels and their mouths, from free scans: cast or sprayed concrete, cut stone, rubble, rock blocks, red or dark brick, bare rock. No repetition is seen along a tunnel, and the lining of a mouth can differ from its face.
+- Tunnels drawn along the track in the route editor, as a vault or square, with their own width, height and middle at regular points. They join the lining of the tunnel mouths, and follow them when they change.
+- The 3D view of the editor comes up to 2 m from what the pointer shows, bridges included.
 - Photo mode.
 - Full-screen dark menu: choice of the line, then of the trip on a map that pans and zooms, with the track, the platform and the door side of every station.
 - Detailed Z 27500, about 919,000 triangles outside and in the saloon, and a cab of about 225,000, with textures painted for it.
@@ -27,6 +30,7 @@ First version, being tested.
 - Imports of the editor about nine times faster, which no longer stop at one slow answer. Far from the track, the ground, the photos and the woods are coarser, so routes are lighter.
 - The check of a route in the editor takes seconds on long lines, not minutes.
 - New route Avignon - Narbonne, 196 km: Avignon, Tarascon, Nîmes, Montpellier, Sète, Béziers and Narbonne, with its platforms, signals, landscape and models. The tool that lays lines takes sections of any length.
+- Bridges under and over the line, level crossings, retaining walls and tunnel mouths computed from a few sizes, at any angle, straight or curved: concrete, beams, steel girders, trough, truss or arches, with walls weathered by the rain. The route editor places them with a click where a road meets the track, changes them with handles and a panel, and lists the ones that a route misses.
 - The line goes on from Narbonne to Port-Bou, 108 km more: the lagoons, Perpignan, Collioure, the Vermilion Coast and the tunnel under the border, with platforms and signals. No models yet: stations have no building, and bridges are plain decks.
 - The window opens at once and always answers: the start of the game and the loading of a trip are done in the background.
 - Fields, meadows, vineyards and woods where they really are, from a land cover map, and the real trees and hedges with their heights, from LiDAR. Without such data, in other countries, the aerial photo decides. On the whole line from Avignon to Port-Bou.

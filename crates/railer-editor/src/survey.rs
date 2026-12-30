@@ -14,6 +14,12 @@ pub struct Survey {
     pub track: Track,
 }
 
+impl AsRef<Track> for Survey {
+    fn as_ref(&self) -> &Track {
+        &self.track
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Sample {
     pub distance: f64,

@@ -252,7 +252,7 @@ impl SceneDrawer {
     /// Replaces the model already added under this identifier, if any.
     pub fn show_model(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, model: UploadedModel) {
         let UploadedModel { id, data, textures } = model;
-        log::info!(
+        log::debug!(
             "loaded {}: {} triangles, size {:?} m",
             data.summary.identifier,
             data.summary.triangle_count,

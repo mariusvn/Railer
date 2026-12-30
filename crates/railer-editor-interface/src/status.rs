@@ -159,12 +159,14 @@ fn place_texts(
         }
         (None, None) => format!("Ground {:.1} m", height_of_ground(run.editor, position)),
     });
-    let scale = (frame.viewpoint.metres_per_point * POINTS_PER_METRE / 100.0).round() * 100.0;
+    let scale = frame.viewpoint.metres_per_point * POINTS_PER_METRE;
+    let step = if scale < 200.0 { 5.0 } else { 100.0 };
+    let scale = (scale / step).round() * step;
     let suffix = if frame.viewpoint.is_tilted {
         " at the centre"
     } else {
         ""
     };
-    texts.push(format!("1:{}{suffix}", thousands(scale.max(100.0), 0)));
+    texts.push(format!("1:{}{suffix}", thousands(scale.max(step), 0)));
     texts
 }
