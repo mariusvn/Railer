@@ -118,6 +118,14 @@ impl GameState {
                 self.panels.next_trip = !self.panels.next_trip;
                 return Ok(());
             }
+            Action::TrafficMap => {
+                ensure!(
+                    self.simulation.player_train().is_some(),
+                    "there is no train on the line"
+                );
+                self.panels.traffic_map = !self.panels.traffic_map;
+                return Ok(());
+            }
             Action::LeftDoors => ControlChange {
                 left_doors_open: Some(self.are_doors_shut(Side::Left)),
                 ..Default::default()

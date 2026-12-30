@@ -16,12 +16,13 @@ mod safety_message;
 mod signals;
 mod status_bar;
 mod tool_panel;
+mod traffic_map;
 mod train_forces;
 mod train_messages;
 mod train_systems;
 
 use egui::{
-    Area, Color32, Context, FullOutput, Id, LayerId, Pos2, RawInput, Rect, Sense, Theme, Ui,
+    Area, Color32, Context, FullOutput, Id, LayerId, Order, Pos2, RawInput, Rect, Sense, Theme, Ui,
     ViewportId, pos2, vec2,
 };
 use winit::event::{KeyEvent, WindowEvent};
@@ -48,6 +49,7 @@ use safety_alert::show_safety_alert;
 use safety_message::show_safety_message;
 use status_bar::{STATUS_BAR_HEIGHT, show_status_bar};
 use tool_panel::PANEL_WIDTH;
+use traffic_map::{BOTTOM_BAR_HEIGHT, TrafficMap};
 use train_forces::show_train_forces;
 use train_messages::show_train_messages;
 use train_systems::TrainSystemsPanel;
@@ -66,6 +68,7 @@ pub struct Interface {
     debug_panel: DebugPanel,
     train_systems: TrainSystemsPanel,
     next_trip: NextTripPanel,
+    traffic_map: TrafficMap,
     /// Only while a route is edited.
     editor: Option<EditorInterface>,
     /// The mouse holds the acknowledge button down: now, and as the game knows it.
@@ -94,6 +97,7 @@ impl Interface {
             debug_panel: DebugPanel::default(),
             train_systems: TrainSystemsPanel::default(),
             next_trip: NextTripPanel::default(),
+            traffic_map: TrafficMap::default(),
             editor: None,
             is_acknowledge_held: false,
             was_acknowledge_held: false,
@@ -134,7 +138,10 @@ impl Interface {
                     },
                 ..
             } = event
-            && self.next_trip.take_key(*key, state.is_pressed())
+            && (self.traffic_map.take_key(*key, state.is_pressed())
+                // Under the map, the panel of the next trip takes nothing.
+                || !self.traffic_map.is_open()
+                    && self.next_trip.take_key(*key, state.is_pressed()))
         {
             return true;
         }
@@ -291,6 +298,18 @@ impl Interface {
         commands: &mut Vec<PlayerCommand>,
     ) {
         let screen = context.content_rect();
+        if state.panels.traffic_map && state.screen == Screen::Driving {
+            self.traffic_map.show(context, state, commands);
+            // The safety systems do not wait: their alert stays over the map.
+            let view_bottom = screen.bottom() - BOTTOM_BAR_HEIGHT;
+            if let Some((_, is_button_down)) = show_safety_alert(context, view_bottom, state) {
+                self.is_acknowledge_held = is_button_down;
+                let alert = LayerId::new(Order::Middle, Id::unique("safety alert"));
+                context.move_to_top(alert);
+            }
+            return;
+        }
+        self.traffic_map.close();
         let status_top = screen.bottom() - STATUS_BAR_HEIGHT;
         // It has nothing to show without a trip.
         let has_display = state.is_driving_display_open() && state.simulation.trip().is_some();

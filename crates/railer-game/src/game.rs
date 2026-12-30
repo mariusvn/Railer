@@ -143,6 +143,8 @@ pub struct Panels {
     pub train_systems: bool,
     /// Opened with N.
     pub next_trip: bool,
+    /// Opened with M.
+    pub traffic_map: bool,
 }
 
 /// Everything the control API and the interface can read or change.
@@ -206,6 +208,7 @@ impl GameState {
                 rendering_time: false,
                 train_systems: false,
                 next_trip: false,
+                traffic_map: false,
             },
             settings,
             input,
@@ -1061,6 +1064,7 @@ impl GameState {
 
     pub fn begin_trip(&mut self, request: TripRequest, renderer: &mut Renderer) {
         self.panels.next_trip = false;
+        self.panels.traffic_map = false;
         self.leave_trip();
         if let Some(loading) = self.loading.take() {
             self.loaded_route = loading.into_complete_route();
@@ -1129,6 +1133,7 @@ impl GameState {
     fn leave_trip(&mut self) {
         self.restore_after_photo();
         self.panels.next_trip = false;
+        self.panels.traffic_map = false;
         self.simulation.stop_traffic();
         self.simulation.remove_player_train();
         self.current_trip = None;

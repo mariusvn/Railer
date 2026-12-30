@@ -93,6 +93,14 @@ pub fn show_pause_menu(context: &Context, state: &GameState, commands: &mut Vec<
                 PlayerCommand::Press(Action::NextTrip),
             ),
         );
+        buttons.insert(
+            4,
+            (
+                "Trains on the line",
+                ButtonKind::Normal,
+                PlayerCommand::Press(Action::TrafficMap),
+            ),
+        );
     }
     let height = 2.0 * WINDOW_PADDING + (buttons.len() - 1) as f32 * BUTTON_STEP + FIELD_HEIGHT;
     show_dialog(context, "Paused", vec2(WIDTH, height), |ui, content| {
@@ -103,10 +111,14 @@ pub fn show_pause_menu(context: &Context, state: &GameState, commands: &mut Vec<
                 pos2(content.right() - WINDOW_PADDING, top + FIELD_HEIGHT),
             );
             if show_button(ui, button, text, text, kind, &DARK) {
-                if text == "Next trip" {
+                if let PlayerCommand::Press(action) = command {
                     commands.push(PlayerCommand::ShowScreen(Screen::Driving));
                     // The action toggles: an open panel stays open.
-                    if state.panels.next_trip {
+                    let is_open = match action {
+                        Action::NextTrip => state.panels.next_trip,
+                        _ => state.panels.traffic_map,
+                    };
+                    if is_open {
                         continue;
                     }
                 }

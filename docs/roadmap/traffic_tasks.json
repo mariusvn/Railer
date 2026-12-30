@@ -34,11 +34,11 @@
     {"id": "D2", "status": "done", "stage": "D", "stream": "Sonnet, play", "kind": "agent", "name": "Far trains not drawn, sounds of near ones", "tokens": 25, "machine_minutes": 0, "after": ["GC"]},
     {"id": "D3", "status": "done", "stage": "D", "stream": "Haiku, API", "kind": "agent", "name": "Commands to read and set the traffic", "tokens": 10, "machine_minutes": 0, "after": ["D1"]},
     {"id": "D4", "status": "done", "stage": "D", "stream": "Orchestrator", "kind": "gate", "name": "Mockup: traffic choice in the launcher", "tokens": 15, "machine_minutes": 2, "after": []},
-    {"id": "D5", "status": "to do", "stage": "D", "stream": "Sonnet, interface", "kind": "agent", "name": "Traffic choice in the launcher", "tokens": 17, "machine_minutes": 0, "after": ["D4", "D1"]},
-    {"id": "GD", "status": "to do", "stage": "D", "stream": "Gate", "kind": "gate", "name": "GATE D: meet, follow and wait for trains", "tokens": 40, "machine_minutes": 8, "after": ["D2", "D3", "D5"]},
+    {"id": "D5", "status": "done", "stage": "D", "stream": "Sonnet, interface", "kind": "agent", "name": "Traffic choice in the launcher", "tokens": 17, "machine_minutes": 0, "after": ["D4", "D1"]},
+    {"id": "GD", "status": "done", "stage": "D", "stream": "Gate", "kind": "gate", "name": "GATE D: meet, follow and wait for trains", "tokens": 40, "machine_minutes": 8, "after": ["D2", "D3", "D5"]},
     {"id": "E1", "status": "done", "stage": "E", "stream": "Orchestrator", "kind": "gate", "name": "Mockup: live map of the trains", "tokens": 25, "machine_minutes": 3, "after": ["GB"]},
-    {"id": "E2", "status": "to do", "stage": "E", "stream": "Sonnet, interface", "kind": "agent", "name": "Live map", "tokens": 35, "machine_minutes": 0, "after": ["E1", "D1"]},
-    {"id": "GE", "status": "to do", "stage": "E", "stream": "Gate", "kind": "gate", "name": "GATE E: everything together", "tokens": 25, "machine_minutes": 6, "after": ["E2", "GD"]}
+    {"id": "E2", "status": "done", "stage": "E", "stream": "Sonnet, interface", "kind": "agent", "name": "Live map", "tokens": 35, "machine_minutes": 0, "after": ["E1", "D1"]},
+    {"id": "GE", "status": "in progress", "stage": "E", "stream": "Gate", "kind": "gate", "name": "GATE E: everything together", "tokens": 25, "machine_minutes": 6, "after": ["E2", "GD"]}
   ],
   "user_inputs": [
     {"id": "U1", "name": "Approval of the launcher mockup", "needed_by": "D5", "without_it": "The traffic is only set by the control API"},

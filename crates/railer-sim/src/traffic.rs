@@ -221,7 +221,10 @@ impl World {
             dispatcher.apply(&review, &positions, clock_seconds);
         }
         let trains = &self.trains;
-        self.traffic.expected_arrivals = review.expected_arrivals;
+        // Those that came since the review keep the times of their plan.
+        self.traffic
+            .expected_arrivals
+            .extend(review.expected_arrivals);
         self.traffic
             .expected_arrivals
             .retain(|id, _| trains.contains_key(id));

@@ -20,7 +20,6 @@ use railer_play::settings::{FrameRateLimit, SoundSettings, UserSettings, WindowM
 use railer_renderer::{CpuStep, Renderer, WindowSurface};
 use railer_scenery::vegetation::PlantLibrary;
 
-const CONTROL_PORT: u16 = 4777;
 /// Without a displayed frame, nothing waits for the screen and the loop would use a whole core.
 const SKIPPED_FRAME_PAUSE: Duration = Duration::from_millis(10);
 /// Without any event for this long, the editor is drawn less often: the last image is complete.
@@ -56,7 +55,7 @@ pub struct RunningGame {
 
 pub struct App {
     event_proxy: EventLoopProxy<AppEvent>,
-    control_enabled: bool,
+    control_port: Option<u16>,
     /// Folder of a route to edit instead of showing the launcher.
     edited_route: Option<String>,
     /// Open before the game is there.
@@ -72,12 +71,12 @@ pub struct App {
 impl App {
     pub fn new(
         event_proxy: EventLoopProxy<AppEvent>,
-        control_enabled: bool,
+        control_port: Option<u16>,
         edited_route: Option<String>,
     ) -> Self {
         Self {
             event_proxy,
-            control_enabled,
+            control_port,
             edited_route,
             window: None,
             is_closing: false,
@@ -112,8 +111,8 @@ impl App {
             }
             Err(error) => return self.fail(event_loop, error),
         }
-        if self.control_enabled {
-            match ControlServer::start(CONTROL_PORT, self.event_proxy.clone()) {
+        if let Some(port) = self.control_port {
+            match ControlServer::start(port, self.event_proxy.clone()) {
                 Ok(server) => self.control_server = Some(server),
                 Err(error) => log::error!("control API disabled: {error:#}"),
             }

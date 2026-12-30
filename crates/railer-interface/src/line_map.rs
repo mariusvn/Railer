@@ -2,6 +2,7 @@
 //!
 //! World points are (east, south) in metres, so that they point the same way as the screen.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::f64::consts::FRAC_PI_2;
 
@@ -30,7 +31,12 @@ const PLATFORM_NEAR_EDGE: f64 = 1.6;
 const PLATFORM_FAR_EDGE: f64 = 3.9;
 const TRAIN_WIDTH: f64 = 2.8;
 const TRAIN_NOSE_LENGTH: f64 = 4.0;
-const SCALE_LIMITS: (f64, f64) = (0.008, 30.0);
+/// Shorter than this on screen, a train is a marker.
+const TRAIN_MARKER_LENGTH: f32 = 18.0;
+/// In pixels, so that a long train stays visible before its real width does.
+const SMALLEST_TRAIN_WIDTH: f32 = 5.0;
+const TRAIN_CLICK_DISTANCE: f32 = 15.0;
+const SCALE_LIMITS: (f64, f64) = (0.001, 30.0);
 /// Above this many pixels per metre, track labels and the train replace the station dots.
 const TRACK_LABEL_SCALE: f64 = 3.0;
 /// Closest view of a station when focusing one of its platforms.
@@ -250,6 +256,8 @@ pub(super) struct MapView {
     /// Radians, clockwise on screen.
     rotation: f64,
     request: Option<ViewRequest>,
+    /// The keyboard acts on the map.
+    pub(super) is_focused: bool,
 }
 
 impl Default for MapView {
@@ -259,6 +267,7 @@ impl Default for MapView {
             pixels_per_metre: 0.02,
             rotation: 0.0,
             request: Some(ViewRequest::Fit),
+            is_focused: false,
         }
     }
 }
@@ -274,6 +283,17 @@ impl MapView {
 
     pub(super) fn north_up(&mut self) {
         self.rotation = 0.0;
+    }
+
+    pub(super) fn centre_on(&mut self, point: DVec2, pixels_per_metre: f64) {
+        self.centre = point;
+        self.pixels_per_metre = pixels_per_metre;
+        self.request = None;
+    }
+
+    pub(super) fn zoom_at_centre(&mut self, factor: f64) {
+        self.pixels_per_metre =
+            (self.pixels_per_metre * factor).clamp(SCALE_LIMITS.0, SCALE_LIMITS.1);
     }
 
     fn to_screen(&self, rect: Rect, point: DVec2) -> Pos2 {
@@ -357,6 +377,20 @@ pub(super) struct MapOverlay<'a> {
     pub doors: Option<Side>,
 }
 
+/// A train on its own track, never moved aside.
+pub(super) struct MapTrain {
+    /// From the rear end to where the nose starts.
+    pub body: Vec<DVec2>,
+    pub front: DVec2,
+    pub middle: DVec2,
+    /// Way of travel at the middle.
+    pub heading: DVec2,
+    /// In metres.
+    pub length: f64,
+    pub colour: Color32,
+    pub is_chosen: bool,
+}
+
 pub(super) fn show_line_map(
     ui: &mut egui::Ui,
     rect: Rect,
@@ -364,6 +398,35 @@ pub(super) fn show_line_map(
     view: &mut MapView,
     overlay: &MapOverlay,
 ) -> Option<PlatformId> {
+    draw_line_map(ui, rect, map, view, overlay, None).0
+}
+
+/// The whole line with trains, drawn in the given order. Returns the one just clicked.
+pub(super) fn show_traffic_line_map(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    map: &LineMap,
+    view: &mut MapView,
+    trains: &[MapTrain],
+) -> Option<usize> {
+    let overlay = MapOverlay {
+        trip: None,
+        used_platforms: &[],
+        selected_station: None,
+        train_length: 0.0,
+        doors: None,
+    };
+    draw_line_map(ui, rect, map, view, &overlay, Some(trains)).1
+}
+
+fn draw_line_map(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    map: &LineMap,
+    view: &mut MapView,
+    overlay: &MapOverlay,
+    trains: Option<&[MapTrain]>,
+) -> (Option<PlatformId>, Option<usize>) {
     // The part of the path from the first stop to the last one, and its distances.
     let path_samples = overlay
         .trip
@@ -403,6 +466,7 @@ pub(super) fn show_line_map(
     {
         view.zoom(rect, 2.5, pointer);
     }
+    view.is_focused = response.has_focus();
     if response.has_focus() {
         let (is_fit, is_zoom_in, is_zoom_out) = ui.input(|input| {
             (
@@ -676,6 +740,16 @@ pub(super) fn show_line_map(
                 .or_default()
                 .push(platform);
         }
+        // From far away names would cover one another: the largest stations are named first.
+        let mut stations: Vec<(&str, Vec<&MapPlatform>)> = stations.into_iter().collect();
+        stations.sort_by_key(|(station, platforms)| {
+            let is_chosen = overlay.selected_station == Some(*station);
+            let is_used = platforms
+                .iter()
+                .any(|platform| overlay.used_platforms.contains(&platform.id));
+            (!is_chosen, !is_used, Reverse(platforms.len()))
+        });
+        let mut label_rects: Vec<Rect> = Vec::new();
         for (station, platforms) in stations {
             let used = platforms
                 .iter()
@@ -711,9 +785,24 @@ pub(super) fn show_line_map(
             } else {
                 STUDIO.text
             };
+            let place = position + vec2(7.0, 0.0);
+            let size = painter
+                .layout_no_wrap(text.clone(), style::heading_font(), colour)
+                .size();
+            let wanted_rect = Align2::LEFT_CENTER.anchor_size(place, size).expand(2.0);
+            if label_rects
+                .iter()
+                .any(|other| other.intersects(wanted_rect))
+            {
+                if clicked_position.is_some_and(|clicked| clicked.distance(position) <= 8.0) {
+                    clicked_platform = Some(shown.id);
+                }
+                continue;
+            }
+            label_rects.push(wanted_rect);
             let label_rect = label(
                 &text,
-                position + vec2(7.0, 0.0),
+                place,
                 Align2::LEFT_CENTER,
                 style::heading_font(),
                 colour,
@@ -723,6 +812,58 @@ pub(super) fn show_line_map(
                 clicked.distance(position) <= 8.0 || label_rect.contains(clicked)
             }) {
                 clicked_platform = Some(shown.id);
+            }
+        }
+    }
+
+    let mut clicked_train = None;
+    let mut clicked_train_distance = TRAIN_CLICK_DISTANCE;
+    for (index, train) in trains.unwrap_or_default().iter().enumerate() {
+        let middle = view.to_screen(rect, train.middle);
+        let is_long = train.length * view.pixels_per_metre >= f64::from(TRAIN_MARKER_LENGTH);
+        let body = if is_long {
+            screen_line(&train.body)
+        } else {
+            Vec::new()
+        };
+        if let [.., nose_start] = body[..] {
+            let width = ((TRAIN_WIDTH * view.pixels_per_metre) as f32).max(SMALLEST_TRAIN_WIDTH);
+            let front = view.to_screen(rect, train.front);
+            let side = (front - nose_start).normalized().rot90() * (width / 2.0);
+            painter.line(body.clone(), Stroke::new(width, train.colour));
+            painter.add(Shape::convex_polygon(
+                vec![front, nose_start + side, nose_start - side],
+                train.colour,
+                Stroke::NONE,
+            ));
+        } else {
+            let along = screen_direction(train.heading);
+            let across = along.rot90();
+            let corner = |forward: f32, sideways: f32| middle + along * forward + across * sideways;
+            painter.add(Shape::convex_polygon(
+                vec![
+                    corner(9.0, 0.0),
+                    corner(3.0, -5.0),
+                    corner(-9.0, -5.0),
+                    corner(-9.0, 5.0),
+                    corner(3.0, 5.0),
+                ],
+                train.colour,
+                Stroke::NONE,
+            ));
+        }
+        if train.is_chosen {
+            painter.circle_stroke(middle, 15.0, Stroke::new(1.5, STUDIO.text));
+        }
+        if let Some(position) = clicked_position {
+            let distance = body
+                .windows(2)
+                .map(|ends| distance_to_segment(position, ends[0], ends[1]))
+                .fold(position.distance(middle), f32::min);
+            // The last drawn wins a tie: it is the one seen.
+            if distance <= clicked_train_distance {
+                clicked_train = Some(index);
+                clicked_train_distance = distance;
             }
         }
     }
@@ -778,16 +919,21 @@ pub(super) fn show_line_map(
     if tools.button("−").on_hover_text("Zoom out").clicked() {
         view.zoom(rect, 1.0 / 1.8, rect.center());
     }
-    if tools.button("Whole trip").clicked() {
+    let fit_title = if trains.is_some() {
+        "Whole line"
+    } else {
+        "Whole trip"
+    };
+    if tools.button(fit_title).clicked() {
         view.request_fit();
         ui.ctx().request_repaint();
     }
-    if tools.button("North up").clicked() {
+    if trains.is_none() && tools.button("North up").clicked() {
         view.north_up();
         ui.ctx().request_repaint();
     }
 
-    clicked_platform
+    (clicked_platform, clicked_train)
 }
 
 fn distance_to_segment(point: Pos2, start: Pos2, end: Pos2) -> f32 {
@@ -808,6 +954,7 @@ mod tests {
             pixels_per_metre: 4.0,
             rotation: 0.7,
             request: None,
+            is_focused: false,
         };
         let rect = Rect::from_min_size(pos2(280.0, 32.0), vec2(900.0, 500.0));
         let point = DVec2::new(1230.0, -470.0);

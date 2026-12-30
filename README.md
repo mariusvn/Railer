@@ -64,6 +64,7 @@ They follow the position of the keys, so the letters below are those of a QWERTY
 | O | Line breaker, held to close it | F5 | Train systems |
 | Z | Vigilance pedal | X | Sanding |
 | K | Change cab, once stopped | N | Next trip |
+| M | Trains on the line | | |
 
 ## Building from source
 

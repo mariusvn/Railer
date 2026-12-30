@@ -1,6 +1,6 @@
 # AI traffic
 
-Stage 9 of the [plan](PLAN.md), approved on 2026-12-30. The simulation and the trains in the game are done and checked: see [what was checked](#what-was-checked). The choice in the launcher and the live map wait for the approval of their mockups. It builds on the [persistent world](PERSISTENT_WORLD.md).
+Stage 9 of the [plan](PLAN.md), approved on 2026-12-30. The simulation and the trains in the game are done and checked: see [what was checked](#what-was-checked). The choice in the launcher and the live map follow their mockups, [menu.html](ui-mockups/menu.html) and [traffic-map.html](ui-mockups/traffic-map.html). A drive by the user is left. It builds on the [persistent world](PERSISTENT_WORLD.md).
 
 *Done when*: on `vic_mireval_sete`, the player meets, follows and waits for other trains that keep a timetable. Without the game, a whole day of traffic runs on `avignon_narbonne` and no train had to be removed.
 
@@ -183,7 +183,7 @@ On 2026-12-30, in the simulation:
 - The same situation gives the same result twice.
 - A step costs 12 to 17 µs with 15 trains.
 
-In the game, on `vic_mireval_sete`: a train placed on the move, that arrives on time at the other platform, seen from outside, from the cab and from close by.
+In the game, on `vic_mireval_sete`: a train placed on the move, that arrives on time at the other platform, seen from outside, from the cab and from close by. On `avignon_narbonne`, the map with twelve trains.
 
 Known limits:
 
@@ -204,10 +204,10 @@ As for the [persistent world](PERSISTENT_WORLD.md#how-we-work-on-it): simulation
 <!-- generated:summary -->
 | Measure | Value |
 |---|---|
-| Tasks done | 22 of 26, gates included |
-| Work left, one task after the other | 0h28 |
-| Work left, with 3 agents in parallel | 0h24 |
-| Lower limit, with unlimited agents | 0h24 |
+| Tasks done | 25 of 26, gates included |
+| Work left, one task after the other | 0h09 |
+| Work left, with 3 agents in parallel | 0h09 |
+| Lower limit, with unlimited agents | 0h09 |
 <!-- end:summary -->
 
 Times are the working time of Claude, builds included, and do not count waiting for the user. The dispatcher (stage B) is the least certain: expect several rounds.
@@ -227,9 +227,7 @@ Times are the working time of Claude, builds included, and do not count waiting 
 <!-- generated:critical -->
 | Task | What | Starts | Lasts |
 |---|---|---|---|
-| **D5** | Traffic choice in the launcher | 0h00 | 0h02 |
-| **GD** | GATE D: meet, follow and wait for trains | 0h02 | 0h13 |
-| **GE** | GATE E: everything together | 0h15 | 0h09 |
+| **GE** | GATE E: everything together | 0h00 | 0h09 |
 <!-- end:critical -->
 
 ### Tasks
@@ -275,16 +273,16 @@ Times are the working time of Claude, builds included, and do not count waiting 
 | **D2** | Far trains not drawn, sounds of near ones | done | Sonnet, play | GC | - | - | - |
 | **D3** | Commands to read and set the traffic | done | Haiku, API | D1 | - | - | - |
 | **D4** | Mockup: traffic choice in the launcher | done | Orchestrator | nothing | - | - | - |
-| **D5** | Traffic choice in the launcher | **to do** | Sonnet, interface | D4, D1 | 0h00 | 0h02 | **critical** |
-| **GD** | GATE D: meet, follow and wait for trains | **to do** | Gate | D2, D3, D5 | 0h02 | 0h13 | **critical** |
+| **D5** | Traffic choice in the launcher | done | Sonnet, interface | D4, D1 | - | - | - |
+| **GD** | GATE D: meet, follow and wait for trains | done | Gate | D2, D3, D5 | - | - | - |
 
 ### Stage E: Live map
 
 | Task | What | Status | Stream | After | Starts | Lasts | Can wait |
 |---|---|---|---|---|---|---|---|
 | **E1** | Mockup: live map of the trains | done | Orchestrator | GB | - | - | - |
-| **E2** | Live map | **to do** | Sonnet, interface | E1, D1 | 0h00 | 0h04 | 0h11 |
-| **GE** | GATE E: everything together | **to do** | Gate | E2, GD | 0h15 | 0h09 | **critical** |
+| **E2** | Live map | done | Sonnet, interface | E1, D1 | - | - | - |
+| **GE** | GATE E: everything together | **in progress** | Gate | E2, GD | 0h00 | 0h09 | **critical** |
 <!-- end:tasks -->
 
 ### What is needed from the user
@@ -292,8 +290,8 @@ Times are the working time of Claude, builds included, and do not count waiting 
 <!-- generated:inputs -->
 | Input | What | Needed by | Without it |
 |---|---|---|---|
-| **U1** | Approval of the launcher mockup | D5, at 0h00 | The traffic is only set by the control API |
-| **U2** | Approval of the map mockup | E2, at 0h00 | No map: the traffic is read by the control API |
+| **U1** | Approval of the launcher mockup | D5, passed: still welcome | The traffic is only set by the control API |
+| **U2** | Approval of the map mockup | E2, passed: still welcome | No map: the traffic is read by the control API |
 <!-- end:inputs -->
 
 ## Updating this roadmap

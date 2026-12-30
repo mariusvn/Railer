@@ -221,7 +221,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/action",
         query_parameters: &[],
-        description: "Does what a key does. Fields: action (increase_traction, increase_electric_brake, apply_air_brake, release_air_brake, emergency_brake, direction_forward, direction_reverse, change_cab, pantograph, line_breaker, left_doors, right_doors, high_horn, low_horn, headlights, wipers, acknowledge, pass_closed_signal, vigilance, sanding, cab_view, external_view, trackside_view, driving_display, train_forces, rendering_time, train_systems, pause_menu), and held (true, then false) for the first four, the two horns, acknowledge, pass_closed_signal, vigilance and sanding.",
+        description: "Does what a key does. Fields: action (increase_traction, increase_electric_brake, apply_air_brake, release_air_brake, emergency_brake, direction_forward, direction_reverse, change_cab, pantograph, line_breaker, left_doors, right_doors, high_horn, low_horn, headlights, wipers, acknowledge, pass_closed_signal, vigilance, sanding, cab_view, external_view, trackside_view, driving_display, train_forces, rendering_time, train_systems, traffic_map, pause_menu), and held (true, then false) for the first four, the two horns, acknowledge, pass_closed_signal, vigilance and sanding.",
         example_arguments: r#"-d '{"action":"left_doors"}'"#,
         handler: perform_action,
     },

@@ -16,6 +16,7 @@ pub enum Action {
     DirectionReverse,
     ChangeCab,
     NextTrip,
+    TrafficMap,
     Pantograph,
     LineBreaker,
     Sanding,
@@ -80,7 +81,7 @@ const fn describe(
     }
 }
 
-pub const ACTIONS: [ActionDescription; 29] = [
+pub const ACTIONS: [ActionDescription; 30] = [
     describe(
         Action::IncreaseTraction,
         "Increase traction",
@@ -138,6 +139,12 @@ pub const ACTIONS: [ActionDescription; 29] = [
     ),
     describe(Action::ChangeCab, "Change cab", KeyCode::KeyK, None),
     describe(Action::NextTrip, "Next trip", KeyCode::KeyN, None),
+    describe(
+        Action::TrafficMap,
+        "Trains on the line",
+        KeyCode::KeyM,
+        None,
+    ),
     describe(Action::Pantograph, "Pantograph", KeyCode::KeyP, None),
     describe(Action::LineBreaker, "Line breaker", KeyCode::KeyO, None),
     describe(Action::Sanding, "Sanding", KeyCode::KeyX, None),

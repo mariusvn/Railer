@@ -36,7 +36,7 @@ A change only compiles its own crate again, then those that use it. From the bot
 
 ## Control API
 
-A development build, or `--control`, listens on `http://localhost:4777`. `curl localhost:4777/` lists every command with its fields and an example: read the entry of a command before its first use, since the list is long.
+A development build, or `--control`, listens on `http://localhost:4777`. `--control-port 4778` listens elsewhere, when another session runs its own game. `curl localhost:4777/` lists every command with its fields and an example: read the entry of a command before its first use, since the list is long.
 
 ```sh
 curl -s localhost:4777/ | jq -r '.commands[] | "\(.method) \(.path)"'                    # names only

@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 288" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="12">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 168" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="12">
 <title>Railer: AI traffic</title>
-<desc>Gantt chart of 4 tasks. Critical chain: D5, GD, GE.</desc>
-<rect width="1000" height="288" fill="#ffffff"/>
+<desc>Gantt chart of 1 tasks. Critical chain: GE.</desc>
+<rect width="1000" height="168" fill="#ffffff"/>
 <text x="16" y="26" font-size="17" font-weight="600" fill="#191919">Railer: AI traffic</text>
 <text x="16" y="45" fill="#666666">Hours of Claude working time from now, 3 agents in parallel. Waiting for the user is not counted.</text>
 <rect x="16" y="56" width="18" height="10" rx="3" fill="#257de0"/>
@@ -12,25 +12,12 @@
 <text x="396" y="65" fill="#191919">How long it can wait</text>
 <path d="M551 55l6 6l-6 6l-6-6z" fill="#f47230"/>
 <text x="566" y="65" fill="#191919">Needed from the user by then</text>
-<path d="M352.0 84V276" stroke="#e4e4e4"/>
+<path d="M352.0 84V156" stroke="#e4e4e4"/>
 <text x="352.0" y="80" text-anchor="middle" font-size="11" fill="#666666">0h</text>
 <path d="M16 93.5H980" stroke="#e4e4e4"/>
-<text x="16" y="107" font-weight="600" fill="#191919">D. In the game</text>
-<text x="16" y="126" fill="#666666">D5</text><text x="52" y="126" fill="#191919">Traffic choice in the launcher</text>
-<rect x="352.0" y="116" width="53.0" height="12" rx="3" fill="#257de0"><title>Traffic choice in the launcher: 0h00 to 0h02</title></rect>
-<text x="16" y="146" fill="#666666">GD</text><text x="52" y="146" font-weight="600" fill="#191919">GATE D: meet, follow and wait for trains</text>
-<rect x="406.0" y="136" width="336.1" height="12" rx="3" fill="#257de0"><title>GATE D: meet, follow and wait for trains: 0h02 to 0h15</title></rect>
-<path d="M16 153.5H980" stroke="#e4e4e4"/>
-<text x="16" y="167" font-weight="600" fill="#191919">E. Live map</text>
-<text x="16" y="186" fill="#666666">E2</text><text x="52" y="186" fill="#191919">Live map</text>
-<path d="M462.1 182H743.0" stroke="#b4b4b4" stroke-width="2"/>
-<rect x="352.0" y="176" width="110.1" height="12" rx="3" fill="#b4b4b4"><title>Live map: 0h00 to 0h04</title></rect>
-<text x="16" y="206" fill="#666666">GE</text><text x="52" y="206" font-weight="600" fill="#191919">GATE E: everything together</text>
-<rect x="743.0" y="196" width="236.0" height="12" rx="3" fill="#257de0"><title>GATE E: everything together: 0h15 to 0h24</title></rect>
-<path d="M16 213.5H980" stroke="#e4e4e4"/>
-<text x="16" y="227" font-weight="600" fill="#191919">Needed from the user</text>
-<text x="16" y="246" fill="#666666">U1</text><text x="52" y="246" fill="#191919">Approval of the launcher mockup</text>
-<path d="M352.0 236l6 6l-6 6l-6-6z" fill="#f47230"><title>Approval of the launcher mockup</title></path>
-<text x="16" y="266" fill="#666666">U2</text><text x="52" y="266" fill="#191919">Approval of the map mockup</text>
-<path d="M352.0 256l6 6l-6 6l-6-6z" fill="#f47230"><title>Approval of the map mockup</title></path>
+<text x="16" y="107" font-weight="600" fill="#191919">E. Live map</text>
+<text x="16" y="126" fill="#666666">GE</text><text x="52" y="126" font-weight="600" fill="#191919">GATE E: everything together</text>
+<rect x="352.0" y="116" width="627.0" height="12" rx="3" fill="#257de0"><title>GATE E: everything together: 0h00 to 0h09</title></rect>
+<path d="M16 133.5H980" stroke="#e4e4e4"/>
+<text x="16" y="147" font-weight="600" fill="#191919">Needed from the user</text>
 </svg>

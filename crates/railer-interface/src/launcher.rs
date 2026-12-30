@@ -419,8 +419,7 @@ impl Launcher {
             safety_systems_isolated: settings.are_safety_systems_isolated,
             train_state: settings.train_state,
             handling: settings.handling,
-            // The launcher will offer the choice.
-            traffic: TrafficLevel::None,
+            traffic: settings.traffic,
         })
     }
 
@@ -774,6 +773,8 @@ impl Launcher {
         let is_way_changed = origin.is_some() || destination.is_some();
         let mut is_changed = train.is_some() || is_way_changed;
 
+        let mut changed_settings = settings.clone();
+        let mut is_settings_changed = false;
         let mut top = show_section(ui, rect, top + PADDING - 3.0, "Conditions");
         let time_field = show_property(ui, rect, &mut top, "Start time");
         let text_edit = TextEdit::singleline(&mut self.start_time)
@@ -795,10 +796,18 @@ impl Launcher {
         {
             self.weather = Weather::ALL[index];
         }
+        let traffic_field = show_property(ui, rect, &mut top, "Traffic");
+        let titles = TrafficLevel::ALL.map(TrafficLevel::title);
+        let selected = settings.traffic.title();
+        if let Some(index) = show_choice(ui, traffic_field, "traffic", selected, &titles, |_| true)
+        {
+            changed_settings.traffic = TrafficLevel::ALL[index];
+            is_settings_changed = true;
+        }
+        let explanation = settings.traffic.explanation();
+        show_hover_text(ui, traffic_field, "traffic details", explanation);
 
         let mut top = show_section(ui, rect, top + PADDING - 3.0, "Driving");
-        let mut changed_settings = settings.clone();
-        let mut is_settings_changed = false;
         let state_field = show_property(ui, rect, &mut top, "Train state");
         let titles = TrainState::ALL.map(TrainState::title);
         let selected = settings.train_state.title();

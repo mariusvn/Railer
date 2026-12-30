@@ -46,7 +46,7 @@ td select { height: 21px; width: 50px;  }
 #status { color: var(--muted); white-space: pre; }
 
 
-body { display: grid; grid-template-rows: 32px 1fr 26px; grid-template-columns: 360px 1fr; gap: 2px; }
+body { display: grid; grid-template-rows: 32px 1fr 26px; grid-template-columns: 400px 1fr; gap: 2px; }
 .top, .bottom { grid-column: 1 / -1; }
 .centre { display: flex; flex-direction: column; gap: 2px; min-width: 0; min-height: 0; }
 .centre .panel { height: 228px; flex: none; }
@@ -145,19 +145,18 @@ function draw() {
     context.fillStyle = css("--viewport"); context.strokeStyle = css("--muted"); context.beginPath(); context.arc(x, y, 4, 0, 7); context.fill(); context.stroke();
     context.fillStyle = css("--muted"); context.fillText(station.name, x + 12, y + 14);
   });
-  trains.forEach((train, index) => {
+  // The chosen train and that of the player are never hidden by another one.
+  const order = train => train === trains[selected] ? 2 : train.yours ? 1 : 0;
+  [...trains].sort((a, b) => order(a) - order(b)).forEach(train => {
+    const index = trains.indexOf(train);
     const [x, y] = toScreen([train.place.x, train.place.y]);
-    // Two trains at one station stay apart, whatever the zoom.
-    const side = train.down > 0 ? 9 : -9, px = x - Math.sin(train.place.angle) * -side * -1, py = y + Math.cos(train.place.angle) * -side * -1;
-    // The next one of a station goes further out.
-    let [mx, my] = [px, py];
-    while (trains.slice(0, index).some(other => Math.hypot(other.screen[0] - mx, other.screen[1] - my) < 17)) { mx -= Math.sin(train.place.angle) * -side * 0.5 * -1 * -1; my += Math.cos(train.place.angle) * -side * 0.5 * -1 * -1 * -1; }
-    context.save(); context.translate(mx, my); context.rotate(train.place.angle);
+    // Where the train is, on its own track: trains of one station only part when zoomed in.
+    context.save(); context.translate(x, y); context.rotate(train.place.angle);
     context.fillStyle = train.yours ? css("--accent") : train.late >= 5 || train.waits ? css("--warning") : css("--ink");
     context.beginPath(); context.moveTo(9, 0); context.lineTo(3, -5); context.lineTo(-9, -5); context.lineTo(-9, 5); context.lineTo(3, 5); context.closePath(); context.fill();
     context.restore();
-    if (index === selected) { context.strokeStyle = css("--ink"); context.lineWidth = 1.5; context.beginPath(); context.arc(mx, my, 15, 0, 7); context.stroke(); }
-    train.screen = [mx, my];
+    if (index === selected) { context.strokeStyle = css("--ink"); context.lineWidth = 1.5; context.beginPath(); context.arc(x, y, 15, 0, 7); context.stroke(); }
+    train.screen = [x, y];
   });
 }
 const minutes = text => { const [h, m] = text.split(":").map(Number); return h * 60 + m; };
