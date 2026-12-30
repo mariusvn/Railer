@@ -109,7 +109,7 @@ impl Way {
     }
 
     /// Distance along the path and offset of the nearest place on it, seen from above.
-    fn locate(&self, place: DVec3) -> [f64; 2] {
+    pub fn locate(&self, place: DVec3) -> [f64; 2] {
         let last = self.points.len() - 2;
         let pieces = (0..=last).map(|index| {
             let (start, end) = (self.points[index], self.points[index + 1]);

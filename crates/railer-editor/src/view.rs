@@ -372,6 +372,8 @@ pub enum Tool {
     TerrainEllipse,
     TerrainPolygon,
     TerrainPath,
+    /// What is computed from a few sizes, in the scenery.
+    Structure,
 }
 
 impl Mode {
@@ -402,6 +404,7 @@ impl Mode {
             Self::Scenery => &[
                 Tool::Select,
                 Tool::Object,
+                Tool::Structure,
                 Tool::Building,
                 Tool::Platform,
                 Tool::Vegetation,
@@ -483,6 +486,10 @@ pub struct EditorView {
     /// Shows the selection, or the whole route without one. Only the interface knows the size of the
     /// view.
     pub must_frame: bool,
+    /// Shown once instead of the selection.
+    pub frame_places: Vec<DVec3>,
+    /// In place of the layers.
+    pub shows_missing_structures: bool,
     pub mode: Mode,
     pub tool: Tool,
     pub panels: EditorPanels,
@@ -509,6 +516,8 @@ impl Default for EditorView {
         Self {
             viewpoint: Viewpoint::default(),
             must_frame: true,
+            frame_places: Vec::new(),
+            shows_missing_structures: false,
             mode: Mode::Track,
             tool: Tool::Select,
             panels: EditorPanels {

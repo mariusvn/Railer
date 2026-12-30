@@ -14,6 +14,7 @@ pub mod problems;
 mod saved_ground;
 pub mod signals;
 mod storage;
+pub mod structures;
 pub mod survey;
 pub mod terrain_layers;
 pub mod test_drive;
@@ -53,6 +54,7 @@ use railer_scenery::terrain::{Terrain, terrain_directory};
 use railer_scenery::vegetation::GrassField;
 use storage::{KnownFiles, LoadedFiles, RouteFiles};
 pub use storage::{RouteFolders, finish_interrupted_save, to_ron};
+use structures::StructureFinder;
 use survey::{Survey, plan};
 use workspace::{ImportRequest, LayerDisplay, Workspace};
 
@@ -118,6 +120,7 @@ pub struct Editor {
     opened_at: Instant,
     /// Of the placed objects and of the furniture.
     shapes: ObjectShapes,
+    structure_finder: StructureFinder,
     /// During a test drive: where the camera goes back to.
     camera_before_test: Option<Camera>,
 }
@@ -213,6 +216,7 @@ impl Editor {
             ground: EditorGround::default(),
             opened_at: Instant::now(),
             shapes: ObjectShapes::default(),
+            structure_finder: StructureFinder::default(),
             camera_before_test: None,
             view: view::EditorView::default(),
         };

@@ -14,6 +14,7 @@ use super::EditorRun;
 use super::fields::{Fields, SourceRow};
 use super::names::plants_name;
 use super::properties::show_delete;
+use super::structure_properties::show_structure_object;
 use super::terrain_properties::{cached, show_terrain_layer};
 use super::tool_row::{MASTS, PLANT_MIXES};
 use railer_editor::commands::EditCommand;
@@ -31,7 +32,11 @@ const OBJECT_HEIGHTS: [&str; 2] = ["On the terrain", "Fixed height"];
 pub fn show_scenery(fields: &mut Fields<'_>, run: &mut EditorRun<'_>, id: SceneryId) {
     let scenery = &run.editor.content().scenery;
     if let Some(object) = scenery.objects.iter().find(|object| object.id == id) {
-        show_object(fields, run, object);
+        if let Some(structure) = &object.structure {
+            show_structure_object(fields, run, object, structure);
+        } else {
+            show_object(fields, run, object);
+        }
     } else if let Some(building) = run.overlay.buildings.element(id) {
         show_building(fields, run, building);
     } else if let Some(area) = run.overlay.vegetation.element(id) {

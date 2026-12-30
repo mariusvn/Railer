@@ -7,6 +7,7 @@ use std::thread;
 use glam::{DQuat, DVec2, DVec3};
 use railer_sim::format::imported_scenery::rounded;
 use railer_sim::format::scenery::{GeneratedBuilding, ObjectHeight, PlacedObject};
+use railer_sim::format::structure::{Carried, Structure};
 use railer_sim::format::track::{NodeKind, SegmentEnd, SegmentId, StructureKind};
 use railer_sim::track::TrackPose;
 use serde::Serialize;
@@ -16,6 +17,7 @@ use super::document::RouteContent;
 use super::elements::ElementId;
 use super::layers::Layers;
 use super::signals::{Network, destination_name, leaving_by, signal_name};
+use super::structures::{StructureAxes, WIRE_CLEARANCE, road_height, set_road_height};
 use super::survey::{Survey, area_of, clip, distance_to_outline, nearest_on_line, plan, world};
 
 /// What `railer_sim::track::Track` accepts between two connected segments.
@@ -194,6 +196,7 @@ pub fn find_problems(
     finder.check_gradients();
     finder.check_signals();
     finder.check_models(model_boxes);
+    finder.check_structures();
     let mut problems = finder.problems;
     problems.sort_by(|first, second| {
         let place = |problem: &Problem| problem.kilometre_point.unwrap_or(f64::INFINITY);
@@ -662,6 +665,45 @@ impl Finder<'_> {
         }
     }
 
+    /// Bridges over the line that the wires would touch.
+    fn check_structures(&mut self) {
+        let content = self.content;
+        for object in &content.scenery.objects {
+            let Some(Structure::Bridge(bridge)) = object.structure.as_deref() else {
+                continue;
+            };
+            if matches!(bridge.carries, Carried::Track) {
+                continue;
+            }
+            let height = road_height(bridge);
+            let missing = WIRE_CLEARANCE - (height - bridge.depth);
+            if missing < 0.005 {
+                continue;
+            }
+            let mut raised = bridge.clone();
+            // A centimetre more than the least, which is rounded in the fields.
+            let new_height = ((height + missing) * 100.0).ceil() / 100.0;
+            set_road_height(&mut raised, new_height);
+            let axes = StructureAxes::of(object, |_| 0.0);
+            self.add(
+                Severity::Error,
+                axes.origin,
+                ElementId::Scenery(object.id),
+                format!("Bridge {missing:.1} m too low for the wires"),
+                Some(ProposedFix {
+                    title: format!("Raise it to {new_height:.2} m"),
+                    command: EditCommand::ChangeStructure {
+                        object: object.id,
+                        structure: Box::new(Structure::Bridge(raised)),
+                        position: None,
+                        altitude: None,
+                        heading_degrees: None,
+                    },
+                }),
+            );
+        }
+    }
+
     /// Imported buildings that a placed model replaces.
     fn check_models(&mut self, model_boxes: &ModelBoxes) {
         let content = self.content;
@@ -677,7 +719,9 @@ impl Finder<'_> {
                 (&**building, footprint, bounds)
             })
             .collect();
-        for object in &scenery.objects {
+        // A bridge goes over what is around it.
+        let placed = scenery.objects.iter();
+        for object in placed.filter(|object| object.structure.is_none()) {
             let Some(model_box) = model_boxes.get(&object.model) else {
                 continue;
             };

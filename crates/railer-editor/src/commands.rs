@@ -14,12 +14,14 @@ use railer_import::laying::{
     select_line_tracks,
 };
 use railer_import::{Area, ImportedFeatures, Track as SourceTrack};
+use railer_scenery::structures::fitting::{Fitted, model_name};
 use railer_sim::format::imported_scenery::rounded;
 use railer_sim::format::route::SourceCredit;
 use railer_sim::format::scenery::{
     CatenaryRange, Earthworks, GeneratedBuilding, ImportedElement, MastKind, ObjectHeight,
     PlacedObject, SceneryFile, SceneryId, SourceReference, VegetationArea,
 };
+use railer_sim::format::structure::Structure;
 use railer_sim::format::terrain_layers::{TerrainEffect, TerrainGroupId, TerrainShape};
 use railer_sim::format::track::{
     CantPoint, Node, NodeId, NodeKind, Platform, PlatformId, Segment, SegmentEnd, SegmentId, Side,
@@ -240,6 +242,21 @@ pub enum EditCommand {
         #[serde(default)]
         is_always_shown: Option<bool>,
     },
+    /// Bridges, level crossings and all that is computed from a few sizes.
+    AddStructures {
+        structures: Vec<NewStructure>,
+    },
+    ChangeStructure {
+        object: SceneryId,
+        structure: Box<Structure>,
+        /// The place too, when it is fitted again.
+        #[serde(default)]
+        position: Option<[f64; 2]>,
+        #[serde(default)]
+        altitude: Option<f64>,
+        #[serde(default)]
+        heading_degrees: Option<f64>,
+    },
     /// To the middle of the nearest imported building.
     MoveObjectToFootprint {
         object: SceneryId,
@@ -346,6 +363,28 @@ pub enum EditCommand {
     },
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewStructure {
+    /// East and north.
+    pub position: [f64; 2],
+    /// Of its axes: the rails, for all that meets the track.
+    pub altitude: f64,
+    pub heading_degrees: f64,
+    pub structure: Structure,
+}
+
+impl From<&Fitted> for NewStructure {
+    fn from(fitted: &Fitted) -> Self {
+        Self {
+            position: fitted.position,
+            altitude: fitted.altitude,
+            heading_degrees: fitted.heading_degrees,
+            structure: fitted.structure.clone(),
+        }
+    }
+}
+
 /// What the author should know after a change.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct EditOutcome {
@@ -400,6 +439,11 @@ impl EditCommand {
             Self::SetEarthworks { .. } => "Terrain under the track changed",
             Self::AddObject { .. } => "Object placed",
             Self::ChangeObject { .. } => "Object changed",
+            Self::AddStructures { structures } if structures.len() > 1 => {
+                return format!("{} structures placed", structures.len());
+            }
+            Self::AddStructures { .. } => "Structure placed",
+            Self::ChangeStructure { .. } => "Structure changed",
             Self::MoveObjectToFootprint { .. } => "Object moved to its footprint",
             Self::ImportBuildings {} => "Buildings imported",
             Self::ImportVegetation {} => "Vegetation imported",
@@ -831,6 +875,25 @@ impl EditCommand {
                 is_always_shown: false,
                 structure: None,
             })),
+            Self::AddStructures { structures } => {
+                ensure!(!structures.is_empty(), "structures: expected at least one");
+                for (index, new) in (0..).zip(structures) {
+                    let id = SceneryId(id.0 + index);
+                    outcome.created.push(ElementId::Scenery(id));
+                    scenery.objects.push(Arc::new(PlacedObject {
+                        id,
+                        model: model_name(id, &new.structure),
+                        position: new.position,
+                        height: ObjectHeight::Absolute {
+                            metres: new.altitude,
+                        },
+                        heading_degrees: new.heading_degrees,
+                        is_always_shown: false,
+                        structure: Some(Arc::new(new.structure.clone())),
+                    }));
+                }
+                return Ok(());
+            }
             Self::AddBuilding { footprint, height } => {
                 scenery.buildings.push(Arc::new(GeneratedBuilding {
                     id,
@@ -891,6 +954,27 @@ impl EditCommand {
                 replace(&mut object.height, height);
                 replace(&mut object.heading_degrees, heading_degrees);
                 replace(&mut object.is_always_shown, is_always_shown);
+            }
+            Self::ChangeStructure {
+                object,
+                structure,
+                position,
+                altitude,
+                heading_degrees,
+            } => {
+                let object = find_object(scenery, *object)?;
+                ensure!(
+                    object.structure.is_some(),
+                    "object {}: expected a structure",
+                    object.id.0
+                );
+                object.model = model_name(object.id, structure);
+                object.structure = Some(Arc::new(structure.as_ref().clone()));
+                replace(&mut object.position, position);
+                replace(&mut object.heading_degrees, heading_degrees);
+                if let Some(metres) = *altitude {
+                    object.height = ObjectHeight::Absolute { metres };
+                }
             }
             Self::MoveObjectToFootprint { object } => {
                 let object = find_object(scenery, *object)?;

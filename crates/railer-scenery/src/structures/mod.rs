@@ -16,7 +16,7 @@ pub mod shape;
 mod tests;
 mod tunnel_portal;
 mod wall;
-mod way;
+pub mod way;
 
 use glam::Mat4;
 use railer_sim::format::structure::Structure;

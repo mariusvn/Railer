@@ -12,6 +12,7 @@ mod line_mesh;
 mod map;
 mod map_painting;
 mod marks;
+mod missing_structures;
 mod names;
 mod outline_grid;
 mod path_profile;
@@ -22,6 +23,7 @@ mod properties;
 mod scenery_properties;
 mod signal_properties;
 mod status;
+mod structure_properties;
 mod terrain_list;
 mod terrain_map;
 mod terrain_properties;
@@ -42,6 +44,7 @@ use import_window::{ImportForm, first_source_file, show_import_window};
 use layers_panel::show_layers;
 use map::MapState;
 use map_painting::{KeptLines, paint_map};
+use missing_structures::MissingStructures;
 use path_profile::PathProfile;
 use problems_panel::{measure_problems, show_problems};
 use profile_view::ProfileState;
@@ -397,6 +400,7 @@ pub struct EditorInterface {
     kept_lines: KeptLines,
     profile: ProfileState,
     terrain_list: TerrainList,
+    missing_structures: MissingStructures,
     path_profile: PathProfile,
     import_form: Option<ImportForm>,
     test: TestChoice,
@@ -429,6 +433,7 @@ impl EditorInterface {
             kept_lines: KeptLines::default(),
             profile: ProfileState::default(),
             terrain_list: TerrainList::default(),
+            missing_structures: MissingStructures::default(),
             path_profile: PathProfile::default(),
             import_form: None,
             test,
@@ -517,6 +522,9 @@ impl EditorInterface {
                     .show(ui, rect, run, &mut self.edit, &mut self.last_gesture);
             }
         }
+        let shows_missing = run.view.shows_missing_structures && run.view.mode == Mode::Scenery;
+        let missing = shows_missing.then(|| self.missing_structures.current().cloned());
+        self.map.missing_structure = missing.flatten();
         self.map_lines = paint_map(
             ui,
             run,
@@ -534,7 +542,11 @@ impl EditorInterface {
             self.terrain_list.show(ui, rect, run);
         }
         if let Some(rect) = places.layers {
-            show_layers(ui, rect, run);
+            if shows_missing {
+                self.missing_structures.show(ui, rect, run);
+            } else {
+                show_layers(ui, rect, run);
+            }
         }
         if let Some(rect) = places.properties {
             show_properties(ui, rect, run, &mut self.edit, &mut self.test);
@@ -582,6 +594,10 @@ impl EditorInterface {
     }
 
     fn frame_selection(&self, run: &mut EditorRun<'_>, view: Rect) {
+        let chosen = std::mem::take(&mut run.view.frame_places);
+        if !chosen.is_empty() {
+            return run.view.viewpoint.frame(chosen, view.size());
+        }
         if !run.view.must_frame || run.editor.is_blank() {
             return;
         }

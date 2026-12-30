@@ -1,23 +1,31 @@
 //! The mouse over the view of the route: moving it, selecting, and the tools that work on it.
 
+use std::sync::Arc;
+
 use egui::{CursorIcon, PointerButton, Pos2, Response, Ui, Vec2};
 use glam::{DVec2, DVec3};
 use railer_import::laying::edit::TURNOUTS;
+use railer_scenery::structures::fitting::Fitted;
 use railer_sim::format::scenery::{ObjectHeight, SceneryId};
+use railer_sim::format::structure::Structure;
 use railer_sim::format::track::{Platform, SegmentId, Side, SignalMount, TravelDirection};
 
 use super::EditorRun;
 use super::line_mesh::visible_share;
 use super::marks::MarkPlace;
+use super::missing_structures::place_commands;
 use super::profile::ProfileLine;
 use super::scenery_properties::owned_plants;
+use super::structure_properties::style_at;
 use super::terrain_map::{self, TerrainDrag};
 use super::tool_row::{
-    MASTS, MOUNTS, PLANT_MIXES, REDUCED_SPEEDS, SIDES, SIGNAL_KINDS, ToolOptions, sign_kind,
+    MASTS, MOUNTS, PLANT_MIXES, REDUCED_SPEEDS, SIDES, SIGNAL_KINDS, STRUCTURE_KINDS, ToolOptions,
+    sign_kind,
 };
 use railer_editor::commands::EditCommand;
 use railer_editor::elements::{ElementId, Hit, SIGNS_LAYER};
-use railer_editor::overlay::{ElementShape, Outline, Overlay, TrackPlace};
+use railer_editor::overlay::{ElementShape, Outline, Overlay, TrackPlace, height_of_ground};
+use railer_editor::structures::{StructureAxes, StructureHandle, handles, with_handle_at};
 use railer_editor::survey::plan;
 use railer_editor::view::{Mode, Tool, ViewFrame};
 
@@ -59,6 +67,16 @@ pub enum MapDrag {
         offset: DVec2,
         height: f64,
     },
+    Structure {
+        gesture: u64,
+        object: SceneryId,
+        handle: StructureHandle,
+        /// As it was when the drag began.
+        structure: Arc<Structure>,
+        axes: StructureAxes,
+        /// Of the handle.
+        height: f64,
+    },
     /// Of a platform or of the catenary.
     Stretch {
         segment: SegmentId,
@@ -93,6 +111,8 @@ pub struct MapState {
     /// What was clicked since the start of a track or of an outline. East and north.
     pub drawing: Vec<DVec2>,
     pub drag: Option<MapDrag>,
+    /// The one chosen in the list of the missing structures.
+    pub missing_structure: Option<Fitted>,
 }
 
 impl MapState {
@@ -101,6 +121,7 @@ impl MapState {
             options: ToolOptions::new(),
             drawing: Vec::new(),
             drag: None,
+            missing_structure: None,
         }
     }
 
@@ -131,6 +152,7 @@ impl MapState {
             if run.view.tool != Tool::Select {
                 ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
             } else if handle_at(run, frame, pointer).is_some()
+                || structure_handle_at(run, frame, pointer).is_some()
                 || terrain_map::is_over(run, frame, pointer)
             {
                 ui.ctx().set_cursor_icon(CursorIcon::Move);
@@ -221,6 +243,17 @@ impl MapState {
                         height: handle.position.y,
                     };
                 }
+                if let Some(taken) = structure_handle_at(run, frame, origin) {
+                    *next_gesture += 1;
+                    return MapDrag::Structure {
+                        gesture: *next_gesture,
+                        object: taken.object,
+                        handle: taken.handle,
+                        structure: taken.structure,
+                        axes: taken.axes,
+                        height: taken.position.y,
+                    };
+                }
                 if let Some((object, position)) = selected_object_at(run, frame, origin)
                     && let Some(pointed) = frame.at_height(origin, position.y)
                 {
@@ -296,6 +329,26 @@ impl MapState {
                         height: None,
                         heading_degrees: None,
                         is_always_shown: None,
+                    };
+                    run.drag(*gesture, command);
+                }
+            }
+            Some(MapDrag::Structure {
+                gesture,
+                object,
+                handle,
+                structure,
+                axes,
+                height,
+            }) => {
+                if let Some(pointed) = frame.at_height(pointer, *height) {
+                    let changed = with_handle_at(structure, *handle, axes.local(pointed));
+                    let command = EditCommand::ChangeStructure {
+                        object: *object,
+                        structure: Box::new(changed),
+                        position: None,
+                        altitude: None,
+                        heading_degrees: None,
                     };
                     run.drag(*gesture, command);
                 }
@@ -465,6 +518,11 @@ impl MapState {
                     });
                 }
             }
+            Tool::Structure => {
+                if let Some(fitted) = self.structure_target(run, frame, pointer) {
+                    run.apply_all(place_commands(&[&fitted]));
+                }
+            }
             Tool::TerrainPolygon | Tool::TerrainPath => {
                 if let Some(ground) = terrain_map::pointed_ground(run.editor, frame, pointer) {
                     terrain_map::add_point(&mut self.drawing, ground);
@@ -472,6 +530,27 @@ impl MapState {
             }
             Tool::Platform | Tool::Catenary | Tool::TerrainRectangle | Tool::TerrainEllipse => {}
         }
+    }
+
+    /// What a click with the structure tool places.
+    pub fn structure_target(
+        &self,
+        run: &EditorRun<'_>,
+        frame: &ViewFrame,
+        pointer: Pos2,
+    ) -> Option<Fitted> {
+        let found = run.editor.found_structures()?;
+        let ground = frame.ground(pointer)?;
+        let options = &self.options;
+        let kind = STRUCTURE_KINDS[options.structure_kind];
+        let fitter = &found.fitter;
+        let mut fitted = fitter.fit(kind, ground.to_array(), options.is_structure_turned)?;
+        if let Structure::Bridge(bridge) = &mut fitted.structure
+            && let Some(style) = options.structure_style.checked_sub(1)
+        {
+            bridge.style = style_at(style, bridge.carries);
+        }
+        Some(fitted)
     }
 
     /// On the nearest track, and on the side of the pointer unless it hangs above.
@@ -578,6 +657,9 @@ impl MapState {
             Tool::Signal | Tool::Sign => {
                 self.options.is_mark_increasing = !self.options.is_mark_increasing;
             }
+            Tool::Structure => {
+                self.options.is_structure_turned = !self.options.is_structure_turned;
+            }
             Tool::Object | Tool::Select => {
                 let objects = &run.editor.content().scenery.objects;
                 let selected = match run.editor.selection() {
@@ -681,6 +763,55 @@ fn handle_at(run: &EditorRun<'_>, frame: &ViewFrame, pointer: Pos2) -> Option<Tr
     let handle = track_handle(run, frame)?;
     let place = frame.project(handle.position)?;
     (place.distance(pointer) <= GRAB_RADIUS).then_some(handle)
+}
+
+/// A handle of the selected structure.
+pub struct TakenHandle {
+    pub object: SceneryId,
+    pub handle: StructureHandle,
+    pub structure: Arc<Structure>,
+    pub axes: StructureAxes,
+    pub position: DVec3,
+}
+
+/// Those of the only selected structure.
+pub fn structure_handles(run: &EditorRun<'_>) -> Vec<TakenHandle> {
+    let [ElementId::Scenery(id)] = run.editor.selection() else {
+        return Vec::new();
+    };
+    let objects = &run.editor.content().scenery.objects;
+    let Some(object) = objects.iter().find(|object| object.id == *id) else {
+        return Vec::new();
+    };
+    let Some(structure) = object.structure.as_ref() else {
+        return Vec::new();
+    };
+    let axes = StructureAxes::of(object, |place| height_of_ground(run.editor, place));
+    handles(structure)
+        .into_iter()
+        .map(|(handle, place)| TakenHandle {
+            object: *id,
+            handle,
+            structure: Arc::clone(structure),
+            axes,
+            position: axes.world(place),
+        })
+        .collect()
+}
+
+fn structure_handle_at(
+    run: &EditorRun<'_>,
+    frame: &ViewFrame,
+    pointer: Pos2,
+) -> Option<TakenHandle> {
+    structure_handles(run)
+        .into_iter()
+        .filter_map(|handle| {
+            let distance = frame.project(handle.position)?.distance(pointer);
+            (distance <= GRAB_RADIUS).then_some((distance, handle))
+        })
+        .min_by(|first, second| first.0.total_cmp(&second.0))
+        .map(|(_, handle)| handle)
 }
 
 fn selected_object_at(

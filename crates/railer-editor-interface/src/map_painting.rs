@@ -8,7 +8,9 @@ use egui::{
 };
 use glam::{DVec2, DVec3};
 use railer_import::laying::edit::TURNOUTS;
+use railer_scenery::structures::fitting::{Fitted, is_taken};
 use railer_sim::format::scenery::ObjectHeight;
+use railer_sim::format::structure::Structure;
 use railer_sim::format::track::{
     NodeKind, SegmentId, Side, SignId, SignalId, SignalMount, StructureKind, TravelDirection,
 };
@@ -20,7 +22,9 @@ use super::colours::{
 };
 use super::layers_panel::{attribution_text, layer_colour};
 use super::line_mesh::{Dashes, LineMesh};
-use super::map::{MapDrag, MapState, TRACK_RADIUS, signed, track_handle, visible_part};
+use super::map::{
+    MapDrag, MapState, TRACK_RADIUS, signed, structure_handles, track_handle, visible_part,
+};
 use super::marks::MarkPlace;
 use super::names::label;
 use super::outline_grid::{LEAST_OUTLINE_SIZE, OutlineGrids, OutlineGroup};
@@ -39,6 +43,7 @@ use railer_editor::overlay::{
 };
 use railer_editor::problems::{Problem, Severity};
 use railer_editor::signals::BlockEnd;
+use railer_editor::structures::{StructureAxes, StructureHandle, outlines};
 use railer_editor::survey::{plan, world};
 use railer_editor::view::{Bounds, Mode, Tool, ViewFrame};
 use railer_editor::workspace::LayerDisplay;
@@ -212,6 +217,9 @@ pub fn paint_map(
     painting.add_stations(ui);
     painting.add_kilometre_points(ui, profile);
     painting.add_preview(ui, map, pointer);
+    if let Some(fitted) = &map.missing_structure {
+        painting.add_fitted(ui, fitted, false);
+    }
     painting.add_pointed_place(profile);
     let Map {
         mesh,
@@ -679,8 +687,93 @@ impl Map<'_> {
         }
     }
 
+    fn add_structure(&mut self, structure: &Structure, axes: &StructureAxes, colour: Color32) {
+        for line in outlines(structure) {
+            let places: Vec<DVec3> = line.into_iter().map(|point| axes.world(point)).collect();
+            self.mesh
+                .outlined_path(self.frame, places, (2.0, 4.0), (colour, INK));
+        }
+    }
+
+    /// Lines of the structures close enough to be seen, then the handles of the selected one.
+    fn add_structures(&mut self) {
+        const SMALLEST_SCALE: f64 = 0.8;
+        let run = self.run;
+        let is_close = self.frame.viewpoint.metres_per_point < SMALLEST_SCALE;
+        let selection = run.editor.selection();
+        for object in &run.editor.content().scenery.objects {
+            let Some(structure) = &object.structure else {
+                continue;
+            };
+            let is_selected = selection.contains(&ElementId::Scenery(object.id));
+            let position = DVec2::from_array(object.position);
+            if !is_selected && !(is_close && self.visible.contains(position)) {
+                continue;
+            }
+            let colour = if is_selected {
+                SELECTED
+            } else if let Some(colour) = layer_colour(run, SCENERY_LAYER, BUILDING) {
+                colour
+            } else {
+                continue;
+            };
+            let axes = StructureAxes::of(object, |place| height_of_ground(run.editor, place));
+            self.add_structure(structure, &axes, colour);
+        }
+        for handle in structure_handles(run) {
+            if let Some(place) = self.frame.project(handle.position) {
+                if matches!(handle.handle, StructureHandle::Corner(..)) {
+                    self.dots.push((place, 5.0, SELECTED));
+                } else {
+                    self.mesh.square(place, 10.0, SELECTED, INK);
+                }
+            }
+        }
+    }
+
+    /// Where the pointer would place a structure, or the missing one chosen in the list.
+    fn add_fitted(&mut self, ui: &Ui, fitted: &Fitted, is_new: bool) {
+        let run = self.run;
+        let axes = StructureAxes::new(fitted.position, fitted.altitude, fitted.heading_degrees);
+        self.add_structure(&fitted.structure, &axes, SELECTED);
+        let is_occupied = is_taken(&run.editor.content().scenery, fitted.position);
+        let tracks = match fitted.track_count {
+            1 => "the track".to_owned(),
+            count => format!("{count} tracks"),
+        };
+        let (text, kind) = if is_occupied {
+            (
+                "Something already stands there".to_owned(),
+                LabelKind::Warning,
+            )
+        } else if !is_new {
+            ("Not placed yet".to_owned(), LabelKind::Warning)
+        } else if let Some(width) = fitted.road_width {
+            (
+                format!("Road {width:.1} m wide, {tracks}"),
+                LabelKind::Selected,
+            )
+        } else {
+            (
+                format!("Square to {tracks}, without a road"),
+                LabelKind::Selected,
+            )
+        };
+        let right = self.track_right(axes.origin);
+        // Beside the outline.
+        let reach = outlines(&fitted.structure)
+            .iter()
+            .flatten()
+            .map(|point| point.x.hypot(point.z))
+            .fold(0.0, f64::max)
+            .min(12.0);
+        let distance = LABEL_DISTANCE + (reach / self.frame.scale_at(axes.origin)) as f32;
+        self.add_label(ui, axes.origin, right, text, kind, distance);
+    }
+
     fn add_selection(&mut self, ui: &Ui) {
         let run = self.run;
+        self.add_structures();
         let selection = run.editor.selection();
         self.add_block(ui);
         for element in selection {
@@ -955,6 +1048,12 @@ impl Map<'_> {
         if matches!(run.view.tool, Tool::Signal | Tool::Sign) {
             self.add_mark_preview(ui, map, pointer);
         }
+        if run.view.tool == Tool::Structure
+            && let Some(pointer) = pointer
+            && let Some(fitted) = map.structure_target(run, self.frame, pointer)
+        {
+            self.add_fitted(ui, &fitted, true);
+        }
     }
 
     /// In the middle of the view while the pointer is on the options.
@@ -1095,6 +1194,7 @@ fn short_name(problem: &Problem) -> &'static str {
             EditCommand::MoveTrackPoint { .. } => return "Off its source",
             EditCommand::SetSpeedLimit { .. } => return "Too fast",
             EditCommand::ChangeBuilding { .. } => return "On the track",
+            EditCommand::ChangeStructure { .. } => return "Too low for the wires",
             _ => {}
         }
     }

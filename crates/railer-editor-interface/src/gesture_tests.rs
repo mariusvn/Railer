@@ -1,4 +1,4 @@
-//! Terrain layers made and moved with the mouse and the keyboard, through the whole interface of the
+//! Terrain layers and structures made and moved with the mouse and the keyboard, through the whole interface of the
 //! editor but without a window.
 
 use std::sync::Arc;
@@ -6,6 +6,7 @@ use std::sync::Arc;
 use egui::{
     Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Theme, pos2, vec2,
 };
+use railer_sim::format::structure::Structure;
 use railer_sim::format::terrain_layers::{
     HeightChange, TerrainEffectKind, TerrainLayer, TerrainShape,
 };
@@ -419,4 +420,54 @@ fn a_path_is_selected_by_a_click_on_its_width_in_the_3d_view() {
     let place = desk.view_frame().project(survey::world(beside, ground));
     desk.click(place.unwrap());
     assert_eq!(desk.editor.selection(), [path]);
+}
+
+#[test]
+fn a_bridge_is_placed_resized_and_deleted_with_the_mouse() {
+    let folders = TemporaryFolders::new("structure gestures");
+    let mut desk = Desk::new(&folders);
+    let survey = desk.editor.survey();
+    let (_, segment) = survey
+        .track
+        .segments()
+        .max_by(|first, second| first.1.length().total_cmp(&second.1.length()))
+        .unwrap();
+    let pose = segment.pose_at(segment.length() / 2.0);
+    desk.editor.view.choose_mode(Mode::Scenery);
+    desk.editor.view.viewpoint.centre = pose.position;
+    desk.editor.view.viewpoint.set_scale(0.1);
+    while desk.editor.found_structures().is_none() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let structure_count = desk.editor.content().track.structures.len();
+
+    desk.key(Key::S, Modifiers::NONE);
+    desk.click(MIDDLE);
+    let bridge = |desk: &Desk| {
+        let objects = &desk.editor.content().scenery.objects;
+        let mut generated = objects.iter().filter_map(|object| object.structure.clone());
+        match generated.next().as_deref() {
+            Some(Structure::Bridge(bridge)) => bridge.clone(),
+            other => panic!("expected a bridge, got {other:?}"),
+        }
+    };
+    let length = bridge(&desk).length();
+    // The track is on a bridge there too, or the ground would stay in the opening.
+    assert!(desk.editor.content().track.structures.len() > structure_count);
+
+    desk.key(Key::V, Modifiers::NONE);
+    let frame = desk.view_frame();
+    let forward = pose.forward();
+    let end = frame
+        .project(pose.position + forward * length / 2.0)
+        .unwrap();
+    let farther = frame
+        .project(pose.position + forward * (length / 2.0 + 4.0))
+        .unwrap();
+    desk.drag(end, farther);
+    assert!((bridge(&desk).length() - length - 4.0).abs() < 0.5);
+
+    desk.key(Key::Delete, Modifiers::NONE);
+    let objects = &desk.editor.content().scenery.objects;
+    assert!(objects.iter().all(|object| object.structure.is_none()));
 }

@@ -5,22 +5,17 @@
 //! Prints what it found. With `--write`, adds it to the `scenery.ron` of the route: look at the
 //! difference, and delete what should not be there.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, ensure};
-use glam::DVec2;
+use railer_editor::survey::Survey;
 use railer_editor::to_ron;
-use railer_scenery::structures::fitting::{Surroundings, propose};
-use railer_scenery::terrain::{
-    NaturalTile, TILE_SIZE, TerrainFolder, TileCoordinates, surface_height, terrain_directory,
-};
+use railer_scenery::structures::fitting::{Fitter, is_taken, natural_ground};
+use railer_scenery::terrain::{TerrainFolder, terrain_directory};
 use railer_sim::format::read_file;
-use railer_sim::format::scenery::SceneryFile;
+use railer_sim::format::scenery::{SceneryFile, SceneryId};
 use railer_sim::format::track::TrackFile;
-use railer_sim::track::Track;
 
 fn main() -> anyhow::Result<()> {
     let mut arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -36,8 +31,7 @@ fn main() -> anyhow::Result<()> {
         other => anyhow::bail!("expected under, over or crossing, got {other}"),
     };
     let directory = Path::new("content/routes").join(route);
-    let file: TrackFile = read_file(&directory.join("track.ron"))?;
-    let track = Track::new(&file)?;
+    let file: Arc<TrackFile> = Arc::new(read_file(&directory.join("track.ron"))?);
     let scenery_path = directory.join("scenery.ron");
     let mut scenery: SceneryFile = read_file(&scenery_path)?;
     let folder = TerrainFolder {
@@ -49,27 +43,16 @@ fn main() -> anyhow::Result<()> {
         folder.path.display()
     );
     let roads = folder.read_paving()?.all_roads();
-    let tiles: RefCell<HashMap<TileCoordinates, Option<NaturalTile>>> = RefCell::default();
-    let ground = |place: DVec2| {
-        let coordinates = TileCoordinates::containing(place);
-        let mut tiles = tiles.borrow_mut();
-        let tile = tiles
-            .entry(coordinates)
-            .or_insert_with(|| folder.read_natural(coordinates).ok())
-            .as_ref()?;
-        let intervals = tile.intervals;
-        let cell = (place - coordinates.corner()) / TILE_SIZE * intervals as f64;
-        Some(surface_height(&tile.heights, intervals, cell.x, cell.y))
-    };
-    let found = propose(&Surroundings {
-        file: &file,
-        track: &track,
-        scenery: &scenery,
-        roads: &roads,
-        ground: &ground,
-    });
-    let found: Vec<_> = found
+    let survey = Arc::new(Survey::new(&file)?);
+    let fitter = Fitter::new(Arc::clone(&file), survey, &roads, natural_ground(folder));
+    let first_id = scenery.ids().map(|id| id.0).max().unwrap_or(0) + 1;
+    let missing = fitter
+        .propose()
         .into_iter()
+        .filter(|fitted| !is_taken(&scenery, fitted.position));
+    let found: Vec<_> = (first_id..)
+        .zip(missing)
+        .map(|(id, fitted)| fitted.object(SceneryId(id)))
         .filter(|object| object.model.ends_with(ending))
         .collect();
     for object in &found {
