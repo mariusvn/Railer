@@ -1,6 +1,6 @@
 # Railer
 
-A train simulator written from scratch in Rust, with its own engine. You drive a regional electric trainset on a real line in the south of France, from Avignon to Nîmes, Montpellier, Sète, Narbonne, Perpignan and Port-Bou, laid from open data.
+A train simulator written from scratch in Rust, with its own engine. You run a small railway company on a real line in the south of France, from Avignon to Nîmes, Montpellier, Sète, Narbonne, Perpignan and Port-Bou, laid from open data: passenger services first, then freight with your own locomotive.
 
 ![A Z 27500 leaving Vic-Mireval](docs/images/train.jpg)
 
@@ -9,21 +9,25 @@ A train simulator written from scratch in Rust, with its own engine. You drive a
 
 ## What is in it
 
+- **A career.** Start with a train that is lent to you, get paid for each contract, then buy a locomotive, a trainset or wagons. Supplying more of the train earns more, and a report marks how you drove. The company and its world are saved together. It is new, and its prices are still being adjusted.
+- **A map for everything.** Contracts by station, trains live, and the way to go: point at a track to see it, click to go there, with waypoints to choose a loop or another platform. It tells the arrival and the time lost behind other trains.
+- **Freight and shunting.** Couple to the wagons of a client in a siding, pull or push them, and leave them where they are due. Sidings are at Nîmes, Lunel, Sète, Port-la-Nouvelle and Perpignan.
 - **Driving.** Traction, electric and air brakes, doors, pantograph, horn, wipers, all in a cab whose controls can be clicked. Adhesion drops on wet rails, and wheels slip or slide.
 - **A real line.** 304 km from Avignon to Port-Bou, with 38 stations, buildings, fields, vineyards, woods, lagoons and hills, placed from public data. From Narbonne to Port-Bou, the stations have no building yet. Shorter routes cover parts of it.
-- **Signals.** The real ones of the line, with block sections, routes, signal repetition and the KVB speed control.
-- **Other trains.** They follow the services of the line, stop, meet and wait for one another, under a dispatcher that plans them. The menu sets how many there are, and a live map shows where they are and what they wait for.
-- **One trip after another.** At the end of a trip, change cab and leave again: the clock, the signals and the other trains go on.
+- **Signals.** The real ones of the line, with block sections, routes, signal repetition and the KVB speed control. One limit on the screen says how fast you may go at any moment, so they need not be known by heart.
+- **Other trains.** They follow the services of the line, stop, meet and wait for one another, under a dispatcher that plans them. At a closed signal, the game says which one goes first and when it leaves. Fast forward shortens the wait.
+- **Free drive.** Without a company: choose a line, a train, a time, the weather and how many other trains there are. Trips are saved at any time, even while moving.
 - **Weather and time.** Sun position by date and time, clouds and their shadows, fog, rain on the windscreen, night with lit stations.
 - **A route editor**, from the import of real data to the test drive. See [below](#the-route-editor).
 - **A photo mode**, with focus, aperture, time and weather.
 
-All trains are Z 27500 for now: there is no freight and no other series. The [plan](docs/PLAN.md) says what comes next, and the [roadmap](docs/ROADMAP.md) in which order.
+Two vehicles can be driven: the Z 27500, a regional trainset, and the BB 26000, an electric locomotive that pulls Eaos wagons. Others can be [added](docs/TRAIN_AUTHORING.md) without changing the game. The [plan](docs/PLAN.md) says what comes next, and the [roadmap](docs/ROADMAP.md) in which order.
 
 | | |
 |---|---|
 | ![The cab](docs/images/cab.jpg) | ![Sète station](docs/images/sete.jpg) |
 | ![At dusk](docs/images/night.jpg) | ![The saloon, seen from the track](docs/images/saloon.jpg) |
+| ![The map, with its contracts](docs/images/map.jpg) | ![A BB 26000 and its wagons](docs/images/freight.jpg) |
 | ![Rain on the windscreen](docs/images/rain.jpg) | ![The route editor](docs/images/editor.jpg) |
 
 ## The route editor
@@ -63,12 +67,16 @@ They follow the position of the keys, so the letters below are those of a QWERTY
 | W | Release the air brake | L | Headlights |
 | S | Apply the air brake | V | Wipers |
 | Backspace | Emergency brake | 1, 2, 3, 4 | Cab, external, trackside, free camera |
-| R, F | Forward, reverse | F1, F2, F3 | Driving display, forces, rendering time |
+| R, F | Forward, reverse | F1, F2, F3 | Driving display, forces, debug panel |
 | P | Pantograph | F4, Esc | Photo mode, menu |
 | O | Line breaker, held to close it | F5 | Train systems |
 | Z | Vigilance pedal | X | Sanding |
-| K | Change cab, once stopped | N | Next trip |
-| M | Trains on the line | | |
+| K | Change cab, once stopped | M, N | Map and contracts |
+| J | Couple | G | Your train, to uncouple |
+| T | Fast forward, once stopped | Enter | Acknowledge a signal |
+| C | Pass a closed signal, when allowed | | |
+
+The debug panel gives money, ends a contract, skips time and changes the weather, to test the game.
 
 ## Building from source
 
@@ -133,4 +141,4 @@ You can play, read, modify and share Railer, but **not sell it**. This is public
 - © IGN: BD TOPO, BD ORTHO, LiDAR HD and RGE ALTI, Licence Ouverte 2.0
 - SNCF Réseau open data, ODbL, some of it from 2018 copies republished by signal.eu.org
 
-Railer is an amateur project. It is not affiliated with SNCF, the Occitanie Region, Alstom or any other company, and is not endorsed by them. Its trains wear a neutral livery.
+Railer is an amateur project. It is not affiliated with SNCF, the Occitanie Region, Alstom or any other company, and is not endorsed by them. Its trains carry no logo of an operator: the Z 27500 wears a neutral livery, and the BB 26000 the first colours of its series.
