@@ -147,5 +147,6 @@ You can play, read, modify and share Railer, but **not sell it**. This is public
 - © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, ODbL 1.0
 - © IGN: BD TOPO, BD ORTHO, LiDAR HD and RGE ALTI, Licence Ouverte 2.0
 - SNCF Réseau open data, ODbL, some of it from 2018 copies republished by signal.eu.org
+- For Port-Bou, © Instituto Geográfico Nacional de España and © Institut Cartogràfic i Geològic de Catalunya, CC BY 4.0
 
 Railer is an amateur project. It is not affiliated with SNCF, the Occitanie Region, Alstom or any other company, and is not endorsed by them. Its trains carry no logo of an operator: the Z 27500 wears a neutral livery, and the BB 26000 the first colours of its series.
