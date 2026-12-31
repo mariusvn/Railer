@@ -109,6 +109,8 @@ pub(crate) fn is_same_place(
 pub struct Vehicle {
     /// Missing for a vehicle of the traffic: nobody asks.
     pub id: Option<VehicleId>,
+    /// `VehicleFile::code`.
+    pub code: Option<String>,
     /// As it was created, to create it the same way from a save.
     start: Start,
     pub shape: VehicleShape,
@@ -651,6 +653,11 @@ fn opposite_end(end: VehicleEnd) -> VehicleEnd {
 }
 
 impl Vehicle {
+    /// Such as `EAOS 142`, for life. Missing for a type without a code.
+    pub fn label(&self) -> Option<String> {
+        Some(format!("{} {}", self.code.as_ref()?, self.id?.0 + 100))
+    }
+
     fn new(
         file: &VehicleFile,
         front_distance: f64,
@@ -684,6 +691,7 @@ impl Vehicle {
         moving_parts.settle(systems.published_parts());
         Ok(Self {
             id: None,
+            code: file.code.clone(),
             start: *start,
             shape: file.shape.clone(),
             front_distance,

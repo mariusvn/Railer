@@ -79,7 +79,7 @@ fn a_train_leaves_the_depot_for_a_point_of_the_main_line() {
     let (locomotive, wagon) = (vehicle("bb26000"), vehicle("eaos_wagon"));
     let vehicles = [&locomotive, &wagon, &wagon, &wagon, &wagon];
     let length: f64 = vehicles.iter().map(|vehicle| vehicle.shape.length).sum();
-    let siding = yard.sidings.iter().find(|siding| siding.name == "Depot 4");
+    let siding = yard.sidings.iter().find(|siding| siding.name == "Depot A4");
     let siding = siding.unwrap();
     let front = TrackPosition {
         distance: (siding.start_distance + siding.end_distance + length) / 2.0,

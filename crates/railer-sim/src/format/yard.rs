@@ -30,6 +30,9 @@ pub struct Siding {
     /// Where the trains of the player are left.
     #[serde(default)]
     pub is_depot: bool,
+    /// Never a destination, and no wagon is made there: to run round, or on the main line.
+    #[serde(default)]
+    pub is_kept_clear: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -51,6 +54,13 @@ pub struct SidingId(pub u32);
 impl Siding {
     pub fn length(&self) -> f64 {
         self.end_distance - self.start_distance
+    }
+
+    /// `Nîmes` for `Nîmes A1`.
+    pub fn site(&self) -> &str {
+        self.name
+            .rsplit_once(' ')
+            .map_or(self.name.as_str(), |(site, _)| site)
     }
 
     fn validate(&self) -> anyhow::Result<()> {

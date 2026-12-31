@@ -2,6 +2,7 @@
 (
     version: 1,
     name: "Eaos open wagon",
+    code: "EAOS",
     empty_mass_kilograms: 22000,
     rotating_mass_factor: 1.05,
     motor_axle_mass_share: 0,

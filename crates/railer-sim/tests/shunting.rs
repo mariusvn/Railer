@@ -320,7 +320,7 @@ fn a_locomotive_takes_wagons_out_of_the_depot_and_leaves_them() {
     assert!(!world.trains[&LOCOMOTIVE].is_pushing());
     drive_to_the_end(&mut world, &mut book);
 
-    let new_siding: ShuntingPlace = siding_named(&yard, "Depot 4").into();
+    let new_siding: ShuntingPlace = siding_named(&yard, "Depot A4").into();
     shunt_to(&mut world, &new_siding);
     assert!(world.trains[&LOCOMOTIVE].is_pushing());
     drive_to_the_end(&mut world, &mut book);
@@ -363,7 +363,7 @@ fn shunting_goes_before_a_train_due_later() {
         read_file(&content(&format!("vehicles/{name}/vehicle.ron"))).unwrap()
     };
     let (locomotive, z27500) = (vehicle("bb26000"), vehicle("z27500"));
-    let siding = siding_named(&yard, "Nîmes depot 1");
+    let siding = siding_named(&yard, "Nîmes A1");
     let train = train_on(
         &world,
         siding.segment,
@@ -399,7 +399,7 @@ fn shunting_goes_before_a_train_due_later() {
     run(&mut world, &mut book, 5.0);
     world.traffic.take_answer(OTHER_TRAIN).unwrap().unwrap();
 
-    let exit: ShuntingPlace = siding_named(&yard, "Nîmes depot exit").into();
+    let exit: ShuntingPlace = siding_named(&yard, "Nîmes exit").into();
     shunt_to(&mut world, &exit);
     drive_to_the_end(&mut world, &mut book);
     assert!(world.clock_seconds() < begin + 400.0, "it did not go first");
@@ -407,7 +407,7 @@ fn shunting_goes_before_a_train_due_later() {
     // It stays there well after the other train was due, which waits without being in the way.
     run(&mut world, &mut book, 1200.0);
     assert!(!world.ai_drivers[&OTHER_TRAIN].has_finished());
-    let new_siding: ShuntingPlace = siding_named(&yard, "Nîmes depot 4").into();
+    let new_siding: ShuntingPlace = siding_named(&yard, "Nîmes A4").into();
     shunt_to(&mut world, &new_siding);
     drive_to_the_end(&mut world, &mut book);
     run(&mut world, &mut book, 900.0);
@@ -464,7 +464,7 @@ fn deliver(
     let wrong = if first_to != second_to {
         *first_to
     } else {
-        siding_named(yard, "Depot 6").id
+        siding_named(yard, "Depot A6").id
     };
     assert_ne!(wrong, *second_to);
     shunt_to(world, &exit);

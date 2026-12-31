@@ -1,16 +1,16 @@
 (
     version: 1,
     sidings: [
-        (id: 1, name: "Depot 1", segment: 514, start_distance: 25.0, end_distance: 289.7, is_depot: true),
-        (id: 2, name: "Depot 2", segment: 465, start_distance: 25.0, end_distance: 209.7, is_depot: true),
-        (id: 3, name: "Depot 3", segment: 460, start_distance: 25.0, end_distance: 256.2, is_depot: true),
-        (id: 4, name: "Depot 4", segment: 520, start_distance: 25.0, end_distance: 210.1, is_depot: true),
-        (id: 5, name: "Depot 5", segment: 464, start_distance: 25.0, end_distance: 237.4, is_depot: true),
-        (id: 6, name: "Depot 6", segment: 495, start_distance: 25.0, end_distance: 223.1, is_depot: true),
-        (id: 7, name: "Depot 7", segment: 466, start_distance: 25.0, end_distance: 218.1, is_depot: true),
-        (id: 8, name: "Depot 8", segment: 522, start_distance: 25.0, end_distance: 208.3, is_depot: true),
+        (id: 1, name: "Depot A1", segment: 514, start_distance: 25.0, end_distance: 289.7, is_depot: true),
+        (id: 2, name: "Depot A2", segment: 465, start_distance: 25.0, end_distance: 209.7, is_depot: true),
+        (id: 3, name: "Depot A3", segment: 460, start_distance: 25.0, end_distance: 256.2, is_depot: true),
+        (id: 4, name: "Depot A4", segment: 520, start_distance: 25.0, end_distance: 210.1, is_depot: true),
+        (id: 5, name: "Depot A5", segment: 464, start_distance: 25.0, end_distance: 237.4, is_depot: true),
+        (id: 6, name: "Depot A6", segment: 495, start_distance: 25.0, end_distance: 223.1, is_depot: true),
+        (id: 7, name: "Depot A7", segment: 466, start_distance: 25.0, end_distance: 218.1, is_depot: true),
+        (id: 8, name: "Depot A8", segment: 522, start_distance: 25.0, end_distance: 208.3, is_depot: true),
         // On the main line, just past the switches: to turn back between two tracks of the depot.
-        (id: 9, name: "Depot exit", segment: 238, start_distance: 2600.0, end_distance: 2740.0),
+        (id: 9, name: "Depot exit", segment: 238, start_distance: 2600.0, end_distance: 2740.0, is_kept_clear: true),
     ],
     standing_trains: [
         (train: "eaos_4_wagons", siding: 1, distance: 202.7, is_forward: true),

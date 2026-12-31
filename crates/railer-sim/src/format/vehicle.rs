@@ -21,6 +21,9 @@ pub struct VehicleFile {
     #[serde(default)]
     pub version: u32,
     pub name: String,
+    /// Before the number of each wagon of this type, such as `EAOS`. Missing for what needs none.
+    #[serde(default)]
+    pub code: Option<String>,
     pub empty_mass_kilograms: f64,
     #[serde(default)]
     pub payload_kilograms: f64,
