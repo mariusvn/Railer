@@ -8,6 +8,7 @@ Models, textures, sounds and terrain are in `content-packs/`, outside git. `tool
 | `python tools/content_packs.py check` | Lists what is missing or different in `content-packs/` |
 | `python tools/content_packs.py install FOLDER` | Installs the archives of the manifest from a folder |
 | `python tools/content_packs.py game` | Assembles a runnable game in `build/railer/` |
+| `python tools/build_installer.py` | Makes the installer of `build/railer/` and the archives it downloads, in `build/release/` |
 | `python tools/test_content_packs.py` | Self-check, in temporary folders |
 
 A command that fails, or a `check` that finds a difference, ends with exit code 1.
@@ -23,12 +24,18 @@ Do not run `pack` while the editor or a script is writing in `content-packs/`: t
 
 ## Releases
 
-Players only get **Windows installers**, on GitHub Releases. They are made by hand: there is no continuous integration until it is needed. The archives are not published on their own.
+Players only get a **Windows installer**, on GitHub Releases, made by hand: there is no continuous integration until it is needed. They download one small file. It holds the program and `content/`, and downloads the content packs from the same release while it installs, since a file on GitHub must stay under 2 GiB.
 
-1. Run `pack`, fix each `MISSING before publishing` line, and commit `content/packs.json`.
-2. Build the game with `cargo build --release -p railer`, then run `game`. `build/railer/` then holds everything the player needs, licences and credits included.
-3. Make the installer from that folder. **Its script is not written yet.** The game reads its content from its own folder and the editor writes routes there, so it has to be installed where the player can write.
-4. Try the installer on a clean account, then upload it to a GitHub release, by hand.
+It needs [Inno Setup](https://jrsoftware.org/isinfo.php) 6.7 or later: `winget install JRSoftware.InnoSetup --scope user`.
+
+1. Set the version in `Cargo.toml` and in `examples/example_train/Cargo.toml`, date the changelog, and run `python tools/third_party_licenses.py`.
+2. Run `pack`, fix each `MISSING before publishing` line, and commit `content/packs.json`.
+3. Build the game with `cargo build --release -p railer`, then run `game`. `build/railer/` then holds what the player gets, licences and credits included. The lists of what is left out and of what goes in each archive are in `tools/content_packs.py` and `tools/build_installer.py`.
+4. Run `python tools/build_installer.py --address http://127.0.0.1:8123`, serve `build/release/` there with `python -m http.server 8123 --bind 127.0.0.1`, then install, start the game and uninstall.
+5. Run `python tools/build_installer.py --keep-archives`, which makes the installer again with the address of the release.
+6. Tag `v<version>`, make a draft release with every file of `build/release/`, and publish it. The installer only works from then on: try it once more.
+
+The game is installed in `%LOCALAPPDATA%\Programs\Railer` unless the player chooses another folder, since the editor writes routes there. Saves, settings and `railer.log` are in `%APPDATA%\Railer`, and stay when the game is uninstalled. The installer is not signed, so Windows warns that the publisher is unknown.
 
 ## Installing the packs from archives
 

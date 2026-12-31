@@ -24,6 +24,12 @@ ASSET_FOLDER_OF_PACK = {
 }
 FOLDERS_NEVER_PACKED = {"cache", "editor", "replaced", "routes"}
 THIRD_PARTY_LICENCES = "THIRD_PARTY_LICENSES.md"
+# Made for tests, or parts of the whole line: players do not get them.
+LEFT_OUT_OF_THE_GAME = {
+    "consists/articulated_test.ron", "consists/freight_40_wagons.ron",
+    "routes/baillargues_sete", "routes/test_route", "routes/test_yard", "routes/vic_mireval_sete",
+    "vehicles/articulated_test",
+}
 SOURCE_FIELDS = {"name", "address", "licence", "attribution"}
 
 
@@ -227,11 +233,11 @@ def read_route_sources(route_path):
     return sources
 
 
-def write_attributions(project, destination):
+def write_attributions(project, destination, left_out=frozenset()):
     """Returns what is missing. It is also written in the file, so that nobody publishes it unnoticed."""
     lines = ["# Attributions", "", "## Models, textures and sounds", ""]
     missing = []
-    packs = local_packs(project)
+    packs = [name for name in local_packs(project) if name not in left_out]
     for name in packs:
         if name not in ASSET_FOLDER_OF_PACK:
             continue
@@ -240,7 +246,8 @@ def write_attributions(project, destination):
             lines.append(f"- {name}: {licence_path.read_text(encoding='utf-8').splitlines()[0]}")
         else:
             missing.append(f"licence of {name}: no {licence_path.relative_to(project).as_posix()}")
-    routes = {path.parent.name for path in (project / "content/routes").glob("*/route.ron")}
+    routes = {path.parent.name for path in (project / "content/routes").glob("*/route.ron")
+              if f"routes/{path.parent.name}" not in left_out}
     routes_with_pack = {name.removeprefix("routes/") for name in packs if name.startswith("routes/")}
     for route in sorted(routes | routes_with_pack):
         sources = read_route_sources(project / "content/routes" / route / "route.ron") if route in routes else []
@@ -280,8 +287,14 @@ def assemble_game(project):
 
     partial_folder = project / "build/railer.partial"
     shutil.rmtree(partial_folder, ignore_errors=True)
-    shutil.copytree(project / "content", partial_folder / "content")
+    shutil.copytree(
+        project / "content", partial_folder / "content",
+        ignore=lambda folder, names: {
+            name for name in names
+            if (Path(folder) / name).relative_to(project / "content").as_posix() in LEFT_OUT_OF_THE_GAME})
     for name in packs:
+        if name in LEFT_OUT_OF_THE_GAME:
+            continue
         shutil.copytree(project / "content-packs" / name, partial_folder / "content-packs" / name)
     shutil.copy2(executable, partial_folder)
     shutil.copy2(project / "LICENSE.md", partial_folder)
@@ -290,7 +303,7 @@ def assemble_game(project):
         licence_path = project / "assets" / asset_folder / "LICENSE"
         if licence_path.exists():
             shutil.copy2(licence_path, partial_folder / "licences" / f"{asset_folder}.txt")
-    missing = write_attributions(project, partial_folder / "ATTRIBUTIONS.md")
+    missing = write_attributions(project, partial_folder / "ATTRIBUTIONS.md", LEFT_OUT_OF_THE_GAME)
     if (project / THIRD_PARTY_LICENCES).exists():
         shutil.copy2(project / THIRD_PARTY_LICENCES, partial_folder)
     partial_folder.rename(destination)

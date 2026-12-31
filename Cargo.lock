@@ -2866,7 +2866,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "railer"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "env_logger",
@@ -2890,7 +2890,7 @@ dependencies = [
 
 [[package]]
 name = "railer-audio"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "glam",
@@ -2904,7 +2904,7 @@ dependencies = [
 
 [[package]]
 name = "railer-editor"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "egui",
@@ -2922,7 +2922,7 @@ dependencies = [
 
 [[package]]
 name = "railer-editor-interface"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "egui",
  "glam",
@@ -2939,7 +2939,7 @@ dependencies = [
 
 [[package]]
 name = "railer-game"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "glam",
@@ -2958,7 +2958,7 @@ dependencies = [
 
 [[package]]
 name = "railer-import"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "glam",
@@ -2976,7 +2976,7 @@ dependencies = [
 
 [[package]]
 name = "railer-interface"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "egui",
@@ -2996,7 +2996,7 @@ dependencies = [
 
 [[package]]
 name = "railer-play"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3022,7 +3022,7 @@ dependencies = [
 
 [[package]]
 name = "railer-renderer"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3044,7 +3044,7 @@ dependencies = [
 
 [[package]]
 name = "railer-scenery"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3063,7 +3063,7 @@ dependencies = [
 
 [[package]]
 name = "railer-sim"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "glam",
@@ -3076,14 +3076,14 @@ dependencies = [
 
 [[package]]
 name = "railer-train"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "railer-train-parts"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "postcard",
@@ -3094,7 +3094,7 @@ dependencies = [
 
 [[package]]
 name = "railer-train-wasm"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "railer-train",
  "serde",
@@ -3103,14 +3103,14 @@ dependencies = [
 
 [[package]]
 name = "railer-widgets"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "egui",
 ]
 
 [[package]]
 name = "railer-z27500"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "railer-sim",
  "railer-train",

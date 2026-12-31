@@ -32,7 +32,7 @@ Independent of it, and of one another.
 
 | Work | What is left |
 |---|---|
-| v0.1 | Performance on a mid-range card, installer |
+| After v0.1 | Released on 2026-12-31. Performance on a mid-range card is still to be measured |
 | Rolling stock | A small locomotive, then Corail coaches, Régio 2N, Régiolis. A data sheet and photos before each model |
 | Narbonne - Port-Bou | Every model: stations, bridges, tunnel mouths, 21 level crossings |
 | Rest of the line | Ordinary bridges outside Nîmes - Avignon, churches and other objects of the [surveys](survey/), more yards. Generated structures are ready to be placed |
@@ -45,8 +45,8 @@ Independent of it, and of one another.
 |---|---|
 | A drive, with mouse and ears. Sounds and gamepad are never checked otherwise | The career |
 | The series of the small locomotive | Its model |
-| A test on a mid-range graphics card | v0.1 |
-| Permissions from SNCF, the Region and Alstom, or neutral liveries | Public release |
+| A test on a mid-range graphics card | The next version |
+| Permissions from SNCF, the Region and Alstom, or neutral liveries | Future releases |
 | Photos: the breaker cabinet of a Z 27500, and those listed at the end of each survey | Models |
 | Recordings of a real train, or permission to use some | Sounds, synthesised today |
 | Agreement to delete the old terrain in `content-packs/replaced/` | Disk space |

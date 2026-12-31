@@ -123,11 +123,16 @@ class ContentPacksTest(unittest.TestCase):
         self.write("content/routes/short/route.ron", """(name: "Short", sources: [
             (name: "Map (2018)", address: "https://example.org", licence: "ODbL", attribution: "Some \\"authors\\""),
         ])""")
+        self.write("content/routes/test_yard/route.ron", "()")
+        self.write("content-packs/routes/test_route/terrain/tile.terrain", "ground")
         content_packs.assemble_game(self.project)
         game = self.project / "build/railer"
         for name in ["railer.exe", "LICENSE.md", "content/packs.json", "content-packs/vehicles/wagon/model.glb"]:
             self.assertTrue((game / name).is_file(), name)
         self.assertFalse((game / "content-packs/cache").exists())
+        self.assertTrue((game / "content/routes/short/route.ron").is_file())
+        self.assertFalse((game / "content/routes/test_yard").exists())
+        self.assertFalse((game / "content-packs/routes/test_route").exists())
         attributions = (game / "ATTRIBUTIONS.md").read_text(encoding="utf-8")
         self.assertIn('- Map (2018): Some "authors". ODbL. <https://example.org>', attributions)
         self.assertIn("licence of vehicles", attributions)

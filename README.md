@@ -4,8 +4,14 @@ A train simulator written from scratch in Rust, with its own engine. You run a s
 
 ![A Z 27500 leaving Vic-Mireval](docs/images/train.jpg)
 
-> [!NOTE]
-> Railer is in development. There is no release yet. Releases will be **Windows installers** on the [releases page](https://github.com/mariusvn/Railer/releases).
+> [!WARNING]
+> **Railer is in development, and nothing is in its final state.** The line is unfinished: between Narbonne and Port-Bou, the stations have no building yet. The trains, their sounds, the career and its prices will change too, and a new version may not read the saves of an older one.
+
+## Download
+
+Get `Railer-0.1.0-setup.exe` from the [releases page](https://github.com/mariusvn/Railer/releases) and start it. It is there to try the work in progress, more than as a finished release. **It is the only file you need**: it downloads the rest of the game, about 2.1 GB, while it installs. Windows may warn that the publisher is unknown, since the installer is not signed.
+
+It holds the line Avignon - Port-Bou, the Z 27500, the BB 26000 and the Eaos wagons.
 
 ## What is in it
 
@@ -53,6 +59,7 @@ Terrain layers are described in [TERRAIN_LAYERS.md](docs/TERRAIN_LAYERS.md), the
 
 - Windows 10 or 11, 64-bit
 - A graphics card with an up-to-date Vulkan driver
+- 4.2 GB of disk space, plus 2.1 GB during the installation
 
 The target is 60 fps in 1080p on a mid-range card. So far it has only been measured on an RTX 4090. The options have four quality levels and an upscaler.
 

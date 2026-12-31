@@ -202,7 +202,7 @@ impl UserSettings {
     }
 }
 
-pub(crate) fn settings_path() -> Option<PathBuf> {
+pub fn settings_path() -> Option<PathBuf> {
     let directory = if cfg!(windows) {
         PathBuf::from(std::env::var_os("APPDATA")?).join("Railer")
     } else {

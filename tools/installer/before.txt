@@ -1,0 +1,19 @@
+Railer is in development
+
+This version is there to try the work in progress, more than as a real release. Nothing is in its final state: not the line, not the trains, not their sounds, and not the career and its prices. A new version may not read the saves of an older one.
+
+Between Narbonne and Port-Bou, the stations have no building yet.
+
+What is installed
+
+- The line from Avignon to Port-Bou
+- The Z 27500, the BB 26000 and the Eaos wagons
+- The route editor
+
+The installer now downloads the rest of the game from GitHub, about 2.1 GB. It needs a connection until the end.
+
+What you need
+
+- Windows 10 or 11, 64-bit
+- 4.2 GB of disk space, plus 2.1 GB during the installation
+- A graphics card with an up-to-date Vulkan driver. Railer has only been measured on an RTX 4090 so far.

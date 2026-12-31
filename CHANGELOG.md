@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 - 2026-12-31
 
-First version, being tested.
+A version to try the work in progress, more than a real release. **Everything is still being developed**: the line, the trains, the career and its prices. Nothing is in its final state.
 
 - Free driving of a Z 27500 between Vic-Mireval, Frontignan and Sète, with a clickable cab, a keyboard or a gamepad.
 - Physics of the train: traction, electric and air brakes, couplers, gradients, curves, adhesion on dry and wet rails.
@@ -40,6 +40,7 @@ First version, being tested.
 - Test yard: the depot of Nîmes with its many switches, to shunt.
 - Map of the trains on the line, live, with their timetable, how late they are and what they wait for.
 - Photo mode.
+- One Windows installer, which downloads the game while it installs it.
 - Full-screen dark menu: choice of the line, then of the trip on a map that pans and zooms, with the track, the platform and the door side of every station.
 - Detailed Z 27500, about 919,000 triangles outside and in the saloon, and a cab of about 225,000, with textures painted for it.
 - Tracks of the Nîmes-Courbessac depot on the line Avignon - Port-Bou, with two places to start or end a trip.

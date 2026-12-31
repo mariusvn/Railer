@@ -7,7 +7,7 @@ Train simulator in Rust with a homemade engine, on a real line in Occitanie. It 
 | Stage | State |
 |---|---|
 | 1 to 6. Foundation, track, physics, driving, editor, first section | Done |
-| 7. Rendering polish | Done, except the gate of v0.1: performance on a mid-range card, installer |
+| 7. Rendering polish | Done. Performance on a mid-range card is still to be measured |
 | 8. Signals | Done, see [SIGNALS.md](SIGNALS.md) |
 | 9. AI traffic | Done, but for a drive by the user, see [WORLD.md](WORLD.md) |
 | 10. Coupling, saves, missions | Done, but for a drive by the user, see [WORLD.md](WORLD.md) |
@@ -33,7 +33,7 @@ Train simulator in Rust with a homemade engine, on a real line in Occitanie. It 
 | GPU | wgpu, Vulkan backend on Windows and Linux |
 | Performance | 60 fps on a mid-range card, so far more on an RTX 4090 |
 | Licence | Non-commercial use only |
-| Large files | Outside git, delivered inside the installer |
+| Large files | Outside git, downloaded by the installer |
 | Releases | Windows installers only, made by hand. No continuous integration until it is needed |
 
 ## Career
@@ -386,7 +386,7 @@ No Git LFS: the downloads of other people would count against our quota.
 
 - In git: code, text-to-cad and Blender scripts, `.ron` files.
 - Outside git, in `content-packs/`: terrain, models, textures, sounds.
-- Publishing: one Windows installer per version in **GitHub Releases**, free, under 2 GiB per file, with no stated download limit. It holds the game and all its content.
+- Publishing: one small Windows installer per version in **GitHub Releases**, free, with no stated download limit. Since a file there must stay under 2 GiB, the installer downloads the content from the same release, in several archives that players never handle.
 - `content/packs.json`, in git, gives the version and the SHA-256 hash of each pack that goes with the code.
 - Commands to pack, check, install and assemble the game: [PACKAGING.md](PACKAGING.md).
 - The archives of the packs are copied elsewhere at every stage. Until that is done, only one copy exists, on the PC.
