@@ -22,7 +22,7 @@ use railer_scenery::sky_visibility::{
     compute_cells,
 };
 use railer_scenery::terrain::{
-    DisplayedTile, GroundTrack, LoadedTile, TILE_SIZE, TerrainLayers, TerrainSource,
+    DisplayedTile, GroundTrack, LoadedTile, TILE_SIZE, Terrain, TerrainLayers, TerrainSource,
     TileCoordinates, finest_level,
 };
 use railer_scenery::vegetation::{GroundPhoto, HEIGHT_STEPS, Planter, TileGrass, TilePlants};
@@ -117,6 +117,53 @@ pub fn buildings_around(
         }
     }
     (buildings, own_buildings.len())
+}
+
+/// Metres of wall below the ground, for one that slopes.
+const WALL_FOOT: f64 = 1.0;
+
+/// Nothing for a building around the place: whoever got inside can walk out.
+pub fn add_walls_near(
+    building: &GeneratedBuilding,
+    terrain: &Terrain,
+    place: DVec3,
+    reach: f64,
+    solids: &mut Vec<[DVec3; 3]>,
+) {
+    let point = DVec2::new(place.x, place.z);
+    let corners: Vec<DVec2> = building
+        .footprint
+        .iter()
+        .map(|&[east, north]| DVec2::new(east, -north))
+        .collect();
+    let edges = || {
+        let next = corners.iter().cycle().skip(1);
+        corners.iter().copied().zip(next.copied())
+    };
+    let crossing_count = edges()
+        .filter(|(start, end)| {
+            (start.y > point.y) != (end.y > point.y)
+                && point.x < start.x + (point.y - start.y) / (end.y - start.y) * (end.x - start.x)
+        })
+        .count();
+    if crossing_count % 2 == 1 {
+        return;
+    }
+    for (start, end) in edges() {
+        let is_near =
+            start.min(end).cmple(point + reach).all() && start.max(end).cmpge(point - reach).all();
+        let ground = |corner: DVec2| terrain.ground_height(corner.x, -corner.y);
+        if let (true, Some(start_ground), Some(end_ground)) = (is_near, ground(start), ground(end))
+        {
+            let at = |corner: DVec2, height: f64| DVec3::new(corner.x, height, corner.y);
+            let foot = start_ground.min(end_ground) - WALL_FOOT;
+            let top = start_ground.max(end_ground) + building.height;
+            let [low_start, low_end] = [at(start, foot), at(end, foot)];
+            let [high_start, high_end] = [at(start, top), at(end, top)];
+            solids.push([low_start, low_end, high_end]);
+            solids.push([low_start, high_end, high_start]);
+        }
+    }
 }
 
 /// As x and z in the world.

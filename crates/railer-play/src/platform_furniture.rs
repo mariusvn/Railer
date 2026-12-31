@@ -9,7 +9,7 @@ use railer_sim::format::scenery::{GeneratedBuilding, SceneryFile};
 use railer_sim::format::track::{Platform, PlatformId};
 use railer_sim::track::Track;
 
-use crate::scenery_objects::{ObjectShapes, object_instance};
+use crate::scenery_objects::{ObjectShape, ObjectShapes, add_solids_near, object_instance};
 use crate::sign_painter::{STATION_COLORS, SignPainter};
 use railer_renderer::scene::{InstanceLight, ModelId, ModelInstance};
 use railer_renderer::{ModelData, ModelSink};
@@ -116,6 +116,8 @@ pub struct PlacedPiece {
 #[derive(Default)]
 pub struct PlatformFurniture {
     pub instances: Vec<ModelInstance>,
+    /// Of the pieces, each model once.
+    shapes: Vec<Arc<ObjectShape>>,
     painter: Option<SignPainter>,
     /// By text and by width in millimetres. Nothing for those that failed.
     plates: BTreeMap<(String, u32), Option<ModelId>>,
@@ -176,6 +178,9 @@ impl PlatformFurniture {
                 let Some(shape) = shapes.load(placed.piece.model(), models) else {
                     continue;
                 };
+                if self.shapes.iter().all(|known| known.model != shape.model) {
+                    self.shapes.push(Arc::clone(&shape));
+                }
                 instances.push(ModelInstance {
                     light: InstanceLight {
                         night_lamps: shape.night_lamps.clone(),
@@ -198,6 +203,16 @@ impl PlatformFurniture {
                     FURNITURE_INSTANCES | (u64::from(platform.id.0) << 16) | index as u64;
             }
             self.instances.append(&mut instances);
+        }
+    }
+
+    /// Adds the triangles of the pieces within `reach` metres of a place, in the world.
+    pub fn add_solids_near(&self, place: DVec3, reach: f64, solids: &mut Vec<[DVec3; 3]>) {
+        for instance in &self.instances {
+            let has_model = |shape: &&Arc<ObjectShape>| shape.model == instance.model;
+            if let Some(shape) = self.shapes.iter().find(has_model) {
+                add_solids_near(shape, instance, place, reach, solids);
+            }
         }
     }
 

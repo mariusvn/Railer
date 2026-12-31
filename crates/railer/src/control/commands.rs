@@ -367,7 +367,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/foot",
         query_parameters: &[],
-        description: "The player on foot in the world: leave_cab (climbs out of the cab), enter_cab (climbs back into it), couple and uncouple (by hand, at the hint of GameState::foot_hint). Refused, with the reason. Fields: action.",
+        description: "The player on foot in the world: leave_cab (climbs out of the cab), enter_cab (climbs back into it), couple and uncouple (by hand, at the hint of GameState::foot_hint), walk (straight ahead in real time, as with the keys: the reply comes at once). Refused, with the reason. Fields: action, and for walk: heading_degrees (clockwise from north), seconds, is_running.",
         example_arguments: r#"-d '{"action":"leave_cab"}'"#,
         handler: act_on_foot,
     },
@@ -1730,12 +1730,19 @@ enum FootAction {
     EnterCab,
     Couple,
     Uncouple,
+    Walk,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FootRequest {
     action: FootAction,
+    #[serde(default)]
+    heading_degrees: f32,
+    #[serde(default)]
+    seconds: f32,
+    #[serde(default)]
+    is_running: bool,
 }
 
 fn act_on_foot(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
@@ -1745,6 +1752,14 @@ fn act_on_foot(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
         FootAction::EnterCab => PlayerCommand::EnterCab,
         FootAction::Couple => PlayerCommand::CoupleByHand,
         FootAction::Uncouple => PlayerCommand::UncoupleByHand,
+        FootAction::Walk => {
+            let duration = Duration::try_from_secs_f32(request.seconds)
+                .map_err(|error| refused(error.into()))?;
+            game.state
+                .walk_by_script(request.heading_degrees, duration, request.is_running)
+                .map_err(refused)?;
+            return Ok(driving_reply(&mut game.state));
+        }
     };
     game.state
         .execute(command, &mut game.renderer)

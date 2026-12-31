@@ -9,7 +9,7 @@ Companies and saves of 0.1.0 cannot be read.
 - Contracts name their wagons and their track, and are handed in on the map. Passenger ones have no timetable.
 - The load is damaged by hard and emergency braking, shocks, and curves taken too fast. It sets the pay, never under 10 %.
 - Driving display: an orange curve shows where the speed goes with the present effort and brakes, over the limits ahead.
-- On foot: leave the cab, walk, couple and uncouple by hand.
+- On foot: leave the cab, walk, couple and uncouple by hand. The player steps over the rails and is stopped by trains, buildings and objects.
 - Numbers on the wagons, and a sign at each track of the yards.
 - The yard of the Prés-d'Arènes, in Montpellier, is joined to the line.
 

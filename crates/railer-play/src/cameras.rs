@@ -12,10 +12,12 @@ use winit::keyboard::KeyCode;
 
 use crate::free_camera::FreeCamera;
 use crate::input::InputState;
+use crate::platform_furniture::PlatformFurniture;
 use crate::simulation::{PlacedVehicle, Simulation};
+use crate::streaming::Streaming;
 use crate::walking::Walker;
 use railer_renderer::MeteringArea;
-use railer_renderer::scene::Camera;
+use railer_renderer::scene::{Camera, ModelInstance};
 use railer_scenery::terrain::Terrain;
 
 // For a vehicle without a cab model: just behind the windscreen and in the middle. Its leading body is
@@ -113,6 +115,10 @@ pub struct CameraTargets<'a> {
     /// Points of every track of the route, a few metres apart.
     pub track_points: &'a [DVec3],
     pub terrain: Option<&'a Terrain>,
+    /// What stops the player on foot. Missing during a test drive of the editor.
+    pub streaming: Option<&'a Streaming>,
+    pub objects: &'a [ModelInstance],
+    pub furniture: Option<&'a PlatformFurniture>,
 }
 
 impl CameraTargets<'_> {
@@ -159,6 +165,10 @@ impl Cameras {
     pub fn walk(&mut self, walker: Walker) {
         self.walker = walker;
         self.select(View::OnFoot);
+    }
+
+    pub fn walker_mut(&mut self) -> &mut Walker {
+        &mut self.walker
     }
 
     pub fn walker(&self) -> &Walker {

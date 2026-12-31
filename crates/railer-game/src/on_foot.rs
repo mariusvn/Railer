@@ -80,7 +80,6 @@ impl GameState {
             track,
             pose.position,
             pose.orientation * DVec3::X * forward_sign,
-            &route.track_points,
             Some(&route.terrain),
         );
         let has_power = train.position(control_names::POWER).is_some();
@@ -94,6 +93,20 @@ impl GameState {
             ..Default::default()
         })?;
         self.cameras.walk(walker);
+        Ok(())
+    }
+
+    /// For the control API. Clockwise from north.
+    pub fn walk_by_script(
+        &mut self,
+        heading_degrees: f32,
+        duration: Duration,
+        is_running: bool,
+    ) -> anyhow::Result<()> {
+        ensure!(self.is_on_foot(), "leave the cab first");
+        self.cameras
+            .walker_mut()
+            .walk_by_script(heading_degrees, duration, is_running);
         Ok(())
     }
 

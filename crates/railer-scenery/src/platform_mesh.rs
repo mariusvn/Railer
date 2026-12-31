@@ -160,6 +160,48 @@ impl TrackChords {
     }
 }
 
+/// A place seen from the nearest point of a track.
+pub struct BesideTrack {
+    pub pose: TrackPose,
+    /// Metres to the left, across the track.
+    pub offset: f64,
+}
+
+/// Metres past the end of a segment that still count as beside it, where two of them meet.
+const JOINT_REACH: f64 = 0.5;
+
+impl TrackChords {
+    /// One for each segment within `reach` metres, seen from above.
+    pub fn tracks_beside(&self, track: &Track, place: DVec3, reach: f64) -> Vec<BesideTrack> {
+        let point = plan(place);
+        let mut nearest: HashMap<SegmentId, (f64, f64)> = HashMap::new();
+        for chord in self.near(point - reach, point + reach) {
+            let along = plan(chord.end - chord.start);
+            let share = (point - plan(chord.start)).dot(along) / along.length_squared();
+            let share = share.clamp(0.0, 1.0);
+            let gap = point.distance(plan(chord.start) + along * share);
+            let known = nearest.get(&chord.segment);
+            if gap <= reach && known.is_none_or(|&(known_gap, _)| gap < known_gap) {
+                let length = chord.end_distance - chord.start_distance;
+                nearest.insert(chord.segment, (gap, chord.start_distance + length * share));
+            }
+        }
+        nearest
+            .into_iter()
+            .filter_map(|(segment, (_, distance))| {
+                let pose = track.segment(segment)?.pose_at(distance);
+                let left = plan(pose.orientation * DVec3::X).normalize_or(DVec2::X);
+                let from_track = point - plan(pose.position);
+                let is_beside = left.perp_dot(from_track).abs() <= JOINT_REACH;
+                is_beside.then(|| BesideTrack {
+                    pose,
+                    offset: from_track.dot(left),
+                })
+            })
+            .collect()
+    }
+}
+
 /// Those that touch the rectangle around two places.
 fn squares_between(first: DVec2, last: DVec2) -> impl Iterator<Item = [i32; 2]> {
     let square = |place: DVec2| (place / SQUARE_SIZE).floor().as_ivec2();
@@ -193,13 +235,20 @@ fn list_chords(track: &Track) -> Vec<TrackChord> {
 }
 
 /// `chords` are those of the whole track.
+/// Along the segment, in metres.
+pub fn extent_with_ramps(platform: &Platform, segment: &SegmentGeometry) -> [f64; 2] {
+    let ramp_length = (platform.height - RAMP_FOOT) / RAMP_STEEPNESS;
+    [
+        (platform.start_distance - ramp_length).max(0.0),
+        (platform.end_distance + ramp_length).min(segment.length()),
+    ]
+}
+
 pub fn build_platform(track: &Track, chords: &TrackChords, platform: &Platform) -> Vec<StaticMesh> {
     let Some(segment) = track.segment(platform.segment) else {
         return Vec::new();
     };
-    let ramp_length = (platform.height - RAMP_FOOT) / RAMP_STEEPNESS;
-    let start = (platform.start_distance - ramp_length).max(0.0);
-    let end = (platform.end_distance + ramp_length).min(segment.length());
+    let [start, end] = extent_with_ramps(platform, segment);
     let mut distances = vec![start];
     for (from, to) in [
         (start, platform.start_distance),

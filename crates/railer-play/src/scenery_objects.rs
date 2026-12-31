@@ -208,6 +208,29 @@ pub fn object_instance(
     }
 }
 
+/// Adds the triangles of an object within `reach` metres of a place, in the world.
+pub fn add_solids_near(
+    shape: &ObjectShape,
+    instance: &ModelInstance,
+    place: DVec3,
+    reach: f64,
+    solids: &mut Vec<[DVec3; 3]>,
+) {
+    let offset = place - instance.position;
+    if offset.x.hypot(offset.z) > shape.radius + reach {
+        return;
+    }
+    let local = instance.orientation.inverse() * offset.as_vec3();
+    let (low, high) = (local - reach as f32, local + reach as f32);
+    let near = shape.triangles.iter().filter(|[first, second, third]| {
+        first.min(*second).min(*third).cmple(high).all()
+            && first.max(*second).max(*third).cmpge(low).all()
+    });
+    solids.extend(near.map(|corners| {
+        corners.map(|corner| instance.position + (instance.orientation * corner).as_dvec3())
+    }));
+}
+
 pub fn load_objects(
     scenery: &SceneryFile,
     shapes: &mut ObjectShapes,

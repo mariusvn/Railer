@@ -579,6 +579,18 @@ pub fn ballast_height(offset: f64) -> f64 {
         })
 }
 
+/// Of what a foot stands on beside or between the rails, or on one of them, from the top of the rails.
+pub fn walked_height(offset: f64, foot_half_width: f64) -> f64 {
+    let offset = offset.abs();
+    if (offset - RAIL_CENTRE_OFFSET).abs() <= RAIL_HEAD_HALF_WIDTH + foot_half_width {
+        0.0
+    } else if offset <= BLOCK_END {
+        SLEEPER_TOP
+    } else {
+        ballast_height(offset)
+    }
+}
+
 /// A track that leaves a switch, beside another one.
 struct SwitchBranch<'a> {
     node: NodeId,

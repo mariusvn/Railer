@@ -488,6 +488,15 @@ impl GameState {
                 .as_ref()
                 .map_or(&[], |route| route.track_points.as_slice()),
             terrain: self.loaded_route.as_ref().map(|route| &route.terrain),
+            streaming: self
+                .loaded_route
+                .as_ref()
+                .and_then(|route| route.streaming.as_ref()),
+            objects: self
+                .loaded_route
+                .as_ref()
+                .map_or(&[], |route| route.objects.as_slice()),
+            furniture: self.loaded_route.as_ref().map(|route| &route.furniture),
         };
         let camera = &mut self.scene.camera;
         let is_cut = if let Some(photo) = &mut self.photo {

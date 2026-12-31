@@ -27,7 +27,7 @@ use serde::Serialize;
 pub use plan::{Viewer, Way};
 use railer_scenery::sky_visibility::SkyGrid;
 
-use crate::scenery_objects::{LoadedObject, place_objects};
+use crate::scenery_objects::{LoadedObject, add_solids_near, place_objects};
 use cache::RouteCache;
 use plan::{horizontal, keeps_distant, needed_tiles, tiles_to_forget};
 use railer_renderer::scene::ModelInstance;
@@ -42,7 +42,9 @@ use railer_scenery::terrain::{
     TerrainSource, TileCoordinates, terrain_directory,
 };
 use railer_scenery::vegetation::{GrassField, Obstacles, Planter};
-use tile::{TileRequest, TileSource, TileVersion, list_tunnel_points, paved_outline};
+use tile::{
+    TileRequest, TileSource, TileVersion, add_walls_near, list_tunnel_points, paved_outline,
+};
 pub use tile::{buildings_around, share_buildings};
 use workers::Workers;
 
@@ -324,6 +326,31 @@ impl Streaming {
                         || (distance < hurry.ranges.details && state.details.is_none()))
             })
             .count()
+    }
+
+    /// Adds the triangles of the objects and the walls of the buildings within `reach` metres of a
+    /// place, in the world. `objects` are those that `place_objects` gave.
+    pub fn add_solids_near(
+        &self,
+        objects: &[ModelInstance],
+        terrain: &Terrain,
+        place: DVec3,
+        reach: f64,
+        solids: &mut Vec<[DVec3; 3]>,
+    ) {
+        for (object, instance) in self.source.objects.iter().zip(objects) {
+            add_solids_near(&object.shape, instance, place, reach, solids);
+        }
+        let tile = TileCoordinates::containing(horizontal(place));
+        for (east, south) in (-1..=1).flat_map(|east| (-1..=1).map(move |south| (east, south))) {
+            let neighbour = TileCoordinates {
+                east: tile.east + east,
+                south: tile.south + south,
+            };
+            for building in self.source.buildings.get(&neighbour).into_iter().flatten() {
+                add_walls_near(building, terrain, place, reach, solids);
+            }
+        }
     }
 
     pub fn place_objects(&self, terrain: &Terrain) -> Vec<ModelInstance> {
