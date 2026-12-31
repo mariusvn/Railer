@@ -1,46 +1,50 @@
 {
-"title": "Railer: the career, C1 to C5",
-"agents": 3,
+"title": "Railer: the career by hand, H1 to H4",
+"agents": 5,
+"beside": "Small locomotive: any time once its series is chosen, length unknown",
+"finish": {"name": "Assembled, built and tested once", "what": "Everything assembled, built, tested and linted in one pass, then driven in the game through the control API: depot to Lunel, a freight and a passenger contract, coupling on foot, wagons sorted at the Prés-d'Arènes", "minutes": 20},
 "steps": [
-{"id": "C1", "name": "The map sets the route", "check": "Wagons from Nîmes to Lunel-Viel with the map alone", "check_minutes": 15, "done": true, "tasks": [
-  {"name": "Trip to any point of a track", "what": "A trip that ends at any point of a track, moved forward when the rear would stay on a switch", "where": "railer-sim", "after": [], "minutes": 5},
-  {"name": "Reason of a refused way", "what": "Why a way is refused: turn back needed, or held by which train, and until when", "where": "railer-sim", "after": [1], "minutes": 4},
-  {"name": "Vehicles on the map", "what": "Vehicles drawn one by one, those of a mission in evidence", "where": "Map", "after": [], "minutes": 4},
-  {"name": "Way under the pointer, in colours", "what": "Way under the pointer in three colours, train drawn where it would stop", "where": "Map", "after": [1, 2, 3], "minutes": 5},
-  {"name": "Click, question, trip started", "what": "Click, question, trip started", "where": "Map, game", "after": [4], "minutes": 3},
-  {"name": "Point on the driving display", "what": "The point on the driving display, and a message once there", "where": "Driving display", "after": [1], "minutes": 3},
-  {"name": "Smaller shunting panel", "what": "Shunting panel cut down to the train and its uncoupling", "where": "Shunting panel", "after": [5], "minutes": 2},
-  {"name": "Control API", "what": "Command of the control API to go to a point", "where": "API", "after": [1], "minutes": 2}
+{"id": "H1", "name": "Switches by hand", "tasks": [
+  {"name": "Functions the crates share, for all", "what": "The functions that the crates will call from one another, for the four steps, written empty, so that all the rest starts at once", "where": ["one line in each crate"], "after": [], "minutes": 4, "by": "claude"},
+  {"name": "World set by hand, switches thrown", "what": "A world without dispatcher, route nor permission to depart. A switch thrown, refused under a vehicle, moved by itself from a branch", "where": ["signals/"], "after": [1], "minutes": 4},
+  {"name": "Way made from the switches", "what": "The way by the switches as they stand, from both ends of a train", "where": ["track/path.rs"], "after": [1], "minutes": 3},
+  {"name": "Signals read the switches", "what": "The five cases of the signals, with the end of a track as a new condition of the rules", "where": ["signals/", "format/signalling.rs", "france.ron"], "after": [2], "minutes": 3},
+  {"name": "Moving train follows the switches", "what": "The train takes its new way while it runs, with its speed limits and what its speed control knows", "where": ["world.rs", "trip.rs", "modules/"], "after": [2, 3], "minutes": 5},
+  {"name": "Career without traffic nor waits", "what": "A company without traffic, automatic ways, black screen nor fast forward. Free drive keeps them", "where": ["railer-play/simulation.rs", "railer-game/company.rs"], "after": [1], "minutes": 4},
+  {"name": "Switches on the map", "what": "Switches drawn and clicked, in colour off the main line. Dead ends and lengths of the tracks", "where": ["traffic_map.rs", "line_map.rs"], "after": [1], "minutes": 4},
+  {"name": "Line of the present way", "what": "The line of the way by the present switches, ahead and behind", "where": ["traffic_map_route.rs"], "after": [1], "minutes": 3},
+  {"name": "Control API", "what": "Commands to read and throw a switch", "where": ["control/commands.rs"], "after": [1], "minutes": 2},
+  {"name": "Tests on test_yard", "what": "A switch thrown ahead, behind, under a train and from a branch. Wagons coupled past a signal", "where": ["tests/switches_by_hand.rs"], "after": [4, 5], "minutes": 3}
 ]},
-{"id": "C2", "name": "Several contracts", "check": "Two rakes, two places, two reports", "check_minutes": 15, "done": true, "tasks": [
-  {"name": "Wagons known by their numbers", "what": "A contract keeps the numbers of its wagons", "where": "railer-sim", "after": [], "minutes": 3},
-  {"name": "Several contracts at once", "what": "Several accepted at once: one service, any number of freight ones", "where": "railer-sim, saves", "after": [1], "minutes": 5},
-  {"name": "A report for each", "what": "A report for each, with the faults made while its wagons were coupled", "where": "railer-sim", "after": [2], "minutes": 4},
-  {"name": "Offers from everywhere", "what": "Offers from every station and yard, not only from where the train stands", "where": "railer-sim", "after": [1], "minutes": 4},
-  {"name": "Accepted contracts on the map", "what": "Accepted contracts on the right of the map, their way when pointed at", "where": "Map", "after": [2], "minutes": 4},
-  {"name": "Contracts by station", "what": "Contracts by station, list and details. The panel of the next mission goes", "where": "Map", "after": [4, 5], "minutes": 5}
+{"id": "H2", "name": "Contracts and pay", "tasks": [
+  {"name": "Names of the tracks", "what": "Site, letter and number of each track, and the ones kept to run round", "where": ["format/yard.rs", "yard.ron"], "after": [], "minutes": 2},
+  {"name": "Numbers of the wagons", "what": "Type and number of each wagon, for life", "where": ["train/", "format/vehicle.rs"], "after": [], "minutes": 2},
+  {"name": "Condition of the load", "what": "The gauge and its causes in one table: braking, shocks, curves", "where": ["railer-sim/trip_report.rs"], "after": [], "minutes": 4},
+  {"name": "Freight contracts", "what": "Wagons by number to a named track, up to 60 km, several rakes in one siding, handed in by the player. No more wagons owned", "where": ["mission.rs"], "after": ["H1.1", 1, 2], "minutes": 5},
+  {"name": "Passenger contracts", "what": "Stations in order, no timetable, any platform, handed in by the player", "where": ["mission.rs"], "after": [4], "minutes": 4},
+  {"name": "Pay", "what": "The new sum and its smallest amount, first prices", "where": ["economy.rs"], "after": [], "minutes": 2},
+  {"name": "Start of a company, and shop", "what": "Lent train from Montpellier to Nîmes. A shop with only what pulls", "where": ["railer-game/company.rs", "shop.ron"], "after": ["H1.1"], "minutes": 4},
+  {"name": "Contracts on the map", "what": "A colour per contract, numbers, names of the tracks, button to hand in that says what is missing", "where": ["traffic_map_contracts.rs", "traffic_map.rs"], "after": ["H1.1"], "minutes": 5},
+  {"name": "Losses shown, report", "what": "Each loss shown with its cause, condition and pay in the report", "where": ["status_bar.rs", "railer-interface/trip_report.rs"], "after": [3], "minutes": 3},
+  {"name": "Control API", "what": "Commands to read the contracts, take one and hand it in", "where": ["control/commands.rs"], "after": ["H1.1"], "minutes": 2},
+  {"name": "Old career removed, tests", "what": "What served the first career only is deleted. One test per cause of damage, one that the legal speed never hurts, one contract from end to end", "where": ["mission.rs", "tests/"], "after": [5, 6, 7, 12], "minutes": 5},
+  {"name": "Shock at the end of a track", "what": "A train that runs into the end of its track sends a shock, as against wagons", "where": ["modules/"], "after": [3], "minutes": 2}
 ]},
-{"id": "C3", "name": "Time", "check": "15 minutes pass in less than 30 seconds", "check_minutes": 10, "done": true, "tasks": [
-  {"name": "Fast forward", "what": "Fast forward, with all that stops it", "where": "railer-play", "after": [], "minutes": 4},
-  {"name": "Its key and display", "what": "Its key and its display", "where": "Interface", "after": [1], "minutes": 2},
-  {"name": "Unstuck", "what": "Unstuck: train to the depot, contracts given up, wagons back in place", "where": "railer-sim", "after": [], "minutes": 4},
-  {"name": "Its line in the pause menu", "what": "Its line in the pause menu", "where": "Interface", "after": [3], "minutes": 2}
+{"id": "H3", "name": "First person", "tasks": [
+  {"name": "Mockup", "what": "What is shown on foot. Judged by the user at the end, with the rest", "where": ["docs/ui-mockups/"], "after": [], "minutes": 4},
+  {"name": "Walking", "what": "Walk on the ground and the platforms, without going through vehicles", "where": ["railer-play/walking.rs", "cameras.rs", "input.rs"], "after": ["H1.1"], "minutes": 8},
+  {"name": "Numbers painted on the wagons", "what": "The number of each wagon on its sides", "where": ["sign_painter.rs", "railer-renderer"], "after": ["H2.2"], "minutes": 5},
+  {"name": "Signs of the tracks", "what": "A sign with its name at the entrance of each named track", "where": ["scenery_objects.rs"], "after": ["H2.1"], "minutes": 4},
+  {"name": "In and out of a cab", "what": "Climb in and out of any cab, the train left with its brakes applied", "where": ["railer-game/on_foot.rs", "railer-play/simulation.rs"], "after": [2], "minutes": 5},
+  {"name": "Coupling by hand", "what": "Couple and uncouple between two buffers", "where": ["railer-game/on_foot.rs", "railer-play/simulation.rs"], "after": [5], "minutes": 4},
+  {"name": "Interface on foot", "what": "The approved mockup", "where": ["railer-interface/on_foot.rs"], "after": [1], "minutes": 3},
+  {"name": "Control API", "what": "Commands to walk, climb and couple", "where": ["control/commands.rs"], "after": ["H1.1", 2], "minutes": 2}
 ]},
-{"id": "C4", "name": "A company", "check": "From New company to the report of a first contract", "check_minutes": 20, "done": true, "tasks": [
-  {"name": "World without a train of the player", "what": "A world that runs without a train of the player", "where": "railer-play, game", "after": [], "minutes": 6},
-  {"name": "Lent trains", "what": "Lent train: made during the fade on a departure kept for the player, taken away at the end", "where": "railer-play", "after": [1], "minutes": 5},
-  {"name": "Invented services", "what": "Invented services, from 10 minutes to more than an hour, tried with `traffic_day`", "where": "services.ron", "after": [], "minutes": 8},
-  {"name": "File of the company", "what": "File of the company: name, vehicles, contracts done", "where": "railer-play", "after": [], "minutes": 4},
-  {"name": "Main menu", "what": "Continue, New company, Load, Free drive", "where": "Main menu", "after": [1, 4], "minutes": 5},
-  {"name": "Own train sent to the depot", "what": "The train of the player goes to the depot when they take a lent contract", "where": "Game", "after": [2], "minutes": 2}
-]},
-{"id": "C5", "name": "Money", "check": "From nothing to a locomotive, then wagons", "check_minutes": 15, "done": true, "tasks": [
-  {"name": "Pay of a contract", "what": "Pay of a contract: fixed part, distance, stops, share, mark, energy", "where": "railer-sim", "after": [], "minutes": 3},
-  {"name": "Owners of the vehicles", "what": "Owner of each vehicle, and what the player supplies", "where": "railer-sim, company file", "after": [], "minutes": 4},
-  {"name": "Purchases at the depot", "what": "Purchases at the depot", "where": "Game, map", "after": [2], "minutes": 5},
-  {"name": "Three menus of contracts", "what": "Three menus of contracts, grey until something is bought", "where": "Map", "after": [1, 2], "minutes": 4},
-  {"name": "Pay in the report", "what": "Pay in the report", "where": "Report", "after": [1], "minutes": 2},
-  {"name": "Prices set on real trips", "what": "Prices set again on real trips", "where": "Data", "after": [1, 2, 3, 4, 5], "minutes": 10}
+{"id": "H4", "name": "A second yard", "tasks": [
+  {"name": "Look at the Prés-d'Arènes", "what": "Its switches, signals, lengths, and how a train from Nîmes gets in", "where": ["reading only"], "after": [], "minutes": 3},
+  {"name": "Tracks missing or wrong", "what": "What the look finds: switches, joins, limits, a run-round track", "where": ["track.ron"], "after": [1], "minutes": 6},
+  {"name": "Names and wagons", "what": "Names of its tracks, and wagons that stand there", "where": ["yard.ron"], "after": [1], "minutes": 2},
+  {"name": "Test of the yards", "what": "From every yard to every other one by its switches, turns back allowed, and a run-round at each", "where": ["tests/yards.rs"], "after": [2, 3], "minutes": 3}
 ]}
 ]
 }

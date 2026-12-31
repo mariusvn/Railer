@@ -1,8 +1,8 @@
 # Railer: plan
 
-Train simulator in Rust with a homemade engine, on a real line in Occitanie. It becomes a **career** in the manner of Euro Truck Simulator 2: take a contract, drive, earn, buy, go farther.
+Train simulator in Rust with a homemade engine, on a real line in Occitanie. Its **career** mixes Derail Valley and Train Sim World: shunting by hand in the yards, then speed on a real line.
 
-**Where it is, on 2026-12-31.** The simulator is there: 304 km from Avignon to Port-Bou, signals, traffic, coupling, saves and missions. The [career](#career) was written on 2026-12-31, and waits for the drive of the user. Its tasks, and all that is left, are in [ROADMAP.md](ROADMAP.md).
+**Where it is, on 2026-12-31.** The simulator is there: 304 km from Avignon to Port-Bou, signals, traffic, coupling, saves and missions. A first career was written, driven by the user, and found to be mostly waiting. The [new one](#career) replaces it. What is left is in [ROADMAP.md](ROADMAP.md).
 
 | Stage | State |
 |---|---|
@@ -11,19 +11,19 @@ Train simulator in Rust with a homemade engine, on a real line in Occitanie. It 
 | 8. Signals | Done, see [SIGNALS.md](SIGNALS.md) |
 | 9. AI traffic | Done, but for a drive by the user, see [WORLD.md](WORLD.md) |
 | 10. Coupling, saves, missions | Done, but for a drive by the user, see [WORLD.md](WORLD.md) |
-| 11. Other rolling stock | To do, after the first steps of the career |
-| 12. [Career](#career) | Written, but for a drive by the user and the tweaks that follow |
+| 11. [Career](#career) by hand | To do, now |
+| 12. Other rolling stock | To do, beside the career |
 
 ## Decisions
 
 | Topic | Choice |
 |---|---|
-| Game | A career like ETS2, with free driving beside it |
+| Game | A career of manual work: shunting, then the line. Free driving beside it |
 | Base line | Avignon - Port-Bou, highly detailed between Nîmes, Montpellier and Sète |
 | Rolling stock | Trains seen on this line, for passengers and freight |
-| Other trains | Same rules as the player. The author of a train chooses the version that the AI drives |
-| Switches | They follow the planned path. The player says where to go, and never throws them one by one |
-| Services, clients, goods | Invented, to be fun, on tracks, stations and signals that are real |
+| Other trains | In free drive only, with the rules of the player. The author of a train chooses the version that the AI drives. Scenery in the career, later |
+| Switches | Career: set one by one by the player, on the map. Free drive: they follow the planned path |
+| Services, clients, goods | Invented, to be fun, on a line that is real. Some yards may be invented too |
 | Routes | Made by us in a homemade editor, from real data |
 | Data sources | France ships by default, anyone can add their own |
 | Content | Own format, no reading of MSTS files |
@@ -38,107 +38,145 @@ Train simulator in Rust with a homemade engine, on a real line in Occitanie. It 
 
 ## Career
 
-Decided with the user on 2026-12-30 and 31. It uses the missions and the traffic that exist, see [WORLD.md](WORLD.md).
+Direction decided with the user on 2026-12-31, after they drove the first career: it was mostly waiting. **The player does the railway work by hand.** A yard is slow and technical, as in Derail Valley. The line is fast, as in Train Sim World. Nothing of this section is written yet: the order is in [ROADMAP.md](ROADMAP.md).
 
-### Five rules
+### The principle
 
-Anything that needs a sixth one is a reason to look for something simpler.
+**Few pieces, that behave the same everywhere. The difficulty comes from how they combine.** Basic to understand, complex to master.
 
-1. **A contract brings something from A to B, for a client.**
-2. **Passengers: the times and the way are given. Freight: the player organises it**, without a time limit.
-3. **The more the player supplies, the more they earn.**
-4. **Driving well pays better.**
-5. **Money is the only progression.** No level, no experience points.
+| Piece | What it does |
+|---|---|
+| Switch | Sends left or right, and stays there |
+| Track | Has a name, a length, and sometimes a dead end |
+| Wagon | Has a number, takes room, weighs, and is due somewhere |
+| Signal | Tells what is ahead |
+| Load | Is damaged by what shakes it |
+
+The rest needs no rule of its own: two contracts make the order of the wagons a problem, a short track makes the player cut the train, a forgotten switch is a surprise at 100 km/h.
+
+**The game always says what and where, never how.** At any time, the map answers three questions:
+
+1. **Which wagons?** Those of the contracts under way stand out, one colour per contract, with their numbers.
+2. **Where to?** The track they are due on has the same colour, and its name.
+3. **Where does my train go now?** A line shows its way by the switches as they stand, ahead and behind, up to its end. A click on a switch moves the line at once.
+
+**Before adding anything**: does it combine with these pieces, or does it bring a rule of its own? In the second case, make it simpler or leave it out.
+
+### Rules
+
+1. **The player sets the switches, one by one.** The game never chooses a way for them, nor gives the shunting steps.
+2. **Nothing makes the player wait.** No other train, no departure time, no black screen before a departure.
+3. **Mistakes cost money, never the game.** No derailment, no debt, no bankruptcy.
+4. **One number tells how the train was driven**: the condition of the load, or the comfort of the passengers.
+5. **Money is the only progression**, for now.
 
 ### The loop
 
-Map, contract, drive, report and pay, buy, map.
+Take one or several contracts, make up the train in the yard, set the way, drive the line, sort the wagons at the other end, hand the contracts in, get paid, buy.
 
-A new company only asks for a name and the handling, easy or manual. It opens on the map, without a train: the player takes a first contract, the screen fades, and they are in the cab at the platform, a few minutes before the departure.
+A new company starts with a lent train, ready at Montpellier Saint-Roch, to bring to Nîmes: the player sees the line first, then boards their own locomotive at the depot. The trip ends at a platform, since entering the depot from there needs a turn back. Until the small locomotive is modelled, the BB 26000 stands in for it.
 
-Services last from 10 minutes to more than an hour, with many stops or few. They are invented, but the last station must let a train turn back without blocking the line, and the whole must not fill it up: `traffic_day` counts the departures given up in a day.
+### Switches
+
+- A click on a switch of the map moves it, **at any distance, even while the train runs**.
+- It stays as it was left, for good. Nothing sets the main line straight again. The map shows in colour those that leave the main line.
+- **Under a vehicle**, it refuses to move.
+- **Taken from one of its two branches** when it is set for the other one, it moves by itself.
+- **Set wrong ahead of the train**, the train goes the wrong way, and the player has to come back.
+- The way under the train never changes. Ahead and behind, it follows the switches.
+
+### Names of tracks and numbers of wagons
+
+- **Every track where wagons may stand has a name**, by site: `Nîmes A1`, `Nîmes A2`, `Lunel B1`. A letter for tracks side by side that open on the same switches, then a number across them. A sign at its entrance shows it, and so does the map.
+- **Every wagon has a number** for life, with its type: `EAOS 142`. It is on the map, in the contract, and painted on the wagon.
+- A contract reads: bring `EAOS 142`, `143` and `147` from `Nîmes A3` to `Lunel B1`.
+
+### Signals
+
+They show the way that the train will really take, with the aspects that exist.
+
+| Ahead | Signal |
+|---|---|
+| Free and straight | Clear |
+| A switch leads to a diverging track | Slowdown, then its reminder, as today |
+| A switch that would move by itself | Read as already moved: never closed for that |
+| The end of the track | Warning: be able to stop |
+| Wagons | Stop, then go on sight. In a yard, the white light: 30 km/h, on sight |
+
+A carré is never closed for good: nothing would open it. The end of the track cannot be a red signal either, since every track of a depot is a dead end that trains must enter. Details in [SIGNALS.md](SIGNALS.md#switches-set-by-the-player).
+
+### Condition of the load
+
+**What shakes the load damages it.** The player sees one gauge, and the cause of each loss when it happens. It starts at 100 % for each contract, only goes down, and multiplies the pay. Only the wagons in the train are hurt. All the numbers are first guesses, to be set by driving.
+
+| Cause | Measure | Loss |
+|---|---|---|
+| Hard braking | More than 75 % of the full service braking for 2 s, above 10 km/h | 5 % each time |
+| Emergency braking | By the driver or by the safety systems, above 10 km/h | 15 % each time |
+| Shock against wagons or the end of a track | Speed of the shock | Nothing up to 5 km/h, everything from 15 km/h |
+| Curve or switch taken too fast | Force to the side, cant taken away | Nothing up to 1.5 m/s², everything from 4 m/s² |
+
+- **The braking is a share of what the train can do**, read in its brake pipe, so its weight needs no formula: a heavy train takes longer to stop, and has to brake earlier to brake gently. The electric brake of the locomotive does not count.
+- **Passengers** have the same number, called comfort. Their hard braking is the one of the present report, 1.1 m/s², and jolts count too.
+- At the legal speed, the line never asks for more than 1.4 m/s² to the side: who respects the limits never damages anything in a curve.
+- **No fine for speed.** The safety systems are always on in the career: well above the limit, the speed control brakes in emergency, and that damages the load. It only knows what it read on the track, so in a yard, without signals, the curves and the shocks do the work.
 
 ### Contracts
 
-As in ETS2, three menus. One that is not open yet is grey, and says what to buy.
+| Kind | What | Later |
+|---|---|---|
+| Freight | Wagons given by their numbers, from a named track to another one | Goods with their own weight, wagons to fill |
+| Passengers | A train, stations in order | A time between two stops, perhaps |
 
-| Menu | Open when the player has | Content | Share |
-|---|---|---|---|
-| Lent train | Always | Passenger services, with the train of a company | 10 % |
-| My locomotive | A locomotive | Wagons of clients | 45 % |
-| My full train | Wagons, or a trainset | Goods, or passengers on their own account | 100 % |
-
-- The map shows every contract. A station shows how many leave from it, and a click on it keeps only these in the list.
-- A contract shows the final amount. How it is worked out is in its details.
-- **A lent contract puts the player in the cab, wherever that is.** The train is made during the fade, on a departure kept for the player, and goes away in the last fade. It always does the whole service. Taking one at a station on its way is written in the code, but not offered for now.
-- Several freight contracts at once, if the train can pull them. One passenger service at a time.
-- Each contract has its own report. One that is given up pays nothing.
-
-### The map
-
-One screen to choose contracts, set a route and watch the traffic. No mockup is needed for it, by decision of the user.
-
-- Locomotives are arrows, as now, and wagons are rectangles. Those of a contract stand out.
-- Accepted contracts are on the right. Pointing at one shows the way of its wagons, or the way and the stops of a service.
-- Pointing at a track draws the way from the train:
-  - **green**: it can go there in one go, whichever cab that needs;
-  - **orange**: another train holds the way now. Its name, and when the way is free;
-  - **red**: it needs a turn back, or no track leads there.
-- **Waypoints**: "Pass here" on a clicked track makes the way go through it, to choose a loop or another platform. The popup tells the arrival and the minutes lost behind other trains, so that ways can be compared.
-- **The map never works out turns back.** To fetch wagons at the depot, the player clicks past the switches, then on the wagons, then past the switches again, then on the destination.
-- The train is drawn where it would stop, to see whether its rear clears the switches.
-- A click opens a small question with the distance, then keeps the way. The driving display shows the point like a stop, in another colour, and says when it is reached.
-- The shunting panel (G) only keeps the vehicles of the train, to uncouple them.
-
-Refused by the user: a guide that gives the shunting steps one by one, since the player organises their train as they like.
+- **Freight only goes to places made for it**, those listed in `yard.ron`: never to a station with two platforms on the main line. Real yards first, then invented ones where the game gains by it.
+- **Short trips at first**: up to about 60 km, for everybody, since there are no licences yet.
+- Several freight contracts at once, if the train can pull them. The wagons of different contracts may go to different places: their order in the train is the puzzle.
+- **No wagon belongs to the player.** They are all of clients. The player only buys what pulls: locomotives and trainsets.
+- **A destination always has room, and is never a run-round track.** The game must not block the player by itself.
+- **Passengers have no timetable.** The train waits for the player, and leaves when its doors are closed. Any platform of the right station will do. A stop that was missed is not paid.
+- Wagons are empty for now: 22 t each. Weights come with the goods.
+- **The player hands a contract in**, with a button on the map, from anywhere. Nothing ends by itself, so they can take their time to place the wagons well.
+  - Freight: all the wagons stand within the named track, uncoupled from the locomotive, in any order. Passengers: the last stop is done.
+  - Until then the button is grey and says what is missing, such as `EAOS 147 is not on Lunel B1`.
+  - The pay and the report come at that moment. The wagons stay where they are, and may serve another contract.
+  - Later, on foot, this may be done at an office in the station.
+- A contract that is given up pays nothing, and its wagons go back where they were.
 
 ### Money
 
-A client pays a fixed part, a part for the distance, and a part per stop. Without the fixed part, work in a yard earned six times less than a lent train.
+`pay = price × share × condition`, **and never less than 10 % of `price × share`** once delivered. So a ruined load still has to be brought, for next to nothing.
 
-| | Fixed | Per km | Per stop |
-|---|---|---|---|
-| Passenger service | 1,000 | 80 | 250 |
-| Four wagons | 2,000 | 110 | - |
+- The price depends on the distance and on the wagons or the stops. A move inside one yard pays little: with the first prices, it paid more per hour than the line.
+- The share has two values: small with a lent train, whole with one's own locomotive or trainset.
+- The energy is no longer charged, to keep one clear sum. It may come back with the fuel.
+- **Everything has to be balanced again**, on real trips, once it can be played.
 
-- **Mark.** It takes the pay from 60 % at 0 to 100 % at 100. Being late only counts there: 10 minutes at one stop cost 20 points, so 8 % of the pay.
-- **Energy** is taken from the pay of the player's own trains, never below 0. So there is no debt, no loan and no bankruptcy.
-- **Each purchase must change a lot.** With as many empty kilometres as loaded ones, a step still earns more than the one before without any.
+### Getting in front of the wagons
 
-| Step | Per hour | Against the one before | Price | Time to earn it |
-|---|---|---|---|---|
-| Lent train | 900 | | | |
-| Small locomotive, 4 wagons | 2,100 | × 2.3 | 3,600 | 4 h |
-| Large locomotive, 12 wagons | 5,600 | × 2.7 | 14,500 | 7 h |
-| Their own 12 wagons | 13,200 | × 2.3 | 56,500 | 10 h |
+No automatic help: finding how to run round one's wagons is part of the game. The map has to make it possible.
 
-Worked out with invented durations, half as many empty kilometres as loaded ones, and a mark of 88. Waits at signals are not counted. To be set again with real trips. All amounts can be multiplied alike to look real.
+- **Each yard needs a run-round track**: parallel to another one, joined to it at both ends, with room for the locomotive beyond.
+- Pushing the wagons is always possible.
+- **The depot of Nîmes only opens towards Avignon.** To go to Lunel, the locomotive leaves on the wrong side of its wagons: it pushes them 2.5 km to the station of Nîmes, where two tracks of 400 m let it run round. A good puzzle, but the first one that every player meets.
+- The map shows dead ends and the length of the tracks.
+- "Unstuck", in the pause menu, stays for real dead ends and bugs.
 
-The passenger branch goes from the lent train to a trainset, then to a locomotive with Corail coaches. Only what the trainset earns was worked out, 5,700 per hour. A player can do both branches, and the locomotives serve both.
+### First person
 
-### Time, and getting unstuck
+Right after the switches and the pay, and simple: walk, climb in and out of a cab, couple and uncouple by hand. No tools, no inventory. The map and the keys keep doing everything, so that no step depends on it.
 
-- **Fast forward** is the same simulation, run faster: no train is moved nor skipped. The train must stand with its brakes applied. It stops when the signal opens, 2 minutes before a departure, as soon as a control is touched, or when something goes wrong. Behind a black screen, it also brings the player to the departure of a lent contract. From measured steps, × 60 should take about a quarter of a core, without the player's train nor the display.
-- **Unstuck**, in the pause menu, against dead ends and bugs: the train goes back to the depot, its contracts are given up and their wagons go back where they were. The player's train also goes to the depot by itself when they take a lent contract.
+### Free drive
 
-### Main menu
-
-Continue, New company, Load, then Free drive, which is the present menu, then Options and the editor.
-
-### State
-
-Written and tested on 2026-12-31: the map that sets the route, several contracts, fast forward and unstuck, companies with lent trains, money and purchases. What the user has to judge is in [ROADMAP.md](ROADMAP.md).
-
-For now the shop sells what is modelled, at prices of its own until the small locomotive exists: BB 26000 at 6,000, Z 27500 at 9,000, four Eaos wagons at 5,000, in `content/shop.ron`. The formulas are in `economy.rs`.
-
-A company has its folder, with two files: `company.ron` (money, purchases, contracts done), which does not depend on the track, and `world.save`. When the world cannot be loaded, it is set aside, and the purchases are made again at the depot of a new one.
+Beside the career, it keeps what exists: traffic, timetables, dispatcher, automatic ways, fast forward. None of it runs in a company. See [WORLD.md](WORLD.md).
 
 ### Later
 
-- **Company**: loading places and goods that are seen, employees who drive the player's trains, maintenance, track fees, more steps in both branches.
-- **Network**: several lines that meet, rather than one from A to B. The track will have to be loaded by areas.
-- **Out of the cab**: turn back on foot, walk through the train, step down on the platform.
-- **Trains that enter and leave** at the edges of the network or in depots, never out of nowhere.
+- **Events on the line**, the first thing after this version, to be designed with the user. Made with the pieces that exist: works are a lower speed limit, a level crossing out of order is a signal, slippery rails are less adhesion. Until then, the line has little to offer and is not to be judged.
+- **Other trains as scenery**: on the other track, made and removed out of sight, never in the way.
+- **Goods** with their own weight, some of them exceptional. **Loading**: contracts where wagons are to be filled or emptied. **Licences**. A time for passengers.
+- **Yards**, real then invented, drawn by the user in the editor.
+- **Company**: maintenance, fuel, employees.
+- **Network**: several lines that meet. The track will have to be loaded by areas.
 
 On request, beside the career: external mods and ECS (after 1.0), multiplayer, VR, replay, rack railways, ETCS, ray tracing, DLSS. An option that divides the resolution of the textures by two, only if the game ever needs more than 8 GB of graphics memory (5.5 GB measured on 2026-12-30).
 
@@ -149,8 +187,8 @@ On request, beside the career: external mods and ECS (after 1.0), multiplayer, V
 | - | Z 27500 (electric AGC) | Done. [Data sheet](vehicles/z27500.md) |
 | - | BB 26000 | Done, with a simple simulation. Freight and Corail. [Data sheet](vehicles/bb26000.md) |
 | - | Eaos wagon | Done |
-| 1 | A small locomotive, series to be chosen | First purchase of the career. It has to run on the line, not only in a yard |
-| 2 | Corail coaches | Last step of the passenger branch, behind the BB 26000 |
+| 1 | A small locomotive, series to be chosen. BB 63500 proposed | The first one of the career: made for the yards, able to run on the line |
+| 2 | Corail coaches | Passengers, behind the BB 26000 |
 | 3 | Z 56300 (Régio 2N) | Double-deck, very recognisable |
 | 4 | Régiolis | Version to be chosen |
 | Later | More wagons, diesel, steam | |
@@ -208,12 +246,12 @@ The game itself, each crate using only those above it. They are small so that a 
 
 Principles:
 
-- **No 3D physics engine.** A train is a chain of vehicles constrained to the track. Its position is a graph edge, a distance and a direction. Derailment is a computed criterion.
+- **No 3D physics engine.** A train is a chain of vehicles constrained to the track. Its position is a graph edge, a distance and a direction. There is no derailment.
 - **A bogie can carry two car bodies**, as in articulated trainsets like the AGC.
-- **A train follows a path**: the list of edges to take, computed at departure from the origin, the destination and the stops. All its axles follow the same list, so a switch cannot split it in two.
+- **A train follows a path**: a list of edges. All its axles follow the same list, so a switch cannot split it in two. In free drive it is computed at departure, from the origin, the destination and the stops. In the career, it follows the switches as they stand, and is made again at both ends of the train when one moves.
 - **No ECS before 1.0.** Simple structures are enough. Two rules keep the door open: objects refer to each other by identifier, never by direct reference, and all shared state lives in `World`.
 - **Fixed time step** for the simulation, with interpolation when rendering.
-- **Designed for 320 km/h, tested at 400.** The path is known in advance: loading follows the time left before arrival, and the editor precomputes what is visible from the track. Details in [RENDERING.md](RENDERING.md).
+- **Designed for 320 km/h, tested at 400.** The path ahead is known: loading follows the time left before arrival, and the editor precomputes what is visible from the track. Details in [RENDERING.md](RENDERING.md).
 - **Track events trigger on crossing** (joints, signals, balises, sounds), between the old and the new position. A fast train therefore cannot skip one.
 - **Moving origin: it is the camera, every frame.** World positions stay in `f64` and are never shifted.
   - Terrain, track and scenery are stored on the GPU in `f32`, relative to the corner of their 1 km tile. Each frame, only `tile corner - camera` is recomputed, in `f64`, then sent as `f32`.
@@ -260,7 +298,7 @@ content/                              in git
   routes/<route>/track.ron            layout, profile, switches, speeds, signals
   routes/<route>/scenery.ron          placed objects, buildings and vegetation areas the author changed
   routes/<route>/services.ron         services: trains, stations in order, frequency and busy hours
-  routes/<route>/yard.ron             sidings, and the wagons that stand there
+  routes/<route>/yard.ron             named tracks, those to run round, and the wagons that stand there
   vehicles/<vehicle>/vehicle.ron      mass, resistance, traction, brakes, sounds, version for the AI
   consists/<consist>.ron              ordered list of vehicles
   packs.json                          expected archives: version, size, SHA-256
@@ -395,9 +433,12 @@ No Git LFS: the downloads of other people would count against our quota.
 
 | Risk | Answer |
 |---|---|
-| The career piles up conditions and special cases | Five rules. Each step is playable, and tried before the next one |
-| Too few trains to buy | The first version sells what is modelled. The small locomotive comes first in stage 11 |
-| Prices that make a purchase useless | Worked out beforehand, then measured on real trips at C5 |
+| The line is empty without other trains nor events | Short trips. It is judged once events exist, right after this version |
+| Shunting is no fun with the tracks that exist | Tried at Nîmes, Lunel and the Prés-d'Arènes, before drawing any yard |
+| Damage feels unfair | Every loss is shown when it happens, with its cause. Thresholds in one table |
+| Two ways to run the world, career and free drive | One switch in the signals. Trains, physics, coupling and saves are shared |
+| The career piles up conditions and special cases | Five rules, and one question before adding anything: does it combine with what exists? |
+| Too few trains to buy | The first version sells what is modelled. The small locomotive comes first |
 | Work that the updates of the line destroy | The file of the company does not depend on the track |
 | Rights on trains, liveries and stations | Neutral livery, no logo, permission requests before publication |
 | Technical data or sounds that cannot be found | Data sheet written before the model, estimated values flagged |

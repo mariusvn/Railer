@@ -1,6 +1,8 @@
 # The living world
 
-How trips, traffic, coupling, saves and missions work together. All of it is in `railer-sim`, and can be tested without a window. What comes next is in the [plan](PLAN.md#career).
+How trips, traffic, coupling, saves and missions work together. All of it is in `railer-sim`, and can be tested without a window.
+
+**This is the world of the free drive.** The [career](PLAN.md#career) will run without traffic, dispatcher nor planned ways: the player sets the switches. It shares the trains, their physics, coupling and saves. Until step H1 of the [roadmap](ROADMAP.md) is done, a company still runs with all that is below.
 
 ## Rules
 
@@ -9,7 +11,7 @@ How trips, traffic, coupling, saves and missions work together. All of it is in 
 3. **An AI train lives by the rules of the player**: same track, signals, interlocking and speed limits.
 4. **The interlocking is the only judge of safety.** A mistake of the dispatcher may cost a delay, never a collision.
 5. **No train appears or vanishes in front of the player**, but to solve a deadlock.
-6. **A mission gives the player's train its way, and reads the world.** It only moves a train when the player gives up: the wagons of its client go back to a siding.
+6. **A mission reads the world, and never moves a train**, but when the player gives up: the wagons of its client go back to a siding. In free drive, it also gives the train its way.
 7. **Same situation, same result.** Searches run on another thread, and their answers are used at a step known in advance.
 8. **A save holds facts, never what can be computed from them.** One that no longer fits the route is refused, with its reason.
 
@@ -45,13 +47,11 @@ How trips, traffic, coupling, saves and missions work together. All of it is in 
 
 ## Missions
 
-- **The mission is all that the player does**: tasks, times, report, mark, pay, list of those done. There are four kinds: free, service, wagons of a client, goods in own wagons. One free trip or service at a time, and any number of the others.
+- **The mission is all that the player does**: tasks, report, list of those done. In free drive there are two kinds: a free trip, or a service of the timetable. One at a time.
 - A service may be one that an AI train was about to run: that train stays, and takes a later one. Its way is only asked 4 minutes before the departure, and given back 5 minutes after it if the player has not left.
-- A service can be taken at a station on its way, while no train has left with it. Not offered for now: `offers_services_on_their_way`.
 - Each vehicle has a number, kept through coupling and saves: a contract knows its own wagons.
-- With a lent train, the departure is reserved first, the world runs until 3 minutes before it, then the train is made at a free platform.
-- Wagons go to another siding of the same yard, or of another one along the line. Every trip meanwhile is part of the mission.
 - **The report** holds lateness, stops, doors, speed, emergency brakings, closed signals passed, smoothness, shocks and energy. The mark out of 100 comes from one table, `weights` in `trip_report.rs`.
+- The contracts of the career are in the [plan](PLAN.md#contracts). The code still holds those of the first career, until step H2 of the [roadmap](ROADMAP.md).
 
 ## Saves
 
@@ -73,7 +73,7 @@ One file per save, written through a temporary one: header, clock, trains, insid
 | Route to a point of the map | `route_choice.rs` |
 | Missions, report, prices | `mission.rs`, `trip_report.rs`, `economy.rs` |
 | Depot: free places, trains left and boarded | `depot.rs` |
-| Company, jumps in time | `company.rs` in `railer-play` and `railer-game` |
+| Company | `company.rs` in `railer-play` and `railer-game` |
 | Saves | `saved_world.rs`, `train/saved.rs`, and `saves.rs` in `railer-play` |
 
 A day of traffic, without the game:
@@ -88,7 +88,6 @@ On 2026-12-31, from 5:00 to 21:00 without breakdowns: 1,419 stops, 16 departures
 
 - **A changed track, signal rule or vehicle file makes saves unusable.** Scenery does not.
 - Own trains are only made at the depot, and need a free track there.
-- `test_yard` has no siding for goods: they are all in the depot or on a service.
 - A train that waits for its departure at a platform already holds its way out.
 - A player who waits at a small station holds its track: 6 departures given up instead of 3 in two hours at Milhaud or Vias.
 - Departures are given up at busy hours, for want of a free platform at Montpellier, Cerbère and Port-Bou.

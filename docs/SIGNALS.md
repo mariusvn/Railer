@@ -93,6 +93,18 @@ Sources, read in December 2026: [SNCF regulation S1A, signals on the ground (200
 
 Limits of this version: a fouling point is not followed past the end of the shorter branch, and tracks that cross without a switch do not protect each other (there are none on the route).
 
+### Switches set by the player
+
+For the [career](PLAN.md#career). Not written yet. The signals, their aspects and the rules of the country stay the same: only what feeds them changes.
+
+- **No route is asked.** A `ProtectedStop` or `Shunting` signal counts as set as long as its block leads somewhere, and so does a `Block` signal, in both directions of the track: there is no train to protect it from.
+- **A switch met from a branch is read as set for that branch.** Its speed counts too when it is the diverging one.
+- **An occupied block** then gives what the rules already say: sémaphore, or the white light of a shunting signal. Wagons can be reached at low speed without passing a closed carré.
+- **A block that ends at the end of the track** needs one more condition in the rules, to show an avertissement. Today it would be clear.
+- **A switch refuses to move** while a vehicle stands on its section, up to its fouling point. It is not locked for anything else.
+- **The path of the train** keeps the segments under it. The rest is made again when a switch on it moves, ahead and behind, since a train may be pushed back without changing cab.
+- **A switch moved between a signal and the train that has just passed it** changes the way without any warning. This is accepted: the player did it.
+
 ### On board
 
 Two pieces of equipment in `vehicle.ron`, independent from the country rules except for the meaning of the aspects:
