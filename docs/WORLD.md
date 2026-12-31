@@ -2,7 +2,7 @@
 
 How trips, traffic, coupling, saves and missions work together. All of it is in `railer-sim`, and can be tested without a window.
 
-**This is the world of the free drive.** The [career](PLAN.md#career) will run without traffic, dispatcher nor planned ways: the player sets the switches. It shares the trains, their physics, coupling and saves. Until step H1 of the [roadmap](ROADMAP.md) is done, a company still runs with all that is below.
+**This is the world of the free drive.** The [career](PLAN.md#career) runs without traffic, dispatcher nor planned ways: the player sets the switches. It shares the trains, their physics, coupling and saves, and has its own contracts.
 
 ## Rules
 
@@ -51,7 +51,7 @@ How trips, traffic, coupling, saves and missions work together. All of it is in 
 - A service may be one that an AI train was about to run: that train stays, and takes a later one. Its way is only asked 4 minutes before the departure, and given back 5 minutes after it if the player has not left.
 - Each vehicle has a number, kept through coupling and saves: a contract knows its own wagons.
 - **The report** holds lateness, stops, doors, speed, emergency brakings, closed signals passed, smoothness, shocks and energy. The mark out of 100 comes from one table, `weights` in `trip_report.rs`.
-- The contracts of the career are in the [plan](PLAN.md#contracts). The code still holds those of the first career, until step H2 of the [roadmap](ROADMAP.md).
+- The contracts of the career are apart: rules in the [plan](PLAN.md#contracts), code in `contracts.rs`.
 
 ## Saves
 
@@ -71,7 +71,9 @@ One file per save, written through a temporary one: header, clock, trains, insid
 | Trains of a day | `day_traffic.rs`, `format/services.rs` |
 | Coupling, contact | `train/coupling.rs`, `modules/contact.rs`, `format/yard.rs` |
 | Route to a point of the map | `route_choice.rs` |
-| Missions, report, prices | `mission.rs`, `trip_report.rs`, `economy.rs` |
+| Missions of the free drive, report | `mission.rs`, `trip_report.rs` |
+| Career: contracts, condition of the load, prices | `contracts.rs`, `load_condition.rs`, `economy.rs` |
+| Career: paths by the switches | `hand_path.rs`, `modules/hand_paths.rs` |
 | Depot: free places, trains left and boarded | `depot.rs` |
 | Company | `company.rs` in `railer-play` and `railer-game` |
 | Saves | `saved_world.rs`, `train/saved.rs`, and `saves.rs` in `railer-play` |

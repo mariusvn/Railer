@@ -48,6 +48,7 @@ curl -s localhost:4777/ | jq '.commands[] | select(.path == "/trip")'           
 | `GET /state`, `/signals`, `/level_crossings`, `/sound`, `/cab`, `/train/systems`, `/traffic` | Read the game. `/state` is long: filter it with `jq` |
 | `/trip`, `/train`, `/time`, `/weather`, `/screen`, `/view`, `/camera`, `/signals/look` | Put the game in a situation. `/time` can pause and advance by steps of 10 ms |
 | `/controls`, `/action`, `/change_cab`, `/next_trip`, `/cab/click`, `/cab/hover`, `/train/systems/change` | Drive |
+| `GET /contracts`, `/contracts/take`, `/contracts/hand_in`, `GET /switches`, `/switches/throw`, `GET /way`, `/foot` | The career by hand |
 | `GET /screenshot?width=1280&height=720&interface=true` | PNG image of any size, the window can be minimised |
 | `/wait` | Replies once everything around the camera is loaded |
 | `/batch` | Several commands in one request |

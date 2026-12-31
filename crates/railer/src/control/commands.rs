@@ -7,14 +7,19 @@ use std::sync::mpsc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use glam::{DVec3, Vec2};
+use railer_sim::contracts::{ContractId, ContractKind};
 use railer_sim::day_traffic::DayTraffic;
-use railer_sim::format::track::{PlatformId, SegmentId, Side, SignalId, TravelDirection};
+use railer_sim::format::track::{
+    NodeId, NodeKind, PlatformId, SegmentEnd, SegmentId, Side, SignalId, TravelDirection,
+};
 use railer_sim::format::vehicle::VehicleEnd;
 use railer_sim::mission::{Mission, PresentTask};
 use railer_sim::next_trip::PlannedTrip;
 use railer_sim::route_choice::RouteAnswer;
-use railer_sim::track::{DirectedSegment, Direction, PathPlatform, TrackPosition};
-use railer_sim::train::{SafetyStop, Train, TrainId, Vehicle};
+use railer_sim::signals::SwitchPosition;
+use railer_sim::track::{DirectedSegment, Direction, PathPlatform, Track, TrackPosition};
+use railer_sim::train::{SafetyStop, Train, TrainId, Vehicle, VehicleId};
+use railer_sim::world::World;
 use railer_train::names::{controls as control_names, values};
 use railer_train::{ControlDeclaration, ControlKind, Value as ValueReading, ValueKind};
 use serde::Deserialize;
@@ -28,7 +33,7 @@ use crate::control::editor_view::EDITOR_VIEW_COMMANDS;
 use railer_game::cab::PartKind;
 use railer_game::debug::DebugCommand;
 use railer_game::driving::ControlChange;
-use railer_game::game::{GameState, OptionsPage, Screen};
+use railer_game::game::{GameState, OptionsPage, PlayerCommand, Screen};
 use railer_game::photo::{FIELDS_OF_VIEW, PhotoValues};
 use railer_play::actions::Action;
 use railer_play::cameras::{View, car_count};
@@ -146,7 +151,7 @@ pub static COMMANDS: &[Command] = &[
         method: "GET",
         path: "/state",
         query_parameters: &[],
-        description: "Screen, trip (stops, limits, next stop), controls, view, camera, status of each vehicle, frame time, window, graphics adapter, streaming (tiles of the surroundings: loaded, waiting, late; megabytes sent and kept; longest time taken from a frame since the last call), graphics_memory_megabytes, rendering (GPU time of each pass in the window, quality, profile, options, reload errors), simulation (every vehicle of the player's train, from the front, with its folder and length, and coupling_candidate, the id of the train that /couple would take; only name, position, speed and driver state of the other trains), traffic (level of the trip, count of the other trains, departures given up, trains removed), loaded models and placed instances. trip.shunting, of a shunting trip or of a route to a point: siding (its name, or the chosen point outside any), distance_to_end, joins (id of the standing train it ends against, or null). simulation.sidings lists the sidings of the route: name, what_stands_there, straight_distance_metres from the front of the player's train.",
+        description: "Screen, trip (stops, limits, next stop), controls, view, camera, status of each vehicle, frame time, window, graphics adapter, streaming (tiles of the surroundings: loaded, waiting, late; megabytes sent and kept; longest time taken from a frame since the last call), graphics_memory_megabytes, rendering (GPU time of each pass in the window, quality, profile, options, reload errors), simulation (every vehicle of the player's train, from the front, with its folder and length, and coupling_candidate, the id of the train that /couple would take; only name, position, speed and driver state of the other trains), traffic (level of the trip, count of the other trains, departures given up, trains removed), loaded models and placed instances. trip.shunting, of a shunting trip or of a route to a point: siding (its name, or the chosen point outside any), distance_to_end, joins (id of the standing train it ends against, or null). simulation.sidings lists the sidings of the route: name, what_stands_there, straight_distance_metres from the front of the player's train. contracts is the number of accepted contracts, is_on_foot tells whether the player walks.",
         example_arguments: "",
         handler: describe_state,
     },
@@ -226,7 +231,7 @@ pub static COMMANDS: &[Command] = &[
         method: "GET",
         path: "/missions",
         query_parameters: &[],
-        description: "What the player does: offers (the missions that can be taken now, in the order that /missions/take counts them), next_departure_seconds (of a service from this station, seconds since midnight, however far it is), current (the passenger service or free trip, or null), freight (the accepted freight contracts, with id, kind, title, tasks, task_index and task), present_task (the one of the status bar), done (those that are over, the latest last, with their points, report and pay). Each offer also has supply (lent_train, locomotive or full_train), price (of the client) and pay (before the mark and the energy).",
+        description: "What the player does in free driving: offers (the missions that can be taken now, in the order that /missions/take counts them), next_departure_seconds (of a service from this station, seconds since midnight, however far it is), current (the passenger service or free trip, or null), present_task (the one of the status bar), done (those that are over, the latest last, with their points and report). Each offer also has price (of the client).",
         example_arguments: "",
         handler: describe_missions,
     },
@@ -234,7 +239,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/missions/take",
         query_parameters: &[],
-        description: "Takes a mission of the offers of GET /missions. A freight contract is added to the others, a passenger service replaces the current mission. Refused, with the reason. Fields: index (in offers, from 0).",
+        description: "Takes a mission of the offers of GET /missions, which replaces the current mission. Refused, with the reason. Fields: index (in offers, from 0).",
         example_arguments: r#"-d '{"index":0}'"#,
         handler: take_mission,
     },
@@ -242,9 +247,41 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/missions/give_up",
         query_parameters: &[],
-        description: "Gives an accepted mission up. One that was under way is kept in done, and its report opens. Fields: id (of current or of one of freight; the current one when missing).",
-        example_arguments: r#"-d '{"id":2}'"#,
+        description: "Gives an accepted mission up. One that was under way is kept in done, and its report opens. Fields: id (the current one when missing).",
+        example_arguments: "-d '{}'",
         handler: give_up_mission,
+    },
+    Command {
+        method: "GET",
+        path: "/contracts",
+        query_parameters: &[],
+        description: "Career contracts: accepted (id, title, kind, wagons as labels, from, to, metres, condition with its losses, missing: what stops it being handed in, instruction: what to do now), offers (index, title, from, to, metres, pay, supply, wagons), and done (id, title, total, condition, losses, is_given_up).",
+        example_arguments: "",
+        handler: describe_contracts,
+    },
+    Command {
+        method: "POST",
+        path: "/contracts/take",
+        query_parameters: &[],
+        description: "Takes an offer of GET /contracts. Refused, with the reason. Fields: offer (its index). Replies with GET /contracts.",
+        example_arguments: r#"-d '{"offer":0}'"#,
+        handler: take_contract,
+    },
+    Command {
+        method: "POST",
+        path: "/contracts/hand_in",
+        query_parameters: &[],
+        description: "Hands an accepted contract in, once it is ready. Refused, with the reason. Fields: id. Replies with GET /contracts.",
+        example_arguments: r#"-d '{"id":1}'"#,
+        handler: hand_in_contract,
+    },
+    Command {
+        method: "POST",
+        path: "/contracts/give_up",
+        query_parameters: &[],
+        description: "Gives an accepted contract up: its wagons go back where they were, when they are not in a moving train. Pays nothing. Refused, with the reason. Fields: id. Replies with GET /contracts.",
+        example_arguments: r#"-d '{"id":1}'"#,
+        handler: give_up_contract,
     },
     Command {
         method: "GET",
@@ -328,6 +365,14 @@ pub static COMMANDS: &[Command] = &[
     },
     Command {
         method: "POST",
+        path: "/foot",
+        query_parameters: &[],
+        description: "The player on foot in the world: leave_cab (climbs out of the cab), enter_cab (climbs back into it), couple and uncouple (by hand, at the hint of GameState::foot_hint). Refused, with the reason. Fields: action.",
+        example_arguments: r#"-d '{"action":"leave_cab"}'"#,
+        handler: act_on_foot,
+    },
+    Command {
+        method: "POST",
         path: "/next_trip",
         query_parameters: &[],
         description: "Starts a trip from the platform where the train stands, at once and without fade: the clock, the weather and the world go on, and the driver changes cab when the way needs it. Fields: destination (platform id) or destination_station (station name, any of its tracks), stops (names of the stations to stop at on the way, none unless given), plan_only (true: only replies with needs_cab_change, the stops and the times, in seconds after the departure).",
@@ -381,6 +426,30 @@ pub static COMMANDS: &[Command] = &[
         description: "Moves the free camera to where a driver sees a signal. Fields: name or id of the signal, and distance (metres left before it, 100 unless given).",
         example_arguments: r#"-d '{"name":"C721","distance":300}'"#,
         handler: look_at_signal,
+    },
+    Command {
+        method: "GET",
+        path: "/switches",
+        query_parameters: &["within"],
+        description: "Switches of the route: node, position (through or diverging, where it stands or is going), is_moving (not yet in place), east and north of the node in metres, and distance_metres in a straight line from the front of the player's train (null without one). Only the switches within `within` metres of that train are listed, 3000 unless given, all of them without a train. The field within may also be in the body.",
+        example_arguments: "",
+        handler: describe_switches,
+    },
+    Command {
+        method: "POST",
+        path: "/switches/throw",
+        query_parameters: &[],
+        description: "Sets a switch to its other position. Refused, with the reason, under a vehicle. Fields: node (its id, see GET /switches). Replies with node and the new position.",
+        example_arguments: r#"-d '{"node":12}'"#,
+        handler: throw_switch,
+    },
+    Command {
+        method: "GET",
+        path: "/way",
+        query_parameters: &[],
+        description: "The way of the player's train by the switches as they stand: ahead and behind, each with length_metres, ends_at_track_end, and switches met, with the position each needs (through or diverging).",
+        example_arguments: "",
+        handler: describe_way,
     },
     Command {
         method: "GET",
@@ -615,6 +684,8 @@ fn describe_state(_input: &CommandInput, game: &mut RunningGame) -> CommandResul
             .map(|bytes| bytes as f64 / f64::from(1 << 20)),
         "rendering": describe_rendering(state, renderer),
         "simulation": describe_simulation(&state.simulation),
+        "contracts": state.simulation.contracts.accepted.len(),
+        "is_on_foot": state.is_on_foot(),
         "traffic": describe_traffic_summary(state),
         "weather": state.scene.weather,
         "models": renderer.models().collect::<Vec<_>>(),
@@ -1300,9 +1371,6 @@ fn describe_missions(_input: &CommandInput, game: &mut RunningGame) -> CommandRe
                 "takes_over": offer.takes_over,
                 "place": offer.place,
                 "empty_metres": offer.empty_metres,
-                "supply": offer.supply,
-                "price": offer.price,
-                "pay": offer.pay,
             })
         })
         .collect();
@@ -1312,8 +1380,6 @@ fn describe_missions(_input: &CommandInput, game: &mut RunningGame) -> CommandRe
             "kind": mission.kind,
             "title": mission.title,
             "departure_seconds": mission.departure_seconds,
-            "supply": mission.supply,
-            "price": mission.price,
             "tasks": mission.tasks,
             "task_index": mission.task_index,
             "task": simulation
@@ -1326,7 +1392,6 @@ fn describe_missions(_input: &CommandInput, game: &mut RunningGame) -> CommandRe
         "offers": offers,
         "next_departure_seconds": simulation.next_departure_seconds(),
         "current": simulation.missions.current.as_ref().map(describe_mission),
-        "freight": simulation.missions.freight.iter().map(describe_mission).collect::<Vec<_>>(),
         "present_task": simulation
             .missions
             .present_task(&simulation.world)
@@ -1526,6 +1591,164 @@ fn give_up_mission(input: &CommandInput, game: &mut RunningGame) -> CommandResul
     }
     .ok_or_else(|| ControlError::new(400, "id: there is no such mission"))?;
     game.state.give_up_mission(id);
+    Ok(driving_reply(&mut game.state))
+}
+
+fn describe_contracts(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    Ok(contracts_reply(&game.state))
+}
+
+fn contracts_reply(state: &GameState) -> CommandOutput {
+    let simulation = &state.simulation;
+    let world = &simulation.world;
+    let accepted: Vec<Value> = simulation
+        .contracts
+        .accepted
+        .iter()
+        .map(|contract| {
+            json!({
+                "id": contract.id.0,
+                "title": contract.title,
+                "kind": contract.kind,
+                "wagons": wagon_labels(world, &contract.kind),
+                "from": contract.from,
+                "to": contract.to,
+                "metres": contract.metres,
+                "condition": contract.condition,
+                "missing": simulation.contract_missing(contract.id),
+                "instruction": simulation.contract_instruction(contract.id),
+            })
+        })
+        .collect();
+    let offers: Vec<Value> = simulation
+        .contract_offers()
+        .iter()
+        .enumerate()
+        .map(|(index, offer)| {
+            json!({
+                "index": index,
+                "title": offer.title,
+                "from": offer.from,
+                "to": offer.to,
+                "metres": offer.metres,
+                "pay": offer.pay,
+                "supply": format!("{:?}", offer.supply),
+                "wagons": wagon_labels(world, &offer.kind),
+            })
+        })
+        .collect();
+    let done: Vec<Value> = simulation
+        .contracts
+        .done
+        .iter()
+        .map(|finished| {
+            json!({
+                "id": finished.id.0,
+                "title": finished.title,
+                "total": finished.total,
+                "condition": finished.condition.share,
+                "losses": finished.condition.losses,
+                "is_given_up": finished.is_given_up,
+            })
+        })
+        .collect();
+    CommandOutput::Json(json!({ "accepted": accepted, "offers": offers, "done": done }))
+}
+
+fn wagon_labels(world: &World, kind: &ContractKind) -> Vec<String> {
+    let ContractKind::Freight { wagons, .. } = kind else {
+        return Vec::new();
+    };
+    wagons
+        .iter()
+        .filter_map(|&wagon| vehicle_label(world, wagon))
+        .collect()
+}
+
+fn vehicle_label(world: &World, wagon: VehicleId) -> Option<String> {
+    world
+        .trains
+        .values()
+        .flat_map(|train| train.vehicles.iter())
+        .find(|vehicle| vehicle.id == Some(wagon))?
+        .label()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TakeContractRequest {
+    offer: usize,
+}
+
+fn take_contract(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let request: TakeContractRequest = parse_body(input)?;
+    let offer = game
+        .state
+        .simulation
+        .contract_offers()
+        .into_iter()
+        .nth(request.offer)
+        .ok_or_else(|| ControlError::new(400, "offer: there is no such offer"))?;
+    game.state
+        .execute(PlayerCommand::TakeContract(offer), &mut game.renderer)
+        .map_err(refused)?;
+    Ok(contracts_reply(&game.state))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ContractRequest {
+    id: u32,
+}
+
+fn hand_in_contract(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let request: ContractRequest = parse_body(input)?;
+    game.state
+        .execute(
+            PlayerCommand::HandInContract(ContractId(request.id)),
+            &mut game.renderer,
+        )
+        .map_err(refused)?;
+    Ok(contracts_reply(&game.state))
+}
+
+fn give_up_contract(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let request: ContractRequest = parse_body(input)?;
+    game.state
+        .execute(
+            PlayerCommand::GiveUpContract(ContractId(request.id)),
+            &mut game.renderer,
+        )
+        .map_err(refused)?;
+    Ok(contracts_reply(&game.state))
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+enum FootAction {
+    LeaveCab,
+    EnterCab,
+    Couple,
+    Uncouple,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FootRequest {
+    action: FootAction,
+}
+
+fn act_on_foot(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let request: FootRequest = parse_body(input)?;
+    let command = match request.action {
+        FootAction::LeaveCab => PlayerCommand::LeaveCab,
+        FootAction::EnterCab => PlayerCommand::EnterCab,
+        FootAction::Couple => PlayerCommand::CoupleByHand,
+        FootAction::Uncouple => PlayerCommand::UncoupleByHand,
+    };
+    game.state
+        .execute(command, &mut game.renderer)
+        .map_err(refused)?;
     Ok(driving_reply(&mut game.state))
 }
 
@@ -1891,6 +2114,162 @@ fn look_at_signal(input: &CommandInput, game: &mut RunningGame) -> CommandResult
     ))
 }
 
+const DEFAULT_SWITCH_DISTANCE_METRES: f64 = 3000.0;
+
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct SwitchListRequest {
+    within: Option<f64>,
+}
+
+fn switch_list_within(input: &CommandInput) -> Result<f64, ControlError> {
+    if let Some((_, value)) = input.query.iter().find(|(name, _)| name == "within") {
+        return value.parse::<f64>().map_err(|_| {
+            ControlError::new(400, format!("within: expected metres, got \"{value}\""))
+        });
+    }
+    let request: SwitchListRequest = if input.body.is_empty() {
+        SwitchListRequest::default()
+    } else {
+        parse_body(input)?
+    };
+    Ok(request.within.unwrap_or(DEFAULT_SWITCH_DISTANCE_METRES))
+}
+
+fn switch_position_name(position: SwitchPosition) -> &'static str {
+    match position {
+        SwitchPosition::Through => "through",
+        SwitchPosition::Diverging => "diverging",
+    }
+}
+
+fn describe_switches(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let within = switch_list_within(input)?;
+    let simulation = &game.state.simulation;
+    let world = &simulation.world;
+    let train_position = simulation.player_train().map(|train| {
+        train
+            .travel_path()
+            .pose_at(&world.track, train.front_distance())
+            .position
+    });
+    let switches: Vec<Value> = world
+        .track
+        .switches()
+        .iter()
+        .filter_map(|node| {
+            let place = world.track.node(node.id)?;
+            let distance = train_position.map(|position| place.position.distance(position));
+            if distance.is_some_and(|metres| metres > within) {
+                return None;
+            }
+            let state = world.signalling.switch_position(node.id);
+            Some(json!({
+                "node": node.id,
+                "position": state.map(|state| switch_position_name(state.position)),
+                "is_moving": state.map(|state| state.moved_share < 1.0),
+                "east": place.position.x,
+                "north": -place.position.z,
+                "distance_metres": distance,
+            }))
+        })
+        .collect();
+    Ok(CommandOutput::Json(json!({ "switches": switches })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ThrowSwitchRequest {
+    node: NodeId,
+}
+
+fn throw_switch(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let request: ThrowSwitchRequest = parse_body(input)?;
+    let position = game
+        .state
+        .simulation
+        .throw_switch(request.node)
+        .map_err(refused)?;
+    Ok(CommandOutput::Json(json!({
+        "node": request.node,
+        "position": switch_position_name(position),
+    })))
+}
+
+fn describe_way(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let simulation = &game.state.simulation;
+    let train = simulation.player_train_id().ok_or_else(no_train)?;
+    let [ahead, behind] = simulation.world.present_ways(train).ok_or_else(no_train)?;
+    let track = &simulation.world.track;
+    Ok(CommandOutput::Json(json!({
+        "ahead": describe_way_path(track, &ahead),
+        "behind": describe_way_path(track, &behind),
+    })))
+}
+
+fn describe_way_path(track: &Track, path: &railer_sim::track::Path) -> Value {
+    let mut extended = path.clone();
+    extended.extend_ahead(track, 1.0);
+    json!({
+        "length_metres": path.length(),
+        "ends_at_track_end": extended.length() <= path.length(),
+        "switches": switches_met(track, path),
+    })
+}
+
+fn switches_met(track: &Track, path: &railer_sim::track::Path) -> Vec<Value> {
+    let steps: Vec<DirectedSegment> = path.segments().collect();
+    steps
+        .windows(2)
+        .filter_map(|pair| {
+            let leaving = exit_end(pair[0]);
+            let entering = entrance_end(pair[1]);
+            track.switches().iter().find_map(|node| {
+                let NodeKind::Switch {
+                    stem,
+                    through,
+                    diverging,
+                } = node.kind
+                else {
+                    return None;
+                };
+                let branch = if leaving == stem {
+                    entering
+                } else if entering == stem {
+                    leaving
+                } else {
+                    return None;
+                };
+                let position = if branch == through {
+                    SwitchPosition::Through
+                } else if branch == diverging {
+                    SwitchPosition::Diverging
+                } else {
+                    return None;
+                };
+                Some(json!({
+                    "node": node.id,
+                    "position": switch_position_name(position),
+                }))
+            })
+        })
+        .collect()
+}
+
+fn exit_end(step: DirectedSegment) -> SegmentEnd {
+    match step.direction {
+        Direction::Forward => SegmentEnd::End(step.segment),
+        Direction::Backward => SegmentEnd::Start(step.segment),
+    }
+}
+
+fn entrance_end(step: DirectedSegment) -> SegmentEnd {
+    match step.direction {
+        Direction::Forward => SegmentEnd::Start(step.segment),
+        Direction::Backward => SegmentEnd::End(step.segment),
+    }
+}
+
 fn describe_cab(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
     cab_reply(&game.state)
 }
@@ -1998,6 +2377,12 @@ fn choose_view(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
             .cameras
             .turn_head(request.yaw_degrees, request.pitch_degrees)
             .map_err(refused)?;
+    }
+    if request.view == View::OnFoot {
+        return Err(ControlError::new(
+            400,
+            "use /foot with leave_cab".to_owned(),
+        ));
     }
     state.cameras.select(request.view);
     Ok(driving_reply(state))

@@ -103,8 +103,12 @@ fn show_shortcuts(ui: &mut Ui, state: &GameState, commands: &mut Vec<PlayerComma
     ];
     chosen = chosen.or(show_buttons(ui, &title, &options, None, money.is_some()));
 
-    let has_contract = state.simulation.missions.accepted().next().is_some();
-    let options = [("Finish, mark of 100", DebugCommand::FinishContract)];
+    let has_contract = if state.company.is_some() {
+        !state.simulation.contracts.accepted.is_empty()
+    } else {
+        state.simulation.missions.accepted().next().is_some()
+    };
+    let options = [("Finish it", DebugCommand::FinishContract)];
     chosen = chosen.or(show_buttons(ui, "Contract", &options, None, has_contract));
 
     let options = [

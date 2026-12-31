@@ -94,10 +94,12 @@ impl ShuntingPanel {
             (format!("{touched}."), DARK.muted)
         } else {
             let map_key = super::status_bar::key_text(state, Action::TrafficMap);
-            (
-                format!("Set your route on the map ({map_key})."),
-                DARK.muted,
-            )
+            let what = if state.company.is_some() {
+                "Set the switches"
+            } else {
+                "Set your route"
+            };
+            (format!("{what} on the map ({map_key})."), DARK.muted)
         };
 
         let width = WIDTH.min(context.content_rect().width() - 2.0 * VIEW_MARGIN);

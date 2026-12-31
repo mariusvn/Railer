@@ -7200,6 +7200,19 @@
     catenary: [],
     terrain_layers: [
         (
+            id: 583143,
+            name: "Clear the throat of the Prés-d'Arènes",
+            is_visible: true,
+            group: None,
+            shape: polygon(
+                points: [(10166.0, 14365.0), (10180.0, 14450.0), (10196.0, 14590.0), (10205.0, 14650.0), (10222.0, 14740.0), (10240.0, 14900.0), (10248.0, 15000.0), (10248.0, 15090.0), (10256.0, 15160.0), (10266.0, 15155.0), (10261.0, 15000.0), (10255.0, 14890.0), (10249.0, 14780.0), (10243.0, 14600.0), (10242.0, 14490.0), (10200.0, 14365.0)],
+                is_curved: false,
+            ),
+            effects: [
+                (is_enabled: true, size: 0.0, fade: 0.0, fade_shape: smooth, unevenness_percent: 0, strength_percent: 100, kind: clear(kinds: [plants, buildings])),
+            ],
+        ),
+        (
             id: 583139,
             name: "Raise",
             is_visible: true,

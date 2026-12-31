@@ -32,7 +32,7 @@ use railer_renderer::rain::{RailSurface, RainMemory};
 use railer_renderer::weather::WeatherConditions;
 
 const MAGIC: &[u8] = b"railer save\n";
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 const EXTENSION: &str = "save";
 const MOST_AUTOMATIC_SAVES: usize = 3;
 const SIGNALLING_RULES: &str = "content/signalling/france.ron";
@@ -103,6 +103,8 @@ pub struct SavedSimulation {
     pub rails: RailSurface,
     /// The `MissionBook`, already in the form of the file: it cannot be copied.
     pub missions: Vec<u8>,
+    /// The `ContractBook`, in the same form.
+    pub contracts: Vec<u8>,
 }
 
 #[derive(Deserialize, Serialize)]

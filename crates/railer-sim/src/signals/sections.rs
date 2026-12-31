@@ -192,6 +192,22 @@ impl Sections {
             .collect()
     }
 
+    /// The same, a switch met from a branch being passed however it is set.
+    pub fn next_segment_trailing(
+        &self,
+        track: &Track,
+        exit: SegmentEnd,
+        position_of: impl Fn(usize) -> SwitchPosition,
+    ) -> Option<DirectedSegment> {
+        self.next_segment(track, exit, |index| {
+            let position = position_of(index);
+            match self.switch_ends.get(&exit) {
+                Some(&(_, Some(branch))) => branch,
+                _ => position,
+            }
+        })
+    }
+
     /// Where a train leaving a segment by this end enters the next one. Missing at the end of the
     /// track, and when a switch is set against the train.
     pub fn next_segment(

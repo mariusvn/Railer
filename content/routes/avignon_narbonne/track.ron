@@ -27210,6 +27210,490 @@
             ],
             cant: [],
         ),
+        (
+            id: 531,
+            start: (
+                east: 10262.091214,
+                north: 15156.85481,
+                height: 24.850943,
+                heading_degrees: 180.661095842,
+            ),
+            layout: [
+                Clothoid(length: 16.021431735, start_radius: 159.984830461, end_radius: 235.693076247),
+                Clothoid(length: 16.021431735, start_radius: 235.693076247, end_radius: 1027.920392653),
+                Clothoid(length: 16.021431735, start_radius: 1027.920392653, end_radius: -500.286323292),
+                Clothoid(length: 16.021431735, start_radius: -500.286323292, end_radius: -308.123210436),
+                Clothoid(length: 16.021431735, start_radius: -308.123210436, end_radius: -356.044782399),
+                Clothoid(length: 16.021431735, start_radius: -356.044782399, end_radius: -605.826595966),
+                Clothoid(length: 16.021431735, start_radius: -605.826595966, end_radius: -1770.376319896),
+                Clothoid(length: 16.021431735, start_radius: -1770.376319896, end_radius: 5114.464678184),
+                Clothoid(length: 16.021431735, start_radius: 5114.464678184, end_radius: 1560.44789841),
+                Clothoid(length: 16.021431735, start_radius: 1560.44789841, end_radius: 1113.882873033),
+                Clothoid(length: 16.021431735, start_radius: 1113.882873033, end_radius: 896.253130412),
+                Clothoid(length: 16.021431735, start_radius: 896.253130412, end_radius: 724.048094498),
+                Clothoid(length: 16.021431735, start_radius: 724.048094498, end_radius: 608.934552015),
+                Clothoid(length: 16.021431735, start_radius: 608.934552015, end_radius: 609.934049063),
+                Clothoid(length: 16.021431735, start_radius: 609.934049063, end_radius: 923.775786563),
+                Clothoid(length: 16.021431735, start_radius: 923.775786563, end_radius: 83466.262815),
+                Clothoid(length: 7.657092241, start_radius: 83466.262815, end_radius: -1860.201646496),
+            ],
+            profile: [
+                Rounding(length: 264.0, start_per_mille: -3.539527, end_per_mille: -4.251801575),
+            ],
+            cant: [],
+        ),
+        (
+            id: 532,
+            start: (
+                east: 10247.827177,
+                north: 14893.604395,
+                height: 23.822487628,
+                heading_degrees: 186.672039677,
+            ),
+            layout: [
+                Clothoid(length: 8.364339494, start_radius: -1860.201646496, end_radius: -878.817271833),
+                Clothoid(length: 16.021431735, start_radius: -878.817271833, end_radius: -584.235894503),
+                Clothoid(length: 16.021431735, start_radius: -584.235894503, end_radius: -650.865403334),
+                Clothoid(length: 16.021431735, start_radius: -650.865403334, end_radius: -977.671320375),
+                Clothoid(length: 16.021431735, start_radius: -977.671320375, end_radius: -1920.017432251),
+                Clothoid(length: 16.021431735, start_radius: -1920.017432251, end_radius: 6942.622517272),
+                Clothoid(length: 16.021431735, start_radius: 6942.622517272, end_radius: 816.017298716),
+                Clothoid(length: 16.021431735, start_radius: 816.017298716, end_radius: 393.405693683),
+                Clothoid(length: 16.021431735, start_radius: 393.405693683, end_radius: 299.482118756),
+                Clothoid(length: 16.021431735, start_radius: 299.482118756, end_radius: 356.118924551),
+                Clothoid(length: 16.021431735, start_radius: 356.118924551, end_radius: 1283.477628675),
+                Clothoid(length: 16.021431735, start_radius: 1283.477628675, end_radius: -507.53218553),
+                Clothoid(length: 16.021431735, start_radius: -507.53218553, end_radius: -246.723283536),
+                Clothoid(length: 16.021431735, start_radius: -246.723283536, end_radius: -247.553812315),
+                Clothoid(length: 5.357047952, start_radius: -247.553812315, end_radius: -302.60954747),
+            ],
+            profile: [
+                Rounding(length: 64.439350566, start_per_mille: -4.251801575, end_per_mille: -4.425659571),
+                Rounding(length: 157.560649434, start_per_mille: -4.425659571, end_per_mille: -3.20953804),
+            ],
+            cant: [],
+        ),
+        (
+            id: 533,
+            start: (
+                east: 10247.827177,
+                north: 14893.604395,
+                height: 23.822487628,
+                heading_degrees: 186.672039677,
+            ),
+            layout: [
+                Clothoid(length: 16.181572918, start_radius: 724.792096659, end_radius: 1325.586860917),
+                Clothoid(length: 16.181572918, start_radius: 1325.586860917, end_radius: 5944.115218023),
+                Clothoid(length: 16.181572918, start_radius: 5944.115218023, end_radius: -3330.071592567),
+                Clothoid(length: 16.181572918, start_radius: -3330.071592567, end_radius: -1690.504729033),
+                Clothoid(length: 16.181572918, start_radius: -1690.504729033, end_radius: -1429.117499473),
+                Clothoid(length: 16.181572918, start_radius: -1429.117499473, end_radius: -1561.407114358),
+                Clothoid(length: 16.181572918, start_radius: -1561.407114358, end_radius: -2412.005402921),
+                Clothoid(length: 16.181572918, start_radius: -2412.005402921, end_radius: 114644.800742),
+                Clothoid(length: 16.181572918, start_radius: 114644.800742, end_radius: 1606.525055737),
+                Clothoid(length: 16.181572918, start_radius: 1606.525055737, end_radius: 768.193372868),
+                Clothoid(length: 16.181572918, start_radius: 768.193372868, end_radius: 555.615113822),
+                Clothoid(length: 16.181572918, start_radius: 555.615113822, end_radius: 548.03344209),
+                Clothoid(length: 16.181572918, start_radius: 548.03344209, end_radius: 821.784794251),
+                Clothoid(length: 16.181572918, start_radius: 821.784794251, end_radius: 10025.782981),
+                Clothoid(length: 16.181572918, start_radius: 10025.782981, end_radius: -869.290934844),
+                Clothoid(length: 16.181572918, start_radius: -869.290934844, end_radius: -484.226799672),
+                Clothoid(length: 16.181572918, start_radius: -484.226799672, end_radius: -429.743811803),
+                Clothoid(length: 16.181572918, start_radius: -429.743811803, end_radius: -502.910218615),
+                Clothoid(length: 16.181572918, start_radius: -502.910218615, end_radius: -699.81435646),
+                Clothoid(length: 16.181572918, start_radius: -699.81435646, end_radius: -919.389534255),
+                Clothoid(length: 16.181572918, start_radius: -919.389534255, end_radius: -830.050119356),
+                Clothoid(length: 2.18696873, start_radius: -830.050119356, end_radius: -789.079207503),
+            ],
+            profile: [
+                Rounding(length: 226.542020847, start_per_mille: -4.251801575, end_per_mille: -4.184278744),
+                Rounding(length: 115.457979153, start_per_mille: -4.184278744, end_per_mille: -2.759586296),
+            ],
+            cant: [],
+        ),
+        (
+            id: 534,
+            start: (
+                east: 10225.898235,
+                north: 14612.919935,
+                height: 22.7627202,
+                heading_degrees: 181.381654248,
+            ),
+            layout: [
+                Clothoid(length: 14.750110723, start_radius: -1319.871076936, end_radius: -461.635287197),
+                Clothoid(length: 16.021431735, start_radius: -461.635287197, end_radius: -519.950323393),
+                Clothoid(length: 16.021431735, start_radius: -519.950323393, end_radius: -7287407.212618),
+                Clothoid(length: 16.021431735, start_radius: -7287407.212615, end_radius: 508.33237172),
+                Clothoid(length: 16.021431735, start_radius: 508.33237172, end_radius: 424.533144068),
+                Clothoid(length: 16.021431735, start_radius: 424.533144068, end_radius: 1259.335137777),
+                Clothoid(length: 16.021431735, start_radius: 1259.335137777, end_radius: -596.132678689),
+            ],
+            profile: [
+                Rounding(length: 110.878701132, start_per_mille: -2.746431978, end_per_mille: -1.890622),
+            ],
+            cant: [],
+        ),
+        (
+            id: 535,
+            start: (
+                east: 10225.898235,
+                north: 14612.919935,
+                height: 22.7627202,
+                heading_degrees: 181.381654248,
+            ),
+            layout: [
+                Clothoid(length: 15.835061641, start_radius: 473.144998931, end_radius: 1091.948368774),
+                Clothoid(length: 15.835061641, start_radius: 1091.948368774, end_radius: -6139.034558175),
+                Clothoid(length: 15.835061641, start_radius: -6139.034558175, end_radius: -1135.804898249),
+                Clothoid(length: 15.835061641, start_radius: -1135.804898249, end_radius: -958.098852668),
+                Clothoid(length: 15.835061641, start_radius: -958.098852668, end_radius: -1555.594455138),
+                Clothoid(length: 15.835061641, start_radius: -1555.594455138, end_radius: 6918.393177621),
+                Clothoid(length: 15.835061641, start_radius: 6918.393177621, end_radius: 938.362702834),
+            ],
+            profile: [
+                Rounding(length: 55.422715745, start_per_mille: -2.746431978, end_per_mille: -2.315514078),
+                Rounding(length: 55.422715745, start_per_mille: -2.315514078, end_per_mille: -1.894283),
+            ],
+            cant: [],
+        ),
+        (
+            id: 536,
+            start: (
+                east: 10227.169395,
+                north: 14672.904172,
+                height: 22.941399301,
+                heading_degrees: 182.787820428,
+            ),
+            layout: [
+                Clothoid(length: 10.664383783, start_radius: -302.60954747, end_radius: -543.025621175),
+                Clothoid(length: 16.021431735, start_radius: -543.025621175, end_radius: 1827.549821418),
+                Clothoid(length: 9.314184482, start_radius: 1827.549821418, end_radius: 1301.223294373),
+            ],
+            profile: [
+                Rounding(length: 36.0, start_per_mille: -3.20953804, end_per_mille: -2.931674402),
+            ],
+            cant: [],
+        ),
+        (
+            id: 537,
+            start: (
+                east: 10227.169395,
+                north: 14672.904172,
+                height: 22.941399301,
+                heading_degrees: 182.787820428,
+            ),
+            layout: [
+                Clothoid(length: 15.550299142, start_radius: -159.97989828, end_radius: -256.191340401),
+                Clothoid(length: 15.550299142, start_radius: -256.191340401, end_radius: -619.294750217),
+                Clothoid(length: 15.550299142, start_radius: -619.294750217, end_radius: 3246.550506586),
+                Clothoid(length: 13.349102575, start_radius: 3246.550506586, end_radius: 747.788025531),
+            ],
+            profile: [
+                Rounding(length: 60.0, start_per_mille: -3.20953804, end_per_mille: -5.645429941),
+            ],
+            cant: [],
+        ),
+        (
+            id: 538,
+            start: (
+                east: 10226.477037,
+                north: 14636.912844,
+                height: 22.830857477,
+                heading_degrees: 180.972602859,
+            ),
+            layout: [
+                Clothoid(length: 6.707247253, start_radius: 1301.223294373, end_radius: 1077.716791177),
+                Clothoid(length: 16.021431735, start_radius: 1077.716791177, end_radius: -1571.721829108),
+                Clothoid(length: 1.271321012, start_radius: -1571.721829108, end_radius: -1319.871076936),
+            ],
+            profile: [
+                Rounding(length: 24.0, start_per_mille: -2.931674402, end_per_mille: -2.746431978),
+            ],
+            cant: [],
+        ),
+        (
+            id: 539,
+            start: (
+                east: 10226.477037,
+                north: 14636.912844,
+                height: 22.830857477,
+                heading_degrees: 180.972602859,
+            ),
+            layout: [
+                Clothoid(length: 16.880520698, start_radius: 219.195247452, end_radius: 390.531734979),
+                Clothoid(length: 7.119479302, start_radius: 390.531734979, end_radius: 563.043009737),
+            ],
+            profile: [
+                Rounding(length: 24.0, start_per_mille: -2.931674402, end_per_mille: -2.745225902),
+            ],
+            cant: [],
+        ),
+        (
+            id: 540,
+            start: (
+                east: 10225.029634,
+                north: 14612.962308,
+                height: 22.762734673,
+                heading_degrees: 185.301604468,
+            ),
+            layout: [
+                Clothoid(length: 9.761041395, start_radius: 563.043009737, end_radius: 1427.711000539),
+                Clothoid(length: 16.880520698, start_radius: 1427.711000539, end_radius: -1356.46265278),
+                Clothoid(length: 16.880520698, start_radius: -1356.46265278, end_radius: -649.661353993),
+                Clothoid(length: 16.880520698, start_radius: -649.661353993, end_radius: -602.105232384),
+                Clothoid(length: 16.880520698, start_radius: -602.105232384, end_radius: -832.528292931),
+                Clothoid(length: 16.880520698, start_radius: -832.528292931, end_radius: -2731.258784908),
+                Clothoid(length: 16.880520698, start_radius: -2731.258784908, end_radius: 1670.421372892),
+            ],
+            profile: [
+                Rounding(length: 43.522082791, start_per_mille: -2.745225902, end_per_mille: -2.40711644),
+                Rounding(length: 67.522082791, start_per_mille: -2.40711644, end_per_mille: -1.895955),
+            ],
+            cant: [],
+        ),
+        (
+            id: 541,
+            start: (
+                east: 10225.029634,
+                north: 14612.962308,
+                height: 22.762734673,
+                heading_degrees: 185.301604468,
+            ),
+            layout: [
+                Clothoid(length: 15.916428389, start_radius: 159.971006102, end_radius: 404.142961646),
+                Clothoid(length: 15.916428389, start_radius: 404.142961646, end_radius: -970.273561295),
+                Clothoid(length: 15.916428389, start_radius: -970.273561295, end_radius: -292.801311268),
+                Clothoid(length: 15.916428389, start_radius: -292.801311268, end_radius: -257.10072729),
+                Clothoid(length: 15.916428389, start_radius: -257.10072729, end_radius: -441.854984948),
+                Clothoid(length: 15.916428389, start_radius: -441.854984948, end_radius: 1142.258705083),
+                Clothoid(length: 15.916428389, start_radius: 1142.258705083, end_radius: 219.82794037),
+            ],
+            profile: [
+                Rounding(length: 55.70749936, start_per_mille: -2.745225902, end_per_mille: -2.306966791),
+                Rounding(length: 55.70749936, start_per_mille: -2.306966791, end_per_mille: -1.898007),
+            ],
+            cant: [
+                (distance: 0.0, millimetres: 0.0),
+                (distance: 86.414998721, millimetres: 0.0),
+                (distance: 111.414998721, millimetres: 18.72686374),
+            ],
+        ),
+        (
+            id: 542,
+            start: (
+                east: 10230.232458,
+                north: 14613.025475,
+                height: 22.675750261,
+                heading_degrees: 175.853200077,
+            ),
+            layout: [
+                Clothoid(length: 2.201196566, start_radius: 747.788025531, end_radius: 663.57150443),
+                Clothoid(length: 15.550299142, start_radius: 663.57150443, end_radius: 552.894115651),
+                Clothoid(length: 15.550299142, start_radius: 552.894115651, end_radius: 730.143589383),
+                Clothoid(length: 15.550299142, start_radius: 730.143589383, end_radius: 1572.400214795),
+                Clothoid(length: 15.550299142, start_radius: 1572.400214795, end_radius: 9161.414881593),
+                Clothoid(length: 15.550299142, start_radius: 9161.414881593, end_radius: 16381.398562),
+                Clothoid(length: 15.550299142, start_radius: 16381.398562, end_radius: 2322.88395087),
+                Clothoid(length: 15.550299142, start_radius: 2322.88395087, end_radius: 1038.890265478),
+            ],
+            profile: [
+                Rounding(length: 25.526645278, start_per_mille: -5.645429941, end_per_mille: -6.681765749),
+                Rounding(length: 85.526645278, start_per_mille: -6.681765749, end_per_mille: -1.005378),
+            ],
+            cant: [],
+        ),
+        (
+            id: 543,
+            start: (
+                east: 10230.232458,
+                north: 14613.025475,
+                height: 22.675750261,
+                heading_degrees: 175.853200077,
+            ),
+            layout: [
+                Clothoid(length: 15.902006851, start_radius: -436.882309927, end_radius: -1358.196558469),
+                Clothoid(length: 15.902006851, start_radius: -1358.196558469, end_radius: 1439.531120394),
+                Clothoid(length: 15.902006851, start_radius: 1439.531120394, end_radius: 573.026599268),
+                Clothoid(length: 15.902006851, start_radius: 573.026599268, end_radius: 458.993960753),
+                Clothoid(length: 15.902006851, start_radius: 458.993960753, end_radius: 517.451285213),
+                Clothoid(length: 15.902006851, start_radius: 517.451285213, end_radius: 844.641740587),
+                Clothoid(length: 15.902006851, start_radius: 844.641740587, end_radius: 3963.865369926),
+            ],
+            profile: [
+                Rounding(length: 55.657023978, start_per_mille: -5.645429941, end_per_mille: -4.678608159),
+                Rounding(length: 55.657023978, start_per_mille: -4.678608159, end_per_mille: -1.19407),
+            ],
+            cant: [],
+        ),
+        (
+            id: 544,
+            start: (
+                east: 10202.624651,
+                north: 14542.871742,
+                height: 22.433835382,
+                heading_degrees: 181.06832567,
+            ),
+            layout: [
+                Clothoid(length: 1.994604188, start_radius: -620.912387927, end_radius: -599.669802605),
+                Clothoid(length: 16.181572918, start_radius: -599.669802605, end_radius: -483.602767412),
+                Clothoid(length: 16.181572918, start_radius: -483.602767412, end_radius: -517.056222478),
+                Clothoid(length: 16.181572918, start_radius: -517.056222478, end_radius: -991.777115083),
+                Clothoid(length: 16.181572918, start_radius: -991.777115083, end_radius: 1525.830412682),
+                Clothoid(length: 16.181572918, start_radius: 1525.830412682, end_radius: 361.126835087),
+                Clothoid(length: 16.181572918, start_radius: 361.126835087, end_radius: 198.9988705),
+            ],
+            profile: [
+                Rounding(length: 99.084041694, start_per_mille: -2.611512429, end_per_mille: -1.388866),
+            ],
+            cant: [],
+        ),
+        (
+            id: 545,
+            start: (
+                east: 10202.624651,
+                north: 14542.871742,
+                height: 22.433835382,
+                heading_degrees: 181.06832567,
+            ),
+            layout: [
+                Clothoid(length: 15.327512474, start_radius: 555.34144844, end_radius: 629.678657472),
+                Clothoid(length: 15.327512474, start_radius: 629.678657472, end_radius: 740.059793256),
+                Clothoid(length: 11.344975051, start_radius: 740.059793256, end_radius: 887.163509339),
+            ],
+            profile: [
+                Rounding(length: 42.0, start_per_mille: -2.611512429, end_per_mille: -1.936858928),
+            ],
+            cant: [],
+        ),
+        (
+            id: 546,
+            start: (
+                east: 10200.431983,
+                north: 14500.935945,
+                height: 22.338319583,
+                heading_degrees: 184.652539644,
+            ),
+            layout: [
+                Clothoid(length: 3.982537423, start_radius: 887.163509339, end_radius: 953.710713698),
+                Clothoid(length: 15.327512474, start_radius: 953.710713698, end_radius: 1494.733882273),
+                Clothoid(length: 15.327512474, start_radius: 1494.733882273, end_radius: 3589.268714493),
+                Clothoid(length: 15.327512474, start_radius: 3589.268714493, end_radius: 76535.8242),
+                Clothoid(length: 15.327512474, start_radius: 76535.8242, end_radius: -64510.569105),
+                Clothoid(length: 15.327512474, start_radius: -64510.569105, end_radius: 5500.430312284),
+                Clothoid(length: 15.327512474, start_radius: 5500.430312284, end_radius: 2137.615578836),
+            ],
+            profile: [
+                Rounding(length: 26.973806135, start_per_mille: -1.936858928, end_per_mille: -1.503573863),
+                Rounding(length: 68.973806135, start_per_mille: -1.503573863, end_per_mille: -1.07087),
+            ],
+            cant: [],
+        ),
+        (
+            id: 547,
+            start: (
+                east: 10200.431983,
+                north: 14500.935945,
+                height: 22.338319583,
+                heading_degrees: 184.652539644,
+            ),
+            layout: [
+                Clothoid(length: 15.974442404, start_radius: -989.013493396, end_radius: -1594.024019181),
+                Clothoid(length: 15.974442404, start_radius: -1594.024019181, end_radius: -3868.947342422),
+                Clothoid(length: 15.974442404, start_radius: -3868.947342422, end_radius: 15273.304544),
+                Clothoid(length: 15.974442404, start_radius: 15273.304544, end_radius: 3114.578051224),
+                Clothoid(length: 15.974442404, start_radius: 3114.578051224, end_radius: 1948.900078243),
+                Clothoid(length: 15.974442404, start_radius: 1948.900078243, end_radius: 1470.791808964),
+            ],
+            profile: [
+                Rounding(length: 47.923327211, start_per_mille: -1.936858928, end_per_mille: -1.31421662),
+                Rounding(length: 47.923327211, start_per_mille: -1.31421662, end_per_mille: -1.069666),
+            ],
+            cant: [],
+        ),
+        (
+            id: 548,
+            start: (
+                east: 10202.956075,
+                north: 14554.867015,
+                height: 22.466061974,
+                heading_degrees: 182.057651806,
+            ),
+            layout: [
+                Clothoid(length: 12.0, start_radius: -789.079207503, end_radius: -620.912387927),
+            ],
+            profile: [
+                Rounding(length: 12.0, start_per_mille: -2.759586296, end_per_mille: -2.611512429),
+            ],
+            cant: [],
+        ),
+        (
+            id: 549,
+            start: (
+                east: 10202.956075,
+                north: 14554.867015,
+                height: 22.466061974,
+                heading_degrees: 182.057651806,
+            ),
+            layout: [
+                Clothoid(length: 15.864779698, start_radius: 379.020570776, end_radius: 417.986260729),
+                Clothoid(length: 15.864779698, start_radius: 417.986260729, end_radius: 475.109191959),
+                Clothoid(length: 15.864779698, start_radius: 475.109191959, end_radius: 591.370848449),
+                Clothoid(length: 15.864779698, start_radius: 591.370848449, end_radius: 920.935497695),
+                Clothoid(length: 2.540881207, start_radius: 920.935497695, end_radius: 1040.876535873),
+            ],
+            profile: [
+                Rounding(length: 66.0, start_per_mille: -2.759586296, end_per_mille: -1.750424732),
+            ],
+            cant: [],
+        ),
+        (
+            id: 550,
+            start: (
+                east: 10195.723177,
+                north: 14489.313734,
+                height: 22.31723161,
+                heading_degrees: 189.524229688,
+            ),
+            layout: [
+                Clothoid(length: 13.323898491, start_radius: 1040.876535873, end_radius: 3282.949580953),
+                Clothoid(length: 15.864779698, start_radius: 3282.949580953, end_radius: -1884.428857938),
+                Clothoid(length: 15.864779698, start_radius: -1884.428857938, end_radius: -809.882512455),
+                Clothoid(length: 15.864779698, start_radius: -809.882512455, end_radius: -618.87784421),
+                Clothoid(length: 15.864779698, start_radius: -618.87784421, end_radius: -652.043643613),
+                Clothoid(length: 15.864779698, start_radius: -652.043643613, end_radius: -1038.531548004),
+                Clothoid(length: 15.864779698, start_radius: -1038.531548004, end_radius: -20468.561592),
+                Clothoid(length: 15.864779698, start_radius: -20468.561592, end_radius: 1017.6915724),
+            ],
+            profile: [
+                Rounding(length: 29.188678189, start_per_mille: -1.750424732, end_per_mille: -1.304120305),
+                Rounding(length: 95.188678189, start_per_mille: -1.304120305, end_per_mille: -1.069953),
+            ],
+            cant: [],
+        ),
+        (
+            id: 551,
+            start: (
+                east: 10195.723177,
+                north: 14489.313734,
+                height: 22.31723161,
+                heading_degrees: 189.524229688,
+            ),
+            layout: [
+                Clothoid(length: 15.665014407, start_radius: 159.984741531, end_radius: 303.574641195),
+                Clothoid(length: 15.665014407, start_radius: 303.574641195, end_radius: 1990.26722097),
+                Clothoid(length: 15.665014407, start_radius: 1990.26722097, end_radius: -571.6223572),
+                Clothoid(length: 15.665014407, start_radius: -571.6223572, end_radius: -322.906442632),
+                Clothoid(length: 15.665014407, start_radius: -322.906442632, end_radius: -295.166705191),
+                Clothoid(length: 15.665014407, start_radius: -295.166705191, end_radius: -365.136120837),
+                Clothoid(length: 15.665014407, start_radius: -365.136120837, end_radius: -666.183272672),
+                Clothoid(length: 15.665014407, start_radius: -666.183272672, end_radius: -13553.697247),
+            ],
+            profile: [
+                Rounding(length: 62.660057626, start_per_mille: -1.750424732, end_per_mille: -1.12163854),
+                Rounding(length: 62.660057626, start_per_mille: -1.12163854, end_per_mille: -1.068286),
+            ],
+            cant: [],
+        ),
     ],
     nodes: [
         (
@@ -27678,7 +28162,7 @@
         ),
         (
             id: 64,
-            kind: Joint(Start(74), End(73)),
+            kind: Switch(stem: End(73), through: Start(74), diverging: Start(531)),
         ),
         (
             id: 65,
@@ -27758,7 +28242,7 @@
         ),
         (
             id: 80,
-            kind: TrackEnd(Start(105)),
+            kind: Joint(End(540), Start(105)),
         ),
         (
             id: 81,
@@ -27766,7 +28250,7 @@
         ),
         (
             id: 82,
-            kind: TrackEnd(Start(106)),
+            kind: Joint(End(534), Start(106)),
         ),
         (
             id: 83,
@@ -27774,7 +28258,7 @@
         ),
         (
             id: 84,
-            kind: TrackEnd(Start(107)),
+            kind: Joint(End(541), Start(107)),
         ),
         (
             id: 85,
@@ -27782,7 +28266,7 @@
         ),
         (
             id: 86,
-            kind: TrackEnd(Start(102)),
+            kind: Joint(End(535), Start(102)),
         ),
         (
             id: 87,
@@ -27794,11 +28278,11 @@
         ),
         (
             id: 89,
-            kind: TrackEnd(End(104)),
+            kind: Joint(End(543), End(104)),
         ),
         (
             id: 90,
-            kind: TrackEnd(Start(108)),
+            kind: Joint(End(542), Start(108)),
         ),
         (
             id: 91,
@@ -27806,7 +28290,7 @@
         ),
         (
             id: 92,
-            kind: TrackEnd(Start(109)),
+            kind: Joint(End(544), Start(109)),
         ),
         (
             id: 93,
@@ -27814,7 +28298,7 @@
         ),
         (
             id: 94,
-            kind: TrackEnd(Start(103)),
+            kind: Joint(End(547), Start(103)),
         ),
         (
             id: 95,
@@ -27826,11 +28310,11 @@
         ),
         (
             id: 97,
-            kind: TrackEnd(End(111)),
+            kind: Joint(End(546), End(111)),
         ),
         (
             id: 98,
-            kind: TrackEnd(Start(110)),
+            kind: Joint(End(550), Start(110)),
         ),
         (
             id: 99,
@@ -27838,7 +28322,7 @@
         ),
         (
             id: 100,
-            kind: TrackEnd(Start(112)),
+            kind: Joint(End(551), Start(112)),
         ),
         (
             id: 101,
@@ -29900,6 +30384,46 @@
             id: 423,
             kind: Switch(stem: End(480), through: Start(530), diverging: Start(483)),
         ),
+        (
+            id: 424,
+            kind: Switch(stem: End(531), through: Start(532), diverging: Start(533)),
+        ),
+        (
+            id: 425,
+            kind: Switch(stem: End(538), through: Start(534), diverging: Start(535)),
+        ),
+        (
+            id: 426,
+            kind: Switch(stem: End(532), through: Start(536), diverging: Start(537)),
+        ),
+        (
+            id: 427,
+            kind: Switch(stem: End(536), through: Start(538), diverging: Start(539)),
+        ),
+        (
+            id: 428,
+            kind: Switch(stem: End(539), through: Start(540), diverging: Start(541)),
+        ),
+        (
+            id: 429,
+            kind: Switch(stem: End(537), through: Start(542), diverging: Start(543)),
+        ),
+        (
+            id: 430,
+            kind: Switch(stem: End(548), through: Start(544), diverging: Start(545)),
+        ),
+        (
+            id: 431,
+            kind: Switch(stem: End(545), through: Start(546), diverging: Start(547)),
+        ),
+        (
+            id: 432,
+            kind: Switch(stem: End(533), through: Start(548), diverging: Start(549)),
+        ),
+        (
+            id: 433,
+            kind: Switch(stem: End(549), through: Start(550), diverging: Start(551)),
+        ),
     ],
     speed_limits: [
         (
@@ -30590,19 +31114,19 @@
             segment: 105,
             start_distance: 0.0,
             end_distance: 453.346843541,
-            kilometres_per_hour: 60.0,
+            kilometres_per_hour: 30.0,
         ),
         (
             segment: 106,
             start_distance: 0.0,
             end_distance: 454.714469016,
-            kilometres_per_hour: 40.0,
+            kilometres_per_hour: 30.0,
         ),
         (
             segment: 107,
             start_distance: 0.0,
             end_distance: 452.587806111,
-            kilometres_per_hour: 130.0,
+            kilometres_per_hour: 30.0,
         ),
         (
             segment: 108,
@@ -30632,7 +31156,7 @@
             segment: 112,
             start_distance: 0.0,
             end_distance: 310.499808626,
-            kilometres_per_hour: 40.0,
+            kilometres_per_hour: 30.0,
         ),
         (
             segment: 113,
@@ -33674,6 +34198,132 @@
             segment: 530,
             start_distance: 0.0,
             end_distance: 66.478460955,
+            kilometres_per_hour: 30.0,
+        ),
+        (
+            segment: 531,
+            start_distance: 0.0,
+            end_distance: 264.0,
+            kilometres_per_hour: 30.0,
+        ),
+        (
+            segment: 532,
+            start_distance: 0.0,
+            end_distance: 222.0,
+            kilometres_per_hour: 30.0,
+        ),
+        (
+            segment: 533,
+            start_distance: 0.0,
+            end_distance: 342.0,
+            kilometres_per_hour: 30.0,
+        ),
+        (
+            segment: 534,
+            start_distance: 0.0,
+            end_distance: 110.878701132,
+            kilometres_per_hour: 30.0,
+        ),
+        (
+            segment: 535,
+            start_distance: 0.0,
+            end_distance: 110.845431489,
+            kilometres_per_hour: 30.0,
+        ),
+        (
+            segment: 536,
+            start_distance: 0.0,
+            end_distance: 36.0,
+            kilometres_per_hour: 30.0,
+        ),
+        (
+            segment: 537,
+            start_distance: 0.0,
+            end_distance: 60.0,
+            kilometres_per_hour: 30.0,
+        ),
+        (
+            segment: 538,
+            start_distance: 0.0,
+            end_distance: 24.0,
+            kilometres_per_hour: 30.0,
+        ),
+        (
+            segment: 539,
+            start_distance: 0.0,
+            end_distance: 24.0,
+            kilometres_per_hour: 30.0,
+        ),
+        (
+            segment: 540,
+            start_distance: 0.0,
+            end_distance: 111.044165581,
+            kilometres_per_hour: 30.0,
+        ),
+        (
+            segment: 541,
+            start_distance: 0.0,
+            end_distance: 111.414998721,
+            kilometres_per_hour: 30.0,
+        ),
+        (
+            segment: 542,
+            start_distance: 0.0,
+            end_distance: 111.053290557,
+            kilometres_per_hour: 30.0,
+        ),
+        (
+            segment: 543,
+            start_distance: 0.0,
+            end_distance: 111.314047956,
+            kilometres_per_hour: 30.0,
+        ),
+        (
+            segment: 544,
+            start_distance: 0.0,
+            end_distance: 99.084041694,
+            kilometres_per_hour: 30.0,
+        ),
+        (
+            segment: 545,
+            start_distance: 0.0,
+            end_distance: 42.0,
+            kilometres_per_hour: 30.0,
+        ),
+        (
+            segment: 546,
+            start_distance: 0.0,
+            end_distance: 95.94761227,
+            kilometres_per_hour: 30.0,
+        ),
+        (
+            segment: 547,
+            start_distance: 0.0,
+            end_distance: 95.846654423,
+            kilometres_per_hour: 30.0,
+        ),
+        (
+            segment: 548,
+            start_distance: 0.0,
+            end_distance: 12.0,
+            kilometres_per_hour: 30.0,
+        ),
+        (
+            segment: 549,
+            start_distance: 0.0,
+            end_distance: 66.0,
+            kilometres_per_hour: 30.0,
+        ),
+        (
+            segment: 550,
+            start_distance: 0.0,
+            end_distance: 124.377356378,
+            kilometres_per_hour: 30.0,
+        ),
+        (
+            segment: 551,
+            start_distance: 0.0,
+            end_distance: 125.320115253,
             kilometres_per_hour: 30.0,
         ),
     ],

@@ -166,6 +166,12 @@
             next: ["Avertissement"],
             next_is_short: true,
         ),
+        (
+            aspect: "Rappel 30 et avertissement",
+            shows_reduced_speed: 30,
+            diverging_speed: 70,
+            track_ends: true,
+        ),
         (aspect: "Rappel 30", shows_reduced_speed: 30, diverging_speed: 70),
         (
             aspect: "Rappel 60 et avertissement",
@@ -190,6 +196,12 @@
             diverging_speed: 70,
             next: ["Avertissement"],
             next_is_short: true,
+        ),
+        (
+            aspect: "Rappel 60 et avertissement",
+            shows_reduced_speed: 60,
+            diverging_speed: 70,
+            track_ends: true,
         ),
         (aspect: "Rappel 60", shows_reduced_speed: 60, diverging_speed: 70),
         // Diverging at the next signal.
@@ -237,6 +249,7 @@
             next: ["Avertissement", "Ralentissement 30"],
             next_is_short: true,
         ),
+        (aspect: "Avertissement", track_ends: true),
         (aspect: "Voie libre"),
     ],
 )

@@ -21,7 +21,10 @@ fn look(simulation: &Simulation) {
     let world = &simulation.world;
     println!("== {}", format_clock_time(world.clock_seconds()));
     for mission in simulation.missions.accepted() {
-        println!("   contract: {} {:?}", mission.title, mission.kind);
+        println!("   mission: {} {:?}", mission.title, mission.kind);
+    }
+    for contract in &simulation.contracts.accepted {
+        println!("   contract: {} {:?}", contract.title, contract.kind);
     }
     for (&id, train) in &world.trains {
         if !train.has_driver() && simulation.player_train_id() != Some(id) {
@@ -88,7 +91,16 @@ fn main() -> anyhow::Result<()> {
     let day = day.map(|day| DayTraffic::from_saved(day, sizes, &track));
     let yard = read_file(&route.join("yard.ron")).ok();
     let mut simulation = Simulation::new(track.clone());
-    simulation.resume(saved.simulation, track, day, yard, &trains, consists)?;
+    let services = read_file(&route.join("services.ron")).ok();
+    simulation.resume(
+        saved.simulation,
+        track,
+        day,
+        yard,
+        services,
+        &trains,
+        consists,
+    )?;
     println!("saved near {}", header.place);
     look(&simulation);
     let start = simulation.world.clock_seconds();

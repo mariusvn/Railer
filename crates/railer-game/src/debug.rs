@@ -15,7 +15,7 @@ const LONGEST_SKIP_SECONDS: f64 = 6.0 * 3600.0;
 pub enum DebugCommand {
     /// Euros, below zero to take some away.
     AddMoney(f64),
-    /// The service, else the first freight contract, ends at once with a mark of 100.
+    /// The first contract of a company, or the service in free driving, ends at once.
     FinishContract,
     SkipSeconds(f64),
     /// One of `TIME_SPEEDS`.
@@ -40,7 +40,12 @@ impl GameState {
             }
             DebugCommand::FinishContract => {
                 self.fast_run = None;
-                self.simulation.complete_mission()
+                if self.company.is_none() {
+                    return self.simulation.complete_mission();
+                }
+                self.simulation.complete_contract()?;
+                self.show_contract_report();
+                Ok(())
             }
             DebugCommand::SkipSeconds(seconds) => {
                 ensure!(

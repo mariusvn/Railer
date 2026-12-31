@@ -6,6 +6,7 @@ pub(crate) mod contact;
 mod crossings;
 mod dispatching;
 mod doors;
+mod hand_paths;
 mod level_crossings;
 mod motion;
 mod on_board_signalling;
@@ -28,6 +29,8 @@ pub const MODULES: &[fn(&mut World)] = &[
     crossings::step,
     level_crossings::step,
     signals::step,
+    // After the signals, which may have moved a switch.
+    hand_paths::step,
     on_board_signalling::step,
 ];
 

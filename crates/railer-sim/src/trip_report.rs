@@ -99,26 +99,6 @@ impl TripReport {
             is_given_up: false,
         }
     }
-
-    /// With the trip that came after this one.
-    pub(crate) fn add(&mut self, later: TripReport) {
-        self.destination = later.destination;
-        self.end_seconds = later.end_seconds;
-        self.metres_run += later.metres_run;
-        self.stops.extend(later.stops);
-        self.seconds_above_limit += later.seconds_above_limit;
-        self.largest_excess_kilometres_per_hour = self
-            .largest_excess_kilometres_per_hour
-            .max(later.largest_excess_kilometres_per_hour);
-        self.emergency_brakings.extend(later.emergency_brakings);
-        self.closed_signals_passed += later.closed_signals_passed;
-        self.hard_brakings += later.hard_brakings;
-        self.jolts += later.jolts;
-        self.shocks += later.shocks;
-        self.energy_used_kilowatt_hours += later.energy_used_kilowatt_hours;
-        self.energy_returned_kilowatt_hours += later.energy_returned_kilowatt_hours;
-        self.is_given_up = later.is_given_up;
-    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -185,19 +165,67 @@ pub struct TripWatch {
     first_stop_index: usize,
     /// Of the report, those served before the trip that is watched.
     stops_before: usize,
-    /// Of the energy of the train, what goes to this report.
-    energy_share: f64,
     /// In the report: the stop the train stands at.
     standing_at: Option<usize>,
     has_moved: bool,
     last_stand_seconds: f64,
-    last_jolt_seconds: f64,
-    is_braking_hard: bool,
     is_stopped_by_safety_systems: bool,
+    smoothness: Smoothness,
+}
+
+/// Hard brakings and jolts, as those on board feel them.
+#[derive(Deserialize, Serialize)]
+pub(crate) struct Smoothness {
     /// Speeds of the last second, without their sign, in a circle.
     #[serde(serialize_with = "write_places", deserialize_with = "read_places")]
     speeds: [f64; SPEED_HISTORY],
     step_count: usize,
+    last_jolt_seconds: f64,
+    is_braking_hard: bool,
+}
+
+impl Default for Smoothness {
+    fn default() -> Self {
+        Self {
+            speeds: [0.0; SPEED_HISTORY],
+            step_count: 0,
+            last_jolt_seconds: f64::NEG_INFINITY,
+            is_braking_hard: false,
+        }
+    }
+}
+
+impl Smoothness {
+    /// Once a step. Whether a hard braking starts, and whether there is a jolt.
+    pub(crate) fn follow(
+        &mut self,
+        speed: f64,
+        clock_seconds: f64,
+        last_stand_seconds: f64,
+    ) -> (bool, bool) {
+        self.speeds[self.step_count % SPEED_HISTORY] = speed;
+        self.step_count += 1;
+        if self.step_count < SPEED_HISTORY {
+            return (false, false);
+        }
+        let ago = |steps: usize| self.speeds[(self.step_count - 1 - steps) % SPEED_HISTORY];
+        let (before, halfway) = (ago(2 * STEPS_PER_HALF_SECOND), ago(STEPS_PER_HALF_SECOND));
+        let half_second = STEPS_PER_HALF_SECOND as f64 * STEP_SECONDS;
+
+        let is_braking_hard = (before - speed) / (2.0 * half_second) > HARD_DECELERATION;
+        let is_hard_braking_starting = is_braking_hard && !self.is_braking_hard;
+        self.is_braking_hard = is_braking_hard;
+
+        // Between the mean accelerations of the two halves of the last second.
+        let jerk = (speed - 2.0 * halfway + before) / (half_second * half_second);
+        let is_jolt = jerk.abs() > JOLT_JERK
+            && clock_seconds - last_stand_seconds > JOLT_QUIET_SECONDS
+            && clock_seconds - self.last_jolt_seconds >= SECONDS_BETWEEN_JOLTS;
+        if is_jolt {
+            self.last_jolt_seconds = clock_seconds;
+        }
+        (is_hard_braking_starting, is_jolt)
+    }
 }
 
 impl TripWatch {
@@ -255,15 +283,11 @@ impl TripWatch {
             report,
             first_stop_index,
             stops_before: 0,
-            energy_share: 1.0,
             standing_at: None,
             has_moved: false,
             last_stand_seconds: f64::NEG_INFINITY,
-            last_jolt_seconds: f64::NEG_INFINITY,
-            is_braking_hard: false,
             is_stopped_by_safety_systems: train.safety_stop().is_some(),
-            speeds: [0.0; SPEED_HISTORY],
-            step_count: 0,
+            smoothness: Smoothness::default(),
         })
     }
 
@@ -287,10 +311,6 @@ impl TripWatch {
         });
         self.first_stop_index = first.unwrap_or(trip.stops.len());
         self.standing_at = None;
-    }
-
-    pub(crate) fn set_energy_share(&mut self, energy_share: f64) {
-        self.energy_share = energy_share;
     }
 
     /// The planned times of the trip a train has now: `Traffic::timetables` when the line has a
@@ -385,7 +405,11 @@ impl TripWatch {
             }
         }
 
-        self.follow_smoothness(speed, clock_seconds);
+        let (is_hard_braking, is_jolt) =
+            self.smoothness
+                .follow(speed, clock_seconds, self.last_stand_seconds);
+        self.report.hard_brakings += u32::from(is_hard_braking);
+        self.report.jolts += u32::from(is_jolt);
         self.follow_energy(train, world.line_voltage_volts);
 
         if !is_standing {
@@ -445,41 +469,13 @@ impl TripWatch {
         self.report
     }
 
-    fn follow_smoothness(&mut self, speed: f64, clock_seconds: f64) {
-        self.speeds[self.step_count % SPEED_HISTORY] = speed;
-        self.step_count += 1;
-        if self.step_count < SPEED_HISTORY {
-            return;
-        }
-        let ago = |steps: usize| self.speeds[(self.step_count - 1 - steps) % SPEED_HISTORY];
-        let (before, halfway) = (ago(2 * STEPS_PER_HALF_SECOND), ago(STEPS_PER_HALF_SECOND));
-        let half_second = STEPS_PER_HALF_SECOND as f64 * STEP_SECONDS;
-
-        let is_braking_hard = (before - speed) / (2.0 * half_second) > HARD_DECELERATION;
-        if is_braking_hard && !self.is_braking_hard {
-            self.report.hard_brakings += 1;
-        }
-        self.is_braking_hard = is_braking_hard;
-
-        // Between the mean accelerations of the two halves of the last second.
-        let jerk = (speed - 2.0 * halfway + before) / (half_second * half_second);
-        if jerk.abs() > JOLT_JERK
-            && clock_seconds - self.last_stand_seconds > JOLT_QUIET_SECONDS
-            && clock_seconds - self.last_jolt_seconds >= SECONDS_BETWEEN_JOLTS
-        {
-            self.report.jolts += 1;
-            self.last_jolt_seconds = clock_seconds;
-        }
-    }
-
     fn follow_energy(&mut self, train: &Train, line_voltage_volts: f64) {
         let amperes: f64 = train
             .vehicles
             .iter()
             .map(|vehicle| vehicle.systems.output().line_current_amperes)
             .sum();
-        let kilowatt_hours =
-            self.energy_share * amperes * line_voltage_volts * STEP_SECONDS / 3.6e6;
+        let kilowatt_hours = amperes * line_voltage_volts * STEP_SECONDS / 3.6e6;
         if kilowatt_hours >= 0.0 {
             self.report.energy_used_kilowatt_hours += kilowatt_hours;
         } else {

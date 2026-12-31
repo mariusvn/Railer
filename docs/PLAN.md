@@ -2,7 +2,7 @@
 
 Train simulator in Rust with a homemade engine, on a real line in Occitanie. Its **career** mixes Derail Valley and Train Sim World: shunting by hand in the yards, then speed on a real line.
 
-**Where it is, on 2026-12-31.** The simulator is there: 304 km from Avignon to Port-Bou, signals, traffic, coupling, saves and missions. A first career was written, driven by the user, and found to be mostly waiting. The [new one](#career) replaces it. What is left is in [ROADMAP.md](ROADMAP.md).
+**Where it is, on 2026-12-31.** The simulator is there: 304 km from Avignon to Port-Bou, signals, traffic, coupling, saves and missions. A first career was written, driven by the user, and found to be mostly waiting. The [new one](#career), by hand, replaces it and waits for their drive. What is left is in [ROADMAP.md](ROADMAP.md).
 
 | Stage | State |
 |---|---|
@@ -11,7 +11,7 @@ Train simulator in Rust with a homemade engine, on a real line in Occitanie. Its
 | 8. Signals | Done, see [SIGNALS.md](SIGNALS.md) |
 | 9. AI traffic | Done, but for a drive by the user, see [WORLD.md](WORLD.md) |
 | 10. Coupling, saves, missions | Done, but for a drive by the user, see [WORLD.md](WORLD.md) |
-| 11. [Career](#career) by hand | To do, now |
+| 11. [Career](#career) by hand | Written, but for a drive by the user and the tweaks that follow |
 | 12. Other rolling stock | To do, beside the career |
 
 ## Decisions
@@ -38,7 +38,7 @@ Train simulator in Rust with a homemade engine, on a real line in Occitanie. Its
 
 ## Career
 
-Direction decided with the user on 2026-12-31, after they drove the first career: it was mostly waiting. **The player does the railway work by hand.** A yard is slow and technical, as in Derail Valley. The line is fast, as in Train Sim World. Nothing of this section is written yet: the order is in [ROADMAP.md](ROADMAP.md).
+Direction decided with the user on 2026-12-31, after they drove the first career: it was mostly waiting. **The player does the railway work by hand.** A yard is slow and technical, as in Derail Valley. The line is fast, as in Train Sim World. Written on 2026-12-31, and waiting for the drive of the user: see [ROADMAP.md](ROADMAP.md).
 
 ### The principle
 
@@ -114,11 +114,11 @@ A carré is never closed for good: nothing would open it. The end of the track c
 | Hard braking | More than 75 % of the full service braking for 2 s, above 10 km/h | 5 % each time |
 | Emergency braking | By the driver or by the safety systems, above 10 km/h | 15 % each time |
 | Shock against wagons or the end of a track | Speed of the shock | Nothing up to 5 km/h, everything from 15 km/h |
-| Curve or switch taken too fast | Force to the side, cant taken away | Nothing up to 1.5 m/s², everything from 4 m/s² |
+| Curve or switch taken too fast | Force to the side, cant taken away | Nothing up to 2 m/s², everything from 4 m/s² |
 
 - **The braking is a share of what the train can do**, read in its brake pipe, so its weight needs no formula: a heavy train takes longer to stop, and has to brake earlier to brake gently. The electric brake of the locomotive does not count.
 - **Passengers** have the same number, called comfort. Their hard braking is the one of the present report, 1.1 m/s², and jolts count too.
-- At the legal speed, the line never asks for more than 1.4 m/s² to the side: who respects the limits never damages anything in a curve.
+- At the legal speed, the line never asks for more than 1.9 m/s² to the side: who respects the limits never damages anything in a curve.
 - **No fine for speed.** The safety systems are always on in the career: well above the limit, the speed control brakes in emergency, and that damages the load. It only knows what it read on the track, so in a yard, without signals, the curves and the shocks do the work.
 
 ### Contracts

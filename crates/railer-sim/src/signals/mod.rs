@@ -179,6 +179,46 @@ impl Signalling {
         self.interlocking.as_ref()?.switch(node)
     }
 
+    /// For good. On the track these signals were made from.
+    pub(crate) fn set_by_hand(&mut self, track: &Track) {
+        if let Some(interlocking) = &mut self.interlocking {
+            interlocking.set_by_hand(track, &self.signals);
+        }
+    }
+
+    pub fn is_by_hand(&self) -> bool {
+        self.interlocking
+            .as_ref()
+            .is_some_and(Interlocking::is_by_hand)
+    }
+
+    /// Which switches exist, for the map.
+    pub fn switches(&self) -> impl Iterator<Item = (NodeId, SwitchState)> + '_ {
+        self.interlocking.iter().flat_map(Interlocking::switches)
+    }
+
+    pub(crate) fn switch_changes(&self) -> u64 {
+        self.interlocking
+            .as_ref()
+            .map_or(0, Interlocking::switch_changes)
+    }
+
+    pub(crate) fn throw_switch(&mut self, node: NodeId) -> Option<SwitchPosition> {
+        self.interlocking.as_mut()?.throw_switch(node)
+    }
+
+    pub(crate) fn is_on_switch(
+        &self,
+        node: NodeId,
+        path: &Path,
+        rear_distance: f64,
+        front_distance: f64,
+    ) -> bool {
+        self.interlocking.as_ref().is_some_and(|interlocking| {
+            interlocking.is_on_switch(node, path, rear_distance, front_distance)
+        })
+    }
+
     /// On the track these signals were made from. Missing without rules, or for an unknown signal.
     pub fn block(&self, track: &Track, signal: SignalId) -> Option<SignalBlock> {
         let index = *self.signal_indices.get(&signal)?;

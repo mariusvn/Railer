@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Railer - On foot</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body { overflow: hidden; }
+  /* Only in the mockup: a view behind the overlay. */
+  .background { position: absolute; inset: 0; background: linear-gradient(#8ea9bf 50%, #6f6a60 50%); }
+  .dot { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px; border-radius: 50%; background: var(--text); box-shadow: 0 0 0 1px var(--window); }
+  .hint { position: absolute; left: 50%; bottom: 46px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px; background: var(--window); border: 1px solid var(--border); font-size: 18px; font-weight: 600; white-space: nowrap; }
+  .hint kbd { display: grid; place-items: center; width: 22px; height: 22px; border: 1px solid var(--border); font: inherit; }
+</style>
+</head>
+<body class="dark">
+<div class="background"></div>
+<div class="dot"></div>
+<div class="hint" role="status"><kbd>H</kbd> Climb into BB 26000</div>
+</body>
+</html>

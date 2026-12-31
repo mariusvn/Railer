@@ -1,6 +1,6 @@
 //! Everything the simulation knows. Modules read and change it, and never call one another.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use anyhow::{Context, ensure};
@@ -61,6 +61,12 @@ pub enum Event {
         /// Closing speed in metres per second, never negative.
         speed: f64,
     },
+    /// The end of the track has stopped a moving vehicle. Only with switches set by hand.
+    TrackEndHit {
+        train: TrainId,
+        /// Metres per second just before, never negative.
+        speed: f64,
+    },
 }
 
 pub struct World {
@@ -91,6 +97,10 @@ pub struct World {
     pub(crate) named_vehicle_count: u32,
     /// Of services that the player missed, until `DayTraffic` takes them back.
     pub(crate) returned_departures: Vec<usize>,
+    /// `Signalling::switch_changes` when the paths last followed the switches. Missing before.
+    pub(crate) followed_switch_changes: Option<u64>,
+    /// Those whose hit of the end of the track has been told.
+    pub(crate) trains_at_track_end: BTreeSet<TrainId>,
     /// Sent during the current step, in order.
     pub events: Vec<Event>,
 }
@@ -125,6 +135,8 @@ impl World {
             contacts: Default::default(),
             named_vehicle_count: 0,
             returned_departures: Vec::new(),
+            followed_switch_changes: None,
+            trains_at_track_end: BTreeSet::new(),
         }
     }
 
@@ -158,6 +170,32 @@ impl World {
     /// The elapsed time starts again from 0.
     pub fn restart_clock(&mut self) {
         self.step_count = 0;
+    }
+
+    /// The player sets the switches: no route is asked, nothing waits. For good, and saved.
+    pub fn set_by_hand(&mut self) {
+        self.signalling.set_by_hand(&self.track);
+    }
+
+    pub fn is_by_hand(&self) -> bool {
+        self.signalling.is_by_hand()
+    }
+
+    /// To the other position. Refused under a vehicle. The error is for the player.
+    pub fn throw_switch(&mut self, node: NodeId) -> anyhow::Result<SwitchPosition> {
+        ensure!(self.is_by_hand(), "the switches are not set by hand");
+        let is_occupied = self.trains.values().any(|train| {
+            self.signalling.is_on_switch(
+                node,
+                train.travel_path(),
+                train.rear_distance(),
+                train.front_distance(),
+            )
+        });
+        ensure!(!is_occupied, "A vehicle stands on this switch");
+        self.signalling
+            .throw_switch(node)
+            .context("there is no such switch")
     }
 
     /// The train stays where it is, and from now on follows the path of this trip.

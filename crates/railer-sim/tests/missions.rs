@@ -5,7 +5,6 @@ use std::path::{Path as FilePath, PathBuf};
 
 use railer_sim::ai_driver::AiDriver;
 use railer_sim::day_traffic::{ConsistSize, DayTraffic};
-use railer_sim::economy::Supply;
 use railer_sim::format::read_file;
 use railer_sim::format::services::{ServicesFile, TrafficLevel};
 use railer_sim::format::signalling::SignallingFile;
@@ -59,11 +58,8 @@ impl Game {
 
     fn offers(&self) -> Vec<MissionOffer> {
         let consists = ["z27500_4_cars".to_owned()];
-        let mut offers =
-            self.book
-                .offers(&self.world, Some(&self.day), None, Some(PLAYER), &consists);
-        offers.retain(|offer| offer.supply != Supply::LentTrain);
-        offers
+        self.book
+            .offers(&self.world, Some(&self.day), Some(PLAYER), &consists)
     }
 
     fn offer_from(&self, place: &str) -> MissionOffer {
@@ -78,7 +74,6 @@ impl Game {
             .take(
                 &mut self.world,
                 Some(&mut self.day),
-                None,
                 PLAYER,
                 offer,
                 Handling::Easy,
@@ -252,13 +247,12 @@ fn services_are_taken_one_after_the_other_in_the_same_world() {
     // The train whose departure was taken went on with another one.
     assert_ne!(game.day.trains[&holder].name, first_name);
 
-    // Finished from the debug panel: over and paid in full.
+    // Finished from the debug panel: over, without a fault.
     let id = game.book.current.as_ref().unwrap().id;
     game.book.complete(&mut game.world, id);
     assert!(game.book.current.is_none());
     let done = game.book.done.last().unwrap();
-    assert_eq!((done.points, done.pay.mark_share), (100, 1.0));
-    assert!(done.pay.total > 0.0);
+    assert_eq!(done.points, 100);
 }
 
 /// The player leaves the first trip for a service that goes later: a train is due at the same platform

@@ -1,10 +1,10 @@
-//! The company of the career: its world, its contracts with a lent train, its own trains, and the
-//! jumps from one place to another behind a black screen.
+//! The company of the career: its world, its contracts, its own trains, and the jumps from one
+//! place to another behind a black screen.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, anyhow, bail, ensure};
+use anyhow::{Context, bail, ensure};
 use glam::DVec3;
 use railer_play::cameras::View;
 use railer_play::company::{
@@ -15,30 +15,29 @@ use railer_play::sound_state::SoundState;
 use railer_play::trip_request::{HandlingChoice, Season, TrainState, TripRequest};
 use railer_renderer::Renderer;
 use railer_renderer::weather::Weather;
-use railer_sim::day_traffic::DayTraffic;
-use railer_sim::format::services::TrafficLevel;
+use railer_sim::contracts::{ContractId, ContractKind, ContractOffer};
+use railer_sim::economy::{self, Supply};
+use railer_sim::format::services::{ServicesFile, TrafficLevel};
 use railer_sim::format::shop::ShopItem;
 use railer_sim::format::track::PlatformId;
-use railer_sim::mission::{MissionKind, MissionOffer};
 use railer_sim::train::TrainId;
+use railer_sim::trip::Trip;
 use railer_sim::world::World;
 
 use crate::driving::{CAB_FADE_DURATION, CabFade, LeverMemory};
 use crate::game::{GameState, Screen, nearest_station};
 use crate::trip_preparation::TripContent;
 
-/// Before its departure, when the player gets into a lent train.
-const SECONDS_BEFORE_DEPARTURE: f64 = 180.0;
-/// Simulated, between two looks for a free platform.
-const PLATFORM_RETRY_SECONDS: f64 = 10.0;
-/// After the departure.
-const PLATFORM_GIVE_UP_SECONDS: f64 = 900.0;
 /// Of computing in one frame, while the world runs behind the black screen.
 const JUMP_FRAME_BUDGET: Duration = Duration::from_millis(60);
 /// For the ground of the new place.
 const LONGEST_GROUND_WAIT: Duration = Duration::from_secs(20);
 /// Metres per second under which a train stands, as the simulation sees it.
 const STANDING_SPEED: f64 = 0.01;
+/// Bought for free by a new company.
+const FIRST_PURCHASE: &str = "bb26000";
+/// Where a new company brings its first passengers.
+const FIRST_CONTRACT_STATIONS: [&str; 2] = ["Montpellier Saint-Roch", "Nîmes"];
 /// Of the view of the map: metres above the ground, and as far to the south.
 const MAP_VIEW_DISTANCE: f64 = 80.0;
 const MAP_VIEW_PITCH: f32 = -0.8;
@@ -80,12 +79,6 @@ pub(crate) struct Jump {
 }
 
 enum JumpStep {
-    /// The world runs until the lent train stands at its platform.
-    Departure {
-        departure: usize,
-        departure_seconds: f64,
-        next_seconds: f64,
-    },
     /// The world runs until this time of the day.
     Time { until_seconds: f64 },
     /// The player is in the cab, and the ground loads.
@@ -141,7 +134,11 @@ impl GameState {
             name: name.trim().to_owned(),
             handling,
             money: 0.0,
-            purchases: Vec::new(),
+            // Made at the depot with the world.
+            purchases: vec![Purchase {
+                item: FIRST_PURCHASE.to_owned(),
+                vehicles: Vec::new(),
+            }],
             done: Vec::new(),
             save_count: 0,
         };
@@ -219,14 +216,16 @@ impl GameState {
     }
 
     /// The route of a company is loaded and its save could not be used, or it has none.
-    pub(crate) fn start_company_world(&mut self, content: &TripContent, day: Option<DayTraffic>) {
+    pub(crate) fn start_company_world(&mut self, content: &TripContent) {
         let mut world = World::new(content.track.clone());
         world.line_voltage_volts = content.route.line_voltage_volts;
         world.start_seconds = content.start_time;
         self.simulation.world = world;
-        self.simulation
-            .start_company_world(content.yard.as_ref(), day, content.consists.clone());
-        self.paid_mission_count = 0;
+        self.simulation.start_company_world(
+            content.yard.as_ref(),
+            content.traffic.clone(),
+            content.consists.clone(),
+        );
         if let Some(company) = &mut self.company {
             // The numbers of the vehicles of the earlier world mean nothing in this one.
             for purchase in &mut company.purchases {
@@ -259,45 +258,198 @@ impl GameState {
             });
         }
         // The company file is the one to trust.
-        self.simulation.missions.owned_vehicles = company
+        self.simulation.owned_vehicles = company
             .purchases
             .iter()
             .flat_map(|purchase| purchase.vehicles.iter().copied())
             .collect();
     }
 
-    /// Adds the pay of the contracts that have just finished. Returns whether there was any.
-    pub(crate) fn settle_contracts(&mut self) -> bool {
-        let done = &self.simulation.missions.done;
-        let (Some(company), true) = (&mut self.company, self.current_trip.is_some()) else {
-            return false;
-        };
-        let mut has_contract = false;
-        for finished in done.iter().skip(self.paid_mission_count) {
-            // A resumed world may hold contracts that the company has already.
-            let is_paid = company.done.iter().any(|contract| {
-                contract.end_seconds == finished.end_seconds && contract.title == finished.title
-            });
-            if finished.kind == MissionKind::Free || is_paid {
-                continue;
-            }
-            has_contract = true;
-            company.money += finished.pay.total;
-            company.done.push(DoneContract {
-                title: finished.title.clone(),
-                points: finished.points,
-                total: finished.pay.total,
-                end_seconds: finished.end_seconds,
-                is_given_up: finished.report.is_given_up,
-            });
+    /// Of a company that was never saved: a lent train, ready to bring passengers to Nîmes. Its
+    /// route must be loaded. When that fails, the player starts on the map.
+    pub(crate) fn start_first_contract(
+        &mut self,
+        services: &ServicesFile,
+        renderer: &mut Renderer,
+    ) {
+        let is_new = self
+            .company
+            .as_ref()
+            .is_some_and(|company| company.save_count == 0);
+        if !is_new {
+            return;
         }
-        self.paid_mission_count = done.len();
-        has_contract
+        let result = first_contract_line(services)
+            .context("no service goes from Montpellier to Nîmes")
+            .and_then(|(consist, stations)| self.start_lent_contract(consist, stations, renderer));
+        if let Err(error) = result {
+            log::warn!("no first contract: {error:#}");
+        }
+    }
+
+    /// Makes the lent train and accepts its contract, priced from the way that it runs.
+    fn start_lent_contract(
+        &mut self,
+        consist: String,
+        stations: Vec<String>,
+        renderer: &mut Renderer,
+    ) -> anyhow::Result<()> {
+        let (trip, front_distance) = self.simulation.lent_start(&consist, &stations)?;
+        let (Some(from), Some(to)) = (stations.first().cloned(), stations.last().cloned()) else {
+            bail!("a passenger contract needs two stations");
+        };
+        // The trip of the lent train only goes to the second station.
+        let metres = self.distance_between_stations(&stations);
+        let price = economy::passenger_price(metres, stations.len() - 1);
+        let offer = ContractOffer {
+            title: format!("{from} - {to}"),
+            from,
+            to,
+            metres,
+            supply: Supply::LentTrain,
+            pay: economy::contract_pay(price, Supply::LentTrain, 1.0),
+            kind: ContractKind::Passengers {
+                consist: consist.clone(),
+                stations,
+            },
+        };
+        let id = self.simulation.take_contract(&offer)?;
+        self.take_lent_train(&consist, (trip, front_distance), id, &offer.title, renderer)
+    }
+
+    /// Straight from station to station.
+    fn distance_between_stations(&self, stations: &[String]) -> f64 {
+        let track = &self.simulation.world.track;
+        let place = |station: &String| {
+            let mut platforms = track.platforms().iter();
+            let platform = platforms.find(|platform| &platform.station == station)?;
+            let middle = f64::midpoint(platform.start_distance, platform.end_distance);
+            Some(track.segment(platform.segment)?.pose_at(middle).position)
+        };
+        stations
+            .windows(2)
+            .filter_map(|pair| Some(place(&pair[0])?.distance(place(&pair[1])?)))
+            .sum()
+    }
+
+    /// The player leaves their own train where it stands, and sits in the lent one.
+    fn take_lent_train(
+        &mut self,
+        consist: &str,
+        start: (Trip, f64),
+        id: ContractId,
+        title: &str,
+        renderer: &mut Renderer,
+    ) -> anyhow::Result<()> {
+        let handling = self.company_handling().handling();
+        let result = self
+            .leave_own_train()
+            .and_then(|()| self.simulation.start_lent_train(consist, start, handling));
+        if let Err(error) = result {
+            if let Err(error) = self.simulation.give_up_contract(id) {
+                log::warn!("{error:#}");
+            }
+            if self.simulation.player_train().is_none() {
+                self.show_map_without_train();
+            }
+            return Err(error);
+        }
+        self.screen = Screen::Driving;
+        self.enter_cab(renderer);
+        self.jump = Some(Jump {
+            title: title.to_owned(),
+            step: JumpStep::ground(),
+        });
+        Ok(())
+    }
+
+    fn leave_own_train(&mut self) -> anyhow::Result<()> {
+        if self.simulation.player_train().is_some() {
+            self.let_go_of_controls();
+            self.simulation.leave_train()?;
+        }
+        Ok(())
+    }
+
+    pub fn take_contract(
+        &mut self,
+        offer: &ContractOffer,
+        renderer: &mut Renderer,
+    ) -> anyhow::Result<()> {
+        self.check_company_action()?;
+        let (consist, stations) = match &offer.kind {
+            ContractKind::Passengers { consist, stations } if offer.supply == Supply::LentTrain => {
+                (consist, stations)
+            }
+            _ => {
+                self.simulation.take_contract(offer)?;
+                return self.save_company();
+            }
+        };
+        let is_carrying = self
+            .simulation
+            .contracts
+            .accepted
+            .iter()
+            .any(|contract| matches!(contract.kind, ContractKind::Passengers { .. }));
+        ensure!(!is_carrying, "Finish the passenger contract first");
+        if self.simulation.is_train_lent() {
+            self.leave_lent_train();
+        }
+        let is_moving = self
+            .simulation
+            .player_train()
+            .is_some_and(|train| train.speed().abs() >= STANDING_SPEED);
+        ensure!(!is_moving, "Stop the train first");
+        // Before anything is given up.
+        let start = self.simulation.lent_start(consist, stations)?;
+        let id = self.simulation.take_contract(offer)?;
+        self.take_lent_train(consist, start, id, &offer.title, renderer)
+    }
+
+    pub fn hand_in_contract(&mut self, id: ContractId) -> anyhow::Result<()> {
+        self.check_company_action()?;
+        self.simulation.hand_in_contract(id)?;
+        self.show_contract_report();
+        Ok(())
+    }
+
+    pub fn give_up_contract(&mut self, id: ContractId) -> anyhow::Result<()> {
+        self.check_company_action()?;
+        self.let_go_of_controls();
+        self.simulation.give_up_contract(id)?;
+        self.follow_consist_change();
+        self.show_contract_report();
+        Ok(())
+    }
+
+    /// Pays the last finished contract to the company.
+    fn settle_last_contract(&mut self) {
+        let (Some(company), Some(finished)) =
+            (&mut self.company, self.simulation.contracts.done.last())
+        else {
+            return;
+        };
+        company.money += finished.total;
+        company.done.push(DoneContract {
+            title: finished.title.clone(),
+            condition: finished.condition.share,
+            total: finished.total,
+            end_seconds: finished.end_seconds,
+            is_given_up: finished.is_given_up,
+        });
+    }
+
+    /// Of the contract that has just finished.
+    pub(crate) fn show_contract_report(&mut self) {
+        self.settle_last_contract();
+        self.shown_contract = self.simulation.contracts.done.len().checked_sub(1);
+        self.screen = Screen::Report;
+        self.save_company_or_log();
     }
 
     /// Writes the world of the company, when it is in a state to be saved, then the company.
     pub(crate) fn save_company(&mut self) -> anyhow::Result<()> {
-        self.settle_contracts();
         let (Some(company), Some(file)) = (&mut self.company, &self.company_file) else {
             return Ok(());
         };
@@ -377,36 +529,11 @@ impl GameState {
         )
     }
 
-    pub(crate) fn advance_jump(&mut self, renderer: &mut Renderer) {
+    pub(crate) fn advance_jump(&mut self, _renderer: &mut Renderer) {
         let Some(mut jump) = self.jump.take() else {
             return;
         };
         match &mut jump.step {
-            JumpStep::Departure {
-                departure,
-                departure_seconds,
-                next_seconds,
-            } => {
-                if self.simulation.run_until(*next_seconds, JUMP_FRAME_BUDGET) {
-                    if let Some(start) = self.simulation.lent_start(*departure) {
-                        let handling = self.company_handling().handling();
-                        if let Err(error) = self.simulation.start_lent_train(start, handling) {
-                            self.cancel_lent_departure(&error);
-                            return;
-                        }
-                        self.enter_cab(renderer);
-                        jump.step = JumpStep::ground();
-                    } else if *next_seconds >= *departure_seconds + PLATFORM_GIVE_UP_SECONDS
-                        || self.simulation.missions.current.is_none()
-                    {
-                        let error = anyhow!("No platform was free for this service");
-                        self.cancel_lent_departure(&error);
-                        return;
-                    } else {
-                        *next_seconds += PLATFORM_RETRY_SECONDS;
-                    }
-                }
-            }
             JumpStep::Time { until_seconds } => {
                 if self.simulation.run_until(*until_seconds, JUMP_FRAME_BUDGET) {
                     jump.step = JumpStep::ground();
@@ -438,34 +565,10 @@ impl GameState {
         self.jump = Some(jump);
     }
 
-    /// Returns false when the game is not waiting for a departure.
-    pub(crate) fn cancel_departure(&mut self) -> bool {
-        let is_waiting = matches!(
-            self.jump,
-            Some(Jump {
-                step: JumpStep::Departure { .. },
-                ..
-            })
-        );
-        if is_waiting {
-            self.jump = None;
-            self.cancel_lent_departure(&anyhow!("The service was cancelled"));
-        }
-        is_waiting
-    }
-
     fn company_handling(&self) -> HandlingChoice {
         self.company
             .as_ref()
             .map_or_else(HandlingChoice::default, |company| company.handling)
-    }
-
-    fn cancel_lent_departure(&mut self, error: &anyhow::Error) {
-        log::warn!("{error:#}");
-        self.simulation.abandon_all();
-        self.show_map_without_train();
-        self.show_refusal(error);
-        self.save_company_or_log();
     }
 
     fn enter_cab(&mut self, renderer: &mut Renderer) {
@@ -504,57 +607,12 @@ impl GameState {
         self.panels.shunting = false;
     }
 
-    /// Its service is over: it goes away.
+    /// Its contract is over: it goes away.
     pub(crate) fn leave_lent_train(&mut self) {
         self.let_go_of_controls();
-        self.simulation.abandon_all();
         self.simulation.remove_player_train();
         self.show_map_without_train();
         self.save_company_or_log();
-    }
-
-    pub(crate) fn take_lent_mission(&mut self, offer: &MissionOffer) -> anyhow::Result<()> {
-        let MissionKind::Service { departure } = offer.kind else {
-            bail!("only a service comes with a train");
-        };
-        let departure_seconds = offer
-            .departure_seconds
-            .context("this service has no departure")?;
-        if self.simulation.is_train_lent() {
-            ensure!(
-                self.simulation.missions.current.is_none(),
-                "Finish the service first"
-            );
-            self.leave_lent_train();
-        }
-        ensure!(
-            !self.simulation.missions.is_lent(),
-            "Finish the service first"
-        );
-        // Before anything is given up.
-        self.simulation.can_take_lent(offer)?;
-        if let Some(train) = self.simulation.player_train() {
-            ensure!(train.speed().abs() < STANDING_SPEED, "Stop the train first");
-            let length = self.simulation.abandoned_length()?;
-            self.simulation.place_for_player_train(length)?;
-            self.let_go_of_controls();
-            self.simulation.abandon_all();
-            self.simulation.relocate_to_depot()?;
-            self.simulation.leave_train()?;
-            self.show_map_without_train();
-        }
-        self.simulation.take_lent(offer)?;
-        self.screen = Screen::Driving;
-        self.panels.traffic_map = false;
-        self.jump = Some(Jump {
-            title: offer.title.clone(),
-            step: JumpStep::Departure {
-                departure,
-                departure_seconds,
-                next_seconds: departure_seconds - SECONDS_BEFORE_DEPARTURE,
-            },
-        });
-        Ok(())
     }
 
     fn check_company_action(&self) -> anyhow::Result<()> {
@@ -652,25 +710,14 @@ impl GameState {
             return Some("You are driving it");
         }
         if self.simulation.is_train_lent() {
-            return self
-                .simulation
-                .missions
-                .current
-                .is_some()
-                .then_some("Finish the service first");
+            return (!self.simulation.has_finished_lent_train())
+                .then_some("Hand the passenger contract in first");
         }
         let is_moving = self
             .simulation
             .player_train()
             .is_some_and(|train| train.speed().abs() >= STANDING_SPEED);
-        if is_moving {
-            Some("Stop the train first")
-        } else {
-            self.simulation
-                .siding_of(player)
-                .is_none()
-                .then_some("Park your train in a siding first")
-        }
+        is_moving.then_some("Stop the train first")
     }
 
     pub fn board_train(&mut self, id: TrainId, renderer: &mut Renderer) -> anyhow::Result<()> {
@@ -684,10 +731,8 @@ impl GameState {
         }
         if self.simulation.is_train_lent() {
             self.leave_lent_train();
-        } else if self.simulation.player_train().is_some() {
-            self.let_go_of_controls();
-            self.simulation.abandon_all();
-            self.simulation.leave_train()?;
+        } else {
+            self.leave_own_train()?;
         }
         let handling = self.company_handling().handling();
         if let Err(error) = self.simulation.board_train(id, handling) {
@@ -703,25 +748,50 @@ impl GameState {
         Ok(())
     }
 
-    /// An own train goes back to the depot, a lent one gives its service up.
+    /// An own train goes back to the depot, a lent one gives its contract up.
     pub fn unstuck(&mut self, renderer: &mut Renderer) -> anyhow::Result<()> {
         self.check_company_action()?;
         if self.simulation.is_train_lent() {
-            if let Some(mission) = &self.simulation.missions.current {
-                let id = mission.id;
-                self.give_up_mission(id);
+            let contract = self
+                .simulation
+                .contracts
+                .accepted
+                .iter()
+                .find(|contract| contract.supply == Supply::LentTrain)
+                .map(|contract| contract.id);
+            match contract {
+                Some(id) => return self.give_up_contract(id),
+                None => self.leave_lent_train(),
             }
             self.screen = Screen::Driving;
             return Ok(());
         }
-        ensure!(
-            self.simulation.player_train().is_some(),
-            "there is no train to unstick"
-        );
-        let length = self.simulation.abandoned_length()?;
-        self.simulation.place_for_player_train(length)?;
+        let is_moving = self
+            .simulation
+            .player_train()
+            .context("there is no train to unstick")?
+            .speed()
+            .abs()
+            >= STANDING_SPEED;
+        ensure!(!is_moving, "Stop the train first");
+        // Before anything is given up.
+        self.simulation
+            .place_for_player_train(self.simulation.owned_length())?;
         self.let_go_of_controls();
-        self.simulation.abandon_all();
+        // First: a contract is not given up while its wagons are coupled to a driver.
+        self.simulation.cut_off_client_wagons()?;
+        let ids: Vec<ContractId> = self
+            .simulation
+            .contracts
+            .accepted
+            .iter()
+            .map(|contract| contract.id)
+            .collect();
+        for id in ids {
+            self.simulation.give_up_contract(id)?;
+            self.settle_last_contract();
+        }
+        self.follow_consist_change();
         self.simulation.relocate_to_depot()?;
         self.screen = Screen::Driving;
         self.enter_cab(renderer);
@@ -731,6 +801,25 @@ impl GameState {
         });
         Ok(())
     }
+}
+
+/// The consist and the stations of the first contract: the part of a service between the two
+/// stations, with as few stops between them as there are, but some.
+fn first_contract_line(services: &ServicesFile) -> Option<(String, Vec<String>)> {
+    let [from, to] = FIRST_CONTRACT_STATIONS;
+    services
+        .services
+        .iter()
+        .filter_map(|service| {
+            let place = |station| service.stations.iter().position(|known| known == station);
+            let (start, end) = (place(from)?, place(to)?);
+            let mut stations = service.stations[start.min(end)..=start.max(end)].to_vec();
+            if start > end {
+                stations.reverse();
+            }
+            Some((service.train.clone(), stations))
+        })
+        .min_by_key(|(_, stations)| (stations.len() < 3, stations.len()))
 }
 
 impl Drop for GameState {

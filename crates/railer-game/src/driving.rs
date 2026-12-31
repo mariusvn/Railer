@@ -3,11 +3,10 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, ensure};
-use railer_sim::economy::Supply;
 use railer_sim::format::track::Side;
 use railer_sim::mission::{MissionId, MissionOffer};
 use railer_sim::next_trip::PlannedTrip;
-use railer_sim::train::{BrakeHandle, DoorState, HornTone, Reverser, WiperSpeed};
+use railer_sim::train::{BrakeHandle, DoorState, HornTone, Reverser, TrainId, WiperSpeed};
 use railer_train::names::{controls as control_names, values as value_names};
 use serde::Deserialize;
 
@@ -35,6 +34,11 @@ pub(crate) enum PendingCabChange {
     LeaveLentTrain,
     ChangeCab,
     NextTrip(Box<PlannedTrip>),
+    /// From on foot.
+    ClimbIn {
+        train: TrainId,
+        vehicle: usize,
+    },
 }
 
 /// What the held controls did in the previous frame.
@@ -91,6 +95,25 @@ impl GameState {
             .player_train()
             .map(|train| train.controls())
             .unwrap_or_default();
+        // The train is held while its driver is away.
+        if self.is_on_foot()
+            && matches!(
+                action,
+                Action::EmergencyBrake
+                    | Action::DirectionForward
+                    | Action::DirectionReverse
+                    | Action::ChangeCab
+                    | Action::Couple
+                    | Action::Pantograph
+                    | Action::LineBreaker
+                    | Action::LeftDoors
+                    | Action::RightDoors
+                    | Action::Headlights
+                    | Action::Wipers
+            )
+        {
+            return Ok(());
+        }
         let change = match action {
             Action::EmergencyBrake => ControlChange {
                 air_brake: Some(BrakeHandle::Emergency),
@@ -123,6 +146,7 @@ impl GameState {
                 return Ok(());
             }
             Action::Couple => return self.couple(),
+            Action::Interact => return self.interact(),
             Action::NextTrip | Action::TrafficMap => {
                 let has_train = self.simulation.player_train().is_some();
                 ensure!(
@@ -242,12 +266,9 @@ impl GameState {
             self.cab_fade.is_none() && self.jump.is_none(),
             "a cab change is under way"
         );
-        let result = if self.company.is_some() && offer.supply == Supply::LentTrain {
-            self.take_lent_mission(offer)
-        } else {
-            self.simulation.take_mission(offer)
-        };
-        result.inspect_err(|error| self.show_refusal(error))?;
+        self.simulation
+            .take_mission(offer)
+            .inspect_err(|error| self.show_refusal(error))?;
         self.fast_run = None;
         Ok(())
     }
@@ -272,8 +293,8 @@ impl GameState {
     pub fn start_next_trip(&mut self, plan: PlannedTrip) -> anyhow::Result<()> {
         ensure!(self.cab_fade.is_none(), "a cab change is under way");
         // Before any fade.
-        if self.simulation.is_train_lent() {
-            let error = anyhow::anyhow!("Finish the service first");
+        if self.company.is_some() {
+            let error = anyhow::anyhow!("Not in a company");
             self.show_refusal(&error);
             return Err(error);
         }
@@ -349,7 +370,7 @@ impl GameState {
         self.release_cab_part();
     }
 
-    fn follow_consist_change(&mut self) {
+    pub(crate) fn follow_consist_change(&mut self) {
         self.fast_run = None;
         // Known by vehicle number: nothing in the new order has just changed.
         self.sound.vehicles.clear();
@@ -378,6 +399,9 @@ impl GameState {
                     Ok(())
                 }
                 PendingCabChange::ChangeCab => self.change_cab(renderer),
+                PendingCabChange::ClimbIn { train, vehicle } => {
+                    self.climb_in(train, vehicle, renderer)
+                }
                 PendingCabChange::NextTrip(plan) => {
                     self.start_next_trip_without_fade(*plan, renderer)
                 }

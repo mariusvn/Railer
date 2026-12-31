@@ -21,3 +21,5 @@ pub mod sound_state;
 pub mod streaming;
 pub mod train_modules;
 pub mod trip_request;
+pub mod walking;
+pub mod yard_signs;

@@ -25,6 +25,7 @@ use railer_play::simulation::{
 use railer_play::streaming::{Streaming, TileUploaders};
 use railer_play::train_modules;
 use railer_play::trip_request::{TripRequest, parse_clock_time};
+use railer_play::yard_signs;
 use railer_renderer::scene::ModelId;
 use railer_renderer::{ModelData, ModelSink, ModelUploader, Renderer, UploadedModel};
 use railer_scenery::mesh::{PreparedMesh, TrackPart};
@@ -307,7 +308,7 @@ fn prepare(
     let send = |result| results.send(result).is_ok();
     send(Prepared::Content(Arc::clone(&content)));
     let KnownContent {
-        is_company: _,
+        is_company,
         is_route_loaded,
         vehicle_models,
         cab,
@@ -320,7 +321,10 @@ fn prepare(
         });
         scope.spawn(|| {
             give_way();
-            let traffic = prepare_traffic(request, saved_day, &content);
+            // A company has no other train.
+            let traffic = (!is_company)
+                .then(|| prepare_traffic(request, saved_day, &content))
+                .flatten();
             send(Prepared::Traffic(traffic));
         });
         let mut placement = place_signals(&content.track);
@@ -420,8 +424,8 @@ fn read_files(
     } else {
         Vec::new()
     };
-    // A save has its own copy of the services.
-    let traffic = if resumed.is_some() {
+    // A save of free driving has its own copy of the services. A company reads them again.
+    let traffic = if resumed.is_some() && !known.is_company {
         None
     } else {
         read_traffic(request, &mut consists).unwrap_or_else(|error| {
@@ -721,6 +725,7 @@ fn prepare_route(
         track_file,
         track,
         scenery,
+        yard,
         ..
     } = content;
     let mut shapes = ObjectShapes::default();
@@ -748,6 +753,11 @@ fn prepare_route(
             let mut furniture = PlatformFurniture::default();
             let pieces = place_all_pieces(track, chords, scenery, &shapes, signal_feet);
             furniture.show(track, &pieces, &mut shapes, &mut models.clone());
+            if let Some(yard) = yard {
+                let signs =
+                    yard_signs::sign_instances(track, track_file, yard, &mut models.clone());
+                furniture.instances.extend(signs);
+            }
             furniture
         });
         let points = scope.spawn(|| track_points(track));

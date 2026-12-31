@@ -158,8 +158,30 @@ impl Path {
         Ok(Self::along(track, directed_segments))
     }
 
+    /// Where a train leaving by this end enters next: after the stem of a switch, the branch it is
+    /// set for, and after a branch, the stem.
+    pub(crate) fn next_by_switches(
+        track: &Track,
+        exit: SegmentEnd,
+        is_diverging: impl FnOnce(NodeId) -> bool,
+    ) -> Option<DirectedSegment> {
+        let end = match track.connected_ends(exit) {
+            [end] => end,
+            [] => return None,
+            ends => {
+                let is_diverging = is_diverging(*track.nodes.get(&exit)?);
+                ends.iter()
+                    .find(|end| track.diverging_ends.contains(end) == is_diverging)?
+            }
+        };
+        Some(DirectedSegment::entering_by(*end))
+    }
+
     /// The segments must exist and follow one another.
-    fn along(track: &Track, directed_segments: impl IntoIterator<Item = DirectedSegment>) -> Self {
+    pub(crate) fn along(
+        track: &Track,
+        directed_segments: impl IntoIterator<Item = DirectedSegment>,
+    ) -> Self {
         let mut length = 0.0;
         let steps: Vec<PathStep> = directed_segments
             .into_iter()
@@ -476,7 +498,12 @@ impl Path {
         self.rate_at(track, path_distance, SegmentGeometry::curvature_at)
     }
 
-    /// Gradients and curvatures change sign when a segment is run backwards.
+    /// In metres, positive when the left rail is higher, looking along the path.
+    pub fn cant_at(&self, track: &Track, path_distance: f64) -> f64 {
+        self.rate_at(track, path_distance, SegmentGeometry::cant_at)
+    }
+
+    /// Cant, gradients and curvatures change sign when a segment is run backwards.
     fn rate_at(
         &self,
         track: &Track,

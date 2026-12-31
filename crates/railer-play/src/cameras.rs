@@ -13,6 +13,7 @@ use winit::keyboard::KeyCode;
 use crate::free_camera::FreeCamera;
 use crate::input::InputState;
 use crate::simulation::{PlacedVehicle, Simulation};
+use crate::walking::Walker;
 use railer_renderer::MeteringArea;
 use railer_renderer::scene::Camera;
 use railer_scenery::terrain::Terrain;
@@ -64,6 +65,7 @@ pub enum View {
     External,
     Trackside,
     Free,
+    OnFoot,
 }
 
 #[derive(Default)]
@@ -73,6 +75,7 @@ pub struct Cameras {
     external: ExternalCamera,
     trackside: Option<TracksideCamera>,
     free: FreeCamera,
+    walker: Walker,
     is_cut_pending: bool,
     /// Metres to what the view is about. Missing in the cab and for the free camera.
     watched_distance: Option<f64>,
@@ -152,6 +155,16 @@ impl Cameras {
         self.trackside = None;
     }
 
+    /// The player gets down, and sees through the eyes of the walker.
+    pub fn walk(&mut self, walker: Walker) {
+        self.walker = walker;
+        self.select(View::OnFoot);
+    }
+
+    pub fn walker(&self) -> &Walker {
+        &self.walker
+    }
+
     /// The train or the camera jumped somewhere else.
     pub fn cut(&mut self) {
         self.trackside = None;
@@ -218,6 +231,7 @@ impl Cameras {
             View::External => self.update_external(camera, input, targets),
             View::Trackside => self.update_trackside(camera, targets),
             View::Free => self.free.update(camera, input, elapsed),
+            View::OnFoot => self.walker.update(camera, input, targets, elapsed),
         }
         std::mem::take(&mut self.is_cut_pending)
     }
@@ -389,7 +403,7 @@ fn place_trackside(
 }
 
 /// Angle of `Camera::yaw` for a direction.
-fn heading_of(direction: DVec3) -> f64 {
+pub(crate) fn heading_of(direction: DVec3) -> f64 {
     (-direction.x).atan2(-direction.z)
 }
 

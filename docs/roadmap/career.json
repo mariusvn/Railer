@@ -4,7 +4,7 @@
 "beside": "Small locomotive: any time once its series is chosen, length unknown",
 "finish": {"name": "Assembled, built and tested once", "what": "Everything assembled, built, tested and linted in one pass, then driven in the game through the control API: depot to Lunel, a freight and a passenger contract, coupling on foot, wagons sorted at the Prés-d'Arènes", "minutes": 20},
 "steps": [
-{"id": "H1", "name": "Switches by hand", "tasks": [
+{"id": "H1", "done": true, "name": "Switches by hand", "tasks": [
   {"name": "Functions the crates share, for all", "what": "The functions that the crates will call from one another, for the four steps, written empty, so that all the rest starts at once", "where": ["one line in each crate"], "after": [], "minutes": 4, "by": "claude"},
   {"name": "World set by hand, switches thrown", "what": "A world without dispatcher, route nor permission to depart. A switch thrown, refused under a vehicle, moved by itself from a branch", "where": ["signals/"], "after": [1], "minutes": 4},
   {"name": "Way made from the switches", "what": "The way by the switches as they stand, from both ends of a train", "where": ["track/path.rs"], "after": [1], "minutes": 3},
@@ -16,7 +16,7 @@
   {"name": "Control API", "what": "Commands to read and throw a switch", "where": ["control/commands.rs"], "after": [1], "minutes": 2},
   {"name": "Tests on test_yard", "what": "A switch thrown ahead, behind, under a train and from a branch. Wagons coupled past a signal", "where": ["tests/switches_by_hand.rs"], "after": [4, 5], "minutes": 3}
 ]},
-{"id": "H2", "name": "Contracts and pay", "tasks": [
+{"id": "H2", "done": true, "name": "Contracts and pay", "tasks": [
   {"name": "Names of the tracks", "what": "Site, letter and number of each track, and the ones kept to run round", "where": ["format/yard.rs", "yard.ron"], "after": [], "minutes": 2},
   {"name": "Numbers of the wagons", "what": "Type and number of each wagon, for life", "where": ["train/", "format/vehicle.rs"], "after": [], "minutes": 2},
   {"name": "Condition of the load", "what": "The gauge and its causes in one table: braking, shocks, curves", "where": ["railer-sim/trip_report.rs"], "after": [], "minutes": 4},
@@ -30,7 +30,7 @@
   {"name": "Old career removed, tests", "what": "What served the first career only is deleted. One test per cause of damage, one that the legal speed never hurts, one contract from end to end", "where": ["mission.rs", "tests/"], "after": [5, 6, 7, 12], "minutes": 5},
   {"name": "Shock at the end of a track", "what": "A train that runs into the end of its track sends a shock, as against wagons", "where": ["modules/"], "after": [3], "minutes": 2}
 ]},
-{"id": "H3", "name": "First person", "tasks": [
+{"id": "H3", "done": true, "name": "First person", "tasks": [
   {"name": "Mockup", "what": "What is shown on foot. Judged by the user at the end, with the rest", "where": ["docs/ui-mockups/"], "after": [], "minutes": 4},
   {"name": "Walking", "what": "Walk on the ground and the platforms, without going through vehicles", "where": ["railer-play/walking.rs", "cameras.rs", "input.rs"], "after": ["H1.1"], "minutes": 8},
   {"name": "Numbers painted on the wagons", "what": "The number of each wagon on its sides", "where": ["sign_painter.rs", "railer-renderer"], "after": ["H2.2"], "minutes": 5},
@@ -40,7 +40,7 @@
   {"name": "Interface on foot", "what": "The approved mockup", "where": ["railer-interface/on_foot.rs"], "after": [1], "minutes": 3},
   {"name": "Control API", "what": "Commands to walk, climb and couple", "where": ["control/commands.rs"], "after": ["H1.1", 2], "minutes": 2}
 ]},
-{"id": "H4", "name": "A second yard", "tasks": [
+{"id": "H4", "done": true, "name": "A second yard", "tasks": [
   {"name": "Look at the Prés-d'Arènes", "what": "Its switches, signals, lengths, and how a train from Nîmes gets in", "where": ["reading only"], "after": [], "minutes": 3},
   {"name": "Tracks missing or wrong", "what": "What the look finds: switches, joins, limits, a run-round track", "where": ["track.ron"], "after": [1], "minutes": 6},
   {"name": "Names and wagons", "what": "Names of its tracks, and wagons that stand there", "where": ["yard.ron"], "after": [1], "minutes": 2},

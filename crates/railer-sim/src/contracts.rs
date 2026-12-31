@@ -1,0 +1,860 @@
+//! The contracts of a career: see "Contracts" in docs/PLAN.md. The player does all the work by
+//! hand, so a contract only reads the world, and moves wagons only when it is given up.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use anyhow::{Context, ensure};
+use glam::DVec3;
+
+use crate::day_traffic::platforms_of;
+use crate::economy::{self, Supply};
+use crate::format::services::ServicesFile;
+use crate::format::track::Side;
+use crate::format::yard::{Siding, SidingId, YardFile};
+use crate::load_condition::{
+    Condition, CurveWatch, LossCause, Shaken, TrainWatch, shock_loss, side_force,
+};
+use crate::train::{DoorState, Train, TrainId, Vehicle, VehicleId};
+use crate::world::{Event, STANDSTILL_SPEED, World};
+
+/// Metres past the ends of a siding where wagons still count as being on it.
+const SIDING_MARGIN: f64 = 5.0;
+/// Room left at a destination beyond the wagons themselves.
+const SPARE_METRES: f64 = 20.0;
+/// Of the straight line, what the way by the track is taken to be.
+const DETOUR: f64 = 1.1;
+/// For everybody, while there are no licences.
+const LONGEST_METRES: f64 = 60_000.0;
+const FREIGHT_OFFERS: usize = 12;
+/// Among them, moves inside one site.
+const MOVE_OFFERS: usize = 3;
+/// A rake of this many wagons is also offered by half.
+const SMALLEST_HALVED_RAKE: usize = 4;
+const PASSENGER_OFFERS: usize = 10;
+const FEWEST_STATIONS: usize = 3;
+const MOST_STATIONS: usize = 8;
+/// Trains cut when a contract is given up are numbered from this.
+const FIRST_CUT_TRAIN_NUMBER: u32 = 500;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+pub struct ContractId(pub u32);
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum ContractKind {
+    Freight {
+        from: SidingId,
+        to: SidingId,
+        wagons: Vec<VehicleId>,
+    },
+    Passengers {
+        consist: String,
+        stations: Vec<String>,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct ContractOffer {
+    pub kind: ContractKind,
+    pub title: String,
+    pub from: String,
+    pub to: String,
+    pub metres: f64,
+    pub supply: Supply,
+    /// For a perfect condition.
+    pub pay: f64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Contract {
+    pub id: ContractId,
+    pub kind: ContractKind,
+    pub title: String,
+    pub from: String,
+    pub to: String,
+    pub metres: f64,
+    pub supply: Supply,
+    pub price: f64,
+    pub condition: Condition,
+    /// Of a passenger contract, one per station after the first.
+    pub stops: Vec<ContractStop>,
+    #[serde(skip)]
+    curve: CurveWatch,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ContractStop {
+    pub station: String,
+    pub is_served: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct FinishedContract {
+    pub id: ContractId,
+    pub kind: ContractKind,
+    pub title: String,
+    pub condition: Condition,
+    pub stops: Vec<ContractStop>,
+    pub price: f64,
+    pub share: f64,
+    pub total: f64,
+    pub is_given_up: bool,
+    pub end_seconds: f64,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+pub struct ContractBook {
+    pub accepted: Vec<Contract>,
+    pub done: Vec<FinishedContract>,
+    next_contract_number: u32,
+    #[serde(skip)]
+    train_watches: BTreeMap<TrainId, TrainWatch>,
+}
+
+/// `EAOS 142, 143`: the type is said once.
+fn short_labels(labels: &[String]) -> String {
+    let mut said_type = None;
+    let parts: Vec<&str> = labels
+        .iter()
+        .map(|label| {
+            let (wagon_type, number) = label.rsplit_once(' ').unwrap_or(("", label));
+            if said_type.replace(wagon_type) == Some(wagon_type) {
+                number
+            } else {
+                label
+            }
+        })
+        .collect();
+    parts.join(", ")
+}
+
+impl ContractBook {
+    /// `services` gives the lines of the passenger contracts. `player_consist` is the name of the
+    /// consist that the own train of the player is, if any.
+    pub fn offers(
+        &self,
+        world: &World,
+        yard: Option<&YardFile>,
+        services: Option<&ServicesFile>,
+        _player: Option<TrainId>,
+        player_consist: Option<&str>,
+    ) -> Vec<ContractOffer> {
+        let mut offers = yard.map_or_else(Vec::new, |yard| self.freight_offers(world, yard));
+        if let Some(services) = services
+            && !self.has_passengers()
+        {
+            offers.extend(passenger_offers(world, services, player_consist));
+        }
+        offers
+    }
+
+    fn freight_offers(&self, world: &World, yard: &YardFile) -> Vec<ContractOffer> {
+        // Free wagons of the clients, with the siding they stand in.
+        let mut rakes: Vec<(Vec<VehicleId>, &Siding)> = world
+            .trains
+            .values()
+            .filter(|train| {
+                !train.has_driver()
+                    && train.speed().abs() < STANDSTILL_SPEED
+                    && train.vehicles.iter().all(|vehicle| {
+                        vehicle.id.is_some() && vehicle.code.is_some() && vehicle.cabs.is_empty()
+                    })
+            })
+            .filter_map(|train| {
+                let from = yard
+                    .sidings
+                    .iter()
+                    .find(|siding| stands_on(world, train, siding))?;
+                let wagons: Vec<VehicleId> = train
+                    .vehicles
+                    .iter()
+                    .filter_map(|vehicle| vehicle.id)
+                    .filter(|&id| self.contract_of(id).is_none())
+                    .collect();
+                (!wagons.is_empty()).then_some((wagons, from))
+            })
+            .collect();
+        rakes.sort_by_key(|(wagons, _)| wagons.iter().min().copied());
+
+        let mut moves: Vec<ContractOffer> = Vec::new();
+        let mut hauls: Vec<ContractOffer> = Vec::new();
+        let mut used: BTreeMap<SidingId, usize> = BTreeMap::new();
+        for (is_move, is_half) in [(true, false), (false, false), (false, true)] {
+            for (wagons, from) in &rakes {
+                if is_move && moves.len() == MOVE_OFFERS {
+                    break;
+                }
+                // Stable while nothing changes: drawn from the wagons and what is done.
+                let first = wagons.iter().min().map_or(0, |id| u64::from(id.0));
+                let seed = scrambled((first << 32) | self.done.len() as u64);
+                let group = if !is_half {
+                    wagons.as_slice()
+                } else if wagons.len() >= SMALLEST_HALVED_RAKE {
+                    let half = wagons.len() / 2;
+                    if seed & 1 == 0 {
+                        &wagons[..half]
+                    } else {
+                        &wagons[wagons.len() - half..]
+                    }
+                } else {
+                    continue;
+                };
+                let length: f64 = group
+                    .iter()
+                    .filter_map(|&id| vehicle_of(world, id))
+                    .map(|(_, _, vehicle)| vehicle.shape.length)
+                    .sum();
+                let Some(from_place) = middle_of(world, from) else {
+                    continue;
+                };
+                let destination = yard
+                    .sidings
+                    .iter()
+                    .filter(|to| {
+                        to.id != from.id
+                            && !to.is_kept_clear
+                            && (to.site() == from.site()) == is_move
+                            && self.room_on(world, to, group) >= length + SPARE_METRES
+                    })
+                    .filter_map(|to| {
+                        let metres = from_place.distance(middle_of(world, to)?) * DETOUR;
+                        (metres <= LONGEST_METRES).then_some((to, metres))
+                    })
+                    .min_by_key(|(to, _)| {
+                        let count = used.get(&to.id).copied().unwrap_or(0);
+                        (count, scrambled(seed ^ u64::from(to.id.0)))
+                    });
+                let Some((to, metres)) = destination else {
+                    continue;
+                };
+                *used.entry(to.id).or_default() += 1;
+                let price = if is_move {
+                    economy::move_price(group.len())
+                } else {
+                    economy::freight_price(metres, group.len())
+                };
+                let count = group.len();
+                let plural = if count == 1 { "" } else { "s" };
+                let list = if is_move { &mut moves } else { &mut hauls };
+                list.push(ContractOffer {
+                    kind: ContractKind::Freight {
+                        from: from.id,
+                        to: to.id,
+                        wagons: group.to_vec(),
+                    },
+                    title: format!("{count} wagon{plural} to {}", to.name),
+                    from: from.name.clone(),
+                    to: to.name.clone(),
+                    metres,
+                    supply: Supply::OwnTrain,
+                    pay: economy::contract_pay(price, Supply::OwnTrain, 1.0),
+                });
+            }
+        }
+        hauls.truncate(FREIGHT_OFFERS - moves.len());
+        hauls.extend(moves);
+        hauls
+    }
+
+    /// What is left of a siding for more wagons than `coming`, in metres.
+    fn room_on(&self, world: &World, siding: &Siding, coming: &[VehicleId]) -> f64 {
+        let mut room = siding.length();
+        for train in world.trains.values() {
+            room -= train
+                .vehicles
+                .iter()
+                .filter(|vehicle| !vehicle.id.is_some_and(|id| coming.contains(&id)))
+                .filter(|vehicle| vehicle_stands_on(world, train, vehicle, siding))
+                .map(|vehicle| vehicle.shape.length)
+                .sum::<f64>();
+        }
+        for contract in &self.accepted {
+            let ContractKind::Freight { to, wagons, .. } = &contract.kind else {
+                continue;
+            };
+            if *to != siding.id {
+                continue;
+            }
+            room -= wagons
+                .iter()
+                .filter_map(|&id| vehicle_of(world, id))
+                .filter(|(_, train, vehicle)| !vehicle_stands_on(world, train, vehicle, siding))
+                .map(|(_, _, vehicle)| vehicle.shape.length)
+                .sum::<f64>();
+        }
+        room
+    }
+
+    fn has_passengers(&self) -> bool {
+        self.accepted
+            .iter()
+            .any(|contract| matches!(contract.kind, ContractKind::Passengers { .. }))
+    }
+
+    /// Several freight ones at once, one passenger one. The error is for the player.
+    pub fn take(
+        &mut self,
+        world: &World,
+        yard: Option<&YardFile>,
+        offer: &ContractOffer,
+    ) -> anyhow::Result<ContractId> {
+        let mut stops = Vec::new();
+        let price = match &offer.kind {
+            ContractKind::Freight { from, to, wagons } => {
+                let yard = yard.context("there is no yard")?;
+                let from = siding_of(yard, *from)?;
+                let to = siding_of(yard, *to)?;
+                let mut length = 0.0;
+                for &id in wagons {
+                    let (_, train, vehicle) =
+                        vehicle_of(world, id).context("these wagons are gone")?;
+                    ensure!(
+                        !train.has_driver() && self.contract_of(id).is_none(),
+                        "these wagons are not free any more"
+                    );
+                    length += vehicle.shape.length;
+                }
+                ensure!(
+                    !to.is_kept_clear && self.room_on(world, to, wagons) >= length + SPARE_METRES,
+                    "there is no room left on {}",
+                    to.name
+                );
+                if from.site() == to.site() {
+                    economy::move_price(wagons.len())
+                } else {
+                    economy::freight_price(offer.metres, wagons.len())
+                }
+            }
+            ContractKind::Passengers { stations, .. } => {
+                ensure!(!self.has_passengers(), "one passenger contract at a time");
+                stops = stations
+                    .iter()
+                    .skip(1)
+                    .map(|station| ContractStop {
+                        station: station.clone(),
+                        is_served: false,
+                    })
+                    .collect();
+                economy::passenger_price(offer.metres, stops.len())
+            }
+        };
+        let id = ContractId(self.next_contract_number);
+        self.next_contract_number += 1;
+        self.accepted.push(Contract {
+            id,
+            kind: offer.kind.clone(),
+            title: offer.title.clone(),
+            from: offer.from.clone(),
+            to: offer.to.clone(),
+            metres: offer.metres,
+            supply: offer.supply,
+            price,
+            condition: Condition::default(),
+            stops,
+            curve: CurveWatch::default(),
+        });
+        Ok(id)
+    }
+
+    /// What keeps the contract from being handed in, for the player. Empty when it is ready.
+    pub fn missing(
+        &self,
+        world: &World,
+        yard: Option<&YardFile>,
+        player: Option<TrainId>,
+        id: ContractId,
+    ) -> Vec<String> {
+        let Some(contract) = self.contract(id) else {
+            return vec!["There is no such contract".to_owned()];
+        };
+        match &contract.kind {
+            ContractKind::Freight { to, wagons, .. } => {
+                let Some(to) = yard.and_then(|yard| siding_of(yard, *to).ok()) else {
+                    return vec!["There is no such siding".to_owned()];
+                };
+                let site = format!("not on {}", to.name);
+                // One line per reason, with all its wagons.
+                let mut reasons: Vec<(&str, Vec<String>)> = Vec::new();
+                for &id in wagons {
+                    let Some((train_id, train, vehicle)) = vehicle_of(world, id) else {
+                        return vec!["A wagon is gone".to_owned()];
+                    };
+                    let reason = if Some(train_id) == player {
+                        "still coupled to your train"
+                    } else if train.has_driver() {
+                        "still coupled to a train with a driver"
+                    } else if !vehicle_stands_on(world, train, vehicle, to) {
+                        site.as_str()
+                    } else if vehicle.speed.abs() >= STANDSTILL_SPEED {
+                        "still moving"
+                    } else {
+                        continue;
+                    };
+                    let label = vehicle.label().unwrap_or_default();
+                    match reasons.iter_mut().find(|(known, _)| *known == reason) {
+                        Some((_, labels)) => labels.push(label),
+                        None => reasons.push((reason, vec![label])),
+                    }
+                }
+                reasons
+                    .into_iter()
+                    .map(|(reason, labels)| {
+                        let verb = if labels.len() == 1 { "is" } else { "are" };
+                        format!("{} {verb} {reason}", short_labels(&labels))
+                    })
+                    .collect()
+            }
+            ContractKind::Passengers { .. } => contract
+                .stops
+                .last()
+                .filter(|stop| !stop.is_served)
+                .map(|stop| format!("{} is not served yet", stop.station))
+                .into_iter()
+                .collect(),
+        }
+    }
+
+    /// The last of `done` afterwards. The error is for the player.
+    pub fn hand_in(
+        &mut self,
+        world: &World,
+        yard: Option<&YardFile>,
+        player: Option<TrainId>,
+        id: ContractId,
+    ) -> anyhow::Result<()> {
+        ensure!(self.contract(id).is_some(), "there is no such contract");
+        let missing = self.missing(world, yard, player, id);
+        ensure!(missing.is_empty(), "{}", missing.join(", "));
+        self.record(world, id, false);
+        Ok(())
+    }
+
+    /// Its wagons go back where they were, when they are not in a train that moves. Pays nothing.
+    pub fn give_up(
+        &mut self,
+        world: &mut World,
+        yard: Option<&YardFile>,
+        id: ContractId,
+    ) -> anyhow::Result<()> {
+        let contract = self.contract(id).context("there is no such contract")?;
+        if let ContractKind::Freight { from, wagons, .. } = &contract.kind {
+            let holders: Vec<TrainId> = world
+                .trains
+                .iter()
+                .filter(|(_, train)| {
+                    let mut vehicles = train.vehicles.iter();
+                    vehicles.any(|vehicle| vehicle.id.is_some_and(|id| wagons.contains(&id)))
+                })
+                .map(|(&train_id, _)| train_id)
+                .collect();
+            ensure!(
+                holders
+                    .iter()
+                    .all(|train_id| !world.trains[train_id].has_driver()),
+                "uncouple the wagons of this contract from your train first"
+            );
+            if let Some(yard) = yard {
+                for train_id in holders {
+                    put_back(world, yard, train_id, *from, wagons);
+                }
+            }
+        }
+        self.record(world, id, true);
+        Ok(())
+    }
+
+    /// For tests of the game: handed in as it is, whatever is missing.
+    pub fn complete(&mut self, world: &World, id: ContractId) {
+        self.record(world, id, false);
+    }
+
+    fn record(&mut self, world: &World, id: ContractId, is_given_up: bool) {
+        let Some(index) = self.accepted.iter().position(|contract| contract.id == id) else {
+            return;
+        };
+        let contract = self.accepted.remove(index);
+        let price = match contract.kind {
+            // A missed stop is not paid.
+            ContractKind::Passengers { .. } => economy::passenger_price(
+                contract.metres,
+                contract.stops.iter().filter(|stop| stop.is_served).count(),
+            ),
+            ContractKind::Freight { .. } => contract.price,
+        };
+        let total = if is_given_up {
+            0.0
+        } else {
+            economy::contract_pay(price, contract.supply, contract.condition.share)
+        };
+        self.done.push(FinishedContract {
+            id,
+            kind: contract.kind,
+            title: contract.title,
+            condition: contract.condition,
+            stops: contract.stops,
+            price,
+            share: contract.supply.share(),
+            total,
+            is_given_up,
+            end_seconds: world.clock_seconds(),
+        });
+    }
+
+    /// After each step of the world: damage and stops.
+    pub fn follow(&mut self, world: &World, player: Option<TrainId>) {
+        if self.accepted.is_empty() {
+            self.train_watches.clear();
+            return;
+        }
+        let clock_seconds = world.clock_seconds();
+        let concerned: Vec<(TrainId, &Train)> = world
+            .trains
+            .iter()
+            .filter(|&(&id, train)| {
+                Some(id) == player
+                    || train
+                        .vehicles
+                        .iter()
+                        .any(|vehicle| vehicle.id.is_some_and(|id| self.contract_of(id).is_some()))
+            })
+            .map(|(&id, train)| (id, train))
+            .collect();
+        let shaken: BTreeMap<TrainId, Shaken> = concerned
+            .into_iter()
+            .map(|(id, train)| {
+                let watch = self.train_watches.entry(id).or_default();
+                (id, watch.follow(train, clock_seconds))
+            })
+            .collect();
+        self.train_watches.retain(|id, _| shaken.contains_key(id));
+
+        for contract in &mut self.accepted {
+            let mut shock: f64 = 0.0;
+            let mut force: f64 = 0.0;
+            for (&train_id, shaken) in &shaken {
+                let train = &world.trains[&train_id];
+                let is_of_the_load = |vehicle: &&Vehicle| match &contract.kind {
+                    ContractKind::Freight { wagons, .. } => {
+                        vehicle.id.is_some_and(|id| wagons.contains(&id))
+                    }
+                    // A locomotive alone has no doors, and nobody on board.
+                    ContractKind::Passengers { .. } => {
+                        Some(train_id) == player && train.door_state(Side::Left).is_some()
+                    }
+                };
+                if !train
+                    .vehicles
+                    .iter()
+                    .any(|vehicle| is_of_the_load(&vehicle))
+                {
+                    continue;
+                }
+                let losses: &[(LossCause, f64)] = match contract.kind {
+                    ContractKind::Freight { .. } => &shaken.freight,
+                    ContractKind::Passengers { .. } => &shaken.passengers,
+                };
+                for &(cause, share) in losses {
+                    contract.condition.lose(cause, share, clock_seconds, None);
+                }
+                for event in &world.events {
+                    if let Event::BuffersMet { train, speed, .. }
+                    | Event::TrackEndHit { train, speed } = *event
+                        && train == train_id
+                    {
+                        shock = shock.max(shock_loss(speed));
+                    }
+                }
+                let path = train.body_path();
+                for vehicle in train.vehicles.iter().filter(is_of_the_load) {
+                    let middle = vehicle.front_distance - vehicle.shape.length / 2.0;
+                    force = force.max(side_force(
+                        vehicle.speed,
+                        path.curvature_at(&world.track, middle),
+                        path.cant_at(&world.track, middle),
+                    ));
+                }
+            }
+            contract
+                .condition
+                .lose(LossCause::Shock, shock, clock_seconds, None);
+            contract
+                .curve
+                .follow(force, &mut contract.condition, clock_seconds);
+        }
+
+        if let Some(train) = player.and_then(|id| world.trains.get(&id)) {
+            for contract in &mut self.accepted {
+                serve_stop(world, train, &mut contract.stops);
+            }
+        }
+    }
+
+    /// Of the wagons of the contracts under way, with their place in `accepted`.
+    pub fn contract_of(&self, vehicle: VehicleId) -> Option<usize> {
+        self.accepted.iter().position(|contract| {
+            matches!(&contract.kind, ContractKind::Freight { wagons, .. } if wagons.contains(&vehicle))
+        })
+    }
+
+    /// The one line that the status bar shows: what is to be done now.
+    pub fn instruction(
+        &self,
+        world: &World,
+        yard: Option<&YardFile>,
+        player: Option<TrainId>,
+        id: ContractId,
+    ) -> String {
+        let Some(contract) = self.contract(id) else {
+            return String::new();
+        };
+        let hand_in = "Hand the contract in on the map".to_owned();
+        match &contract.kind {
+            ContractKind::Freight { wagons, .. } => {
+                if self.missing(world, yard, player, id).is_empty() {
+                    return hand_in;
+                }
+                let labels: Vec<String> = wagons
+                    .iter()
+                    .filter_map(|&id| vehicle_of(world, id)?.2.label())
+                    .collect();
+                format!("Bring {} to {}", short_labels(&labels), contract.to)
+            }
+            ContractKind::Passengers { .. } => contract.stops[first_left(&contract.stops)..]
+                .first()
+                .map_or(hand_in, |stop| format!("Next stop: {}", stop.station)),
+        }
+    }
+
+    fn contract(&self, id: ContractId) -> Option<&Contract> {
+        self.accepted.iter().find(|contract| contract.id == id)
+    }
+}
+
+/// After the last one served: those before are missed.
+fn first_left(stops: &[ContractStop]) -> usize {
+    stops
+        .iter()
+        .rposition(|stop| stop.is_served)
+        .map_or(0, |index| index + 1)
+}
+
+/// The train stands with its whole length along a platform, its doors open on that side.
+fn serve_stop(world: &World, train: &Train, stops: &mut [ContractStop]) {
+    let first = first_left(stops);
+    if first == stops.len() || train.speed().abs() >= STANDSTILL_SPEED {
+        return;
+    }
+    for platform in train.travel_path().platforms(&world.track) {
+        if platform.start_distance > train.rear_distance()
+            || train.front_distance() > platform.end_distance
+            || train.door_state(platform.side) != Some(DoorState::Open)
+        {
+            continue;
+        }
+        let Some(station) = world.track.platform(platform.platform).map(|p| &p.station) else {
+            continue;
+        };
+        if let Some(stop) = stops[first..]
+            .iter_mut()
+            .find(|stop| stop.station == *station)
+        {
+            stop.is_served = true;
+            return;
+        }
+    }
+}
+
+fn passenger_offers(
+    world: &World,
+    services: &ServicesFile,
+    player_consist: Option<&str>,
+) -> Vec<ContractOffer> {
+    let place = |station: &str| -> Option<DVec3> {
+        let id = *platforms_of(&world.track, station).first()?;
+        let platform = world.track.platform(id)?;
+        let distance = (platform.start_distance + platform.end_distance) / 2.0;
+        Some(
+            world
+                .track
+                .segment(platform.segment)?
+                .pose_at(distance)
+                .position,
+        )
+    };
+    let mut offers: Vec<ContractOffer> = Vec::new();
+    let mut starts: Vec<String> = Vec::new();
+    for service in &services.services {
+        let mut stations: Vec<String> = service.stations.clone();
+        for _way in 0..2 {
+            for first in 0..stations.len() {
+                if starts.len() == PASSENGER_OFFERS {
+                    break;
+                }
+                let mut metres = 0.0;
+                let mut count = 1;
+                for pair in stations[first..].windows(2).take(MOST_STATIONS - 1) {
+                    let (Some(from), Some(to)) = (place(&pair[0]), place(&pair[1])) else {
+                        break;
+                    };
+                    let longer = metres + from.distance(to) * DETOUR;
+                    if longer > LONGEST_METRES {
+                        break;
+                    }
+                    metres = longer;
+                    count += 1;
+                }
+                if count < FEWEST_STATIONS {
+                    continue;
+                }
+                let part = &stations[first..first + count];
+                if starts.contains(&part[0]) {
+                    continue;
+                }
+                starts.push(part[0].clone());
+                let price = economy::passenger_price(metres, count - 1);
+                let is_own = player_consist == Some(service.train.as_str());
+                for supply in [Supply::OwnTrain, Supply::LentTrain] {
+                    if supply == Supply::OwnTrain && !is_own {
+                        continue;
+                    }
+                    offers.push(ContractOffer {
+                        kind: ContractKind::Passengers {
+                            consist: service.train.clone(),
+                            stations: part.to_vec(),
+                        },
+                        title: format!("{} - {}", part[0], part[count - 1]),
+                        from: part[0].clone(),
+                        to: part[count - 1].clone(),
+                        metres,
+                        supply,
+                        pay: economy::contract_pay(price, supply, 1.0),
+                    });
+                }
+            }
+            stations.reverse();
+        }
+    }
+    offers.truncate(PASSENGER_OFFERS);
+    offers
+}
+
+fn siding_of(yard: &YardFile, id: SidingId) -> anyhow::Result<&Siding> {
+    let mut sidings = yard.sidings.iter();
+    sidings
+        .find(|siding| siding.id == id)
+        .context("there is no such siding")
+}
+
+fn middle_of(world: &World, siding: &Siding) -> Option<DVec3> {
+    let distance = (siding.start_distance + siding.end_distance) / 2.0;
+    Some(
+        world
+            .track
+            .segment(siding.segment)?
+            .pose_at(distance)
+            .position,
+    )
+}
+
+fn vehicle_of(world: &World, id: VehicleId) -> Option<(TrainId, &Train, &Vehicle)> {
+    world.trains.iter().find_map(|(&train_id, train)| {
+        let vehicle = train.vehicles.iter().find(|v| v.id == Some(id))?;
+        Some((train_id, train, vehicle))
+    })
+}
+
+/// Whether all of the train is on the siding, but for a small margin.
+fn stands_on(world: &World, train: &Train, siding: &Siding) -> bool {
+    train
+        .vehicles
+        .iter()
+        .all(|vehicle| vehicle_stands_on(world, train, vehicle, siding))
+}
+
+fn vehicle_stands_on(world: &World, train: &Train, vehicle: &Vehicle, siding: &Siding) -> bool {
+    [
+        vehicle.front_distance,
+        vehicle.front_distance - vehicle.shape.length,
+    ]
+    .into_iter()
+    .all(|distance| {
+        let (position, _) = train.body_path().locate(&world.track, distance);
+        position.segment == siding.segment
+            && position.distance >= siding.start_distance - SIDING_MARGIN
+            && position.distance <= siding.end_distance + SIDING_MARGIN
+    })
+}
+
+/// Puts the wagons of a contract that stand in this train back in the siding they came from, or in
+/// another one when there is no room left.
+fn put_back(world: &mut World, yard: &YardFile, id: TrainId, from: SidingId, wagons: &[VehicleId]) {
+    let Some(train) = world.trains.get(&id) else {
+        return;
+    };
+    let Ok(home) = siding_of(yard, from) else {
+        return;
+    };
+    let is_taken = |vehicle: &&Vehicle| vehicle.id.is_some_and(|id| wagons.contains(&id));
+    if train.speed().abs() >= STANDSTILL_SPEED
+        || train
+            .vehicles
+            .iter()
+            .filter(is_taken)
+            .all(|vehicle| vehicle_stands_on(world, train, vehicle, home))
+    {
+        return;
+    }
+    let length: f64 = train
+        .vehicles
+        .iter()
+        .filter(is_taken)
+        .map(|vehicle| vehicle.shape.length)
+        .sum();
+    let is_whole = train.vehicles.iter().filter(is_taken).count() == train.vehicles.len();
+    let ignored: &[TrainId] = if is_whole { &[id] } else { &[] };
+    let other_places = YardFile {
+        version: yard.version,
+        sidings: yard
+            .sidings
+            .iter()
+            .filter(|siding| !siding.is_kept_clear)
+            .cloned()
+            .collect(),
+        standing_trains: Vec::new(),
+    };
+    // shortcut: with every siding full, they stay where they are.
+    let Some((siding, front_distance)) = world
+        .free_front_on(home, length, ignored)
+        .map(|front_distance| (home.clone(), front_distance))
+        .or_else(|| world.free_place_ignoring(&other_places, length, false, ignored))
+    else {
+        return;
+    };
+    let mut moved = id;
+    if !is_whole {
+        let Some(rake) = world
+            .trains
+            .get_mut(&id)
+            .and_then(|train| train.take_vehicles(wagons))
+        else {
+            return;
+        };
+        let mut number = FIRST_CUT_TRAIN_NUMBER;
+        while world.trains.contains_key(&TrainId(number)) {
+            number += 1;
+        }
+        moved = TrainId(number);
+        world.add_standing_train(moved, rake);
+    }
+    // A place that was found takes them.
+    let _ = world.relocate_train(moved, &siding, front_distance);
+}
+
+/// SplitMix64: the same number always gives the same draw.
+fn scrambled(number: u64) -> u64 {
+    let mut mixed = number.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    mixed ^ (mixed >> 31)
+}

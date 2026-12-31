@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ai_driver::AiDriver;
 use crate::format::services::{Departure, Service, ServicesFile, TrafficLevel};
-use crate::format::track::{PlatformId, SegmentId};
+use crate::format::track::PlatformId;
 use crate::signals::dispatcher::TrainPosition;
 use crate::timetable::{DWELL_SECONDS, RunningProfile, RunningSettings};
 use crate::track::{Path, PathPlatform, Track};
@@ -111,14 +111,6 @@ pub(crate) struct ServiceRun {
     pub arrival_seconds: Vec<f64>,
     pub metres: f64,
     pub maximum_speed_kilometres_per_hour: f64,
-}
-
-/// Where the train lent for a reserved departure appears.
-pub struct LentStart {
-    pub consist: String,
-    pub trip: Trip,
-    pub front_distance: f64,
-    pub departure_seconds: f64,
 }
 
 /// A way to run a service, from one platform to another.
@@ -543,34 +535,6 @@ impl DayTraffic {
 
 /// What the missions of the player do with the departures.
 impl DayTraffic {
-    /// A free platform for this reserved departure now. None while every one is taken.
-    pub fn lent_start(&self, world: &World, departure: usize) -> Option<LentStart> {
-        let day = self.departures.get(departure)?;
-        if day.state != DepartureState::Player {
-            return None;
-        }
-        let day = day.departure;
-        let consist = &self.services.services[day.service].train;
-        let length = self.sizes.get(consist)?.length;
-        let planning = world.planning();
-        let ways = self.ways.get(&(day.service, day.is_reversed))?;
-        let way = ways.iter().find(|way| {
-            let position = TrainPosition {
-                front_distance: way.front_distance,
-                rear_distance: way.front_distance - length,
-                first_axle_distance: way.front_distance - 2.0,
-                is_standing: true,
-            };
-            planning.is_free_around(&way.trip.path, &position, 0.0)
-        })?;
-        Some(LentStart {
-            consist: consist.clone(),
-            trip: way.trip.clone(),
-            front_distance: way.front_distance,
-            departure_seconds: day.departure_seconds,
-        })
-    }
-
     /// Services that the player may take, each with the station it is taken from and the train that
     /// would be replaced. That station is `on_the_way` when the service stops there and goes on,
     /// else its first one. None has left the station where it starts.
@@ -578,16 +542,13 @@ impl DayTraffic {
         &'a self,
         world: &'a World,
         on_the_way: Option<String>,
-        // Every consist when missing.
-        consist_names: Option<&'a [String]>,
+        consist_names: &'a [String],
     ) -> impl Iterator<Item = (usize, String, Option<TrainId>)> + 'a {
         let now = world.clock_seconds();
         let departures = self.departures.iter().enumerate();
         departures.filter_map(move |(index, day)| {
             let service = &self.services.services[day.departure.service];
-            let is_of_another_train =
-                consist_names.is_some_and(|names| !names.contains(&service.train));
-            if day.departure.departure_seconds < now || is_of_another_train {
+            if day.departure.departure_seconds < now || !consist_names.contains(&service.train) {
                 return None;
             }
             let holder = match day.state {
@@ -698,10 +659,6 @@ impl DayTraffic {
         }
     }
 
-    pub(crate) fn can_reserve(&self, world: &World, index: usize) -> bool {
-        self.holder_to_free(world, index).is_some()
-    }
-
     /// The departure is the player's from now on. The train that had it stays, and rests.
     pub(crate) fn reserve(&mut self, world: &mut World, index: usize) -> bool {
         let Some(holder) = self.holder_to_free(world, index) else {
@@ -736,17 +693,6 @@ impl DayTraffic {
         } else {
             self.give_up(index);
         }
-    }
-
-    /// Whether the way of a service goes over this segment.
-    pub(crate) fn is_on_a_service(&self, segment: SegmentId) -> bool {
-        self.ways.values().flat_map(|ways| ways.iter()).any(|way| {
-            let end = way.trip.stops.last().map_or(0.0, |stop| stop.end_distance);
-            way.trip
-                .path
-                .segments_between(0.0, end)
-                .any(|(step, _)| step.segment == segment)
-        })
     }
 }
 

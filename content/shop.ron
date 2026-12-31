@@ -6,21 +6,14 @@
             name: "BB 26000",
             consist: "bb26000",
             price: 6000.0,
-            description: "An electric locomotive, to pull the wagons of clients.",
+            description: "An electric locomotive. Pulls the wagons of clients.",
         ),
         (
             id: "z27500",
             name: "Z 27500",
             consist: "z27500_4_cars",
             price: 9000.0,
-            description: "A regional trainset of 4 cars, for passengers on your own account.",
-        ),
-        (
-            id: "eaos_4_wagons",
-            name: "4 Eaos wagons",
-            consist: "eaos_4_wagons",
-            price: 5000.0,
-            description: "Open wagons, to carry goods of your own.",
+            description: "A regional trainset of 4 cars. Pulls its own passengers, for the whole pay.",
         ),
     ],
 )

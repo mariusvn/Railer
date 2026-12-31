@@ -1,6 +1,6 @@
 # Railer
 
-A train simulator written from scratch in Rust, with its own engine. You run a small railway company on a real line in the south of France, from Avignon to Nîmes, Montpellier, Sète, Narbonne, Perpignan and Port-Bou, laid from open data: passenger services first, then freight with your own locomotive.
+A train simulator written from scratch in Rust, with its own engine. You run a small railway company on a real line in the south of France, from Avignon to Nîmes, Montpellier, Sète, Narbonne, Perpignan and Port-Bou, laid from open data: shunting by hand in the yards, then speed on the line.
 
 ![A Z 27500 leaving Vic-Mireval](docs/images/train.jpg)
 
@@ -15,13 +15,14 @@ It holds the line Avignon - Port-Bou, the Z 27500, the BB 26000 and the Eaos wag
 
 ## What is in it
 
-- **A career.** Start with a train that is lent to you, get paid for each contract, then buy a locomotive, a trainset or wagons. Supplying more of the train earns more, and a report marks how you drove. The company and its world are saved together. It is new, and its prices are still being adjusted.
-- **A map for everything.** Contracts by station, trains live, and the way to go: point at a track to see it, click to go there, with waypoints to choose a loop or another platform. It tells the arrival and the time lost behind other trains.
-- **Freight and shunting.** Couple to the wagons of a client in a siding, pull or push them, and leave them where they are due. Sidings are at Nîmes, Lunel, Sète, Port-la-Nouvelle and Perpignan.
+- **A career of manual work.** You set every switch yourself, on the map, even while the train runs. Take contracts, fetch wagons by their numbers, bring them to a named track, and hand the contract in. Hard braking, shocks and curves taken too fast damage the load, and so the pay. No other train and no timetable: nothing makes you wait. It is new, and its prices are first guesses.
+- **A map for everything.** Switches, named tracks, wagons in the colour of their contract, and a line that shows where your train goes now. In free drive, it shows the other trains live instead, and sets the way for you.
+- **Freight and shunting.** Yards at Nîmes and at the Prés-d'Arènes in Montpellier, sidings at Lunel, Sète, Port-la-Nouvelle and Perpignan. Going round your own wagons is part of the game.
+- **On foot.** Leave the cab, walk along the train, couple and uncouple by hand.
 - **Driving.** Traction, electric and air brakes, doors, pantograph, horn, wipers, all in a cab whose controls can be clicked. Adhesion drops on wet rails, and wheels slip or slide.
 - **A real line.** 304 km from Avignon to Port-Bou, with 38 stations, buildings, fields, vineyards, woods, lagoons and hills, placed from public data. From Narbonne to Port-Bou, the stations have no building yet. Shorter routes cover parts of it.
 - **Signals.** The real ones of the line, with block sections, routes, signal repetition and the KVB speed control. One limit on the screen says how fast you may go at any moment, so they need not be known by heart.
-- **Other trains.** They follow the services of the line, stop, meet and wait for one another, under a dispatcher that plans them. At a closed signal, the game says which one goes first and when it leaves. Fast forward shortens the wait.
+- **Other trains**, in free drive. They follow the services of the line, stop, meet and wait for one another, under a dispatcher that plans them. At a closed signal, the game says which one goes first and when it leaves. Fast forward shortens the wait.
 - **Free drive.** Without a company: choose a line, a train, a time, the weather and how many other trains there are. Trips are saved at any time, even while moving.
 - **Weather and time.** Sun position by date and time, clouds and their shadows, fog, rain on the windscreen, night with lit stations.
 - **A route editor**, from the import of real data to the test drive. See [below](#the-route-editor).
@@ -81,7 +82,7 @@ They follow the position of the keys, so the letters below are those of a QWERTY
 | K | Change cab, once stopped | M, N | Map and contracts |
 | J | Couple | G | Your train, to uncouple |
 | T | Fast forward, once stopped | Enter | Acknowledge a signal |
-| C | Pass a closed signal, when allowed | | |
+| C | Pass a closed signal, when allowed | H | Leave or enter a cab, couple by hand |
 
 The debug panel gives money, ends a contract, skips time and changes the weather, to test the game.
 

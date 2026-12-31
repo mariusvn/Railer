@@ -43,7 +43,9 @@ pub struct Purchase {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct DoneContract {
     pub title: String,
-    pub points: u32,
+    /// Of the load, from 1 down to 0.
+    #[serde(default)]
+    pub condition: f64,
     pub total: f64,
     pub end_seconds: f64,
     pub is_given_up: bool,
@@ -242,7 +244,7 @@ mod tests {
             save_count: 3,
             done: vec![DoneContract {
                 title: "Nîmes - Sète".to_owned(),
-                points: 90,
+                condition: 0.9,
                 total: 410.0,
                 end_seconds: 30_000.0,
                 is_given_up: false,

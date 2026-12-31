@@ -21,6 +21,9 @@ use crate::track::{DirectedSegment, Direction, Path, Track};
 use crate::train::{Train, TrainId};
 use crate::world::{Event, STANDSTILL_SPEED, STEP_SECONDS};
 
+/// Kilometres per hour, above which a track is not one of a yard.
+const MAIN_TRACK_SPEED: f64 = 40.0;
+
 /// What a save holds of the interlocking. The ways and the blocks come again from it.
 #[derive(Deserialize, Serialize)]
 pub struct SavedInterlocking {
@@ -30,6 +33,8 @@ pub struct SavedInterlocking {
     is_run_past: Vec<bool>,
     dispatcher: Option<SavedDispatcher>,
     is_order_changed: bool,
+    #[serde(default)]
+    is_by_hand: bool,
 }
 
 pub struct Interlocking {
@@ -55,6 +60,10 @@ pub struct Interlocking {
     /// Gives each section an order of trains. Missing when they take their ways as these get free.
     dispatcher: Option<Dispatcher>,
     is_order_changed: bool,
+    /// The player sets the switches, and no route is asked. See docs/SIGNALS.md.
+    is_by_hand: bool,
+    /// How many times a switch was sent to its other position.
+    switch_changes: u64,
 }
 
 struct SignalSettings {
@@ -111,6 +120,8 @@ struct Block {
     /// Kilometres per hour, the lowest of the switches it takes by their diverging branch.
     diverging_speed: Option<f64>,
     next_signal: Option<usize>,
+    /// Only by hand: the way goes on to the end of the track.
+    track_ends: bool,
 }
 
 impl Interlocking {
@@ -166,6 +177,8 @@ impl Interlocking {
             blocks: Vec::new(),
             dispatcher: None,
             is_order_changed: false,
+            is_by_hand: false,
+            switch_changes: 0,
         };
         interlocking.way_positions = interlocking.switch_positions();
         interlocking.ways = interlocking.all_ways(track, places);
@@ -185,6 +198,7 @@ impl Interlocking {
             is_run_past: self.is_run_past.clone(),
             dispatcher: self.dispatcher.as_ref().map(Dispatcher::save),
             is_order_changed: self.is_order_changed,
+            is_by_hand: self.is_by_hand,
         }
     }
 
@@ -209,6 +223,7 @@ impl Interlocking {
         self.switches = saved.switches;
         self.is_run_past = saved.is_run_past;
         self.is_order_changed = saved.is_order_changed;
+        self.is_by_hand = saved.is_by_hand;
         self.trains = saved
             .trains
             .into_iter()
@@ -263,12 +278,94 @@ impl Interlocking {
     }
 
     pub fn switch(&self, node: NodeId) -> Option<SwitchState> {
-        let index = self
-            .sections
+        Some(self.switches[self.switch_index(node)?])
+    }
+
+    fn switch_index(&self, node: NodeId) -> Option<usize> {
+        self.sections
             .switches
             .iter()
-            .position(|switch| switch.node == node)?;
-        Some(self.switches[index])
+            .position(|switch| switch.node == node)
+    }
+
+    pub fn switches(&self) -> impl Iterator<Item = (NodeId, SwitchState)> {
+        self.sections
+            .switches
+            .iter()
+            .map(|switch| switch.node)
+            .zip(self.switches.iter().copied())
+    }
+
+    pub fn is_by_hand(&self) -> bool {
+        self.is_by_hand
+    }
+
+    pub fn switch_changes(&self) -> u64 {
+        self.switch_changes
+    }
+
+    pub fn set_by_hand(&mut self, track: &Track, places: &TracksidePlaces<usize>) {
+        if self.is_by_hand {
+            return;
+        }
+        self.is_by_hand = true;
+        self.dispatcher = None;
+        for train in self.trains.values_mut() {
+            train.may_depart = false;
+            train.routes.clear();
+        }
+        // A shunting signal on a main track must not slow the trains that run past it.
+        self.is_run_past = track
+            .signals()
+            .iter()
+            .map(|signal| {
+                signal.kind == SignalKind::Shunting
+                    && track
+                        .speed_limits()
+                        .iter()
+                        .filter(|limit| {
+                            limit.segment == signal.segment
+                                && limit.start_distance <= signal.distance
+                                && signal.distance <= limit.end_distance
+                        })
+                        .map(|limit| limit.kilometres_per_hour)
+                        .min_by(f64::total_cmp)
+                        .is_some_and(|limit| limit > MAIN_TRACK_SPEED)
+            })
+            .collect();
+        self.ways = self.all_ways(track, places);
+        self.blocks = Vec::new();
+        self.choose_aspects(track, places);
+        self.is_order_changed = true;
+    }
+
+    /// To the other position. Missing for an unknown switch.
+    pub fn throw_switch(&mut self, node: NodeId) -> Option<SwitchPosition> {
+        let index = self.switch_index(node)?;
+        let position = match self.switches[index].position {
+            SwitchPosition::Through => SwitchPosition::Diverging,
+            SwitchPosition::Diverging => SwitchPosition::Through,
+        };
+        self.command_switch((index, position), false);
+        self.is_order_changed = true;
+        Some(position)
+    }
+
+    /// Whether this stretch of a path stands on the section of the switch.
+    pub fn is_on_switch(
+        &self,
+        node: NodeId,
+        path: &Path,
+        rear_distance: f64,
+        front_distance: f64,
+    ) -> bool {
+        self.switch_index(node).is_some_and(|index| {
+            self.sections.along_path(path).iter().any(|met| {
+                met.section == index
+                    && met.start_distance < front_distance
+                    && rear_distance < met.end_distance
+            })
+        })
     }
 
     pub fn routes(&self) -> impl Iterator<Item = RouteState> {
@@ -284,6 +381,9 @@ impl Interlocking {
     }
 
     pub fn may_depart(&self, id: TrainId) -> bool {
+        if self.is_by_hand {
+            return true;
+        }
         self.trains.get(&id).is_none_or(|train| train.may_depart)
     }
 
@@ -340,6 +440,9 @@ impl Interlocking {
 
     /// The train that keeps this one from its next route, and where along its path.
     pub fn waits_for(&self, id: TrainId) -> Option<(TrainId, f64)> {
+        if self.is_by_hand {
+            return None;
+        }
         let train = self.trains.get(&id).filter(|train| train.has_driver)?;
         // One that is in its way, though it has its route: it passed a closed signal.
         let held_end = train.held_sections().max().map_or(0, |last| last + 1);
@@ -420,8 +523,9 @@ impl Interlocking {
             {
                 followed.take_over(previous);
             }
-            if !train.has_driver() {
-                followed.has_driver = false;
+            followed.has_driver = train.has_driver();
+            // By hand, only what is under the train is ever held.
+            if !followed.has_driver || self.is_by_hand {
                 followed.may_depart = false;
                 followed.routes.clear();
             }
@@ -575,7 +679,7 @@ impl Interlocking {
             .path
             .destination
             .is_none_or(|end_distance| end_distance > train.front_distance + 1.0);
-        if train.may_depart || !train.has_driver || !has_way_to_go {
+        if self.is_by_hand || train.may_depart || !train.has_driver || !has_way_to_go {
             return;
         }
         let way = train.front_section + 1..train.first_section_after_protected_signal();
@@ -625,6 +729,7 @@ impl Interlocking {
     fn command_switch(&mut self, (switch, position): Branch, is_immediate: bool) {
         let state = &mut self.switches[switch];
         if state.position != position {
+            self.switch_changes += 1;
             state.position = position;
             state.moved_share = 1.0 - state.moved_share;
         }
@@ -698,6 +803,10 @@ impl Interlocking {
                     }
                 }
             }
+        }
+        // By hand, set once for good: no route ever changes it.
+        if self.is_by_hand {
+            is_run_past.clone_from(&self.is_run_past);
         }
         (section_states, is_route_locked, is_run_past)
     }
@@ -871,10 +980,16 @@ impl Interlocking {
             }
             let exit = directed_segment.exit();
             let met_switch = Cell::new(None);
-            let next_segment = self.sections.next_segment(track, exit, |switch| {
+            let position_of = |switch: usize| {
                 met_switch.set(Some(switch));
                 self.switches[switch].position
-            });
+            };
+            let next_segment = if self.is_by_hand {
+                self.sections
+                    .next_segment_trailing(track, exit, position_of)
+            } else {
+                self.sections.next_segment(track, exit, position_of)
+            };
             way.met_switches.extend(met_switch.get());
             let Some(next_segment) = next_segment else {
                 way.is_cut = !track.connected_ends(exit).is_empty();
@@ -947,6 +1062,7 @@ impl Interlocking {
             stopping_distance: way.stopping_distance,
             diverging_speed: way.diverging_speed,
             next_signal: way.next_signal,
+            track_ends: self.is_by_hand && way.next_signal.is_none() && !way.is_cut,
         };
         let mut is_held_for_it = false;
         let mut is_held_against_it = false;
@@ -957,7 +1073,10 @@ impl Interlocking {
             is_held_against_it |= state.is_held[usize::from(is_forward)];
         }
         let settings = &self.signals[signal];
-        if settings.kind == SignalKind::Block {
+        if self.is_by_hand {
+            // There is no train to protect it from, in either direction.
+            block.is_route_set = true;
+        } else if settings.kind == SignalKind::Block {
             block.is_route_set = !is_held_against_it
                 && !way.is_cut
                 && (is_held_for_it || settings.is_usual_direction);
@@ -1090,6 +1209,7 @@ fn does_rule_fit(
         && (rule.next.is_empty()
             || next_aspect.is_some_and(|next| rule.next.iter().any(|name| name == next)))
         && (!rule.next_is_short || is_next_short)
+        && (!rule.track_ends || block.track_ends)
         && rule.diverging_speed.is_none_or(|highest| {
             block
                 .diverging_speed

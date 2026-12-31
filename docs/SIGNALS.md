@@ -95,14 +95,15 @@ Limits of this version: a fouling point is not followed past the end of the shor
 
 ### Switches set by the player
 
-For the [career](PLAN.md#career). Not written yet. The signals, their aspects and the rules of the country stay the same: only what feeds them changes.
+For the [career](PLAN.md#career): `World::set_by_hand`, then `World::throw_switch`. The signals, their aspects and the rules of the country stay the same: only what feeds them changes.
 
 - **No route is asked.** A `ProtectedStop` or `Shunting` signal counts as set as long as its block leads somewhere, and so does a `Block` signal, in both directions of the track: there is no train to protect it from.
 - **A switch met from a branch is read as set for that branch.** Its speed counts too when it is the diverging one.
 - **An occupied block** then gives what the rules already say: sémaphore, or the white light of a shunting signal. Wagons can be reached at low speed without passing a closed carré.
-- **A block that ends at the end of the track** needs one more condition in the rules, to show an avertissement. Today it would be clear.
+- **A block that ends at the end of the track** shows an avertissement: the condition `track_ends` of the rules, which never holds in free drive.
+- **A shunting signal on a track above 40 km/h** is run past, for good: it says nothing to the trains of the line.
 - **A switch refuses to move** while a vehicle stands on its section, up to its fouling point. It is not locked for anything else.
-- **The path of the train** keeps the segments under it. The rest is made again when a switch on it moves, ahead and behind, since a train may be pushed back without changing cab.
+- **The path of the train** keeps the segments under it. The rest is made again when a switch on it moves, ahead and behind, since a train may be pushed back without changing cab. See `hand_path.rs`. A path then only ends where the track does.
 - **A switch moved between a signal and the train that has just passed it** changes the way without any warning. This is accepted: the player did it.
 
 ### On board

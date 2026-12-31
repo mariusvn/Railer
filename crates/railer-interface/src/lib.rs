@@ -2,6 +2,8 @@
 
 mod cab_label;
 mod cab_screens;
+mod career_panel;
+mod contract_report;
 mod debug_panel;
 mod driving_display;
 mod fast_forward;
@@ -9,7 +11,9 @@ mod launcher;
 mod line_map;
 mod loading_screen;
 mod main_menu;
+mod map_switches;
 mod next_trip;
+mod on_foot;
 mod options;
 mod pause_menu;
 mod photo_mode;
@@ -38,6 +42,7 @@ use winit::window::Window;
 
 use cab_label::show_cab_label;
 use cab_screens::CabScreens;
+use contract_report::show_contract_report;
 use debug_panel::{DEBUG_TITLE, DebugPanel};
 use driving_display::{display_height, show_driving_display};
 use fast_forward::show_fast_forward;
@@ -45,6 +50,7 @@ pub use launcher::Launcher;
 use loading_screen::show_loading_screen;
 use main_menu::MainMenu;
 use next_trip::show_trip_notice;
+use on_foot::show_on_foot;
 use options::Options;
 use pause_menu::show_pause_menu;
 use photo_mode::show_photo_mode;
@@ -329,9 +335,13 @@ impl Interface {
                         }
                         Screen::SafetyStop => show_safety_message(ui.ctx(), state, &mut commands),
                         Screen::Report => {
-                            if let Some(finished) = state.shown_report() {
-                                let has_company = state.company.is_some();
-                                show_trip_report(ui.ctx(), finished, has_company, &mut commands);
+                            let contract = state
+                                .shown_contract
+                                .and_then(|index| state.simulation.contracts.done.get(index));
+                            if let Some(contract) = contract {
+                                show_contract_report(ui.ctx(), contract, &mut commands);
+                            } else if let Some(finished) = state.shown_report() {
+                                show_trip_report(ui.ctx(), finished, &mut commands);
                             }
                         }
                         _ => {}
@@ -383,7 +393,9 @@ impl Interface {
         self.traffic_map.close();
         let status_top = screen.bottom() - STATUS_BAR_HEIGHT;
         // It has nothing to show without a trip.
-        let has_display = state.is_driving_display_open() && state.simulation.trip().is_some();
+        let has_display = state.is_driving_display_open()
+            && !state.is_on_foot()
+            && state.simulation.trip().is_some();
         let display_top = if has_display {
             status_top - display_height(screen.width(), &state.simulation)
         } else {
@@ -421,6 +433,11 @@ impl Interface {
             alert_rect = show_saved_notice(context, display_top, alert_rect, state).or(alert_rect);
         }
         show_train_messages(context, display_top, alert_rect, state);
+        if state.screen == Screen::Driving {
+            let view = Rect::from_min_max(screen.min, pos2(screen.right(), display_top));
+            let bottom = alert_rect.map_or(display_top, |alert| alert.top());
+            show_on_foot(context, view, bottom, state);
+        }
 
         let mut view_top = screen.top();
         if let Some(edited) = state.editor.as_ref().filter(|editor| editor.is_testing()) {

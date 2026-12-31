@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+Companies and saves of 0.1.0 cannot be read.
+
+- The career is now done by hand: the player sets each switch on the map, while the train runs too, and the train goes where they lead. No other train, no timetable, no waiting. Free drive keeps the traffic and the automatic ways.
+- The map shows the way of the train by the present switches, the names of the tracks, and the wagons in the colour of their contract.
+- Contracts name their wagons and their track, and are handed in on the map. Passenger ones have no timetable.
+- The load is damaged by hard and emergency braking, shocks, and curves taken too fast. It sets the pay, never under 10 %.
+- On foot: leave the cab, walk, couple and uncouple by hand.
+- Numbers on the wagons, and a sign at each track of the yards.
+- The yard of the Prés-d'Arènes, in Montpellier, is joined to the line.
+
 ## 0.1.0 - 2026-12-31
 
 A version to try the work in progress, more than a real release. **Everything is still being developed**: the line, the trains, the career and its prices. Nothing is in its final state.

@@ -6,7 +6,6 @@ use railer_sim::format::read_file;
 use railer_sim::format::track::TrackFile;
 use railer_sim::format::vehicle::VehicleFile;
 use railer_sim::format::yard::{SidingId, YardFile};
-use railer_sim::mission::{MissionBook, MissionKind};
 use railer_sim::track::{Direction, Path, Track, TrackPosition};
 use railer_sim::train::{DrivenBy, Handling, StartState, Train, TrainId, TrainStart};
 use railer_sim::world::World;
@@ -87,44 +86,4 @@ fn every_siding_leads_to_every_other_one() {
             );
         }
     }
-}
-
-#[test]
-fn wagons_are_moved_in_their_yard_and_along_the_line() {
-    let (track, yard) = read_route("avignon_narbonne");
-    let mut world = World::new(Track::new(&track).unwrap());
-    let (locomotive, wagon) = (vehicle("bb26000"), vehicle("eaos_wagon"));
-    for (number, entry) in (2..).zip(&yard.standing_trains) {
-        let mut sidings = yard.sidings.iter();
-        let siding = sidings.find(|siding| siding.id == entry.siding).unwrap();
-        let end_distance = siding.start_distance + entry.distance + 4.0 * wagon.shape.length;
-        assert!(end_distance <= siding.end_distance, "{}", siding.name);
-        let front = TrackPosition {
-            segment: siding.segment,
-            distance: end_distance,
-        };
-        let wagons = train_at(&world, front, &[&wagon; 4]);
-        world.add_standing_train(TrainId(number), wagons);
-    }
-
-    let mut platforms = track.platforms.iter();
-    let nimes = platforms.find(|platform| platform.station == "Nîmes");
-    let nimes = nimes.unwrap();
-    let front = TrackPosition {
-        segment: nimes.segment,
-        distance: nimes.end_distance - 5.0,
-    };
-    let train = train_at(&world, front, &[&locomotive]);
-    world.trains.insert(PLAYER, train);
-    let offers = MissionBook::default().offers(&world, None, Some(&yard), Some(PLAYER), &[]);
-    let titles: Vec<&str> = offers.iter().map(|offer| offer.title.as_str()).collect();
-    assert!((4..=12).contains(&offers.len()), "{titles:?}");
-    assert!(offers.is_sorted_by(|a, b| a.empty_metres <= b.empty_metres));
-    assert!(
-        offers[..2]
-            .iter()
-            .all(|offer| matches!(offer.kind, MissionKind::Wagons { from, .. } if from.0 <= 2))
-    );
-    assert!(offers[0].metres < 1000.0, "{titles:?}");
-    assert!(offers[1].metres > 10_000.0, "{titles:?}");
 }

@@ -17,6 +17,9 @@ const PADDING: f32 = 10.0;
 
 /// `top` is that of the 3D view.
 pub fn show_fast_forward(context: &Context, top: f32, state: &GameState) {
+    if state.company.is_some() {
+        return;
+    }
     let simulation = &state.simulation;
     let (title, hint) = if simulation.is_fast_forwarding() {
         let key = key_text(state, Action::FastForward);

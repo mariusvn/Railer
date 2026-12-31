@@ -3,13 +3,24 @@
 
 use crate::format::vehicle::CouplerSettings;
 use crate::train::{Train, Vehicle};
-use crate::world::{STEP_SECONDS, World};
+use crate::world::{Event, STEP_SECONDS, World};
 
 /// Share of the damping that would stop a coupler from bouncing at all. Estimated.
 const COUPLER_DAMPING_RATIO: f64 = 0.3;
+/// Metres per second, below which reaching the end of the track is not told.
+const SLOWEST_HIT: f64 = 0.1;
+/// Metres away from the end of the track, after which it may be hit again.
+const HIT_RELEASE_GAP: f64 = 0.5;
 
 pub fn step(world: &mut World) {
-    for train in world.trains.values_mut() {
+    let is_by_hand = world.signalling.is_by_hand();
+    let World {
+        trains,
+        events,
+        trains_at_track_end,
+        ..
+    } = world;
+    for (&id, train) in trains {
         let path_length = train.body_path().length();
         let Train { vehicles, .. } = train;
         for index in 1..vehicles.len() {
@@ -19,7 +30,8 @@ pub fn step(world: &mut World) {
         }
 
         let mut pull_from_ahead = 0.0;
-        for vehicle in vehicles {
+        let mut hit_speed: Option<f64> = None;
+        for vehicle in vehicles.iter_mut() {
             let moving_mass = vehicle.moving_mass();
             let net_force = vehicle.driving_force + pull_from_ahead - vehicle.rear_coupler_force;
             pull_from_ahead = vehicle.rear_coupler_force;
@@ -33,8 +45,28 @@ pub fn step(world: &mut World) {
             let next_front_distance = vehicle.front_distance + vehicle.speed * STEP_SECONDS;
             vehicle.front_distance = next_front_distance.clamp(vehicle.shape.length, path_length);
             if vehicle.front_distance != next_front_distance {
+                hit_speed = Some(vehicle.speed.abs().max(hit_speed.unwrap_or(0.0)));
                 vehicle.speed = 0.0;
             }
+        }
+
+        if !is_by_hand {
+            continue;
+        }
+        // By hand, a path only ends where the track does.
+        let is_at_end = vehicles
+            .first()
+            .is_some_and(|first| first.front_distance > path_length - HIT_RELEASE_GAP)
+            || vehicles
+                .last()
+                .is_some_and(|last| last.front_distance - last.shape.length < HIT_RELEASE_GAP);
+        if !is_at_end {
+            trains_at_track_end.remove(&id);
+        } else if let Some(speed) = hit_speed
+            && speed > SLOWEST_HIT
+            && trains_at_track_end.insert(id)
+        {
+            events.push(Event::TrackEndHit { train: id, speed });
         }
     }
 }

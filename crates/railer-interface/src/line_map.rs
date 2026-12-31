@@ -432,6 +432,8 @@ pub(super) struct MapVehicle {
     /// Ends where the nose starts, for one that has a nose.
     pub body: Vec<DVec2>,
     pub nose_tip: Option<DVec2>,
+    /// Instead of that of the train.
+    pub colour: Option<Color32>,
 }
 
 /// What the player just did on the map of the trains.
@@ -440,6 +442,8 @@ pub(super) struct TrafficMapInput {
     pub clicked_train: Option<usize>,
     /// Of a click that is not on a train.
     pub clicked: Option<Pos2>,
+    /// Of any click, on a train or not.
+    pub clicked_anywhere: Option<Pos2>,
     /// The station whose name or dot was clicked, seen from far.
     pub clicked_station: Option<String>,
     /// Of the pointer over the map, when it does not drag it.
@@ -487,6 +491,9 @@ pub(super) fn show_traffic_line_map(
         clicked: response
             .interact_pointer_pos()
             .filter(|_| response.clicked() && clicked_train.is_none()),
+        clicked_anywhere: response
+            .interact_pointer_pos()
+            .filter(|_| response.clicked()),
         hovered: response.hover_pos().filter(|_| !response.dragged()),
     }
 }
@@ -903,12 +910,13 @@ fn draw_line_map(
             clicked_position.map_or(f32::INFINITY, |position| position.distance(middle));
         for vehicle in &train.vehicles {
             let body = screen_line(&vehicle.body);
+            let colour = vehicle.colour.unwrap_or(train.colour);
             if let (Some(tip), Some(&nose_start)) = (vehicle.nose_tip, body.last()) {
                 let tip = view.to_screen(rect, tip);
                 let side = (tip - nose_start).normalized().rot90() * (width / 2.0);
                 painter.add(Shape::convex_polygon(
                     vec![tip, nose_start + side, nose_start - side],
-                    train.colour,
+                    colour,
                     Stroke::NONE,
                 ));
             }
@@ -918,7 +926,7 @@ fn draw_line_map(
                     .map(|ends| distance_to_segment(position, ends[0], ends[1]))
                     .fold(distance, f32::min);
             }
-            painter.line(body, Stroke::new(width, train.colour));
+            painter.line(body, Stroke::new(width, colour));
         }
         if train.vehicles.is_empty() {
             let along = screen_direction(train.heading);
@@ -1020,7 +1028,7 @@ fn draw_line_map(
     (clicked_platform, clicked_train, response, clicked_station)
 }
 
-fn distance_to_segment(point: Pos2, start: Pos2, end: Pos2) -> f32 {
+pub(super) fn distance_to_segment(point: Pos2, start: Pos2, end: Pos2) -> f32 {
     let along = end - start;
     let progress =
         ((point - start).dot(along) / along.length_sq().max(f32::EPSILON)).clamp(0.0, 1.0);

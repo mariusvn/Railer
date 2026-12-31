@@ -227,7 +227,7 @@ mod tests {
         let mut settings = UserSettings::default();
         settings.sound.master_volume = 35;
         settings.frame_rate_limit = FrameRateLimit::FramesPerSecond(60);
-        settings.bind_key(Action::HighHorn, KeyCode::KeyH).unwrap();
+        settings.bind_key(Action::HighHorn, KeyCode::KeyI).unwrap();
         settings.write(&path).unwrap();
         settings.write(&path).unwrap();
         assert_eq!(UserSettings::read(&path).unwrap(), settings);
@@ -248,7 +248,7 @@ mod tests {
         assert_eq!(UserSettings::read(&path).unwrap(), settings);
 
         assert_eq!(
-            settings.bind_key(Action::Wipers, KeyCode::KeyH),
+            settings.bind_key(Action::Wipers, KeyCode::KeyI),
             Err("Horn, high tone")
         );
         assert!(settings.bind_key(Action::Wipers, FREE_CAMERA_KEY).is_err());

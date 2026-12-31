@@ -74,7 +74,11 @@ pub fn show_trip_notice(
     state: &GameState,
     commands: &mut Vec<PlayerCommand>,
 ) -> Option<Rect> {
-    state.current_trip.as_ref()?;
+    // A company has no timetable nor fast forward: only the buffers tell something.
+    let has_company = state.company.is_some();
+    if !has_company {
+        state.current_trip.as_ref()?;
+    }
     let simulation = &state.simulation;
     let train = simulation.player_train()?;
     let arrived = arrived_platform(state).filter(|_| !state.panels.traffic_map);
@@ -82,7 +86,8 @@ pub fn show_trip_notice(
         .arrived_siding()
         .filter(|_| !state.panels.traffic_map);
     // A shunting trip that is over waits for nothing.
-    let is_waiting = train.speed().abs() < MOVING_SPEED
+    let is_waiting = !has_company
+        && train.speed().abs() < MOVING_SPEED
         && !simulation.may_depart()
         && simulation.arrived_siding().is_none();
     // Fast forward says what it does itself.
@@ -119,6 +124,8 @@ pub fn show_trip_notice(
             String::new(),
             PlayerCommand::CancelTrip,
         )
+    } else if has_company {
+        return None;
     } else if let Some(train_before) = train_before {
         (
             "Signal closed".to_owned(),

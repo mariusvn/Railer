@@ -79,6 +79,9 @@ pub struct Rule {
     /// The next block is too short to stop in from the speed of the line.
     #[serde(default)]
     pub next_is_short: bool,
+    /// The block ends at the end of the track. Only told when the switches are set by hand.
+    #[serde(default)]
+    pub track_ends: bool,
     /// Kilometres per hour. The route takes the diverging branch of a switch, limited to this speed
     /// at most.
     #[serde(default)]
@@ -118,6 +121,7 @@ impl Rule {
             && self.block.is_none()
             && self.next.is_empty()
             && !self.next_is_short
+            && !self.track_ends
             && self.diverging_speed.is_none()
             && self.shows_reduced_speed.is_none()
     }

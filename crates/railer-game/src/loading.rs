@@ -14,6 +14,7 @@ use railer_play::trip_request::TripRequest;
 use railer_renderer::{Renderer, StaticMeshGroup};
 use railer_scenery::terrain::Terrain;
 use railer_sim::day_traffic::DayTraffic;
+use railer_sim::format::services::ServicesFile;
 use railer_sim::track::Track;
 use railer_sim::trip::Trip;
 use railer_sim::world::World;
@@ -48,6 +49,8 @@ pub struct Loading {
     is_company: bool,
     /// Another world is made when this one cannot be resumed.
     pub is_resumed_company: bool,
+    /// Of the new world of a company, for its first contract.
+    pub first_services: Option<ServicesFile>,
     /// Set once a saved trip has started.
     pub resumed_view: Option<View>,
     pub route_name: String,
@@ -177,6 +180,7 @@ impl Loading {
             train_name: company_name.unwrap_or_else(|| request.train.clone()),
             is_company,
             is_resumed_company,
+            first_services: None,
             trip_name: String::new(),
             credits: String::new(),
             track_step,
@@ -487,8 +491,8 @@ impl Loading {
         match self.resumed.take() {
             Some(saved) => self.resume_trip(*saved, &content, state)?,
             None if self.is_company => {
-                let day = self.day_traffic.take().map(|day| *day);
-                state.start_company_world(&content, day);
+                state.start_company_world(&content);
+                self.first_services.clone_from(&content.traffic);
                 state.look_at_map(content.start_places[0]);
             }
             None => self.start_new_trip(&content, state)?,
@@ -565,13 +569,12 @@ impl Loading {
             content.track.clone(),
             self.day_traffic.take().map(|day| *day),
             content.yard.clone(),
+            content.traffic.clone(),
             &content.saved_trains,
             content.consists.clone(),
         )?;
         state.scene.weather = saved.weather;
         state.rain = saved.rain;
-        // Those that the company has are skipped.
-        state.paid_mission_count = 0;
         if let Some(company) = &state.company {
             if company.save_count != saved.company_save_count {
                 log::warn!(

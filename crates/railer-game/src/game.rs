@@ -7,10 +7,11 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, ensure};
 use glam::{DVec2, DVec3, Vec3};
+use railer_sim::contracts::{ContractId, ContractOffer};
 use railer_sim::format::route::RouteFile;
 use railer_sim::format::shop::ShopItem;
-use railer_sim::format::track::PlatformId;
 use railer_sim::format::track::TrackFile;
+use railer_sim::format::track::{NodeId, PlatformId};
 use railer_sim::level_crossing::LevelCrossing;
 use railer_sim::mission::{FinishedMission, MissionId, MissionOffer};
 use railer_sim::next_trip::PlannedTrip;
@@ -26,6 +27,7 @@ pub use crate::company::{LauncherPage, OwnedTrain, ShopOffer, Transition};
 use crate::debug::DebugCommand;
 use crate::driving::{CabFade, LeverMemory, PendingCabChange};
 use crate::loading::{LateTrack, Loading, LoadingError, report_slow_step};
+use crate::on_foot::FootAction;
 use crate::photo::{PhotoMode, PhotoValues};
 use railer_editor::Editor;
 use railer_editor::view::{EditorAction, TOP_FIELD_OF_VIEW};
@@ -46,6 +48,7 @@ use railer_play::streaming::{Streaming, Viewer, Way};
 use railer_play::trip_request::{
     DEFAULT_START_TIME, HandlingChoice, TripRequest, format_clock_time, parse_clock_time,
 };
+use railer_play::yard_signs::WagonNumbers;
 use railer_renderer::level_crossings::{crossing_id, flash_level, place_level_crossings};
 use railer_renderer::night::{Darkness, lit_object};
 use railer_renderer::photo_file::PhotoWriter;
@@ -126,6 +129,11 @@ pub enum PlayerCommand {
     CancelTrip,
     TakeMission(MissionOffer),
     GiveUpMission(MissionId),
+    /// A click on a switch of the map.
+    ThrowSwitch(NodeId),
+    TakeContract(ContractOffer),
+    HandInContract(ContractId),
+    GiveUpContract(ContractId),
     CloseReport,
     /// Closes the reports and opens the map on the contracts.
     NextMission,
@@ -149,6 +157,10 @@ pub enum PlayerCommand {
     /// The id of an item of the shop.
     Buy(String),
     BoardTrain(TrainId),
+    LeaveCab,
+    EnterCab,
+    CoupleByHand,
+    UncoupleByHand,
     Unstuck,
     Debug(DebugCommand),
 }
@@ -212,8 +224,8 @@ pub struct GameState {
     pub launcher_page: LauncherPage,
     /// What the company can buy.
     pub(crate) shop: Vec<ShopItem>,
-    /// In `missions.done`: those whose pay the company has.
-    pub(crate) paid_mission_count: usize,
+    /// In `contracts.done`: the one whose report shows.
+    pub shown_contract: Option<usize>,
     pub simulation: Simulation,
     pub loaded_route: Option<LoadedRoute>,
     pub loading: Option<Loading>,
@@ -234,6 +246,7 @@ pub struct GameState {
     pub photo: Option<PhotoMode>,
     pub photo_writer: PhotoWriter,
     pub signal_scenery: SignalScenery,
+    wagon_numbers: WagonNumbers,
     /// The trip whose track has its level crossings.
     crossings_trip: Option<u32>,
     /// Kept when it is over, for its results.
@@ -284,7 +297,7 @@ impl GameState {
             companies: Vec::new(),
             launcher_page: LauncherPage::Home,
             shop: Vec::new(),
-            paid_mission_count: 0,
+            shown_contract: None,
             simulation: Simulation::new(no_track),
             loaded_route: None,
             loading: None,
@@ -299,6 +312,7 @@ impl GameState {
             photo: None,
             photo_writer: PhotoWriter::new(),
             signal_scenery: SignalScenery::default(),
+            wagon_numbers: WagonNumbers::default(),
             crossings_trip: None,
             fast_run: None,
             streamed_cut_count: 0,
@@ -370,7 +384,6 @@ impl GameState {
         for action in self.input.triggered_actions(&self.settings) {
             // Behind a menu, the keys of the train do nothing.
             let is_driving = self.screen == Screen::Driving && self.cab_fade.is_none();
-            // The pause menu also cancels the wait for a departure.
             if (is_driving && self.jump.is_none() || action == Action::PauseMenu)
                 && let Err(error) = self.press(action)
             {
@@ -399,7 +412,8 @@ impl GameState {
         self.advance_cab_fade(elapsed, renderer);
         self.advance_jump(renderer);
         if self.screen == Screen::Driving && self.jump.is_none() {
-            self.move_held_controls(elapsed, self.cab_fade.is_some());
+            let is_away = self.cab_fade.is_some() || self.is_on_foot();
+            self.move_held_controls(elapsed, is_away);
             self.use_cab_pointer(renderer.window_size());
         }
         self.simulation.world.traffic.viewer = Some(self.scene.camera.position);
@@ -411,9 +425,6 @@ impl GameState {
         if self.simulation.take_cab_change() {
             self.follow_mission_cab_change(renderer);
         }
-        if self.settle_contracts() {
-            self.save_company_or_log();
-        }
         self.save_at_stops();
         if self.screen == Screen::Driving && self.jump.is_none() {
             self.follow_driving_screen();
@@ -424,6 +435,7 @@ impl GameState {
         self.place_level_crossings();
         self.advance_fast_run(frame_time, renderer);
         let placed_vehicles = self.update_view(elapsed);
+        self.wagon_numbers.load_missing(renderer);
         renderer.choose_profile(
             self.screen != Screen::Editor && self.is_cab_shown(),
             self.scene.direction_to_sun.y < DUSK_SUN_HEIGHT,
@@ -535,6 +547,12 @@ impl GameState {
             |place| streaming.map_or(1.0, |streaming| streaming.sky_openness(place)),
             instances,
             lamps,
+        );
+        self.wagon_numbers.add_instances(
+            &placed_vehicles,
+            &self.simulation,
+            camera_position,
+            instances,
         );
         let crossings = &self.simulation.world.level_crossings;
         let step_progress = self.simulation.step_progress();
@@ -1073,6 +1091,18 @@ impl GameState {
                 self.give_up_mission(id);
                 Ok(())
             }
+            PlayerCommand::ThrowSwitch(node) => self
+                .throw_switch(node)
+                .inspect_err(|error| self.show_refusal(error)),
+            PlayerCommand::TakeContract(offer) => self
+                .take_contract(&offer, renderer)
+                .inspect_err(|error| self.show_refusal(error)),
+            PlayerCommand::HandInContract(id) => self
+                .hand_in_contract(id)
+                .inspect_err(|error| self.show_refusal(error)),
+            PlayerCommand::GiveUpContract(id) => self
+                .give_up_contract(id)
+                .inspect_err(|error| self.show_refusal(error)),
             PlayerCommand::CloseReport => self.show_screen(Screen::Driving),
             PlayerCommand::NextMission => {
                 self.simulation.close_all_reports();
@@ -1109,6 +1139,16 @@ impl GameState {
             PlayerCommand::BoardTrain(train) => self
                 .board_train(train, renderer)
                 .inspect_err(|error| self.show_refusal(error)),
+            PlayerCommand::LeaveCab => self.leave_cab(),
+            PlayerCommand::EnterCab => {
+                self.act_on_foot(|action| matches!(action, FootAction::EnterCab { .. }))
+            }
+            PlayerCommand::CoupleByHand => {
+                self.act_on_foot(|action| matches!(action, FootAction::Couple { .. }))
+            }
+            PlayerCommand::UncoupleByHand => {
+                self.act_on_foot(|action| matches!(action, FootAction::Uncouple { .. }))
+            }
             PlayerCommand::Unstuck => self
                 .unstuck(renderer)
                 .inspect_err(|error| self.show_refusal(error)),
@@ -1120,6 +1160,13 @@ impl GameState {
                 Ok(())
             }
         }
+    }
+
+    /// Only in a company: in free driving, the dispatcher sets them.
+    pub fn throw_switch(&mut self, node: NodeId) -> anyhow::Result<()> {
+        ensure!(self.company.is_some(), "Only with a company");
+        self.simulation.throw_switch(node)?;
+        Ok(())
     }
 
     /// The one of the current view. Without a cab model, the cab view shows no gauge of its own.
@@ -1190,7 +1237,8 @@ impl GameState {
                 "the safety systems have not stopped the train"
             ),
             Screen::Report => ensure!(
-                self.has_train_or_world() && !self.simulation.missions.done.is_empty(),
+                self.has_train_or_world()
+                    && (self.shown_contract.is_some() || !self.simulation.missions.done.is_empty()),
                 "no mission has ended yet"
             ),
             Screen::Photo => {
@@ -1222,6 +1270,9 @@ impl GameState {
                 }
             }
         }
+        if screen != Screen::Report {
+            self.shown_contract = None;
+        }
         // Leaving a report for the trip goes through those that wait behind it first.
         if screen == Screen::Driving
             && self.screen == Screen::Report
@@ -1241,9 +1292,6 @@ impl GameState {
 
     /// Of the pause menu, which is also the way out of the other screens.
     pub fn toggle_pause_menu(&mut self) -> anyhow::Result<()> {
-        if self.cancel_departure() {
-            return Ok(());
-        }
         match self.screen {
             Screen::Driving => self.show_screen(Screen::PauseMenu),
             Screen::PauseMenu | Screen::SafetyStop | Screen::Report => {
@@ -1316,6 +1364,7 @@ impl GameState {
         };
         let start = Instant::now();
         let is_ready = loading.advance(self, renderer);
+        let first_services = loading.first_services.take();
         if is_ready {
             let step = Instant::now();
             self.load_cab(renderer);
@@ -1327,8 +1376,8 @@ impl GameState {
             report_slow_step("the signals", step);
             self.screen = Screen::Driving;
             if let Some(view) = loading.resumed_view {
-                // The free camera was somewhere that is not saved.
-                if view != View::Free {
+                // Neither the free camera nor a walker is saved: on foot, the trip starts in the cab.
+                if !matches!(view, View::Free | View::OnFoot) {
                     self.cameras.select(view);
                 }
                 // So that the player is not caught moving.
@@ -1338,6 +1387,9 @@ impl GameState {
                 self.cameras.select(View::Free);
                 self.screen = Screen::Driving;
                 self.panels.traffic_map = true;
+            }
+            if let Some(services) = first_services {
+                self.start_first_contract(&services, renderer);
             }
             // Nothing has happened yet at the stop where it stands.
             self.last_automatic_save = self.current_stop();
@@ -1399,6 +1451,7 @@ impl GameState {
         self.leave_company();
         self.simulation.remove_all_trains();
         self.current_trip = None;
+        self.shown_contract = None;
         self.fast_run = None;
         self.cab_fade = None;
         self.levers = LeverMemory::default();

@@ -5,6 +5,8 @@ use egui::{Align2, CornerRadius, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2
 use railer_sim::mission::{Mission, MissionKind};
 use railer_sim::track::PathPlatform;
 
+use super::career_panel::contract_colour;
+use super::contract_report::cause_text;
 use super::driving_display::format_distance;
 use super::money_text;
 use super::next_trip::{arrived_platform, short_time, track_name};
@@ -105,23 +107,69 @@ pub fn show_status_bar(ui: &Ui, rect: Rect, state: &GameState, commands: &mut Ve
         pos2(stop_left, rect.top() + 1.0),
         pos2(right.max(stop_left), rect.bottom()),
     );
+    if state.company.is_some() {
+        show_contract(ui, stop_rect, state);
+        return;
+    }
     if state.simulation.player_train().is_none() {
         show_text_within(ui, stop_rect, "Choose a contract on the map", DARK.text);
         return;
     }
     let missions = &state.simulation.missions;
-    // A free trip is only the way there for the freight contracts.
+    // A free trip says less than the next stop.
     let shown_mission = missions
         .current
         .as_ref()
-        .filter(|mission| !matches!(mission.kind, MissionKind::Free))
-        .or_else(|| missions.freight.first())
-        .or(missions.current.as_ref());
+        .filter(|mission| !matches!(mission.kind, MissionKind::Free));
     match shown_mission {
         Some(mission) => show_mission(ui, stop_rect, mission, state),
         None => {
             show_text_within(ui, stop_rect, &describe_next_stop(state), DARK.text);
         }
+    }
+}
+
+/// What is to be done now for the first contract of a company.
+fn show_contract(ui: &Ui, rect: Rect, state: &GameState) {
+    let simulation = &state.simulation;
+    let accepted = &simulation.contracts.accepted;
+    let mut left = rect.left();
+    let show = |left: &mut f32, text: &str, colour| {
+        let rest = rect.with_min_x(left.min(rect.right()));
+        *left = show_text_within(ui, rest, text, colour).right() + GROUP_SPACING;
+    };
+    // First, so that it is never cut.
+    if let Some((_, loss)) = simulation.recent_losses().first() {
+        let percent = (loss.share * 100.0).max(1.0);
+        let text = format!("-{percent:.0} %  {}", cause_text(loss.cause));
+        show(&mut left, &text, DARK.danger);
+    }
+    let Some(contract) = accepted.first() else {
+        let key = key_text(state, Action::TrafficMap);
+        show(
+            &mut left,
+            &format!("Choose a contract on the map ({key})"),
+            DARK.text,
+        );
+        return;
+    };
+    let chip = Rect::from_center_size(pos2(left + 5.0, rect.center().y), vec2(10.0, 10.0));
+    ui.painter()
+        .rect_filled(chip, CornerRadius::ZERO, contract_colour(0));
+    left += 10.0 + KEY_SPACING;
+    show(
+        &mut left,
+        &simulation.contract_instruction(contract.id),
+        DARK.text,
+    );
+    let condition = format!("{:.0} %", contract.condition.share * 100.0);
+    show(&mut left, &condition, DARK.text);
+    if accepted.len() > 1 {
+        show(
+            &mut left,
+            &format!("+{} more", accepted.len() - 1),
+            DARK.muted,
+        );
     }
 }
 

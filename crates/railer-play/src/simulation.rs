@@ -5,31 +5,35 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, ensure};
+use anyhow::{Context, bail, ensure};
 use glam::{DVec3, Vec3};
-use railer_sim::day_traffic::{DayTraffic, LentStart, TrainMaker};
+use railer_sim::contracts::{ContractBook, ContractId, ContractOffer};
+use railer_sim::day_traffic::{DayTraffic, TrainMaker};
 use railer_sim::economy::Supply;
 use railer_sim::format::read_file;
+use railer_sim::format::services::ServicesFile;
 use railer_sim::format::signalling::SignallingFile;
 use railer_sim::format::track::{
-    NodeId, NodeKind, PlatformId, SegmentEnd, SegmentId, SignKind, SignalId, TrackFile,
+    NodeId, NodeKind, PlatformId, SegmentEnd, SegmentId, SignKind, SignalId, SignalKind,
+    SignalMount, TrackFile,
 };
 use railer_sim::format::train::TrainFile;
 use railer_sim::format::vehicle::{VehicleEnd, VehicleFile};
 use railer_sim::format::yard::{Siding, StandingTrainEntry, YardFile};
+use railer_sim::load_condition::ConditionLoss;
 use railer_sim::mission::{
     FinishedMission, MissionBook, MissionId, MissionKind, MissionOffer, MissionWay, way_of,
 };
 use railer_sim::next_trip::PlannedTrip;
 use railer_sim::route_choice::RouteAnswer;
-use railer_sim::signals::Signalling;
+use railer_sim::signals::{Signalling, SwitchPosition};
 use railer_sim::track::{Direction, Path as TrackPath, Track, TrackPose, TrackPosition};
 use railer_sim::traffic::TrainWait;
 use railer_sim::train::{
     BrakeHandle, DrivenBy, Reverser, SavedTrain, Start, StartState, Train, TrainId, TrainStart,
     Vehicle, VehicleId, VehiclePlacement,
 };
-use railer_sim::trip::{ShuntingPlace, StopAssessment, Trip};
+use railer_sim::trip::{PlatformCall, ShuntingPlace, StopAssessment, Trip};
 use railer_sim::world::{Event, STEP_SECONDS, World, adhesion_at};
 use railer_train::names::pipes::RELEASED_PIPE_BAR;
 use railer_train::names::{controls as control_names, values};
@@ -57,6 +61,8 @@ const FAST_FORWARD_SPEED: f64 = 60.0;
 const FAST_FORWARD_FRAME_BUDGET: Duration = Duration::from_millis(10);
 const FAST_FORWARD_STEPS_BETWEEN_CHECKS: u32 = 20;
 const SECONDS_BEFORE_DEPARTURE: f64 = 120.0;
+/// Simulated, during which a loss of the condition is shown.
+const RECENT_LOSS_SECONDS: f64 = 8.0;
 const STOP_REASON_DURATION: Duration = Duration::from_secs(3);
 /// Metres per second under which a train stands.
 const STANDING_SPEED: f64 = 0.05;
@@ -202,8 +208,14 @@ pub struct Simulation {
     is_train_lent: bool,
     /// Of the route: its sidings and what stands there.
     yard: Option<YardFile>,
-    /// What the player does and has done in this world.
+    /// In free driving, what the player does and has done in this world.
     pub missions: MissionBook,
+    /// The same for a company.
+    pub contracts: ContractBook,
+    /// Of the route, for the passenger contracts of a company.
+    services: Option<ServicesFile>,
+    /// Those that a company bought.
+    pub owned_vehicles: Vec<VehicleId>,
     /// `Mission::run_count` as last seen.
     mission_run_count: u32,
     /// In `missions.done`: the reports still to show, the oldest first.
@@ -263,6 +275,9 @@ impl Simulation {
             is_train_lent: false,
             yard: None,
             missions: MissionBook::default(),
+            contracts: ContractBook::default(),
+            services: None,
+            owned_vehicles: Vec::new(),
             mission_run_count: 0,
             due_reports: VecDeque::new(),
             is_cab_changed_by_mission: false,
@@ -334,6 +349,8 @@ impl Simulation {
         }
         self.vehicle_labels.clear();
         self.yard = None;
+        self.services = None;
+        self.owned_vehicles.clear();
         self.forget_missions();
     }
 
@@ -720,18 +737,21 @@ impl Simulation {
                 .collect(),
             rails: self.rails,
             missions: postcard::to_allocvec(&self.missions)?,
+            contracts: postcard::to_allocvec(&self.contracts)?,
         })
     }
 
     /// Goes on from a save, on its track. `day` and the vehicles of its trains were read from it
     /// beforehand, and every model of them must be there. Level crossings are left to the caller:
     /// add them, then call `World::restore_level_crossings`.
+    #[expect(clippy::too_many_arguments)]
     pub fn resume(
         &mut self,
         saved: SavedSimulation,
         track: Track,
         day: Option<DayTraffic>,
         yard: Option<YardFile>,
+        services: Option<ServicesFile>,
         trains: &BTreeMap<TrainId, Vec<LoadedVehicle>>,
         consists: BTreeMap<String, Vec<LoadedVehicle>>,
     ) -> anyhow::Result<()> {
@@ -747,6 +767,7 @@ impl Simulation {
             )
         };
         let missions: MissionBook = postcard::from_bytes(&saved.missions)?;
+        let contracts: ContractBook = postcard::from_bytes(&saved.contracts)?;
         let rules = signalling_rules(&track);
         let world =
             World::from_saved(track, rules, saved.world, &mut restore_train, &mut warnings)?;
@@ -768,6 +789,9 @@ impl Simulation {
         self.traffic_consists = consists;
         self.logged_removal_count = self.world.traffic.removed_trains.len();
         self.yard = yard;
+        self.services = services;
+        self.contracts = contracts;
+        self.owned_vehicles.clear();
         self.mission_run_count = missions
             .current
             .as_ref()
@@ -856,6 +880,7 @@ impl Simulation {
         destinations: &[PlatformId],
         stations_between: &[&str],
     ) -> anyhow::Result<PlannedTrip> {
+        ensure!(!self.is_company, "Not in a company");
         let id = self.player_train_id.context("there is no train to drive")?;
         self.world.plan_next_trip(
             id,
@@ -868,6 +893,7 @@ impl Simulation {
 
     /// The world goes on: same train, same clock.
     pub fn start_next_trip(&mut self, plan: PlannedTrip) -> anyhow::Result<()> {
+        ensure!(!self.is_company, "Not in a company");
         self.start_free_mission(Some(plan))?;
         self.follow_new_trip();
         Ok(())
@@ -875,7 +901,6 @@ impl Simulation {
 
     /// Without a plan, the trip that the train has already is the mission: the first one of a game.
     pub fn start_free_mission(&mut self, plan: Option<PlannedTrip>) -> anyhow::Result<()> {
-        ensure!(!self.is_train_lent, "Finish the service first");
         let id = self.player_train_id.context("there is no train to drive")?;
         let maximum_speed = self
             .maximum_speed_kilometres_per_hour
@@ -906,17 +931,12 @@ impl Simulation {
     }
 
     pub fn mission_offers(&self) -> Vec<MissionOffer> {
-        let mut offers = self.missions.offers(
+        self.missions.offers(
             &self.world,
             self.day_traffic.as_ref(),
-            self.yard.as_ref(),
-            // A lent train only runs its service.
-            self.player_train_id.filter(|_| !self.is_train_lent),
+            self.player_train_id,
             &self.consist_names(),
-        );
-        // In free driving, the player only drives the train that they chose.
-        offers.retain(|offer| self.is_company || offer.supply != Supply::LentTrain);
-        offers
+        )
     }
 
     /// When the next service leaves from the station of the player, however far that is.
@@ -930,23 +950,16 @@ impl Simulation {
     }
 
     pub fn take_mission(&mut self, offer: &MissionOffer) -> anyhow::Result<()> {
-        ensure!(!self.is_train_lent, "Finish the service first");
+        ensure!(!self.is_company, "Not in a company");
         let id = self.player_train_id.context("there is no train to drive")?;
         self.missions.take(
             &mut self.world,
             self.day_traffic.as_mut(),
-            self.yard.as_ref(),
             id,
             offer,
             self.handling,
         )?;
-        // A freight contract leaves the current mission as it was.
-        if !matches!(
-            offer.kind,
-            MissionKind::Wagons { .. } | MissionKind::Goods { .. }
-        ) {
-            self.mission_run_count = 0;
-        }
+        self.mission_run_count = 0;
         Ok(())
     }
 
@@ -964,8 +977,8 @@ impl Simulation {
 
     /// See `MissionBook::complete`. The one that the status bar shows.
     pub fn complete_mission(&mut self) -> anyhow::Result<()> {
-        let mission = self.missions.accepted().next();
-        let id = mission.context("There is no contract to finish")?.id;
+        let mission = self.missions.current.as_ref();
+        let id = mission.context("There is no service to finish")?.id;
         if self.current_mission_id() == Some(id) {
             self.mission_run_count = 0;
         }
@@ -978,7 +991,7 @@ impl Simulation {
         self.missions.current.as_ref().map(|mission| mission.id)
     }
 
-    /// The train stays where it is, without anything to follow. Freight contracts go on.
+    /// The train stays where it is, without anything to follow.
     pub fn cancel_trip(&mut self) {
         if let Some(id) = self.current_mission_id() {
             self.give_up_mission(id);
@@ -1022,6 +1035,7 @@ impl Simulation {
 
     fn forget_missions(&mut self) {
         self.missions = MissionBook::default();
+        self.contracts = ContractBook::default();
         self.mission_run_count = 0;
         self.due_reports.clear();
         self.is_cab_changed_by_mission = false;
@@ -1110,48 +1124,26 @@ impl Simulation {
     }
 
     fn is_on_siding(&self, train: &Train, siding: &Siding) -> bool {
+        self.is_on_stretch(
+            train,
+            siding.segment,
+            siding.start_distance,
+            siding.end_distance,
+        )
+    }
+
+    fn is_on_stretch(&self, train: &Train, segment: SegmentId, start: f64, end: f64) -> bool {
         train.vehicles.iter().any(|vehicle| {
             [0.0, 0.5, 1.0].iter().any(|share| {
                 let distance = vehicle.front_distance - share * vehicle.shape.length;
                 let (position, _) = train.body_path().locate(&self.world.track, distance);
-                position.segment == siding.segment
-                    && (siding.start_distance..=siding.end_distance).contains(&position.distance)
+                position.segment == segment && (start..=end).contains(&position.distance)
             })
         })
     }
 
-    /// Those that hold a wagon of an accepted freight contract, the player's train aside.
-    pub fn mission_trains(&self) -> Vec<TrainId> {
-        let contract_wagons: Vec<_> = self
-            .missions
-            .accepted()
-            .filter_map(|mission| match &mission.kind {
-                MissionKind::Wagons { wagons, .. } => Some(wagons),
-                _ => None,
-            })
-            .flatten()
-            .collect();
-        self.world
-            .trains
-            .iter()
-            .filter(|&(&id, train)| {
-                Some(id) != self.player_train_id
-                    && train
-                        .vehicles
-                        .iter()
-                        .any(|vehicle| vehicle.id.is_some_and(|id| contract_wagons.contains(&&id)))
-            })
-            .map(|(&id, _)| id)
-            .collect()
-    }
-
     pub fn way_of_mission(&self, kind: &MissionKind) -> Option<MissionWay> {
-        way_of(
-            &self.world,
-            self.day_traffic.as_ref(),
-            self.yard.as_ref(),
-            kind,
-        )
+        way_of(&self.world, self.day_traffic.as_ref(), kind)
     }
 
     /// Such as `4 Eaos wagons`.
@@ -1169,6 +1161,7 @@ impl Simulation {
 
     /// From where the player's train stands. `siding_index` counts in `sidings`.
     pub fn plan_shunting(&self, siding_index: usize) -> anyhow::Result<PlannedTrip> {
+        ensure!(!self.is_company, "Not in a company");
         let id = self.player_train_id.context("there is no train to drive")?;
         let siding = self
             .yard_sidings()
@@ -1193,6 +1186,9 @@ impl Simulation {
         waypoints: &[TrackPosition],
         target: TrackPosition,
     ) -> Option<RouteAnswer> {
+        if self.is_company {
+            return None;
+        }
         Some(
             self.world.route_to_point(
                 self.player_train_id?,
@@ -1354,9 +1350,8 @@ impl Simulation {
             is_service_brake_applied: false,
         };
         self.place_player_train(trip, request.front_distance, &vehicles, &start)?;
-        // They were for the train that this one replaces.
+        // It was for the train that this one replaces.
         self.missions.current = None;
-        self.missions.freight.clear();
         Ok(())
     }
 
@@ -1402,7 +1397,7 @@ impl Simulation {
     pub fn start_company_world(
         &mut self,
         yard: Option<&YardFile>,
-        day: Option<DayTraffic>,
+        services: Option<ServicesFile>,
         consists: BTreeMap<String, Vec<LoadedVehicle>>,
     ) {
         self.stop_traffic();
@@ -1414,66 +1409,178 @@ impl Simulation {
         self.remaining_seconds = 0.0;
         self.is_paused = false;
         self.news = SimulationNews::default();
-        // Before the traffic, whose dispatcher plans around them.
         if let Some(yard) = yard {
             self.place_standing_trains(yard, &consists);
         }
-        match day {
-            Some(day) => self.start_traffic(day, consists),
-            None => self.traffic_consists = consists,
-        }
+        self.traffic_consists = consists;
+        self.services = services;
+        self.world.set_by_hand();
     }
 
     pub fn is_train_lent(&self) -> bool {
         self.is_train_lent
     }
 
-    /// Its service is over and its reports are closed.
+    /// Its contract is over: it goes away.
     pub fn has_finished_lent_train(&self) -> bool {
-        self.is_train_lent && self.missions.current.is_none() && self.due_reports.is_empty()
+        self.is_train_lent
+            && !self
+                .contracts
+                .accepted
+                .iter()
+                .any(|contract| contract.supply == Supply::LentTrain)
     }
 
-    pub fn take_lent(&mut self, offer: &MissionOffer) -> anyhow::Result<()> {
-        let day = self.day_traffic.as_mut().context("there is no traffic")?;
-        self.missions.take_lent(&mut self.world, day, offer)?;
-        self.mission_run_count = 0;
-        Ok(())
+    /// Where a lent train can be made: a free platform of the first station, facing the second one,
+    /// on the usual track if possible.
+    pub fn lent_start(&self, consist: &str, stations: &[String]) -> anyhow::Result<(Trip, f64)> {
+        let length = self
+            .consist_length(consist)
+            .with_context(|| format!("no consist {consist:?}"))?;
+        let [first, second, ..] = stations else {
+            bail!("a passenger contract needs two stations");
+        };
+        let track = &self.world.track;
+        let platforms_of = |station: &str| {
+            let platforms = track.platforms().iter();
+            platforms
+                .filter(|platform| platform.station == station)
+                .collect::<Vec<_>>()
+        };
+        let destinations = platforms_of(second);
+        let mut ways = Vec::new();
+        for origin in platforms_of(first) {
+            let is_taken = self.world.trains.values().any(|train| {
+                self.is_on_stretch(
+                    train,
+                    origin.segment,
+                    origin.start_distance,
+                    origin.end_distance,
+                )
+            });
+            if is_taken {
+                continue;
+            }
+            for destination in &destinations {
+                let calls = [origin.id, destination.id].map(|platform| PlatformCall {
+                    platform,
+                    is_stop: true,
+                });
+                if let Ok(trip) = Trip::find(track, &calls, length)
+                    && let Some(front_distance) = trip.start_distance()
+                {
+                    ways.push((trip, front_distance));
+                }
+            }
+        }
+        ways.into_iter()
+            .min_by_key(|(trip, _)| {
+                (
+                    signals_against(track, &trip.path),
+                    trip.path.length() as u64,
+                )
+            })
+            .with_context(|| format!("No platform is free at {first}"))
     }
 
-    /// Missing while no platform is free for it.
-    pub fn lent_start(&self, departure: usize) -> Option<LentStart> {
-        self.day_traffic
-            .as_ref()?
-            .lent_start(&self.world, departure)
-    }
-
-    /// Makes the lent train at its platform, with the player in it.
-    pub fn start_lent_train(&mut self, start: LentStart, handling: Handling) -> anyhow::Result<()> {
+    /// Makes the lent train at its platform, with the player in it. The player must have left their
+    /// own train.
+    pub fn start_lent_train(
+        &mut self,
+        consist: &str,
+        (trip, front_distance): (Trip, f64),
+        handling: Handling,
+    ) -> anyhow::Result<()> {
+        ensure!(self.player_train_id.is_none(), "Leave your train first");
         let vehicles = self
             .traffic_consists
-            .get(&start.consist)
-            .with_context(|| format!("no consist {:?}", start.consist))?
+            .get(consist)
+            .with_context(|| format!("no consist {consist:?}"))?
             .clone();
-        let train_start = standing_start(StartState::Ready, handling);
-        self.place_player_train(start.trip, start.front_distance, &vehicles, &train_start)?;
-        let id = self.player_train_id.context("there is no train to drive")?;
-        // The way is only asked a few minutes before the departure.
-        self.world.cancel_trip(id);
-        self.world.traffic.kept_trains.insert(id);
-        let day = self.day_traffic.as_mut().context("there is no traffic")?;
-        if let Err(error) = self.missions.start_lent(&mut self.world, day, id, handling) {
-            self.remove_player_train();
-            return Err(error);
-        }
+        let start = standing_start(StartState::Ready, handling);
+        self.place_player_train(trip, front_distance, &vehicles, &start)?;
         self.is_train_lent = true;
         Ok(())
     }
 
-    /// Every mission at once, such as before the player leaves the train.
-    pub fn abandon_all(&mut self) {
-        let done_count = self.missions.done.len();
+    pub fn contract_offers(&self) -> Vec<ContractOffer> {
+        // A lent train is not the player's.
+        let player = self.player_train_id.filter(|_| !self.is_train_lent);
+        let consists = self.consist_names();
+        let consist = consists.first().filter(|_| player.is_some());
+        self.contracts.offers(
+            &self.world,
+            self.yard.as_ref(),
+            self.services.as_ref(),
+            player,
+            consist.map(String::as_str),
+        )
+    }
+
+    pub fn take_contract(&mut self, offer: &ContractOffer) -> anyhow::Result<ContractId> {
+        self.contracts.take(&self.world, self.yard.as_ref(), offer)
+    }
+
+    pub fn contract_missing(&self, id: ContractId) -> Vec<String> {
+        self.contracts
+            .missing(&self.world, self.yard.as_ref(), self.player_train_id, id)
+    }
+
+    pub fn contract_instruction(&self, id: ContractId) -> String {
+        self.contracts
+            .instruction(&self.world, self.yard.as_ref(), self.player_train_id, id)
+    }
+
+    pub fn hand_in_contract(&mut self, id: ContractId) -> anyhow::Result<()> {
+        self.contracts
+            .hand_in(&self.world, self.yard.as_ref(), self.player_train_id, id)
+    }
+
+    /// Its wagons go back where they were.
+    pub fn give_up_contract(&mut self, id: ContractId) -> anyhow::Result<()> {
+        self.move_wagons(|contracts, world, yard| contracts.give_up(world, yard, id))
+    }
+
+    /// For tests of the game: the first contract, as it is.
+    pub fn complete_contract(&mut self) -> anyhow::Result<()> {
+        let id = self.contracts.accepted.first();
+        let id = id.context("There is no contract to finish")?.id;
+        self.contracts.complete(&self.world, id);
+        Ok(())
+    }
+
+    pub fn throw_switch(&mut self, node: NodeId) -> anyhow::Result<SwitchPosition> {
+        self.world.throw_switch(node)
+    }
+
+    pub fn yard(&self) -> Option<&YardFile> {
+        self.yard.as_ref()
+    }
+
+    /// The losses of the last seconds, the newest first, with the title of their contract.
+    pub fn recent_losses(&self) -> Vec<(String, ConditionLoss)> {
+        let since = self.world.clock_seconds() - RECENT_LOSS_SECONDS;
+        let mut losses: Vec<(String, ConditionLoss)> = self
+            .contracts
+            .accepted
+            .iter()
+            .flat_map(|contract| {
+                let losses = contract.condition.losses.iter();
+                losses
+                    .filter(move |loss| loss.clock_seconds >= since)
+                    .map(|loss| (contract.title.clone(), loss.clone()))
+            })
+            .collect();
+        losses.sort_by(|first, second| second.1.clock_seconds.total_cmp(&first.1.clock_seconds));
+        losses
+    }
+
+    /// Changes which vehicles make up the trains: their names and models follow them.
+    fn move_wagons(
+        &mut self,
+        change: impl FnOnce(&mut ContractBook, &mut World, Option<&YardFile>) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
         self.release_buttons();
-        // Wagons of clients are cut off into new trains: their names and models follow them.
         let mut labels = HashMap::new();
         for (id, train) in &self.world.trains {
             if train.vehicles.iter().all(|vehicle| vehicle.id.is_some())
@@ -1483,12 +1590,7 @@ impl Simulation {
                 labels.extend(ids.zip(train_labels));
             }
         }
-        self.missions.abandon_all(
-            &mut self.world,
-            self.day_traffic.as_mut(),
-            self.yard.as_ref(),
-            self.player_train_id,
-        );
+        let result = change(&mut self.contracts, &mut self.world, self.yard.as_ref());
         for (&id, train) in &self.world.trains {
             let train_labels: Vec<VehicleLabel> = train
                 .vehicles
@@ -1505,9 +1607,51 @@ impl Simulation {
         }
         self.placed_train_count = self.placed_train_count.wrapping_add(1);
         self.follow_active_cab();
-        self.mission_run_count = 0;
-        self.due_reports
-            .extend(done_count..self.missions.done.len());
+        result
+    }
+
+    /// Uncouples from the player's train what they do not own, and puts it in a siding.
+    pub fn cut_off_client_wagons(&mut self) -> anyhow::Result<()> {
+        loop {
+            let Some(train) = self.player_train() else {
+                return Ok(());
+            };
+            let is_owned = |vehicle: &Vehicle| {
+                vehicle
+                    .id
+                    .is_some_and(|id| self.owned_vehicles.contains(&id))
+            };
+            let Some(last_of_a_part) = train
+                .vehicles
+                .windows(2)
+                .position(|pair| is_owned(&pair[0]) != is_owned(&pair[1]))
+            else {
+                return Ok(());
+            };
+            let known: Vec<TrainId> = self.world.trains.keys().copied().collect();
+            self.uncouple(last_of_a_part)?;
+            let cut: Vec<TrainId> = self
+                .world
+                .trains
+                .keys()
+                .copied()
+                .filter(|id| !known.contains(id))
+                .collect();
+            for id in cut {
+                if self.siding_of(id).is_some() {
+                    continue;
+                }
+                let length = self.world.trains.get(&id).map_or(0.0, Train::length);
+                // shortcut: with every siding full, they stay where they are.
+                let place = self
+                    .yard
+                    .as_ref()
+                    .and_then(|yard| self.world.free_place_ignoring(yard, length, false, &[id]));
+                if let Some((siding, front_distance)) = place {
+                    self.world.relocate_train(id, &siding, front_distance)?;
+                }
+            }
+        }
     }
 
     /// A depot track that is free and long enough.
@@ -1516,11 +1660,6 @@ impl Simulation {
             .as_ref()
             .and_then(|yard| self.world.free_place(yard, length, true))
             .context("No free track at the depot")
-    }
-
-    pub fn can_take_lent(&self, offer: &MissionOffer) -> anyhow::Result<()> {
-        let day = self.day_traffic.as_ref().context("there is no traffic")?;
-        self.missions.can_take_lent(&self.world, day, offer)
     }
 
     /// Where the player's train can be taken to, once it is this long: the depot, or else any
@@ -1537,10 +1676,20 @@ impl Simulation {
             .context("No free track at the depot")
     }
 
-    /// Without the wagons of clients, which `abandon_all` takes away.
-    pub fn abandoned_length(&self) -> anyhow::Result<f64> {
-        let id = self.player_train_id.context("there is no train to drive")?;
-        Ok(self.missions.abandoned_length(&self.world, id))
+    /// Of the player's train, without what they do not own.
+    pub fn owned_length(&self) -> f64 {
+        let vehicles = self
+            .player_train()
+            .into_iter()
+            .flat_map(|train| &train.vehicles);
+        vehicles
+            .filter(|vehicle| {
+                vehicle
+                    .id
+                    .is_some_and(|id| self.owned_vehicles.contains(&id))
+            })
+            .map(|vehicle| vehicle.shape.length)
+            .sum()
     }
 
     pub fn has_vehicle(&self, id: VehicleId) -> bool {
@@ -1648,9 +1797,7 @@ impl Simulation {
             .iter()
             .filter_map(|vehicle| vehicle.id)
             .collect();
-        self.missions
-            .owned_vehicles
-            .extend(vehicles.iter().copied());
+        self.owned_vehicles.extend(vehicles.iter().copied());
         Ok(vehicles)
     }
 
@@ -1663,7 +1810,7 @@ impl Simulation {
                 train.vehicles.iter().any(|vehicle| {
                     vehicle
                         .id
-                        .is_some_and(|id| self.missions.owned_vehicles.contains(&id))
+                        .is_some_and(|id| self.owned_vehicles.contains(&id))
                 })
             })
             .map(|(&id, _)| id)
@@ -1804,8 +1951,12 @@ impl Simulation {
             self.world.rail_adhesion = self.rails.adhesion();
             self.follow_breakers(false);
             self.world.step();
-            self.follow_traffic();
-            self.follow_missions();
+            if self.is_company {
+                self.contracts.follow(&self.world, self.player_train_id);
+            } else {
+                self.follow_traffic();
+                self.follow_missions();
+            }
             self.follow_breakers(true);
             if let Some(id) = self.player_train_id {
                 self.safety_watch.follow(&self.world, id);
@@ -1879,6 +2030,7 @@ impl Simulation {
 
     /// The error is for the player.
     pub fn start_fast_forward(&mut self) -> anyhow::Result<()> {
+        ensure!(!self.is_company, "Not in a company");
         if self.fast_forward.is_some() {
             return Ok(());
         }
@@ -2417,6 +2569,23 @@ fn light_at_end(
 
 /// Nothing when the track has no signals. Without its rules, a train runs as if there were none.
 // shortcut: every route is French, until the file of a route names its country.
+/// Signals of the path meant for the other direction: none or few on the usual track.
+fn signals_against(track: &Track, path: &TrackPath) -> usize {
+    path.segments()
+        .map(|run| {
+            let signals = track.signals().iter();
+            signals
+                .filter(|signal| {
+                    signal.segment == run.segment
+                        && signal.kind != SignalKind::Shunting
+                        && signal.mount != SignalMount::Right
+                        && Direction::from(signal.direction) != run.direction
+                })
+                .count()
+        })
+        .sum()
+}
+
 fn signalling_rules(track: &Track) -> Option<SignallingFile> {
     if track.signals().is_empty() {
         return None;
