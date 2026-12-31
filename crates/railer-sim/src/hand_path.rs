@@ -10,7 +10,8 @@ use crate::train::{Train, TrainId};
 use crate::world::World;
 
 /// Metres of path that a train with a driver keeps at each end, and one without.
-pub(crate) const DRIVEN_REACH: f64 = 8000.0;
+/// The driving display shows up to 10 km.
+pub(crate) const DRIVEN_REACH: f64 = 10_000.0;
 pub(crate) const STANDING_REACH: f64 = 1000.0;
 
 /// The way by the switches as they stand, from `position` in `direction`, at least `metres` long

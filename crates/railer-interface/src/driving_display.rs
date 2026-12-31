@@ -50,8 +50,9 @@ const SIGNAL_DISTANCE_SIZE: f32 = 26.0;
 /// Share of the scale of the air brake for a full service braking. The rest is the emergency.
 const FULL_SERVICE_SHARE: f64 = 0.8;
 
-/// Kilometres. A shorter trip gets a larger scale, chosen once so that nothing jumps.
-const LONGEST_VIEW: f64 = 6.0;
+/// Metres shown by a train that stands, and from `HIGHEST_LIMIT` on. In between, by its speed.
+const SHORTEST_VIEW: f64 = 2_000.0;
+const LONGEST_VIEW: f64 = 10_000.0;
 /// Of the curve of the speed to come.
 const PREDICTION: Color32 = Color32::from_rgb(0xf0, 0x7d, 0x28);
 /// Kilometres per hour, at the top of the lane of limits.
@@ -553,19 +554,16 @@ struct LineAhead<'a> {
 
 impl<'a> LineAhead<'a> {
     fn new(rect: Rect, simulation: &'a Simulation, trip: &'a Trip, front: f64) -> Self {
-        let trip_length = match (trip.stops.first(), trip.stops.last()) {
-            (Some(origin), Some(destination)) => destination.end_distance - origin.end_distance,
-            _ => trip
-                .shunting
-                .as_ref()
-                .map_or(trip.path.length(), |shunting| shunting.end_distance),
-        };
+        let speed = simulation
+            .player_train()
+            .map_or(0.0, |train| train.speed().abs() * 3.6);
+        let share = (speed / HIGHEST_LIMIT).min(1.0);
         Self {
             rect,
             simulation,
             trip,
             front,
-            length: (trip_length / 1000.0).ceil().clamp(1.0, LONGEST_VIEW) * 1000.0,
+            length: SHORTEST_VIEW + share * (LONGEST_VIEW - SHORTEST_VIEW),
         }
     }
 
@@ -790,15 +788,17 @@ impl<'a> LineAhead<'a> {
 
     fn show_ticks(&self, ui: &Ui) {
         let lane = self.lane(TICKS_LANE);
-        let tick_metres = if self.length <= 2000.0 { 500.0 } else { 1000.0 };
-        for index in 0..(self.length / tick_metres).round() as u32 {
+        let tick_metres = if self.length < 4000.0 { 500.0 } else { 1000.0 };
+        for index in 0..(self.length / tick_metres).ceil() as u32 {
             let distance = f64::from(index) * tick_metres;
             let x = self.x(self.front + distance);
             ui.painter()
                 .vline(x + 0.5, lane.y_range(), Stroke::new(1.0, DARK.border));
             let position = pos2(x + 5.0, lane.top() + LINE_HEIGHT / 2.0);
             let text = format!("{} km", distance / 1000.0);
-            show_text(ui, position, Align2::LEFT_CENTER, &text, DARK.muted);
+            if position.x + text_width(ui, &text) <= lane.right() {
+                show_text(ui, position, Align2::LEFT_CENTER, &text, DARK.muted);
+            }
         }
     }
 }
