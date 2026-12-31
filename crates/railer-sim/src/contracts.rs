@@ -16,7 +16,9 @@ use crate::format::yard::{Siding, SidingId, YardFile};
 use crate::load_condition::{
     Condition, CurveWatch, LossCause, Shaken, TrainWatch, shock_loss, side_force,
 };
+use crate::track::Track;
 use crate::train::{DoorState, Train, TrainId, Vehicle, VehicleId};
+use crate::trip::{PlatformCall, Trip};
 use crate::world::{Event, STANDSTILL_SPEED, World};
 
 /// Metres past the ends of a siding where wagons still count as being on it.
@@ -81,12 +83,18 @@ pub struct Contract {
     pub stops: Vec<ContractStop>,
     #[serde(skip)]
     curve: CurveWatch,
+    /// Whether `ContractStop::track` was looked for since the contract was taken or loaded.
+    #[serde(skip)]
+    has_tracks: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ContractStop {
     pub station: String,
     pub is_served: bool,
+    /// Where trains usually stop that way. Only advice: any platform of the station will do.
+    #[serde(skip)]
+    pub track: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -334,6 +342,7 @@ impl ContractBook {
                     .map(|station| ContractStop {
                         station: station.clone(),
                         is_served: false,
+                        track: None,
                     })
                     .collect();
                 economy::passenger_price(offer.metres, stops.len())
@@ -353,6 +362,7 @@ impl ContractBook {
             condition: Condition::default(),
             stops,
             curve: CurveWatch::default(),
+            has_tracks: false,
         });
         Ok(id)
     }
@@ -530,6 +540,15 @@ impl ContractBook {
         self.train_watches.retain(|id, _| shaken.contains_key(id));
 
         for contract in &mut self.accepted {
+            if !contract.has_tracks {
+                contract.has_tracks = true;
+                if let ContractKind::Passengers { stations, .. } = &contract.kind {
+                    let tracks = usual_tracks(&world.track, stations);
+                    for (stop, track) in contract.stops.iter_mut().zip(tracks.into_iter().skip(1)) {
+                        stop.track = track;
+                    }
+                }
+            }
             let mut shock: f64 = 0.0;
             let mut force: f64 = 0.0;
             for (&train_id, shaken) in &shaken {
@@ -622,7 +641,10 @@ impl ContractBook {
             }
             ContractKind::Passengers { .. } => contract.stops[first_left(&contract.stops)..]
                 .first()
-                .map_or(hand_in, |stop| format!("Next stop: {}", stop.station)),
+                .map_or(hand_in, |stop| match &stop.track {
+                    Some(track) => format!("Next stop: {}, track {track}", stop.station),
+                    None => format!("Next stop: {}", stop.station),
+                }),
         }
     }
 
@@ -632,6 +654,38 @@ impl ContractBook {
 }
 
 /// After the last one served: those before are missed.
+/// The track of each station on the usual way from the first one to the last.
+pub fn usual_tracks(track: &Track, stations: &[String]) -> Vec<Option<String>> {
+    let platforms = |station: Option<&String>| {
+        station.map_or_else(Vec::new, |station| platforms_of(track, station))
+    };
+    let (origins, destinations) = (platforms(stations.first()), platforms(stations.last()));
+    let best = origins
+        .iter()
+        .flat_map(|&origin| destinations.iter().map(move |&end| [origin, end]))
+        .filter_map(|ends| {
+            let calls = ends.map(|platform| PlatformCall {
+                platform,
+                is_stop: true,
+            });
+            Trip::find(track, &calls, 0.0).ok()
+        })
+        .min_by_key(|trip| trip.path.cost(track));
+    let met: Vec<_> = best
+        .iter()
+        .flat_map(|trip| &trip.platforms)
+        .filter_map(|met| track.platform(met.platform))
+        .collect();
+    stations
+        .iter()
+        .map(|station| {
+            met.iter()
+                .find(|platform| platform.station == *station)
+                .map(|platform| platform.track.clone())
+        })
+        .collect()
+}
+
 fn first_left(stops: &[ContractStop]) -> usize {
     stops
         .iter()

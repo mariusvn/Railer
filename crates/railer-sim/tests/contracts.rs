@@ -2,7 +2,7 @@
 
 use std::path::{Path as FilePath, PathBuf};
 
-use railer_sim::contracts::{ContractBook, ContractId, ContractKind};
+use railer_sim::contracts::{ContractBook, ContractId, ContractKind, usual_tracks};
 use railer_sim::format::read_file;
 use railer_sim::format::track::{SegmentId, TrackFile};
 use railer_sim::format::vehicle::VehicleFile;
@@ -245,4 +245,19 @@ fn no_curve_of_the_line_damages_at_its_speed_limit() {
         }
     }
     assert!(too_sharp.is_empty(), "{too_sharp:?}");
+}
+
+#[test]
+fn a_passenger_contract_tells_the_usual_tracks() {
+    let track_file: TrackFile = read_file(&content("routes/avignon_narbonne/track.ron")).unwrap();
+    let track = Track::new(&track_file).unwrap();
+    let mut stations: Vec<String> = ["Montpellier Saint-Roch", "Baillargues", "Lunel", "Nîmes"]
+        .map(str::to_owned)
+        .to_vec();
+    let there = usual_tracks(&track, &stations);
+    stations.reverse();
+    let back = usual_tracks(&track, &stations);
+    assert_eq!(there[1].as_deref(), Some("2"), "{there:?}");
+    assert_eq!(back[2].as_deref(), Some("1"), "{back:?}");
+    assert!(there.iter().chain(&back).all(Option::is_some));
 }

@@ -251,7 +251,11 @@ impl CareerPanel {
                 } else {
                     ("", STUDIO.text)
                 };
-                let line = format!("{}. {}{state}", stop_index + 1, stop.station);
+                let track = stop
+                    .track
+                    .as_ref()
+                    .map_or_else(String::new, |track| format!(", track {track}"));
+                let line = format!("{}. {}{track}{state}", stop_index + 1, stop.station);
                 show_line(ui, &line, colour);
             }
             let pay = contract_pay(contract.price, contract.supply, share);
