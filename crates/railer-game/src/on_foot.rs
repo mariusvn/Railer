@@ -86,9 +86,11 @@ impl GameState {
         let has_power = train.position(control_names::POWER).is_some();
         let has_brake = train.position(control_names::AIR_BRAKE).is_some();
         self.let_go_of_controls();
+        // All the rest stays as the driver left it.
+        let needs_brake = has_brake && !self.simulation.is_held_by_brakes();
         self.change_controls(ControlChange {
             power: has_power.then_some(0.0),
-            air_brake: has_brake.then_some(BrakeHandle::Emergency),
+            air_brake: needs_brake.then_some(BrakeHandle::Apply),
             ..Default::default()
         })?;
         self.cameras.walk(walker);

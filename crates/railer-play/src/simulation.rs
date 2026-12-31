@@ -1242,6 +1242,13 @@ impl Simulation {
         })
     }
 
+    /// Whether the player's train stays where it is without its driver.
+    pub fn is_held_by_brakes(&self) -> bool {
+        self.player_train().is_some_and(|train| {
+            train.controls().brake != BrakeHandle::Release && is_held_by_brakes(train)
+        })
+    }
+
     /// Of the body that holds the active cab of the player's train, facing the direction of travel.
     pub fn active_cab_body(&self, placed_vehicles: &[PlacedVehicle]) -> Option<TrackPose> {
         let train = self.player_train()?;
