@@ -2,6 +2,8 @@
 
 pub mod ai_driver;
 pub mod day_traffic;
+mod depot;
+pub mod economy;
 pub mod format;
 pub mod level_crossing;
 pub mod line_stations;
@@ -10,6 +12,7 @@ mod modules;
 pub mod next_trip;
 mod planning;
 mod planning_thread;
+pub mod route_choice;
 pub mod saved_world;
 pub mod signals;
 pub mod timetable;

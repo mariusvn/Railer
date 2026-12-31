@@ -2,10 +2,11 @@
 //! docs/ui-mockups/driving.html.
 
 use egui::{Align2, CornerRadius, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
-use railer_sim::mission::Mission;
+use railer_sim::mission::{Mission, MissionKind};
 use railer_sim::track::PathPlatform;
 
 use super::driving_display::format_distance;
+use super::money_text;
 use super::next_trip::{arrived_platform, short_time, track_name};
 use railer_game::game::{GameState, PlayerCommand};
 use railer_play::actions::{Action, key_label};
@@ -56,11 +57,7 @@ pub fn show_status_bar(ui: &Ui, rect: Rect, state: &GameState, commands: &mut Ve
     let groups = [
         vec![button("Menu", Action::PauseMenu, false)],
         vec![
-            button(
-                "Rendering time",
-                Action::RenderingTime,
-                panels.rendering_time,
-            ),
+            button("Debug panel", Action::RenderingTime, panels.rendering_time),
             button("Train forces", Action::TrainForces, panels.train_forces),
             button(
                 "Driving display",
@@ -92,6 +89,13 @@ pub fn show_status_bar(ui: &Ui, rect: Rect, state: &GameState, commands: &mut Ve
         right -= GROUP_SPACING - BUTTON_SPACING;
     }
 
+    if let Some(company) = &state.company {
+        let money = money_text(company.money);
+        let position = pos2(right, rect.center().y + 0.5);
+        show_text(ui, position, Align2::RIGHT_CENTER, &money, DARK.text);
+        right -= text_width(ui, &money) + GROUP_SPACING;
+    }
+
     let clock = state.clock_text();
     let left_center = rect.left_center() + vec2(PADDING_X, 0.5);
     show_text(ui, left_center, Align2::LEFT_CENTER, &clock, DARK.text);
@@ -101,7 +105,19 @@ pub fn show_status_bar(ui: &Ui, rect: Rect, state: &GameState, commands: &mut Ve
         pos2(stop_left, rect.top() + 1.0),
         pos2(right.max(stop_left), rect.bottom()),
     );
-    match state.simulation.missions.current.as_ref() {
+    if state.simulation.player_train().is_none() {
+        show_text_within(ui, stop_rect, "Choose a contract on the map", DARK.text);
+        return;
+    }
+    let missions = &state.simulation.missions;
+    // A free trip is only the way there for the freight contracts.
+    let shown_mission = missions
+        .current
+        .as_ref()
+        .filter(|mission| !matches!(mission.kind, MissionKind::Free))
+        .or_else(|| missions.freight.first())
+        .or(missions.current.as_ref());
+    match shown_mission {
         Some(mission) => show_mission(ui, stop_rect, mission, state),
         None => {
             show_text_within(ui, stop_rect, &describe_next_stop(state), DARK.text);
@@ -120,7 +136,7 @@ fn show_mission(ui: &Ui, rect: Rect, mission: &Mission, state: &GameState) {
         Some(departure) => format!("Mission: {}, departs {departure}", mission.title),
         None => format!("Mission: {}", mission.title),
     };
-    let Some(task) = simulation.missions.present_task(&simulation.world) else {
+    let Some(task) = simulation.missions.task_of(&simulation.world, mission.id) else {
         show_text_within(ui, rect, &title, DARK.text);
         return;
     };
@@ -148,8 +164,21 @@ fn show_mission(ui: &Ui, rect: Rect, mission: &Mission, state: &GameState) {
         String::new()
     };
 
+    let contract_count = simulation.missions.accepted().count();
+    let contracts = if contract_count > 1 {
+        format!("{contract_count} contracts")
+    } else {
+        String::new()
+    };
+    let contracts_width = if contracts.is_empty() {
+        0.0
+    } else {
+        text_width(ui, &contracts) + GROUP_SPACING
+    };
+
     // What to do now comes first: the title gives way when both do not fit.
-    let task_width = text_width(ui, &instruction) + KEY_SPACING + text_width(ui, &late);
+    let task_width =
+        contracts_width + text_width(ui, &instruction) + KEY_SPACING + text_width(ui, &late);
     let short_title =
         departure.map_or_else(String::new, |departure| format!("Departs {departure}"));
     let title = [title, short_title]
@@ -159,6 +188,10 @@ fn show_mission(ui: &Ui, rect: Rect, mission: &Mission, state: &GameState) {
     let mut left = rect.left();
     if !title.is_empty() {
         left = show_text_within(ui, rect, &title, DARK.text).right() + GROUP_SPACING;
+    }
+    if !contracts.is_empty() {
+        let rest = rect.with_min_x(left.min(rect.right()));
+        left = show_text_within(ui, rest, &contracts, DARK.muted).right() + GROUP_SPACING;
     }
     let rest = rect.with_min_x(left.min(rect.right()));
     let shown = show_text_within(ui, rest, &instruction, DARK.text);

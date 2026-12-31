@@ -2,6 +2,8 @@
 //! built on top.
 
 pub mod cab;
+mod company;
+pub mod debug;
 pub mod driving;
 mod editing;
 pub mod game;

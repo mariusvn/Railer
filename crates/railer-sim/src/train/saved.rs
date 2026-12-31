@@ -8,7 +8,7 @@ use railer_train::{CreatedVehicle, Start, StartState};
 use serde::{Deserialize, Serialize};
 
 use super::vehicle_systems::SavedSystems;
-use super::{MovingParts, Train, Vehicle};
+use super::{MovingParts, Train, Vehicle, VehicleId};
 use crate::format::vehicle::{VehicleEnd, VehicleFile};
 use crate::track::Path;
 
@@ -27,6 +27,7 @@ pub struct SavedTrain {
 
 #[derive(Deserialize, Serialize)]
 struct SavedVehicle {
+    id: Option<VehicleId>,
     start: Start,
     front_distance: f64,
     previous_front_distance: f64,
@@ -53,6 +54,7 @@ impl Train {
                 .vehicles
                 .iter()
                 .map(|vehicle| SavedVehicle {
+                    id: vehicle.id,
                     start: vehicle.start,
                     front_distance: vehicle.front_distance,
                     previous_front_distance: vehicle.previous_front_distance,
@@ -140,6 +142,7 @@ impl Train {
                     *pressure_bar = bar;
                 }
             }
+            vehicle.id = saved_vehicle.id;
             vehicle.previous_front_distance = saved_vehicle.previous_front_distance;
             vehicle.speed = saved_vehicle.speed;
             vehicle.driving_force = saved_vehicle.driving_force;

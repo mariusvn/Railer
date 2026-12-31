@@ -3,8 +3,9 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, ensure};
+use railer_sim::economy::Supply;
 use railer_sim::format::track::Side;
-use railer_sim::mission::MissionOffer;
+use railer_sim::mission::{MissionId, MissionOffer};
 use railer_sim::next_trip::PlannedTrip;
 use railer_sim::train::{BrakeHandle, DoorState, HornTone, Reverser, WiperSpeed};
 use railer_train::names::{controls as control_names, values as value_names};
@@ -22,15 +23,16 @@ const HELD_AMOUNT: f32 = 0.5;
 /// Held with the key of the line breaker, on the trains that have it.
 const LINE_BREAKER_CLOSE: &str = "line_breaker_close";
 /// To black, and as long to come back.
-const CAB_FADE_DURATION: Duration = Duration::from_millis(250);
+pub(crate) const CAB_FADE_DURATION: Duration = Duration::from_millis(250);
 
 pub(crate) struct CabFade {
-    elapsed: Duration,
+    pub(crate) elapsed: Duration,
     /// Done once the screen is black.
-    pending: Option<PendingCabChange>,
+    pub(crate) pending: Option<PendingCabChange>,
 }
 
-enum PendingCabChange {
+pub(crate) enum PendingCabChange {
+    LeaveLentTrain,
     ChangeCab,
     NextTrip(Box<PlannedTrip>),
 }
@@ -114,26 +116,21 @@ impl GameState {
             },
             Action::ChangeCab => return self.fade_to_other_cab(),
             Action::LineBreaker => return self.press_line_breaker(),
-            Action::NextTrip => {
-                ensure!(self.current_trip.is_some(), "no trip on a route is running");
-                self.panels.next_trip = !self.panels.next_trip;
-                self.panels.shunting = false;
-                return Ok(());
-            }
             Action::Shunting => {
                 ensure!(self.current_trip.is_some(), "no trip on a route is running");
                 self.panels.shunting = !self.panels.shunting;
-                self.panels.next_trip = false;
                 self.panels.traffic_map = false;
                 return Ok(());
             }
             Action::Couple => return self.couple(),
-            Action::TrafficMap => {
+            Action::NextTrip | Action::TrafficMap => {
+                let has_train = self.simulation.player_train().is_some();
                 ensure!(
-                    self.simulation.player_train().is_some(),
+                    has_train || self.company.is_some(),
                     "there is no train on the line"
                 );
-                self.panels.traffic_map = !self.panels.traffic_map;
+                // Without a train, there is nothing else to show.
+                self.panels.traffic_map = !self.panels.traffic_map || !has_train;
                 self.panels.shunting = false;
                 return Ok(());
             }
@@ -182,6 +179,16 @@ impl GameState {
                 return Ok(());
             }
             Action::PauseMenu => return self.toggle_pause_menu(),
+            Action::FastForward if self.simulation.is_fast_forwarding() => {
+                self.simulation.stop_fast_forward();
+                return Ok(());
+            }
+            Action::FastForward => {
+                return self
+                    .simulation
+                    .start_fast_forward()
+                    .inspect_err(|error| self.show_refusal(error));
+            }
             Action::IncreaseTraction
             | Action::IncreaseElectricBrake
             | Action::ApplyAirBrake
@@ -231,17 +238,22 @@ impl GameState {
 
     pub fn take_mission(&mut self, offer: &MissionOffer) -> anyhow::Result<()> {
         ensure!(self.current_trip.is_some(), "no trip on a route is running");
-        ensure!(self.cab_fade.is_none(), "a cab change is under way");
-        self.simulation
-            .take_mission(offer)
-            .inspect_err(|error| self.show_refusal(error))?;
-        self.panels.next_trip = false;
+        ensure!(
+            self.cab_fade.is_none() && self.jump.is_none(),
+            "a cab change is under way"
+        );
+        let result = if self.company.is_some() && offer.supply == Supply::LentTrain {
+            self.take_lent_mission(offer)
+        } else {
+            self.simulation.take_mission(offer)
+        };
+        result.inspect_err(|error| self.show_refusal(error))?;
         self.fast_run = None;
         Ok(())
     }
 
-    pub fn give_up_mission(&mut self) {
-        self.simulation.give_up_mission();
+    pub fn give_up_mission(&mut self, id: MissionId) {
+        self.simulation.give_up_mission(id);
         self.fast_run = None;
     }
 
@@ -259,6 +271,12 @@ impl GameState {
     /// With the fade of a cab change when the plan needs one.
     pub fn start_next_trip(&mut self, plan: PlannedTrip) -> anyhow::Result<()> {
         ensure!(self.cab_fade.is_none(), "a cab change is under way");
+        // Before any fade.
+        if self.simulation.is_train_lent() {
+            let error = anyhow::anyhow!("Finish the service first");
+            self.show_refusal(&error);
+            return Err(error);
+        }
         if !plan.needs_cab_change {
             self.simulation
                 .start_next_trip(plan)
@@ -326,7 +344,7 @@ impl GameState {
         Ok(())
     }
 
-    fn let_go_of_controls(&mut self) {
+    pub(crate) fn let_go_of_controls(&mut self) {
         self.move_held_controls(Duration::ZERO, true);
         self.release_cab_part();
     }
@@ -338,7 +356,7 @@ impl GameState {
         self.cameras.cut();
     }
 
-    fn sit_in_new_cab(&mut self, renderer: &mut Renderer) {
+    pub(crate) fn sit_in_new_cab(&mut self, renderer: &mut Renderer) {
         self.load_cab(renderer);
         self.levers = LeverMemory::default();
         // Only fails for angles out of reach.
@@ -355,6 +373,10 @@ impl GameState {
             && let Some(pending) = fade.pending.take()
         {
             let result = match pending {
+                PendingCabChange::LeaveLentTrain => {
+                    self.leave_lent_train();
+                    Ok(())
+                }
                 PendingCabChange::ChangeCab => self.change_cab(renderer),
                 PendingCabChange::NextTrip(plan) => {
                     self.start_next_trip_without_fade(*plan, renderer)

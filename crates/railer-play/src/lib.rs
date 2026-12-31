@@ -2,8 +2,10 @@
 //! the cameras, and the surroundings that load along the way.
 
 pub mod actions;
+pub mod allowed_speed;
 pub mod cameras;
 pub mod catalogue;
+pub mod company;
 pub mod fast_run;
 pub mod free_camera;
 pub mod input;

@@ -1,5 +1,5 @@
-//! The map of the trains on the line, over the whole window while the game goes on. Mockup:
-//! docs/ui-mockups/traffic-map.html.
+//! The map of the trains on the line, over the whole window while the game goes on, where the
+//! player also sets their route. Mockup: docs/ui-mockups/traffic-map.html.
 
 use std::sync::Arc;
 
@@ -10,34 +10,39 @@ use egui::{
 };
 use glam::DVec2;
 use railer_sim::ai_driver::DriverState;
-use railer_sim::track::Track;
+use railer_sim::format::vehicle::VehicleEnd;
+use railer_sim::track::{Path, Track, TrackPosition};
 use railer_sim::train::{Train, TrainId};
 use winit::keyboard::KeyCode;
 
-use super::line_map::{LineMap, MapTrain, MapView, show_traffic_line_map};
+use super::line_map::{LineMap, MapTrain, MapVehicle, MapView, flat, show_traffic_line_map};
+use super::money_text;
 use super::show_fixed_area;
 use super::status_bar::key_text;
-use railer_game::game::{GameState, PlayerCommand};
+use super::traffic_map_contracts::Contracts;
+use super::traffic_map_route::{RouteInput, RoutePlanner};
+use railer_game::game::{GameState, PlayerCommand, Screen, nearest_station};
 use railer_play::actions::Action;
 use railer_play::simulation::Simulation;
 use railer_play::trip_request::format_clock_time;
 use railer_widgets::style::{STUDIO, heading_font};
 use railer_widgets::widgets::{ButtonKind, show_button};
 
-const GAP_COLOR: Color32 = Color32::from_rgb(0x14, 0x14, 0x14);
-const SELECTED_ROW: Color32 = Color32::from_rgb(0x3a, 0x4a, 0x5c);
-const STRIPE: Color32 = Color32::from_rgb(0x2f, 0x2f, 0x2f);
+pub(super) const GAP_COLOR: Color32 = Color32::from_rgb(0x14, 0x14, 0x14);
+pub(super) const SELECTED_ROW: Color32 = Color32::from_rgb(0x3a, 0x4a, 0x5c);
+pub(super) const STRIPE: Color32 = Color32::from_rgb(0x2f, 0x2f, 0x2f);
 
 const TOP_BAR_HEIGHT: f32 = 32.0;
 pub const BOTTOM_BAR_HEIGHT: f32 = 26.0;
 const GAP: f32 = 2.0;
-const LIST_WIDTH: f32 = 400.0;
+const LIST_WIDTH: f32 = 300.0;
+const CONTRACTS_WIDTH: f32 = 400.0;
 const STOPS_HEIGHT: f32 = 228.0;
-const HEAD_HEIGHT: f32 = 24.0;
-const COLUMNS_HEIGHT: f32 = 22.0;
+pub(super) const HEAD_HEIGHT: f32 = 24.0;
+pub(super) const COLUMNS_HEIGHT: f32 = 22.0;
 const ROW_HEIGHT: f32 = 25.0;
-const CELL_PADDING: f32 = 8.0;
-const TEXT_SIZE: f32 = 13.0;
+pub(super) const CELL_PADDING: f32 = 8.0;
+pub(super) const TEXT_SIZE: f32 = 13.0;
 const BUTTON_HEIGHT: f32 = 24.0;
 
 const EXPECTED_COLUMN_WIDTH: f32 = 72.0;
@@ -60,9 +65,18 @@ const SORT_SECONDS: f64 = 5.0;
 /// Minutes from which a train is shown as late.
 const LATE_WARNING_MINUTES: i64 = 5;
 const FOLLOW_PIXELS_PER_METRE: f64 = 0.15;
-/// Between two points of the body of a train.
-const BODY_SPACING: f64 = 10.0;
+/// When the map opens: enough to see the switches around the train of the player.
+const OPENING_PIXELS_PER_METRE: f64 = 0.6;
+/// Between two points of the body of a vehicle.
+const BODY_SPACING: f64 = 5.0;
 const NOSE_LENGTH: f64 = 4.0;
+/// Between two vehicles, in metres, and never less than a pixel.
+const VEHICLE_GAP: f64 = 0.8;
+/// In pixels. A shorter train is a marker.
+const MARKER_LENGTH: f64 = 18.0;
+/// In pixels, from the pointer to the track it points at.
+const TRACK_POINT_DISTANCE: f64 = 12.0;
+pub(super) const MISSION_COLOR: Color32 = Color32::from_rgb(0xf4, 0x72, 0x30);
 
 #[derive(Default)]
 pub struct TrafficMap {
@@ -78,6 +92,10 @@ pub struct TrafficMap {
     pressed_key: Option<KeyCode>,
     /// Still down: its repeats are not for the train either.
     held_key: Option<KeyCode>,
+    route: RoutePlanner,
+    contracts: Contracts,
+    /// The key that would close the map, while there is no train to go back to.
+    locked_map_key: Option<KeyCode>,
 }
 
 /// What the list, the card and the map tell about one train.
@@ -128,7 +146,7 @@ fn late_text(minutes: Option<i64>) -> String {
 }
 
 /// Hours and minutes.
-fn time_text(seconds: f64) -> String {
+pub(super) fn time_text(seconds: f64) -> String {
     if !seconds.is_finite() {
         return "?".to_owned();
     }
@@ -169,9 +187,15 @@ impl TrafficMap {
                 | KeyCode::NumpadAdd
                 | KeyCode::NumpadSubtract
         );
+        let is_locked = self.locked_map_key == Some(key);
+        let is_take = matches!(key, KeyCode::Enter | KeyCode::NumpadEnter)
+            && self.contracts.has_selected_offer();
         let is_taken = is_pressed
             && self.is_open
-            && (key == KeyCode::Escape || is_for_map && self.view.is_focused);
+            && (key == KeyCode::Escape
+                || is_locked
+                || is_take
+                || is_for_map && self.view.is_focused);
         if is_taken {
             self.pressed_key = Some(key);
             self.held_key = Some(key);
@@ -185,9 +209,23 @@ impl TrafficMap {
         state: &GameState,
         commands: &mut Vec<PlayerCommand>,
     ) {
-        self.is_open = true;
+        let is_opening = !std::mem::replace(&mut self.is_open, true);
+        let has_train = state.simulation.player_train().is_some();
+        self.locked_map_key = state
+            .settings
+            .key(Action::TrafficMap)
+            .filter(|_| !has_train);
         match self.pressed_key.take() {
-            Some(KeyCode::Escape) => commands.push(PlayerCommand::Press(Action::TrafficMap)),
+            Some(KeyCode::Escape) => {
+                if !self.route.cancel() && !self.contracts.clear_selection() {
+                    commands.push(if has_train {
+                        PlayerCommand::Press(Action::TrafficMap)
+                    } else {
+                        PlayerCommand::ShowScreen(Screen::PauseMenu)
+                    });
+                }
+            }
+            Some(KeyCode::Enter | KeyCode::NumpadEnter) => self.contracts.ask_take(),
             Some(KeyCode::KeyF) => self.view.request_fit(),
             Some(KeyCode::Equal | KeyCode::NumpadAdd) => self.view.zoom_at_centre(1.5),
             Some(KeyCode::Minus | KeyCode::NumpadSubtract) => self.view.zoom_at_centre(1.0 / 1.5),
@@ -201,6 +239,8 @@ impl TrafficMap {
             // launcher does if opening the map ever stutters.
             self.line = Some((Arc::clone(track), LineMap::new(track)));
             self.view = MapView::default();
+            self.route = RoutePlanner::default();
+            self.contracts = Contracts::default();
         }
 
         let mut summaries: Vec<Summary> = simulation
@@ -211,6 +251,10 @@ impl TrafficMap {
             .collect();
         self.sort(context.input(|input| input.time), &mut summaries);
         let player = simulation.player_train_id();
+        if is_opening && let Some(train) = summaries.iter().find(|summary| summary.is_player) {
+            self.view.centre_on(train.middle, OPENING_PIXELS_PER_METRE);
+            self.contracts.show_those_for_train(state);
+        }
         let chosen = self
             .chosen
             .filter(|chosen| summaries.iter().any(|summary| summary.id == *chosen))
@@ -228,23 +272,34 @@ impl TrafficMap {
                 pos2(screen.right(), bottom.top() - GAP),
             );
             let list = middle.with_max_x(middle.left() + LIST_WIDTH);
-            let centre = middle.with_min_x(list.right() + GAP);
+            let contracts = middle.with_min_x(middle.right() - CONTRACTS_WIDTH);
+            let centre = middle
+                .with_min_x(list.right() + GAP)
+                .with_max_x(contracts.left() - GAP);
             let stops = centre.with_min_y(centre.bottom() - STOPS_HEIGHT);
-            let viewer = centre.with_max_y(stops.top() - GAP);
+            let viewer = if chosen.is_some() {
+                centre.with_max_y(stops.top() - GAP)
+            } else {
+                centre
+            };
 
             self.show_top_bar(ui, top, state, &summaries, commands);
             if let Some(clicked) = show_list(ui, list, &summaries, chosen) {
                 self.chosen = Some(clicked);
             }
-            self.show_map(ui, viewer, simulation, &summaries, chosen);
+            // Before the map, which draws the way of the pointed contract.
+            if let Some((_, map)) = &self.line {
+                self.contracts.show(ui, contracts, state, map, commands);
+            }
+            let input = self.show_map(ui, viewer, simulation, &summaries, chosen);
             let chosen_summary = summaries.iter().find(|summary| Some(summary.id) == chosen);
             if let Some(summary) = chosen_summary {
                 show_card(ui, viewer, simulation, summary);
                 show_stops(ui, stops, simulation, summary);
-            } else {
-                ui.painter()
-                    .rect_filled(stops, CornerRadius::ZERO, STUDIO.window);
             }
+            // After the card, so that the popup is above it.
+            self.route
+                .show(ui, viewer, &self.view, simulation, input, commands);
 
             ui.painter()
                 .rect_filled(bottom, CornerRadius::ZERO, STUDIO.caption);
@@ -252,7 +307,7 @@ impl TrafficMap {
                 ui,
                 pos2(bottom.left() + CELL_PADDING, bottom.center().y),
                 Align2::LEFT_CENTER,
-                "The game goes on while this map is open.",
+                self.route.hint(),
                 STUDIO.muted,
             );
         });
@@ -301,13 +356,23 @@ impl TrafficMap {
             "Trains on the line",
             STUDIO.text,
         );
-        text(
+        let clock = text(
             ui,
             pos2(title.right() + 6.0, bar.center().y),
             Align2::LEFT_CENTER,
             &time_text(state.simulation.world.clock_seconds()),
             STUDIO.text,
         );
+        if let Some(company) = &state.company {
+            let owner = format!("{}, {}", company.name, money_text(company.money));
+            bold_text(
+                ui,
+                pos2(clock.right() + 24.0, bar.center().y),
+                Align2::LEFT_CENTER,
+                &owner,
+                STUDIO.text,
+            );
+        }
 
         let button = |right: f32, width: f32| {
             Rect::from_min_size(
@@ -315,25 +380,35 @@ impl TrafficMap {
                 vec2(width, BUTTON_HEIGHT),
             )
         };
-        let close = button(bar.right() - CELL_PADDING, 72.0);
-        if show_button(ui, close, "close map", "", ButtonKind::Normal, &STUDIO) {
-            commands.push(PlayerCommand::Press(Action::TrafficMap));
+        // Without a train, there is nothing to go back to.
+        let has_close = state.simulation.player_train().is_some();
+        let follow_right = if has_close {
+            let close = button(bar.right() - CELL_PADDING, 72.0);
+            if show_button(ui, close, "close map", "", ButtonKind::Normal, &STUDIO) {
+                commands.push(PlayerCommand::Press(Action::TrafficMap));
+            }
+            let label = text(
+                ui,
+                pos2(close.left() + CELL_PADDING, close.center().y),
+                Align2::LEFT_CENTER,
+                "Close",
+                STUDIO.text,
+            );
+            text(
+                ui,
+                pos2(label.right() + 5.0, close.center().y),
+                Align2::LEFT_CENTER,
+                &key_text(state, Action::TrafficMap),
+                STUDIO.muted,
+            );
+            close.left() - 6.0
+        } else {
+            bar.right() - CELL_PADDING
+        };
+        let follow = button(follow_right, 112.0);
+        if !has_close {
+            return;
         }
-        let label = text(
-            ui,
-            pos2(close.left() + CELL_PADDING, close.center().y),
-            Align2::LEFT_CENTER,
-            "Close",
-            STUDIO.text,
-        );
-        text(
-            ui,
-            pos2(label.right() + 5.0, close.center().y),
-            Align2::LEFT_CENTER,
-            &key_text(state, Action::TrafficMap),
-            STUDIO.muted,
-        );
-        let follow = button(close.left() - 6.0, 112.0);
         if show_button(
             ui,
             follow,
@@ -348,6 +423,7 @@ impl TrafficMap {
         }
     }
 
+    /// Returns where the pointer is over the map, and where a click may set the route.
     fn show_map(
         &mut self,
         ui: &mut Ui,
@@ -355,62 +431,165 @@ impl TrafficMap {
         simulation: &Simulation,
         summaries: &[Summary],
         chosen: Option<TrainId>,
-    ) {
+    ) -> RouteInput {
         let Some((track, map)) = &self.line else {
-            return;
+            return RouteInput::default();
         };
+        let mission_trains = simulation.mission_trains();
         // The chosen train and that of the player are never hidden by another one.
         let mut drawn: Vec<&Summary> = summaries.iter().collect();
         drawn.sort_by_key(|summary| {
             if Some(summary.id) == chosen {
+                3
+            } else if summary.is_player {
                 2
             } else {
-                u8::from(summary.is_player)
+                u8::from(mission_trains.contains(&summary.id))
             }
         });
+        let pixels_per_metre = self.view.pixels_per_metre();
         let trains: Vec<MapTrain> = drawn
             .iter()
             .filter_map(|summary| {
                 let train = simulation.world.trains.get(&summary.id)?;
                 let colour = if summary.is_player {
                     STUDIO.accent
+                } else if mission_trains.contains(&summary.id) {
+                    MISSION_COLOR
                 } else if summary.is_late() || summary.is_waiting {
                     STUDIO.warning
                 } else {
                     STUDIO.text
                 };
-                Some(map_train(track, train, colour, Some(summary.id) == chosen))
+                let is_chosen = Some(summary.id) == chosen;
+                Some(map_train(track, train, pixels_per_metre, colour, is_chosen))
             })
             .collect();
-        if let Some(index) = show_traffic_line_map(ui, rect, map, &mut self.view, &trains) {
-            self.chosen = Some(drawn[index].id);
+        let (route, contracts) = (&self.route, &self.contracts);
+        let input =
+            show_traffic_line_map(ui, rect, map, &mut self.view, &trains, |painter, view| {
+                route.draw(painter, rect, view, simulation);
+                contracts.draw_way(painter, rect, view, simulation);
+                contracts.draw_badges(painter, rect, view);
+            });
+
+        let view = &self.view;
+        let nearest = |pointer: Pos2| {
+            let reach = TRACK_POINT_DISTANCE / view.pixels_per_metre();
+            map.nearest_position(view.to_world(rect, pointer), reach)
+        };
+        let clicked_place = input.clicked.and_then(|pointer| {
+            let badge = self.contracts.badge_at(rect, view, pointer);
+            let station = input
+                .clicked_station
+                .as_deref()
+                .filter(|station| self.contracts.has_offers_from(station));
+            badge.or(station).map(str::to_owned)
+        });
+        let mut clicked = input
+            .clicked
+            .filter(|_| clicked_place.is_none())
+            .and_then(nearest);
+        if let Some(index) = input.clicked_train {
+            let id = drawn[index].id;
+            self.chosen = Some(id);
+            let wagons = simulation.world.trains.get(&id);
+            clicked = wagons
+                .filter(|train| !train.has_driver())
+                .map(|train| middle_position(track, train));
+        }
+        let pointed = input
+            .hovered
+            .filter(|&pointer| self.contracts.badge_at(rect, view, pointer).is_none())
+            .and_then(nearest);
+        if let Some(place) = clicked_place {
+            self.contracts.toggle_place(place);
+        }
+        RouteInput {
+            pointer: input.hovered,
+            pointed,
+            clicked,
         }
     }
 }
 
 fn flat_position(track: &Track, train: &Train, distance: f64) -> DVec2 {
-    let position = train.travel_path().pose_at(track, distance).position;
-    DVec2::new(position.x, position.z)
+    flat(train.travel_path().pose_at(track, distance).position)
 }
 
-fn map_train(track: &Track, train: &Train, colour: Color32, is_chosen: bool) -> MapTrain {
+fn middle_position(track: &Track, train: &Train) -> TrackPosition {
+    let middle = (train.front_distance() + train.rear_distance()) / 2.0;
+    train.travel_path().locate(track, middle).0
+}
+
+/// Points of a path from one distance to another, in either direction.
+pub(super) fn body_points(track: &Track, path: &Path, from: f64, to: f64) -> Vec<DVec2> {
+    let step_count = ((to - from).abs() / BODY_SPACING).ceil().max(1.0) as usize;
+    (0..=step_count)
+        .map(|step| from + (to - from) * step as f64 / step_count as f64)
+        .map(|distance| flat(path.pose_at(track, distance).position))
+        .collect()
+}
+
+fn map_train(
+    track: &Track,
+    train: &Train,
+    pixels_per_metre: f64,
+    colour: Color32,
+    is_chosen: bool,
+) -> MapTrain {
     let (rear, front) = (train.rear_distance(), train.front_distance());
-    let length = front - rear;
     let middle = (front + rear) / 2.0;
-    let nose_start = front - NOSE_LENGTH.min(length / 2.0);
-    let step_count = ((nose_start - rear) / BODY_SPACING).ceil().max(1.0) as usize;
     let at = |distance: f64| flat_position(track, train, distance);
+    let is_long = (front - rear) * pixels_per_metre >= MARKER_LENGTH;
     MapTrain {
-        body: (0..=step_count)
-            .map(|step| at(rear + (nose_start - rear) * step as f64 / step_count as f64))
-            .collect(),
-        front: at(front),
+        vehicles: if is_long {
+            map_vehicles(track, train, pixels_per_metre)
+        } else {
+            Vec::new()
+        },
         middle: at(middle),
         heading: (at(middle + 1.0) - at(middle - 1.0)).normalize_or_zero(),
-        length,
+        has_driver: train.has_driver(),
         colour,
         is_chosen,
     }
+}
+
+fn map_vehicles(track: &Track, train: &Train, pixels_per_metre: f64) -> Vec<MapVehicle> {
+    let path = train.body_path();
+    let half_gap = VEHICLE_GAP.max(1.0 / pixels_per_metre) / 2.0;
+    let is_front_leading = train.leading_end() == VehicleEnd::Front;
+    let leading_index = if is_front_leading {
+        0
+    } else {
+        train.vehicles.len() - 1
+    };
+    train
+        .vehicles
+        .iter()
+        .enumerate()
+        .map(|(index, vehicle)| {
+            let front = vehicle.front_distance - half_gap;
+            let rear = vehicle.front_distance - vehicle.shape.length + half_gap;
+            if index != leading_index || !train.has_driver() || vehicle.cabs.is_empty() {
+                return MapVehicle {
+                    body: body_points(track, path, rear, front),
+                    nose_tip: None,
+                };
+            }
+            let nose = NOSE_LENGTH.min((front - rear) / 2.0);
+            let (tip, nose_start, tail) = if is_front_leading {
+                (front, front - nose, rear)
+            } else {
+                (rear, rear + nose, front)
+            };
+            MapVehicle {
+                body: body_points(track, path, tail, nose_start),
+                nose_tip: Some(flat(path.pose_at(track, tip).position)),
+            }
+        })
+        .collect()
 }
 
 /// The stop where the train stands, if it stands at one of its trip.
@@ -456,8 +635,16 @@ fn station_and_track(simulation: &Simulation, id: TrainId, stop: usize) -> Optio
     Some((&platform.station, &platform.track))
 }
 
-fn train_name(simulation: &Simulation, id: TrainId) -> String {
+pub(super) fn train_name(simulation: &Simulation, id: TrainId) -> String {
     if Some(id) != simulation.player_train_id() {
+        let is_wagons = simulation
+            .world
+            .trains
+            .get(&id)
+            .is_some_and(|train| !train.has_driver());
+        if is_wagons {
+            return format!("Wagons, {}", simulation.describe_train(id));
+        }
         let service = simulation.day_traffic().and_then(|day| day.trains.get(&id));
         return service.map_or_else(|| format!("Train {}", id.0), |train| train.name.clone());
     }
@@ -516,7 +703,7 @@ fn summarise(simulation: &Simulation, id: TrainId, train: &Train) -> Summary {
         planned: next_stop.and_then(|stop| planned_arrival(simulation, id, stop)),
         expected: next_stop.and_then(|stop| expected_arrival(simulation, id, stop)),
         is_standing,
-        is_waiting: is_standing && simulation.world.train_wait(id).is_some(),
+        is_waiting: is_standing && simulation.train_wait(id).is_some(),
         middle: flat_position(
             &simulation.world.track,
             train,
@@ -565,19 +752,62 @@ fn wait_text(simulation: &Simulation, summary: &Summary) -> Option<String> {
     if !summary.is_standing {
         return None;
     }
-    let wait = simulation.world.train_wait(summary.id)?;
+    let wait = simulation.train_wait(summary.id)?;
     let name = if Some(wait.waits_for) == simulation.player_train_id() {
         "your train".to_owned()
     } else {
         train_name(simulation, wait.waits_for)
     };
-    Some(match wait.platform {
+    let sentence = match wait.platform {
         Some((station, track)) => format!("Waits for {name} to leave track {track} of {station}."),
         None => format!("Waits for {name}."),
+    };
+    Some(match whereabouts(simulation, wait.waits_for) {
+        Some(whereabouts) => format!("{sentence} {whereabouts}"),
+        None => sentence,
     })
 }
 
-fn bold_font() -> FontId {
+/// What another train does now: several have the same name but for their time.
+fn whereabouts(simulation: &Simulation, id: TrainId) -> Option<String> {
+    if Some(id) == simulation.player_train_id() {
+        return None;
+    }
+    let world = &simulation.world;
+    let train = world.trains.get(&id)?;
+    let departure = world
+        .ai_drivers
+        .get(&id)
+        .filter(|driver| driver.state() == DriverState::WaitingToDepart)
+        .and_then(|driver| {
+            let stop = standing_stop(simulation, id, train)?;
+            let seconds = (*driver.departure_times.get(stop)?)?;
+            let (station, _) = station_and_track(simulation, id, stop)?;
+            (seconds > world.clock_seconds())
+                .then(|| format!("It leaves {station} at {}.", time_text(seconds)))
+        });
+    departure.or_else(|| {
+        let pose = train
+            .travel_path()
+            .pose_at(&world.track, train.front_distance());
+        let station = nearest_station(&world.track, pose.position);
+        Some(format!("It is near {station}."))
+    })
+}
+
+/// Which train goes before that of the player, held at a signal.
+pub(super) fn train_before_player(simulation: &Simulation) -> Option<String> {
+    let player = simulation.player_train_id()?;
+    let first = simulation.train_wait(player)?.waits_for;
+    if first == player {
+        return None;
+    }
+    let name = train_name(simulation, first);
+    let whereabouts = whereabouts(simulation, first)?;
+    Some(format!("{name} goes first. {whereabouts}"))
+}
+
+pub(super) fn bold_font() -> FontId {
     FontId::new(TEXT_SIZE, heading_font().family)
 }
 
@@ -593,7 +823,7 @@ fn bold_text(ui: &Ui, position: Pos2, anchor: Align2, content: &str, colour: Col
 
 /// On one line, cut with an ellipsis, in the middle of the height of the cell.
 /// Returns the right end of the text.
-fn cut_text(ui: &Ui, cell: Rect, content: &str, font: FontId, colour: Color32) -> f32 {
+pub(super) fn cut_text(ui: &Ui, cell: Rect, content: &str, font: FontId, colour: Color32) -> f32 {
     let width = cell.width() - 2.0 * CELL_PADDING;
     let mut job = LayoutJob::simple_singleline(content.to_owned(), font, colour);
     job.wrap = TextWrapping::truncate_at_width(width.max(0.0));
@@ -607,13 +837,13 @@ fn cut_text(ui: &Ui, cell: Rect, content: &str, font: FontId, colour: Color32) -
     end
 }
 
-fn number_text(ui: &Ui, cell: Rect, content: &str, colour: Color32) {
+pub(super) fn number_text(ui: &Ui, cell: Rect, content: &str, colour: Color32) {
     let position = pos2(cell.right() - CELL_PADDING, cell.center().y);
     text(ui, position, Align2::RIGHT_CENTER, content, colour);
 }
 
 /// A panel with its head. Returns what is below the head.
-fn show_head(ui: &Ui, panel: Rect, title: &str) -> Rect {
+pub(super) fn show_head(ui: &Ui, panel: Rect, title: &str) -> Rect {
     let painter = ui.painter();
     painter.rect_filled(panel, CornerRadius::ZERO, STUDIO.window);
     let head = panel.with_max_y(panel.top() + HEAD_HEIGHT);

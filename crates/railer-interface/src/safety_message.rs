@@ -115,7 +115,8 @@ pub fn show_safety_message(
         );
         let steps_top = content.top() + happened_height;
         show_steps(ui, content.with_min_y(steps_top), &steps);
-        show_footer(ui, content, state.current_trip.is_some(), commands);
+        let can_restart = state.current_trip.is_some() && state.company.is_none();
+        show_footer(ui, content, can_restart, commands);
     });
 }
 

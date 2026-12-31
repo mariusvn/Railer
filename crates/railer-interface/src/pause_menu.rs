@@ -15,6 +15,9 @@ use railer_widgets::widgets::{
 const WIDTH: f32 = 260.0;
 const CAPTION_HEIGHT: f32 = 31.0;
 const BUTTON_STEP: f32 = 34.0;
+/// During which `Get unstuck` waits for its second click.
+const SURE_SECONDS: f64 = 3.0;
+const UNSTUCK_WIDTH: f32 = 290.0;
 
 /// In the middle of the driving screen, which gets darker. `size` leaves out the caption, but not the
 /// borders on the sides. The contents get the place below the caption.
@@ -54,77 +57,79 @@ pub fn show_dialog(
 }
 
 pub fn show_pause_menu(context: &Context, state: &GameState, commands: &mut Vec<PlayerCommand>) {
-    let can_restart = state.current_trip.is_some();
-    let restart_kind = if can_restart {
-        ButtonKind::Normal
-    } else {
-        ButtonKind::Disabled
-    };
-    let mut buttons = vec![
-        (
-            "Resume",
-            ButtonKind::Primary,
-            PlayerCommand::ShowScreen(Screen::Driving),
-        ),
-        (
-            "Photo mode",
-            ButtonKind::Normal,
-            PlayerCommand::ShowScreen(Screen::Photo),
-        ),
-        (
-            "Options",
-            ButtonKind::Normal,
-            PlayerCommand::ShowScreen(Screen::Options),
-        ),
-        ("Restart trip", restart_kind, PlayerCommand::RestartTrip),
-        (
-            "End trip",
-            ButtonKind::Normal,
-            PlayerCommand::ShowScreen(Screen::Launcher),
-        ),
-    ];
-    // Above those that leave the trip. A test drive of the editor has no trip on a route.
-    if state.current_trip.is_some() {
-        buttons.insert(
-            3,
-            (
-                "Next mission",
-                ButtonKind::Normal,
-                PlayerCommand::Press(Action::NextTrip),
-            ),
-        );
-        if state.simulation.has_sidings() {
-            buttons.insert(
-                4,
-                (
-                    "Shunting",
-                    ButtonKind::Normal,
-                    PlayerCommand::Press(Action::Shunting),
-                ),
-            );
+    let has_company = state.company.is_some();
+    let has_train = state.simulation.player_train().is_some();
+    // A test drive of the editor has no trip on a route.
+    let has_trip = has_company || state.current_trip.is_some();
+    let asked_id = Id::unique("unstuck asked");
+    let now = context.input(|input| input.time);
+    let is_sure_asked = context
+        .data(|data| data.get_temp::<f64>(asked_id))
+        .is_some_and(|at| now - at < SURE_SECONDS);
+
+    let mut buttons = vec![(
+        "Resume",
+        ButtonKind::Primary,
+        PlayerCommand::ShowScreen(Screen::Driving),
+    )];
+    let mut add = |is_shown: bool, text, command| {
+        if is_shown {
+            buttons.push((text, ButtonKind::Normal, command));
         }
-        buttons.insert(
-            4 + usize::from(state.simulation.has_sidings()),
-            (
-                "Trains on the line",
-                ButtonKind::Normal,
-                PlayerCommand::Press(Action::TrafficMap),
-            ),
+    };
+    // A company saves by itself.
+    let has_saves = !has_company && has_trip;
+    add(has_saves, "Save trip", PlayerCommand::SaveTrip);
+    add(
+        has_saves,
+        "Saved trips",
+        PlayerCommand::ShowScreen(Screen::Saves),
+    );
+    add(
+        !has_company || has_train,
+        "Photo mode",
+        PlayerCommand::ShowScreen(Screen::Photo),
+    );
+    add(true, "Options", PlayerCommand::ShowScreen(Screen::Options));
+    add(
+        has_trip && (!has_company || has_train),
+        "Your train",
+        PlayerCommand::Press(Action::Shunting),
+    );
+    add(
+        has_trip,
+        "Map and contracts",
+        PlayerCommand::Press(Action::TrafficMap),
+    );
+    if has_company {
+        let title = if is_sure_asked {
+            "Sure? Contracts are given up"
+        } else {
+            "Get unstuck"
+        };
+        add(true, title, PlayerCommand::Unstuck);
+        add(
+            true,
+            "Save and leave",
+            PlayerCommand::ShowScreen(Screen::Launcher),
         );
-        buttons.splice(
-            1..1,
-            [
-                ("Save trip", ButtonKind::Normal, PlayerCommand::SaveTrip),
-                (
-                    "Saved trips",
-                    ButtonKind::Normal,
-                    PlayerCommand::ShowScreen(Screen::Saves),
-                ),
-            ],
+    } else {
+        add(true, "Restart trip", PlayerCommand::RestartTrip);
+        add(
+            true,
+            "End trip",
+            PlayerCommand::ShowScreen(Screen::Launcher),
         );
+        if state.current_trip.is_none()
+            && let Some(restart) = buttons.iter_mut().find(|button| button.0 == "Restart trip")
+        {
+            restart.1 = ButtonKind::Disabled;
+        }
     }
+
+    let width = if has_company { UNSTUCK_WIDTH } else { WIDTH };
     let height = 2.0 * WINDOW_PADDING + (buttons.len() - 1) as f32 * BUTTON_STEP + FIELD_HEIGHT;
-    show_dialog(context, "Paused", vec2(WIDTH, height), |ui, content| {
+    show_dialog(context, "Paused", vec2(width, height), |ui, content| {
         for (index, (text, kind, command)) in buttons.into_iter().enumerate() {
             let top = content.top() + WINDOW_PADDING + index as f32 * BUTTON_STEP;
             let button = Rect::from_min_max(
@@ -136,13 +141,20 @@ pub fn show_pause_menu(context: &Context, state: &GameState, commands: &mut Vec<
                     commands.push(PlayerCommand::ShowScreen(Screen::Driving));
                     // The action toggles: an open panel stays open.
                     let is_open = match action {
-                        Action::NextTrip => state.panels.next_trip,
                         Action::Shunting => state.panels.shunting,
                         _ => state.panels.traffic_map,
                     };
                     if is_open {
                         continue;
                     }
+                }
+                if matches!(command, PlayerCommand::Unstuck) {
+                    if !is_sure_asked {
+                        ui.data_mut(|data| data.insert_temp(asked_id, now));
+                        continue;
+                    }
+                    ui.data_mut(|data| data.remove::<f64>(asked_id));
+                    commands.push(PlayerCommand::ShowScreen(Screen::Driving));
                 }
                 commands.push(command);
             }

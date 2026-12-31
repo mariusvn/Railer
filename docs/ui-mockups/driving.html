@@ -118,7 +118,7 @@
       </div>
     </section>
     <section class="tool" id="rendering" hidden>
-      <header><h2>Rendering time</h2><button aria-label="Close rendering time">×</button></header>
+      <header><h2>Debug panel</h2><button aria-label="close debug panel">×</button></header>
       <table class="data">
         <thead><tr><th>Pass</th><th class="number">GPU, ms</th><th class="number">Budget, ms</th></tr></thead>
         <tbody id="passes"></tbody><tfoot id="pass-total"></tfoot>
@@ -187,7 +187,7 @@
   <div class="group" id="panels" role="group" aria-label="Panels">
     <button aria-pressed="true" data-key="F1" aria-controls="display">Driving display<span class="key">F1</span></button>
     <button aria-pressed="false" data-key="F2" aria-controls="forces">Train forces<span class="key">F2</span></button>
-    <button aria-pressed="false" data-key="F3" aria-controls="rendering">Rendering time<span class="key">F3</span></button>
+    <button aria-pressed="false" data-key="F3" aria-controls="rendering">Debug panel<span class="key">F3</span></button>
   </div>
   <button id="menu">Menu<span class="key">Esc</span></button>
 </footer>
@@ -324,7 +324,7 @@ element("resume").onclick = () => element("pause").close();
 element("photo").onclick = () => location.href = "photo-mode.html";
 element("options").onclick = () => location.href = "options.html";
 element("restart").onclick = () => location.href = "loading.html" + location.search;
-element("end").onclick = () => location.href = "launcher.html";
+element("end").onclick = () => location.href = "menu.html";
 addEventListener("keydown", event => {
   if (element("pause").open || event.altKey || event.ctrlKey || event.metaKey) return;
   const shortcut = event.key === "Escape" ? element("menu") : document.querySelector(`[data-key="${CSS.escape(event.key)}"]`);

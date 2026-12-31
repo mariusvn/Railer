@@ -38,6 +38,11 @@ use crate::world::STANDSTILL_SPEED;
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct TrainId(pub u32);
 
+/// Of one vehicle, for as long as the world lasts. Kept through coupling and saves.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct VehicleId(pub u32);
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub enum DoorState {
     /// And locked.
@@ -102,6 +107,8 @@ pub(crate) fn is_same_place(
 
 /// What moves as one block along the track: a wagon, or a whole articulated trainset.
 pub struct Vehicle {
+    /// Missing for a vehicle of the traffic: nobody asks.
+    pub id: Option<VehicleId>,
     /// As it was created, to create it the same way from a save.
     start: Start,
     pub shape: VehicleShape,
@@ -676,6 +683,7 @@ impl Vehicle {
         let mut moving_parts = MovingParts::default();
         moving_parts.settle(systems.published_parts());
         Ok(Self {
+            id: None,
             start: *start,
             shape: file.shape.clone(),
             front_distance,

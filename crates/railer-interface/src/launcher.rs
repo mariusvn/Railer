@@ -16,7 +16,7 @@ use railer_sim::track::Track;
 use railer_sim::trip::Trip;
 
 use super::line_map::{LineMap, MapOverlay, MapView, show_line_map};
-use railer_game::game::{PlayerCommand, Screen};
+use railer_game::game::{LauncherPage, PlayerCommand, Screen};
 use railer_play::catalogue::{Catalogue, LineTrack, find_trip, load_route_track};
 use railer_play::settings::UserSettings;
 use railer_play::trip_request::{
@@ -454,7 +454,15 @@ impl Launcher {
     fn show_top_bar(&mut self, ui: &Ui, rect: Rect, commands: &mut Vec<PlayerCommand>) {
         ui.painter()
             .rect_filled(rect, CornerRadius::ZERO, STUDIO.caption);
-        let left = rect.left_center() + vec2(PADDING, 0.0);
+        let button_top = rect.center().y - FIELD_HEIGHT / 2.0;
+        let back = Rect::from_min_size(
+            pos2(rect.left() + PADDING, button_top),
+            vec2(text_width(ui, "Back") + 3.0 * PADDING, FIELD_HEIGHT),
+        );
+        if show_button(ui, back, "back", "Back", ButtonKind::Normal, &STUDIO) {
+            commands.push(PlayerCommand::ShowLauncherPage(LauncherPage::Home));
+        }
+        let left = pos2(back.right() + PADDING, rect.center().y);
         let title = show_text_in(
             ui,
             left,
@@ -463,7 +471,6 @@ impl Launcher {
             heading_font(),
             STUDIO.text,
         );
-        let button_top = rect.center().y - FIELD_HEIGHT / 2.0;
         if self.is_planning {
             let width = text_width(ui, "Change line") + 2.0 * PADDING;
             let button = Rect::from_min_size(

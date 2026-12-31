@@ -5,6 +5,7 @@ use std::path::{Path as FilePath, PathBuf};
 
 use railer_sim::ai_driver::AiDriver;
 use railer_sim::day_traffic::{ConsistSize, DayTraffic};
+use railer_sim::economy::Supply;
 use railer_sim::format::read_file;
 use railer_sim::format::services::{ServicesFile, TrafficLevel};
 use railer_sim::format::signalling::SignallingFile;
@@ -40,7 +41,7 @@ impl Game {
             .step(&mut self.world, &mut |_, _, path, front_distance, start| {
                 Train::new(path, front_distance, &[vehicle], start)
             });
-        self.book.follow(&mut self.world).is_some()
+        self.book.follow(&mut self.world) > 0
     }
 
     fn run_until(&mut self, vehicle: &VehicleFile, seconds: f64, is_done: impl Fn(&Self) -> bool) {
@@ -58,8 +59,18 @@ impl Game {
 
     fn offers(&self) -> Vec<MissionOffer> {
         let consists = ["z27500_4_cars".to_owned()];
-        self.book
-            .offers(&self.world, Some(&self.day), None, PLAYER, &consists)
+        let mut offers =
+            self.book
+                .offers(&self.world, Some(&self.day), None, Some(PLAYER), &consists);
+        offers.retain(|offer| offer.supply != Supply::LentTrain);
+        offers
+    }
+
+    fn offer_from(&self, place: &str) -> MissionOffer {
+        self.offers()
+            .into_iter()
+            .find(|offer| offer.place == place)
+            .unwrap()
     }
 
     fn take(&mut self, offer: &MissionOffer) {
@@ -186,7 +197,7 @@ fn services_are_taken_one_after_the_other_in_the_same_world() {
         .insert(PLAYER, AiDriver::new(MAXIMUM_SPEED));
     game.step(&z27500);
 
-    let offer = game.offers().remove(0);
+    let offer = game.offer_from("East halt");
     assert_eq!(offer.takes_over, Some(holder));
     game.take(&offer);
     assert!(game.world.trains.contains_key(&holder));
@@ -218,11 +229,12 @@ fn services_are_taken_one_after_the_other_in_the_same_world() {
     game.world.ai_drivers.remove(&PLAYER);
 
     // A second one in the same world, given back before it leaves.
-    let second = game.offers().remove(0);
+    let second = game.offer_from("Saint-Césaire");
     game.take(&second);
-    game.book.give_up(&mut game.world, Some(&mut game.day));
+    let id = game.book.current.as_ref().unwrap().id;
+    game.book.give_up(&mut game.world, Some(&mut game.day), id);
     assert_eq!(game.book.done.len(), 1);
-    let again = game.offers().remove(0);
+    let again = game.offer_from("Saint-Césaire");
     assert_eq!(again.kind, second.kind);
     assert_eq!(again.takes_over, None);
 
@@ -239,6 +251,14 @@ fn services_are_taken_one_after_the_other_in_the_same_world() {
 
     // The train whose departure was taken went on with another one.
     assert_ne!(game.day.trains[&holder].name, first_name);
+
+    // Finished from the debug panel: over and paid in full.
+    let id = game.book.current.as_ref().unwrap().id;
+    game.book.complete(&mut game.world, id);
+    assert!(game.book.current.is_none());
+    let done = game.book.done.last().unwrap();
+    assert_eq!((done.points, done.pay.mark_share), (100, 1.0));
+    assert!(done.pay.total > 0.0);
 }
 
 /// The player leaves the first trip for a service that goes later: a train is due at the same platform
@@ -250,7 +270,9 @@ fn a_train_due_at_the_platform_of_the_player_goes_to_another_one() {
     }
 }
 
-fn leave_the_first_trip(is_train_due_already: bool) {
+/// With traffic, on the test yard. The player stands at the first of these platforms, with a trip to
+/// the second one.
+fn game_from(platforms: [u32; 2], start_hours: f64) -> (Game, VehicleFile) {
     let route = "routes/test_yard";
     let track_file = read_file(&content(&format!("{route}/track.ron"))).unwrap();
     let services: ServicesFile = read_file(&content(&format!("{route}/services.ron"))).unwrap();
@@ -262,10 +284,9 @@ fn leave_the_first_trip(is_train_due_already: bool) {
     };
     let sizes: BTreeMap<String, ConsistSize> = [("z27500_4_cars".to_owned(), size)].into();
     let mut world = World::with_signalling(Track::new(&track_file).unwrap(), rules);
-    world.start_seconds = 8.75 * 3600.0;
+    world.start_seconds = start_hours * 3600.0;
 
-    // From East halt, track 2, to Nîmes.
-    let calls = [107, 71].map(|platform| PlatformCall {
+    let calls = platforms.map(|platform| PlatformCall {
         platform: PlatformId(platform),
         is_stop: true,
     });
@@ -294,11 +315,53 @@ fn leave_the_first_trip(is_train_due_already: bool) {
         .start(&mut game.world, &mut |_, _, path, front_distance, start| {
             Train::new(path, front_distance, &[&z27500], start)
         });
+    (game, z27500)
+}
+
+/// Nîmes is on the way of the service.
+#[test]
+fn a_service_is_taken_from_a_station_on_its_way() {
+    let (mut game, z27500) = game_from([71, 107], 8.75);
+    game.book.offers_services_on_their_way = true;
+    let consists = ["z27500_4_cars".to_owned()];
+    let next_departure =
+        game.book
+            .next_departure_seconds(&game.world, &game.day, PLAYER, &consists);
+    let offers = game.offers();
+    assert!(offers.is_sorted_by_key(|offer| offer.departure_seconds.map(|time| time as u64)));
+    assert_eq!(next_departure, offers[0].departure_seconds);
+    let offer = offers
+        .iter()
+        .find(|offer| offer.title == "Nîmes - Saint-Césaire")
+        .unwrap();
+    assert_eq!(offer.comes_from.as_deref(), Some("East halt"));
+    assert_eq!(offer.stop_count, 1);
+    let departure = offer.departure_seconds.unwrap();
+
+    game.take(offer);
+    assert!(!game.offers().iter().any(|other| other.kind == offer.kind));
+    game.world
+        .ai_drivers
+        .insert(PLAYER, AiDriver::new(MAXIMUM_SPEED));
+    game.run_until(&z27500, 5400.0, |game| !game.book.done.is_empty());
+    let report = &game.book.done[0].report;
+    assert_eq!(report.destination, "Saint-Césaire");
+    assert_eq!(report.stops.len(), 1);
+    assert!(report.departure_seconds >= departure);
+    let late =
+        report.stops[0].arrival_seconds.unwrap() - report.stops[0].planned_arrival_seconds.unwrap();
+    assert!(late.abs() < 300.0, "{late} s late");
+    assert!(game.world.traffic.removed_trains.is_empty());
+}
+
+fn leave_the_first_trip(is_train_due_already: bool) {
+    // From East halt, track 2, to Nîmes.
+    let (mut game, z27500) = game_from([107, 71], 8.75);
 
     if is_train_due_already {
         game.run_until(&z27500, 60.0, |game| !game.day.trains.is_empty());
     }
-    let offer = game.offers().remove(0);
+    let offer = game.offer_from("East halt");
     game.take(&offer);
     game.world
         .ai_drivers

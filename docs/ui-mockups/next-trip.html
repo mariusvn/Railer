@@ -76,8 +76,7 @@
   <label class="mock-state">State <select id="state"></select></label>
   <section class="panel" id="panel" role="dialog" aria-labelledby="heading">
     <div class="caption"><h1 id="heading">Next mission</h1><button id="close">Close<span class="key">Esc</span></button></div>
-    <!-- The missions tab is in missions.html. -->
-    <div class="tabs"><button onclick="location.href = 'missions.html'">Missions</button><button class="shown">Free trip</button></div>
+    <div class="tabs"><button>Missions</button><button class="shown">Free trip</button></div>
     <ul class="line" id="line" role="listbox" aria-label="Stations of the line"></ul>
     <div class="result"><dl class="facts" id="facts"></dl><p class="note" id="problem" role="status"></p></div>
     <div class="buttons"><button class="primary" id="start">Start trip<span class="key">Enter</span></button></div>
@@ -102,6 +101,7 @@ const states = {
   noCab: { title: "No cab at the other end", line: "short", here: 1, track: "2", faces: 1, to: 2, train: "Freight, 40 wagons", hasOneCab: true },
   onLine: { title: "Stopped between stations", line: "onLine", here: 1, faces: 1, to: null },
   arrived: { title: "On arrival, panel closed", notice: `<strong>Arrived at Sète</strong><button>Next mission<span class="key">N</span></button>`, status: "Trip over: Sète, track C" },
+  signal: { title: "Signal closed", isWarning: true, notice: `<strong>Signal closed</strong><span>Nîmes - Montpellier Saint-Roch 08:00 goes first. It leaves Nîmes at 08:00.</span><button>Fast forward T</button>`, status: "Next stop: Lunel-Viel loop, 27 km" },
   waiting: { title: "Way out not free", isWarning: true, notice: `<strong>Wait at the platform</strong><span>Another train holds the way out of track C</span><button>Cancel trip</button>`, status: "Next stop: Frontignan, 6.9 km" },
 };
 const element = id => document.getElementById(id);

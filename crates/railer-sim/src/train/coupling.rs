@@ -3,7 +3,7 @@
 use anyhow::{Context, ensure};
 use railer_train::names::pipes::BRAKE_PIPE;
 
-use super::{StepConditions, Train, TrainId, opposite_end};
+use super::{Handling, StepConditions, Train, TrainId, Vehicle, VehicleId, opposite_end};
 use crate::format::vehicle::VehicleEnd;
 use crate::track::{Path, Track};
 use crate::world::{STANDSTILL_SPEED, STEP_SECONDS, World};
@@ -32,6 +32,18 @@ impl World {
     pub fn add_standing_train(&mut self, id: TrainId, mut train: Train) {
         train.leave_standing();
         self.trains.insert(id, train);
+        self.name_vehicles(id);
+    }
+
+    /// Numbers the vehicles of a train that have none yet.
+    pub fn name_vehicles(&mut self, train: TrainId) {
+        let Some(train) = self.trains.get_mut(&train) else {
+            return;
+        };
+        for vehicle in train.vehicles.iter_mut().filter(|v| v.id.is_none()) {
+            vehicle.id = Some(VehicleId(self.named_vehicle_count));
+            self.named_vehicle_count += 1;
+        }
     }
 
     /// Cuts between the vehicle `after_vehicle`, counted from the front of the body, and the next
@@ -250,8 +262,104 @@ impl Train {
         };
     }
 
+    /// The same vehicles elsewhere, at a stand. `front_distance` is that of the front of the body.
+    pub(crate) fn move_to(&mut self, body_path: Path, front_distance: f64) {
+        self.lay_from(front_distance);
+        self.body_path = body_path;
+        self.travel_path = match self.leading_end {
+            VehicleEnd::Front => self.body_path.clone(),
+            VehicleEnd::Rear => self.body_path.reversed(),
+        };
+    }
+
+    /// Buffers touching, at a stand.
+    fn lay_from(&mut self, front_distance: f64) {
+        let mut vehicle_front = front_distance;
+        for vehicle in &mut self.vehicles {
+            vehicle.front_distance = vehicle_front;
+            vehicle.previous_front_distance = vehicle_front;
+            vehicle.speed = 0.0;
+            vehicle.driving_force = 0.0;
+            vehicle.braking_force = 0.0;
+            vehicle.rear_coupler_force = 0.0;
+            vehicle_front -= vehicle.shape.length;
+        }
+    }
+
+    /// Takes these vehicles out, wherever they are, into a train of their own. The others close
+    /// up, their leading end staying where it is. None when it would leave either train empty.
+    /// The driver's vehicle must not be one of them.
+    pub(crate) fn take_vehicles(&mut self, ids: &[VehicleId]) -> Option<Train> {
+        let is_taken = |vehicle: &Vehicle| vehicle.id.is_some_and(|id| ids.contains(&id));
+        let taken_count = self.vehicles.iter().filter(|v| is_taken(v)).count();
+        if taken_count == 0 || taken_count == self.vehicles.len() {
+            return None;
+        }
+        let first = &self.vehicles[0];
+        let last = &self.vehicles[self.vehicles.len() - 1];
+        let (front, rear) = (
+            first.front_distance,
+            last.front_distance - last.shape.length,
+        );
+        self.driver_vehicle = self.vehicles[..self.driver_vehicle]
+            .iter()
+            .filter(|v| !is_taken(v))
+            .count();
+        let (taken, kept) = std::mem::take(&mut self.vehicles)
+            .into_iter()
+            .partition(|vehicle| is_taken(vehicle));
+        self.vehicles = kept;
+        self.lay_from(match self.leading_end {
+            VehicleEnd::Front => front,
+            VehicleEnd::Rear => rear + self.length(),
+        });
+        self.connect();
+        let mut other = Train {
+            body_path: self.body_path.clone(),
+            travel_path: self.travel_path.clone(),
+            leading_end: self.leading_end,
+            driver_vehicle: 0,
+            has_driver: true,
+            vehicles: taken,
+            pipe_joints: Vec::new(),
+            line_sources: Vec::new(),
+            published_lines: Vec::new(),
+        };
+        other.connect();
+        Some(other)
+    }
+
+    /// The reverse of `leave_standing`: in the cab of the first powered vehicle, brakes still
+    /// applied. The error is for the player.
+    pub(crate) fn take_seat(&mut self, handling: Handling) -> anyhow::Result<()> {
+        let index = self
+            .vehicles
+            .iter()
+            .position(|v| v.systems.declaration().is_powered && !v.cabs.is_empty())
+            .context("this train has no cab to drive from")?;
+        let cabs = &self.vehicles[index].cabs;
+        let is_front =
+            cabs.contains(&VehicleEnd::Front) && (index == 0 || !cabs.contains(&VehicleEnd::Rear));
+        self.move_driver(index, handling)?;
+        self.has_driver = true;
+        self.leading_end = if is_front {
+            VehicleEnd::Front
+        } else {
+            VehicleEnd::Rear
+        };
+        self.travel_path = match self.leading_end {
+            VehicleEnd::Front => self.body_path.clone(),
+            VehicleEnd::Rear => self.body_path.reversed(),
+        };
+        self.end_path_here();
+        let mut orders = self.controls();
+        orders.pantograph_raised = true;
+        orders.line_breaker_closed = true;
+        self.set_controls(&orders)
+    }
+
     /// Without a driver, the brake pipe empty and the brakes applied.
-    fn leave_standing(&mut self) {
+    pub(crate) fn leave_standing(&mut self) {
         self.remove_driver();
         let train_length = self.length();
         for vehicle in &mut self.vehicles {

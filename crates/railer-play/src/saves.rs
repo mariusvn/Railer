@@ -32,7 +32,7 @@ use railer_renderer::rain::{RailSurface, RainMemory};
 use railer_renderer::weather::WeatherConditions;
 
 const MAGIC: &[u8] = b"railer save\n";
-const VERSION: u32 = 2;
+const VERSION: u32 = 5;
 const EXTENSION: &str = "save";
 const MOST_AUTOMATIC_SAVES: usize = 3;
 const SIGNALLING_RULES: &str = "content/signalling/france.ron";
@@ -92,7 +92,10 @@ pub struct SavedSimulation {
     pub world: SavedWorld,
     pub day: Option<SavedDay>,
     pub fleet: SavedFleet,
-    pub player: TrainId,
+    /// Missing for a company on its map.
+    pub player: Option<TrainId>,
+    /// The player's train is that of a company, for one service.
+    pub is_train_lent: bool,
     pub handling: Handling,
     pub safety_watch: SafetyWatch,
     /// Vehicle and control.
@@ -109,8 +112,11 @@ pub struct SavedTrip {
     pub weather: WeatherConditions,
     pub rain: RainMemory,
     pub view: View,
-    /// Of the front of the player's train, around which the ground is loaded.
+    /// Of the front of the player's train, or of the camera without one, around which the ground is
+    /// loaded.
     pub position: DVec3,
+    /// `Company::save_count` when this world was saved. 0 in free driving.
+    pub company_save_count: u64,
 }
 
 /// Writes away from the frames, one file at a time. Waits for the last one when dropped.
@@ -119,10 +125,17 @@ pub struct SaveWriter(Option<JoinHandle<()>>);
 
 impl SaveWriter {
     pub fn write(&mut self, file: PathBuf, bytes: Vec<u8>) {
+        self.write_in_order(vec![(file, bytes)]);
+    }
+
+    /// Each one is written once those before it are.
+    pub fn write_in_order(&mut self, files: Vec<(PathBuf, Vec<u8>)>) {
         self.wait();
         self.0 = Some(thread::spawn(move || {
-            if let Err(error) = write_file(&file, &bytes) {
-                log::error!("the trip was not saved: {error:#}");
+            for (file, bytes) in files {
+                if let Err(error) = write_file(&file, &bytes) {
+                    log::error!("not saved: {error:#}");
+                }
             }
         }));
     }
@@ -143,7 +156,7 @@ impl Drop for SaveWriter {
 }
 
 /// Goes through a temporary file, so that a crash never leaves half a file.
-fn write_file(file: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+pub(crate) fn write_file(file: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     let write = || {
         if let Some(directory) = file.parent() {
             fs::create_dir_all(directory)?;
@@ -181,6 +194,11 @@ fn decode_header(bytes: &[u8]) -> anyhow::Result<(Header, &[u8])> {
         "version: expected {VERSION}, got {version}"
     );
     Ok(postcard::take_from_bytes(rest)?)
+}
+
+pub(crate) fn read_header(file: &Path) -> anyhow::Result<Header> {
+    let bytes = fs::read(file).with_context(|| format!("cannot read {}", file.display()))?;
+    Ok(decode_header(&bytes)?.0)
 }
 
 fn directory() -> anyhow::Result<PathBuf> {

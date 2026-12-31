@@ -13,7 +13,7 @@ use railer_train::names::{controls as control_names, values};
 
 use super::signals::{aspect_order, aspect_title, find_signal, has_signals, show_signal_target};
 use railer_game::cab::{one_decimal, without_negative_zero};
-use railer_play::simulation::Simulation;
+use railer_play::simulation::{CHOSEN_POINT, Simulation};
 use railer_widgets::style::{DARK, heading_font, text_font};
 use railer_widgets::widgets::{
     show_field_frame, show_paragraph, show_paragraph_in, show_text, show_text_in, text_width,
@@ -117,7 +117,7 @@ pub fn show_driving_display(ui: &Ui, rect: Rect, simulation: &Simulation) {
     show_speed(ui, add_column(SPEED_WIDTH), simulation, train, trip);
     if has_signals(simulation) {
         show_next_signal(ui, add_column(SIGNAL_WIDTH), simulation, train);
-        show_speed_control(ui, add_column(SPEED_CONTROL_WIDTH), train);
+        show_speed_control(ui, add_column(SPEED_CONTROL_WIDTH), simulation, train);
         free_width -= SIGNAL_WIDTH + SPEED_CONTROL_WIDTH;
     }
     show_levers(ui, add_column(LEVERS_WIDTH), train);
@@ -160,13 +160,17 @@ fn show_speed(ui: &Ui, rect: Rect, simulation: &Simulation, train: &Train, trip:
     );
 
     let limit_font = FontId::proportional(LIMIT_SIZE);
-    let limit = simulation.speed_limit();
-    let limit_text = limit.map_or_else(
+    let allowed = simulation.allowed_speed();
+    let limit_text = allowed.map_or_else(
         || "No limit".to_owned(),
-        |limit| format!("Limit {limit:.0}"),
+        |allowed| format!("Limit {}", limit_number(allowed.kilometres_per_hour)),
     );
-    let is_too_fast = limit.is_some_and(|limit| kilometres_per_hour > limit + 0.5);
-    let limit_color = if is_too_fast { DARK.danger } else { DARK.text };
+    let slows_for = allowed.and_then(|allowed| allowed.slows_for);
+    let limit_color = match allowed {
+        Some(allowed) if kilometres_per_hour > allowed.kilometres_per_hour + 0.5 => DARK.danger,
+        Some(_) if slows_for.is_some() => DARK.warning,
+        _ => DARK.text,
+    };
     show_text_in(
         ui,
         pos2(rect.left(), rect.top() + 78.6),
@@ -176,17 +180,35 @@ fn show_speed(ui: &Ui, rect: Rect, simulation: &Simulation, train: &Train, trip:
         limit_color,
     );
     let front = train.front_distance();
-    if let Some(lower) = trip.lower_limit_ahead(front, limit.unwrap_or(f64::INFINITY)) {
-        let distance = format_distance(lower.start_distance - front);
+    let ahead = slows_for
+        .map(|ahead| (ahead.kilometres_per_hour, ahead.distance))
+        .or_else(|| {
+            let limit = simulation.speed_limit().unwrap_or(f64::INFINITY);
+            let lower = trip.lower_limit_ahead(front, limit)?;
+            Some((lower.kilometres_per_hour, lower.start_distance - front))
+        });
+    if let Some((speed, distance)) = ahead {
+        let distance = format_distance(distance);
+        let text = if speed == 0.0 {
+            format!("Stop in {distance}")
+        } else {
+            format!("{speed:.0} in {distance}")
+        };
         show_text_in(
             ui,
             pos2(rect.left(), rect.top() + 103.8),
             Align2::LEFT_CENTER,
-            &format!("{:.0} in {distance}", lower.kilometres_per_hour),
+            &text,
             limit_font,
             DARK.warning,
         );
     }
+}
+
+/// Never above the real one, and by steps of 5 while it falls, to be read at a glance.
+pub fn limit_number(kilometres_per_hour: f64) -> String {
+    let step = if kilometres_per_hour > 20.0 { 5.0 } else { 1.0 };
+    format!("{:.0}", (kilometres_per_hour / step + 0.001).floor() * step)
 }
 
 fn show_next_signal(ui: &Ui, rect: Rect, simulation: &Simulation, train: &Train) {
@@ -252,11 +274,22 @@ fn show_next_signal(ui: &Ui, rect: Rect, simulation: &Simulation, train: &Train)
         DARK.text,
     );
     let order_place = pos2(text_left, aspect_bottom + 2.5);
-    show_paragraph(ui, order_place, width, &aspect_order(aspect), DARK.text);
+    let is_expected_closed = train
+        .speed_control()
+        .and_then(|state| state.target)
+        .is_some_and(|target| target.kilometres_per_hour == 0.0);
+    // The train only learns at the signal that it has opened, and still brakes for it.
+    if is_expected_closed && aspect.stop.is_none() {
+        let order =
+            "It has opened, but the speed control still expects it closed: keep slowing down";
+        show_paragraph(ui, order_place, width, order, DARK.warning);
+    } else {
+        show_paragraph(ui, order_place, width, &aspect_order(aspect), DARK.text);
+    }
 }
 
 /// What the speed control read at the last balises, not what the line has.
-fn show_speed_control(ui: &Ui, rect: Rect, train: &Train) {
+fn show_speed_control(ui: &Ui, rect: Rect, simulation: &Simulation, train: &Train) {
     let state = train.speed_control();
     let (title, color) = match &state {
         None if train.position(control_names::SAFETY_ISOLATION) == Some(1.0) => {
@@ -271,10 +304,10 @@ fn show_speed_control(ui: &Ui, rect: Rect, train: &Train) {
         Some(_) => ("Active", DARK.text),
     };
     let nothing = || "-".to_owned();
-    let limit = state
-        .as_ref()
-        .and_then(|state| state.limit_kilometres_per_hour)
-        .map_or_else(nothing, |limit| format!("{limit:.0} km/h"));
+    // The same as under the speed: one limit everywhere.
+    let limit = simulation.allowed_speed().map_or_else(nothing, |allowed| {
+        format!("{} km/h", limit_number(allowed.kilometres_per_hour))
+    });
     let target = state.as_ref().and_then(|state| state.target);
     let (next_limit, next_limit_color) = match target {
         Some(target) if target.kilometres_per_hour == 0.0 => ("Stop".to_owned(), DARK.warning),
@@ -566,6 +599,7 @@ impl<'a> LineAhead<'a> {
 
     fn show_points(&self, ui: &Ui) {
         let lane = self.lane(POINTS_LANE);
+        let end_taken = self.show_route_end(ui, lane);
         let mut free_from = lane.left();
         for point in &self.trip.platforms {
             if !(0.0..=self.length).contains(&(point.end_distance - self.front)) {
@@ -578,12 +612,44 @@ impl<'a> LineAhead<'a> {
             let text = self.point_name(point);
             let text_left = x + 7.0;
             let text_right = text_left + text_width(ui, &text);
-            if text_left >= free_from && text_right <= lane.right() {
+            let is_clear_of_end = end_taken.as_ref().is_none_or(|taken| {
+                text_right + 7.0 <= *taken.start() || text_left >= *taken.end() + 7.0
+            });
+            if text_left >= free_from && text_right <= lane.right() && is_clear_of_end {
                 let position = pos2(text_left, lane.center().y);
                 show_text(ui, position, Align2::LEFT_CENTER, &text, DARK.text);
                 free_from = text_right + 7.0;
             }
         }
+    }
+
+    /// Where a trip to a point of the line ends. Returns the width it takes, which the names of the
+    /// stations leave free.
+    fn show_route_end(&self, ui: &Ui, lane: Rect) -> Option<RangeInclusive<f32>> {
+        let end = self.trip.shunting.as_ref()?;
+        if !(0.0..=self.length).contains(&(end.end_distance - self.front)) {
+            return None;
+        }
+        let name = match self.simulation.shunting_destination() {
+            _ if end.joins.is_some() => "Wagons",
+            Some((CHOSEN_POINT, _)) | None => "Chosen point",
+            Some((siding, _)) => siding,
+        };
+        let text = format!("{name}, stop");
+        let x = self.x(end.end_distance).min(lane.right() - 2.0);
+        let width = text_width(ui, &text);
+        // Left of the mark when the view ends too close to it.
+        let text_left = if x + 7.0 + width <= lane.right() {
+            x + 7.0
+        } else {
+            x - 5.0 - width
+        };
+        let color = DARK.accent_hover;
+        ui.painter()
+            .vline(x + 1.0, lane.y_range(), Stroke::new(2.0, color));
+        let position = pos2(text_left, lane.center().y);
+        show_text(ui, position, Align2::LEFT_CENTER, &text, color);
+        Some(text_left.min(x)..=(text_left + width).max(x + 2.0))
     }
 
     fn point_name(&self, point: &PathPlatform) -> String {

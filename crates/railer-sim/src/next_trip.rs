@@ -5,12 +5,13 @@ use anyhow::{Context, ensure};
 use crate::format::track::PlatformId;
 use crate::planning::{PlannedTrain, TripRequest};
 use crate::timetable::PlatformTime;
+use crate::track::Path;
 use crate::train::{Handling, Train, TrainId, is_same_place};
 use crate::trip::{ShuntingEnd, ShuntingPlace, Trip, WayToPlace};
 use crate::world::World;
 
 /// Between the buffers and the end of a trip that goes to couple.
-const COUPLING_GAP: f64 = 1.0;
+pub(crate) const COUPLING_GAP: f64 = 1.0;
 /// Kilometres per hour, on sight, up to the end of a shunting trip.
 const ON_SIGHT_SPEED: f64 = 30.0;
 /// Metres before the end where this limit starts when no signal is left to obey.
@@ -61,10 +62,25 @@ impl World {
         let train = self.trains.get(&id).context("there is no such train")?;
         let planned_train = PlannedTrain::of(id, train);
         let (way, needs_cab_change) = planned_train.either_way(
-            |standing| Trip::way_to_place(&self.track, &standing, place),
+            |standing| Trip::way_to_place(&self.track, &standing, &[], place),
             |way| way.path.cost(&self.track),
         )?;
-        let end = self.shunting_end(id, &way, place, planned_train.length())?;
+        let end = self.shunting_end(id, &way, planned_train.length())?;
+        Ok(self.shunting_plan(
+            way,
+            end,
+            needs_cab_change,
+            maximum_speed_kilometres_per_hour,
+        ))
+    }
+
+    pub(crate) fn shunting_plan(
+        &self,
+        way: WayToPlace,
+        end: ShuntingEnd,
+        needs_cab_change: bool,
+        maximum_speed_kilometres_per_hour: f64,
+    ) -> PlannedTrip {
         let mut trip = Trip::shunting_along(&self.track, way.path, end);
 
         let mut distance = way.front_distance;
@@ -79,27 +95,23 @@ impl World {
         let slow_from = last_signal.unwrap_or(end.end_distance - ON_SIGHT_LENGTH);
         trip.limit_from(slow_from, ON_SIGHT_SPEED);
 
-        Ok(PlannedTrip {
+        PlannedTrip {
             trip,
             front_distance: way.front_distance,
             needs_cab_change,
             times: Vec::new(),
             maximum_speed_kilometres_per_hour,
-        })
+        }
     }
 
     fn shunting_end(
         &self,
         id: TrainId,
         way: &WayToPlace,
-        place: &ShuntingPlace,
         train_length: f64,
     ) -> anyhow::Result<ShuntingEnd> {
         let mut nearest: Option<(f64, TrainId)> = None;
-        for (&other_id, other) in self.trains.iter().filter(|&(&other, _)| other != id) {
-            let Some(distance) = self.distance_on_way(other, way, place) else {
-                continue;
-            };
+        for (distance, other_id, other) in self.trains_on_way(id, way) {
             ensure!(!other.has_driver(), "a train with a driver stands there");
             if nearest.is_none_or(|(known, _)| distance < known) {
                 nearest = Some((distance, other_id));
@@ -125,35 +137,59 @@ impl World {
         })
     }
 
-    /// Along the way, the nearest point of a train that stands on the last segment, ahead and before
-    /// the far end of the place.
-    fn distance_on_way(
+    /// The other trains that stand on the last segment of the way, ahead and before the far end of
+    /// the place, each with the distance of its nearest point.
+    pub(crate) fn trains_on_way<'a>(
+        &'a self,
+        id: TrainId,
+        way: &'a WayToPlace,
+    ) -> impl Iterator<Item = (f64, TrainId, &'a Train)> {
+        let last_start = way
+            .path
+            .segments_between(way.path.length(), way.path.length())
+            .last()
+            .map_or(0.0, |(_, start_distance)| start_distance);
+        let from_distance = way.front_distance.max(last_start);
+        self.trains
+            .iter()
+            .filter(move |&(&other_id, _)| other_id != id)
+            .filter_map(move |(&other_id, other)| {
+                let distance =
+                    self.distance_on_path(other, &way.path, from_distance, way.far_distance)?;
+                Some((distance, other_id, other))
+            })
+    }
+
+    /// Along the path, the nearest point of a train that has a part between these two distances.
+    pub(crate) fn distance_on_path(
         &self,
         other: &Train,
-        way: &WayToPlace,
-        place: &ShuntingPlace,
+        path: &Path,
+        from_distance: f64,
+        to_distance: f64,
     ) -> Option<f64> {
-        let length = self.track.segment(place.segment)?.length();
-        let way_direction = way.path.segments().last()?.direction;
-        let segment_start = way.path.length() - length;
         let front = other.vehicles.first()?.front_distance;
         let last_vehicle = other.vehicles.last()?;
         let rear = last_vehicle.front_distance - last_vehicle.shape.length;
-        other
-            .body_path()
-            .segments_between(rear, front)
-            .filter(|(step, _)| step.segment == place.segment)
-            .filter_map(|(step, start_distance)| {
-                let from = (rear - start_distance).clamp(0.0, length);
-                let to = (front - start_distance).clamp(0.0, length);
-                // From the entrance of the segment, as the way runs it.
-                let (near, far) = if step.direction == way_direction {
-                    (from, to)
-                } else {
-                    (length - to, length - from)
-                };
-                let (near, far) = (segment_start + near, segment_start + far);
-                (from < to && far > way.front_distance && near < way.far_distance).then_some(near)
+        path.segments_between(from_distance, to_distance)
+            .flat_map(|(on_path, segment_start)| {
+                other
+                    .body_path()
+                    .segments_between(rear, front)
+                    .filter(move |(step, _)| step.segment == on_path.segment)
+                    .filter_map(move |(step, start_distance)| {
+                        let length = self.track.segment(step.segment)?.length();
+                        let from = (rear - start_distance).clamp(0.0, length);
+                        let to = (front - start_distance).clamp(0.0, length);
+                        // From the entrance of the segment, as the path runs it.
+                        let (near, far) = if step.direction == on_path.direction {
+                            (from, to)
+                        } else {
+                            (length - to, length - from)
+                        };
+                        let (near, far) = (segment_start + near, segment_start + far);
+                        (from < to && far > from_distance && near < to_distance).then_some(near)
+                    })
             })
             .min_by(f64::total_cmp)
     }

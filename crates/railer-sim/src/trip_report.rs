@@ -78,6 +78,28 @@ pub struct TripReport {
 }
 
 impl TripReport {
+    /// Of a trip on which nothing happened.
+    pub(crate) fn empty(clock_seconds: f64) -> Self {
+        Self {
+            origin: String::new(),
+            destination: String::new(),
+            departure_seconds: clock_seconds,
+            end_seconds: clock_seconds,
+            metres_run: 0.0,
+            stops: Vec::new(),
+            seconds_above_limit: 0.0,
+            largest_excess_kilometres_per_hour: 0.0,
+            emergency_brakings: Vec::new(),
+            closed_signals_passed: 0,
+            hard_brakings: 0,
+            jolts: 0,
+            shocks: 0,
+            energy_used_kilowatt_hours: 0.0,
+            energy_returned_kilowatt_hours: 0.0,
+            is_given_up: false,
+        }
+    }
+
     /// With the trip that came after this one.
     pub(crate) fn add(&mut self, later: TripReport) {
         self.destination = later.destination;
@@ -161,6 +183,10 @@ pub struct TripWatch {
     report: TripReport,
     /// In `Trip::stops`: that of the first of the report.
     first_stop_index: usize,
+    /// Of the report, those served before the trip that is watched.
+    stops_before: usize,
+    /// Of the energy of the train, what goes to this report.
+    energy_share: f64,
     /// In the report: the stop the train stands at.
     standing_at: Option<usize>,
     has_moved: bool,
@@ -221,25 +247,15 @@ impl TripWatch {
                 .last()
                 .map(|stop| stop.station.clone())
                 .unwrap_or_default(),
-            departure_seconds: world.clock_seconds(),
-            end_seconds: world.clock_seconds(),
-            metres_run: 0.0,
             stops,
-            seconds_above_limit: 0.0,
-            largest_excess_kilometres_per_hour: 0.0,
-            emergency_brakings: Vec::new(),
-            closed_signals_passed: 0,
-            hard_brakings: 0,
-            jolts: 0,
-            shocks: 0,
-            energy_used_kilowatt_hours: 0.0,
-            energy_returned_kilowatt_hours: 0.0,
-            is_given_up: false,
+            ..TripReport::empty(world.clock_seconds())
         };
         Some(Self {
             id,
             report,
             first_stop_index,
+            stops_before: 0,
+            energy_share: 1.0,
             standing_at: None,
             has_moved: false,
             last_stand_seconds: f64::NEG_INFINITY,
@@ -249,6 +265,32 @@ impl TripWatch {
             speeds: [0.0; SPEED_HISTORY],
             step_count: 0,
         })
+    }
+
+    /// Keeps the same report on a new trip, which goes to the stops after the last one served.
+    pub(crate) fn resume(&mut self, world: &World) {
+        let Some(trip) = world.trips.get(&self.id) else {
+            return;
+        };
+        let served = self
+            .report
+            .stops
+            .iter()
+            .rposition(|stop| stop.arrival_seconds.is_some());
+        self.stops_before = served.map_or(0, |index| index + 1);
+        let next = self.report.stops.get(self.stops_before);
+        let first = trip.stops.iter().position(|stop| {
+            let platform = world.track.platform(stop.platform);
+            platform
+                .zip(next)
+                .is_some_and(|(platform, next)| platform.station == next.station)
+        });
+        self.first_stop_index = first.unwrap_or(trip.stops.len());
+        self.standing_at = None;
+    }
+
+    pub(crate) fn set_energy_share(&mut self, energy_share: f64) {
+        self.energy_share = energy_share;
     }
 
     /// The planned times of the trip a train has now: `Traffic::timetables` when the line has a
@@ -352,7 +394,10 @@ impl TripWatch {
             }
         } else if let Some(assessment) =
             trip.assess_stop(train.rear_distance(), train.front_distance())
-            && let Some(index) = assessment.stop_index.checked_sub(self.first_stop_index)
+            && let Some(index) = assessment
+                .stop_index
+                .checked_sub(self.first_stop_index)
+                .map(|ahead| ahead + self.stops_before)
             && let Some(stop) = self.report.stops.get_mut(index)
         {
             self.standing_at = Some(index);
@@ -433,7 +478,8 @@ impl TripWatch {
             .iter()
             .map(|vehicle| vehicle.systems.output().line_current_amperes)
             .sum();
-        let kilowatt_hours = amperes * line_voltage_volts * STEP_SECONDS / 3.6e6;
+        let kilowatt_hours =
+            self.energy_share * amperes * line_voltage_volts * STEP_SECONDS / 3.6e6;
         if kilowatt_hours >= 0.0 {
             self.report.energy_used_kilowatt_hours += kilowatt_hours;
         } else {

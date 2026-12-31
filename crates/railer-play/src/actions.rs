@@ -38,6 +38,7 @@ pub enum Action {
     TrainForces,
     RenderingTime,
     TrainSystems,
+    FastForward,
     PauseMenu,
 }
 
@@ -83,7 +84,7 @@ const fn describe(
     }
 }
 
-pub const ACTIONS: [ActionDescription; 32] = [
+pub const ACTIONS: [ActionDescription; 33] = [
     describe(
         Action::IncreaseTraction,
         "Increase traction",
@@ -140,8 +141,8 @@ pub const ACTIONS: [ActionDescription; 32] = [
         None,
     ),
     describe(Action::ChangeCab, "Change cab", KeyCode::KeyK, None),
-    describe(Action::NextTrip, "Next mission", KeyCode::KeyN, None),
-    describe(Action::Shunting, "Shunting", KeyCode::KeyG, None),
+    describe(Action::NextTrip, "Contracts", KeyCode::KeyN, None),
+    describe(Action::Shunting, "Your train", KeyCode::KeyG, None),
     describe(Action::Couple, "Couple", KeyCode::KeyJ, None),
     describe(
         Action::TrafficMap,
@@ -203,8 +204,9 @@ pub const ACTIONS: [ActionDescription; 32] = [
     ),
     describe(Action::DrivingDisplay, "Driving display", KeyCode::F1, None),
     describe(Action::TrainForces, "Train forces", KeyCode::F2, None),
-    describe(Action::RenderingTime, "Rendering time", KeyCode::F3, None),
+    describe(Action::RenderingTime, "Debug panel", KeyCode::F3, None),
     describe(Action::TrainSystems, "Train systems", KeyCode::F5, None),
+    describe(Action::FastForward, "Fast forward", KeyCode::KeyT, None),
     describe(
         Action::PauseMenu,
         "Pause menu",

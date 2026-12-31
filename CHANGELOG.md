@@ -24,7 +24,17 @@ First version, being tested.
 - Real signals of the line: block sections, routes, interlocked switches, signal repetition and KVB speed control.
 - Change cab at the end of a trip and leave for the next one, without loading again: the clock, the signals and the train stay as they are.
 - Other trains on the line: they follow the services of the route, stop, meet, wait for one another and turn back, under a dispatcher that plans them so that none blocks another. The menu offers no traffic, light, normal or heavy.
-- Missions, taken in the world that runs: drive a service of the timetable, even one that another train was about to run, or move wagons in a yard. Each one ends with a report and a mark out of 100.
+- Career: a company starts on the map with a lent train, is paid for its contracts, then buys locomotives, trainsets and wagons. Its world goes on from one session to the next.
+- Contracts on the map, by station: passenger services, wagons of clients, goods in own wagons. Several at once, each with its report and pay.
+- The map sets the route: point at any track to see the way and where the train would stop, click to go there.
+- Waypoints on the map: "Pass here" makes the way go through a track, such as a loop or another platform. The map tells when the train would arrive and the minutes lost behind other trains.
+- Fast forward for the waits, and a way out when stuck.
+- Held at a closed signal, the driver reads which train goes first, where it is and when it leaves. The map says the same.
+- One speed limit to follow at any moment: it falls by itself before a slower part, a closed signal or the end of the trip, with a warning when the train is above it.
+- Debug panel (F3), also over the map: money, contract finished at once, time skipped or up to 10 times faster, weather and safety systems off.
+- New main menu. The former one is in Free drive.
+- Short services Nîmes - Lunel and Narbonne - Béziers.
+- Missions, taken in the world that runs: drive a service of the timetable, even one that another train was about to run or from a station on its way, or move wagons in a yard or to another one. On the line Avignon - Port-Bou, wagons stand at Nîmes, Lunel, Sète, Port-la-Nouvelle and Perpignan. Each one ends with a report and a mark out of 100.
 - Trips are saved at any time, even while moving, and by themselves at each stop. Everything comes back as it was: trains, signals, traffic and clock.
 - Couple and uncouple: fetch wagons in a siding, pull or push them, and leave them elsewhere. Trains no longer go through one another.
 - Test yard: the depot of Nîmes with its many switches, to shunt.

@@ -1,4 +1,4 @@
-//! A world as a saved game holds it: see "Save and resume" in docs/MISSIONS.md. A save only fits
+//! A world as a saved game holds it: see "Saves" in docs/WORLD.md. A save only fits
 //! the track and the signalling rules it was made with, which the fingerprints tell.
 
 use std::collections::BTreeMap;
@@ -32,6 +32,8 @@ pub struct SavedWorld {
     rail_adhesion: f64,
     line_voltage_volts: f64,
     contacts: Contacts,
+    named_vehicle_count: u32,
+    returned_departures: Vec<usize>,
 }
 
 /// Gives back a saved train: `Train::from_saved` with the vehicle files and the simulations of the
@@ -62,6 +64,8 @@ impl World {
             rail_adhesion: self.rail_adhesion,
             line_voltage_volts: self.line_voltage_volts,
             contacts: self.contacts.clone(),
+            named_vehicle_count: self.named_vehicle_count,
+            returned_departures: self.returned_departures.clone(),
         }
     }
 
@@ -91,6 +95,8 @@ impl World {
         world.rail_adhesion = saved.rail_adhesion;
         world.line_voltage_volts = saved.line_voltage_volts;
         world.contacts = saved.contacts;
+        world.named_vehicle_count = saved.named_vehicle_count;
+        world.returned_departures = saved.returned_departures;
         world.signalling.restore(&world.track, saved.signalling)?;
         // After the signals: the pending searches need their sections.
         world.restore_traffic(saved.traffic)?;

@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -12,6 +13,7 @@ use anyhow::Context;
 use glam::{DVec2, DVec3};
 use railer_editor::{RouteFolders, finish_interrupted_save};
 use railer_play::catalogue::load_consist_vehicles;
+use railer_play::company::COMPANY_STATION;
 use railer_play::platform_furniture::{self, PlatformFurniture, place_all_pieces};
 use railer_play::saves::{Fingerprints, SavedFleet, load_saved_vehicles};
 use railer_play::scenery_objects::{ObjectShapes, load_objects};
@@ -37,6 +39,7 @@ use railer_sim::format::read_file;
 use railer_sim::format::route::RouteFile;
 use railer_sim::format::scenery::{PlacedObject, SceneryFile};
 use railer_sim::format::services::{ServicesFile, TrafficLevel};
+use railer_sim::format::shop::{ShopFile, ShopItem};
 use railer_sim::format::track::{PlatformId, TrackFile};
 use railer_sim::format::yard::YardFile;
 use railer_sim::track::Track;
@@ -63,7 +66,9 @@ pub struct TripContent {
     pub traffic: Option<ServicesFile>,
     /// Missing when the route has no standing train nor siding.
     pub yard: Option<YardFile>,
-    /// The vehicles of each consist that the services or the yard name.
+    /// What a company can buy. Empty in free driving.
+    pub shop: Vec<ShopItem>,
+    /// The vehicles of each consist that the services, the yard or the shop name.
     pub consists: BTreeMap<String, Vec<LoadedVehicle>>,
     /// The files of one vehicle per model.
     pub models: Vec<VehicleFiles>,
@@ -80,10 +85,10 @@ pub struct TripContent {
 /// What a saved trip needs read.
 pub struct ResumedContent {
     pub train_name: String,
-    pub player: TrainId,
+    pub player: Option<TrainId>,
     pub fleet: SavedFleet,
     pub day: Option<SavedDay>,
-    /// Of the front of the player's train.
+    /// Of the front of the player's train, or of the camera without one.
     pub position: DVec3,
 }
 
@@ -154,6 +159,8 @@ pub struct PreparationError {
 
 /// What is already there from the previous trip.
 pub struct KnownContent {
+    /// Not of the previous trip: the world of a company starts without a train of the player.
+    pub is_company: bool,
     /// The track, the ground and the objects of this route.
     pub is_route_loaded: bool,
     pub vehicle_models: Vec<String>,
@@ -294,17 +301,13 @@ fn prepare(
     far_models: &ModelSender,
     results: &Sender<Prepared>,
 ) -> Result<(), PreparationError> {
-    let content = Arc::new(read_files(
-        request,
-        resumed.as_ref(),
-        known.is_route_loaded,
-        results,
-    )?);
+    let content = Arc::new(read_files(request, resumed.as_ref(), &known, results)?);
     let saved_day = resumed.as_mut().and_then(|resumed| resumed.day.take());
     // An error only means that the player left: the next one is soon.
     let send = |result| results.send(result).is_ok();
     send(Prepared::Content(Arc::clone(&content)));
     let KnownContent {
+        is_company: _,
         is_route_loaded,
         vehicle_models,
         cab,
@@ -370,7 +373,7 @@ fn prepare(
 fn read_files(
     request: &TripRequest,
     resumed: Option<&ResumedContent>,
-    is_route_loaded: bool,
+    known: &KnownContent,
     results: &Sender<Prepared>,
 ) -> Result<TripContent, PreparationError> {
     let about_route = |error| PreparationError {
@@ -383,10 +386,11 @@ fn read_files(
     };
     let start_time = parse_clock_time(&request.start_time).map_err(about_route)?;
     let (route, track_file, track, scenery) =
-        read_route(request, is_route_loaded, results).map_err(about_route)?;
+        read_route(request, known, results).map_err(about_route)?;
     let mut consists = BTreeMap::new();
     let mut saved_trains = BTreeMap::new();
     let (train_name, vehicles) = match resumed {
+        None if known.is_company => Default::default(),
         None => load_consist_vehicles(&request.train).map_err(about_train)?,
         Some(resumed) => {
             for (&id, vehicles) in &resumed.fleet.trains {
@@ -397,15 +401,25 @@ fn read_files(
                 let vehicles = load_saved_vehicles(vehicles).map_err(about_train)?;
                 consists.insert(name.clone(), vehicles);
             }
-            let vehicles = saved_trains
-                .get(&resumed.player)
-                .cloned()
-                .context("the train of the player is not in this save")
-                .map_err(about_train)?;
-            (resumed.train_name.clone(), vehicles)
+            match resumed.player {
+                Some(player) => {
+                    let vehicles = saved_trains
+                        .get(&player)
+                        .cloned()
+                        .context("the train of the player is not in this save")
+                        .map_err(about_train)?;
+                    (resumed.train_name.clone(), vehicles)
+                }
+                None => Default::default(),
+            }
         }
     };
     let yard = read_yard(request, &track_file, &mut consists).map_err(about_route)?;
+    let shop = if known.is_company {
+        read_shop(&mut consists).map_err(about_train)?
+    } else {
+        Vec::new()
+    };
     // A save has its own copy of the services.
     let traffic = if resumed.is_some() {
         None
@@ -428,7 +442,19 @@ fn read_files(
     let fingerprints = Fingerprints::of(&track_file, every_vehicle()).map_err(about_route)?;
     let start_places = match resumed {
         Some(resumed) => [resumed.position; 3],
-        None => start_places(&track, request.origin).unwrap_or_default(),
+        None => {
+            let origin = if known.is_company {
+                let mut platforms = track.platforms().iter();
+                platforms
+                    .find(|platform| platform.station == COMPANY_STATION)
+                    .map(|platform| platform.id)
+            } else {
+                Some(request.origin)
+            };
+            origin
+                .and_then(|origin| start_places(&track, origin))
+                .unwrap_or_default()
+        }
     };
     Ok(TripContent {
         route,
@@ -439,6 +465,7 @@ fn read_files(
         vehicles,
         traffic,
         yard,
+        shop,
         consists,
         models,
         start_time,
@@ -464,6 +491,19 @@ fn read_yard(
         read_consist(&entry.train, consists)?;
     }
     Ok(Some(yard))
+}
+
+fn read_shop(consists: &mut BTreeMap<String, Vec<LoadedVehicle>>) -> anyhow::Result<Vec<ShopItem>> {
+    let path = Path::new("content/shop.ron");
+    if !path.exists() {
+        log::warn!("nothing to buy: there is no {}", path.display());
+        return Ok(Vec::new());
+    }
+    let shop: ShopFile = read_file(path)?;
+    for item in &shop.items {
+        read_consist(&item.consist, consists)?;
+    }
+    Ok(shop.items)
 }
 
 /// Read once, however often it is named.
@@ -541,7 +581,7 @@ fn prepare_traffic(
 
 fn read_route(
     request: &TripRequest,
-    is_loaded: bool,
+    known: &KnownContent,
     results: &Sender<Prepared>,
 ) -> anyhow::Result<(RouteFile, TrackFile, Track, SceneryFile)> {
     ensure_content_name(&request.route)?;
@@ -558,15 +598,19 @@ fn read_route(
     // The loading screen can already show them.
     let _ = results.send(Prepared::RouteFiles {
         route: route.clone(),
-        trip_name: format!(
-            "{} to {}",
-            station_name(request.origin),
-            station_name(request.destination)
-        ),
+        trip_name: if known.is_company {
+            COMPANY_STATION.to_owned()
+        } else {
+            format!(
+                "{} to {}",
+                station_name(request.origin),
+                station_name(request.destination)
+            )
+        },
         segment_count: track_file.segments.len(),
     });
 
-    if is_loaded {
+    if known.is_route_loaded {
         return Ok((route, track_file, track, SceneryFile::empty()));
     }
     let path = directory.join("scenery.ron");

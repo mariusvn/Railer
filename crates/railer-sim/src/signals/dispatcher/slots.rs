@@ -128,6 +128,14 @@ impl SectionQueues {
         queue.insert(place, slot);
     }
 
+    /// The train does not leave what it holds.
+    pub fn stay(&mut self, id: TrainId) {
+        let slots = self.queues.iter_mut().flatten();
+        for slot in slots.filter(|slot| slot.train == id && slot.is_held) {
+            slot.release_seconds = f64::INFINITY;
+        }
+    }
+
     pub fn remove(&mut self, id: TrainId, section: usize, index: usize) {
         self.queues[section].retain(|slot| slot.train != id || slot.index != index);
     }

@@ -286,10 +286,11 @@ impl Trip {
         })
     }
 
-    /// Going on in the direction of travel, without ever turning back.
+    /// Going on in the direction of travel, without ever turning back, through these points in order.
     pub(crate) fn way_to_place(
         track: &Track,
         train: &StandingTrain,
+        waypoints: &[TrackPosition],
         place: &ShuntingPlace,
     ) -> anyhow::Result<WayToPlace> {
         let segment_length = track
@@ -298,7 +299,10 @@ impl Trip {
             .length();
         let (position, direction) = train.path.locate(track, train.front_distance);
         // In the segment of the front, the middle may already be behind it.
-        let target_distance = if place.segment != position.segment {
+        let last_segment = waypoints
+            .last()
+            .map_or(position.segment, |last| last.segment);
+        let target_distance = if place.segment != last_segment {
             (place.start_distance + place.end_distance) / 2.0
         } else if direction == Direction::Forward {
             place.end_distance
@@ -309,7 +313,8 @@ impl Trip {
             segment: place.segment,
             distance: target_distance,
         };
-        let mut path = Path::find(track, position, direction, &[target])
+        let points: Vec<TrackPosition> = waypoints.iter().copied().chain([target]).collect();
+        let mut path = Path::find(track, position, direction, &points)
             .ok()
             .context("no way without turning back; go past the switches first")?;
         let front_distance = join_standing(track, &mut path, train)?;

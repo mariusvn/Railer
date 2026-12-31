@@ -44,6 +44,10 @@ pub struct Loading {
     resumed: Option<Box<SavedTrip>>,
     /// The station near a saved trip.
     resumed_place: Option<String>,
+    /// The world of a company, without a train of its own.
+    is_company: bool,
+    /// Another world is made when this one cannot be resumed.
+    pub is_resumed_company: bool,
     /// Set once a saved trip has started.
     pub resumed_view: Option<View>,
     pub route_name: String,
@@ -154,7 +158,11 @@ impl Loading {
             renderer.clear_all_static_meshes();
             renderer.clear_terrain();
         }
+        let company_name = state.company.as_ref().map(|company| company.name.clone());
+        let is_company = company_name.is_some();
+        let is_resumed_company = is_company && resumed.is_some();
         let known = KnownContent {
+            is_company,
             is_route_loaded,
             vehicle_models: state.simulation.model_names(),
             cab: state.cab.as_ref().ok().map(|cab| cab.folder().to_owned()),
@@ -166,7 +174,9 @@ impl Loading {
         train_step.state = LoadingStepState::Loading;
         Self {
             route_name: request.route.clone(),
-            train_name: request.train.clone(),
+            train_name: company_name.unwrap_or_else(|| request.train.clone()),
+            is_company,
+            is_resumed_company,
             trip_name: String::new(),
             credits: String::new(),
             track_step,
@@ -350,13 +360,16 @@ impl Loading {
                     .join(" ");
                 self.route_name = route.name;
                 self.trip_name = match &self.resumed_place {
-                    Some(place) => format!("Saved trip near {place}"),
-                    None => trip_name,
+                    Some(place) if !place.is_empty() => format!("Saved trip near {place}"),
+                    _ => trip_name,
                 };
                 self.track_step.total_count = segment_count;
             }
             Prepared::Content(content) => {
-                self.train_name.clone_from(&content.train_name);
+                // A company may have no train: its name stays.
+                if !content.train_name.is_empty() {
+                    self.train_name.clone_from(&content.train_name);
+                }
                 self.train_step.total_count = content.models.len();
                 self.train_step.loaded_count = content
                     .models
@@ -473,6 +486,11 @@ impl Loading {
         };
         match self.resumed.take() {
             Some(saved) => self.resume_trip(*saved, &content, state)?,
+            None if self.is_company => {
+                let day = self.day_traffic.take().map(|day| *day);
+                state.start_company_world(&content, day);
+                state.look_at_map(content.start_places[0]);
+            }
             None => self.start_new_trip(&content, state)?,
         }
         if let Some(streaming) = &mut route.streaming {
@@ -483,6 +501,7 @@ impl Loading {
             }
         }
         state.loaded_route = Some(route);
+        state.shop.clone_from(&content.shop);
         state.current_trip = Some(CurrentTrip {
             request: self.request.clone(),
             train_name: self.train_name.clone(),
@@ -551,6 +570,19 @@ impl Loading {
         )?;
         state.scene.weather = saved.weather;
         state.rain = saved.rain;
+        // Those that the company has are skipped.
+        state.paid_mission_count = 0;
+        if let Some(company) = &state.company {
+            if company.save_count != saved.company_save_count {
+                log::warn!(
+                    "the world and the company were not saved together: the money and the purchases of the company are kept"
+                );
+            }
+            state.restore_purchases(&content.shop);
+        }
+        if state.simulation.player_train().is_none() {
+            state.look_at_map(saved.position - DVec3::new(0.0, 80.0, 80.0));
+        }
         self.resumed_view = Some(saved.view);
         Ok(())
     }
@@ -593,7 +625,7 @@ impl LateTrack {
 }
 
 impl LoadingError {
-    fn new(title: &'static str, error: &anyhow::Error) -> Self {
+    pub(crate) fn new(title: &'static str, error: &anyhow::Error) -> Self {
         Self {
             title,
             causes: error.chain().map(ToString::to_string).collect(),

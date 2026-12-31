@@ -1,6 +1,5 @@
-//! Times of the frame and rendering settings, opened with F3 on the driving screen. Mockup: docs/ui-mockups/debug-panel.html.
-
-use std::time::Duration;
+//! Shortcuts to test the game, times of the frame and rendering settings, opened with F3 on the
+//! driving screen and over the map. Mockup: docs/ui-mockups/debug-panel.html.
 
 use egui::{
     Align, Align2, Checkbox, Color32, ComboBox, Context, CornerRadius, DragValue, Frame, Label,
@@ -8,12 +7,19 @@ use egui::{
     vec2,
 };
 
+use super::money_text;
 use super::tool_panel::{PANEL_WIDTH, show_section, show_tool_panel};
+use railer_game::debug::{DebugCommand, TIME_SPEEDS};
+use railer_game::game::{GameState, PlayerCommand};
+use railer_renderer::weather::Weather;
 use railer_renderer::{
     ActiveProfile, GPU_BUDGET_MILLISECONDS, PROFILE_VALUES, Renderer, WhenOff, list_profiles,
 };
+use railer_train::names::controls as control_names;
 use railer_widgets::style::{DARK, heading_font};
-use railer_widgets::widgets::{allocate_row, child_ui, show_checkbox, show_slider, show_text};
+use railer_widgets::widgets::{
+    ButtonKind, allocate_row, child_ui, show_button, show_checkbox, show_slider, show_text,
+};
 
 const BORDER: Color32 = DARK.border;
 const FIELD: Color32 = DARK.field;
@@ -36,6 +42,10 @@ const FIELD_LEFT: f32 = 130.0;
 const SLIDER_WIDTH: f32 = 158.0;
 const NUMBER_WIDTH: f32 = 80.0;
 
+/// Between the buttons of one row.
+const BUTTON_SPACING: f32 = 6.0;
+
+pub const DEBUG_TITLE: &str = "Debug";
 const PROBLEM_HEIGHT: f32 = 170.0;
 /// Weight of the last frame in the displayed frame time.
 const SMOOTHING: f64 = 0.1;
@@ -52,22 +62,24 @@ impl DebugPanel {
         context: &Context,
         top_right: Pos2,
         largest_height: f32,
-        frame_time: Duration,
+        state: &GameState,
         renderer: &mut Renderer,
+        commands: &mut Vec<PlayerCommand>,
     ) -> bool {
-        let last_frame = frame_time.as_secs_f64() * 1000.0;
+        let last_frame = state.frame_time.as_secs_f64() * 1000.0;
         let previous = self.frame_milliseconds.unwrap_or(last_frame);
         let frame_milliseconds = previous + (last_frame - previous) * SMOOTHING;
         self.frame_milliseconds = Some(frame_milliseconds);
 
         show_tool_panel(
             context,
-            "Rendering",
+            DEBUG_TITLE,
             PANEL_WIDTH,
             top_right,
             largest_height,
             |_, _| {},
             |ui| {
+                show_section(ui, |ui| show_shortcuts(ui, state, commands));
                 show_section(ui, |ui| show_passes(ui, frame_milliseconds, renderer));
                 show_section(ui, |ui| show_cpu_steps(ui, renderer));
                 show_section(ui, |ui| show_settings(ui, renderer));
@@ -75,6 +87,99 @@ impl DebugPanel {
             },
         )
     }
+}
+
+fn show_shortcuts(ui: &mut Ui, state: &GameState, commands: &mut Vec<PlayerCommand>) {
+    ui.spacing_mut().item_spacing.y = FIELD_SPACING;
+    let mut chosen = None;
+
+    let money = state.company.as_ref().map(|company| company.money);
+    let title = money.map_or_else(|| "Money".to_owned(), money_text);
+    let options = [
+        ("+1k", DebugCommand::AddMoney(1_000.0)),
+        ("+10k", DebugCommand::AddMoney(10_000.0)),
+        ("+100k", DebugCommand::AddMoney(100_000.0)),
+        ("None", DebugCommand::AddMoney(-money.unwrap_or(0.0))),
+    ];
+    chosen = chosen.or(show_buttons(ui, &title, &options, None, money.is_some()));
+
+    let has_contract = state.simulation.missions.accepted().next().is_some();
+    let options = [("Finish, mark of 100", DebugCommand::FinishContract)];
+    chosen = chosen.or(show_buttons(ui, "Contract", &options, None, has_contract));
+
+    let options = [
+        ("+10 min", DebugCommand::SkipSeconds(600.0)),
+        ("+1 h", DebugCommand::SkipSeconds(3600.0)),
+    ];
+    chosen = chosen.or(show_buttons(ui, "Skip time", &options, None, true));
+
+    let options = TIME_SPEEDS.map(|speed| (format!("×{speed}"), DebugCommand::TimeSpeed(speed)));
+    let present = TIME_SPEEDS
+        .iter()
+        .position(|&speed| speed == state.simulation.time_speed);
+    chosen = chosen.or(show_buttons(ui, "Time speed", &options, present, true));
+
+    let options = Weather::ALL.map(|weather| (weather.title(), DebugCommand::Weather(weather)));
+    let present = Weather::ALL.iter().position(|weather| {
+        weather.conditions().cloud_coverage == state.scene.weather.cloud_coverage
+    });
+    chosen = chosen.or(show_buttons(ui, "Weather", &options, present, true));
+
+    let isolation = state
+        .simulation
+        .player_train()
+        .and_then(|train| train.position(control_names::SAFETY_ISOLATION));
+    let row = allocate_row(ui, FIELD_ROW_HEIGHT);
+    let layout = Layout::left_to_right(Align::Center);
+    let mut option_ui = child_ui(ui, row.min, row.size(), layout);
+    if isolation.is_none() {
+        option_ui.disable();
+    }
+    let mut are_isolated = isolation == Some(1.0);
+    let title = "Safety systems off: no emergency braking";
+    if show_checkbox(&mut option_ui, &mut are_isolated, title, &DARK).changed() {
+        chosen = Some(DebugCommand::SafetySystemsIsolated(are_isolated));
+    }
+
+    commands.extend(chosen.map(PlayerCommand::Debug));
+}
+
+/// A title, then buttons of the same width. Returns what the clicked one does.
+fn show_buttons(
+    ui: &mut Ui,
+    title: &str,
+    options: &[(impl AsRef<str>, DebugCommand)],
+    present: Option<usize>,
+    is_enabled: bool,
+) -> Option<DebugCommand> {
+    let row = allocate_row(ui, FIELD_ROW_HEIGHT);
+    let title_color = if is_enabled { TEXT } else { MUTED };
+    show_text(
+        ui,
+        row.left_center(),
+        Align2::LEFT_CENTER,
+        title,
+        title_color,
+    );
+    let count = options.len() as f32;
+    let space = row.width() - FIELD_LEFT - BUTTON_SPACING * (count - 1.0);
+    let size = vec2(space / count, FIELD_ROW_HEIGHT);
+    let mut chosen = None;
+    let mut position = pos2(row.left() + FIELD_LEFT, row.top());
+    for (index, (text, command)) in options.iter().enumerate() {
+        let kind = match (is_enabled, present == Some(index)) {
+            (false, _) => ButtonKind::Disabled,
+            (true, true) => ButtonKind::Primary,
+            (true, false) => ButtonKind::Normal,
+        };
+        let text = text.as_ref();
+        let rect = Rect::from_min_size(position, size);
+        if show_button(ui, rect, &format!("debug {text}"), text, kind, &DARK) {
+            chosen = Some(*command);
+        }
+        position.x += size.x + BUTTON_SPACING;
+    }
+    chosen
 }
 
 fn show_passes(ui: &mut Ui, frame_milliseconds: f64, renderer: &mut Renderer) {

@@ -10,9 +10,10 @@ use egui::{
     Align, Align2, Color32, FontId, Key, Layout, Pos2, Rect, Sense, Shape, Stroke, UiBuilder, Vec2,
     pos2, vec2,
 };
+use egui::{Painter, Response};
 use glam::{DVec2, DVec3};
 use railer_sim::format::track::{PlatformId, SegmentId, Side};
-use railer_sim::track::{Direction, Track};
+use railer_sim::track::{Direction, Track, TrackPosition};
 use railer_sim::trip::Trip;
 
 use railer_widgets::style::{self, STUDIO};
@@ -31,8 +32,6 @@ const PLATFORM_NEAR_EDGE: f64 = 1.6;
 const PLATFORM_FAR_EDGE: f64 = 3.9;
 const TRAIN_WIDTH: f64 = 2.8;
 const TRAIN_NOSE_LENGTH: f64 = 4.0;
-/// Shorter than this on screen, a train is a marker.
-const TRAIN_MARKER_LENGTH: f32 = 18.0;
 /// In pixels, so that a long train stays visible before its real width does.
 const SMALLEST_TRAIN_WIDTH: f32 = 5.0;
 const TRAIN_CLICK_DISTANCE: f32 = 15.0;
@@ -138,6 +137,42 @@ impl LineMap {
         }
     }
 
+    /// The dot of a station on the map of the trains.
+    pub(super) fn station_position(&self, station: &str) -> Option<DVec2> {
+        self.platforms
+            .iter()
+            .find(|platform| platform.station == station)
+            .map(|platform| platform.middle)
+    }
+
+    /// The place of a track nearest to a point, if one is within a distance in metres.
+    pub(super) fn nearest_position(
+        &self,
+        point: DVec2,
+        maximum_distance: f64,
+    ) -> Option<TrackPosition> {
+        let mut nearest = None;
+        let mut nearest_distance = maximum_distance;
+        for (&segment, samples) in &self.segments {
+            for ends in samples.windows(2) {
+                let ((start_distance, start), (end_distance, end)) = (ends[0], ends[1]);
+                let along = end - start;
+                let progress = ((point - start).dot(along)
+                    / along.length_squared().max(f64::EPSILON))
+                .clamp(0.0, 1.0);
+                let distance_to_point = point.distance(start + along * progress);
+                if distance_to_point <= nearest_distance {
+                    nearest_distance = distance_to_point;
+                    nearest = Some(TrackPosition {
+                        segment,
+                        distance: start_distance + (end_distance - start_distance) * progress,
+                    });
+                }
+            }
+        }
+        nearest
+    }
+
     /// The middle of a train stopped at the far end of a platform, and the way it travels there,
     /// which on a curve is not that of the middle of the platform.
     fn stopped_train(&self, overlay: &MapOverlay, platform: &MapPlatform) -> (DVec2, DVec2) {
@@ -188,7 +223,7 @@ impl LineMap {
     }
 }
 
-fn flat(position: DVec3) -> DVec2 {
+pub(super) fn flat(position: DVec3) -> DVec2 {
     DVec2::new(position.x, position.z)
 }
 
@@ -296,13 +331,17 @@ impl MapView {
             (self.pixels_per_metre * factor).clamp(SCALE_LIMITS.0, SCALE_LIMITS.1);
     }
 
-    fn to_screen(&self, rect: Rect, point: DVec2) -> Pos2 {
+    pub(super) fn pixels_per_metre(&self) -> f64 {
+        self.pixels_per_metre
+    }
+
+    pub(super) fn to_screen(&self, rect: Rect, point: DVec2) -> Pos2 {
         let offset =
             DVec2::from_angle(self.rotation).rotate((point - self.centre) * self.pixels_per_metre);
         rect.center() + vec2(offset.x as f32, offset.y as f32)
     }
 
-    fn to_world(&self, rect: Rect, position: Pos2) -> DVec2 {
+    pub(super) fn to_world(&self, rect: Rect, position: Pos2) -> DVec2 {
         let offset = position - rect.center();
         let unrotated =
             DVec2::from_angle(-self.rotation).rotate(DVec2::new(offset.x.into(), offset.y.into()));
@@ -379,16 +418,32 @@ pub(super) struct MapOverlay<'a> {
 
 /// A train on its own track, never moved aside.
 pub(super) struct MapTrain {
-    /// From the rear end to where the nose starts.
-    pub body: Vec<DVec2>,
-    pub front: DVec2,
+    /// Empty when the train is too short on screen: it is then a marker.
+    pub vehicles: Vec<MapVehicle>,
     pub middle: DVec2,
     /// Way of travel at the middle.
     pub heading: DVec2,
-    /// In metres.
-    pub length: f64,
+    pub has_driver: bool,
     pub colour: Color32,
     pub is_chosen: bool,
+}
+
+pub(super) struct MapVehicle {
+    /// Ends where the nose starts, for one that has a nose.
+    pub body: Vec<DVec2>,
+    pub nose_tip: Option<DVec2>,
+}
+
+/// What the player just did on the map of the trains.
+pub(super) struct TrafficMapInput {
+    /// In the order given.
+    pub clicked_train: Option<usize>,
+    /// Of a click that is not on a train.
+    pub clicked: Option<Pos2>,
+    /// The station whose name or dot was clicked, seen from far.
+    pub clicked_station: Option<String>,
+    /// Of the pointer over the map, when it does not drag it.
+    pub hovered: Option<Pos2>,
 }
 
 pub(super) fn show_line_map(
@@ -398,17 +453,18 @@ pub(super) fn show_line_map(
     view: &mut MapView,
     overlay: &MapOverlay,
 ) -> Option<PlatformId> {
-    draw_line_map(ui, rect, map, view, overlay, None).0
+    draw_line_map(ui, rect, map, view, overlay, None, |_, _| {}).0
 }
 
-/// The whole line with trains, drawn in the given order. Returns the one just clicked.
+/// The whole line with trains, drawn in the given order above what `draw_under_trains` adds.
 pub(super) fn show_traffic_line_map(
     ui: &mut egui::Ui,
     rect: Rect,
     map: &LineMap,
     view: &mut MapView,
     trains: &[MapTrain],
-) -> Option<usize> {
+    draw_under_trains: impl FnOnce(&Painter, &MapView),
+) -> TrafficMapInput {
     let overlay = MapOverlay {
         trip: None,
         used_platforms: &[],
@@ -416,7 +472,23 @@ pub(super) fn show_traffic_line_map(
         train_length: 0.0,
         doors: None,
     };
-    draw_line_map(ui, rect, map, view, &overlay, Some(trains)).1
+    let (_, clicked_train, response, clicked_station) = draw_line_map(
+        ui,
+        rect,
+        map,
+        view,
+        &overlay,
+        Some(trains),
+        draw_under_trains,
+    );
+    TrafficMapInput {
+        clicked_train,
+        clicked_station,
+        clicked: response
+            .interact_pointer_pos()
+            .filter(|_| response.clicked() && clicked_train.is_none()),
+        hovered: response.hover_pos().filter(|_| !response.dragged()),
+    }
 }
 
 fn draw_line_map(
@@ -426,7 +498,8 @@ fn draw_line_map(
     view: &mut MapView,
     overlay: &MapOverlay,
     trains: Option<&[MapTrain]>,
-) -> (Option<PlatformId>, Option<usize>) {
+    draw_under_trains: impl FnOnce(&Painter, &MapView),
+) -> (Option<PlatformId>, Option<usize>, Response, Option<String>) {
     // The part of the path from the first stop to the last one, and its distances.
     let path_samples = overlay
         .trip
@@ -534,6 +607,7 @@ fn draw_line_map(
         .interact_pointer_pos()
         .filter(|_| response.clicked());
     let mut clicked_platform = None;
+    let mut clicked_station = None;
 
     let platform_width = ((PLATFORM_FAR_EDGE - PLATFORM_NEAR_EDGE) * view.pixels_per_metre) as f32;
     for platform in &map.platforms {
@@ -796,6 +870,7 @@ fn draw_line_map(
             {
                 if clicked_position.is_some_and(|clicked| clicked.distance(position) <= 8.0) {
                     clicked_platform = Some(shown.id);
+                    clicked_station = Some(station.to_owned());
                 }
                 continue;
             }
@@ -812,59 +887,68 @@ fn draw_line_map(
                 clicked.distance(position) <= 8.0 || label_rect.contains(clicked)
             }) {
                 clicked_platform = Some(shown.id);
+                clicked_station = Some(station.to_owned());
             }
         }
     }
+
+    draw_under_trains(&painter, view);
 
     let mut clicked_train = None;
     let mut clicked_train_distance = TRAIN_CLICK_DISTANCE;
     for (index, train) in trains.unwrap_or_default().iter().enumerate() {
         let middle = view.to_screen(rect, train.middle);
-        let is_long = train.length * view.pixels_per_metre >= f64::from(TRAIN_MARKER_LENGTH);
-        let body = if is_long {
-            screen_line(&train.body)
-        } else {
-            Vec::new()
-        };
-        if let [.., nose_start] = body[..] {
-            let width = ((TRAIN_WIDTH * view.pixels_per_metre) as f32).max(SMALLEST_TRAIN_WIDTH);
-            let front = view.to_screen(rect, train.front);
-            let side = (front - nose_start).normalized().rot90() * (width / 2.0);
-            painter.line(body.clone(), Stroke::new(width, train.colour));
-            painter.add(Shape::convex_polygon(
-                vec![front, nose_start + side, nose_start - side],
-                train.colour,
-                Stroke::NONE,
-            ));
-        } else {
+        let width = ((TRAIN_WIDTH * view.pixels_per_metre) as f32).max(SMALLEST_TRAIN_WIDTH);
+        let mut distance =
+            clicked_position.map_or(f32::INFINITY, |position| position.distance(middle));
+        for vehicle in &train.vehicles {
+            let body = screen_line(&vehicle.body);
+            if let (Some(tip), Some(&nose_start)) = (vehicle.nose_tip, body.last()) {
+                let tip = view.to_screen(rect, tip);
+                let side = (tip - nose_start).normalized().rot90() * (width / 2.0);
+                painter.add(Shape::convex_polygon(
+                    vec![tip, nose_start + side, nose_start - side],
+                    train.colour,
+                    Stroke::NONE,
+                ));
+            }
+            if let Some(position) = clicked_position {
+                distance = body
+                    .windows(2)
+                    .map(|ends| distance_to_segment(position, ends[0], ends[1]))
+                    .fold(distance, f32::min);
+            }
+            painter.line(body, Stroke::new(width, train.colour));
+        }
+        if train.vehicles.is_empty() {
             let along = screen_direction(train.heading);
             let across = along.rot90();
             let corner = |forward: f32, sideways: f32| middle + along * forward + across * sideways;
-            painter.add(Shape::convex_polygon(
+            let outline = if train.has_driver {
                 vec![
                     corner(9.0, 0.0),
                     corner(3.0, -5.0),
                     corner(-9.0, -5.0),
                     corner(-9.0, 5.0),
                     corner(3.0, 5.0),
-                ],
-                train.colour,
-                Stroke::NONE,
-            ));
+                ]
+            } else {
+                vec![
+                    corner(6.0, -4.0),
+                    corner(-6.0, -4.0),
+                    corner(-6.0, 4.0),
+                    corner(6.0, 4.0),
+                ]
+            };
+            painter.add(Shape::convex_polygon(outline, train.colour, Stroke::NONE));
         }
         if train.is_chosen {
             painter.circle_stroke(middle, 15.0, Stroke::new(1.5, STUDIO.text));
         }
-        if let Some(position) = clicked_position {
-            let distance = body
-                .windows(2)
-                .map(|ends| distance_to_segment(position, ends[0], ends[1]))
-                .fold(position.distance(middle), f32::min);
-            // The last drawn wins a tie: it is the one seen.
-            if distance <= clicked_train_distance {
-                clicked_train = Some(index);
-                clicked_train_distance = distance;
-            }
+        // The last drawn wins a tie: it is the one seen.
+        if clicked_position.is_some() && distance <= clicked_train_distance {
+            clicked_train = Some(index);
+            clicked_train_distance = distance;
         }
     }
 
@@ -933,7 +1017,7 @@ fn draw_line_map(
         ui.ctx().request_repaint();
     }
 
-    (clicked_platform, clicked_train)
+    (clicked_platform, clicked_train, response, clicked_station)
 }
 
 fn distance_to_segment(point: Pos2, start: Pos2, end: Pos2) -> f32 {
@@ -946,6 +1030,24 @@ fn distance_to_segment(point: Pos2, start: Pos2, end: Pos2) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_nearest_track_position_is_interpolated_along_its_segment() {
+        let samples = |south: f64| {
+            vec![
+                (0.0, DVec2::new(0.0, south)),
+                (50.0, DVec2::new(50.0, south)),
+            ]
+        };
+        let map = LineMap {
+            segments: BTreeMap::from([(SegmentId(1), samples(0.0)), (SegmentId(2), samples(8.0))]),
+            platforms: Vec::new(),
+        };
+        let nearest = map.nearest_position(DVec2::new(20.0, 5.0), 12.0).unwrap();
+        assert_eq!(nearest.segment, SegmentId(2));
+        assert!((nearest.distance - 20.0).abs() < 0.001);
+        assert!(map.nearest_position(DVec2::new(20.0, 40.0), 12.0).is_none());
+    }
 
     #[test]
     fn a_screen_position_maps_back_to_its_world_point() {

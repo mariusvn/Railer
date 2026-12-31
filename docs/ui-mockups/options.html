@@ -82,7 +82,7 @@ const defaultBindings = [
   ["Pantograph", "P", "Not assigned"], ["Line breaker", "O", "Not assigned"], ["Sanding", "X", "Not assigned"], ["Doors, left side", "Q", "D-pad left"], ["Doors, right side", "E", "D-pad right"],
   ["Horn, high tone", "Space", "A"], ["Horn, low tone", "B", "Not assigned"], ["Headlights", "L", "Y"], ["Wipers", "V", "X"],
   ["Cab view", "1", "D-pad up"], ["External view", "2", "D-pad down"], ["Trackside view", "3", "Not assigned"],
-  ["Driving display", "F1", "Not assigned"], ["Train forces", "F2", "Not assigned"], ["Rendering time", "F3", "Not assigned"], ["Train systems", "F5", "Not assigned"],
+  ["Driving display", "F1", "Not assigned"], ["Train forces", "F2", "Not assigned"], ["Debug panel", "F3", "Not assigned"], ["Train systems", "F5", "Not assigned"],
   ["Pause menu", "Escape", "Menu"],
 ];
 const tabs = [...document.querySelectorAll("[role=tab]")];
@@ -145,7 +145,7 @@ addEventListener("keydown", event => {
 addEventListener("keyup", event => { if (event.key === " " && event.target.closest?.("#bindings")) event.preventDefault(); }, true);
 element("bindings").addEventListener("focusout", () => { if (listeningButton) stopListening(); });
 
-const close = () => history.length > 1 ? history.back() : location.href = "launcher.html";
+const close = () => history.length > 1 ? history.back() : location.href = "menu.html";
 element("options").oninput = showOutputs;
 // Each level comes with the upscaling that suits it, which can then be changed alone.
 const upscalingOfLevel = { Low: "Performance", Medium: "Quality", High: "Off", Ultra: "Off" };

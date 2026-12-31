@@ -27,6 +27,9 @@ pub struct Siding {
     /// Distances run from the start of the segment, in metres.
     pub start_distance: f64,
     pub end_distance: f64,
+    /// Where the trains of the player are left.
+    #[serde(default)]
+    pub is_depot: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

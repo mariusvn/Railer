@@ -175,9 +175,6 @@ impl SavesPanel {
             show_paragraph(&list_ui, position, width, "No saved trip.", DARK.muted);
             return;
         }
-        let now = SystemTime::now();
-        let today = local_time(now).date;
-        let yesterday = local_time(now - Duration::from_secs(24 * 3600)).date;
         ScrollArea::vertical()
             .id_salt("saves")
             .auto_shrink(false)
@@ -212,13 +209,7 @@ impl SavesPanel {
                     } else {
                         DARK.text
                     };
-                    let saved = local_time(save.saved_at);
-                    let when = format!(
-                        "{} {:02}:{:02}",
-                        day_title(saved.date, today, yesterday),
-                        saved.hour,
-                        saved.minute
-                    );
+                    let when = date_time_text(save.saved_at);
                     let place = format!("{}, {}", save.place, short_time(save.clock_seconds));
                     let [when_cell, line_cell, train_cell, place_cell] = cells(row);
                     let when_right = show_cell(ui, when_cell, &when, color);
@@ -295,6 +286,16 @@ pub fn show_saved_notice(
     let position = rect.center() - galley.size() / 2.0;
     painter.galley(position, galley, DARK.text);
     Some(rect)
+}
+
+/// Such as `Today 08:30`, in local time.
+pub(super) fn date_time_text(time: SystemTime) -> String {
+    let now = SystemTime::now();
+    let today = local_time(now).date;
+    let yesterday = local_time(now - Duration::from_secs(24 * 3600)).date;
+    let local = local_time(time);
+    let day = day_title(local.date, today, yesterday);
+    format!("{day} {:02}:{:02}", local.hour, local.minute)
 }
 
 struct LocalTime {

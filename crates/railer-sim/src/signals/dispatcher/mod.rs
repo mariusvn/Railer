@@ -1,4 +1,4 @@
-//! Gives every section of track an agreed order of trains. See docs/TRAFFIC.md.
+//! Gives every section of track an agreed order of trains. See docs/WORLD.md.
 
 pub mod planner;
 pub mod slots;
@@ -223,6 +223,30 @@ impl Dispatcher {
             })
     }
 
+    /// The train, other than these two, that holds a part of the way between two distances, or else
+    /// is due there first.
+    pub(crate) fn first_other(
+        &self,
+        id: TrainId,
+        joins: Option<TrainId>,
+        way: &FollowedTrain,
+        from_distance: f64,
+        to_distance: f64,
+    ) -> Option<TrainId> {
+        let slots = way
+            .sections
+            .iter()
+            .filter(|met| met.end_distance > from_distance && met.start_distance < to_distance)
+            .filter_map(|met| {
+                let mut queue = self.queues.queue(met.section).iter();
+                queue.find(|slot| slot.train != id && Some(slot.train) != joins)
+            });
+        // The first one held, else the first one due.
+        slots
+            .min_by_key(|slot| !slot.is_held)
+            .map(|slot| slot.train)
+    }
+
     /// Whether all those due before it on these sections have left them, or hold them already.
     pub fn has_turn(&self, id: TrainId, way: &FollowedTrain, sections: Range<usize>) -> bool {
         !self.stuck.contains(&id) && self.first_ahead(id, way, sections).is_none()
@@ -293,6 +317,15 @@ impl Dispatcher {
         now_seconds: f64,
     ) -> Review {
         let mut queues = self.queues.clone();
+        for (&id, run) in &self.runs {
+            // It has arrived, and nobody knows when it goes on.
+            if let Some((position, _)) = positions.get(&id)
+                && position.is_standing
+                && run.remaining(position, now_seconds).0.is_empty()
+            {
+                queues.stay(id);
+            }
+        }
         let requests: Vec<(RunRequest, bool)> = self
             .runs
             .iter()

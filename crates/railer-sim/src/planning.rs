@@ -15,6 +15,10 @@ use crate::track::{Path, Track};
 use crate::train::{Train, TrainId};
 use crate::trip::{StandingTrain, Trip};
 
+/// At the end of a shunting trip, as far as the others know until the train is there: it goes on soon,
+/// so those due there later do not forbid it.
+const SHUNTING_STAY_SECONDS: f64 = 180.0;
+
 pub(crate) struct Planning {
     pub track: Arc<Track>,
     /// Missing on a line where trains do not wait for their turn.
@@ -200,7 +204,7 @@ impl Planning {
             maximum_speed_kilometres_per_hour,
             train_length: position.front_distance - position.rear_distance,
         };
-        let stops: Vec<PlannedStop> = trip
+        let mut stops: Vec<PlannedStop> = trip
             .stops_ahead(position.front_distance)
             .iter()
             .map(|stop| PlannedStop {
@@ -209,6 +213,13 @@ impl Planning {
                 dwell_seconds: DWELL_SECONDS,
             })
             .collect();
+        if let Some(last) = stops.last_mut() {
+            last.dwell_seconds = if shunting_trip.is_some() {
+                SHUNTING_STAY_SECONDS
+            } else {
+                f64::INFINITY
+            };
+        }
         let mut run = TrainRun {
             way: Arc::new(dispatch.way_along(trip.path.clone())),
             profile: Arc::new(RunningProfile::new(

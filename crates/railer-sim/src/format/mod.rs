@@ -6,6 +6,7 @@ pub mod route;
 pub mod scenery;
 pub mod services;
 pub mod shared_list;
+pub mod shop;
 pub mod signalling;
 pub mod structure;
 pub mod terrain_layers;

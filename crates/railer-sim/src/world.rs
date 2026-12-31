@@ -87,6 +87,10 @@ pub struct World {
     // shortcut: every track is electrified, until routes describe their overhead line.
     pub line_voltage_volts: f64,
     pub(crate) contacts: crate::modules::contact::Contacts,
+    /// How many vehicles have been given a `VehicleId`.
+    pub(crate) named_vehicle_count: u32,
+    /// Of services that the player missed, until `DayTraffic` takes them back.
+    pub(crate) returned_departures: Vec<usize>,
     /// Sent during the current step, in order.
     pub events: Vec<Event>,
 }
@@ -119,6 +123,8 @@ impl World {
             line_voltage_volts: 1500.0,
             events: Vec::new(),
             contacts: Default::default(),
+            named_vehicle_count: 0,
+            returned_departures: Vec::new(),
         }
     }
 

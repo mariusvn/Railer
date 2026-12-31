@@ -120,5 +120,24 @@
                 (from: "16:30", to: "19:00", interval_minutes: 30),
             ],
         ),
+        // Invented, short ones for the first contracts of a company.
+        (
+            name: "Nîmes - Lunel",
+            train: "z27500_4_cars",
+            stations: ["Nîmes", "Saint-Césaire", "Milhaud", "Uchaud", "Vergèze-Codognan", "Gallargues", "Lunel"],
+            is_both_ways: true,
+            first_departure: "06:15",
+            last_departure: "20:15",
+            interval_minutes: 120,
+        ),
+        (
+            name: "Narbonne - Béziers",
+            train: "z27500_4_cars",
+            stations: ["Narbonne", "Coursan", "Béziers"],
+            is_both_ways: true,
+            first_departure: "06:20",
+            last_departure: "20:20",
+            interval_minutes: 60,
+        ),
     ],
 )

@@ -4,9 +4,11 @@ mod cab_label;
 mod cab_screens;
 mod debug_panel;
 mod driving_display;
+mod fast_forward;
 mod launcher;
 mod line_map;
 mod loading_screen;
+mod main_menu;
 mod next_trip;
 mod options;
 mod pause_menu;
@@ -19,14 +21,16 @@ mod signals;
 mod status_bar;
 mod tool_panel;
 mod traffic_map;
+mod traffic_map_contracts;
+mod traffic_map_route;
 mod train_forces;
 mod train_messages;
 mod train_systems;
 mod trip_report;
 
 use egui::{
-    Area, Color32, Context, FullOutput, Id, LayerId, Order, Pos2, RawInput, Rect, Sense, Theme, Ui,
-    ViewportId, pos2, vec2,
+    Align2, Area, Color32, Context, CornerRadius, FontId, FullOutput, Id, LayerId, Order, Pos2,
+    RawInput, Rect, Sense, Theme, Ui, ViewportId, pos2, vec2,
 };
 use winit::event::{KeyEvent, WindowEvent};
 use winit::keyboard::PhysicalKey;
@@ -34,20 +38,25 @@ use winit::window::Window;
 
 use cab_label::show_cab_label;
 use cab_screens::CabScreens;
-use debug_panel::DebugPanel;
+use debug_panel::{DEBUG_TITLE, DebugPanel};
 use driving_display::{display_height, show_driving_display};
+use fast_forward::show_fast_forward;
 pub use launcher::Launcher;
 use loading_screen::show_loading_screen;
-use next_trip::{NEXT_TRIP_WIDTH, NextTripPanel, show_trip_notice};
+use main_menu::MainMenu;
+use next_trip::show_trip_notice;
 use options::Options;
 use pause_menu::show_pause_menu;
 use photo_mode::show_photo_mode;
 use railer_editor::view::EditorAction;
 use railer_editor_interface::{BAR_HEIGHT, EditorInterface, show_test_bar};
-use railer_game::game::{GameState, PlayerCommand, Screen};
+use railer_game::game::{GameState, LauncherPage, PlayerCommand, Screen, Transition};
 use railer_play::actions::Action;
+use railer_play::trip_request::format_clock_time;
 use railer_renderer::scene::Camera;
 use railer_renderer::{InterfaceFrame, Renderer};
+use railer_widgets::style::heading_font;
+use railer_widgets::widgets::show_text_in;
 use safety_alert::show_safety_alert;
 use safety_message::show_safety_message;
 use saves::{SavesPanel, show_saved_notice};
@@ -63,17 +72,19 @@ pub use trip_report::show_trip_report;
 /// Around the panels opened over the 3D view.
 const VIEW_MARGIN: f32 = 12.0;
 const PANEL_SPACING: f32 = 10.0;
+const SHUNTING_WIDTH: f32 = 480.0;
+const TRANSITION_TITLE_SIZE: f32 = 32.0;
 
 pub struct Interface {
     context: Context,
     window_state: egui_winit::State,
     /// Kept from one trip to the next, with what was chosen.
     launcher: Launcher,
+    main_menu: MainMenu,
     /// Only while the options are open.
     options: Option<Options>,
     debug_panel: DebugPanel,
     train_systems: TrainSystemsPanel,
-    next_trip: NextTripPanel,
     shunting: ShuntingPanel,
     traffic_map: TrafficMap,
     saves: SavesPanel,
@@ -101,10 +112,10 @@ impl Interface {
             context,
             window_state,
             launcher,
+            main_menu: MainMenu::default(),
             options: None,
             debug_panel: DebugPanel::default(),
             train_systems: TrainSystemsPanel::default(),
-            next_trip: NextTripPanel::default(),
             shunting: ShuntingPanel::default(),
             traffic_map: TrafficMap::default(),
             saves: SavesPanel::default(),
@@ -149,10 +160,9 @@ impl Interface {
                 ..
             } = event
             && (self.traffic_map.take_key(*key, state.is_pressed())
-                // Under the map, the panels of the next trip and of shunting take nothing.
+                // Under the map, the shunting panel takes nothing.
                 || !self.traffic_map.is_open()
-                    && (self.next_trip.take_key(*key, state.is_pressed())
-                        || self.shunting.take_key(*key, state.is_pressed())))
+                    && self.shunting.take_key(*key, state.is_pressed()))
         {
             return true;
         }
@@ -267,65 +277,69 @@ impl Interface {
             | Screen::Editor => Theme::Dark,
             Screen::Launcher | Screen::Loading | Screen::Options => Theme::Light,
         });
-        let output = context.run_ui(input, |ui| match state.screen {
-            Screen::Launcher => self.launcher.show(ui, &state.settings, &mut commands),
-            Screen::Editor => {
-                if let Some(edited) = &state.editor {
-                    self.editor.get_or_insert_with(EditorInterface::new).show(
-                        ui,
-                        edited,
-                        &mut editor_actions,
-                    );
+        let output = context.run_ui(input, |ui| {
+            match state.screen {
+                Screen::Launcher if matches!(state.launcher_page, LauncherPage::FreeDrive) => {
+                    self.launcher.show(ui, &state.settings, &mut commands);
                 }
-            }
-            Screen::Loading => {
-                if let Some(loading) = &state.loading {
-                    show_loading_screen(ui, loading, &mut commands);
+                Screen::Launcher => self.main_menu.show(ui, state, &mut commands),
+                Screen::Editor => {
+                    if let Some(edited) = &state.editor {
+                        self.editor.get_or_insert_with(EditorInterface::new).show(
+                            ui,
+                            edited,
+                            &mut editor_actions,
+                        );
+                    }
                 }
-            }
-            Screen::Options => self
-                .options
-                .get_or_insert_with(|| Options::new(&state.settings))
-                .show(ui, state.options_page, &mut commands),
-            Screen::Saves => {
-                if has_train {
+                Screen::Loading => {
+                    if let Some(loading) = &state.loading {
+                        show_loading_screen(ui, loading, &mut commands);
+                    }
+                }
+                Screen::Options => self
+                    .options
+                    .get_or_insert_with(|| Options::new(&state.settings))
+                    .show(ui, state.options_page, &mut commands),
+                Screen::Saves => {
+                    if has_train {
+                        self.show_driving_screen(ui.ctx(), state, renderer, &mut commands);
+                    } else {
+                        // Only seen behind the dialog: nothing it asks for counts.
+                        self.launcher.show(ui, &state.settings, &mut Vec::new());
+                    }
+                    self.saves.show(ui.ctx(), state, &mut commands);
+                }
+                Screen::Photo => {
+                    show_photo_mode(ui.ctx(), state, renderer.window_image_size(), &mut commands);
+                }
+                Screen::Driving | Screen::PauseMenu | Screen::SafetyStop | Screen::Report => {
+                    let fade = state.fade();
+                    if fade > 0.0 {
+                        // Under every area: the panels and menus stay.
+                        let black = Color32::from_black_alpha((fade * 255.0).round() as u8);
+                        let screen = ui.ctx().content_rect();
+                        let painter = ui.ctx().layer_painter(LayerId::background());
+                        painter.rect_filled(screen, 0.0, black);
+                    }
                     self.show_driving_screen(ui.ctx(), state, renderer, &mut commands);
-                } else {
-                    // Only seen behind the dialog: nothing it asks for counts.
-                    self.launcher.show(ui, &state.settings, &mut Vec::new());
-                }
-                self.saves.show(ui.ctx(), state, &mut commands);
-            }
-            Screen::Photo => {
-                show_photo_mode(ui.ctx(), state, renderer.window_image_size(), &mut commands);
-            }
-            Screen::Driving | Screen::PauseMenu | Screen::SafetyStop | Screen::Report => {
-                let fade = state.fade();
-                if fade > 0.0 {
-                    // Under every area: the panels and menus stay.
-                    let black = Color32::from_black_alpha((fade * 255.0).round() as u8);
-                    let screen = ui.ctx().content_rect();
-                    let painter = ui.ctx().layer_painter(LayerId::background());
-                    painter.rect_filled(screen, 0.0, black);
-                }
-                self.show_driving_screen(ui.ctx(), state, renderer, &mut commands);
-                match state.screen {
-                    Screen::PauseMenu => {
-                        show_pause_menu(ui.ctx(), state, &mut commands);
-                    }
-                    Screen::SafetyStop => show_safety_message(ui.ctx(), state, &mut commands),
-                    Screen::Report => {
-                        if let Some(finished) = state.simulation.missions.done.last() {
-                            show_trip_report(
-                                ui.ctx(),
-                                &finished.title,
-                                &finished.report,
-                                &mut commands,
-                            );
+                    match state.screen {
+                        Screen::PauseMenu => {
+                            show_pause_menu(ui.ctx(), state, &mut commands);
                         }
+                        Screen::SafetyStop => show_safety_message(ui.ctx(), state, &mut commands),
+                        Screen::Report => {
+                            if let Some(finished) = state.shown_report() {
+                                let has_company = state.company.is_some();
+                                show_trip_report(ui.ctx(), finished, has_company, &mut commands);
+                            }
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 }
+            }
+            if let Some(transition) = state.transition() {
+                show_transition(ui.ctx(), &transition);
             }
         });
         commands.extend(editor_actions.into_iter().map(PlayerCommand::Editor));
@@ -353,6 +367,17 @@ impl Interface {
                 let alert = LayerId::new(Order::Middle, Id::unique("safety alert"));
                 context.move_to_top(alert);
             }
+            if state.panels.rendering_time {
+                let top_right = pos2(screen.right() - VIEW_MARGIN, screen.top() + VIEW_MARGIN);
+                let height = view_bottom - screen.top() - 2.0 * VIEW_MARGIN;
+                let debug_panel = &mut self.debug_panel;
+                if !debug_panel.show(context, top_right, height, state, renderer, commands) {
+                    commands.push(PlayerCommand::Press(Action::RenderingTime));
+                }
+                let id = Id::unique(("tool panel", DEBUG_TITLE));
+                context.move_to_top(LayerId::new(Order::Middle, id));
+            }
+            show_fast_forward(context, screen.top(), state);
             return;
         }
         self.traffic_map.close();
@@ -404,26 +429,16 @@ impl Interface {
             }
             view_top += BAR_HEIGHT;
         }
+        show_fast_forward(context, view_top, state);
         let mut top_right = pos2(screen.right() - VIEW_MARGIN, view_top + VIEW_MARGIN);
         let largest_height = display_top - view_top - 2.0 * VIEW_MARGIN;
-        // Reset under a report, so that it opens on the missions afterwards.
-        if !state.panels.next_trip || state.current_trip.is_none() || state.screen == Screen::Report
-        {
-            self.next_trip.reset();
-        } else if state.screen == Screen::Driving {
-            let height = status_top - view_top - 2.0 * VIEW_MARGIN;
-            self.next_trip
-                .show(context, top_right, height, state, commands);
-            top_right.x -= NEXT_TRIP_WIDTH + PANEL_SPACING;
-        }
         if !state.panels.shunting || state.current_trip.is_none() {
             self.shunting.reset();
         } else if state.screen == Screen::Driving {
             let height = status_top - view_top - 2.0 * VIEW_MARGIN;
             self.shunting
                 .show(context, top_right, height, state, commands);
-            // As wide as the panel of the next trip, which is never open with it.
-            top_right.x -= NEXT_TRIP_WIDTH + PANEL_SPACING;
+            top_right.x -= SHUNTING_WIDTH + PANEL_SPACING;
         }
         if state.panels.train_forces {
             if !show_train_forces(context, top_right, largest_height, &state.simulation) {
@@ -436,8 +451,9 @@ impl Interface {
                 context,
                 top_right,
                 largest_height,
-                state.frame_time,
+                state,
                 renderer,
+                commands,
             )
         {
             commands.push(PlayerCommand::Press(Action::RenderingTime));
@@ -480,4 +496,63 @@ fn show_fixed_area(context: &Context, name: &str, rect: Rect, add_contents: impl
             ui.allocate_rect(rect, Sense::hover());
             add_contents(ui);
         });
+}
+
+/// Black over everything, while the game jumps to another time and place.
+fn show_transition(context: &Context, transition: &Transition) {
+    let screen = context.content_rect();
+    Area::new(Id::unique("transition"))
+        .order(Order::Tooltip)
+        .fixed_pos(screen.min)
+        .default_size(screen.size())
+        .fade_in(false)
+        .show(context, |ui| {
+            ui.allocate_rect(screen, Sense::click());
+            ui.painter()
+                .rect_filled(screen, CornerRadius::ZERO, Color32::BLACK);
+            show_text_in(
+                ui,
+                screen.center(),
+                Align2::CENTER_BOTTOM,
+                &transition.title,
+                FontId::new(TRANSITION_TITLE_SIZE, heading_font().family),
+                Color32::WHITE,
+            );
+            show_text_in(
+                ui,
+                screen.center() + vec2(0.0, 12.0),
+                Align2::CENTER_TOP,
+                &format_clock_time(transition.clock_seconds),
+                heading_font(),
+                Color32::GRAY,
+            );
+        });
+    context.move_to_top(LayerId::new(Order::Tooltip, Id::unique("transition")));
+}
+
+/// Whole euros, such as `12,480 €`.
+fn money_text(amount: f64) -> String {
+    let euros = amount.round() as i64;
+    let digits = euros.unsigned_abs().to_string();
+    let mut text = String::from(if euros < 0 { "-" } else { "" });
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text + " €"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn money_is_shown_in_whole_euros() {
+        assert_eq!(money_text(0.0), "0 €");
+        assert_eq!(money_text(999.6), "1,000 €");
+        assert_eq!(money_text(-12_480.0), "-12,480 €");
+        assert_eq!(money_text(1_234_567.0), "1,234,567 €");
+    }
 }

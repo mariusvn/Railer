@@ -260,6 +260,7 @@ impl GameState {
     /// The route of a trip is read again after the editor: it may have changed.
     fn leave_train(&mut self) {
         self.restore_after_photo();
+        self.leave_company();
         // The top view of the editor uses a narrow one.
         self.scene.camera.vertical_field_of_view = USUAL_FIELD_OF_VIEW;
         self.simulation.remove_all_trains();

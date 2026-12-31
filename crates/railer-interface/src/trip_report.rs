@@ -5,9 +5,12 @@ use egui::{
     Stroke, Ui, Vec2, pos2, vec2,
 };
 
+use super::money_text;
 use super::next_trip::{keyed_button_width, short_time, show_keyed_button, track_name};
 use super::pause_menu::show_dialog;
 use railer_game::game::PlayerCommand;
+use railer_sim::economy::{Pay, Supply};
+use railer_sim::mission::FinishedMission;
 use railer_sim::trip_report::{EmergencyCause, Mark, StopReport, TripReport, mark};
 use railer_widgets::style::{DARK, heading_font, text_font};
 use railer_widgets::widgets::{
@@ -26,6 +29,12 @@ const LOSSES_PADDING_Y: f32 = 10.0;
 const HEAD_HEIGHT: f32 = 28.0;
 const ROW_HEIGHT: f32 = 28.0;
 const TALLEST_STOPS: f32 = 220.0;
+/// With the pay below, so that the dialog stays in the window.
+const TALLEST_STOPS_WITH_PAY: f32 = 140.0;
+const PAY_LINE_HEIGHT: f32 = 20.0;
+const PAY_TOTAL_HEIGHT: f32 = 34.0;
+const PAY_TOTAL_SIZE: f32 = 24.0;
+const PAY_WIDTH: f32 = 320.0;
 /// Of the columns: stop, planned, arrived, stop board, doors.
 const COLUMN_WIDTHS: [f32; 5] = [258.0, 80.0, 80.0, 100.0, 120.0];
 /// Those of the times and of the distance.
@@ -41,10 +50,13 @@ const BUTTON_SPACING: f32 = 8.0;
 
 pub fn show_trip_report(
     context: &Context,
-    title: &str,
-    report: &TripReport,
+    finished: &FinishedMission,
+    has_company: bool,
     commands: &mut Vec<PlayerCommand>,
 ) {
+    let report = &finished.report;
+    let pay = has_company.then_some(&finished.pay);
+    let is_lent = pay.is_some_and(|pay| pay.share == Supply::LentTrain.share());
     let Mark { points, losses } = mark(report);
     let losses_height = 2.0 * LOSSES_PADDING_Y + LOSS_HEIGHT * losses.len().max(1) as f32;
     let result_height = losses_height.clamp(SHORTEST_RESULT, TALLEST_RESULT);
@@ -52,9 +64,17 @@ pub fn show_trip_report(
     let stops_height = if report.stops.is_empty() {
         1.0
     } else {
-        (2.0 + HEAD_HEIGHT + ROW_HEIGHT * report.stops.len() as f32).min(TALLEST_STOPS)
+        let tallest = if has_company {
+            TALLEST_STOPS_WITH_PAY
+        } else {
+            TALLEST_STOPS
+        };
+        (2.0 + HEAD_HEIGHT + ROW_HEIGHT * report.stops.len() as f32).min(tallest)
     };
-    let height = result_height + stops_height + FACTS_HEIGHT + FOOTER_HEIGHT;
+    let pay_height = pay.map_or(0.0, |_| {
+        4.0 * PAY_LINE_HEIGHT + PAY_TOTAL_HEIGHT + 2.0 * CELL_PADDING
+    });
+    let height = result_height + stops_height + FACTS_HEIGHT + pay_height + FOOTER_HEIGHT;
 
     if context.input(|input| input.key_pressed(Key::Escape)) {
         commands.push(PlayerCommand::CloseReport);
@@ -63,7 +83,7 @@ pub fn show_trip_report(
         commands.push(PlayerCommand::NextMission);
     }
 
-    let heading = format!("Mission over: {title}");
+    let heading = format!("Mission over: {}", finished.title);
     show_dialog(context, &heading, vec2(WIDTH, height), |ui, content| {
         let border = Stroke::new(1.0, DARK.border);
         let result = Rect::from_min_size(content.min, vec2(content.width(), result_height));
@@ -125,28 +145,74 @@ pub fn show_trip_report(
         }
 
         show_facts(ui, stops.left_bottom(), report);
+        if let Some(pay) = pay {
+            let area = Rect::from_min_size(
+                stops.left_bottom() + vec2(0.0, FACTS_HEIGHT),
+                vec2(content.width(), pay_height),
+            );
+            ui.painter().hline(area.x_range(), area.top() + 0.5, border);
+            show_pay(ui, area.shrink(CELL_PADDING), pay, finished.points);
+        }
 
         let footer = content.with_min_y(content.bottom() - FOOTER_HEIGHT);
         ui.painter()
             .hline(footer.x_range(), footer.top() + 0.5, border);
         let top = footer.center().y - FIELD_HEIGHT / 2.0;
-        let next_width = keyed_button_width(ui, "Next mission", "N").max(PRIMARY_BUTTON_WIDTH);
+        let next_width = keyed_button_width(ui, "Next contract", "N").max(PRIMARY_BUTTON_WIDTH);
         let next = Rect::from_min_size(
             pos2(footer.right() - WINDOW_PADDING - next_width, top),
             vec2(next_width, FIELD_HEIGHT),
         );
-        let close_width = keyed_button_width(ui, "Close", "Esc");
+        let close_title = if is_lent { "Back to the map" } else { "Close" };
+        let close_width = keyed_button_width(ui, close_title, "Esc");
         let close = Rect::from_min_size(
             pos2(next.left() - BUTTON_SPACING - close_width, top),
             vec2(close_width, FIELD_HEIGHT),
         );
-        if show_keyed_button(ui, close, "Close", "Esc", ButtonKind::Normal) {
+        if show_keyed_button(ui, close, close_title, "Esc", ButtonKind::Normal) {
             commands.push(PlayerCommand::CloseReport);
         }
-        if show_keyed_button(ui, next, "Next mission", "N", ButtonKind::Primary) {
+        if show_keyed_button(ui, next, "Next contract", "N", ButtonKind::Primary) {
             commands.push(PlayerCommand::NextMission);
         }
     });
+}
+
+/// From what the client paid to what the player earns.
+fn show_pay(ui: &Ui, area: Rect, pay: &Pay, points: u32) {
+    let share = pay.price * pay.share;
+    let lines = [
+        ("Client paid".to_owned(), pay.price),
+        (format!("Your share ({:.0} %)", pay.share * 100.0), share),
+        (
+            format!("Driving ({points}/100)"),
+            share * (pay.mark_share - 1.0),
+        ),
+        ("Energy".to_owned(), -pay.energy),
+    ];
+    let right = area.left() + PAY_WIDTH;
+    let mut y = area.top() + PAY_LINE_HEIGHT / 2.0;
+    for (name, amount) in lines {
+        show_text(
+            ui,
+            pos2(area.left(), y),
+            Align2::LEFT_CENTER,
+            &name,
+            DARK.muted,
+        );
+        let position = pos2(right, y);
+        let amount = money_text(amount);
+        show_text(ui, position, Align2::RIGHT_CENTER, &amount, DARK.text);
+        y += PAY_LINE_HEIGHT;
+    }
+    show_text_in(
+        ui,
+        pos2(area.left(), area.bottom() - PAY_TOTAL_HEIGHT / 2.0),
+        Align2::LEFT_CENTER,
+        &format!("You earn {}", money_text(pay.total)),
+        FontId::new(PAY_TOTAL_SIZE, heading_font().family),
+        DARK.text,
+    );
 }
 
 fn show_stops(ui: &mut Ui, rect: Rect, stops: &[StopReport]) {

@@ -5,6 +5,7 @@ use egui::{
     Ui, pos2, vec2,
 };
 
+use super::driving_display::limit_number;
 use super::show_fixed_area;
 use super::status_bar::{KEY_SPACING, key_text};
 use railer_game::game::GameState;
@@ -160,17 +161,25 @@ fn current_alert(state: &GameState) -> Option<Alert> {
             time_left: simulation.acknowledge_seconds.map(|total| seconds / total),
         });
     }
-    let speed_control = train
+    let allowed = simulation.allowed_speed()?;
+    let speed = train.speed().abs() * 3.6;
+    let is_alarm_on = train
         .speed_control()
-        .filter(|speed_control| speed_control.is_alarm_on)?;
+        .is_some_and(|speed_control| speed_control.is_alarm_on);
+    let (title, color) = if is_alarm_on {
+        ("Too fast", DARK.danger)
+    } else if speed > allowed.kilometres_per_hour + 1.0 {
+        ("Slow down", DARK.warning)
+    } else {
+        return None;
+    };
     Some(Alert {
-        title: "Too fast".to_owned(),
+        title: title.to_owned(),
         text: format!(
-            "{:.0} km/h, {:.0} allowed here",
-            train.speed().abs() * 3.6,
-            speed_control.permitted_kilometres_per_hour?
+            "{speed:.0} km/h, limit {}",
+            limit_number(allowed.kilometres_per_hour)
         ),
-        color: DARK.danger,
+        color,
         has_acknowledge_button: false,
         time_left: None,
     })

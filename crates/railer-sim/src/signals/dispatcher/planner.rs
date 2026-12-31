@@ -28,6 +28,7 @@ pub struct PlannedStop {
     /// Where the front of the train stops, along the path.
     pub end_distance: f64,
     pub earliest_departure_seconds: Option<f64>,
+    /// At the last stop, infinite where the train stays.
     pub dwell_seconds: f64,
 }
 
@@ -41,7 +42,7 @@ pub struct RunRequest<'a> {
     pub front_distance: f64,
     pub rear_distance: f64,
     pub first_axle_distance: f64,
-    /// In order. The last one is where the train stays.
+    /// In order.
     pub stops: &'a [PlannedStop],
     pub now_seconds: f64,
     /// In the sections of `way`: it already holds those before this one.
@@ -114,13 +115,10 @@ impl Run<'_> {
 
     /// When the front of the train is at this distance.
     fn front_seconds_at(&self, distance: f64) -> f64 {
-        if self
-            .request
-            .stops
-            .last()
-            .is_some_and(|last| distance > last.end_distance)
+        if let Some(last) = self.request.stops.last()
+            && distance > last.end_distance
         {
-            return f64::INFINITY;
+            return self.front_seconds_at(last.end_distance) + last.dwell_seconds;
         }
         let place = self
             .places
@@ -592,7 +590,7 @@ mod tests {
             stops: [PlannedStop {
                 end_distance,
                 earliest_departure_seconds: None,
-                dwell_seconds: 0.0,
+                dwell_seconds: f64::INFINITY,
             }],
         }
     }
