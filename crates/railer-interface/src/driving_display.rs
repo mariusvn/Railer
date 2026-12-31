@@ -51,6 +51,8 @@ const FULL_SERVICE_SHARE: f64 = 0.8;
 
 /// Kilometres. A shorter trip gets a larger scale, chosen once so that nothing jumps.
 const LONGEST_VIEW: f64 = 6.0;
+/// Of the curve of the speed to come.
+const PREDICTION: Color32 = Color32::from_rgb(0xf0, 0x7d, 0x28);
 /// Kilometres per hour, at the top of the lane of limits.
 const HIGHEST_LIMIT: f64 = 160.0;
 /// Metres. The same for every trip, so that equal gradients look equally steep.
@@ -595,6 +597,7 @@ impl<'a> LineAhead<'a> {
         self.show_stopping_distance(ui);
         self.show_gradients(ui);
         self.show_ticks(ui);
+        self.show_predicted_speed(ui);
     }
 
     fn show_points(&self, ui: &Ui) {
@@ -699,6 +702,25 @@ impl<'a> LineAhead<'a> {
             show_label_if_it_fits(ui, section, text_height, &text, color);
             previous_limit = limit;
         }
+    }
+
+    /// On the scale of the limits: over their line, the train will be too fast.
+    fn show_predicted_speed(&self, ui: &Ui) {
+        let lane = self.lane(LIMITS_LANE);
+        let top = self.lane(POINTS_LANE).top();
+        let points: Vec<_> = self
+            .simulation
+            .predicted_speeds(self.length)
+            .into_iter()
+            .map(|(metres, speed)| {
+                let height = lane.height() * (speed / HIGHEST_LIMIT) as f32;
+                pos2(
+                    self.x(self.front + metres),
+                    (lane.bottom() - height).max(top),
+                )
+            })
+            .collect();
+        ui.painter().line(points, Stroke::new(1.5, PREDICTION));
     }
 
     fn show_stopping_distance(&self, ui: &Ui) {

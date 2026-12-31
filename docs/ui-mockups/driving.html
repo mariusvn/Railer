@@ -222,7 +222,9 @@ const passes = [["Object culling", 0.17, 0.2], ["Surfaces", 0.94, 0.9], ["Vegeta
 
 element("points").innerHTML = points.map(([position, name]) => `<div class="point" style="left:${percent(position)}">${name}</div>`).join("");
 element("limits").innerHTML = limits.map(([start, end, limit], index) =>
-  `<div class="limit-section ${limit < limits[index - 1]?.[2] ? "lower" : ""}" style="${place(start, end)};height:${limit / 160 * 100}%">${limit}</div>`).join("");
+  `<div class="limit-section ${limit < limits[index - 1]?.[2] ? "lower" : ""}" style="${place(start, end)};height:${limit / 160 * 100}%">${limit}</div>`).join("") +
+  // The speed to come, with the present effort and brakes.
+  `<svg viewBox="0 0 6 160" preserveAspectRatio="none" aria-hidden="true" style="position:absolute;inset:0;width:100%;height:100%"><polyline points="0,20 1,26 2,42 2.8,75 3.3,110 3.6,160" style="fill:none;stroke:#f07d28;stroke-width:1.5;vector-effect:non-scaling-stroke"/></svg>`;
 const profile = [[0, 0]];
 for (const [start, end, gradient] of gradients) profile.push([end, profile.at(-1)[1] + (end - start) * gradient]);
 const altitudes = profile.map(([, altitude]) => altitude);
