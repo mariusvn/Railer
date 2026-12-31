@@ -1,0 +1,46 @@
+{
+"title": "Railer: the career, C1 to C5",
+"agents": 3,
+"steps": [
+{"id": "C1", "name": "The map sets the route", "check": "Wagons from Nîmes to Lunel-Viel with the map alone", "check_minutes": 15, "done": true, "tasks": [
+  {"name": "Trip to any point of a track", "what": "A trip that ends at any point of a track, moved forward when the rear would stay on a switch", "where": "railer-sim", "after": [], "minutes": 5},
+  {"name": "Reason of a refused way", "what": "Why a way is refused: turn back needed, or held by which train, and until when", "where": "railer-sim", "after": [1], "minutes": 4},
+  {"name": "Vehicles on the map", "what": "Vehicles drawn one by one, those of a mission in evidence", "where": "Map", "after": [], "minutes": 4},
+  {"name": "Way under the pointer, in colours", "what": "Way under the pointer in three colours, train drawn where it would stop", "where": "Map", "after": [1, 2, 3], "minutes": 5},
+  {"name": "Click, question, trip started", "what": "Click, question, trip started", "where": "Map, game", "after": [4], "minutes": 3},
+  {"name": "Point on the driving display", "what": "The point on the driving display, and a message once there", "where": "Driving display", "after": [1], "minutes": 3},
+  {"name": "Smaller shunting panel", "what": "Shunting panel cut down to the train and its uncoupling", "where": "Shunting panel", "after": [5], "minutes": 2},
+  {"name": "Control API", "what": "Command of the control API to go to a point", "where": "API", "after": [1], "minutes": 2}
+]},
+{"id": "C2", "name": "Several contracts", "check": "Two rakes, two places, two reports", "check_minutes": 15, "done": true, "tasks": [
+  {"name": "Wagons known by their numbers", "what": "A contract keeps the numbers of its wagons", "where": "railer-sim", "after": [], "minutes": 3},
+  {"name": "Several contracts at once", "what": "Several accepted at once: one service, any number of freight ones", "where": "railer-sim, saves", "after": [1], "minutes": 5},
+  {"name": "A report for each", "what": "A report for each, with the faults made while its wagons were coupled", "where": "railer-sim", "after": [2], "minutes": 4},
+  {"name": "Offers from everywhere", "what": "Offers from every station and yard, not only from where the train stands", "where": "railer-sim", "after": [1], "minutes": 4},
+  {"name": "Accepted contracts on the map", "what": "Accepted contracts on the right of the map, their way when pointed at", "where": "Map", "after": [2], "minutes": 4},
+  {"name": "Contracts by station", "what": "Contracts by station, list and details. The panel of the next mission goes", "where": "Map", "after": [4, 5], "minutes": 5}
+]},
+{"id": "C3", "name": "Time", "check": "15 minutes pass in less than 30 seconds", "check_minutes": 10, "done": true, "tasks": [
+  {"name": "Fast forward", "what": "Fast forward, with all that stops it", "where": "railer-play", "after": [], "minutes": 4},
+  {"name": "Its key and display", "what": "Its key and its display", "where": "Interface", "after": [1], "minutes": 2},
+  {"name": "Unstuck", "what": "Unstuck: train to the depot, contracts given up, wagons back in place", "where": "railer-sim", "after": [], "minutes": 4},
+  {"name": "Its line in the pause menu", "what": "Its line in the pause menu", "where": "Interface", "after": [3], "minutes": 2}
+]},
+{"id": "C4", "name": "A company", "check": "From New company to the report of a first contract", "check_minutes": 20, "done": true, "tasks": [
+  {"name": "World without a train of the player", "what": "A world that runs without a train of the player", "where": "railer-play, game", "after": [], "minutes": 6},
+  {"name": "Lent trains", "what": "Lent train: made during the fade on a departure kept for the player, taken away at the end", "where": "railer-play", "after": [1], "minutes": 5},
+  {"name": "Invented services", "what": "Invented services, from 10 minutes to more than an hour, tried with `traffic_day`", "where": "services.ron", "after": [], "minutes": 8},
+  {"name": "File of the company", "what": "File of the company: name, vehicles, contracts done", "where": "railer-play", "after": [], "minutes": 4},
+  {"name": "Main menu", "what": "Continue, New company, Load, Free drive", "where": "Main menu", "after": [1, 4], "minutes": 5},
+  {"name": "Own train sent to the depot", "what": "The train of the player goes to the depot when they take a lent contract", "where": "Game", "after": [2], "minutes": 2}
+]},
+{"id": "C5", "name": "Money", "check": "From nothing to a locomotive, then wagons", "check_minutes": 15, "done": true, "tasks": [
+  {"name": "Pay of a contract", "what": "Pay of a contract: fixed part, distance, stops, share, mark, energy", "where": "railer-sim", "after": [], "minutes": 3},
+  {"name": "Owners of the vehicles", "what": "Owner of each vehicle, and what the player supplies", "where": "railer-sim, company file", "after": [], "minutes": 4},
+  {"name": "Purchases at the depot", "what": "Purchases at the depot", "where": "Game, map", "after": [2], "minutes": 5},
+  {"name": "Three menus of contracts", "what": "Three menus of contracts, grey until something is bought", "where": "Map", "after": [1, 2], "minutes": 4},
+  {"name": "Pay in the report", "what": "Pay in the report", "where": "Report", "after": [1], "minutes": 2},
+  {"name": "Prices set on real trips", "what": "Prices set again on real trips", "where": "Data", "after": [1, 2, 3, 4, 5], "minutes": 10}
+]}
+]
+}

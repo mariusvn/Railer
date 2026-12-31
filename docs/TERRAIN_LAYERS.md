@@ -6,20 +6,9 @@ It shapes the **landscape**: hills, hollows, dykes, ditches, paths, clearings, y
 
 Status: **written and checked on 2026-12-29**, and used on the Avignon - Narbonne route. Interface: [approved mockup](ui-mockups/editor-terrain.html).
 
-## Feasibility
+MicroVerse is a commercial product: only its documentation was read, and nothing of it was copied.
 
-**It can be done, without reworking the terrain.** The displayed ground is already computed from the natural tiles each time, in the background, and never written back. `natural_heights` in `terrain/natural.rs` was left as the place where layers go. The editor and the game both load tiles through `TerrainSource::load`, so one implementation serves both.
-
-| Part | Already there | To write | Difficulty |
-|---|---|---|---|
-| Heights | Natural tiles kept intact, tiles computed again in threads | Shapes, falloff, blend modes | Low |
-| Undo, saving, API | Commands, undo steps, safe saving of `scenery.ron` | A few commands and one list in the file | Low |
-| Splatmap | 11 usable ground materials, but **no splatmap**: the shader chooses from the photo, slope and altitude | An override, only on the tiles that have paint: see "Paint is an override" | Medium |
-| Far view | The aerial photo replaces the materials from 120 to 500 m | Nothing: paint is only seen close by, with the materials | None |
-| Clearing | Grass and plants already avoid tracks and buildings | Read the layers for each category, and the paint for grass | Medium |
-| Interface | "Terrain" mode with only the Select tool | Layer list, drawing tools, handles | The largest part |
-
-### What needs care
+## What needs care
 
 1. **The photo.** It stays as it is in the distance, on painted ground too (decided by the user). Paint only acts where our materials are drawn, and fades into the photo from 120 to 500 m like them. So a painted area is not seen from far away. The tint that the photo gives to the materials is kept, so that this change stays smooth.
 2. **Seams between tiles.** A layer must only depend on the position in the world and on the ground at that point. Effects that look around them (smoothing, erosion, limits by slope on heights) need the neighbouring tiles, so they come later.
@@ -28,26 +17,6 @@ Status: **written and checked on 2026-12-29**, and used on the Avignon - Narbonn
 5. **Speed while dragging.** A change computes whole tiles of 1 km² again, on the CPU. The shape follows the pointer at once and the ground catches up: see "Measured". A change of the scenery also validates every building again, which must be avoided for layers.
 6. **Water.** Raising the ground above the water dries it. Digging only shows water where the import already has some: no new lake in the first version.
 7. **Beside the track.** The earthworks of the track are applied after the layers. A ditch dug inside their slopes is filled again, unless its height effect has `over_track`.
-
-### Licence
-
-MicroVerse is a commercial product. Only its documentation was read, not its code or shaders. We take the idea and the behaviour, with our own structure, names and code, and none of its assets.
-
-## What we take from MicroVerse
-
-| MicroVerse | Here |
-|---|---|
-| Ordered stamps, lower ones over higher ones | Ordered layers, the top of the list wins, as in an image editor |
-| Falloff: range, spline area, texture, painted mask | Rectangle, ellipse, drawn polygon, path. Falloff in metres, linear or smooth |
-| Height: Max, Min, Add, Subtract, Multiply, Override, Blend | Set, raise or lower, only fill, only dig, with a strength. No Multiply: it means nothing on real altitudes |
-| Spline path: width per point, smoothness, texture, embankment texture, clearing of trees | A path with several effects, each with its own width and fade |
-| Texture stamps with filters by height and slope, noise | A material with a strength and noise on its edge. Filters later |
-| Occlusion and clear stamps | A clear effect, by category. No general occlusion |
-| Rebuild of everything on the GPU | Only the touched tiles, on the CPU, because plants, collisions of the camera and objects read the heights there |
-
-**Left out:** mesh stamps, holes (tunnels already have theirs), ambiance, roads with junctions (they are imported), distance fields.
-
-**Not known:** its spline module is documented online behind a sign-in page, so the exact profile of its embankments and what happens where splines cross were not found. Our rules below are our own.
 
 ## Design
 

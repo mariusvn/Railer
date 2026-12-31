@@ -1,19 +1,29 @@
 # Railer: plan
 
-Train simulator in Rust with a homemade engine. First playable target: **free driving** on a real line in Occitanie, with a real TER train.
+Train simulator in Rust with a homemade engine, on a real line in Occitanie. It becomes a **career** in the manner of Euro Truck Simulator 2: take a contract, drive, earn, buy, go farther.
 
-**Where it is, on 2026-12-30.** Stages 1 to 6 are done. Stage 7 only lacks its last gate, v0.1. Stages 8 (signals) and 9 (AI traffic) were done before that release, and so was the track of the whole line, 304 km from Avignon to Port-Bou. So is stage 10: coupling, saves and missions. Next comes rolling stock, stage 11. Details in [ROADMAP.md](ROADMAP.md).
+**Where it is, on 2026-12-31.** The simulator is there: 304 km from Avignon to Port-Bou, signals, traffic, coupling, saves and missions. The [career](#career) was written on 2026-12-31, and waits for the drive of the user. Its tasks, and all that is left, are in [ROADMAP.md](ROADMAP.md).
+
+| Stage | State |
+|---|---|
+| 1 to 6. Foundation, track, physics, driving, editor, first section | Done |
+| 7. Rendering polish | Done, except the gate of v0.1: performance on a mid-range card, installer |
+| 8. Signals | Done, see [SIGNALS.md](SIGNALS.md) |
+| 9. AI traffic | Done, but for a drive by the user, see [WORLD.md](WORLD.md) |
+| 10. Coupling, saves, missions | Done, but for a drive by the user, see [WORLD.md](WORLD.md) |
+| 11. Other rolling stock | To do, after the first steps of the career |
+| 12. [Career](#career) | Written, but for a drive by the user and the tweaks that follow |
 
 ## Decisions
 
 | Topic | Choice |
 |---|---|
-| First version | Free driving |
+| Game | A career like ETS2, with free driving beside it |
 | Base line | Avignon - Port-Bou, highly detailed between Nîmes, Montpellier and Sète |
-| First section | Vic-Mireval - Frontignan - Sète, about 14 km |
-| Rolling stock | Occitanie TER trainsets, starting with the Z 27500 |
+| Rolling stock | Trains seen on this line, for passengers and freight |
 | Other trains | Same rules as the player. The author of a train chooses the version that the AI drives |
-| Switches | They follow the planned path; the player does not throw them |
+| Switches | They follow the planned path. The player says where to go, and never throws them one by one |
+| Services, clients, goods | Invented, to be fun, on tracks, stations and signals that are real |
 | Routes | Made by us in a homemade editor, from real data |
 | Data sources | France ships by default, anyone can add their own |
 | Content | Own format, no reading of MSTS files |
@@ -26,68 +36,153 @@ Train simulator in Rust with a homemade engine. First playable target: **free dr
 | Large files | Outside git, delivered inside the installer |
 | Releases | Windows installers only, made by hand. No continuous integration until it is needed |
 
-## Licences
+## Career
 
-Goal: anyone can play, read the code, modify it and share their version, but **nobody can sell a fork**.
+Decided with the user on 2026-12-30 and 31. It uses the missions and the traffic that exist, see [WORLD.md](WORLD.md).
 
-| Part | Licence |
-|---|---|
-| Code | PolyForm Noncommercial 1.0.0 |
-| Models, textures, sounds | CC BY-NC-SA 4.0 |
-| Track layout and signals derived from OSM or SNCF data | ODbL, required by the sources |
+### Five rules
 
-Each folder concerned contains its own `LICENSE` file.
+Anything that needs a sixth one is a reason to look for something simpler.
 
-- **The GPL does not fit**: it allows selling.
-- **So no Open Rails code is copied**, since it is under the GPL. Its features, its manual and published formulas can still be used, and its source code can be read to understand how it solves a problem. We then write our own implementation, without copying or translating theirs. The same rule applies to `sncf-sigmap` (AGPL) and the drawings in `signalisation-rfn-svg` (GPL).
-- **The code is public, but the project is not "open source"** in the official sense, which requires allowing commercial use.
-- **Limit: ODbL data can still be sold by anyone.** This covers the track layout of a route, not the game, the models or the sounds.
+1. **A contract brings something from A to B, for a client.**
+2. **Passengers: the times and the way are given. Freight: the player organises it**, without a time limit.
+3. **The more the player supplies, the more they earn.**
+4. **Driving well pays better.**
+5. **Money is the only progression.** No level, no experience points.
 
-### SNCF rights
+### The loop
 
-We found no official SNCF rule about simulators, and community opinions contradict each other. Before any publication:
+Map, contract, drive, report and pay, buy, map.
 
-- no logo or brand name, and a **neutral livery** by default;
-- the livery is a separate texture that can be replaced without touching the model;
-- ask SNCF, the Region and the manufacturer for permission, because the shape of the train may be protected too;
-- older stations first. A recent station may be protected by its architect's rights.
+A new company only asks for a name and the handling, easy or manual. It opens on the map, without a train: the player takes a first contract, the screen fades, and they are in the cab at the platform, a few minutes before the departure.
 
-**Existing example.** [Les Compagnons du Rail](https://www.lescompagnonsdurail.fr/les-autorails-grande-capacite) have published SNCF trains for Open Rails for years, including the Z 27500 in liO livery. Their manual and legal notice mention no agreement with SNCF. This is a sign of tolerance, not a permission. Ask them directly.
+Services last from 10 minutes to more than an hour, with many stops or few. They are invented, but the last station must let a train turn back without blocking the line, and the whole must not fill it up: `traffic_day` counts the departures given up in a day.
 
-**Their files cannot be reused.** Their terms forbid modifying them, redistributing them and converting them for another game, sounds included. Nothing is taken without their written agreement.
+### Contracts
 
-## Large files
+As in ETS2, three menus. One that is not open yet is grey, and says what to buy.
 
-Git LFS works on a public repository, but the free tier stops at 10 GiB of storage and 10 GiB of downloads per month. **Other people's downloads count against our quota.** We do not use it.
+| Menu | Open when the player has | Content | Share |
+|---|---|---|---|
+| Lent train | Always | Passenger services, with the train of a company | 10 % |
+| My locomotive | A locomotive | Wagons of clients | 45 % |
+| My full train | Wagons, or a trainset | Goods, or passengers on their own account | 100 % |
 
-- In git: code, text-to-cad and Blender scripts, `.ron` files.
-- Outside git, in `content-packs/`: terrain, models, textures, sounds.
-- Publishing: one Windows installer per version in **GitHub Releases**, free, under 2 GiB per file, with no stated download limit. It holds the game and all its content.
-- `content/packs.json`, in git, gives the version and the SHA-256 hash of each pack that goes with the code.
-- Commands to pack, check, install and assemble the game: [PACKAGING.md](PACKAGING.md).
-- The archives of the packs are copied elsewhere at every stage. Until that is done, only one copy exists, on the PC.
+- The map shows every contract. A station shows how many leave from it, and a click on it keeps only these in the list.
+- A contract shows the final amount. How it is worked out is in its details.
+- **A lent contract puts the player in the cab, wherever that is.** The train is made during the fade, on a departure kept for the player, and goes away in the last fade. It always does the whole service. Taking one at a station on its way is written in the code, but not offered for now.
+- Several freight contracts at once, if the train can pull them. One passenger service at a time.
+- Each contract has its own report. One that is given up pays nothing.
 
-## Rendering: wgpu
+### The map
 
-**Rendering is a project priority.** For techniques, the post-processing chain, the per-pass budget and quality control, see [RENDERING.md](RENDERING.md). It moves forward in four batches, R1 to R4, spread across the stages.
+One screen to choose contracts, set a route and watch the traffic. No mockup is needed for it, by decision of the user.
 
-- Bindless, multi-draw indirect and compute shaders cover the needs: many instances, a large terrain, outdoor lighting.
-- **Known limit**: a single GPU queue, so no async compute. This costs performance, not effects. Tile uploads are spread over several frames.
-- **If wgpu blocks something**, one isolated pass can drop to raw Vulkan (`as_hal_mut`, `create_texture_from_hal`, `create_shader_module_passthrough`). Not tested yet.
-- All GPU access stays in a single module.
-- `egui-wgpu` 0.38.1 requires `wgpu` 30 and `winit` 0.30. These versions are pinned and upgraded together with egui.
+- Locomotives are arrows, as now, and wagons are rectangles. Those of a contract stand out.
+- Accepted contracts are on the right. Pointing at one shows the way of its wagons, or the way and the stops of a service.
+- Pointing at a track draws the way from the train:
+  - **green**: it can go there in one go, whichever cab that needs;
+  - **orange**: another train holds the way now. Its name, and when the way is free;
+  - **red**: it needs a turn back, or no track leads there.
+- **Waypoints**: "Pass here" on a clicked track makes the way go through it, to choose a loop or another platform. The popup tells the arrival and the minutes lost behind other trains, so that ways can be compared.
+- **The map never works out turns back.** To fetch wagons at the depot, the player clicks past the switches, then on the wagons, then past the switches again, then on the destination.
+- The train is drawn where it would stop, to see whether its rear clears the switches.
+- A click opens a small question with the distance, then keeps the way. The driving display shows the point like a stop, in another colour, and says when it is reached.
+- The shunting panel (G) only keeps the vehicles of the train, to uncouple them.
 
-### Performance
+Refused by the user: a guide that gives the shunting steps one by one, since the player organises their train as they like.
 
-| Target | Goal |
-|---|---|
-| Mid-range card (RTX 3060), 1080p | 60 fps |
-| RTX 4090, 1440p | 144 fps |
-| Graphics memory | fits a card with 8 GB |
+### Money
 
-With no mid-range card at hand, the working rule is: **at most 4 ms of GPU time per frame, at 1080p on the RTX 4090**. This assumes the 4090 is about four times faster, to be confirmed on a real card before v0.1. Expensive effects are adjustable. The time of each pass is shown in game.
+A client pays a fixed part, a part for the distance, and a part per stop. Without the fixed part, work in a yard earned six times less than a lent train.
 
-**Measure without the Vulkan validation**, with `WGPU_VALIDATION=0` or a release build. A development build loads it when the Vulkan SDK is installed, and its cost falls on the processor: on 2026-12-30, 21 to 41 ms per frame at Sète for about 8 ms on the graphics card, solved by this variable.
+| | Fixed | Per km | Per stop |
+|---|---|---|---|
+| Passenger service | 1,000 | 80 | 250 |
+| Four wagons | 2,000 | 110 | - |
+
+- **Mark.** It takes the pay from 60 % at 0 to 100 % at 100. Being late only counts there: 10 minutes at one stop cost 20 points, so 8 % of the pay.
+- **Energy** is taken from the pay of the player's own trains, never below 0. So there is no debt, no loan and no bankruptcy.
+- **Each purchase must change a lot.** With as many empty kilometres as loaded ones, a step still earns more than the one before without any.
+
+| Step | Per hour | Against the one before | Price | Time to earn it |
+|---|---|---|---|---|
+| Lent train | 900 | | | |
+| Small locomotive, 4 wagons | 2,100 | × 2.3 | 3,600 | 4 h |
+| Large locomotive, 12 wagons | 5,600 | × 2.7 | 14,500 | 7 h |
+| Their own 12 wagons | 13,200 | × 2.3 | 56,500 | 10 h |
+
+Worked out with invented durations, half as many empty kilometres as loaded ones, and a mark of 88. Waits at signals are not counted. To be set again with real trips. All amounts can be multiplied alike to look real.
+
+The passenger branch goes from the lent train to a trainset, then to a locomotive with Corail coaches. Only what the trainset earns was worked out, 5,700 per hour. A player can do both branches, and the locomotives serve both.
+
+### Time, and getting unstuck
+
+- **Fast forward** is the same simulation, run faster: no train is moved nor skipped. The train must stand with its brakes applied. It stops when the signal opens, 2 minutes before a departure, as soon as a control is touched, or when something goes wrong. Behind a black screen, it also brings the player to the departure of a lent contract. From measured steps, × 60 should take about a quarter of a core, without the player's train nor the display.
+- **Unstuck**, in the pause menu, against dead ends and bugs: the train goes back to the depot, its contracts are given up and their wagons go back where they were. The player's train also goes to the depot by itself when they take a lent contract.
+
+### Main menu
+
+Continue, New company, Load, then Free drive, which is the present menu, then Options and the editor.
+
+### State
+
+Written and tested on 2026-12-31: the map that sets the route, several contracts, fast forward and unstuck, companies with lent trains, money and purchases. What the user has to judge is in [ROADMAP.md](ROADMAP.md).
+
+For now the shop sells what is modelled, at prices of its own until the small locomotive exists: BB 26000 at 6,000, Z 27500 at 9,000, four Eaos wagons at 5,000, in `content/shop.ron`. The formulas are in `economy.rs`.
+
+A company has its folder, with two files: `company.ron` (money, purchases, contracts done), which does not depend on the track, and `world.save`. When the world cannot be loaded, it is set aside, and the purchases are made again at the depot of a new one.
+
+### Later
+
+- **Company**: loading places and goods that are seen, employees who drive the player's trains, maintenance, track fees, more steps in both branches.
+- **Network**: several lines that meet, rather than one from A to B. The track will have to be loaded by areas.
+- **Out of the cab**: turn back on foot, walk through the train, step down on the platform.
+- **Trains that enter and leave** at the edges of the network or in depots, never out of nowhere.
+
+On request, beside the career: external mods and ECS (after 1.0), multiplayer, VR, replay, rack railways, ETCS, ray tracing, DLSS. An option that divides the resolution of the textures by two, only if the game ever needs more than 8 GB of graphics memory (5.5 GB measured on 2026-12-30).
+
+## Rolling stock
+
+| Order | Series | Why |
+|---|---|---|
+| - | Z 27500 (electric AGC) | Done. [Data sheet](vehicles/z27500.md) |
+| - | BB 26000 | Done, with a simple simulation. Freight and Corail. [Data sheet](vehicles/bb26000.md) |
+| - | Eaos wagon | Done |
+| 1 | A small locomotive, series to be chosen | First purchase of the career. It has to run on the line, not only in a yard |
+| 2 | Corail coaches | Last step of the passenger branch, behind the BB 26000 |
+| 3 | Z 56300 (Régio 2N) | Double-deck, very recognisable |
+| 4 | Régiolis | Version to be chosen |
+| Later | More wagons, diesel, steam | |
+
+Each series has a data sheet with its sources, written **before** the model and the physics: dimensions, masses, tractive effort curve, brakes, voltages, desk, sounds. A value that cannot be found is marked as estimated. Sounds are recorded by us, or under a compatible licence.
+
+## Hard-surface models
+
+The same pipeline applies to everything manufactured: car bodies, bogies, cab, signals, catenary masts, **stations and main buildings**. The track is generated by the engine. Terrain, vegetation and characters do not go through it.
+
+```
+assets/cad/<object>/*.py         parametric text-to-cad model, the source
+  -> build/cad/<object>.glb      raw export, never edited
+  -> assets/blender/optimize.py  Blender pass, shared by all
+  -> content-packs/...           final model
+```
+
+**0. References.** Every model starts from photos of the real thing, found on the internet or taken by us, and is compared with them at the end. The full rule is in `CLAUDE.md`.
+
+**1. text-to-cad.** Real dimensions, one part per function. The GLB export is in metres, Y up, with one named node per part and PBR materials. The engine uses the names: `bogie_1`, `wheelset_1`, `lever_throttle`. A moving part has its origin on its axis.
+
+**2. Blender, scripted.** Merge parts by material, never two moving ones. Normals, triangle reduction, levels of detail. Check that the expected nodes still exist. **The cab is a separate model** (`cab.glb`).
+
+Manual touch-ups come last, in a `.blend`, once the dimensions are final. Otherwise they are lost at the next export.
+
+Trains are as detailed as possible, the cab above all: about 919,000 triangles for the Z 27500 with its saloon. Small details are baked into the textures rather than modelled, as on the BB 26000: about 113,000 outside.
+
+**Buildings.** We model the stations and whatever makes a place recognisable. Dimensions come from BD TOPO and the LiDAR, façades from our photos. All other buildings are generated from their footprint and height.
+
+**Ordinary bridges, level crossings, walls, tunnels and their mouths.** Generated when the route loads, from the `structure` of an object in `scenery.ron`: a few sizes, the angle of each end, a style. `railer-scenery/src/structures` builds them. An object without a structure keeps its model, and where nothing is placed nothing is generated: a landmark always wins. A tunnel is drawn by dragging along the track: its points give its width, height and middle, and its ends join the lining of the mouths near them. In the editor, the Structure tool fits one to the road and the tracks under the pointer, and "Missing structures" lists those of a whole route, away from the models already placed; `propose_structures` does the same from a terminal. `draw_structures` makes pictures of them without the game.
+
+**Platforms.** They are generated along the track, and so is their furniture: lamp posts, signs with the name of the station, benches and so on follow fixed rules and avoid the models and the buildings around them. `is_furnished: false` in `track.ron` leaves a platform bare, for an author who places everything by hand.
 
 ## Architecture
 
@@ -144,21 +239,11 @@ Module rules:
 - Modules run in list order, always the same: same situation, same result.
 - A module's interface only contains functions that are already used.
 
-**A train is an assembly of equipment.** `vehicle.ron` lists the equipment with its settings, for example `ElectricTraction`, `AirBrake`, `Pantograph`. Each piece of equipment is a Rust file that receives the controls and returns a force or a state. Adding steam means adding equipment, without touching existing trains. A train can also bring its own simulation instead, as the Z 27500 does: see [TRAIN_SYSTEMS.md](TRAIN_SYSTEMS.md).
+**A train is an assembly of equipment.** `vehicle.ron` lists the equipment with its settings, for example `ElectricTraction`, `AirBrake`, `Pantograph`. Each piece of equipment is a Rust file that receives the controls and returns a force or a state. Adding steam means adding equipment, without touching existing trains. A train can also bring its own simulation instead, as the Z 27500 does: see [vehicles/z27500-systems.md](vehicles/z27500-systems.md).
 
 ### Controlling the game remotely
 
 The game opens a small local HTTP API, so that Claude or a script can launch it, act and check the result with simple `curl` requests. Nothing to install or configure, and no command-line argument per feature.
-
-```
-curl localhost:4777/                                             list of commands, with one example each
-curl localhost:4777/state                                        camera, trains, speeds, time per pass
-curl localhost:4777/screenshot -o view.png                       rendered image
-curl localhost:4777/camera -d '{"position":[0,3,20],"target":[0,1,0]}'
-curl localhost:4777/time -d '{"paused":true,"steps":600}'        advance by an exact number of steps
-curl localhost:4777/batch -d '{"commands":[{"path":"/wait"},{"path":"/screenshot","save_to":"build/view.png"}]}'
-curl localhost:4777/quit -X POST
-```
 
 - **The API describes itself**: `/` is enough to know how to use it. An error says which field is wrong and what was expected.
 - **Each module adds its commands** (throttle, brake, path, weather). The game's buttons and the API go through the same actions: what gets tested is what the player uses.
@@ -175,6 +260,7 @@ content/                              in git
   routes/<route>/track.ron            layout, profile, switches, speeds, signals
   routes/<route>/scenery.ron          placed objects, buildings and vegetation areas the author changed
   routes/<route>/services.ron         services: trains, stations in order, frequency and busy hours
+  routes/<route>/yard.ron             sidings, and the wagons that stand there
   vehicles/<vehicle>/vehicle.ron      mass, resistance, traction, brakes, sounds, version for the AI
   consists/<consist>.ron              ordered list of vehicles
   packs.json                          expected archives: version, size, SHA-256
@@ -214,30 +300,8 @@ Any other format is first converted to GeoTIFF or GeoJSON. A source file sometim
 
 ### Sources for France
 
-| Need | Source | Finding |
-|---|---|---|
-| Tracks and switches | OpenStreetMap | Separate tracks. 160 switches found between Nîmes and Sète |
-| Curve radii | SNCF, track curves, 2018 copy | 517 straight or curved sections between Tarascon and Sète |
-| Gradients | SNCF, track characteristics and gradients | 60 sections between Tarascon and Sète, per track |
-| Speeds | OpenStreetMap, checked against SNCF | SNCF only gives a 160 km/h maximum for the whole line |
-| Signals and signs | SNCF, permanent signalling, 2018 copy | 961 between Tarascon and Sète. OSM only has 33 between Nîmes and Sète |
-| Level crossings | SNCF | 13 between Tarascon and Sète |
-| Bare ground | IGN, LiDAR HD MNT, 50 cm | No buildings, vegetation or bridges |
-| Bridges and vegetation | IGN, LiDAR HD MNS and MNH | The MNS contains bridge decks |
-| Distant terrain | IGN, RGE ALTI | Asked at 8 m, then at 16 m beyond 5 km |
-| Canals, lagoons, harbours, rivers | IGN, BD TOPO | Permanent or intermittent. Does not contain the open sea |
-| Sea | OpenStreetMap, coastline | Lines with the sea on their right |
-| Ordinary buildings | IGN, BD TOPO | Footprint and height |
-| Woods, hedges, garrigue, vineyards, orchards | IGN, BD TOPO | 1,056 areas in 56 km² around Frontignan. No marshes |
-| Reed beds and salt marshes | OpenStreetMap, wetlands | 66 areas between Sète and Palavas |
-| What covers the ground | IGN, CoSIA | Drawn by AI from aerial photos: fields, vineyards, grass, scrub, woods, bare and sealed ground. Written in `tile_*.land`. Without it, or in a country that has none, the photo decides |
-| Each tree and bush | IGN, LiDAR HD MNH | Place and height, in the same files. Without it, woods and hedges are planted at random |
-| Roads and paths | IGN, BD TOPO | About 10,100 in 111 km² from Vic-Mireval to Sète, with width, lanes and importance. Those on bridges and in tunnels are left out |
-| Car parks | IGN, BD TOPO, and OpenStreetMap | 76 and about 270 in the same area. Neither gives the direction of the bays |
-| Forecourts and squares | OpenStreetMap | Often with their surface: the forecourt of Sète is in concrete. The quays are not mapped |
-| Base map | IGN, orthophotos | Overlay |
+Each one is described in `content/sources`: tracks, wetlands and squares from OpenStreetMap, curves, gradients, signals and level crossings from the SNCF, relief, buildings, plants, water and roads from the IGN.
 
-- `carto.tchoo.net` relies on OSM and on this SNCF open data. We take the data from its origin, not from the site.
 - The signals and curves have disappeared from the SNCF portal. The 2018 copies are stated to be under the ODbL. A more recent version of the signals is in circulation, with a different stated licence: to be clarified before using it.
 - **The profile comes from the SNCF gradients, set to the right altitude with the LiDAR.** Raw LiDAR alone gives absurd spikes, up to 670 ‰ in our test. Without official gradients, in another country, the LiDAR is smoothed over 200 m.
 - Downloads go into a cache outside git. Within 1 km of the track, LiDAR and detailed photos. Coarser as far as the horizon, 15 km by default.
@@ -246,15 +310,6 @@ Any other format is first converted to GeoTIFF or GeoJSON. A source file sometim
 - `scenery.ron` always wins over `buildings.bin` and `vegetation.bin`. Without one of these files, a route opens without what it holds, and says so.
 - The source file says what to plant for each word of a vegetation source: plants, density and priority. Where imported areas overlap, only one is planted: the one the author changed, then the highest priority, then the smallest. An area drawn by hand always wins.
 - Imported areas keep only their trees more than 1.2 km from the tracks: low plants are not seen from there.
-
-### What the editor can do
-
-1. **Import** an area, with each source as an overlay that can be shown.
-2. **Lay the track**: proposal based on OSM and the official radii, deviation shown, manual correction, parallel tracks, switches.
-3. **Adjust the profile** along the line, with the real ground, bridges and tunnels.
-4. **Adapt the terrain** to the track, automatically, and shape it with layers (see below).
-5. **Place the scenery**: stations, buildings, vegetation by area, platforms, catenary.
-6. **Test** the route immediately, on a chosen path.
 
 ### The terrain follows the rails
 
@@ -273,121 +328,81 @@ Any other format is first converted to GeoTIFF or GeoJSON. A source file sometim
 
 Undo and safe saving from day one: write to a temporary file, then replace. A re-import never overwrites what has been edited.
 
-## Rolling stock
+## Rendering: wgpu
 
-| Order | Series | Why |
-|---|---|---|
-| 1 | Z 27500 (electric AGC) | Largest series of TER Occitanie, photographed at Port-Bou |
-| 2 | Z 56300 (Régio 2N) | Double-deck, very recognisable |
-| 3 | Régiolis | Comes next, version to be chosen |
-| - | BB 26000 | Model and simple simulation done, chosen by the user before the Régio 2N: it pulls Corail coaches, to be modelled, and freight. [Data sheet](vehicles/bb26000.md) |
+**Rendering is a project priority.** For techniques, the post-processing chain, the per-pass budget and quality control, see [RENDERING.md](RENDERING.md).
 
-The Z 27500 is confirmed on Avignon - Port-Bou by dated photos, and a B 81500 has been photographed there too. Sources in [vehicles/z27500.md](vehicles/z27500.md).
+- Bindless, multi-draw indirect and compute shaders cover the needs: many instances, a large terrain, outdoor lighting.
+- **Known limit**: a single GPU queue, so no async compute. This costs performance, not effects. Tile uploads are spread over several frames.
+- **If wgpu blocks something**, one isolated pass can drop to raw Vulkan (`as_hal_mut`, `create_texture_from_hal`, `create_shader_module_passthrough`). Not tested yet.
+- All GPU access stays in a single module.
+- `egui-wgpu` 0.38.1 requires `wgpu` 30 and `winit` 0.30. These versions are pinned and upgraded together with egui.
 
-About the Z 27500, detailed in its [data sheet](vehicles/z27500.md): articulated trainset, 4 cars for the Nîmes and Perpignan sets, 160 km/h, one controller for traction and electric braking, another for the air brake. Built with one pantograph per voltage, but the Occitanie sets only have the 1,500 V one. Above 20 km/h, the motor bogies brake with the electric brake only, while the trailer bogies use air.
+### Performance
 
-Each series has a data sheet with its sources, written **before** the model and the physics: dimensions, masses, tractive effort curve, brakes, voltages, desk, sounds. A value that cannot be found is marked as estimated. Sounds are recorded by us, or under a compatible licence.
-
-## Hard-surface models
-
-The same pipeline applies to everything manufactured: car bodies, bogies, cab, signals, catenary masts, **stations and main buildings**. The track is generated by the engine. Terrain, vegetation and characters do not go through it.
-
-```
-assets/cad/<object>/*.py         parametric text-to-cad model, the source
-  -> build/cad/<object>.glb      raw export, never edited
-  -> assets/blender/optimize.py  Blender pass, shared by all
-  -> content-packs/...           final model
-```
-
-**0. References.** Every model starts from photos of the real thing, found on the internet or taken by us, and is compared with them at the end. The full rule is in `CLAUDE.md`.
-
-**1. text-to-cad.** Real dimensions, one part per function. The GLB export is in metres, Y up, with one named node per part and PBR materials. The engine uses the names: `bogie_1`, `wheelset_1`, `lever_throttle`. A moving part has its origin on its axis.
-
-**2. Blender, scripted.** Start small:
-- merge parts by material, never merging two moving parts;
-- normals, triangle reduction, `_LOD1` and `_LOD2` levels of detail;
-- check that all expected nodes still exist.
-
-Unique UVs, normal maps and hidden face removal are only added if a model shows the need. **The cab is a separate model** (`cab.glb`), so that cleaning up the exterior does not erase it.
-
-Manual touch-ups come last, in a `.blend`, once the dimensions are final. Otherwise they are lost at the next export.
-
-Starting budget, to be adjusted after measurement: 100,000 triangles for a trainset seen up close, 30,000 for a wagon, then 25% and 5% for the next levels.
-
-**Buildings.** We model the stations and whatever makes a place recognisable. Dimensions come from BD TOPO and the LiDAR, façades from our photos. All other buildings are generated from their footprint and height.
-
-**Ordinary bridges, level crossings, walls, tunnels and their mouths.** Generated when the route loads, from the `structure` of an object in `scenery.ron`: a few sizes, the angle of each end, a style. `railer-scenery/src/structures` builds them. An object without a structure keeps its model, and where nothing is placed nothing is generated: a landmark always wins. A tunnel is drawn by dragging along the track: its points give its width, height and middle, and its ends join the lining of the mouths near them. In the editor, the Structure tool fits one to the road and the tracks under the pointer, and "Missing structures" lists those of a whole route, away from the models already placed; `propose_structures` does the same from a terminal. `draw_structures` makes pictures of them without the game.
-
-**Platforms.** They are generated along the track, and so is their furniture: lamp posts, signs with the name of the station, benches and so on follow fixed rules and avoid the models and the buildings around them. `is_furnished: false` in `track.ron` leaves a platform bare, for an author who places everything by hand.
-
-## Stages
-
-Tasks, dependencies, critical path and parallel work are in [ROADMAP.md](ROADMAP.md).
-
-| Stage | State |
+| Target | Goal |
 |---|---|
-| 1 to 6 | Done |
-| 7. Rendering polish | Done, except the gate of v0.1: performance on a mid-range card, installer |
-| 8. Signals | Done, on the whole line |
-| 9. AI traffic | Done, but for the opinion of the user after a drive: sounds, busy stations |
-| 10. Missions | Done, but for a drive by the user |
-| 11. Other rolling stock | To do |
+| Mid-range card (RTX 3060), 1080p | 60 fps |
+| RTX 4090, 1440p | 144 fps |
+| Graphics memory | fits a card with 8 GB |
 
-### Towards v0.1, free driving
+With no mid-range card at hand, the working rule is: **at most 4 ms of GPU time per frame, at 1080p on the RTX 4090**. This assumes the 4090 is about four times faster, to be confirmed on a real card before v0.1. Expensive effects are adjustable. The time of each pass is shown in game.
 
-1. **Foundation.** Workspace, licences, window, wgpu, free camera, glTF loading, ground and sun. Control API: list of commands, state, screenshot, camera, quit. A simple wagon goes through the whole text-to-cad then Blender pipeline.
-   *Done when*: the wagon is displayed at the right size, with separate bogies, and Claude can check it alone through the API.
-2. **The track.** First, rendering batch R1 (foundations). Then graph, separate layout and profile, cant, switches, paths, generated rails, file versions, module interface. A small hand-written test route.
-   *Done when*: an articulated trainset follows a path through both branches of every switch. Tests: no jump in position or direction, gradients included, and no track event skipped at 400 km/h.
-3. **The physics.** First, the Z 27500 data sheet and a table of expected values with their sources. Then traction, running resistance, gradient, curve, adhesion, couplers, air brake and its propagation.
-   *Done when*: acceleration, balancing speed and stopping distances match the table. A fictional 40-wagon freight train stays stable and brakes later at the rear than at the front. Adding a dummy piece of equipment only touches its own file and the list.
-4. **Driving.** First, rendering batch R2 (base image), to judge the trainset under proper lighting. Then the Z 27500 and its cab, clickable controls, keyboard and gamepad, external views, sounds, driving display.
-   *Done when*: you can choose a path, start, drive and stop at a station, entirely from within the game.
-5. **The editor.** Data sources, the six functions above, tiled terrain with levels of detail (start of rendering batch R3).
-   *Done when*: Frontignan - Sète is imported, laid out, saved, reloaded identically and driven, without touching a file by hand. Tests: cutting a segment moves no signal, and the terrain stays under the rails at every level of detail.
-6. **The first section.** Vic-Mireval - Sète and its three stations, progressive loading, vegetation, ballast, generated ordinary buildings (end of batch R3).
-   *Done when*: it can be travelled without hitches, including at 400 km/h in testing, and every station is recognisable.
-7. **Rendering polish.** Batch R4: motion blur, local exposure, fog, clouds, rain, night, reflections, upscaler, quality levels, photo mode.
-   *Done when*: the performance targets are met, and the reference views stand comparison with our photos of the line.
+**Measure without the Vulkan validation**, with `WGPU_VALIDATION=0` or a release build. A development build loads it when the Vulkan SDK is installed, and its cost falls on the processor: on 2026-12-30, 21 to 41 ms per frame at Sète for about 8 ms on the graphics card, solved by this variable.
 
-   **→ v0.1**
+## Licences
 
-### The full line
+Goal: anyone can play, read the code, modify it and share their version, but **nobody can sell a fork**.
 
-The track, the platforms, the signals and the landscape are done from Avignon to Port-Bou, 304 km. High detail is meant for Nîmes - Montpellier - Sète, normal detail for the rest.
+| Part | Licence |
+|---|---|
+| Code | PolyForm Noncommercial 1.0.0 |
+| Models, textures, sounds | CC BY-NC-SA 4.0 |
+| Track layout and signals derived from OSM or SNCF data | ODbL, required by the sources |
 
-Left: every model from Narbonne to Port-Bou, with its 21 level crossings, and part of the ordinary bridges elsewhere. The generated structures are made for these, but none is placed on the line yet. The yards are missing too. See [ROADMAP.md](ROADMAP.md#after-stage-7).
+Each folder concerned contains its own `LICENSE` file.
 
-### Towards the main Open Rails features
+- **The GPL does not fit**: it allows selling.
+- **So no Open Rails code is copied**, since it is under the GPL. Its features, its manual and published formulas can still be used, and its source code can be read to understand how it solves a problem. We then write our own implementation, without copying or translating theirs. The same rule applies to `sncf-sigmap` (AGPL) and the drawings in `signalisation-rfn-svg` (GPL).
+- **The code is public, but the project is not "open source"** in the official sense, which requires allowing commercial use.
+- **Limit: ODbL data can still be sold by anyone.** This covers the track layout of a route, not the game, the models or the sounds.
 
-8. **Signals.** Import, block sections, routes, interlocking, rules described as data to welcome other countries, speeds, on-board speed control. An occupied switch cannot move.
-   Then a world that outlives the trips, and a cab change that never turns the train. See [PERSISTENT_WORLD.md](PERSISTENT_WORLD.md).
-9. **AI traffic and timetables.** Automatic driving, route reservation, deadlocks, timetable, dispatcher map. See [TRAFFIC.md](TRAFFIC.md).
-10. **Missions.** Coupling and uncoupling, save and resume, report of a trip, missions taken in the world that runs. No written scenarios: they do not lead to the career. See [MISSIONS.md](MISSIONS.md).
-11. **Other rolling stock.** Régio 2N, Régiolis and diesel mode, then freight, steam and vacuum brakes.
+### SNCF rights
 
-### Later, on request
+We found no official SNCF rule about simulators, and community opinions contradict each other. Before any publication:
 
-The larger ideas, such as a career on a whole network, are in [IDEAS.md](IDEAS.md).
+- no logo or brand name, and a **neutral livery** by default;
+- the livery is a separate texture that can be replaced without touching the model;
+- ask SNCF, the Region and the manufacturer for permission, because the shape of the train may be protected too;
+- older stations first. A recent station may be protected by its architect's rights.
 
-Switches thrown by the player, external mods and ECS (after 1.0), multiplayer, VR, replay, turntables, rack railways, ETCS, ray tracing, DLSS.
+**Existing example.** [Les Compagnons du Rail](https://www.lescompagnonsdurail.fr/les-autorails-grande-capacite) have published SNCF trains for Open Rails for years, including the Z 27500 in liO livery. Their manual and legal notice mention no agreement with SNCF. This is a sign of tolerance, not a permission. Ask them directly.
 
-An option that divides the resolution of the textures by two, only if the game ever needs more than 8 GB of graphics memory (5.5 GB measured at Sète on the whole line, at Ultra in 2560 x 1369, on 2026-12-30).
+**Their files cannot be reused.** Their terms forbid modifying them, redistributing them and converting them for another game, sounds included. Nothing is taken without their written agreement.
+
+## Large files
+
+No Git LFS: the downloads of other people would count against our quota.
+
+- In git: code, text-to-cad and Blender scripts, `.ron` files.
+- Outside git, in `content-packs/`: terrain, models, textures, sounds.
+- Publishing: one Windows installer per version in **GitHub Releases**, free, under 2 GiB per file, with no stated download limit. It holds the game and all its content.
+- `content/packs.json`, in git, gives the version and the SHA-256 hash of each pack that goes with the code.
+- Commands to pack, check, install and assemble the game: [PACKAGING.md](PACKAGING.md).
+- The archives of the packs are copied elsewhere at every stage. Until that is done, only one copy exists, on the PC.
 
 ## Risks
 
 | Risk | Answer |
 |---|---|
-| Scope of the project | A single trainset until v0.1. The rule "nothing from stage 8 before v0.1" was not kept: signals and traffic came first, and the release is still to be made |
-| The editor becomes a project of its own | Six functions first. Terrain layers and structures came once Frontignan - Sète had been driven |
+| The career piles up conditions and special cases | Five rules. Each step is playable, and tried before the next one |
+| Too few trains to buy | The first version sells what is modelled. The small locomotive comes first in stage 11 |
+| Prices that make a purchase useless | Worked out beforehand, then measured on real trips at C5 |
+| Work that the updates of the line destroy | The file of the company does not depend on the track |
 | Rights on trains, liveries and stations | Neutral livery, no logo, permission requests before publication |
-| Module interface too complicated too early | Only functions already in use, written from two real modules |
 | Technical data or sounds that cannot be found | Data sheet written before the model, estimated values flagged |
 | Signals and curves date from 2018 | Cross-check with OSM, aerial photos and site visits |
 | Performance on common cards | 4 ms budget, test on a mid-range card before v0.1, still to be done |
-| Poor UV unwrapping on CAD parts | Repeating materials, to be judged on the stage 1 wagon |
-| Rails and catenary flickering in the distance | Minimum on-screen thickness, filtered reflections, automatic flicker test |
-| Rendering absorbs all the project's time | Four batches with a measured end, no experimental technique before v0.1 |
 
 ## Sources
 

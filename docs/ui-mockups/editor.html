@@ -1277,13 +1277,13 @@ element("menu").onclick = () => element("menu-dialog").showModal();
 element("menu-close").onclick = () => element("menu-dialog").close();
 for (const button of document.querySelectorAll("[data-leave]")) button.onclick = () => {
   element("menu-dialog").close();
-  if (!isUnsaved()) return location.href = "launcher.html";
+  if (!isUnsaved()) return location.href = "menu.html";
   element("leave-text").textContent = `${undoStack.length} change${undoStack.length === 1 ? "" : "s"} to ${route.name} since the last save.`;
   element("leave").showModal();
 };
 element("leave-cancel").onclick = () => element("leave").close();
-element("leave-discard").onclick = () => location.href = "launcher.html";
-element("leave-save").onclick = () => { save(); location.href = "launcher.html"; };
+element("leave-discard").onclick = () => location.href = "menu.html";
+element("leave-save").onclick = () => { save(); location.href = "menu.html"; };
 
 /* Test drive. */
 const testPlatforms = ["Frontignan, V1", "Frontignan, V2", "Sète, A", "Sète, B", "Sète, C", "Sète, D"];

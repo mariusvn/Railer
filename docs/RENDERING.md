@@ -87,6 +87,8 @@ Destruction, general 3D physics, animated crowds, hundreds of moving lights, mou
 - Small relief of the soils and of the grass, from the heights of their textures: parallax up to 18 m from the camera (4 to 10 steps), small shadows of the sun up to 45 m (4 steps), and darker hollows up to 90 m. The triangles stay flat. No cost was measured in the fields around Villeneuve-lès-Maguelone, at about 7 ms per frame.
 - Painted ground: a tile touched by a painted terrain layer has a texture with the material and its strength, which replaces the choice of the shader close by. The photo still takes over in the distance. See [TERRAIN_LAYERS.md](TERRAIN_LAYERS.md).
 - Contour lines of the editor are drawn by the shader of the ground, 1.5 pixels wide, so the relief hides them and they follow every change. They fade where the ground is almost flat or where they would touch.
+- Only the simplified tiles within about 40 km are kept, so memory does not grow with the length of the line.
+- Photos are JPEG on the disk, encoded in BC1 on the loading threads. The shader chooses the materials from ratios between the colours of the photo, which BC1 spoils: detailed tiles also keep their levels from 256 texels down without compression. Heights are compressed without any loss.
 - Levels of detail stay under the track platform, as described in the plan.
 - Shores: the edge of the water is smoothed into a beach, and the coarser levels are flat around it. The depth held by a texture draws the water line, so the triangles never show.
 
@@ -248,17 +250,6 @@ A high standard has to be measured, otherwise it drops without anyone noticing.
 4. **Material test**: a white sphere under uniform lighting must disappear into the background. Otherwise, the material creates or loses light.
 5. **Benchmark run**: same trip, same time of day, time per pass recorded. A pass that exceeds its budget is flagged.
 6. **Fast run**: the whole route at 400 km/h. No late tile, no frame beyond twice the target time, stable memory.
-
-## Order of work
-
-| Batch | Plan stage | Content |
-|---|---|---|
-| **R1. Foundations** | Start of stage 2 | HDR image, pass list, GPU timings, hot reload, safety net, tone mapping, first reference views |
-| **R2. Base image** | Start of stage 4 | Deferred rendering, PBR, atmosphere, cascades, GTAO, exposure, TAA and motion vectors, stable rails and catenary, bloom |
-| **R3. Large landscape** | Stages 5 and 6 | Path-based loading, precomputed visibility, GPU-driven rendering, terrain, ballast, vegetation, sky visibility, textures loaded by mip level |
-| **R4. Polish** | Stage 7 | Motion blur, local exposure, fog, clouds, rain, night, reflections, upscaler, quality levels, photo mode |
-
-Each batch ends with the reference views and the budget. A batch that exceeds its budget is not finished.
 
 ## Sources
 

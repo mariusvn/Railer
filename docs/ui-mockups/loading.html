@@ -97,7 +97,7 @@ const timer = setInterval(() => {
   if (showProgress()) clearInterval(timer);
   else if (progress === steps.length) { clearInterval(timer); location.replace("driving.html" + location.search); }
 }, 50);
-element("cancel").onclick = () => { clearInterval(timer); location.href = "launcher.html"; };
+element("cancel").onclick = () => { clearInterval(timer); location.href = "menu.html"; };
 </script>
 </body>
 </html>

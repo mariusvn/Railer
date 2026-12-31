@@ -7,6 +7,17 @@ A train is a folder in `trains/`, beside `content/`. It can be:
 
 Write code in Rust. `examples/example_train/` is a complete small diesel railcar: copy it and change it.
 
+## Who does what
+
+| The game | The train |
+|---|---|
+| Track, movement, couplers, gradient, curves, running resistance | Everything between a control and a force at the wheels |
+| Grip, sand included, and wheels that slip or lock. **It has the last word**: a train asks for an effort, and learns at the next step what the rails passed on | Reading the wheel speeds, and easing the effort |
+| Air pipes and wires from one vehicle to the next | Driver's brake valve, distributors, cylinders |
+| Voltage of the overhead line | Pantograph, breakers, converters, motors, battery |
+| Signals, balises, crocodiles: what the track says | Speed control, signal repetition, vigilance: what the train makes of it |
+| Drawing, sound, mouse and keys | Which lamp is lit, which sound plays, what a switch does |
+
 ## The folder
 
 ```

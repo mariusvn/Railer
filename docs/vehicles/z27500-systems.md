@@ -1,6 +1,6 @@
 # Z 27500: systems to simulate
 
-Plan of the simulation module of the Z 27500, 4 cars, Occitanie version (1,500 V only). It relies on the contract of [TRAIN_SYSTEMS.md](../TRAIN_SYSTEMS.md). Dimensions, efforts and brake timings stay in the [data sheet](z27500.md). It runs when the player drives. When the game says that an AI drives, our module answers with the simple version instead, with the present values of `vehicle.ron`: a choice of this train, not a rule of the game. Written 2026-12-28, and coded the same day in `crates/railer-z27500`. Differences: with a broken main pipe, the pantograph stays up, since a check valve and the auxiliary compressor keep its tank full; the parking brake only sets under 1 m/s; only the breaker of the compressor can trip by itself, on its simulated fault.
+Plan of the simulation module of the Z 27500, 4 cars, Occitanie version (1,500 V only). It relies on the contract of [TRAIN_AUTHORING.md](../TRAIN_AUTHORING.md). Dimensions, efforts and brake timings stay in the [data sheet](z27500.md). It runs when the player drives. When the game says that an AI drives, our module answers with the simple version instead, with the present values of `vehicle.ron`: a choice of this train, not a rule of the game. Written 2026-12-28, and coded the same day in `crates/railer-z27500`. Differences: with a broken main pipe, the pantograph stays up, since a check valve and the auxiliary compressor keep its tank full; the parking brake only sets under 1 m/s; only the breaker of the compressor can trip by itself, on its simulated fault.
 
 **Status**: *confirmed* (the source is about this series or the AGC family), *weak* (forum, or simulator manual), *estimated* (our choice, reason given).
 
@@ -191,19 +191,7 @@ The VACMA is an option in the launcher, off by default: holding a pedal does not
 
 `Ready` starts after step 7, with the reservoir full. It stays the default.
 
-## 6. Steps
-
-They start after step C of [TRAIN_SYSTEMS.md](../TRAIN_SYSTEMS.md).
-
-| Step | Content | Done when |
-|---|---|---|
-| Z1. 72 V and high voltage | Battery, contactor, breakers, pantograph, auxiliary compressor, line breaker, converter | Cold start by hand up to a closed line breaker. Opening CC(Q-BA) puts everything out |
-| Z2. Air | Compressor, tanks, both pipes, brake valve, 5 panels, isolating cocks, parking brake | Rows 16 to 23 of the data sheet still pass. Three emergency brakings without the main pipe, not many more |
-| Z3. Traction by bogie | Two inverters, resistors, blending with air, sanding | Rows 1 to 14 still pass. One inverter cut: half the effort, and the same service stop within 5% |
-| Z4. Safety loops | Emergency, doors, VACMA, KVB and signal repetition with their breakers, track brakes | The accident of 2015 is reproduced through the control API |
-| Z5. Cab | Cabinet of breakers, remaining lamps, FIEF, systems panel | Everything can be done with the mouse. Mockup approved first for the panel |
-
-One subagent can write Z1 while another writes Z2: they only share the links. Z3 to Z5 follow one another. Z1 and Z2 are first tried apart, with a fixed pressure and a fixed voltage. The dead ends can only be tried once both are joined.
+## 6. Tests
 
 Automated tests, few and large:
 
