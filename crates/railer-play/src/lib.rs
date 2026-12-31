@@ -11,6 +11,7 @@ pub mod free_camera;
 pub mod input;
 pub mod platform_furniture;
 mod predicted_speed;
+pub mod running_ahead;
 pub mod safety_watch;
 pub mod saves;
 pub mod scenery_objects;

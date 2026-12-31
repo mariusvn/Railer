@@ -34,8 +34,8 @@ pub struct SpeedAhead {
 impl Simulation {
     /// Missing without a trip, or where nothing limits the speed.
     pub fn allowed_speed(&self) -> Option<AllowedSpeed> {
-        let (train, trip) = (self.player_train()?, self.trip()?);
-        let front = train.front_distance();
+        let (train, ahead) = (self.player_train()?, self.running_ahead()?);
+        let (trip, front) = (ahead.trip, ahead.front_distance);
         let here = self.speed_limit().unwrap_or(f64::INFINITY);
         let mut allowed = AllowedSpeed {
             kilometres_per_hour: here,
@@ -44,7 +44,7 @@ impl Simulation {
         let deceleration =
             (self.service_deceleration() * BRAKING_SHARE).min(STRONGEST_DECELERATION);
         let track = &self.world.track;
-        let path = train.travel_path();
+        let path = &trip.path;
         let mut slow_for = |kilometres_per_hour: f64, distance: f64| {
             let rise = mean_rise(path, track, front, front + distance);
             let speed = braking_speed(
@@ -93,7 +93,8 @@ impl Simulation {
         }
 
         // It may still wait for a signal that has opened since, and it is the one that brakes.
-        if let Some(control) = train.speed_control()
+        if !ahead.is_backwards
+            && let Some(control) = train.speed_control()
             && let Some(permitted) = control.permitted_kilometres_per_hour
             && permitted < allowed.kilometres_per_hour
         {

@@ -13,6 +13,7 @@ use railer_train::names::{controls as control_names, values};
 
 use super::signals::{aspect_order, aspect_title, find_signal, has_signals, show_signal_target};
 use railer_game::cab::{one_decimal, without_negative_zero};
+use railer_play::running_ahead::RunningAhead;
 use railer_play::simulation::{CHOSEN_POINT, Simulation};
 use railer_widgets::style::{DARK, heading_font, text_font};
 use railer_widgets::widgets::{
@@ -92,9 +93,10 @@ fn top_height(screen_width: f32, simulation: &Simulation) -> f32 {
 }
 
 pub fn show_driving_display(ui: &Ui, rect: Rect, simulation: &Simulation) {
-    let Some((train, trip)) = simulation.player_train().zip(simulation.trip()) else {
+    let Some((train, ahead)) = simulation.player_train().zip(simulation.running_ahead()) else {
         return;
     };
+    let (trip, front) = (ahead.trip, ahead.front_distance);
     let border = Stroke::new(1.0, DARK.border);
     ui.painter()
         .rect_filled(rect, CornerRadius::ZERO, DARK.window);
@@ -116,9 +118,9 @@ pub fn show_driving_display(ui: &Ui, rect: Rect, simulation: &Simulation) {
         column
     };
     let mut free_width = rect.width() - SPEED_WIDTH - LEVERS_WIDTH;
-    show_speed(ui, add_column(SPEED_WIDTH), simulation, train, trip);
+    show_speed(ui, add_column(SPEED_WIDTH), simulation, train, &ahead);
     if has_signals(simulation) {
-        show_next_signal(ui, add_column(SIGNAL_WIDTH), simulation, train);
+        show_next_signal(ui, add_column(SIGNAL_WIDTH), simulation, train, &ahead);
         show_speed_control(ui, add_column(SPEED_CONTROL_WIDTH), simulation, train);
         free_width -= SIGNAL_WIDTH + SPEED_CONTROL_WIDTH;
     }
@@ -139,10 +141,10 @@ pub fn show_driving_display(ui: &Ui, rect: Rect, simulation: &Simulation) {
     } else {
         add_column(free_width - STATES_WIDTH)
     };
-    LineAhead::new(line_ahead, simulation, train, trip).show(ui);
+    LineAhead::new(line_ahead, simulation, trip, front).show(ui);
 }
 
-fn show_speed(ui: &Ui, rect: Rect, simulation: &Simulation, train: &Train, trip: &Trip) {
+fn show_speed(ui: &Ui, rect: Rect, simulation: &Simulation, train: &Train, running: &RunningAhead) {
     let kilometres_per_hour = train.speed().abs() * 3.6;
     let digits_centre = rect.top() + 30.0;
     show_text_in(
@@ -181,12 +183,12 @@ fn show_speed(ui: &Ui, rect: Rect, simulation: &Simulation, train: &Train, trip:
         limit_font.clone(),
         limit_color,
     );
-    let front = train.front_distance();
+    let front = running.front_distance;
     let ahead = slows_for
         .map(|ahead| (ahead.kilometres_per_hour, ahead.distance))
         .or_else(|| {
             let limit = simulation.speed_limit().unwrap_or(f64::INFINITY);
-            let lower = trip.lower_limit_ahead(front, limit)?;
+            let lower = running.trip.lower_limit_ahead(front, limit)?;
             Some((lower.kilometres_per_hour, lower.start_distance - front))
         });
     if let Some((speed, distance)) = ahead {
@@ -213,7 +215,13 @@ pub fn limit_number(kilometres_per_hour: f64) -> String {
     format!("{:.0}", (kilometres_per_hour / step + 0.001).floor() * step)
 }
 
-fn show_next_signal(ui: &Ui, rect: Rect, simulation: &Simulation, train: &Train) {
+fn show_next_signal(
+    ui: &Ui,
+    rect: Rect,
+    simulation: &Simulation,
+    train: &Train,
+    ahead: &RunningAhead,
+) {
     let text_left = rect.left() + TARGET_WIDTH + 12.0;
     let title_y = rect.top() + LINE_HEIGHT / 2.0;
     let title_place = pos2(text_left, title_y);
@@ -237,7 +245,7 @@ fn show_next_signal(ui: &Ui, rect: Rect, simulation: &Simulation, train: &Train)
     let world = &simulation.world;
     let next_signal = world
         .signalling
-        .next_signal(train.travel_path(), train.front_distance());
+        .next_signal(&ahead.trip.path, ahead.front_distance);
     let Some((signal, distance)) =
         next_signal.and_then(|(id, distance)| Some((find_signal(&world.track, id)?, distance)))
     else {
@@ -278,6 +286,7 @@ fn show_next_signal(ui: &Ui, rect: Rect, simulation: &Simulation, train: &Train)
     let order_place = pos2(text_left, aspect_bottom + 2.5);
     let is_expected_closed = train
         .speed_control()
+        .filter(|_| !ahead.is_backwards)
         .and_then(|state| state.target)
         .is_some_and(|target| target.kilometres_per_hour == 0.0);
     // The train only learns at the signal that it has opened, and still brakes for it.
@@ -543,7 +552,7 @@ struct LineAhead<'a> {
 }
 
 impl<'a> LineAhead<'a> {
-    fn new(rect: Rect, simulation: &'a Simulation, train: &Train, trip: &'a Trip) -> Self {
+    fn new(rect: Rect, simulation: &'a Simulation, trip: &'a Trip, front: f64) -> Self {
         let trip_length = match (trip.stops.first(), trip.stops.last()) {
             (Some(origin), Some(destination)) => destination.end_distance - origin.end_distance,
             _ => trip
@@ -555,7 +564,7 @@ impl<'a> LineAhead<'a> {
             rect,
             simulation,
             trip,
-            front: train.front_distance(),
+            front,
             length: (trip_length / 1000.0).ceil().clamp(1.0, LONGEST_VIEW) * 1000.0,
         }
     }
@@ -677,6 +686,10 @@ impl<'a> LineAhead<'a> {
         let train_limit = self.simulation.maximum_speed_kilometres_per_hour;
         let mut previous_limit: Option<f64> = None;
         for (x_range, line_limit) in self.visible_sections(&self.trip.speed_limits) {
+            // A gap between two limits, too short to mean anything.
+            if line_limit.is_none() && x_range.end() - x_range.start() < 2.0 {
+                continue;
+            }
             let limit = [line_limit, train_limit]
                 .into_iter()
                 .flatten()

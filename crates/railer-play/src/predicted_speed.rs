@@ -28,27 +28,24 @@ fn running_resistance(train: &Train, metres_per_second: f64) -> f64 {
 }
 
 impl Simulation {
-    /// Metres ahead of the front of the train and kilometres per hour, up to `metres` or to the stop.
-    /// Empty for a train that stands and stays there, or that runs backwards.
+    /// Metres ahead of the leading end and kilometres per hour, up to `metres` or to the stop. Empty
+    /// for a train that stands and stays there.
     pub fn predicted_speeds(&self, metres: f64) -> Vec<(f64, f64)> {
-        let Some(train) = self.player_train() else {
+        let Some((train, running)) = self.player_train().zip(self.running_ahead()) else {
             return Vec::new();
         };
-        let start_speed = train.speed();
-        if start_speed < 0.0 {
-            return Vec::new();
-        }
+        let start_speed = train.speed().abs();
         let travel_sign = match train.leading_end() {
             VehicleEnd::Front => 1.0,
             VehicleEnd::Rear => -1.0,
-        };
+        } * if running.is_backwards { -1.0 } else { 1.0 };
         let sum = |value: fn(&railer_sim::train::Vehicle) -> f64| -> f64 {
             train.vehicles.iter().map(value).sum()
         };
         let weight = sum(|vehicle| vehicle.mass_kilograms) * GRAVITY;
         let moving_mass = sum(|vehicle| vehicle.moving_mass());
-        let path = train.travel_path();
-        let (front, length) = (train.front_distance(), train.length());
+        let path = &running.trip.path;
+        let (front, length) = (running.front_distance, train.length());
         let slope_force = |ahead: f64| {
             let gradient: f64 = [0.0, 0.5, 1.0]
                 .map(|share| {

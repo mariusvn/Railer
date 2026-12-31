@@ -256,6 +256,8 @@ pub struct Simulation {
     /// The switches that the path of the player's train takes to their diverging track. Only used
     /// without signalling.
     diverging_switches: HashSet<NodeId>,
+    /// The trip seen the other way, while the train is pushed back. See `running_ahead.rs`.
+    pub(crate) backward_trip: Option<Trip>,
     /// Time not simulated yet, always shorter than a step after `advance`.
     remaining_seconds: f64,
     fast_forward: Option<FastForward>,
@@ -305,6 +307,7 @@ impl Simulation {
             is_failure_logged: false,
             trip_count: 0,
             diverging_switches: HashSet::new(),
+            backward_trip: None,
             remaining_seconds: 0.0,
             fast_forward: None,
             fast_forward_stop: None,
@@ -1962,6 +1965,7 @@ impl Simulation {
                 self.safety_watch.follow(&self.world, id);
             }
         }
+        self.follow_backward_trip();
         if !self.is_failure_logged
             && let Some(failure) = self.failure_message()
         {
@@ -2303,9 +2307,10 @@ impl Simulation {
             return 0.0;
         };
         let speed = train.speed().abs();
-        let gradient = train
-            .travel_path()
-            .gradient_at(&self.world.track, train.front_distance());
+        let gradient = self.running_ahead().map_or(0.0, |ahead| {
+            let path = &ahead.trip.path;
+            path.gradient_at(&self.world.track, ahead.front_distance)
+        });
         let ServiceBraking {
             deceleration,
             delay_seconds,
