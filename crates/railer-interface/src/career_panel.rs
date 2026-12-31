@@ -236,6 +236,24 @@ impl CareerPanel {
                 &way_text(&contract.from, &contract.to, contract.metres),
                 STUDIO.muted,
             );
+            let next = contract
+                .stops
+                .iter()
+                .rposition(|stop| stop.is_served)
+                .map_or(0, |last_served| last_served + 1);
+            for (stop_index, stop) in contract.stops.iter().enumerate() {
+                let (state, colour) = if stop.is_served {
+                    ("  done", STUDIO.muted)
+                } else if stop_index < next {
+                    ("  missed", STUDIO.warning)
+                } else if stop_index == next {
+                    ("  next", contract_colour(index))
+                } else {
+                    ("", STUDIO.text)
+                };
+                let line = format!("{}. {}{state}", stop_index + 1, stop.station);
+                show_line(ui, &line, colour);
+            }
             let pay = contract_pay(contract.price, contract.supply, share);
             show_line(ui, &format!("Pays {}", money_text(pay)), STUDIO.text);
             let line = show_line(
@@ -356,6 +374,10 @@ impl CareerPanel {
                 show_line(ui, &pay, STUDIO.text);
                 if is_selected && let ContractKind::Freight { wagons, .. } = &offer.kind {
                     show_line(ui, &wagon_labels(simulation, wagons), STUDIO.text);
+                }
+                if is_selected && let ContractKind::Passengers { stations, .. } = &offer.kind {
+                    let stops = format!("Stops: {}", stations[1..].join(", "));
+                    show_line(ui, &stops, STUDIO.text);
                 }
             });
             if is_clicked {
