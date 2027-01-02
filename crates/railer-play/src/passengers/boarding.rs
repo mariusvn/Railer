@@ -24,7 +24,7 @@ use crate::dice::{between, pick, roll, share};
 
 /// Metres from the edge of a platform to a door, across, and between their heights.
 const DOOR_ACROSS: [f64; 2] = [-0.9, 0.4];
-const LARGEST_STEP: f64 = 0.8;
+const LARGEST_STEP: f64 = 1.1;
 /// Two persons side by side go through a door.
 const LANE_OFFSET: f64 = 0.33;
 /// Seconds between two persons in a lane.

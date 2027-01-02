@@ -30,6 +30,9 @@ const LOWEST_OBSTACLE: f64 = 0.15;
 /// Metres across where nobody waits, from the edge and from the back.
 const WAITING_FRONT: f64 = LINE_END + 0.3;
 const WAITING_BACK: f64 = 0.35;
+/// The same where the platform is narrow, as half of an old island.
+const NARROW_WAITING_BACK: f64 = 0.15;
+const NARROW_WIDTH: f64 = 2.2;
 /// Metres between those who wait.
 const LEAST_GAP: f64 = 0.75;
 /// Metres across where people walk, from the edge.
@@ -366,10 +369,16 @@ impl PlatformGround {
                 let jitter = |axis: u64| (share(&[seed, cell as u64, axis]) - 0.5) * CELL;
                 let place =
                     self.middle([cell / self.rows, cell % self.rows]) + dvec2(jitter(1), jitter(2));
+                let width = self.width(place.x);
+                let back = if width < NARROW_WIDTH {
+                    NARROW_WAITING_BACK
+                } else {
+                    WAITING_BACK
+                };
                 let is_inside = place.x > self.start + 1.0
                     && place.x < self.end - 1.0
                     && place.y > WAITING_FRONT
-                    && place.y < self.width(place.x) - WAITING_BACK;
+                    && place.y < width - back;
                 let from_middle = (2.0 * (place.x - self.start) / self.length() - 1.0).abs();
                 let rank = share(&[seed, cell as u64, 3]) * (1.0 + from_middle);
                 is_inside.then_some((rank, place))

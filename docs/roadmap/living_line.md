@@ -57,7 +57,8 @@ To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the model
 
 - The editor tells when a yard track is not connected to the others, but not when a turn back is too short for a train.
 
-- Never seen on the real line: its roads, bridges and stations are not in this environment. To look at first:
+- On the real line, a simulation without images had trains of four kinds stop at each of its 105 platforms: people get
+  on and off at all of them, and nobody gets stuck. It has never been seen: its roads, bridges and stations are not in this environment. To look at first:
   cars on the road bridges, and roads wrongly left empty.
 - No car drives during a test drive of the editor, which does not load the roads as a trip does. Passengers, yard
   workers and standing wagons are there.
