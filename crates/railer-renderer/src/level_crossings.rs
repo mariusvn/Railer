@@ -118,6 +118,11 @@ impl CrossingRig {
         })
     }
 
+    /// Both ends of the road, in the axes of the model.
+    pub fn road(&self) -> [Vec3; 2] {
+        self.road
+    }
+
     /// `lowered_share` goes from 0, arms up, to 1.
     pub fn instances(
         &self,

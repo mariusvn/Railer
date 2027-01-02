@@ -79,12 +79,16 @@ impl ModelUploader {
     /// Also reads its images.
     pub fn upload(&self, mut data: ModelData) -> anyhow::Result<UploadedModel> {
         let mut textures = Vec::with_capacity(data.materials.len());
+        // Two materials can share their file.
+        let mut known_painted: HashMap<PathBuf, [wgpu::Texture; 2]> = HashMap::new();
         for (index, material) in data.materials.iter_mut().enumerate() {
             let mut uploaded = UploadedTextures::default();
             if let Some(painted) = material.painted.take() {
-                match self.upload_painted(&painted) {
-                    Ok(painted) => {
-                        uploaded.painted = Some(painted);
+                let known = known_painted.get(&painted).cloned();
+                match known.map_or_else(|| self.upload_painted(&painted), Ok) {
+                    Ok(sheets) => {
+                        known_painted.insert(painted, sheets.clone());
+                        uploaded.painted = Some(sheets);
                         material.become_painted();
                     }
                     Err(error) => {

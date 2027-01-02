@@ -9,10 +9,16 @@
 //! traffic. A junction lets one car through at a time.
 
 mod cars;
+mod drawn;
 mod network;
+mod surface;
 
-pub use cars::{ACTIVE_RANGE, CAR_STEP_SECONDS, CarKind, CarView, Conditions, RoadTraffic};
+pub use cars::{
+    ACTIVE_RANGE, CAR_STEP_SECONDS, CarKind, CarView, Conditions, RoadPlace, RoadTraffic,
+};
+pub use drawn::{CarModel, CarView3d, RoadCars, read_cars};
 pub use network::{CrossingPlace, RoadNetwork};
+pub use surface::{RoadGround, RoadHeights, crossing_places, roads_clear_of_track};
 
 /// Share of the traffic of the busiest hour at each hour of the day.
 const DENSITY_BY_HOUR: [(f64, f64); 13] = [

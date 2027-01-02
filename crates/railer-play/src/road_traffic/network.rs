@@ -6,6 +6,8 @@ use std::ops::Range;
 use glam::DVec2;
 use railer_scenery::terrain::{GroundSurface, Road};
 
+use super::cars::RoadPlace;
+
 /// Metres. Narrower roads carry no traffic.
 const NARROWEST_ROAD: f64 = 4.5;
 /// Metres per second.
@@ -294,6 +296,22 @@ impl RoadNetwork {
             chunks,
             chunk_cells,
         }
+    }
+}
+
+impl RoadNetwork {
+    /// Without any road that carries traffic.
+    pub fn is_empty(&self) -> bool {
+        self.chunks.is_empty()
+    }
+
+    /// x and z in the world.
+    pub fn position(&self, place: RoadPlace) -> DVec2 {
+        self.segments[place.segment].position_at(place.distance)
+    }
+
+    pub fn segment_length(&self, segment: usize) -> f64 {
+        self.segments[segment].length()
     }
 }
 

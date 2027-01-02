@@ -393,7 +393,7 @@ fn is_level(&[first, second, third]: &[DVec3; 3]) -> bool {
 }
 
 /// Of a level triangle, right above or below a place.
-fn floor_height(triangle: &[DVec3; 3], place: DVec3) -> Option<f64> {
+pub(crate) fn floor_height(triangle: &[DVec3; 3], place: DVec3) -> Option<f64> {
     let [first, second, third] = *triangle;
     let [to_second, to_third] = [second, third].map(|corner| plan(corner - first));
     let area = to_second.perp_dot(to_third);

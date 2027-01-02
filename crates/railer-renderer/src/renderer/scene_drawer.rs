@@ -27,7 +27,7 @@ use super::geometry_store::{GeometryStore, StoredGeometry};
 use super::map_lines::ContourLines;
 use super::material_test::{build_sphere, place_spheres};
 use super::material_textures::{MaterialTextures, ScreenTexture, TexturePlaces, WHITE_TEXTURE};
-use super::model::{DetailLevel, DrawnNode, Material, ModelSummary};
+use super::model::{DetailLevel, DrawnNode, Material, ModelSummary, TINTED_MATERIALS};
 use super::model_surfaces::{IS_HIGHLIGHTED, SurfaceTable};
 use super::model_uploader::UploadedModel;
 use super::pipelines::{BindGroupLayouts, GeometryPipelines, TransparentPipelines};
@@ -1060,6 +1060,17 @@ impl ModelLibrary {
             material.base_color = [1.0; 4];
             material.emitted_luminance = luminance;
             places.color = image.place;
+        }
+        if let Some(tint) = light.tint
+            && model
+                .summary
+                .materials
+                .get(material_index)
+                .is_some_and(|name| name.ends_with(TINTED_MATERIALS))
+        {
+            for (channel, tint) in material.base_color.iter_mut().zip(tint) {
+                *channel *= tint;
+            }
         }
         let lamp = light
             .lamps

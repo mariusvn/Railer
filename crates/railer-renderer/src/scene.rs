@@ -130,6 +130,8 @@ pub struct InstanceLight {
     /// The same, see level_crossings.rs.
     pub level_crossing: Option<Arc<CrossingRig>>,
     pub is_highlighted: bool,
+    /// Linear colour given to the materials whose name ends with `_tinted`, as the body of a car.
+    pub tint: Option<[f32; 3]>,
 }
 
 impl InstanceLight {

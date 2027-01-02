@@ -29,7 +29,8 @@ use crate::debug::DebugCommand;
 use crate::driving::{CabFade, LeverMemory, PendingCabChange};
 use crate::loading::{LateTrack, Loading, LoadingError, report_slow_step};
 use crate::on_foot::FootAction;
-use crate::people::{People, PeopleState};
+use crate::cars::{CarModels, RouteGround};
+use crate::people::{ModelState, People};
 use crate::photo::{PhotoMode, PhotoValues};
 use railer_editor::Editor;
 use railer_editor::view::{EditorAction, TOP_FIELD_OF_VIEW};
@@ -40,6 +41,7 @@ use railer_play::fast_run::{FastRun, FastRunRequest};
 use railer_play::input::InputState;
 use railer_play::passengers::PlatformGround;
 use railer_play::platform_furniture::PlatformFurniture;
+use railer_play::road_traffic::CarView3d;
 use railer_play::saves::{
     self, Fingerprints, Header, SaveSummary, SaveWriter, SavedTrip, list_saves,
 };
@@ -253,6 +255,7 @@ pub struct GameState {
     pub signal_scenery: SignalScenery,
     wagon_numbers: WagonNumbers,
     pub people: People,
+    pub car_models: CarModels,
     /// The trip whose track has its level crossings.
     crossings_trip: Option<u32>,
     /// Kept when it is over, for its results.
@@ -320,6 +323,7 @@ impl GameState {
             signal_scenery: SignalScenery::default(),
             wagon_numbers: WagonNumbers::default(),
             people: People::default(),
+            car_models: CarModels::default(),
             crossings_trip: None,
             fast_run: None,
             streamed_cut_count: 0,
@@ -374,7 +378,8 @@ impl GameState {
         if self.screen == Screen::Loading || self.jump.is_some() {
             return false;
         }
-        if self.people.state() == PeopleState::Loading {
+        if self.people.state() == ModelState::Loading
+            || self.car_models.state() == ModelState::Loading {
             return false;
         }
         if let Some(editor) = &self.editor {
@@ -448,6 +453,10 @@ impl GameState {
         if self.has_train_or_world() {
             self.people.load(renderer, &mut self.simulation.passengers);
             self.simulation.settle_passengers();
+            self.car_models
+                .load(renderer, &mut self.simulation.road_cars);
+            self.simulation.road_cars.most_cars = renderer.quality().level().people.most_cars;
+            self.simulation.settle_road_cars();
         }
         let placed_vehicles = self.update_view(elapsed);
         self.wagon_numbers.load_missing(renderer);
@@ -553,6 +562,21 @@ impl GameState {
                 &trip.request.season.universal_time(local_time, &trip.route),
             );
         }
+        if let Some(LoadedRoute {
+            terrain,
+            objects,
+            streaming: Some(streaming),
+            ..
+        }) = &self.loaded_route
+        {
+            let ground = RouteGround {
+                streaming,
+                terrain,
+                objects,
+            };
+            let camera = self.scene.camera.position;
+            self.simulation.road_cars.find_heights(camera, &ground);
+        }
         let is_cab_view = self.is_cab_shown();
         let darkness = Darkness::under(self.scene.direction_to_sun);
         self.scene.night_share = darkness.lamps;
@@ -638,6 +662,15 @@ impl GameState {
                 lamps,
             );
         }
+        // After the signals, whose lights matter more.
+        self.simulation.road_cars.add_to_scene(&mut CarView3d {
+            camera: camera_position,
+            night_share: darkness.lamps,
+            progress: step_progress,
+            instances,
+            lamps,
+            signal_lights,
+        });
         self.scene.place_darkness = self.place_darkness();
         self.scene.metering_area = MeteringArea::default();
         if is_cab_view {

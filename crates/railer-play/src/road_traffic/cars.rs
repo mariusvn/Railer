@@ -4,10 +4,12 @@
 //! along it. Everything ahead of it is placed on this same scale.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use glam::DVec2;
 
 use super::density_at;
+use crate::dice::{roll, share};
 use super::network::{CHUNK_CELL, RoadNetwork, cell};
 
 /// Of one step of the traffic.
@@ -79,6 +81,14 @@ pub struct Conditions<'a> {
     pub are_lights_on: &'a dyn Fn(u32) -> bool,
 }
 
+/// On a lane of the network, or on a curve between two lanes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoadPlace {
+    pub segment: usize,
+    /// Metres from its start.
+    pub distance: f64,
+}
+
 /// A car as it is drawn. Positions are x and z in the world.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CarView {
@@ -87,6 +97,8 @@ pub struct CarView {
     pub paint: usize,
     pub front_axle: DVec2,
     pub rear_axle: DVec2,
+    /// Of both axles, the front one first.
+    pub places: [RoadPlace; 2],
     /// Metres, for the turn of the wheels.
     pub travelled: f64,
     /// Of the front wheels, in radians. Positive to the left.
@@ -189,7 +201,7 @@ struct JunctionRequest {
 }
 
 pub struct RoadTraffic {
-    network: RoadNetwork,
+    network: Arc<RoadNetwork>,
     kinds: Vec<CarKind>,
     seed: u64,
     cars: Vec<Car>,
@@ -210,25 +222,6 @@ pub struct RoadTraffic {
     occupied: Vec<usize>,
 }
 
-/// SplitMix64.
-fn scramble(value: u64) -> u64 {
-    let mut mixed = value.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    mixed ^ (mixed >> 31)
-}
-
-fn hash(values: &[u64]) -> u64 {
-    values
-        .iter()
-        .fold(0, |mixed, value| scramble(mixed ^ value))
-}
-
-/// From 0 to 1, excluded.
-fn fraction(values: &[u64]) -> f64 {
-    (hash(values) >> 11) as f64 / (1_u64 << 53) as f64
-}
-
 fn can_stop(speed: f64, distance: f64) -> bool {
     distance >= 0.0 && speed * speed <= 2.0 * HARDEST_CROSSING_STOP * distance + 0.01
 }
@@ -239,9 +232,9 @@ fn claim_distance(speed: f64, margin: f64) -> f64 {
 }
 
 impl RoadTraffic {
-    pub fn new(network: RoadNetwork, kinds: Vec<CarKind>, seed: u64) -> Self {
+    pub fn new(network: Arc<RoadNetwork>, kinds: Vec<CarKind>, seed: u64) -> Self {
         let entry_credit = (0..network.segments.len())
-            .map(|segment| fraction(&[seed, 1, segment as u64]))
+            .map(|segment| share(&[seed, 1, segment as u64]))
             .collect();
         Self {
             is_chunk_active: vec![false; network.chunks.len()],
@@ -259,6 +252,15 @@ impl RoadTraffic {
             entry_credit,
             occupied: Vec::new(),
         }
+    }
+
+    pub fn network(&self) -> &RoadNetwork {
+        &self.network
+    }
+
+    /// Everyone goes, and others come at the next step.
+    pub fn restart(&mut self) {
+        self.viewer = None;
     }
 
     /// Advances by `CAR_STEP_SECONDS`.
@@ -291,8 +293,8 @@ impl RoadTraffic {
             let kind = &self.kinds[car.kind];
             let travelled =
                 car.previous_travelled + (car.travelled - car.previous_travelled) * progress;
-            let (front_axle, tangent) = self.place(car, travelled);
-            let (rear_axle, _) = self.place(car, travelled - kind.wheelbase);
+            let (front_place, front_axle, tangent) = self.place(car, travelled);
+            let (rear_place, rear_axle, _) = self.place(car, travelled - kind.wheelbase);
             let axis = (front_axle - rear_axle).normalize_or(tangent);
             let left = -axis.perp();
             CarView {
@@ -301,6 +303,7 @@ impl RoadTraffic {
                 paint: car.paint,
                 front_axle,
                 rear_axle,
+                places: [front_place, rear_place],
                 travelled,
                 steering: tangent.dot(left).atan2(tangent.dot(axis)),
                 speed: car.speed,
@@ -311,7 +314,7 @@ impl RoadTraffic {
     }
 
     /// Position and direction at a place of the travel of a car.
-    fn place(&self, car: &Car, travelled: f64) -> (DVec2, DVec2) {
+    fn place(&self, car: &Car, travelled: f64) -> (RoadPlace, DVec2, DVec2) {
         let piece = car
             .path
             .iter()
@@ -320,7 +323,12 @@ impl RoadTraffic {
             .unwrap_or(&car.path[0]);
         let segment = &self.network.segments[piece.segment];
         let distance = (travelled - piece.start).clamp(0.0, segment.length());
+        let place = RoadPlace {
+            segment: piece.segment,
+            distance,
+        };
         (
+            place,
             segment.position_at(distance),
             segment.direction_at(distance),
         )
@@ -436,10 +444,10 @@ impl RoadTraffic {
             let length = chunk.end - chunk.start;
             let expected = self.cars_per_kilometre(chunk.lane, conditions) * length / 1000.0;
             let key = [self.seed, 2, number as u64, self.step_count];
-            let extra = usize::from(fraction(&key) < expected.fract());
+            let extra = usize::from(share(&key) < expected.fract());
             let count = expected as usize + extra;
             for index in 0..count {
-                let jitter = 0.25 + 0.5 * fraction(&[hash(&key), index as u64]);
+                let jitter = 0.25 + 0.5 * share(&[roll(&key), index as u64]);
                 let distance = chunk.start + length * (index as f64 + jitter) / count as f64;
                 let segment = &self.network.segments[chunk.lane];
                 let away = segment.position_at(distance).distance(conditions.viewer);
@@ -482,7 +490,7 @@ impl RoadTraffic {
 
     fn pick_kind(&self, id: u64) -> Option<usize> {
         let total: u64 = self.kinds.iter().map(|kind| u64::from(kind.weight)).sum();
-        let mut pick = hash(&[self.seed, 3, id]).checked_rem(total)?;
+        let mut pick = roll(&[self.seed, 3, id]).checked_rem(total)?;
         self.kinds.iter().position(|kind| {
             let weight = u64::from(kind.weight);
             let is_this_one = pick < weight;
@@ -532,10 +540,10 @@ impl RoadTraffic {
             .chain(leads_to_a_stop.then(|| segment.length()))
             .filter(|place| *place >= front)
             .fold(f64::INFINITY, f64::min);
-        let temper = 0.9 + 0.18 * fraction(&[self.seed, 4, id]);
+        let temper = 0.9 + 0.18 * share(&[self.seed, 4, id]);
         let stopping = (2.0 * COMFORTABLE_BRAKING * (obstacle - front - 5.0).max(0.0)).sqrt();
         let speed = (temper * segment.speed_at(travelled)).min(stopping);
-        let paint = hash(&[self.seed, 5, id]) % kind.paint_count.max(1) as u64;
+        let paint = roll(&[self.seed, 5, id]) % kind.paint_count.max(1) as u64;
         self.cars.push(Car {
             id,
             kind: kind_number,
@@ -570,7 +578,7 @@ impl RoadTraffic {
                 if end - car.travelled > PATH_AHEAD || segment.next.is_empty() {
                     break;
                 }
-                let pick = hash(&[self.seed, 6, car.id, car.choices]) % segment.next.len() as u64;
+                let pick = roll(&[self.seed, 6, car.id, car.choices]) % segment.next.len() as u64;
                 car.choices += 1;
                 car.path.push_back(Piece {
                     segment: segment.next[pick as usize],
@@ -924,7 +932,7 @@ impl RoadTraffic {
             .cars
             .iter()
             .map(|car| {
-                let (position, _) = self.place(car, car.travelled);
+                let (_, position, _) = self.place(car, car.travelled);
                 let is_gone = self.dead_end(car).is_some_and(|(end, place)| {
                     self.extent(car).1 >= end - 1.5 && place.distance(viewer) > KEEP_RANGE + 10.0
                 });
@@ -979,7 +987,7 @@ mod tests {
             half_width: 3.0,
         };
         let network = RoadNetwork::new(&[road], &[crossing], &[DVec2::ZERO], ACTIVE_RANGE);
-        RoadTraffic::new(network, vec![KIND], 42)
+        RoadTraffic::new(Arc::new(network), vec![KIND], 42)
     }
 
     fn step(traffic: &mut RoadTraffic, are_lights_on: bool) {

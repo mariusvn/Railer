@@ -23,11 +23,27 @@ pub static LIVING_COMMANDS: &[Command] = &[
     },
     Command {
         method: "POST",
-        path: "/people",
+        path: "/people/density",
         query_parameters: &[],
         description: "Changes how many passengers there are: everyone goes, and others come at once. Field: density (0 for nobody, 1 is usual, at most 5). Replies like the GET.",
         example_arguments: r#"-d '{"density":2}'"#,
         handler: change_people,
+    },
+    Command {
+        method: "GET",
+        path: "/cars",
+        query_parameters: &[],
+        description: "Cars on the roads around the viewer: models (not_asked, loading, shown or missing, when content-packs/cars is not there), density, most_cars (from the quality level), count, and cars, the nearest to the camera first, at most 40: id, kind, position (the height is null before the ground is loaded), heading_degrees (clockwise from the north), kilometres_per_hour, is_braking, crossing (id of the level crossing that it is on).",
+        example_arguments: "",
+        handler: describe_cars,
+    },
+    Command {
+        method: "POST",
+        path: "/cars/density",
+        query_parameters: &[],
+        description: "Changes how many cars there are: all go, and others come at once. Field: density (0 for none, 1 is usual, at most 5). Replies like GET /cars.",
+        example_arguments: r#"-d '{"density":2}'"#,
+        handler: change_cars,
     },
     Command {
         method: "POST",
@@ -40,6 +56,7 @@ pub static LIVING_COMMANDS: &[Command] = &[
 ];
 
 const LARGEST_DENSITY: f64 = 5.0;
+const MOST_LISTED_CARS: usize = 40;
 
 fn describe_people(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
     let simulation = &game.state.simulation;
@@ -54,23 +71,50 @@ fn describe_people(_input: &CommandInput, game: &mut RunningGame) -> CommandResu
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PeopleRequest {
+struct DensityRequest {
     density: f64,
 }
 
-fn change_people(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
-    let PeopleRequest { density } = parse_body(input)?;
+fn parse_density(input: &CommandInput) -> Result<f64, ControlError> {
+    let DensityRequest { density } = parse_body(input)?;
     if !(0.0..=LARGEST_DENSITY).contains(&density) {
         return Err(ControlError::new(
             400,
             format!("density: expected a number from 0 to {LARGEST_DENSITY}"),
         ));
     }
+    Ok(density)
+}
+
+fn change_people(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let density = parse_density(input)?;
     let simulation = &mut game.state.simulation;
     simulation.passengers.set_density(density);
     simulation.settle_passengers();
     game.state.update_view(Duration::ZERO);
     describe_people(input, game)
+}
+
+fn describe_cars(_input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let road_cars = &game.state.simulation.road_cars;
+    let mut cars = road_cars.reports(game.state.scene.camera.position);
+    let count = cars.len();
+    cars.truncate(MOST_LISTED_CARS);
+    Ok(CommandOutput::Json(json!({
+        "models": game.state.car_models.state(),
+        "density": road_cars.density,
+        "most_cars": road_cars.most_cars,
+        "count": count,
+        "cars": cars,
+    })))
+}
+
+fn change_cars(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
+    let density = parse_density(input)?;
+    game.state.simulation.road_cars.set_density(density);
+    game.state.simulation.settle_road_cars();
+    game.state.update_view(Duration::ZERO);
+    describe_cars(input, game)
 }
 
 fn line_up(input: &CommandInput, game: &mut RunningGame) -> CommandResult {

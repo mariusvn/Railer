@@ -465,24 +465,26 @@ impl PlatformGround {
         self.straightened(from, &cells, to)
     }
 
-    /// Skips the cells that a straight line can replace without going nearer to the edge.
+    /// Skips the cells that a straight line can replace without costing more.
     fn straightened(&self, from: DVec2, cells: &[[usize; 2]], to: DVec2) -> Vec<DVec2> {
         let mut way = Vec::new();
         let mut here = from;
         let mut next = 0;
         while next < cells.len() {
-            let farthest = (next..cells.len())
-                .rev()
-                .step_by(1 + cells.len() / 64)
-                .find(|index| {
-                    let most_cost = cells[next..=*index]
-                        .iter()
-                        .map(|cell| self.cost_of(*cell))
-                        .max()
-                        .unwrap_or(1);
-                    self.is_line_free(here, self.middle(cells[*index]), most_cost)
-                })
-                .unwrap_or(next);
+            let mut farthest = next;
+            let mut cost = 0.0;
+            let mut before = here;
+            for (index, cell) in cells.iter().enumerate().skip(next) {
+                let place = self.middle(*cell);
+                cost += before.distance(place) * f64::from(self.cost_of(*cell));
+                before = place;
+                if self
+                    .line_cost(here, place)
+                    .is_some_and(|line_cost| line_cost <= cost * 1.05 + 0.2)
+                {
+                    farthest = index;
+                }
+            }
             here = self.middle(cells[farthest]);
             way.push(here);
             next = farthest + 1;
@@ -493,12 +495,19 @@ impl PlatformGround {
         way
     }
 
-    fn is_line_free(&self, from: DVec2, to: DVec2, most_cost: u32) -> bool {
-        let steps = (from.distance(to) / (CELL * 0.5)).ceil().max(1.0) as usize;
-        (0..=steps).all(|step| {
+    /// Nothing when something is in the way.
+    fn line_cost(&self, from: DVec2, to: DVec2) -> Option<f64> {
+        let length = from.distance(to);
+        let steps = (length / (CELL * 0.5)).ceil().max(1.0) as usize;
+        let mut cost = 0.0;
+        for step in 0..=steps {
             let cell = self.cell(from.lerp(to, step as f64 / steps as f64));
-            !self.is_cell_blocked(cell) && self.cost_of(cell) <= most_cost
-        })
+            if self.is_cell_blocked(cell) {
+                return None;
+            }
+            cost += f64::from(self.cost_of(cell));
+        }
+        Some(cost * length / (steps + 1) as f64)
     }
 
     /// Whether someone fits there.

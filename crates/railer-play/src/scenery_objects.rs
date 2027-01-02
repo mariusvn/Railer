@@ -42,7 +42,7 @@ pub struct ObjectShape {
     pub minimum: [f32; 3],
     pub maximum: [f32; 3],
     pub night_lamps: Option<Arc<NightLamps>>,
-    level_crossing: Option<Arc<CrossingRig>>,
+    pub(crate) level_crossing: Option<Arc<CrossingRig>>,
 }
 
 /// Uploads the models on the threads that read them, and gives them to the one of the renderer.

@@ -42,6 +42,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalogue::TRAINS_FOLDER;
 use crate::passengers::{Passengers, Surroundings};
+use crate::road_traffic::RoadCars;
 use crate::safety_watch::SafetyWatch;
 use crate::saves::{SavedFleet, SavedSimulation, VehicleRef};
 use crate::train_modules;
@@ -228,6 +229,7 @@ pub struct Simulation {
     services: Option<ServicesFile>,
     /// Around the viewer, on the platforms and in the trains.
     pub passengers: Passengers,
+    pub road_cars: RoadCars,
     /// Those that a company bought.
     pub owned_vehicles: Vec<VehicleId>,
     /// `Mission::run_count` as last seen.
@@ -294,6 +296,7 @@ impl Simulation {
             contracts: ContractBook::default(),
             services: None,
             passengers: Passengers::default(),
+            road_cars: RoadCars::default(),
             owned_vehicles: Vec::new(),
             mission_run_count: 0,
             due_reports: VecDeque::new(),
@@ -2033,6 +2036,7 @@ impl Simulation {
                 self.follow_missions();
             }
             self.step_passengers();
+            self.road_cars.step(&self.world);
             self.follow_breakers(true);
             if let Some(id) = self.player_train_id {
                 self.safety_watch.follow(&self.world, id);
@@ -2069,6 +2073,11 @@ impl Simulation {
             viewer: self.world.traffic.viewer.unwrap_or_default(),
             carries_passengers: &|_, train| is_service && train.has_driver(),
         });
+    }
+
+    /// The same for the cars.
+    pub fn settle_road_cars(&mut self) {
+        self.road_cars.settle(&self.world);
     }
 
     /// In a company, nobody rides without a contract.

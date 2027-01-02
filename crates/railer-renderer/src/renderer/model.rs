@@ -57,6 +57,9 @@ pub struct NodeSummary {
 
 /// Start of the names of the nodes that hold the inside of a car.
 pub const INTERIOR_NODES: &str = "saloon_";
+/// End of the names of the materials that take the colour of each instance, see `InstanceLight::tint`. They
+/// share the painted textures of the material named without it.
+pub const TINTED_MATERIALS: &str = "_tinted";
 /// Further levels are never drawn.
 const MOST_REDUCED_LEVELS: u32 = 8;
 
@@ -377,7 +380,8 @@ fn read_material(
     }
     let replacement_image = file_beside(name, "png", base_directory);
     let has_replaced_color = replacement_image.is_some();
-    let painted = file_beside(name, "painted", base_directory)
+    let sheet = name.strip_suffix(TINTED_MATERIALS).unwrap_or(name);
+    let painted = file_beside(sheet, "painted", base_directory)
         .map(|(directory, file_name)| directory.join(file_name));
     let base_color_image = match replacement_image {
         Some((directory, file_name)) => {

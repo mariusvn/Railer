@@ -101,6 +101,8 @@ pub struct VegetationDetail {
 
 #[derive(Clone, Copy, Debug)]
 pub struct PeopleDetail {
+    /// Cars on the roads around.
+    pub most_cars: usize,
     /// Persons drawn at once, the nearest ones.
     pub most_drawn: usize,
     /// Metres from the camera.
@@ -145,6 +147,7 @@ pub static QUALITY_LEVELS: [QualityLevel; 4] = [
             focused_grass_density: 0.7,
         },
         people: PeopleDetail {
+            most_cars: 30,
             most_drawn: 50,
             visible_range: 110.0,
             shadow_cascades: 1,
@@ -175,6 +178,7 @@ pub static QUALITY_LEVELS: [QualityLevel; 4] = [
             focused_grass_density: 0.7,
         },
         people: PeopleDetail {
+            most_cars: 50,
             most_drawn: 90,
             visible_range: 170.0,
             shadow_cascades: 2,
@@ -205,6 +209,7 @@ pub static QUALITY_LEVELS: [QualityLevel; 4] = [
             focused_grass_density: 0.7,
         },
         people: PeopleDetail {
+            most_cars: 80,
             most_drawn: 150,
             visible_range: 250.0,
             shadow_cascades: 2,
@@ -238,6 +243,7 @@ pub static QUALITY_LEVELS: [QualityLevel; 4] = [
             focused_grass_density: 0.75,
         },
         people: PeopleDetail {
+            most_cars: 120,
             most_drawn: 240,
             visible_range: 350.0,
             shadow_cascades: 3,

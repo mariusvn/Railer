@@ -57,7 +57,7 @@ fn usual_spacing() -> f64 {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum PeopleState {
+pub enum ModelState {
     NotAsked,
     Loading,
     Shown,
@@ -97,12 +97,12 @@ impl People {
         }
     }
 
-    pub fn state(&self) -> PeopleState {
+    pub fn state(&self) -> ModelState {
         match self.models {
-            Models::NotAsked => PeopleState::NotAsked,
-            Models::Loading(_) => PeopleState::Loading,
-            Models::Shown => PeopleState::Shown,
-            Models::Missing => PeopleState::Missing,
+            Models::NotAsked => ModelState::NotAsked,
+            Models::Loading(_) => ModelState::Loading,
+            Models::Shown => ModelState::Shown,
+            Models::Missing => ModelState::Missing,
         }
     }
 

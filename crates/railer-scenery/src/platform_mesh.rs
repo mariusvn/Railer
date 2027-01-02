@@ -162,6 +162,9 @@ impl TrackChords {
 
 /// A place seen from the nearest point of a track.
 pub struct BesideTrack {
+    pub segment: SegmentId,
+    /// Metres along the segment.
+    pub distance: f64,
     pub pose: TrackPose,
     /// Metres to the left, across the track.
     pub offset: f64,
@@ -194,6 +197,8 @@ impl TrackChords {
                 let from_track = point - plan(pose.position);
                 let is_beside = left.perp_dot(from_track).abs() <= JOINT_REACH;
                 is_beside.then(|| BesideTrack {
+                    segment,
+                    distance,
                     pose,
                     offset: from_track.dot(left),
                 })

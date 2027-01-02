@@ -14,11 +14,13 @@ mod workers;
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::Path;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use glam::{DVec2, DVec3, Vec2};
+use railer_sim::format::read_file;
 use railer_sim::format::scenery::SceneryFile;
 use railer_sim::format::track::TrackFile;
 use railer_sim::track::Track;
@@ -27,6 +29,7 @@ use serde::Serialize;
 pub use plan::{Viewer, Way};
 use railer_scenery::sky_visibility::SkyGrid;
 
+use crate::road_traffic::{RoadNetwork, crossing_places, roads_clear_of_track};
 use crate::scenery_objects::{LoadedObject, add_solids_near, place_objects};
 use cache::RouteCache;
 use plan::{horizontal, keeps_distant, needed_tiles, tiles_to_forget};
@@ -36,6 +39,7 @@ use railer_renderer::{
     UploadBudget, UploadedTile,
 };
 use railer_scenery::building_mesh;
+use railer_scenery::platform_mesh::TrackChords;
 use railer_scenery::signal_placement::SightLine;
 use railer_scenery::terrain::{
     DISTANT_RANGE, DisplayedTile, EarthworkSlopes, GroundTrack, Terrain, TerrainLayers,
@@ -125,8 +129,13 @@ pub struct TileUploaders {
     plants: PlantUploader,
 }
 
+/// Metres from the track to the roads where cars drive.
+const ROAD_REACH: f64 = 350.0;
+
 pub struct Streaming {
     source: Arc<TileSource>,
+    /// Where the cars drive.
+    road_network: Arc<RoadNetwork>,
     workers: Workers,
     tiles: BTreeMap<TileCoordinates, StreamedTile>,
     arriving: VecDeque<ArrivingVersion>,
@@ -180,6 +189,24 @@ impl Streaming {
         let ground_track = GroundTrack::new(file, track, EarthworkSlopes::default());
         let mut terrain = TerrainSource::open(terrain_directory(route), &ground_track)?;
         terrain.pave_structures(objects.iter().filter_map(paved_outline));
+        let roads_file = Path::new("content/routes").join(route).join("roads.ron");
+        if roads_file.is_file() {
+            terrain.add_roads(&read_file(&roads_file)?);
+        }
+        let crossings = crossing_places(&objects);
+        let roads = roads_clear_of_track(
+            terrain.roads(),
+            track,
+            &TrackChords::new(track),
+            &file.structures,
+            &crossings,
+            &objects,
+        );
+        let points: Vec<DVec2> = building_mesh::track_points(track)
+            .iter()
+            .map(|point| horizontal(*point))
+            .collect();
+        let road_network = RoadNetwork::new(&roads, &crossings, &points, ROAD_REACH);
         let tiles = terrain
             .tiles()
             .map(|tile| (tile, StreamedTile::default()))
@@ -203,6 +230,7 @@ impl Streaming {
             budget: Arc::new(UploadBudget::new()),
         });
         Ok(Self {
+            road_network: Arc::new(road_network),
             workers: Workers::start(&source),
             source,
             tiles,
@@ -380,6 +408,10 @@ impl Streaming {
     /// Where the grass grows on the detailed tiles.
     pub fn grass_field(&self) -> &GrassField {
         &self.grass_field
+    }
+
+    pub fn road_network(&self) -> &Arc<RoadNetwork> {
+        &self.road_network
     }
 
     pub fn ground_track(&self) -> &GroundTrack {
