@@ -224,8 +224,6 @@ impl GameState {
         self.simulation.world = World::new(test.track);
         self.simulation
             .start_trip_at(test.trip, test.front_distance, &test.vehicles)?;
-        self.simulation.passengers.restart(Arc::new([]));
-        self.simulation.road_cars.set_network(None, None);
         self.loaded_route = Some(LoadedRoute {
             folder,
             track_points: points,
@@ -269,6 +267,9 @@ impl GameState {
         // The top view of the editor uses a narrow one.
         self.scene.camera.vertical_field_of_view = USUAL_FIELD_OF_VIEW;
         self.simulation.remove_all_trains();
+        // The editor shows the same world, without anybody in it.
+        self.simulation.passengers.restart(Arc::new([]));
+        self.simulation.road_cars.set_network(None, None);
         self.current_trip = None;
         self.cab_fade = None;
         self.loaded_route = None;

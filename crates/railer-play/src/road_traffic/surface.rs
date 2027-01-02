@@ -41,6 +41,8 @@ const LARGEST_RISE: f64 = 0.7;
 const DETAILED_RANGE: f64 = 300.0;
 /// In one image.
 const MOST_NEW_PIECES: usize = 12;
+/// Looked at before the one of a car, enough for a long bridge.
+const PIECES_BEFORE: usize = 7;
 
 /// Those of the placed objects.
 pub fn crossing_places(objects: &[LoadedObject]) -> Vec<CrossingPlace> {
@@ -231,18 +233,49 @@ impl RoadHeights {
             first.total_cmp(second).then(first_key.cmp(second_key))
         });
         wanted.dedup_by_key(|(_, key)| *key);
-        for (distance, key) in wanted.into_iter().take(MOST_NEW_PIECES) {
+        let mut count = 0;
+        for (distance, key) in wanted {
+            if count >= MOST_NEW_PIECES {
+                break;
+            }
             let is_detailed = distance < DETAILED_RANGE;
-            if let Some(heights) = self.find_heights(network, key, ground) {
-                self.pieces.insert(
-                    key,
-                    HeightPiece {
-                        heights,
-                        is_detailed,
-                    },
-                );
+            // A car may start on a bridge: only what comes before tells that the road is up there.
+            let mut way = vec![key];
+            while way.len() < PIECES_BEFORE
+                && let Some(before) = Self::key_before(network, way[way.len() - 1])
+                && !self.pieces.contains_key(&before)
+                && !way.contains(&before)
+            {
+                way.push(before);
+            }
+            for key in way.into_iter().rev() {
+                count += 1;
+                if let Some(heights) = self.find_heights(network, key, ground) {
+                    self.pieces.insert(
+                        key,
+                        HeightPiece {
+                            heights,
+                            is_detailed,
+                        },
+                    );
+                }
             }
         }
+    }
+
+    /// The piece that leads to this one, in the same segment or at the end of one that comes to it.
+    fn key_before(
+        network: &RoadNetwork,
+        (segment, piece): (usize, usize),
+    ) -> Option<(usize, usize)> {
+        if let Some(before) = piece.checked_sub(1) {
+            return Some((segment, before));
+        }
+        let feeder = *network.segments[segment].feeders.first()?;
+        let length = network.segment_length(feeder);
+        // The last one has at least one step.
+        let last = ((length - STEP).max(0.0) / (STEP * STEPS_PER_PIECE as f64)) as usize;
+        Some((feeder, last))
     }
 
     fn find_heights(
@@ -272,9 +305,8 @@ impl RoadHeights {
             &mut solids,
         );
         // The road goes on from the piece before, which may be on a bridge.
-        let mut last = piece
-            .checked_sub(1)
-            .and_then(|before| self.pieces.get(&(segment, before)))
+        let mut last = Self::key_before(network, (segment, piece))
+            .and_then(|before| self.pieces.get(&before))
             .and_then(|before| before.heights.last().copied());
         let mut heights = Vec::with_capacity(places.len());
         for place in &places {

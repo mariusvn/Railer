@@ -13,7 +13,7 @@ use railer_sim::format::track::{
     TravelDirection,
 };
 
-use railer_sim::format::yard::SidingId;
+use railer_sim::format::yard::{SidingId, StandingTrainEntry};
 
 use super::layers::{Layer, LayerData};
 use super::saved_ground::SavedGround;
@@ -952,13 +952,28 @@ fn a_yard_is_built_and_follows_its_track() {
         usage: SidingUse::Depot,
         site: None,
     };
+    editor.apply(&request(vec![siding])).unwrap();
+    // Tests run outside the folder of the game, where no train can be read.
     let train = EditCommand::AddStandingTrain {
         train: "missing".to_owned(),
         siding: SidingId(1),
         distance: Some(300.0),
         is_backward: false,
     };
-    editor.apply(&request(vec![siding, train])).unwrap();
+    assert!(editor.apply(&request(vec![train])).is_err());
+    editor
+        .document
+        .change("Train", None, |content| {
+            let yard = Arc::make_mut(&mut content.yard);
+            yard.standing_trains.push(StandingTrainEntry {
+                train: "missing".to_owned(),
+                siding: SidingId(1),
+                distance: 300.0,
+                is_forward: true,
+            });
+            Ok(())
+        })
+        .unwrap();
     let before = yard_places(&editor);
     editor
         .apply(&request(vec![EditCommand::CutSegment {
@@ -979,4 +994,17 @@ fn a_yard_is_built_and_follows_its_track() {
     let saved = text(&editor);
     drop(editor);
     assert_eq!(text(&open(&folders)), saved);
+
+    // The comments of the author stay while the yards do not change.
+    let yard_path = folders.route.join("yard.ron");
+    let commented = format!("// Mine.\n{}", std::fs::read_to_string(&yard_path).unwrap());
+    std::fs::write(&yard_path, &commented).unwrap();
+    let mut editor = open(&folders);
+    editor
+        .apply(&request(vec![EditCommand::RenameRoute {
+            name: "Other".to_owned(),
+        }]))
+        .unwrap();
+    editor.save(false).unwrap();
+    assert_eq!(std::fs::read_to_string(&yard_path).unwrap(), commented);
 }

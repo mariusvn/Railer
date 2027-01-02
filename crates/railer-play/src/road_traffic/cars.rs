@@ -222,6 +222,20 @@ pub struct RoadTraffic {
     occupied: Vec<usize>,
 }
 
+/// Whether a curve that starts there is between both ends of a junction.
+fn is_within(start: f64, (entry, exit): (f64, f64)) -> bool {
+    (entry - 0.01..exit - 0.01).contains(&start)
+}
+
+impl Car {
+    /// Whether the car has this junction, for the curve that starts there.
+    fn holds_at(&self, junction: usize, start: f64) -> bool {
+        self.holds
+            .iter()
+            .any(|hold| hold.junction == junction && is_within(start, (hold.entry, hold.exit)))
+    }
+}
+
 fn can_stop(speed: f64, distance: f64) -> bool {
     distance >= 0.0 && speed * speed <= 2.0 * HARDEST_CROSSING_STOP * distance + 0.01
 }
@@ -638,21 +652,27 @@ impl RoadTraffic {
     /// The first junction ahead on the path that the car does not have: where it enters and leaves it.
     fn next_junction(&self, car: &Car) -> Option<(usize, f64, f64)> {
         let (_, front) = self.extent(car);
-        car.path.iter().find_map(|piece| {
-            let segment = &self.network.segments[piece.segment];
-            let junction = segment.junction?;
-            let is_held = car
-                .holds
-                .iter()
-                .any(|hold| hold.junction == junction && hold.entry == piece.start);
-            (!is_held && piece.start >= front - 0.01)
-                .then(|| (junction, piece.start, piece.start + segment.length()))
-        })
+        let segment = |piece: &Piece| &self.network.segments[piece.segment];
+        let (index, piece, junction) = car.path.iter().enumerate().find_map(|(index, piece)| {
+            let junction = segment(piece).junction?;
+            (!car.holds_at(junction, piece.start) && piece.start >= front - 0.01)
+                .then_some((index, piece, junction))
+        })?;
+        let mut exit = piece.start + segment(piece).length();
+        for piece in car.path.iter().skip(index + 1) {
+            let segment = segment(piece);
+            if segment.junction == Some(junction) {
+                exit = piece.start + segment.length();
+            } else if segment.link != Some(junction) {
+                break;
+            }
+        }
+        Some((junction, piece.start, exit))
     }
 
     /// Whether the car can leave what ends at `end` and stand beyond it, behind those that will have
-    /// to stand there too. `granted` is a junction that the car would have.
-    fn has_room(&self, index: usize, sight: &Sight, end: f64, granted: Option<f64>) -> bool {
+    /// to stand there too. `granted` is where the car enters and leaves a junction that it would have.
+    fn has_room(&self, index: usize, sight: &Sight, end: f64, granted: Option<(f64, f64)>) -> bool {
         let car = &self.cars[index];
         let (_, front) = self.extent(car);
         let mut needed = self.kinds[car.kind].length + STANDSTILL_GAP + ROOM_SLACK;
@@ -671,11 +691,8 @@ impl RoadTraffic {
             let Some(junction) = self.network.segments[piece.segment].junction else {
                 continue;
             };
-            let is_open = granted == Some(piece.start)
-                || car
-                    .holds
-                    .iter()
-                    .any(|hold| hold.junction == junction && hold.entry == piece.start);
+            let is_open = granted.is_some_and(|ends| is_within(piece.start, ends))
+                || car.holds_at(junction, piece.start);
             if !is_open && piece.start >= front - 0.01 {
                 limit = limit.min(piece.start);
             }
@@ -723,8 +740,10 @@ impl RoadTraffic {
             .iter()
             .find(|zone| zone.stop >= entry && zone.stop - exit < room_length);
         let has_room = match after {
-            Some(zone) => !is_lit(zone) && self.has_room(index, &sight, zone.end, Some(entry)),
-            None => self.has_room(index, &sight, exit, Some(entry)),
+            Some(zone) => {
+                !is_lit(zone) && self.has_room(index, &sight, zone.end, Some((entry, exit)))
+            }
+            None => self.has_room(index, &sight, exit, Some((entry, exit))),
         };
         let approach = car
             .path
@@ -840,6 +859,15 @@ impl RoadTraffic {
                 } else if can_stop(speed, distance.max(0.0)) {
                     zone_line = Some(zone.stop);
                 }
+            }
+        }
+
+        // The next ones may be lit already, too close to stop once the first one is behind.
+        for zone in sight.zones.iter().filter(|zone| zone.stop > front).skip(1) {
+            let mut crossings = zone.crossings.iter();
+            let is_lit = crossings.any(|id| (conditions.are_lights_on)(*id));
+            if zone_line.is_none() && is_lit && can_stop(speed, zone.stop - front) {
+                zone_line = Some(zone.stop);
             }
         }
 
@@ -959,6 +987,8 @@ impl RoadTraffic {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use railer_scenery::terrain::{GroundSurface, Road};
 
     use super::super::network::CrossingPlace;
@@ -1062,6 +1092,39 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn nobody_waits_forever_between_two_close_junctions() {
+        let road = |points: [[f64; 2]; 2]| Road {
+            shape: points.map(DVec2::from).to_vec(),
+            surface: GroundSurface::Asphalt,
+            width: 6.0,
+            lane_count: 2,
+            is_main: false,
+        };
+        let roads = [
+            road([[-400.0, 0.0], [0.0, 0.0]]),
+            road([[0.0, 0.0], [15.0, 0.0]]),
+            road([[15.0, 0.0], [400.0, 0.0]]),
+            road([[0.0, 0.0], [0.0, -400.0]]),
+            road([[15.0, 0.0], [15.0, 400.0]]),
+        ];
+        let network = RoadNetwork::new(&roads, &[], &[DVec2::ZERO], ACTIVE_RANGE);
+        assert!(network.junctions.iter().any(Vec::is_empty), "both are one");
+        let mut traffic = RoadTraffic::new(Arc::new(network), vec![KIND], 7);
+        let mut standing: BTreeMap<u64, u32> = BTreeMap::new();
+        for number in 0..6000 {
+            step(&mut traffic, false);
+            // Those at the dead ends, which the viewer sees, stay there.
+            let near = |car: &CarView| car.front_axle.length() < 100.0;
+            for car in traffic.cars(1.0).filter(near) {
+                let steps = standing.entry(car.id).or_default();
+                *steps = if car.speed < 0.1 { *steps + 1 } else { 0 };
+                assert!(*steps < 1200, "step {number}: {car:?}");
+            }
+        }
+        assert!(standing.len() > 20);
     }
 
     #[test]

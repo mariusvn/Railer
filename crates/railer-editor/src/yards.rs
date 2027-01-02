@@ -25,6 +25,8 @@ const CLEAR_SPACING: f64 = 3.5;
 const END_MARGIN: f64 = 2.0;
 /// Past the last switch, before the rest is taken away, in metres.
 const LADDER_MARGIN: f64 = 5.0;
+/// Per mille, along the line beside a new yard: about 15 cm between the heights of both.
+const LARGEST_GRADIENT_CHANGE: f64 = 0.5;
 pub const MOST_TRACKS: usize = 16;
 const SHORTEST_TRACK: f64 = 20.0;
 const LONGEST_TRACK: f64 = 2000.0;
@@ -134,6 +136,10 @@ pub(super) fn next_siding_id(yard: &YardFile) -> SidingId {
 fn group_and_number<'a>(siding: &'a Siding, site: &str) -> Option<(&'a str, u32)> {
     let place = siding.name.strip_prefix(site)?.strip_prefix(' ')?;
     let group = place.trim_end_matches(|one: char| one.is_ascii_digit());
+    // `Nîmes Courbessac A1` is in another yard.
+    if group.contains(' ') {
+        return None;
+    }
     Some((group, place[group.len()..].parse().ok()?))
 }
 
@@ -243,10 +249,15 @@ pub(super) fn follow_track(yard: &mut YardFile, pieces: &[(SidingId, Platform)])
         }
         let mut entry = entry.clone();
         entry.siding = siding;
-        entry.distance = rounded_distance(distance.clamp(0.0, length));
+        entry.distance = distance_within(distance, length);
         entry.is_forward ^= is_reversed;
         yard.standing_trains.push(entry);
     }
+}
+
+/// To the centimetre, and never beyond the end.
+pub(super) fn distance_within(distance: f64, length: f64) -> f64 {
+    rounded_distance(distance.clamp(0.0, length.max(0.0))).min(length.max(0.0))
 }
 
 /// To the centimetre, downwards: never past the end of anything.
@@ -530,7 +541,7 @@ fn first_segment_of_ladder(
         .context("the first switch of the yard is missing")
 }
 
-/// Parallel tracks are only laid beside a straight one.
+/// Parallel tracks are only laid beside a straight one, whose gradient they all keep.
 fn ensure_straight(track: &TrackFile, plan: &YardPlan, needed: f64) -> anyhow::Result<()> {
     let segment = track
         .segments
@@ -565,6 +576,22 @@ fn ensure_straight(track: &TrackFile, plan: &YardPlan, needed: f64) -> anyhow::R
         );
         start = end;
     }
+    let mut start = 0.0;
+    let mut gradients = Vec::new();
+    for element in &segment.profile {
+        let end = start + element.length();
+        if end > from && start < to {
+            let (first, last) = element.gradients_per_mille();
+            gradients.extend([first, last]);
+        }
+        start = end;
+    }
+    let steepest = gradients.iter().copied().fold(f64::MIN, f64::max);
+    let gentlest = gradients.iter().copied().fold(f64::MAX, f64::min);
+    ensure!(
+        steepest - gentlest <= LARGEST_GRADIENT_CHANGE,
+        "the yard needs the same gradient all along, and it goes from {gentlest:.1} to {steepest:.1} ‰ there"
+    );
     Ok(())
 }
 

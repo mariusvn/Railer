@@ -56,6 +56,9 @@ pub(super) struct LaneZone {
     pub end: f64,
 }
 
+/// Metres: the longest car with room before and behind it.
+const SHORTEST_WAITING_LANE: f64 = 14.0;
+
 /// A lane of a road, or the curve that joins two lanes.
 #[derive(Debug)]
 pub(super) struct Segment {
@@ -66,11 +69,13 @@ pub(super) struct Segment {
     speeds: Vec<f64>,
     speed_step: f64,
     pub next: Vec<usize>,
-    /// The lanes that lead to this one.
+    /// The lanes that lead to this lane, or to this curve.
     pub feeders: Vec<usize>,
     pub zones: Vec<LaneZone>,
     /// For a curve across a junction.
     pub junction: Option<usize>,
+    /// For a lane too short for a car to wait on it: the junction that it is a part of.
+    pub link: Option<usize>,
     pub is_main: bool,
     /// Of the road, in metres per second, before the bends.
     pub limit: f64,
@@ -88,7 +93,7 @@ pub(super) struct Chunk {
 
 pub struct RoadNetwork {
     pub(super) segments: Vec<Segment>,
-    /// The curves of each junction.
+    /// The curves of each junction, and the short lanes inside it.
     pub(super) junctions: Vec<Vec<usize>>,
     pub(super) chunks: Vec<Chunk>,
     /// The chunks whose middle is in each square of `CHUNK_CELL`.
@@ -115,6 +120,7 @@ impl Segment {
             speed_step: SPEED_STEP,
             next: Vec::new(),
             feeders: Vec::new(),
+            link: None,
             zones: Vec::new(),
             junction: None,
             is_main,
@@ -255,6 +261,7 @@ impl RoadNetwork {
                     let mut curve = connector(&segments[incoming], &segments[outgoing]);
                     curve.junction = junction;
                     curve.next = vec![outgoing];
+                    curve.feeders = vec![incoming];
                     let number = segments.len();
                     segments.push(curve);
                     segments[incoming].next.push(number);
@@ -266,6 +273,8 @@ impl RoadNetwork {
                 junctions.push(curves);
             }
         }
+
+        merge_close_junctions(&mut segments, &mut junctions, kept.len() * 2);
 
         let mut chunks = Vec::new();
         let mut chunk_cells: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
@@ -311,6 +320,42 @@ impl RoadNetwork {
 
     pub fn segment_length(&self, segment: usize) -> f64 {
         self.segments[segment].length()
+    }
+}
+
+/// Junctions so close that no car can stand between them are crossed in one go. Two cars could otherwise
+/// each have one of them and wait for the other.
+fn merge_close_junctions(
+    segments: &mut [Segment],
+    junctions: &mut [Vec<usize>],
+    lane_count: usize,
+) {
+    for lane in 0..lane_count {
+        let junction_of = |curves: &[usize]| curves.iter().find_map(|&one| segments[one].junction);
+        let after = junction_of(&segments[lane].next);
+        // The lane that comes back leaves by the same junction.
+        let before = junction_of(&segments[lane ^ 1].next);
+        let (Some(before), Some(after)) = (before, after) else {
+            continue;
+        };
+        if segments[lane].length() > SHORTEST_WAITING_LANE {
+            continue;
+        }
+        let (kept, merged) = (before.min(after), before.max(after));
+        if kept != merged {
+            let moved = std::mem::take(&mut junctions[merged]);
+            for &member in &moved {
+                let segment = &mut segments[member];
+                for known in [&mut segment.junction, &mut segment.link] {
+                    if known.is_some() {
+                        *known = Some(kept);
+                    }
+                }
+            }
+            junctions[kept].extend(moved);
+        }
+        segments[lane].link = Some(kept);
+        junctions[kept].push(lane);
     }
 }
 

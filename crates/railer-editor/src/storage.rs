@@ -13,7 +13,8 @@ use std::time::SystemTime;
 use anyhow::{Context, ensure};
 use railer_sim::format::imported_scenery::{self, BUILDINGS_FILE, PACK_FILES, VEGETATION_FILE};
 use railer_sim::format::scenery::SceneryFile;
-use railer_sim::format::yard::YardFile;
+use railer_sim::format::track::TrackFile;
+use railer_sim::format::yard::{Siding, YardFile};
 use railer_sim::format::{ContentFile, parse};
 use ron::extensions::Extensions;
 use ron::ser::PrettyConfig;
@@ -107,11 +108,17 @@ impl RouteFiles {
         ]))
     }
 
-    /// A route without any yard does not get a file for them, unless it had one.
-    pub fn leave_out_empty_yard(&mut self, folders: &RouteFolders) -> anyhow::Result<()> {
-        let yard = &mut self.0[YARD_INDEX];
-        if *yard == Some(to_ron(&YardFile::empty())?) && !folders.path(YARD_FILE).exists() {
-            *yard = None;
+    /// That file is often written by hand: it keeps its comments while the yards stay the same, and a
+    /// route without any yard does not get one.
+    pub fn leave_out_same_yard(&mut self, folders: &RouteFolders) -> anyhow::Result<()> {
+        let on_disk = match fs::read(folders.path(YARD_FILE)) {
+            Ok(bytes) => parse_file(&bytes).ok(),
+            Err(_) => Some(YardFile::empty()),
+        };
+        if let Some(on_disk) = on_disk
+            && self.0[YARD_INDEX] == Some(to_ron::<YardFile>(&on_disk)?)
+        {
+            self.0[YARD_INDEX] = None;
         }
         Ok(())
     }
@@ -387,9 +394,34 @@ pub fn load_autosave(folders: &RouteFolders) -> anyhow::Result<LoadedFiles> {
     let mut files = read_files(|name| folders.autosave.join(name))?;
     // Those of the first versions knew nothing of the yards.
     if files[YARD_INDEX].is_none() {
-        files[YARD_INDEX] = fs::read(folders.path(YARD_FILE)).ok();
+        files[YARD_INDEX] = yard_that_fits(folders, files[1].as_deref())?;
     }
     parse_files(&folders.autosave, &files, KnownFiles::none())
+}
+
+/// That of the route, without the sidings whose track changed in the autosave.
+fn yard_that_fits(folders: &RouteFolders, track: Option<&[u8]>) -> anyhow::Result<Option<Vec<u8>>> {
+    let (Ok(yard), Some(track)) = (fs::read(folders.path(YARD_FILE)), track) else {
+        return Ok(None);
+    };
+    let (mut yard, track): (YardFile, TrackFile) = (parse_file(&yard)?, parse_file(track)?);
+    let fits = |siding: &Siding| {
+        let alone = YardFile {
+            sidings: vec![siding.clone()],
+            ..YardFile::empty()
+        };
+        alone.validate_on(&track).is_ok()
+    };
+    for siding in yard.sidings.extract_if(.., |siding| !fits(siding)) {
+        log::warn!("{} is left out: its track changed", siding.name);
+    }
+    let YardFile {
+        sidings,
+        standing_trains,
+        ..
+    } = &mut yard;
+    standing_trains.retain(|entry| sidings.iter().any(|siding| siding.id == entry.siding));
+    to_ron(&yard).map(Some)
 }
 
 pub fn remove_autosave(folders: &RouteFolders) -> anyhow::Result<()> {

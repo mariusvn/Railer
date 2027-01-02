@@ -303,8 +303,25 @@ impl Passengers {
         }
     }
 
+    /// Those who were about to board stay on the platform, and those who just left go on.
     fn forget_train(&mut self, id: TrainId) {
         self.trains.remove(&id);
+        let outside: Vec<u64> = self
+            .people
+            .values()
+            .filter(|person| {
+                let is_of_train = match person.goal {
+                    Goal::Ride(seat) | Goal::Alight { seat, .. } => seat.train == id,
+                    Goal::Queue { door, .. } => door.train == id,
+                    _ => false,
+                };
+                is_of_train && person.frame == Frame::World
+            })
+            .map(|person| person.id)
+            .collect();
+        for person in outside {
+            self.send_back_to_platform(person, None);
+        }
         self.people.retain(|_, person| {
             let is_aboard = matches!(person.frame, Frame::Body { train, .. } if train == id);
             let goes_there = match person.goal {
@@ -757,6 +774,15 @@ impl Passengers {
             })
             .map(|person| person.id)
             .collect();
+        // When the train is full, everyone would look for a door again at each tick.
+        let carried = &self.trains[&id];
+        let free = carried.seats.iter().filter(|(_, taken)| taken.is_none());
+        let queues = self.people.values();
+        let queue = queues
+            .filter(|person| matches!(person.goal, Goal::Queue { door, .. } if door.train == id));
+        if queue.count() >= free.count() {
+            return;
+        }
         for person in waiting {
             self.call_to_door(person, id);
         }

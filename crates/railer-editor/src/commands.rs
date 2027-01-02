@@ -997,7 +997,7 @@ impl EditCommand {
                 let (moved, length) = (old_start - siding.start_distance, siding.length());
                 let trains = yard.standing_trains.iter_mut();
                 for entry in trains.filter(|entry| entry.siding == *id) {
-                    entry.distance = rounded((entry.distance + moved).clamp(0.0, length.max(0.0)));
+                    entry.distance = yards::distance_within(entry.distance + moved, length);
                 }
             }
             Self::BuildYard {
@@ -1046,20 +1046,17 @@ impl EditCommand {
                 let yard = Arc::make_mut(&mut content.yard);
                 let siding = yard.sidings.iter().find(|siding| siding.id == *id);
                 let siding = siding.with_context(|| format!("siding {} does not exist", id.0))?;
+                let length = known_train_length(train)?;
                 let distance = match distance {
                     Some(distance) => *distance,
-                    None => {
-                        let length = yards::train_length(train)
-                            .with_context(|| format!("train: {train:?} cannot be read"))?;
-                        yards::free_place(yard, siding, length).with_context(|| {
-                            format!("{} has no room for {length:.0} m", siding.name)
-                        })?
-                    }
+                    None => yards::free_place(yard, siding, length).with_context(|| {
+                        format!("{} has no room for {length:.0} m", siding.name)
+                    })?,
                 };
                 yard.standing_trains.push(StandingTrainEntry {
                     train: train.clone(),
                     siding: *id,
-                    distance: rounded(distance),
+                    distance: yards::distance_within(distance, siding.length()),
                     is_forward: !is_backward,
                 });
             }
@@ -1069,12 +1066,21 @@ impl EditCommand {
                 distance,
                 is_forward,
             } => {
-                let entry = Arc::make_mut(&mut content.yard)
+                if let Some(train) = train {
+                    known_train_length(train)?;
+                }
+                let yard = Arc::make_mut(&mut content.yard);
+                let entry = yard
                     .standing_trains
                     .get_mut(*index)
                     .with_context(|| format!("standing train {index} does not exist"))?;
                 replace(&mut entry.train, train);
-                replace(&mut entry.distance, distance);
+                let mut sidings = yard.sidings.iter();
+                if let Some(distance) = distance
+                    && let Some(siding) = sidings.find(|siding| siding.id == entry.siding)
+                {
+                    entry.distance = yards::distance_within(*distance, siding.length());
+                }
                 replace(&mut entry.is_forward, is_forward);
             }
             Self::DeleteStandingTrain { index } => {
@@ -1438,6 +1444,11 @@ fn edit_track(
     merge_catenary(&mut scenery.catenary);
     content.track = Arc::new(track);
     Ok(())
+}
+
+/// A route that names a train without its files would not load.
+fn known_train_length(train: &str) -> anyhow::Result<f64> {
+    yards::train_length(train).with_context(|| format!("train: {train:?} cannot be read"))
 }
 
 fn carried_id(platform: &Platform, carrier: &str) -> Option<u32> {

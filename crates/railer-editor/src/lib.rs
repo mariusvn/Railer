@@ -428,7 +428,7 @@ impl Editor {
         );
         self.autosave.wait();
         let mut files = RouteFiles::new(self.document.content(), &self.workspace)?;
-        files.leave_out_empty_yard(&self.folders)?;
+        files.leave_out_same_yard(&self.folders)?;
         storage::save(&self.folders, &files, &mut self.known_files, overwrite)?;
         self.document.mark_saved();
         self.is_import_saved = true;
