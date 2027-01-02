@@ -7,13 +7,16 @@ use anyhow::{Context, bail, ensure};
 use glam::DVec2;
 use railer_import::laying::edit::{TURNOUTS, Turnout, insert_switch, join_segments};
 use railer_play::catalogue::load_consist_vehicles;
+use railer_play::simulation::LoadedVehicle;
 use railer_scenery::platform_mesh::{BesideTrack, TrackChords};
 use railer_sim::format::track::{
     LayoutElement, NodeKind, Platform, Segment, SegmentEnd, SegmentId, Side, Signal, SignalId,
     SignalKind, SignalMount, TrackFile, TravelDirection,
 };
+use railer_sim::format::vehicle::VehicleFile;
 use railer_sim::format::yard::{Siding, SidingId, YardFile};
 use railer_sim::track::Track;
+use railer_sim::yard_ways::sidings_out_of_reach;
 use serde::{Deserialize, Serialize};
 
 use super::commands::remove_segment;
@@ -43,6 +46,8 @@ const LEAST_HEADROOM: f64 = 5.0;
 const CLEARANCE_STEP: f64 = 5.0;
 /// From a stop signal of the line to the first switch of a new yard, in metres.
 const SIGNAL_DISTANCE: f64 = 30.0;
+/// A file of `content/consists`: a locomotive and 4 wagons.
+const USUAL_TRAIN: &str = "bb63500_4_wagons";
 const USUAL_SITE: &str = "Yard";
 /// Between two trains that stand on the same track, in metres.
 const TRAIN_MARGIN: f64 = 5.0;
@@ -111,6 +116,24 @@ pub fn train_length(train: &str) -> Option<f64> {
         .map(|(_, vehicles)| vehicles.iter().map(|one| one.file.shape.length).sum());
     known_lengths.insert(train.to_owned(), length);
     length
+}
+
+/// The sidings between which the usual train of a yard cannot go. Nothing when it cannot be told.
+pub(super) fn sidings_apart(track: &TrackFile, yard: &YardFile) -> Vec<(SidingId, SidingId)> {
+    static VEHICLES: LazyLock<Option<Vec<LoadedVehicle>>> = LazyLock::new(|| {
+        load_consist_vehicles(USUAL_TRAIN)
+            .inspect_err(|error| log::warn!("train {USUAL_TRAIN}: {error:#}"))
+            .ok()
+            .map(|(_, vehicles)| vehicles)
+    });
+    let (Some(vehicles), Ok(track)) = (&*VEHICLES, Track::new(track)) else {
+        return Vec::new();
+    };
+    let files: Vec<&VehicleFile> = vehicles.iter().map(|vehicle| &vehicle.file).collect();
+    sidings_out_of_reach(track, yard, &files).unwrap_or_else(|error| {
+        log::warn!("the ways between the sidings are not checked: {error:#}");
+        Vec::new()
+    })
 }
 
 /// Where a train of this length can stand on a siding, from its start, behind those already there.

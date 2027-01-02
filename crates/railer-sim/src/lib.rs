@@ -26,3 +26,4 @@ pub mod train;
 pub mod trip;
 pub mod trip_report;
 pub mod world;
+pub mod yard_ways;

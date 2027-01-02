@@ -56,8 +56,6 @@ To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the model
 
 ## Not done, or not checked
 
-- The editor tells when a yard track is not connected to the others, but not when a turn back is too short for a train.
-
 - On the real line, a simulation without images had trains of four kinds stop at each of its 105 platforms: people get
   on and off at all of them, and nobody gets stuck. Agde and Montpellier Saint-Roch were seen with their
   passengers, on a flat ground: the roads, bridges, models of stations and photos of the line are not in this environment. To look at first:
