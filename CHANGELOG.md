@@ -9,6 +9,7 @@ Companies and saves of 0.1.0 cannot be read.
 - Workers in yellow walk beside the tracks of the yards, and greet the trains that pass.
 - Cars drive on the roads beside the line, and stop at the level crossings. Others are parked on the car parks.
 - The season of a trip shows: green grass and flowers in spring, golden vineyards and planes in autumn, bare ones in winter.
+- Test drives of the route editor show the passengers, the cars, the yard workers and the wagons of the yards.
 - Flowers in the meadows, grass of varied tones that shines in the gusts, and plane trees with a real bark.
 - Route editor: the new Yards function (F10) makes depots, workshops and goods yards. It traces yard tracks on an existing track, builds a whole yard with its switches in one click, and leaves trains on them.
 - The map shows the way of the train by the present switches, the names of the tracks, and the wagons in the colour of their contract.
