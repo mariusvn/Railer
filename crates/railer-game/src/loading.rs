@@ -510,6 +510,7 @@ impl Loading {
             .simulation
             .passengers
             .restart(Arc::clone(&route.platform_grounds));
+        state.simulation.restart_yard_staff();
         let roads = route.streaming.as_ref().map(Streaming::road_network);
         let car_parks = route.streaming.as_ref().map(Streaming::car_parks);
         let road_cars = &mut state.simulation.road_cars;

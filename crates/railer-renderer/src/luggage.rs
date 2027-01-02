@@ -281,7 +281,7 @@ mod tests {
         builder.suitcase();
         builder.umbrella();
         builder.band(&[(Vec3::ZERO, Vec3::NEG_Z), (Vec3::Y, Vec3::NEG_Z)], 0.1);
-        for triangle in indices.chunks_exact(3) {
+        for triangle in indices.as_chunks::<3>().0 {
             let corners = [0, 1, 2].map(|corner| vertices[triangle[corner] as usize]);
             let [a, b, c] = corners.map(|corner| Vec3::from(corner.position));
             let normal: Vec3 = corners.iter().map(|corner| Vec3::from(corner.normal)).sum();

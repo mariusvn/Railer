@@ -46,6 +46,7 @@ use crate::road_traffic::RoadCars;
 use crate::safety_watch::SafetyWatch;
 use crate::saves::{SavedFleet, SavedSimulation, VehicleRef};
 use crate::train_modules;
+use crate::yard_staff::YardStaff;
 use railer_renderer::night::{
     Darkness, SaloonLight, add_headlights, add_tail_lights, add_window_lights,
 };
@@ -229,6 +230,7 @@ pub struct Simulation {
     services: Option<ServicesFile>,
     /// Around the viewer, on the platforms and in the trains.
     pub passengers: Passengers,
+    pub yard_staff: YardStaff,
     pub road_cars: RoadCars,
     /// Those that a company bought.
     pub owned_vehicles: Vec<VehicleId>,
@@ -296,6 +298,7 @@ impl Simulation {
             contracts: ContractBook::default(),
             services: None,
             passengers: Passengers::default(),
+            yard_staff: YardStaff::default(),
             road_cars: RoadCars::default(),
             owned_vehicles: Vec::new(),
             mission_run_count: 0,
@@ -370,6 +373,7 @@ impl Simulation {
         }
         self.vehicle_labels.clear();
         self.yard = None;
+        self.restart_yard_staff();
         self.services = None;
         self.owned_vehicles.clear();
         self.forget_missions();
@@ -2036,6 +2040,7 @@ impl Simulation {
                 self.follow_missions();
             }
             self.step_passengers();
+            self.yard_staff.step(&self.world);
             self.road_cars.step(&self.world);
             self.follow_breakers(true);
             if let Some(id) = self.player_train_id {
@@ -2073,6 +2078,13 @@ impl Simulation {
             viewer: self.world.traffic.viewer.unwrap_or_default(),
             carries_passengers: &|_, train| is_service && train.has_driver(),
         });
+        self.yard_staff.settle(&self.world);
+    }
+
+    /// For the yard and the track of a new trip.
+    pub fn restart_yard_staff(&mut self) {
+        self.yard_staff
+            .restart(&self.world.track, self.yard.as_ref());
     }
 
     /// The same for the cars.
@@ -2612,6 +2624,7 @@ impl Simulation {
             rain_at,
             people,
         );
+        self.yard_staff.add_instances(self.step_progress(), people);
     }
 
     pub fn cab_instance_id(&self, node_index: usize) -> u64 {

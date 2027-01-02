@@ -7,7 +7,7 @@ place of `living-line`). Enough to go on after an interruption.
 
 | Part | State |
 |---|---|
-| Conversion of the persons | Done: `assets/people/build_people.py`, 22 persons, 29 gestures |
+| Conversion of the persons | Done: `assets/people/build_people.py`, 22 passengers, 2 yard workers, 30 gestures |
 | Skeletal animation in the renderer | Done: `people.rs`, `renderer/people_drawer.rs`, `shaders/people.wgsl`. Seen in the game on a platform |
 | Crowd on the platforms | Done: `railer-play/src/passengers/`. Seen by day and at dusk |
 | Boarding, alighting, seats | Done for the Z 27500, and on the polish branch for the Corail B11tu and A10tu, the Z 7300 and the Z 56300: `saloons` in their `vehicle.ron`. Seen with its doors open |
@@ -15,6 +15,7 @@ place of `living-line`). Enough to go on after an interruption.
 | Road traffic, level crossings | Done: `railer-play/src/road_traffic/`. Seen on `test_crossing`, with a closed crossing |
 | Polish | On the branch `claude/zen-bohr-ay32cv-polish`: benches, telephones, pairs, late ones, own paces, clothes of other colours. Seen in the game, except a late one who runs |
 | Luggage, umbrellas, parked cars, flowers, plane trees | Done on the polish branch, and seen in the game. The plants have to be built again for the bark: see `assets/plants/README.md` |
+| Yard workers | Done on the polish branch: `railer-play/src/yard_staff.rs`. Seen on `test_yard`, walking and standing. Their greeting of a train is checked by a test, and its gesture was seen on models side by side. The same for the children who wave from the platforms |
 | Yards in the editor | Done on the polish branch: F10, `railer-editor/src/yards.rs`. Built, saved, then seen in a trip with its wagons and signs |
 
 To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the models, then `/people`, `/cars` and
@@ -47,6 +48,8 @@ To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the model
   through a train. Roads with one lane, of gravel or below 4.5 m neither.
 - The windows of the cars are opaque: cheaper, and it hides that they drive on the left in Japan.
 
+- Yard workers keep to one side of a siding, 2.15 m from its axis, and never cross a track. They stop while a train
+  moves near them, and greet it from less than 38 m.
 - Yards: the run-round is the first track beside the line, and the turnout is always the tightest one. A whole
   yard is only laid beside a straight track, since parallels of a curve would need other radii.
 

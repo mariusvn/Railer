@@ -10,7 +10,8 @@ use railer_train::names::controls;
 use railer_train::{DrivenBy, Handling};
 
 use super::*;
-use railer_renderer::people::BodyKind;
+use railer_renderer::people::{BodyKind, Gesture};
+use railer_renderer::scene::USUAL_OUTFIT;
 
 const TRAIN: TrainId = TrainId(1);
 
@@ -56,12 +57,14 @@ impl Stage {
         world.trains.insert(TRAIN, train);
         let mut passengers = Passengers::default();
         passengers.set_models(
-            (0..6)
+            (0..7)
                 .map(|index| PersonDescription {
                     name: format!("person_{index}"),
                     animations: BodyKind::Female,
                     is_child: index == 5,
+                    is_worker: index == 6,
                     waist_height: 0.9,
+                    outfit: USUAL_OUTFIT,
                 })
                 .collect(),
         );
@@ -236,4 +239,38 @@ fn nobody_waits_near_the_edge_nor_in_furniture() {
             assert!(back.distance(stand) < 0.05, "{back} {stand}");
         }
     }
+}
+
+#[test]
+fn children_wave_once_at_each_train() {
+    let mut child = Passenger::new(
+        3,
+        0,
+        true,
+        Frame::World,
+        DVec3::ZERO,
+        Goal::Wait {
+            platform: 0,
+            place: 0,
+        },
+        0.0,
+    );
+    let mut greetings = 0;
+    let mut is_waving = false;
+    for tick in 0..1200 {
+        let seconds = f64::from(tick) * TICK_SECONDS;
+        // Two trains, one minute apart, at 10 m/s.
+        let train = dvec3(0.0, 0.0, seconds.rem_euclid(60.0) * 10.0 - 300.0);
+        child.advance(&Neighbourhood {
+            seconds,
+            others: &[],
+            ground: None,
+            moving_trains: &[train],
+        });
+        let waves = child.pose(seconds, 1.0).now.gesture == Gesture::Wave;
+        greetings += u32::from(waves && !is_waving);
+        is_waving = waves;
+    }
+    assert_eq!(greetings, 2);
+    assert!(!is_waving);
 }

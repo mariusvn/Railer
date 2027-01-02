@@ -28,3 +28,4 @@ pub mod train_modules;
 pub mod trip_request;
 pub mod walking;
 pub mod yard_signs;
+pub mod yard_staff;

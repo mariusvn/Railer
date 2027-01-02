@@ -94,6 +94,8 @@ struct ActivePlatform {
 pub struct Passengers {
     grounds: Arc<[PlatformGround]>,
     descriptions: Vec<PersonDescription>,
+    /// The places in `descriptions` of those who travel.
+    passenger_models: Vec<usize>,
     /// 1 is usual, 0 nobody.
     pub density: f64,
     step_count: u32,
@@ -142,6 +144,7 @@ impl Default for Passengers {
         Self {
             grounds: Arc::new([]),
             descriptions: Vec::new(),
+            passenger_models: Vec::new(),
             density: 1.0,
             step_count: 0,
             tick_count: 0,
@@ -201,11 +204,14 @@ fn turn_between(from: f64, to: f64) -> f64 {
 impl Passengers {
     /// Nobody comes before there are models for them.
     pub fn set_models(&mut self, descriptions: Vec<PersonDescription>) {
+        self.passenger_models = (0..descriptions.len())
+            .filter(|&model| !descriptions[model].is_worker)
+            .collect();
         self.descriptions = descriptions;
     }
 
     pub fn has_models(&self) -> bool {
-        !self.descriptions.is_empty()
+        !self.passenger_models.is_empty()
     }
 
     /// For another route, or a new trip. Everyone goes.
@@ -213,6 +219,7 @@ impl Passengers {
         *self = Self {
             grounds,
             descriptions: std::mem::take(&mut self.descriptions),
+            passenger_models: std::mem::take(&mut self.passenger_models),
             density: self.density,
             ..Self::default()
         };
@@ -499,13 +506,11 @@ impl Passengers {
             }
         }
         let candidates = || {
-            let right_age = self
-                .descriptions
-                .iter()
-                .any(|one| one.is_child == wants_child);
-            (0..self.descriptions.len()).filter(move |model| {
-                !right_age || self.descriptions[*model].is_child == wants_child
-            })
+            let is_right_age =
+                move |model: &usize| self.descriptions[*model].is_child == wants_child;
+            let has_right_age = self.passenger_models.iter().any(is_right_age);
+            let models = self.passenger_models.iter().copied();
+            models.filter(move |model| !has_right_age || is_right_age(model))
         };
         let least = candidates().map(|model| counts[model]).min().unwrap_or(0);
         let models: Vec<usize> = candidates()

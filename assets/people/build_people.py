@@ -61,7 +61,12 @@ PEOPLE = [
     (WORKERS, "Business_Male_06", "Male", False),
     (CHILDREN, "Female_Child_01", "Female", True),
     (CHILDREN, "Male_Child_01", "Male", True),
+    (WORKERS, "Construction_Female_01", "Female", False),
+    (WORKERS, "Construction_Male_02", "Male", False),
 ]
+# They walk in the yards, and are never passengers. The turn of the hue and the brightness of their jacket, then
+# of their trousers, and where the jacket ends when the texture does not tell: a yellow one over blue overalls.
+YARD_WORKERS = {"Construction_Female_01": None, "Construction_Male_02": ((3.14, 4.0, 0.0, 0.8), 0.96)}
 
 # What the game calls each one, then its name in Rocketbox without `f_` or `m_`.
 ANIMATIONS = {
@@ -94,6 +99,7 @@ ANIMATIONS = {
     "sit_wait": "sit_chair_idle_waiting_01",
     "sit_touch_face": "sit_chair_idle_touch_face",
     "sit_think": "sit_chair_gestic_thoughtful",
+    "wave": "wave_01",
 }
 ANIMATION_FOLDERS = tuple(f"all_animations_max_motextr_{kind}" for kind in ("static", "xy", "xyz"))
 # 15 steps per second are enough: the game blends from one to the next.
@@ -302,8 +308,12 @@ def main():
             build_texture(avatar_folder(group, name), prefix, texture, arguments.preview)
         colors = read_texture(avatar_folder(group, name), prefix, "body_color", "RGB", SKIN)
         waist = waist_height(avatar, kinds, np.asarray(colors))
+        outfit = ""
+        if YARD_WORKERS.get(name):
+            colors, waist = YARD_WORKERS[name]
+            outfit = f", outfit: {colors}"
         entries.append(
-            f'        (name: "{name.lower()}", animations: {kind}, is_child: {str(is_child).lower()}, waist_height: {waist:.2f}),'
+            f'        (name: "{name.lower()}", animations: {kind}, is_child: {str(is_child).lower()}, is_worker: {str(name in YARD_WORKERS).lower()}, waist_height: {waist:.2f}{outfit}),'
         )
         print(f"{name.lower()}: {' / '.join(map(str, sizes))} triangles", flush=True)
 

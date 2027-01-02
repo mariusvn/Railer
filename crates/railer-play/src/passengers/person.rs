@@ -47,6 +47,11 @@ const COMPANION_RANGE: f64 = 9.0;
 /// Of the persons, who wear the clothes of their model.
 /// Metres down for each metre ahead, on the steps of a train.
 const STEP_SLOPE: f64 = 0.9;
+/// Metres from the nearest end of a train that moves at which a child greets it, and from which it greets the
+/// next one.
+const GREETED_TRAIN_RANGE: f64 = 45.0;
+const FORGOTTEN_TRAIN_RANGE: f64 = 120.0;
+pub(crate) const GREETING_SECONDS: f64 = 4.2;
 const USUAL_OUTFIT_SHARE: f64 = 0.3;
 /// Of the adults with a rucksack, then with a suitcase.
 const LUGGAGE_SHARES: [f64; 2] = [0.24, 0.13];
@@ -135,6 +140,8 @@ pub struct Passenger {
     gesture_start: f64,
     former: Option<(Gesture, f64)>,
     next_gesture: f64,
+    /// Of the train that it greeted last, until this one is far.
+    greeting_end: Option<f64>,
     gesture_count: u64,
     /// To the left and up, in radians, at the last two ticks.
     looks: [[f64; 2]; 2],
@@ -227,6 +234,7 @@ impl Passenger {
             gesture_start: seconds,
             former: None,
             next_gesture: 0.0,
+            greeting_end: None,
             gesture_count: 0,
             looks: [[0.0; 2]; 2],
         }
@@ -444,6 +452,7 @@ impl Passenger {
             !other.is_walking && other.position.distance(self.positions[1]) < TALKING_RANGE
         });
         match near {
+            _ if self.waves_at_trains(around) => {}
             Some(other) if !self.is_sitting() && !other.is_sitting => {
                 self.talk(other.id, around.seconds);
             }
@@ -466,6 +475,26 @@ impl Passenger {
             other.position + DVec3::Y * height
         });
         self.look_at(train.or(face).map(|target| target - eyes));
+    }
+
+    /// Children greet the trains that come and go, once each.
+    fn waves_at_trains(&mut self, around: &Neighbourhood<'_>) -> bool {
+        if !self.is_child || self.is_sitting() || self.frame != Frame::World {
+            return false;
+        }
+        let here = self.positions[1];
+        let trains = around.moving_trains.iter();
+        let gap = trains
+            .map(|end| end.distance(here))
+            .fold(f64::INFINITY, f64::min);
+        if gap > FORGOTTEN_TRAIN_RANGE {
+            self.greeting_end = None;
+        } else if gap < GREETED_TRAIN_RANGE && self.greeting_end.is_none() {
+            self.greeting_end = Some(around.seconds + GREETING_SECONDS);
+            self.change_gesture(Gesture::Wave, around.seconds);
+            self.next_gesture = around.seconds;
+        }
+        self.greeting_end.is_some_and(|end| around.seconds < end)
     }
 
     fn eye_height(&self) -> f64 {
@@ -642,6 +671,8 @@ impl Passenger {
             gesture,
             progress: if gesture.is_walk() {
                 self.walked[0] + (self.walked[1] - self.walked[0]) * tick_share + phase
+            } else if gesture == Gesture::Wave {
+                seconds - start
             } else {
                 seconds - start + phase
             },

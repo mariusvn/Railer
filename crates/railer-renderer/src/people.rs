@@ -13,6 +13,7 @@ use serde::Deserialize;
 use crate::luggage::{
     Carried, Luggage, LuggageBuilder, LuggageMeshes, suitcase_place, umbrella_place,
 };
+use crate::scene::USUAL_OUTFIT;
 
 const PEOPLE_FOLDER: &str = "content-packs/people";
 const LIST_VERSION: u32 = 1;
@@ -64,9 +65,19 @@ pub struct PersonDescription {
     pub name: String,
     pub animations: BodyKind,
     pub is_child: bool,
+    /// In the yards, and never among the passengers.
+    #[serde(default)]
+    pub is_worker: bool,
     /// Metres from the ground to where the top of the clothes ends. 0 when they have a single colour.
     #[serde(default)]
     pub waist_height: f32,
+    /// What a worker wears, as in `PersonInstance`.
+    #[serde(default = "usual_outfit")]
+    pub outfit: [f32; 4],
+}
+
+fn usual_outfit() -> [f32; 4] {
+    USUAL_OUTFIT
 }
 
 #[derive(Deserialize)]
@@ -108,10 +119,11 @@ pub enum Gesture {
     SitWait,
     SitTouchFace,
     SitThink,
+    Wave,
 }
 
 impl Gesture {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::Walk,
         Self::WalkSlow,
         Self::WalkStroll,
@@ -141,6 +153,7 @@ impl Gesture {
         Self::SitWait,
         Self::SitTouchFace,
         Self::SitThink,
+        Self::Wave,
     ];
     /// Of those who wait on their own, the most frequent first.
     pub const STANDING: [Self; 10] = [
@@ -199,6 +212,7 @@ impl Gesture {
             Self::SitWait => "sit_wait",
             Self::SitTouchFace => "sit_touch_face",
             Self::SitThink => "sit_think",
+            Self::Wave => "wave",
         }
     }
 
@@ -747,7 +761,11 @@ fn read_animations(path: &Path) -> anyhow::Result<[Vec<Animation>; 2]> {
                 let animation = document
                     .animations()
                     .find(|animation| animation.name() == Some(&name))
-                    .with_context(|| format!("there is no animation {name}"))?;
+                    .with_context(|| {
+                        format!(
+                            "there is no animation {name}: run assets/people/build_people.py again"
+                        )
+                    })?;
                 let animation = Animation::read(&animation, &buffers, skeleton.leg_length)
                     .with_context(|| format!("invalid animation {name}"))?;
                 ensure!(

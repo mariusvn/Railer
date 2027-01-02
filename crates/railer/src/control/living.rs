@@ -17,7 +17,7 @@ pub static LIVING_COMMANDS: &[Command] = &[
         method: "GET",
         path: "/people",
         query_parameters: &[],
-        description: "Passengers around the viewer: models (not_asked, loading, shown or missing, when content-packs/people is not there), density, platforms (platform id, station, places, wanted at this hour, waiting, queueing beside a door, leaving) and trains (id, seats, seated, boarding, alighting, open_doors).",
+        description: "Passengers around the viewer: models (not_asked, loading, shown or missing, when content-packs/people is not there), density, platforms (platform id, station, places, wanted at this hour, waiting, queueing beside a door, leaving) and trains (id, seats, seated, boarding, alighting, open_doors) and yard_workers (the position of each one, beside the tracks of the yards).",
         example_arguments: "",
         handler: describe_people,
     },
@@ -66,6 +66,7 @@ fn describe_people(_input: &CommandInput, game: &mut RunningGame) -> CommandResu
         "density": passengers.density,
         "platforms": passengers.platform_reports(simulation.world.clock_seconds()),
         "trains": passengers.train_reports(),
+        "yard_workers": simulation.yard_staff.places(),
     })))
 }
 

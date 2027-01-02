@@ -452,7 +452,7 @@ impl GameState {
         self.place_level_crossings();
         self.advance_fast_run(frame_time, renderer);
         if self.has_train_or_world() {
-            self.people.load(renderer, &mut self.simulation.passengers);
+            self.people.load(renderer, &mut self.simulation);
             self.simulation.settle_passengers();
             self.car_models
                 .load(renderer, &mut self.simulation.road_cars);
