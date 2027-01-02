@@ -5,14 +5,13 @@
 //! An area goes much further than what a train can see or hold, so a train runs the same as on the
 //! whole track.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::ensure;
 
 use crate::format::signalling::SignallingFile;
 use crate::level_crossing::LevelCrossing;
-use crate::signals::Signalling;
+use crate::signals::{SavedInterlocking, Signalling};
 use crate::track::{Path, Track};
 use crate::train::{Train, TrainId};
 use crate::world::World;
@@ -20,32 +19,22 @@ use crate::world::World;
 pub struct Area {
     track: Arc<Track>,
     signalling: Signalling,
-    level_crossings: Vec<LevelCrossing>,
 }
 
 impl Area {
-    /// Slow. Any thread can do it. With the rules of the present area, whether the player sets its
-    /// switches, and the crossings of this one.
-    pub fn new(
-        track: Arc<Track>,
-        rules: Option<SignallingFile>,
-        is_by_hand: bool,
-        level_crossings: Vec<LevelCrossing>,
-    ) -> Self {
+    /// Slow. Any thread can do it. With the rules of the present area, and whether the player sets its
+    /// switches.
+    pub fn new(track: Arc<Track>, rules: Option<SignallingFile>, is_by_hand: bool) -> Self {
         let mut signalling = Signalling::new(&track, rules);
         if is_by_hand {
             signalling.set_by_hand(&track);
         }
-        Self {
-            signalling,
-            track,
-            level_crossings,
-        }
+        Self { signalling, track }
     }
 }
 
 impl World {
-    /// Between two steps. Refused when a train with a driver would leave the area, or while a
+    /// Between two steps. Its level crossings come from the scenery: see `replace_level_crossings`. Refused when a train with a driver would leave the area, or while a
     /// dispatcher orders the trains.
     // shortcut: no dispatcher, which needs the same sections from one area to the next. See the free
     // drive in the roadmap of the network.
@@ -57,7 +46,6 @@ impl World {
         let Area {
             track,
             mut signalling,
-            mut level_crossings,
         } = area;
         for (id, train) in &self.trains {
             ensure!(
@@ -67,39 +55,10 @@ impl World {
             );
         }
 
-        for crossing in &mut level_crossings {
-            let known = self
-                .level_crossings
-                .iter()
-                .find(|old| old.id == crossing.id);
-            if let Some(known) = known {
-                crossing.restore(&known.save());
-            }
-        }
-        self.level_crossings = level_crossings;
-
-        let falling_asleep: Vec<_> = self
-            .trains
-            .iter()
-            .filter(|(_, train)| !is_inside(train, &track))
-            .map(|(&id, _)| id)
-            .collect();
-        for id in falling_asleep {
-            if let Some(train) = self.trains.remove(&id) {
-                self.sleeping_trains.insert(id, train);
-            }
-        }
-        let (waking, sleeping): (BTreeMap<_, _>, _) = std::mem::take(&mut self.sleeping_trains)
-            .into_iter()
-            .partition(|(_, train)| is_inside(train, &track));
-        self.trains.extend(waking);
-        self.sleeping_trains = sleeping;
-
+        self.sort_trains(&track);
         let mut saved = self.signalling.save();
         if let Some(saved) = &mut saved {
-            saved.keep_trains(|id| self.trains.contains_key(&id));
-            saved.add_switches(&self.far_switches);
-            self.far_switches = saved.switches_out_of(&track);
+            self.sort_signalling(saved, &track);
         }
         signalling.restore(&track, saved)?;
         self.signalling = signalling;
@@ -124,6 +83,37 @@ impl World {
         };
         world.network = network;
         world
+    }
+
+    /// Which trains are awake on this track.
+    pub(crate) fn sort_trains(&mut self, track: &Track) {
+        let trains = std::mem::take(&mut self.trains);
+        let all = trains
+            .into_iter()
+            .chain(std::mem::take(&mut self.sleeping_trains));
+        (self.trains, self.sleeping_trains) =
+            all.partition(|(_, train): &(TrainId, Train)| is_inside(train, track));
+    }
+
+    /// What was saved on another area, made to fit this track, once its trains are sorted.
+    pub(crate) fn sort_signalling(&mut self, saved: &mut SavedInterlocking, track: &Track) {
+        saved.keep_trains(|id| self.trains.contains_key(&id));
+        saved.add_switches(&self.far_switches);
+        self.far_switches = saved.switches_out_of(track);
+    }
+
+    /// Before the next step after a change of area. Those that stay keep their lights and arms.
+    pub fn replace_level_crossings(&mut self, mut level_crossings: Vec<LevelCrossing>) {
+        for crossing in &mut level_crossings {
+            let known = self
+                .level_crossings
+                .iter()
+                .find(|old| old.id == crossing.id);
+            if let Some(known) = known {
+                crossing.restore(&known.save());
+            }
+        }
+        self.level_crossings = level_crossings;
     }
 
     /// Whether there is more than the area.

@@ -69,6 +69,7 @@ fn main() -> anyhow::Result<()> {
     let (header, mut saved) = read_save(Path::new(file))?;
     let route = Path::new("content/routes").join(&header.route);
     let (_, track) = load_track(&route)?;
+    let track = Arc::new(track);
     let mut trains = BTreeMap::new();
     for (&id, vehicles) in &saved.simulation.fleet.trains {
         trains.insert(id, load_saved_vehicles(vehicles)?);
@@ -91,11 +92,11 @@ fn main() -> anyhow::Result<()> {
     let day = saved.simulation.day.take();
     let day = day.map(|day| DayTraffic::from_saved(day, sizes, &track));
     let yard = read_file(&route.join("yard.ron")).ok();
-    let mut simulation = Simulation::new(track.clone());
+    let mut simulation = Simulation::new(Track::clone(&track));
     let services = read_file(&route.join("services.ron")).ok();
     simulation.resume(
         saved.simulation,
-        Arc::new(track),
+        [Arc::clone(&track), track],
         day,
         yard,
         services,

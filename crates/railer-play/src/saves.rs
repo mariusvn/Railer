@@ -13,10 +13,13 @@ use anyhow::{Context, bail, ensure};
 use glam::DVec3;
 use railer_sim::day_traffic::SavedDay;
 use railer_sim::format::read_file;
+use railer_sim::format::route_files::{parse_network, read_from};
 use railer_sim::format::signalling::SignallingFile;
-use railer_sim::format::track::TrackFile;
+use railer_sim::format::track::{SegmentId, TrackFile};
 use railer_sim::saved_world::{SavedWorld, signalling_fingerprint, track_fingerprint};
+use railer_sim::track::Track;
 use railer_sim::train::TrainId;
+use railer_sim::world::World;
 use railer_train::Handling;
 use serde::{Deserialize, Serialize};
 
@@ -67,7 +70,11 @@ pub struct Header {
 /// Of the files that a saved trip was made with.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct Fingerprints {
+    /// 0 when only a part of it was read.
     track: u64,
+    /// Then those of the segments that the trains stand on or are about to run on: the rest of the
+    /// network may change.
+    segments: BTreeMap<SegmentId, u64>,
     signalling: Option<u64>,
     /// By folder: of a vehicle of `content`, or of a train.
     vehicles: BTreeMap<String, u64>,
@@ -288,9 +295,10 @@ pub fn read_save(file: &Path) -> anyhow::Result<(Header, SavedTrip)> {
 }
 
 impl Fingerprints {
-    /// Of a track and of all the vehicles read with it.
+    /// Of a track and of all the vehicles read with it. `is_whole` is false for a part of a network.
     pub fn of<'a>(
         track_file: &TrackFile,
+        is_whole: bool,
         vehicles: impl Iterator<Item = &'a LoadedVehicle>,
     ) -> anyhow::Result<Self> {
         let mut hashes = BTreeMap::new();
@@ -305,22 +313,77 @@ impl Fingerprints {
             }
         }
         Ok(Self {
-            track: track_fingerprint(track_file),
+            track: if is_whole {
+                track_fingerprint(track_file)
+            } else {
+                0
+            },
+            segments: BTreeMap::new(),
             signalling: hash_signalling(track_file)?,
             vehicles: hashes,
         })
     }
+
+    /// Before each save.
+    pub fn follow(&mut self, world: &World) {
+        if !world.has_area() {
+            return;
+        }
+        let trains = world.every_train().map(|(_, train)| train);
+        let segments = trains.flat_map(|train| train.travel_path().segments());
+        self.segments = segments
+            .filter_map(|run| Some((run.segment, hash_segment(&world.network, run.segment)?)))
+            .collect();
+    }
+}
+
+/// Of where it goes, to the millimetre.
+fn hash_segment(track: &Track, segment: SegmentId) -> Option<u64> {
+    let geometry = track.segment(segment)?;
+    let places = [0.0, 0.5, 1.0].map(|share| {
+        let position = geometry.pose_at(geometry.length() * share).position;
+        [position.x, position.z]
+    });
+    let numbers = places.into_iter().flatten().chain([geometry.length()]);
+    Some(hash(numbers.flat_map(|metres| {
+        ((metres * 1000.0).round() as i64).to_le_bytes()
+    })))
 }
 
 /// The hashes of the files as they are now, each read once for the whole list.
 #[derive(Default)]
 struct CurrentFiles {
     routes: HashMap<String, Option<(u64, Option<u64>)>>,
+    networks: HashMap<String, Option<Track>>,
     folders: HashMap<String, Option<u64>>,
 }
 
 impl CurrentFiles {
     fn fault(&mut self, header: &Header) -> Option<String> {
+        let saved = &header.fingerprints;
+        let track_fault = if saved.segments.is_empty() {
+            self.track_fault(header)
+        } else {
+            self.network_fault(header)
+        };
+        if track_fault.is_some() {
+            return track_fault;
+        }
+        saved.vehicles.iter().find_map(|(folder, &hash)| {
+            let current = self
+                .folders
+                .entry(folder.clone())
+                .or_insert_with(|| hash_folder(folder).ok());
+            (*current != Some(hash)).then(|| {
+                let name = folder.rsplit('/').next().unwrap_or(folder);
+                format!("The train {name} has changed since this trip was saved.")
+            })
+        })
+    }
+}
+
+impl CurrentFiles {
+    fn track_fault(&mut self, header: &Header) -> Option<String> {
         let saved = &header.fingerprints;
         let route = self.routes.entry(header.route.clone()).or_insert_with(|| {
             let read = || {
@@ -341,16 +404,38 @@ impl CurrentFiles {
         if signalling != saved.signalling {
             return Some("The signals have changed since this trip was saved.".to_owned());
         }
-        saved.vehicles.iter().find_map(|(folder, &hash)| {
-            let current = self
-                .folders
-                .entry(folder.clone())
-                .or_insert_with(|| hash_folder(folder).ok());
-            (*current != Some(hash)).then(|| {
-                let name = folder.rsplit('/').next().unwrap_or(folder);
-                format!("The train {name} has changed since this trip was saved.")
-            })
-        })
+        None
+    }
+
+    /// Of a save that only holds a part of a network.
+    fn network_fault(&mut self, header: &Header) -> Option<String> {
+        let network = self
+            .networks
+            .entry(header.route.clone())
+            .or_insert_with(|| {
+                let read = || {
+                    ensure_content_name(&header.route)?;
+                    let directory = Path::new("content/routes").join(&header.route);
+                    parse_network(&read_from(&directory, &directory))
+                };
+                read().inspect_err(|error| log::warn!("{error:#}")).ok()
+            });
+        let Some(network) = network else {
+            return Some("The line of this trip cannot be read.".to_owned());
+        };
+        let mut segments = header.fingerprints.segments.iter();
+        let rules = || -> anyhow::Result<u64> {
+            Ok(signalling_fingerprint(&read_file(Path::new(
+                SIGNALLING_RULES,
+            ))?))
+        };
+        if let Some(saved) = header.fingerprints.signalling
+            && rules().ok() != Some(saved)
+        {
+            return Some("The signals have changed since this trip was saved.".to_owned());
+        }
+        let is_changed = segments.any(|(&id, &known)| hash_segment(network, id) != Some(known));
+        is_changed.then(|| "The track has changed where the trains of this save are.".to_owned())
     }
 }
 
@@ -377,9 +462,13 @@ fn hash_folder(folder: &str) -> anyhow::Result<u64> {
     };
     // Git may change the ends of the lines.
     bytes.retain(|&byte| byte != b'\r');
-    Ok(bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
+    Ok(hash(bytes))
+}
+
+fn hash(bytes: impl IntoIterator<Item = u8>) -> u64 {
+    bytes.into_iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-    }))
+    })
 }
 
 fn train_folder_of(files: &VehicleFiles) -> Option<&str> {

@@ -26,7 +26,7 @@ fn vehicle(name: &str) -> VehicleFile {
 fn read_route(route: &str) -> (TrackFile, YardFile) {
     let track: TrackFile = read_track(&content(&format!("routes/{route}"))).unwrap();
     let yard: YardFile = read_file(&content(&format!("routes/{route}/yard.ron"))).unwrap();
-    yard.validate_on(&track).unwrap();
+    yard.validate_on(&Track::new(&track).unwrap()).unwrap();
     (track, yard)
 }
 

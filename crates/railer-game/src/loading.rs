@@ -1,6 +1,7 @@
 //! Loads a trip behind its loading screen. The work is done by `trip_preparation`, and this only sends the
 //! results to the graphics card, a little during each frame.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
@@ -11,15 +12,19 @@ use railer_play::cameras::View;
 use railer_play::saves::{Header, SavedTrip};
 use railer_play::streaming::{Streaming, Viewer};
 use railer_play::trip_request::TripRequest;
-use railer_renderer::{Renderer, StaticMeshGroup};
+use railer_renderer::Renderer;
+use railer_scenery::mesh::TrackPart;
 use railer_scenery::terrain::Terrain;
+use railer_scenery::track_mesh::TrackMeshes;
 use railer_sim::day_traffic::DayTraffic;
 use railer_sim::format::services::ServicesFile;
+use railer_sim::format::track::PlatformId;
 use railer_sim::track::Track;
 use railer_sim::trip::Trip;
 use railer_sim::world::World;
 use railer_train::names::controls;
 
+use crate::area::LoadedArea;
 use crate::game::{CurrentTrip, GameState, LoadedRoute};
 use crate::trip_preparation::{
     KnownContent, Preparation, PreparationError, Prepared, PreparedRoute, ResumedContent,
@@ -69,6 +74,7 @@ pub struct Loading {
     /// Given to the game with the trip, or when the player leaves while it is complete.
     route: Option<LoadedRoute>,
     has_platforms: bool,
+    platforms: BTreeSet<PlatformId>,
     has_signals: bool,
     has_traffic: bool,
     day_traffic: Option<Box<DayTraffic>>,
@@ -146,7 +152,10 @@ impl Loading {
         let route = state
             .loaded_route
             .take()
-            .filter(|route| route.folder == request.route);
+            .filter(|route| route.folder == request.route)
+            // A company only has a part of it.
+            .filter(|_| state.company.is_none() && state.area.is_none());
+        state.area = None;
         let is_route_loaded = route.is_some();
         if !is_route_loaded {
             renderer.clear_all_static_meshes();
@@ -183,6 +192,7 @@ impl Loading {
             content: None,
             route,
             has_platforms: is_route_loaded,
+            platforms: BTreeSet::new(),
             has_signals: false,
             has_traffic: false,
             day_traffic: None,
@@ -208,6 +218,7 @@ impl Loading {
     /// When the player leaves before the end: a route that was already loaded stays so.
     pub fn into_complete_route(self) -> Option<LoadedRoute> {
         let mut route = self.route.filter(|_| self.has_platforms)?;
+        route.platforms.extend(self.platforms);
         route
             .late_models
             .get_or_insert(LateModels(self.preparation));
@@ -279,7 +290,7 @@ impl Loading {
                 Ok(Prepared::Failed(error)) => return Err(error),
                 Ok(result) => {
                     let name = result.name();
-                    if !matches!(result, Prepared::Platform(_)) {
+                    if !matches!(result, Prepared::Platform(..)) {
                         log::debug!("{name} after {:.2} s", self.start.elapsed().as_secs_f64());
                     }
                     let start = Instant::now();
@@ -363,11 +374,19 @@ impl Loading {
                 renderer.reserve_buildings(content.scenery.buildings.len());
                 self.content = Some(content);
             }
-            Prepared::Platform(mesh) => renderer.add_static_mesh(StaticMeshGroup::Track, mesh),
+            Prepared::Platform(platform, meshes) => {
+                let meshes = TrackMeshes {
+                    equipment: meshes,
+                    ..TrackMeshes::default()
+                };
+                renderer.add_track_part(TrackPart::Platform(platform), meshes);
+                self.platforms.insert(platform);
+            }
             Prepared::PlatformsDone => self.has_platforms = true,
             Prepared::Route(route) => {
                 let PreparedRoute {
-                    streaming,
+                    surroundings,
+                    shapes,
                     furniture,
                     track_points,
                 } = *route;
@@ -376,8 +395,10 @@ impl Loading {
                     track_points,
                     terrain: Terrain::default(),
                     objects: Vec::new(),
+                    shapes,
                     furniture,
-                    streaming: Some(streaming),
+                    platforms: BTreeSet::new(),
+                    streaming: Some(Streaming::new(surroundings)),
                     late_models: None,
                 });
             }
@@ -463,7 +484,9 @@ impl Loading {
                 report_platform_faults(&route.terrain, streaming, &content.track);
             }
         }
+        route.platforms.append(&mut self.platforms);
         state.loaded_route = Some(route);
+        state.area = content.squares.clone().map(LoadedArea::new);
         state.shop.clone_from(&content.shop);
         state.current_trip = Some(CurrentTrip {
             request: self.request.clone(),
@@ -524,7 +547,7 @@ impl Loading {
     ) -> anyhow::Result<()> {
         state.simulation.resume(
             saved.simulation,
-            Arc::clone(&content.track),
+            [&content.track, &content.network].map(Arc::clone),
             self.day_traffic.take().map(|day| *day),
             content.yard.clone(),
             content.traffic.clone(),

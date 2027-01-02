@@ -108,6 +108,15 @@ fn place_on(file: &TrackFile) -> Placement {
 }
 
 impl SignalScenery {
+    /// For another part of the same network: without any signal, but with the models already read.
+    pub fn with_same_models(&self) -> Self {
+        Self {
+            models: self.models.clone(),
+            texts: self.texts.clone(),
+            ..Self::default()
+        }
+    }
+
     /// Does nothing when the track has not changed.
     pub fn follow(&mut self, signalled: &SignalledTrack, models: &mut impl ModelSink) {
         let placement = match signalled {

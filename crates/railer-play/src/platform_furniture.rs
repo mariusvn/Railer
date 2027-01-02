@@ -163,6 +163,15 @@ impl Piece {
 }
 
 impl PlatformFurniture {
+    /// For another part of the same network: empty, but with the models already read.
+    pub fn with_same_models(&self) -> Self {
+        Self {
+            shapes: self.shapes.clone(),
+            plates: self.plates.clone(),
+            ..Self::default()
+        }
+    }
+
     /// `pieces` has a list for each platform of the track.
     pub fn show(
         &mut self,

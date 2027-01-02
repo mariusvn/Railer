@@ -19,16 +19,16 @@ use railer_play::scenery_objects::{ObjectShapes, load_objects};
 use railer_play::signal_scenery::SignalScenery;
 use railer_play::simulation::{
     LoadedModel, LoadedVehicle, UNKNOWN_MAXIMUM_SPEED, VehicleFiles, ensure_content_name,
-    load_track, maximum_speed, read_vehicle_model,
+    maximum_speed, read_vehicle_model,
 };
-use railer_play::streaming::{StreamedRoute, Streaming, TileUploaders};
+use railer_play::streaming::{StreamedRoute, Surroundings, TileUploaders};
 use railer_play::train_modules;
 use railer_play::trip_request::{TripRequest, parse_clock_time};
 use railer_play::yard_signs;
 use railer_renderer::scene::ModelId;
 use railer_renderer::{ModelData, ModelSink, ModelUploader, Renderer, UploadedModel};
 use railer_scenery::mesh::PreparedMesh;
-use railer_scenery::platform_mesh::{TrackChords, build_platform_meshes};
+use railer_scenery::platform_mesh::{TrackChords, build_platform};
 use railer_scenery::processor_cores::{give_way, map_in_parallel};
 use railer_scenery::signal_placement::{SightLine, place_signals};
 use railer_scenery::terrain::TerrainLayers;
@@ -36,11 +36,12 @@ use railer_scenery::track_mesh::TrackBlocks;
 use railer_sim::day_traffic::{ConsistSize, DayTraffic, SavedDay};
 use railer_sim::format::read_file;
 use railer_sim::format::route::RouteFile;
-use railer_sim::format::route_files;
+use railer_sim::format::route_files::{self, Squares};
 use railer_sim::format::scenery::{PlacedObject, SceneryFile};
 use railer_sim::format::services::{ServicesFile, TrafficLevel};
 use railer_sim::format::shop::{ShopFile, ShopItem};
-use railer_sim::format::track::{PlatformId, TrackFile};
+use railer_sim::format::squares::{SquareId, SquareIndexFile};
+use railer_sim::format::track::{Platform, PlatformId, TrackFile};
 use railer_sim::format::yard::YardFile;
 use railer_sim::track::Track;
 use railer_sim::train::{DrivenBy, Start, TrainId};
@@ -57,6 +58,10 @@ pub struct TripContent {
     pub route: RouteFile,
     pub track_file: Arc<TrackFile>,
     pub track: Arc<Track>,
+    /// Everything there is, simplified, when the track is only an area. Otherwise the same.
+    pub network: Arc<Track>,
+    /// Missing when the whole route was read.
+    pub squares: Option<LoadedSquares>,
     /// Without what the terrain layers clear.
     pub scenery: SceneryFile,
     pub train_name: String,
@@ -81,6 +86,14 @@ pub struct TripContent {
     pub fingerprints: Fingerprints,
 }
 
+/// The part of a route that was read.
+#[derive(Clone)]
+pub struct LoadedSquares {
+    /// Of the whole route.
+    pub index: Arc<SquareIndexFile>,
+    pub present: BTreeSet<SquareId>,
+}
+
 /// What a saved trip needs read.
 pub struct ResumedContent {
     pub train_name: String,
@@ -93,7 +106,9 @@ pub struct ResumedContent {
 
 /// Everything that does not follow the train.
 pub struct PreparedRoute {
-    pub streaming: Streaming,
+    pub surroundings: Surroundings,
+    /// The models read for its objects and its furniture, for the next area.
+    pub shapes: ObjectShapes,
     pub furniture: PlatformFurniture,
     /// Along every track, a few metres apart.
     pub track_points: Vec<DVec3>,
@@ -107,7 +122,7 @@ pub enum Prepared {
     },
     /// Always before the next ones.
     Content(Arc<TripContent>),
-    Platform(PreparedMesh),
+    Platform(PlatformId, Vec<PreparedMesh>),
     PlatformsDone,
     Route(Box<PreparedRoute>),
     /// Of the place in `TripContent::models`. Nothing when it cannot be read.
@@ -126,7 +141,7 @@ impl Prepared {
         match self {
             Self::RouteFiles { .. } => "track read",
             Self::Content(_) => "files read",
-            Self::Platform(_) => "part of a platform built",
+            Self::Platform(..) => "part of a platform built",
             Self::PlatformsDone => "platforms built",
             Self::Route(_) => "route prepared",
             Self::VehicleModel(..) => "vehicle read",
@@ -328,18 +343,28 @@ fn prepare(
         let platform_chords = Arc::clone(&chords);
         scope.spawn(move || {
             give_way();
-            let meshes = build_platform_meshes(&content.track, &platform_chords);
-            for mesh in meshes.into_iter().filter_map(PreparedMesh::new) {
-                send(Prepared::Platform(mesh));
+            for platform in content.track.platforms() {
+                let meshes = platform_meshes(&content.track, &platform_chords, platform);
+                send(Prepared::Platform(platform.id, meshes));
             }
             send(Prepared::PlatformsDone);
         });
-        let route = prepare_route(
-            request,
-            content,
+        let place = Place {
+            route: &request.route,
+            track_file: &content.track_file,
+            track: &content.track,
+            scenery: &content.scenery,
+            yard: content.yard.as_ref(),
+            focus: content.start_places[0],
+        };
+        let signals = PlacedSignals {
+            feet: &feet,
+            sight_lines: &sight_lines,
+        };
+        let route = place.prepare(
             &chords,
-            &feet,
-            &sight_lines,
+            &signals,
+            (ObjectShapes::default(), PlatformFurniture::default()),
             uploaders,
             [models, far_models],
         );
@@ -369,8 +394,14 @@ fn read_files(
         error,
     };
     let start_time = parse_clock_time(&request.start_time).map_err(about_route)?;
-    let (route, track_file, track, scenery) =
-        read_route(request, known, results).map_err(about_route)?;
+    let RouteContent {
+        route,
+        track_file,
+        track,
+        network,
+        squares,
+        scenery,
+    } = read_route(request, resumed, known, results).map_err(about_route)?;
     let mut consists = BTreeMap::new();
     let mut saved_trains = BTreeMap::new();
     let (train_name, vehicles) = match resumed {
@@ -398,7 +429,7 @@ fn read_files(
             }
         }
     };
-    let yard = read_yard(request, &track_file, &mut consists).map_err(about_route)?;
+    let yard = read_yard(request, &network, &mut consists).map_err(about_route)?;
     let shop = if known.is_company {
         read_shop(&mut consists).map_err(about_train)?
     } else {
@@ -423,7 +454,8 @@ fn read_files(
         .map(|vehicle| (vehicle.files.model_name.as_str(), &vehicle.files))
         .collect();
     let models = models.into_values().cloned().collect();
-    let fingerprints = Fingerprints::of(&track_file, every_vehicle()).map_err(about_route)?;
+    let fingerprints =
+        Fingerprints::of(&track_file, squares.is_none(), every_vehicle()).map_err(about_route)?;
     let start_places = match resumed {
         Some(resumed) => [resumed.position; 3],
         None => {
@@ -442,8 +474,10 @@ fn read_files(
     };
     Ok(TripContent {
         route,
-        track_file: Arc::new(track_file),
-        track: Arc::new(track),
+        track_file,
+        track,
+        network,
+        squares,
         scenery,
         train_name,
         vehicles,
@@ -461,7 +495,7 @@ fn read_files(
 
 fn read_yard(
     request: &TripRequest,
-    track_file: &TrackFile,
+    network: &Track,
     consists: &mut BTreeMap<String, Vec<LoadedVehicle>>,
 ) -> anyhow::Result<Option<YardFile>> {
     let path = RouteFolders::new(&request.route).route.join("yard.ron");
@@ -469,7 +503,7 @@ fn read_yard(
         return Ok(None);
     }
     let yard: YardFile = read_file(&path)?;
-    yard.validate_on(track_file)
+    yard.validate_on(network)
         .with_context(|| format!("invalid file {}", path.display()))?;
     for entry in &yard.standing_trains {
         read_consist(&entry.train, consists)?;
@@ -563,17 +597,49 @@ fn prepare_traffic(
     Some(Box::new(day))
 }
 
+struct RouteContent {
+    route: RouteFile,
+    track_file: Arc<TrackFile>,
+    track: Arc<Track>,
+    network: Arc<Track>,
+    squares: Option<LoadedSquares>,
+    /// Without what the terrain layers clear.
+    scenery: SceneryFile,
+}
+
+/// Whole, but for a company on a route that is cut: then only the area where it starts.
+// shortcut: free driving reads everything, for its traffic. See the roadmap of the network.
 fn read_route(
     request: &TripRequest,
+    resumed: Option<&ResumedContent>,
     known: &KnownContent,
     results: &Sender<Prepared>,
-) -> anyhow::Result<(RouteFile, TrackFile, Track, SceneryFile)> {
+) -> anyhow::Result<RouteContent> {
     ensure_content_name(&request.route)?;
     let folders = RouteFolders::new(&request.route);
     finish_interrupted_save(&folders)?;
     let directory = &folders.route;
-    let route: RouteFile = read_file(&directory.join("route.ron"))?;
-    let (track_file, track) = load_track(directory)?;
+    let read = route_files::read_from(directory, &folders.pack);
+    let route = route_files::parse_route(&read)?;
+    let mut network = None;
+    let mut squares = None;
+    if known.is_company && route.square_side.is_some() {
+        let whole = route_files::parse_network(&read)?;
+        let place = match resumed {
+            Some(resumed) => Some(resumed.position),
+            None => start_of_company(&whole),
+        };
+        let place = place.with_context(|| format!("there is no station {COMPANY_STATION}"))?;
+        let index = Arc::new(route_files::parse_index(&read)?);
+        squares = Some(LoadedSquares {
+            present: index.around(&[[place.x, -place.z]], &BTreeSet::new()),
+            index,
+        });
+        network = Some(Arc::new(whole));
+    }
+    let present = squares.as_ref().map(|squares| &squares.present);
+    let track_file = Arc::new(route_files::parse_track(&route, &read, present)?);
+    let track = Arc::new(Track::new(&track_file)?);
     let station_name = |platform: PlatformId| {
         track
             .platform(platform)
@@ -593,19 +659,41 @@ fn read_route(
         },
         segment_count: track_file.segments.len(),
     });
+    let scenery = if known.is_route_loaded {
+        SceneryFile::empty()
+    } else {
+        read_scenery(&route, &folders, present)?
+    };
+    Ok(RouteContent {
+        route,
+        network: network.unwrap_or_else(|| Arc::clone(&track)),
+        track_file,
+        track,
+        squares,
+        scenery,
+    })
+}
 
-    if known.is_route_loaded {
-        return Ok((route, track_file, track, SceneryFile::empty()));
-    }
-    let read = route_files::read_from(directory, &folders.pack);
-    let (scenery, warning) = route_files::parse_scenery(&route, &read, None)
-        .with_context(|| format!("route {}", directory.display()))?;
+/// What the terrain layers clear is left out.
+pub fn read_scenery(
+    route: &RouteFile,
+    folders: &RouteFolders,
+    squares: Squares,
+) -> anyhow::Result<SceneryFile> {
+    let read = route_files::read_from(&folders.route, &folders.pack);
+    let (scenery, warning) = route_files::parse_scenery(route, &read, squares)
+        .with_context(|| format!("route {}", folders.route.display()))?;
     if let Some(warning) = warning {
-        log::warn!("{}: {warning}", directory.display());
+        log::warn!("{}: {warning}", folders.route.display());
     }
-    // What the terrain layers clear is left out of everything that follows.
-    let shown = TerrainLayers::new(&scenery).shown_scenery(&scenery);
-    Ok((route, track_file, track, shown))
+    Ok(TerrainLayers::new(&scenery).shown_scenery(&scenery))
+}
+
+fn start_of_company(network: &Track) -> Option<DVec3> {
+    let mut platforms = network.platforms().iter();
+    let platform = platforms.find(|platform| platform.station == COMPANY_STATION)?;
+    let segment = network.segment(platform.segment)?;
+    Some(segment.pose_at(platform.start_distance).position)
 }
 
 fn prepare_train(
@@ -664,79 +752,108 @@ fn prepare_cab(
     .ok()
 }
 
-fn prepare_route(
-    request: &TripRequest,
-    content: &TripContent,
+pub fn platform_meshes(
+    track: &Track,
     chords: &TrackChords,
-    signal_feet: &[DVec3],
-    sight_lines: &[SightLine],
-    uploaders: TileUploaders,
-    [models, far_models]: [&ModelSender; 2],
-) -> anyhow::Result<PreparedRoute> {
-    let TripContent {
-        track_file,
-        track,
-        scenery,
-        yard,
-        ..
-    } = content;
-    let mut shapes = ObjectShapes::default();
-    let [start, ..] = content.start_places;
-    let is_near = |object: &&Arc<PlacedObject>| {
-        let [east, north] = object.position;
-        DVec2::new(east - start.x, -north - start.z).length() < START_MODELS_RANGE
-    };
-    let near_objects: Vec<&PlacedObject> = scenery
-        .objects
-        .iter()
-        .filter(is_near)
-        .map(Arc::as_ref)
-        .collect();
-    let furniture_names: Vec<&str> = platform_furniture::model_names().collect();
-    shapes.load_all(&furniture_names, models);
-    shapes.load_objects(&near_objects, models);
-    let all_objects: Vec<&PlacedObject> = scenery.objects.iter().map(Arc::as_ref).collect();
-    shapes.load_objects(&all_objects, far_models);
-    let objects = load_objects(scenery, &mut shapes, &mut models.clone());
-    thread::scope(|scope| {
-        let blocks = scope.spawn(|| {
-            give_way();
-            let (file, track) = (Arc::clone(track_file), Arc::clone(track));
-            TrackBlocks::new(file, track, scenery, sight_lines.to_vec())
-        });
-        let furniture = scope.spawn(|| {
-            give_way();
-            let mut shapes = shapes.clone();
-            let mut furniture = PlatformFurniture::default();
-            let pieces = place_all_pieces(track, chords, scenery, &shapes, signal_feet);
-            furniture.show(track, &pieces, &mut shapes, &mut models.clone());
-            if let Some(yard) = yard {
-                let signs =
-                    yard_signs::sign_instances(track, track_file, yard, &mut models.clone());
-                furniture.instances.extend(signs);
-            }
-            furniture
-        });
-        let points = scope.spawn(|| track_points(track));
-        let blocks = blocks
-            .join()
-            .map_err(|_| anyhow!("the preparation of the track stopped"))?;
-        let route = StreamedRoute {
-            name: &request.route,
-            file: track_file,
+    platform: &Platform,
+) -> Vec<PreparedMesh> {
+    let meshes = build_platform(track, chords, platform);
+    meshes.into_iter().filter_map(PreparedMesh::new).collect()
+}
+
+/// A part of a route, or all of it, to be shown.
+pub struct Place<'a> {
+    pub route: &'a str,
+    pub track_file: &'a Arc<TrackFile>,
+    pub track: &'a Arc<Track>,
+    /// Without what the terrain layers clear.
+    pub scenery: &'a SceneryFile,
+    pub yard: Option<&'a YardFile>,
+    /// Where models are needed first.
+    pub focus: DVec3,
+}
+
+pub struct PlacedSignals<'a> {
+    pub feet: &'a [DVec3],
+    pub sight_lines: &'a [SightLine],
+}
+
+impl Place<'_> {
+    /// `known` are the models that were already read. The first ones of `models` and `far_models` are
+    /// for what is near the focus.
+    pub fn prepare<Models: ModelSink + Clone + Send + Sync>(
+        &self,
+        chords: &TrackChords,
+        signals: &PlacedSignals,
+        known: (ObjectShapes, PlatformFurniture),
+        uploaders: TileUploaders,
+        [models, far_models]: [&Models; 2],
+    ) -> anyhow::Result<PreparedRoute> {
+        let Self {
+            route,
+            track_file,
             track,
             scenery,
-            objects,
-            sight_lines,
-            blocks,
+            yard,
+            focus,
+        } = *self;
+        let (mut shapes, mut furniture) = known;
+        let is_near = |object: &&Arc<PlacedObject>| {
+            let [east, north] = object.position;
+            DVec2::new(east - focus.x, -north - focus.z).length() < START_MODELS_RANGE
         };
-        let streaming = Streaming::new(route, uploaders)?;
-        Ok(PreparedRoute {
-            streaming,
-            furniture: furniture.join().unwrap_or_default(),
-            track_points: points.join().unwrap_or_default(),
+        let near_objects: Vec<&PlacedObject> = scenery
+            .objects
+            .iter()
+            .filter(is_near)
+            .map(Arc::as_ref)
+            .collect();
+        let furniture_names: Vec<&str> = platform_furniture::model_names().collect();
+        shapes.load_all(&furniture_names, models);
+        shapes.load_objects(&near_objects, models);
+        let all_objects: Vec<&PlacedObject> = scenery.objects.iter().map(Arc::as_ref).collect();
+        shapes.load_objects(&all_objects, far_models);
+        let objects = load_objects(scenery, &mut shapes, &mut models.clone());
+        thread::scope(|scope| {
+            let blocks = scope.spawn(|| {
+                give_way();
+                let (file, track) = (Arc::clone(track_file), Arc::clone(track));
+                TrackBlocks::new(file, track, scenery, signals.sight_lines.to_vec())
+            });
+            let furniture = scope.spawn(|| {
+                give_way();
+                let mut shapes = shapes.clone();
+                let pieces = place_all_pieces(track, chords, scenery, &shapes, signals.feet);
+                furniture.show(track, &pieces, &mut shapes, &mut models.clone());
+                if let Some(yard) = yard {
+                    let signs =
+                        yard_signs::sign_instances(track, track_file, yard, &mut models.clone());
+                    furniture.instances.extend(signs);
+                }
+                furniture
+            });
+            let points = scope.spawn(|| track_points(track));
+            let blocks = blocks
+                .join()
+                .map_err(|_| anyhow!("the preparation of the track stopped"))?;
+            let route = StreamedRoute {
+                name: route,
+                file: track_file,
+                track,
+                scenery,
+                objects,
+                sight_lines: signals.sight_lines,
+                blocks,
+            };
+            let surroundings = Surroundings::new(route, uploaders)?;
+            Ok(PreparedRoute {
+                surroundings,
+                furniture: furniture.join().unwrap_or_default(),
+                track_points: points.join().unwrap_or_default(),
+                shapes: shapes.clone(),
+            })
         })
-    })
+    }
 }
 
 /// The middle of the platform where the trip starts, then its two ends: the train can stand anywhere

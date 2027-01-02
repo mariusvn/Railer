@@ -26,7 +26,7 @@ impl Job for TrackPart {
 }
 
 pub struct TrackStream {
-    workers: Workers<TrackPart, TrackMeshes>,
+    workers: TrackWorkers,
     blocks: BTreeMap<TrackPart, Block>,
     arriving: VecDeque<(TrackPart, TrackMeshes)>,
 }
@@ -61,22 +61,30 @@ impl Block {
 
 impl TrackStream {
     pub fn new(track: TrackBlocks) -> Self {
-        let blocks = track
-            .blocks()
-            .map(|(part, places)| {
-                let block = Block {
-                    places: places.map(horizontal),
-                    state: BlockState::Missing,
-                };
-                (part, block)
-            })
-            .collect();
-        let track = Arc::new(track);
+        let (workers, blocks) = start(track);
         Self {
-            workers: Workers::start(move |part| Ok(track.build(part))),
+            workers,
             blocks,
             arriving: VecDeque::new(),
         }
+    }
+
+    /// Goes on from another part of the same network. The blocks that both have stay.
+    pub fn follow(&mut self, track: TrackBlocks, renderer: &mut Renderer) {
+        let (workers, blocks) = start(track);
+        let old = std::mem::replace(&mut self.blocks, blocks);
+        self.workers = workers;
+        for (part, block) in old {
+            let Some(known) = self.blocks.get_mut(&part) else {
+                if block.state == BlockState::Shown {
+                    renderer.remove_track_part(part);
+                }
+                continue;
+            };
+            known.state = block.state;
+        }
+        let blocks = &self.blocks;
+        self.arriving.retain(|(part, _)| blocks.contains_key(part));
     }
 
     pub fn set_hurried(&self, is_hurried: bool) {
@@ -163,6 +171,22 @@ impl TrackStream {
         let parts = requests.into_iter().map(|(_, part)| part).collect();
         self.workers.request(parts);
     }
+}
+
+type TrackWorkers = Workers<TrackPart, TrackMeshes>;
+
+/// None of them is shown.
+fn start(track: TrackBlocks) -> (TrackWorkers, BTreeMap<TrackPart, Block>) {
+    let blocks = track.blocks().map(|(part, places)| {
+        let block = Block {
+            places: places.map(horizontal),
+            state: BlockState::Missing,
+        };
+        (part, block)
+    });
+    let blocks = blocks.collect();
+    let track = Arc::new(track);
+    (Workers::start(move |part| Ok(track.build(part))), blocks)
 }
 
 fn is_hurried_for(block: &Block, hurry: &Hurry) -> bool {

@@ -162,7 +162,7 @@ fn a_train_runs_the_same_when_the_area_follows_it() {
     assert!(moving.signalling.switch_position(node).is_none());
 
     // Back where the wagon stands.
-    let area = Area::new(whole_track, Some(rules), true, Vec::new());
+    let area = Area::new(whole_track, Some(rules), true);
     moving.change_area(area).unwrap();
     assert!(moving.sleeping_trains.is_empty());
     for world in [&whole, &moving] {

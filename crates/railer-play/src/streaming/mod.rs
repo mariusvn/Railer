@@ -157,6 +157,62 @@ pub struct StreamedRoute<'a> {
     pub blocks: TrackBlocks,
 }
 
+/// Ready to be streamed. Any thread can make it.
+pub struct Surroundings {
+    source: Arc<TileSource>,
+    tiles: Vec<TileCoordinates>,
+    blocks: TrackBlocks,
+}
+
+impl Surroundings {
+    /// Slow for a long route.
+    pub fn new(route: StreamedRoute<'_>, uploaders: TileUploaders) -> anyhow::Result<Self> {
+        let StreamedRoute {
+            name,
+            file,
+            track,
+            scenery,
+            objects,
+            sight_lines,
+            blocks,
+        } = route;
+        let ground_track = GroundTrack::new(file, track, EarthworkSlopes::default());
+        let mut terrain = TerrainSource::open(terrain_directory(name), &ground_track)?;
+        terrain.pave_structures(objects.iter().filter_map(paved_outline));
+        let tiles = terrain.tiles().collect();
+        let terrain_layers = Arc::new(TerrainLayers::new(scenery));
+        let obstacles = Obstacles::with_sight_lines(file, track, scenery, sight_lines);
+        let planter =
+            Planter::new(&scenery.vegetation, obstacles).with_layers(Arc::clone(&terrain_layers));
+        let source = Arc::new(TileSource {
+            terrain,
+            terrain_layers,
+            tunnels: list_tunnel_points(file, track, &ground_track),
+            ground_track,
+            track_points: building_mesh::track_points(track),
+            buildings: share_buildings(&scenery.buildings),
+            planter,
+            objects,
+            cache: RouteCache::new(name),
+            uploader: uploaders.ground,
+            plant_uploader: uploaders.plants,
+            budget: Arc::new(UploadBudget::new()),
+        });
+        Ok(Self {
+            source,
+            tiles,
+            blocks,
+        })
+    }
+}
+
+impl TileSource {
+    fn start_workers(self: &Arc<Self>) -> Workers<TileRequest, Vec<TileVersion>> {
+        let source = Arc::clone(self);
+        Workers::start(move |request| source.prepare(request))
+    }
+}
+
 pub struct Streaming {
     source: Arc<TileSource>,
     workers: Workers<TileRequest, Vec<TileVersion>>,
@@ -203,50 +259,20 @@ impl TileUploaders {
 }
 
 impl Streaming {
-    /// Slow for a long route. Any thread can do it.
-    pub fn new(route: StreamedRoute<'_>, uploaders: TileUploaders) -> anyhow::Result<Self> {
-        let StreamedRoute {
-            name,
-            file,
-            track,
-            scenery,
-            objects,
-            sight_lines,
+    pub fn new(surroundings: Surroundings) -> Self {
+        let Surroundings {
+            source,
+            tiles,
             blocks,
-        } = route;
-        let ground_track = GroundTrack::new(file, track, EarthworkSlopes::default());
-        let mut terrain = TerrainSource::open(terrain_directory(name), &ground_track)?;
-        terrain.pave_structures(objects.iter().filter_map(paved_outline));
-        let tiles = terrain
-            .tiles()
-            .map(|tile| (tile, StreamedTile::default()))
-            .collect();
-        let terrain_layers = Arc::new(TerrainLayers::new(scenery));
-        let obstacles = Obstacles::with_sight_lines(file, track, scenery, sight_lines);
-        let planter =
-            Planter::new(&scenery.vegetation, obstacles).with_layers(Arc::clone(&terrain_layers));
-        let source = Arc::new(TileSource {
-            terrain,
-            terrain_layers,
-            tunnels: list_tunnel_points(file, track, &ground_track),
-            ground_track,
-            track_points: building_mesh::track_points(track),
-            buildings: share_buildings(&scenery.buildings),
-            planter,
-            objects,
-            cache: RouteCache::new(name),
-            uploader: uploaders.ground,
-            plant_uploader: uploaders.plants,
-            budget: Arc::new(UploadBudget::new()),
-        });
-        Ok(Self {
-            workers: {
-                let source = Arc::clone(&source);
-                Workers::start(move |request| source.prepare(request))
-            },
+        } = surroundings;
+        let tiles = tiles
+            .into_iter()
+            .map(|tile| (tile, StreamedTile::default()));
+        Self {
+            workers: source.start_workers(),
+            tiles: tiles.collect(),
             source,
             track: TrackStream::new(blocks),
-            tiles,
             arriving: VecDeque::new(),
             grass_field: GrassField::default(),
             last_plan: None,
@@ -255,7 +281,47 @@ impl Streaming {
             late_tile_count: 0,
             sent_mesh_bytes: 0,
             longest_update: Cell::default(),
-        })
+        }
+    }
+
+    /// Goes on from another part of the same network. What both parts have stays as it is shown: it is
+    /// made the same from either, away from their edges.
+    pub fn follow(
+        &mut self,
+        surroundings: Surroundings,
+        terrain: &mut Terrain,
+        renderer: &mut Renderer,
+    ) {
+        let Surroundings {
+            source,
+            tiles,
+            blocks,
+        } = surroundings;
+        let tiles: BTreeSet<TileCoordinates> = tiles.into_iter().collect();
+        self.arriving
+            .retain(|arriving| tiles.contains(&arriving.tile));
+        let gone: Vec<TileCoordinates> = self
+            .tiles
+            .keys()
+            .filter(|tile| !tiles.contains(tile))
+            .copied()
+            .collect();
+        for tile in gone {
+            let state = &self.tiles[&tile];
+            if state.distant.is_some() || state.details.is_some() {
+                self.forget_tile(tile, terrain, renderer);
+            }
+            self.tiles.remove(&tile);
+        }
+        for tile in tiles {
+            self.tiles.entry(tile).or_default();
+        }
+        self.track.follow(blocks, renderer);
+        // Lets the threads of the last one finish what they are sending.
+        self.source.budget.set_unlimited(true);
+        self.workers = source.start_workers();
+        self.source = source;
+        self.last_plan = None;
     }
 
     /// For a loading screen: loads as fast as possible what a trip that starts anywhere between these

@@ -5,8 +5,9 @@ use std::collections::{HashMap, HashSet};
 use anyhow::{Context, ensure};
 use serde::{Deserialize, Serialize};
 
-use super::track::{SegmentId, TrackFile};
+use super::track::SegmentId;
 use super::{ContentFile, ensure_not_negative, from_ron};
+use crate::track::Track;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -103,18 +104,14 @@ impl StandingTrainEntry {
 
 impl YardFile {
     /// Checks the sidings against the segments of the track they are on.
-    pub fn validate_on(&self, track: &TrackFile) -> anyhow::Result<()> {
+    pub fn validate_on(&self, track: &Track) -> anyhow::Result<()> {
         for siding in &self.sidings {
-            let segment = track
-                .segments
-                .iter()
-                .find(|segment| segment.id == siding.segment)
-                .with_context(|| {
-                    format!(
-                        "siding {:?}: segment: expected a segment of the track, got {}",
-                        siding.name, siding.segment.0
-                    )
-                })?;
+            let segment = track.segment(siding.segment).with_context(|| {
+                format!(
+                    "siding {:?}: segment: expected a segment of the track, got {}",
+                    siding.name, siding.segment.0
+                )
+            })?;
             let segment_length = segment.length();
             ensure!(
                 siding.end_distance <= segment_length,

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use anyhow::Context;
+use anyhow::{Context, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::ai_driver::AiDriver;
@@ -117,7 +117,21 @@ impl World {
         world.contacts = saved.contacts;
         world.named_vehicle_count = saved.named_vehicle_count;
         world.returned_departures = saved.returned_departures;
-        world.signalling.restore(&world.track, saved.signalling)?;
+        // The area may not be the one of the save.
+        let track = Arc::clone(&world.track);
+        world.sort_trains(&track);
+        ensure!(
+            world
+                .sleeping_trains
+                .values()
+                .all(|train| !train.has_driver()),
+            "the train of the player is not on this track"
+        );
+        let mut signalling = saved.signalling;
+        if let Some(saved) = &mut signalling {
+            world.sort_signalling(saved, &track);
+        }
+        world.signalling.restore(&track, signalling)?;
         // After the signals: the pending searches need their sections.
         world.restore_traffic(saved.traffic)?;
         Ok(world)
