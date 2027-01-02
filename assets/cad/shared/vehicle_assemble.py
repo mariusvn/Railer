@@ -3,7 +3,8 @@
 blender --background --python vehicle_assemble.py -- PLAN.json MODEL.glb
 
 PLAN has `files`, the `unit.glb` of each painted unit and the `optimized.glb` of the fittings, and `nodes`: for each one its
-parent, its place and its parts. The finishes of a unit become one material, `<unit>_painted`. The fittings keep theirs.
+parent, its place and its parts: [source, is turned by half a turn], then a place in metres for what is there several times,
+such as a seat. The finishes of a unit become one material, `<unit>_painted`. The fittings keep theirs.
 """
 
 import json
@@ -41,10 +42,10 @@ for item in list(bpy.data.objects):
 def joined(name, parts):
     """One object. Each painted unit is one draw, and so is each plain finish."""
     geometry, materials = bmesh.new(), []
-    for source, is_turned in parts:
+    for source, is_turned, *place in parts:
         mesh, painted = sources[source]
         copy = mesh.copy()
-        copy.transform(TURNS[bool(is_turned)])
+        copy.transform(Matrix.Translation(place[0] if place else (0, 0, 0)) @ TURNS[bool(is_turned)])
         slots = []
         for material in copy.materials:
             kept = painted or material
@@ -67,7 +68,7 @@ def joined(name, parts):
 created = {}
 for name, node in plan["nodes"].items():
     for level in LEVELS:
-        item = joined(name + level, [(source + level, is_turned) for source, is_turned in node["parts"]])
+        item = joined(name + level, [(source + level, *others) for source, *others in node["parts"]])
         item.location = node["place"] if not level else (0, 0, 0)
         item.parent = created[name] if level else created.get(node["parent"])
         created[name + level] = item
