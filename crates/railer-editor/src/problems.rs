@@ -1,6 +1,6 @@
 //! What is probably wrong in a route. Computed on another thread after each change.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, mpsc};
 use std::thread;
 
@@ -8,7 +8,7 @@ use glam::{DQuat, DVec2, DVec3};
 use railer_sim::format::imported_scenery::rounded;
 use railer_sim::format::scenery::{GeneratedBuilding, ObjectHeight, PlacedObject};
 use railer_sim::format::structure::{Carried, Structure};
-use railer_sim::format::track::{NodeKind, SegmentEnd, SegmentId, StructureKind};
+use railer_sim::format::track::{Node, NodeKind, SegmentEnd, SegmentId, StructureKind};
 use railer_sim::track::TrackPose;
 use serde::Serialize;
 
@@ -219,6 +219,28 @@ struct Finder<'a> {
     layers: &'a Layers,
     survey: &'a Survey,
     problems: Vec<Problem>,
+}
+
+/// Those that a train can reach from a segment, whatever its turns back.
+fn connected_segments(nodes: &[Node], from: SegmentId) -> BTreeSet<SegmentId> {
+    let mut neighbours: BTreeMap<SegmentId, Vec<SegmentId>> = BTreeMap::new();
+    for node in nodes {
+        let ends = node.kind.segment_ends();
+        for &end in &ends {
+            let others = neighbours.entry(segment_of(end)).or_default();
+            others.extend(ends.iter().map(|&other| segment_of(other)));
+        }
+    }
+    let mut reached = BTreeSet::from([from]);
+    let mut waiting = vec![from];
+    while let Some(segment) = waiting.pop() {
+        for &next in neighbours.get(&segment).into_iter().flatten() {
+            if reached.insert(next) {
+                waiting.push(next);
+            }
+        }
+    }
+    reached
 }
 
 /// Consecutive samples where a value is over its limit.
@@ -452,6 +474,15 @@ impl Finder<'_> {
                     "{site} has tracks for wagons but none kept clear, where a locomotive runs round them"
                 );
                 found.push((Severity::Warning, siding, siding.start_distance, text));
+            }
+        }
+        // Trains go from any of them to any other one, by turning back if needed.
+        if let Some(first) = yard.sidings.first() {
+            let connected = connected_segments(&self.content.track.nodes, first.segment);
+            let apart = yard.sidings.iter();
+            for siding in apart.filter(|siding| !connected.contains(&siding.segment)) {
+                let text = format!("No track leads from {} to {}", first.name, siding.name);
+                found.push((Severity::Error, siding, siding.start_distance, text));
             }
         }
         let has_depot = yard

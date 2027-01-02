@@ -8,13 +8,15 @@ use glam::DVec2;
 use railer_import::laying::edit::{TURNOUTS, Turnout, insert_switch, join_segments};
 use railer_play::catalogue::load_consist_vehicles;
 use railer_sim::format::track::{
-    LayoutElement, NodeKind, Platform, SegmentEnd, SegmentId, Side, TrackFile,
+    LayoutElement, NodeKind, Platform, Segment, SegmentEnd, SegmentId, Side, Signal, SignalId,
+    SignalKind, SignalMount, TrackFile, TravelDirection,
 };
 use railer_sim::format::yard::{Siding, SidingId, YardFile};
 use serde::{Deserialize, Serialize};
 
 use super::commands::remove_segment;
 use super::document::RouteContent;
+use super::signals::{Network, leaving_by};
 use super::survey::{Survey, plan};
 
 /// Between the middles of two tracks of a yard, and from the line to the first one, in metres.
@@ -32,6 +34,8 @@ const SHORTEST_TRACK: f64 = 20.0;
 const LONGEST_TRACK: f64 = 2000.0;
 /// From a new track to a yard or to a station whose name it takes, in metres.
 const LARGEST_SITE_DISTANCE: f64 = 3000.0;
+/// From a stop signal of the line to the first switch of a new yard, in metres.
+const SIGNAL_DISTANCE: f64 = 30.0;
 const USUAL_SITE: &str = "Yard";
 /// Between two trains that stand on the same track, in metres.
 const TRAIN_MARGIN: f64 = 5.0;
@@ -593,6 +597,83 @@ fn ensure_straight(track: &TrackFile, plan: &YardPlan, needed: f64) -> anyhow::R
         "the yard needs the same gradient all along, and it goes from {gentlest:.1} to {steepest:.1} ‰ there"
     );
     Ok(())
+}
+
+/// On a route with signals: a shunting signal where each track joins the next switch, and a stop signal on
+/// the line before the yard, unless one is there already. `sidings` were just built, like the nodes after
+/// `last_node`.
+pub(super) fn add_signals(track: &mut TrackFile, sidings: &[Siding], last_node: u32) {
+    if track.signals.is_empty() {
+        return;
+    }
+    let mut next_id = track.signals.iter().map(|signal| signal.id.0).max();
+    let mut add = |track: &mut TrackFile, kind, name: String, segment, distance, direction| {
+        let id = next_id.map_or(1, |last| last + 1);
+        next_id = Some(id);
+        track.signals.push(Signal {
+            id: SignalId(id),
+            name,
+            kind,
+            segment,
+            distance: rounded_distance(distance),
+            direction,
+            mount: SignalMount::Left,
+            shows_reduced_speed: None,
+        });
+    };
+    let leads_to_switch = |track: &TrackFile, end: SegmentEnd| {
+        track.nodes.iter().any(|node| {
+            matches!(node.kind, NodeKind::Switch { .. }) && node.kind.segment_ends().contains(&end)
+        })
+    };
+    for siding in sidings {
+        let place = siding.name.rsplit(' ').next().unwrap_or_default();
+        let ends = [
+            (
+                SegmentEnd::Start(siding.segment),
+                siding.start_distance,
+                TravelDirection::Backward,
+                "",
+            ),
+            (
+                SegmentEnd::End(siding.segment),
+                siding.end_distance,
+                TravelDirection::Forward,
+                "b",
+            ),
+        ];
+        for (end, distance, direction, suffix) in ends {
+            // The last track goes on without a switch of its own, as far as the one before.
+            let is_dead_end = track
+                .nodes
+                .iter()
+                .any(|node| node.kind == NodeKind::TrackEnd(end));
+            if leads_to_switch(track, end) || !is_dead_end {
+                let name = format!("Cv{place}{suffix}");
+                let kind = SignalKind::Shunting;
+                add(track, kind, name, siding.segment, distance, direction);
+            }
+        }
+    }
+    let unprotected = Network::new(track).unprotected_switches();
+    for (_, end) in unprotected
+        .into_iter()
+        .filter(|(node, _)| node.0 > last_node)
+    {
+        let (segment, direction) = leaving_by(end);
+        let mut segments = track.segments.iter();
+        let Some(length) = segments.find(|one| one.id == segment).map(Segment::length) else {
+            continue;
+        };
+        if length > 2.0 * SIGNAL_DISTANCE {
+            let distance = match direction {
+                TravelDirection::Forward => length - SIGNAL_DISTANCE,
+                TravelDirection::Backward => SIGNAL_DISTANCE,
+            };
+            let kind = SignalKind::ProtectedStop;
+            add(track, kind, String::new(), segment, distance, direction);
+        }
+    }
 }
 
 /// Registers the tracks that were just built. In a yard for wagons open at both ends, the first one is

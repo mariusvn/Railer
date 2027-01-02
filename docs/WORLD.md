@@ -44,7 +44,7 @@ How trips, traffic, coupling, saves and missions work together. All of it is in 
 - It goes before the trains due later on its way, which wait for it. One that holds its way already goes first.
 - Two trainsets that look opposite ways cannot be coupled.
 - `yard.ron` names the sidings of a route and the wagons that stand there. Every siding must lead to all the others, with turns back on the way.
-- The **Yards** function of the editor (F10) writes that file. A track is for wagons, a depot, or kept clear. The Yard tool lays several parallel tracks beside a straight one, 5 m apart, with switches of 150 m, open at one or both ends: `railer-editor/src/yards.rs`. In a yard for wagons open at both ends, the first track is kept clear. Sidings follow every change of the track, and a cut makes two of one. On a curve, start the yard from a straight track that leaves the line with the Switch tool.
+- The **Yards** function of the editor (F10) writes that file. A track is for wagons, a depot, or kept clear. The Yard tool lays several parallel tracks beside a straight one, 5 m apart, with switches of 150 m, open at one or both ends: `railer-editor/src/yards.rs`. In a yard for wagons open at both ends, the first track is kept clear. On a route with signals, a shunting signal stands at both ends of each track, and a stop signal on the line before the yard when none is there. Sidings follow every change of the track, and a cut makes two of one. On a curve, start the yard from a straight track that leaves the line with the Switch tool.
 
 ## Missions
 

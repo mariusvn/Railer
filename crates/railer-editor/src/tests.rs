@@ -897,6 +897,14 @@ fn a_yard_is_built_and_follows_its_track() {
     let line = editor.content().track.segments.last().unwrap();
     let (line, line_length) = (line.id, line.length());
     let empty = text(&editor);
+    let track_faults = |editor: &mut Editor| -> Vec<String> {
+        let texts = editor.find_problems().iter().map(|one| one.text.clone());
+        texts
+            .filter(|text| text.contains("connected") || text.contains("No signal protects"))
+            .collect()
+    };
+    // Those of the test route itself.
+    let known_faults = track_faults(&mut editor);
     for (is_forward, is_open_at_both_ends) in
         [(true, true), (false, true), (true, false), (false, false)]
     {
@@ -939,8 +947,7 @@ fn a_yard_is_built_and_follows_its_track() {
                 assert!((beside - 5.0 * (index + 1) as f64).abs() < 0.01, "{beside}");
             }
         }
-        let has_gap = (editor.find_problems().iter()).any(|one| one.text.contains("connected"));
-        assert!(!has_gap);
+        assert_eq!(track_faults(&mut editor), known_faults);
         editor.undo().unwrap();
         assert_eq!(text(&editor), empty);
     }

@@ -336,8 +336,8 @@ pub enum EditCommand {
         #[serde(default)]
         name: Option<String>,
     },
-    /// Lays several parallel tracks that leave a straight one, with their switches, and makes sidings of
-    /// them.
+    /// Lays several parallel tracks that leave a straight one, with their switches, and their signals when
+    /// the route has any, and makes sidings of them.
     BuildYard {
         segment: SegmentId,
         /// Of the first switch.
@@ -1024,6 +1024,8 @@ impl EditCommand {
                     length: *length,
                     is_open_at_both_ends: *is_open_at_both_ends,
                 };
+                let nodes = content.track.nodes.iter();
+                let last_node = nodes.map(|node| node.id.0).max().unwrap_or(0);
                 let mut tracks = Vec::new();
                 edit_track(content, |known_track| {
                     let track;
@@ -1033,6 +1035,9 @@ impl EditCommand {
                 let yard = Arc::make_mut(&mut content.yard);
                 let sidings =
                     yards::register_yard(yard, &site, *usage, *is_open_at_both_ends, &tracks);
+                let first = yard.sidings.len() - sidings.len();
+                let track = Arc::make_mut(&mut content.track);
+                yards::add_signals(track, &yard.sidings[first..], last_node);
                 outcome
                     .created
                     .extend(sidings.into_iter().map(ElementId::Siding));

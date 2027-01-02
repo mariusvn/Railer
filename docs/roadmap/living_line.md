@@ -52,7 +52,7 @@ To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the model
 
 ## Not done, or not checked
 
-- The editor does not check that every yard track leads to all the others, which contracts need.
+- The editor tells when a yard track is not connected to the others, but not when a turn back is too short for a train.
 
 - Never seen on the real line: its roads, bridges and stations are not in this environment. To look at first:
   cars on the road bridges, and roads wrongly left empty.
