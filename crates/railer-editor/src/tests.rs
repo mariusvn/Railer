@@ -1015,3 +1015,32 @@ fn a_yard_is_built_and_follows_its_track() {
     editor.save(false).unwrap();
     assert_eq!(std::fs::read_to_string(&yard_path).unwrap(), commented);
 }
+
+#[test]
+fn a_yard_is_not_laid_on_another_track() {
+    let folders = TemporaryFolders::new("double_track");
+    let mut editor = saved_editor(&folders);
+    for east in [504.0, 500.0] {
+        let points = vec![[east, 0.0], [east, 1500.0]];
+        editor
+            .apply(&request(vec![EditCommand::DrawTrack { points }]))
+            .unwrap();
+    }
+    let line = editor.content().track.segments.last().unwrap().id;
+    let mut build = |side: Side| {
+        editor.apply(&request(vec![EditCommand::BuildYard {
+            segment: line,
+            distance: 100.0,
+            is_forward: true,
+            side,
+            track_count: 2,
+            length: 100.0,
+            is_open_at_both_ends: false,
+            usage: SidingUse::Depot,
+            site: None,
+        }]))
+    };
+    let refusal = format!("{:#}", build(Side::Right).unwrap_err());
+    assert!(refusal.contains("another track"), "{refusal}");
+    build(Side::Left).unwrap();
+}

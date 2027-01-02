@@ -3,15 +3,17 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
 
-use anyhow::{Context, ensure};
+use anyhow::{Context, bail, ensure};
 use glam::DVec2;
 use railer_import::laying::edit::{TURNOUTS, Turnout, insert_switch, join_segments};
 use railer_play::catalogue::load_consist_vehicles;
+use railer_scenery::platform_mesh::{BesideTrack, TrackChords};
 use railer_sim::format::track::{
     LayoutElement, NodeKind, Platform, Segment, SegmentEnd, SegmentId, Side, Signal, SignalId,
     SignalKind, SignalMount, TrackFile, TravelDirection,
 };
 use railer_sim::format::yard::{Siding, SidingId, YardFile};
+use railer_sim::track::Track;
 use serde::{Deserialize, Serialize};
 
 use super::commands::remove_segment;
@@ -34,6 +36,11 @@ const SHORTEST_TRACK: f64 = 20.0;
 const LONGEST_TRACK: f64 = 2000.0;
 /// From a new track to a yard or to a station whose name it takes, in metres.
 const LARGEST_SITE_DISTANCE: f64 = 3000.0;
+/// Metres between the axes of a new track and of one that was there.
+const LEAST_TRACK_GAP: f64 = 3.4;
+/// Metres between two tracks where one goes over the other.
+const LEAST_HEADROOM: f64 = 5.0;
+const CLEARANCE_STEP: f64 = 5.0;
 /// From a stop signal of the line to the first switch of a new yard, in metres.
 const SIGNAL_DISTANCE: f64 = 30.0;
 const USUAL_SITE: &str = "Yard";
@@ -478,6 +485,8 @@ pub(super) fn build_yard(
         side,
         ..
     } = *plan;
+    ensure_no_platform(track, plan, shape.total_length)?;
+    let before = track;
     let end = if plan.is_open_at_both_ends {
         shape.total_length / 2.0
     } else {
@@ -521,7 +530,76 @@ pub(super) fn build_yard(
             })
         })
         .collect::<anyhow::Result<_>>()?;
+    ensure_clear_of_tracks(before, &track, plan)?;
     Ok((track, tracks))
+}
+
+/// Of the line, on the side of the yard.
+fn ensure_no_platform(track: &TrackFile, plan: &YardPlan, length: f64) -> anyhow::Result<()> {
+    let (side, start, end) = if plan.is_forward {
+        (plan.side, plan.distance, plan.distance + length)
+    } else {
+        (plan.side.opposite(), plan.distance - length, plan.distance)
+    };
+    let platform = track.platforms.iter().find(|platform| {
+        platform.segment == plan.segment
+            && platform.side == side
+            && platform.start_distance < end
+            && platform.end_distance > start
+    });
+    if let Some(platform) = platform {
+        bail!(
+            "the yard would go through platform {} of {}: choose the other side",
+            platform.track,
+            platform.station
+        );
+    }
+    Ok(())
+}
+
+/// `after` is `before` with the yard.
+fn ensure_clear_of_tracks(
+    before: &TrackFile,
+    after: &TrackFile,
+    plan: &YardPlan,
+) -> anyhow::Result<()> {
+    // A route that has other faults is not refused here for them.
+    let (Ok(known), Ok(track)) = (Track::new(before), Track::new(after)) else {
+        return Ok(());
+    };
+    let chords = TrackChords::new(&known);
+    let switch = known
+        .segment(plan.segment)
+        .context("the line is missing")?
+        .pose_at(plan.distance)
+        .position;
+    let changed = after
+        .segments
+        .iter()
+        .filter(|segment| !before.segments.contains(segment));
+    for segment in changed.filter_map(|segment| track.segment(segment.id)) {
+        let count = (segment.length() / CLEARANCE_STEP).ceil().max(1.0) as usize;
+        for index in 0..=count {
+            let place = segment.pose_at(segment.length() * index as f64 / count as f64);
+            let place = place.position;
+            let beside = chords.tracks_beside(&known, place, LEAST_TRACK_GAP);
+            // The line itself, cut by the switches.
+            let is_line = |one: &BesideTrack| one.segment == plan.segment && one.offset.abs() < 0.5;
+            if beside.iter().any(is_line) {
+                continue;
+            }
+            let is_taken = beside.iter().any(|one| {
+                let height = one.pose.position.y - place.y;
+                one.segment != plan.segment && height.abs() < LEAST_HEADROOM
+            });
+            ensure!(
+                !is_taken,
+                "the yard would lie on another track, {:.0} m after its first switch: choose the other side",
+                place.distance(switch)
+            );
+        }
+    }
+    Ok(())
 }
 
 /// The one that leaves the line at the switch made by a cut of `segment`, which kept the start of it.
