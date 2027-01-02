@@ -1,7 +1,7 @@
 # The living line: passengers and road traffic
 
-Work site opened on 2027-01-02, on the branch `claude/zen-bohr-ay32cv` (the environment imposed this name in
-place of `living-line`). Enough to go on after an interruption.
+Made on 2027-01-02, and all in `main`. How it works: [WORLD.md](../WORLD.md#passengers-and-cars). Here are the reasons, what is
+left, and the problems met.
 
 ## State
 
@@ -10,14 +10,14 @@ place of `living-line`). Enough to go on after an interruption.
 | Conversion of the persons | Done: `assets/people/build_people.py`, 22 passengers, 2 yard workers, 30 gestures |
 | Skeletal animation in the renderer | Done: `people.rs`, `renderer/people_drawer.rs`, `shaders/people.wgsl`. Seen in the game on a platform |
 | Crowd on the platforms | Done: `railer-play/src/passengers/`. Seen by day and at dusk |
-| Boarding, alighting, seats | Done for the Z 27500, and on the polish branch for the Corail B11tu and A10tu, the Z 7300 and the Z 56300: `saloons` in their `vehicle.ron`. Seen with its doors open |
+| Boarding, alighting, seats | Done for the Z 27500, the Corail B11tu and A10tu, the Z 7300 and the Z 56300: `saloons` in their `vehicle.ron`. Passengers seen on the seats of all of them |
 | Conversion of the cars | Done: `assets/cars/build_cars.py`, 4 vehicles |
 | Road traffic, level crossings | Done: `railer-play/src/road_traffic/`. Seen on `test_crossing`, with a closed crossing |
-| Polish | On the branch `claude/zen-bohr-ay32cv-polish`: benches, telephones, pairs, late ones, own paces, clothes of other colours. Seen in the game, except a late one who runs |
-| Luggage, umbrellas, parked cars, flowers, plane trees | Done on the polish branch, and seen in the game. The plants have to be built again for the bark: see `assets/plants/README.md` |
-| Seasons of the grass, the vines and the planes | Done on the polish branch, and seen in the four seasons on `test_route` |
-| Yard workers | Done on the polish branch: `railer-play/src/yard_staff.rs`. Seen on `test_yard`, walking and standing. Seen too while they greet a train, like a child on a platform |
-| Yards in the editor | Done on the polish branch: F10, `railer-editor/src/yards.rs`. Built, saved, then seen in a trip with its wagons and signs |
+| Polish | Done: benches, telephones, pairs, late ones, own paces, clothes of other colours. Seen in the game, except a late one who runs |
+| Luggage, umbrellas, parked cars, flowers, plane trees | Done, and seen in the game. The plants have to be built again for the bark: see `assets/plants/README.md` |
+| Seasons of the grass, the vines and the planes | Done, and seen in the four seasons on `test_route` |
+| Yard workers | Done: `railer-play/src/yard_staff.rs`. Seen on `test_yard`, walking and standing. Seen too while they greet a train, like a child on a platform |
+| Yards in the editor | Done: F10, `railer-editor/src/yards.rs`. Built, saved, then seen in a trip with its wagons and signs |
 
 To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the models, then `/people`, `/cars` and
 `test_crossing` in the control API.
@@ -58,12 +58,12 @@ To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the model
 ## Not done, or not checked
 
 - On the real line, a simulation without images had trains of four kinds stop at each of its 105 platforms: people get
-  on and off at all of them, and nobody gets stuck. Eight of its stations were seen with their
-  passengers, by day and by night, on a flat ground, and two hours of dense traffic ran without an error or more memory: the roads, bridges, models of stations and photos of the line are not in this environment. To look at first:
-  cars on the road bridges, and roads wrongly left empty.
+  on and off at all of them, and nobody gets stuck. Two hours of dense traffic ran without an error or more memory. With
+  the real ground and models, only Montpellier and Narbonne were looked at. To look at first elsewhere: cars on the
+  road bridges, and roads wrongly left empty.
 - Passengers have no umbrella in the hand that pulls a suitcase, and luggage is out of sight inside the trains.
-- The `saloons` of the Corail coaches, the Z 7300 and the Z 56300 come from the layouts of their CAD scripts. Look at
-  them once in the game. The couchettes have none: nobody can sit under their berths. In the Z 56300, people do not go
+- The `saloons` of the Corail coaches, the Z 7300 and the Z 56300 come from the layouts of their CAD scripts. Nobody
+  looked at how people get on and off there, only at those who sit. The couchettes have none: nobody can sit under their berths. In the Z 56300, people do not go
   from one car to the next, and the aisle of the upper floor of the rear car goes down its stairs: those who sit in its
   last two rows walk through the stairwell.
 - Who turns on the spot takes the steps of a slow walk, for want of an animation of its own.
@@ -91,7 +91,8 @@ To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the model
   the doors open. Two causes. The height of each piece of road went through every triangle of the stations and walls
   around: `FloorIndex` now gives those below the road. And `find_way` tried a straight line to every cell left, from
   each corner: it now starts from the farthest one and gives up as soon as a line costs too much, for the same ways.
-  The worst image is then 27 ms at 300 km/h, and 14 ms when the doors open. Parked cars, yard workers, the filling of platforms and trains, and the steps of the
-  cars were never above 1.1 ms. What is left of `find_way`, up to 46 ms in a tick when many get off, is on the thread of the passengers.
+  The worst image is then 26 ms at 300 km/h, and 14 ms when the doors open. Parked cars, yard workers, the filling of
+  platforms and trains, and the steps of the cars were never above 1.1 ms. What is left of `find_way`, up to 46 ms in a
+  tick when many get off, is on the thread of the passengers.
 - To measure the cost on the graphics card: `cargo run --release -p railer -- --control`, stop at a busy platform, then
   `python tools/measure_life.py`. Each image is measured by `/fast_run`.

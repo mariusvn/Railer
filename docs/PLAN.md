@@ -2,7 +2,7 @@
 
 Train simulator in Rust with a homemade engine, on a real line in Occitanie. Its **career** mixes Derail Valley and Train Sim World: shunting by hand in the yards, then speed on a real line.
 
-**Where it is, on 2026-12-31.** The simulator is there: 304 km from Avignon to Port-Bou, signals, traffic, coupling, saves and missions. A first career was written, driven by the user, and found to be mostly waiting. The [new one](#career), by hand, replaces it and waits for their drive. What is left is in [ROADMAP.md](ROADMAP.md).
+**Where it is, on 2027-01-02.** The simulator is there: 304 km from Avignon to Port-Bou, signals, traffic, coupling, saves and missions, seven trains to drive, passengers and road traffic. A first career was found to be mostly waiting. The [new one](#career), by hand, replaces it, and already runs on a part of the [network](#network) at a time. What is left is in [ROADMAP.md](ROADMAP.md).
 
 | Stage | State |
 |---|---|
@@ -12,7 +12,9 @@ Train simulator in Rust with a homemade engine, on a real line in Occitanie. Its
 | 9. AI traffic | Done, but for a drive by the user, see [WORLD.md](WORLD.md) |
 | 10. Coupling, saves, missions | Done, but for a drive by the user, see [WORLD.md](WORLD.md) |
 | 11. [Career](#career) by hand | Written, but for a drive by the user and the tweaks that follow |
-| 12. Other rolling stock | To do, beside the career |
+| 12. Other [rolling stock](#rolling-stock) | Done: seven trains, the Corail coaches and ten wagons. Prices and pay by seat are left |
+| 13. Passengers, road traffic, yard workers, seasons | Done, see [WORLD.md](WORLD.md#passengers-and-cars) |
+| 14. [Network](#network) | Done for the career. Left: free drive, then the editor and the content packs by region |
 
 ## Decisions
 
@@ -74,7 +76,7 @@ The rest needs no rule of its own: two contracts make the order of the wagons a 
 
 Take one or several contracts, make up the train in the yard, set the way, drive the line, sort the wagons at the other end, hand the contracts in, get paid, buy.
 
-A new company starts with a lent train, ready at Montpellier Saint-Roch, to bring to Nîmes: the player sees the line first, then boards their own locomotive at the depot. The trip ends at a platform, since entering the depot from there needs a turn back. Until the small locomotive is modelled, the BB 26000 stands in for it.
+A new company starts with a lent train, ready at Montpellier Saint-Roch, to bring to Nîmes: the player sees the line first, then boards their own locomotive at the depot. The trip ends at a platform, since entering the depot from there needs a turn back. That first locomotive is a BB 26000, chosen before the BB 63500 was modelled.
 
 ### Switches
 
@@ -299,7 +301,7 @@ Trains are as detailed as possible, the cab above all: about 919,000 triangles f
 
 **Ordinary bridges, level crossings, walls, tunnels and their mouths.** Generated when the route loads, from the `structure` of an object in `scenery.ron`: a few sizes, the angle of each end, a style. `railer-scenery/src/structures` builds them. An object without a structure keeps its model, and where nothing is placed nothing is generated: a landmark always wins. A tunnel is drawn by dragging along the track: its points give its width, height and middle, and its ends join the lining of the mouths near them. In the editor, the Structure tool fits one to the road and the tracks under the pointer, and "Missing structures" lists those of a whole route, away from the models already placed; `propose_structures` does the same from a terminal. `draw_structures` makes pictures of them without the game.
 
-**Platforms.** They are generated along the track, and so is their furniture: lamp posts, signs with the name of the station, benches and so on follow fixed rules and avoid the models and the buildings around them. `is_furnished: false` in `track.ron` leaves a platform bare, for an author who places everything by hand.
+**Platforms.** They are generated along the track, and so is their furniture: lamp posts, signs with the name of the station, benches and so on follow fixed rules and avoid the models and the buildings around them. `is_furnished: false` on the platform, in the file of the track, leaves a platform bare, for an author who places everything by hand.
 
 ## Architecture
 
@@ -316,7 +318,7 @@ The game itself, each crate using only those above it. They are small so that a 
 
 - `railer-scenery`: ground, plants, buildings and track, computed on the processor as tiles and meshes.
 - `railer-renderer`: the renderer, its shaders, and the scene it draws.
-- `railer-play`: a trip without its screens: train, train modules, cameras, keys, settings, streaming.
+- `railer-play`: a trip without its screens: train, train modules, passengers, road traffic, cameras, keys, settings, streaming.
 - `railer-audio`: sounds.
 - `railer-editor`: core of the route editor.
 - `railer-game`: `GameState`, and everything that can be asked of it: cab, driving, photo mode, loading, opening the editor.
@@ -374,7 +376,7 @@ The game opens a small local HTTP API, so that Claude or a script can launch it,
 ```
 content/                              in git
   routes/<route>/route.ron            name, projection, sources and their licences
-  routes/<route>/track.ron            layout, profile, switches, speeds, signals
+  routes/<route>/track.ron            layout, profile, switches, speeds, signals. A long route has none, see its squares
   routes/<route>/scenery.ron          placed objects, buildings and vegetation areas the author changed
   routes/<route>/services.ron         services: trains, stations in order, frequency and busy hours
   routes/<route>/yard.ron             named tracks, those to run round, and the wagons that stand there
@@ -521,8 +523,7 @@ No Git LFS: the downloads of other people would count against our quota.
 | Damage feels unfair | Every loss is shown when it happens, with its cause. Thresholds in one table |
 | Two ways to run the world, career and free drive | One switch in the signals. Trains, physics, coupling and saves are shared |
 | The career piles up conditions and special cases | Five rules, and one question before adding anything: does it combine with what exists? |
-| Too few trains to buy | The first version sells what is modelled. The small locomotive comes first |
-| Work that the updates of the line destroy | The file of the company does not depend on the track |
+| Work that the updates of the line destroy | The file of the company does not depend on the track, and its world only on the track under and ahead of its trains |
 | Rights on trains, liveries and stations | Neutral livery, no logo, permission requests before publication |
 | Technical data or sounds that cannot be found | Data sheet written before the model, estimated values flagged |
 | Signals and curves date from 2018 | Cross-check with OSM, aerial photos and site visits |

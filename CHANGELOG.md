@@ -51,6 +51,7 @@ Companies and saves of 0.1.0 cannot be read.
 - The career only loads the part of the line around the player, and goes on with the next one without a pause. Wagons and locomotives far away wait as they were left.
 - Map of a company: whole network with its largest stations, search by name, contracts marked from far, distances, offers from the nearest. Switches are thrown however far they are.
 - A long route is cut into squares on the disk, the first step towards a network. The editor only writes the files that changed.
+- Resizing the window while a route loads no longer stops the game.
 
 ## 0.1.0 - 2026-12-31
 

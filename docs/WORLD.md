@@ -114,4 +114,4 @@ On 2026-12-31, from 5:00 to 21:00 without breakdowns: 1,419 stops, 16 departures
 - From tracks 2 and A of Avignon to the south, a train runs about 17 km against the usual direction before it can cross over. To compare with the real tracks.
 - Track 457 of the depot of Nîmes cannot be reached: its switch opens on a stub of 7 m.
 - "Restart trip" goes back to the first trip.
-- Never checked: by ear, the sounds of other trains and of coupling. With a gamepad or a mouse, most of the new actions. A WASM train in a save, nor a save on `avignon_narbonne`.
+- Never checked: by ear, the sounds of other trains and of coupling. With a gamepad or a mouse, most of the new actions. A WASM train in a save, nor a save of the free drive on `avignon_narbonne`.
