@@ -22,6 +22,19 @@ const WAKE_RANGE: f32 = 70.0;
 
 const GREEN_BLADE = vec3<f32>(0.075, 0.115, 0.03);
 const DRY_BLADE = vec3<f32>(0.34, 0.27, 0.14);
+// Spots of a few metres where grass is more russet, or more grey.
+const RUSSET_TONE = vec3<f32>(1.16, 0.97, 0.78);
+const GREY_TONE = vec3<f32>(0.88, 1.0, 1.1);
+// Poppy, mustard, wild carrot and mallow. In the order of `Flower` in vegetation/grass.rs.
+const FLOWER_COLORS = array<vec3<f32>, 4>(
+    vec3<f32>(0.42, 0.018, 0.008),
+    vec3<f32>(0.5, 0.34, 0.015),
+    vec3<f32>(0.6, 0.58, 0.48),
+    vec3<f32>(0.24, 0.085, 0.27),
+);
+// Metres: half the height of a flower, and its width.
+const FLOWER_REACH: f32 = 0.022;
+const FLOWER_WIDTH: f32 = 0.042;
 
 struct GrassBlade {
     root: vec2<f32>,
@@ -65,6 +78,14 @@ fn grass_push(foot: vec3<f32>, seconds_ago: f32, travel: vec2<f32>, view_distanc
             * (1.0 - smoothstep(WAKE_RANGE * 0.6, WAKE_RANGE, view_distance));
     }
     return push;
+}
+
+// From -1 to 1, the same at every visit of the place.
+fn tone_at(foot: vec2<f32>) -> f32 {
+    let place = (foot + vegetation.camera_offset) * (FULL_TURN / GUST_PERIOD);
+    return 0.45 * sin(dot(place, vec2<f32>(61.0, 37.0)))
+        + 0.3 * sin(dot(place, vec2<f32>(-83.0, 109.0)) + 1.7)
+        + 0.25 * sin(dot(place, vec2<f32>(211.0, -157.0)) + 0.6);
 }
 
 // Of a place along the blade, from its root. `lean` is already turned.
@@ -127,9 +148,17 @@ fn vertex_grass(
     let root = turn * blade.root;
     let lean = turn * blade.lean;
 
-    // The ear of a stem is in its last part.
+    let full_height = tuft.x * LARGEST_HEIGHT * blade.height;
+    let flower = instance.w >> 24u;
+    let has_flower = is_stem && flower > 0u;
+
+    // The ear of a stem, or its flower, is in its last part.
     var progress = f32(row) / f32(segments);
-    if is_stem && row > 0u {
+    // The coarser levels have no point to spare for the stem of a flower: nobody sees it from there.
+    let has_stalk = segments > 2u;
+    if has_flower && (row > 0u || !has_stalk) {
+        progress = 1.0 - min(f32(segments - row) * FLOWER_REACH / max(full_height, 0.05), 0.5);
+    } else if is_stem && row > 0u {
         progress = 1.0 - (1.0 - progress) * 0.39;
     }
     var profile = 1.0 - 0.35 * progress;
@@ -145,7 +174,6 @@ fn vertex_grass(
         detail_distance(foot + vegetation.camera_movement, vegetation.detail_metric);
     let grown = grown_share(detail_metres, tuft.y, blade.threshold, level);
     let previous_grown = grown_share(previous_detail_metres, tuft.y, blade.threshold, level);
-    let full_height = tuft.x * LARGEST_HEIGHT * blade.height;
     let push = grass_push(foot, 0.0, vegetation.gust_travel, view_distance);
     let previous_push =
         grass_push(foot, vegetation.elapsed, vegetation.previous_gust_travel, view_distance);
@@ -166,7 +194,12 @@ fn vertex_grass(
     // camera, but not all in the same way.
     let pixel_size =
         2.0 * tan(frame.vertical_field_of_view * 0.5) * view_distance / frame.resolution.y;
-    let width = max(blade.width * profile * (1.0 + detail_metres / 18.0), pixel_size * 1.1);
+    var own_width = blade.width * profile;
+    let is_petal = has_flower && (row + 1u >= segments || !has_stalk);
+    if has_flower && row + 1u == segments {
+        own_width = FLOWER_WIDTH;
+    }
+    let width = max(own_width * (1.0 + detail_metres / 18.0), pixel_size * 1.1);
     let towards_side = normalize(vec3<f32>(foot.z + 0.0001, 0.0, -foot.x));
     let own_side = normalize(vec3<f32>(-lean.y + 0.0001, 0.0, lean.x));
     let across = normalize(
@@ -186,9 +219,18 @@ fn vertex_grass(
     let brightness = clamp(luminance_of(tint) / luminance_of(own_color), 0.5, 1.8);
     own_color *= mix(1.0, brightness, 0.6);
     var color = mix(own_color, tint, mix(0.25, 1.0, melting));
+    let tone = tone_at(foot.xz);
+    color *= mix(vec3<f32>(1.0), select(GREY_TONE, RUSSET_TONE, tone > 0.0), abs(tone));
+    // Bent blades show their paler side: the gusts run over the meadow.
+    color *= 1.0 + 0.3 * saturate(length(push)) * progress;
     // Less light reaches the foot of the tuft.
     let shade = (0.45 + 0.65 * progress) * (0.85 + 0.3 * blade.threshold);
     color *= mix(shade, 1.0, melting);
+    if is_petal {
+        // From afar, the meadow keeps some of it.
+        let petals = FLOWER_COLORS[min(flower, 4u) - 1u] * (0.8 + 0.4 * blade.threshold);
+        color = mix(petals, color, 0.6 * melting);
+    }
 
     var fragment: GrassFragment;
     fragment.position = frame.jittered_view_projection * vec4<f32>(steady + point, 1.0);
@@ -198,7 +240,9 @@ fn vertex_grass(
     // Close to that of the ground, so that a meadow is lit as a whole and not blade by blade.
     let ground_normal = vec3<f32>(-ground_slope.x, 1.0, -ground_slope.y);
     let tilt = lean * 0.45 * (1.0 - melting);
-    fragment.normal = normalize(ground_normal + vec3<f32>(tilt.x, 0.0, tilt.y));
+    // Each blade is round.
+    let roundness = across * (side * 0.4 * (1.0 - melting));
+    fragment.normal = normalize(ground_normal + vec3<f32>(tilt.x, 0.0, tilt.y) + roundness);
     fragment.color = vec4<f32>(color, GRASS_TRANSMISSION * (1.0 - melting));
     fragment.previous_position =
         (frame.previous_view_projection * vec4<f32>(steady + previous_point, 1.0)).xyw;

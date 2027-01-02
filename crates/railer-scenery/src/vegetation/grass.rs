@@ -131,7 +131,8 @@ pub struct GrassInstance {
     pub shape: u8,
     /// Square roots of the linear colour of the ground.
     pub tint: [u8; 3],
-    pub padding: u8,
+    /// What its stems carry: 0 for ears, then the kinds of `Flower`.
+    pub flower: u8,
 }
 
 /// Counted in patches of its level from the origin of the route.
@@ -272,6 +273,38 @@ fn clustered(density: f32, position: DVec2) -> f32 {
         * smooth_step(0.0, 0.12, density)
 }
 
+/// Of the stems of a tuft. Must match `FLOWER_COLORS` in shaders/grass.wgsl, from 1.
+#[derive(Clone, Copy)]
+enum Flower {
+    Poppy = 1,
+    Mustard,
+    Carrot,
+    Mallow,
+}
+
+/// Flowers gather in spots of a few metres, one kind beside another. Poppies like the edges: of the gravel
+/// along the track, and of the fields.
+fn flower_at(position: DVec2, dryness: f32, is_at_edge: bool, chance: f64) -> u8 {
+    const SPOT_SIZE: f64 = 9.0;
+    let most_common = [
+        (Flower::Poppy, if is_at_edge { 0.56 } else { 0.7 }),
+        (Flower::Mustard, 0.68),
+        (Flower::Carrot, 0.66),
+        (Flower::Mallow, 0.72),
+    ];
+    let drought = f64::from(smooth_step(0.7, 1.0, dryness));
+    for (flower, threshold) in most_common {
+        let seed = 30 + flower as i64;
+        let spot = smooth_noise(position, SPOT_SIZE, seed) * 0.8
+            + smooth_noise(position, SPOT_SIZE / 4.0, seed) * 0.2;
+        let share = smooth_step(threshold as f32, threshold as f32 + 0.2, spot as f32);
+        if chance < f64::from(share) * 0.35 * (1.0 - 0.6 * drought) {
+            return flower as u8;
+        }
+    }
+    0
+}
+
 /// The first shape whose limit is above `value`.
 fn shape_among(shapes: [(u8, f64); 2], last: u8, value: f64) -> u8 {
     shapes
@@ -381,6 +414,26 @@ pub fn grow_patch(patch: PatchCoordinates, ground: &Arc<TileGrass>) -> GrassPatc
                 (dryness, shape, size)
             }
         };
+        // From values of its own, so that flowers change nothing else.
+        let place = [patch.east, patch.south].map(i64::from);
+        let mut flower_random = RandomValues::new(hash([
+            place[0],
+            place[1],
+            index as i64,
+            50 + patch.level as i64,
+        ]));
+        let is_stubble = matches!(crop, Some((STUBBLE, ..)));
+        // Few of them in a sown field.
+        let crop_share = if crop.is_some() { 6.0 } else { 1.0 };
+        let flower = if is_stubble {
+            0
+        } else {
+            let is_at_edge = crop.is_some() || track_distance < 12.0;
+            let flower_draw = flower_random.draw() * crop_share;
+            flower_at(position, dryness, is_at_edge, flower_draw)
+        };
+        // Several stems.
+        let shape = if flower > 0 { OATS } else { shape };
         let slope = ground.slope_at(in_tile);
         let to_byte = |share: f32| (share.clamp(0.0, 1.0) * 255.0).round() as u8;
         let tint = ground.tint_at(in_tile);
@@ -401,7 +454,7 @@ pub fn grow_patch(patch: PatchCoordinates, ground: &Arc<TileGrass>) -> GrassPatc
                 tint: tint
                     .to_array()
                     .map(|channel| to_byte(channel.max(0.0).sqrt())),
-                padding: 0,
+                flower,
             },
         ));
     }
