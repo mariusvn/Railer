@@ -16,9 +16,10 @@ use std::time::SystemTime;
 
 use anyhow::{Context, ensure};
 use railer_sim::format::imported_scenery::{self, PACK_FILES};
+use railer_sim::format::network::NetworkFile;
 use railer_sim::format::route_files::{
-    FileReader, ROUTE_FILE, SCENERY_FILE, SQUARES_FILE, TRACK_FILE, is_in_pack, parse_route,
-    parse_scenery, parse_track, read_bytes,
+    FileReader, NETWORK_FILE, ROUTE_FILE, SCENERY_FILE, SQUARES_FILE, TRACK_FILE, is_in_pack,
+    parse_route, parse_scenery, parse_track, read_bytes,
 };
 use railer_sim::format::scenery::SceneryFile;
 use railer_sim::format::squares::{
@@ -40,6 +41,8 @@ const COMPLETE_SAVE: &str = ".saved";
 const REMOVED: &str = "removed";
 /// Below it, lists and structures stay on one line.
 const INDENTED_DEPTH: usize = 4;
+/// The same for the atlas: each segment on its line.
+const NETWORK_DEPTH: usize = 2;
 
 /// Where everything is, for one route.
 #[derive(Clone, Debug)]
@@ -140,6 +143,8 @@ impl RouteFiles {
             squares,
         };
         files.write(SQUARES_FILE, to_ron(&index)?);
+        let network = NetworkFile::from_track(&content.track);
+        files.write(NETWORK_FILE, to_indented_ron(&network, NETWORK_DEPTH)?);
         Ok(files)
     }
 
@@ -177,11 +182,13 @@ impl RouteFiles {
 
 /// As the files of a route are written, with the same options as the reader in `railer_sim::format`.
 pub fn to_ron<T: Serialize>(value: &T) -> anyhow::Result<Vec<u8>> {
+    to_indented_ron(value, INDENTED_DEPTH)
+}
+
+fn to_indented_ron<T: Serialize>(value: &T, depth: usize) -> anyhow::Result<Vec<u8>> {
     let options = ron::Options::default()
         .with_default_extension(Extensions::IMPLICIT_SOME | Extensions::UNWRAP_VARIANT_NEWTYPES);
-    let layout = PrettyConfig::new()
-        .depth_limit(INDENTED_DEPTH)
-        .new_line("\n");
+    let layout = PrettyConfig::new().depth_limit(depth).new_line("\n");
     let mut text = options.to_string_pretty(value, layout)?;
     text.push('\n');
     Ok(text.into_bytes())
@@ -199,8 +206,8 @@ pub fn load(folders: &RouteFolders) -> anyhow::Result<LoadedFiles> {
         Ok(bytes)
     };
     let (content, workspace, warning) = parse_files(&folders.route, &read)?;
-    // Not read any more once the route is cut, and to be removed.
-    for name in [TRACK_FILE].into_iter().chain(PACK_FILES) {
+    // Made from the others, or not read any more once the route is cut.
+    for name in [NETWORK_FILE, TRACK_FILE].into_iter().chain(PACK_FILES) {
         if !known_files.borrow().0.contains_key(name) {
             read(name)?;
         }

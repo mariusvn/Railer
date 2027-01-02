@@ -72,6 +72,9 @@ pub enum Event {
 pub struct World {
     /// Shared with the thread that plans.
     pub track: Arc<Track>,
+    /// Everything there is, simplified, when `track` is only the area around the player: see
+    /// `area.rs`. Otherwise the same.
+    pub network: Arc<Track>,
     pub trains: BTreeMap<TrainId, Train>,
     /// What each train follows, if anything.
     pub trips: BTreeMap<TrainId, Trip>,
@@ -125,6 +128,7 @@ impl World {
 
     fn with(track: Arc<Track>, signalling: Signalling) -> Self {
         Self {
+            network: Arc::clone(&track),
             track,
             signalling,
             level_crossings: Vec::new(),
@@ -269,6 +273,7 @@ impl World {
 
     pub fn remove_train(&mut self, id: TrainId) {
         self.trains.remove(&id);
+        self.sleeping_trains.remove(&id);
         self.trips.remove(&id);
         self.ai_drivers.remove(&id);
         self.traffic.expected_arrivals.remove(&id);

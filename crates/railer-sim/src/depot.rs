@@ -2,6 +2,7 @@
 
 use anyhow::{Context, ensure};
 
+use crate::area::is_on;
 use crate::format::yard::{Siding, YardFile};
 use crate::track::{Direction, Path, TrackPosition};
 use crate::train::{BrakeHandle, Handling, TrainId};
@@ -72,7 +73,7 @@ impl World {
     /// Of the vehicles on the segment of the siding, along that segment.
     fn taken_stretches(&self, siding: &Siding, ignored: &[TrainId]) -> Vec<(f64, f64)> {
         let mut stretches = Vec::new();
-        for (_, train) in self.trains.iter().filter(|&(id, _)| !ignored.contains(id)) {
+        for (_, train) in self.every_train().filter(|(id, _)| !ignored.contains(id)) {
             let path = train.body_path();
             for vehicle in &train.vehicles {
                 let (rear, front) = (
@@ -86,7 +87,7 @@ impl World {
                     continue;
                 }
                 let [first, last] =
-                    [rear, front].map(|distance| path.locate(&self.track, distance).0);
+                    [rear, front].map(|distance| path.locate(&self.network, distance).0);
                 stretches.push(
                     if first.segment == siding.segment && last.segment == siding.segment {
                         (
@@ -103,19 +104,17 @@ impl World {
         stretches
     }
 
-    /// Moves a train there at a stand, brakes applied, without a trip.
+    /// Moves a train there at a stand, brakes applied, without a trip. Out of the area, it sleeps, and
+    /// nobody can drive it.
     pub fn relocate_train(
         &mut self,
         id: TrainId,
         siding: &Siding,
         front_distance: f64,
     ) -> anyhow::Result<()> {
-        let train = self.trains.get_mut(&id).context("there is no such train")?;
-        let segment_length = self
-            .track
-            .segment(siding.segment)
-            .context("there is no such segment")?
-            .length();
+        let train = self.train(id).context("there is no such train")?;
+        let segment = self.network.segment(siding.segment);
+        let segment_length = segment.context("there is no such segment")?.length();
         let rear_distance = front_distance - train.length();
         ensure!(
             rear_distance >= 0.0 && front_distance <= segment_length,
@@ -125,9 +124,15 @@ impl World {
             segment: siding.segment,
             distance: rear_distance,
         };
-        let mut path = Path::find(&self.track, origin, Direction::Forward, &[])?;
-        let front_distance = front_distance + path.extend_behind(&self.track, PATH_MARGIN);
-        path.extend_ahead(&self.track, PATH_MARGIN);
+        let mut path = Path::find(&self.network, origin, Direction::Forward, &[])?;
+        let front_distance = front_distance + path.extend_behind(&self.network, PATH_MARGIN);
+        path.extend_ahead(&self.network, PATH_MARGIN);
+        ensure!(
+            !train.has_driver() || is_on(&path, &self.track),
+            "the area of {} is not loaded",
+            siding.name
+        );
+        let train = self.train_mut(id).context("there is no such train")?;
         train.move_to(path, front_distance);
         if train.has_driver() {
             let mut orders = train.controls();
@@ -135,6 +140,7 @@ impl World {
             orders.brake = BrakeHandle::Apply;
             train.set_controls(&orders)?;
         }
+        self.settle_train(id);
         self.forget_way(id);
         Ok(())
     }
@@ -158,6 +164,10 @@ impl World {
 
     /// A driver gets in the cab of the first powered vehicle. The error says why not.
     pub fn board_train(&mut self, id: TrainId, handling: Handling) -> anyhow::Result<()> {
+        ensure!(
+            !self.sleeping_trains.contains_key(&id),
+            "the area of this train is not loaded"
+        );
         let train = self.trains.get_mut(&id).context("there is no such train")?;
         ensure!(!train.has_driver(), "this train has a driver already");
         ensure!(

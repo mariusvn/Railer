@@ -2,6 +2,7 @@
 
 pub mod consist;
 pub mod imported_scenery;
+pub mod network;
 pub mod route;
 pub mod route_files;
 pub mod scenery;

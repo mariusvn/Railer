@@ -5,12 +5,16 @@ use std::path::{Path as FilePath, PathBuf};
 use std::sync::Arc;
 
 use railer_sim::area::Area;
+use railer_sim::contracts::ContractBook;
 use railer_sim::format::read_file;
-use railer_sim::format::route_files::{parse_index, parse_route, parse_track, read_from};
+use railer_sim::format::route_files::{
+    parse_index, parse_network, parse_route, parse_track, read_from,
+};
 use railer_sim::format::signalling::SignallingFile;
 use railer_sim::format::squares::SquareId;
 use railer_sim::format::track::SegmentId;
 use railer_sim::format::vehicle::VehicleFile;
+use railer_sim::format::yard::YardFile;
 use railer_sim::signals::SwitchPosition;
 use railer_sim::track::{Direction, Path, Track, TrackPosition};
 use railer_sim::train::{DrivenBy, Handling, StartState, Train, TrainId, TrainStart};
@@ -186,4 +190,73 @@ fn assert_same_signals(whole: &World, moving: &World) {
         }
     }
     assert!(count > 20);
+}
+
+#[test]
+fn the_wagons_out_of_the_area_still_have_contracts() {
+    let directory = content("routes/avignon_narbonne");
+    let read = read_from(&directory, &directory);
+    let route = parse_route(&read).unwrap();
+    let rules: SignallingFile = read_file(&content("signalling/france.ron")).unwrap();
+    let yard: YardFile = read_file(&directory.join("yard.ron")).unwrap();
+    let track_of = |squares: Option<&BTreeSet<SquareId>>| {
+        let file = parse_track(&route, &read, squares).unwrap();
+        Arc::new(Track::new(&file).unwrap())
+    };
+    let network = Arc::new(parse_network(&read).unwrap());
+    let whole = track_of(None);
+    for (id, segment) in whole.segments() {
+        let known = network.segment(id).unwrap();
+        assert_eq!(known.length(), segment.length());
+        let ends = [known, segment].map(|known| known.pose_at(known.length() * 0.7).position);
+        assert!((ends[0].x - ends[1].x).hypot(ends[0].z - ends[1].z) < 1e-6);
+    }
+
+    // Around Perpignan, far from the depot of Nîmes.
+    let index = parse_index(&read).unwrap();
+    let squares = index.around(&[[-71_338.0, -84_512.0]], &BTreeSet::new());
+    let mut worlds = [
+        (Arc::clone(&whole), whole),
+        (track_of(Some(&squares)), network),
+    ]
+    .map(|(track, network)| {
+        let mut world = World::in_network(track, network, Some(rules.clone()));
+        for (number, entry) in (10..).zip(&yard.standing_trains) {
+            let siding = yard.sidings.iter().find(|siding| siding.id == entry.siding);
+            let siding = siding.unwrap();
+            let front = siding.start_distance + entry.distance + 20.0;
+            let (segment, way) = (siding.segment, Direction::Forward);
+            let wagon = train_at(&world.network, segment, way, front, "eaos_wagon");
+            world.add_standing_train(TrainId(number), wagon);
+        }
+        world.set_by_hand();
+        world
+    });
+    assert!(worlds[0].sleeping_trains.is_empty());
+    assert!(!worlds[1].sleeping_trains.is_empty() && !worlds[1].trains.is_empty());
+
+    let offers_of =
+        |world: &World| ContractBook::default().offers(world, Some(&yard), None, None, None);
+    let offers = [offers_of(&worlds[0]), offers_of(&worlds[1])];
+    assert!(offers[0].len() > 5);
+    for (first, second) in offers[0].iter().zip(&offers[1]) {
+        assert_eq!((&first.kind, &first.to), (&second.kind, &second.to));
+        assert!((first.metres - second.metres).abs() < 1.0);
+    }
+
+    // A far wagon can be moved by the game, as when its contract is given up.
+    let sleeper = *worlds[1].sleeping_trains.keys().next().unwrap();
+    for world in &mut worlds {
+        let (siding, front) = world.free_place(&yard, 14.0, false).unwrap();
+        world.relocate_train(sleeper, &siding, front).unwrap();
+    }
+    let places = worlds.each_ref().map(|world| {
+        let train = world.train(sleeper).unwrap();
+        train
+            .body_path()
+            .locate(&world.network, train.front_distance())
+            .0
+    });
+    assert_eq!(places[0].segment, places[1].segment);
+    assert_eq!(places[0].distance, places[1].distance);
 }

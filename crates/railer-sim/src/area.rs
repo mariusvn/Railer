@@ -11,11 +11,10 @@ use std::sync::Arc;
 use anyhow::ensure;
 
 use crate::format::signalling::SignallingFile;
-use crate::format::track::SegmentId;
 use crate::level_crossing::LevelCrossing;
 use crate::signals::Signalling;
-use crate::track::Track;
-use crate::train::Train;
+use crate::track::{Path, Track};
+use crate::train::{Train, TrainId};
 use crate::world::World;
 
 pub struct Area {
@@ -111,11 +110,67 @@ impl World {
     }
 }
 
+/// The trains wherever they are, those that sleep included.
+impl World {
+    /// `track` is the area around the player, and `network` the whole, simplified.
+    pub fn in_network(
+        track: Arc<Track>,
+        network: Arc<Track>,
+        rules: Option<SignallingFile>,
+    ) -> Self {
+        let mut world = match rules {
+            Some(rules) => Self::with_signalling(track, rules),
+            None => Self::new(track),
+        };
+        world.network = network;
+        world
+    }
+
+    /// Whether there is more than the area.
+    pub fn has_area(&self) -> bool {
+        !Arc::ptr_eq(&self.track, &self.network)
+    }
+
+    pub fn every_train(&self) -> impl Iterator<Item = (TrainId, &Train)> {
+        let trains = self.trains.iter().chain(&self.sleeping_trains);
+        trains.map(|(&id, train)| (id, train))
+    }
+
+    pub fn train(&self, id: TrainId) -> Option<&Train> {
+        self.trains
+            .get(&id)
+            .or_else(|| self.sleeping_trains.get(&id))
+    }
+
+    pub fn train_mut(&mut self, id: TrainId) -> Option<&mut Train> {
+        self.trains
+            .get_mut(&id)
+            .or_else(|| self.sleeping_trains.get_mut(&id))
+    }
+
+    /// After its path has changed: it falls asleep out of the area, and wakes up in it.
+    pub(crate) fn settle_train(&mut self, id: TrainId) {
+        let Some(train) = self.train(id) else {
+            return;
+        };
+        let is_awake = is_inside(train, &self.track);
+        let (from, to) = if is_awake {
+            (&mut self.sleeping_trains, &mut self.trains)
+        } else {
+            (&mut self.trains, &mut self.sleeping_trains)
+        };
+        if let Some(train) = from.remove(&id) {
+            to.insert(id, train);
+        }
+    }
+}
+
 /// Whether the whole path of a train is on this track.
 fn is_inside(train: &Train, track: &Track) -> bool {
-    let is_known = |segment: SegmentId| track.segment(segment).is_some();
-    train
-        .travel_path()
-        .segments()
-        .all(|run| is_known(run.segment))
+    is_on(train.travel_path(), track)
+}
+
+pub(crate) fn is_on(path: &Path, track: &Track) -> bool {
+    path.segments()
+        .all(|run| track.segment(run.segment).is_some())
 }

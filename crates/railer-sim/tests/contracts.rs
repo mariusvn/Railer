@@ -92,7 +92,7 @@ impl Game {
         world.trains.insert(PLAYER, loco);
 
         let mut book = ContractBook::default();
-        let offers = book.offers(&world, Some(&yard), None, Some(PLAYER));
+        let offers = book.offers(&world, Some(&yard), None, Some(PLAYER), None);
         let offer = offers.first().unwrap();
         let ContractKind::Freight { to, ref wagons, .. } = offer.kind else {
             panic!("not a freight contract");

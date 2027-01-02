@@ -8,16 +8,19 @@ use std::path::Path;
 use anyhow::Context;
 
 use super::imported_scenery::{self, BUILDINGS_FILE, PACK_FILES, VEGETATION_FILE};
+use super::network::NetworkFile;
 use super::route::RouteFile;
 use super::scenery::SceneryFile;
 use super::squares::{SquareId, SquareIndexFile, SquareTrackFile, join_scenery, join_tracks};
 use super::track::TrackFile;
 use super::{ContentFile, parse};
+use crate::track::Track;
 
 pub const ROUTE_FILE: &str = "route.ron";
 pub const TRACK_FILE: &str = "track.ron";
 pub const SCENERY_FILE: &str = "scenery.ron";
 pub const SQUARES_FILE: &str = "squares.ron";
+pub const NETWORK_FILE: &str = "network.ron";
 
 /// Gives the content of a file by its name, such as `squares/0_1/track.ron`, or None when there is none.
 pub type FileReader<'a> = dyn Fn(&str) -> anyhow::Result<Option<Vec<u8>>> + 'a;
@@ -139,6 +142,13 @@ fn parse_square_scenery(
     }
     part.deleted_features.clear();
     Ok(part)
+}
+
+/// Of a route that is cut.
+pub fn parse_network(read: &FileReader) -> anyhow::Result<Track> {
+    let file: NetworkFile = parse_required(read, NETWORK_FILE)?;
+    file.track()
+        .with_context(|| format!("invalid file {NETWORK_FILE}"))
 }
 
 pub fn parse_index(read: &FileReader) -> anyhow::Result<SquareIndexFile> {

@@ -29,11 +29,13 @@ struct Junction {
 }
 
 impl World {
-    /// A train that nobody drives, held by its brakes, without a trip.
+    /// A train that nobody drives, held by its brakes, without a trip. It sleeps when its path is out
+    /// of the area.
     pub fn add_standing_train(&mut self, id: TrainId, mut train: Train) {
         train.leave_standing();
         self.trains.insert(id, train);
         self.name_vehicles(id);
+        self.settle_train(id);
     }
 
     /// Numbers the vehicles of a train that have none yet.
@@ -57,7 +59,7 @@ impl World {
         new_id: TrainId,
     ) -> anyhow::Result<()> {
         ensure!(
-            !self.trains.contains_key(&new_id),
+            self.train(new_id).is_none(),
             "there is a train {} already",
             new_id.0
         );
