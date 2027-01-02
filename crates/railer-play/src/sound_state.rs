@@ -152,6 +152,8 @@ pub struct VehicleSound {
     pub events: Vec<String>,
     /// Values that went on, or off, since the last frame.
     pub switched: Vec<(String, bool)>,
+    /// Values that went from a whole number to another one since the last frame, such as a notch.
+    pub stepped: Vec<String>,
 }
 
 /// What a vehicle declares and the sounds can use.
@@ -196,6 +198,8 @@ pub enum SoundEvent {
     SignalRepeated,
     /// The speed control shows something new.
     SpeedControlBeeped,
+    /// The player's train met another one, here.
+    Coupled(DVec3),
 }
 
 impl SoundState {
@@ -262,6 +266,16 @@ impl SoundState {
                     .filter(|((before, now), _)| (**before > 0.0) != (**now > 0.0))
                     .map(|((_, now), name)| (name.clone(), *now > 0.0))
                     .collect();
+                vehicle.stepped = previous
+                    .values
+                    .iter()
+                    .zip(&vehicle.values)
+                    .zip(&vehicle.names.values)
+                    .filter(|((before, now), _)| {
+                        before != now && before.fract() == 0.0 && now.fract() == 0.0
+                    })
+                    .map(|(_, name)| name.clone())
+                    .collect();
                 if previous.is_compressor_running && !vehicle.is_compressor_running {
                     self.events.push(SoundEvent::CompressorStopped {
                         train: placed.train,
@@ -293,6 +307,8 @@ impl SoundState {
             .filter(|crossing| sounding_trains.contains(&crossing.train));
         self.events
             .extend(heard_crossings.map(SoundEvent::AxleCrossed));
+        self.events
+            .extend(news.coupling_place.map(SoundEvent::Coupled));
 
         let first_own_event = self.events.len();
         let horn = simulation
@@ -496,6 +512,7 @@ fn describe_vehicle(
         names,
         events: Vec::new(),
         switched: Vec::new(),
+        stepped: Vec::new(),
     }
 }
 

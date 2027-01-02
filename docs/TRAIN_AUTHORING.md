@@ -47,6 +47,79 @@ Start the game: "Example railcar" is in the list of trains. It has no model, so 
 
 `cabs` in `vehicle.ron` lists the ends of a vehicle that have a cab (`Front`, `Rear`): a train only changes ends where there is one. Speeds and forces of a train module are always in the direction of travel, so a module never knows which end leads.
 
+## Equipment of the simple version
+
+The `equipment` list of `vehicle.ron` runs in its order at each step. Each piece brings its own controls and values, listed in `crates/railer-train/src/names.rs`, and its settings are described in its file of `crates/railer-train-parts/src/simple/`. The locomotives of the game are the examples.
+
+| Piece | What |
+|---|---|
+| `Pantograph` | First. Takes the voltage of the line |
+| `ColdStart` | Just after it. Battery, closing of the breaker, air for the pantograph, lamps of the oil pumps |
+| `ElectricTraction` | Motors with electronics. `slip_control`: `Electronic`, `Simple` or `None` |
+| `ResistorTraction` | Motors on notches: two couplings, field weakening, two gears, heat of the resistors, and their electric brake |
+| `DieselTraction` | Engine and generator. Needs no line |
+| `AirBrake` | `direct_brake`, `freight_position` and `has_electropneumatic_valve` are optional. The game chooses the freight or passenger position when a train is made up |
+| `BrakeValve` | `orders_electropneumatic_brake`, and `has_staying_handle` for a handle that does not spring back |
+| `Sanding`, `TrackBrake`, `Compressor` | |
+| `SetSpeed` | After the brakes. Chooses the power in place of the lever, below the position of the lever |
+| `SignalRepetition`, `SpeedControl`, `Vigilance` | `has_data_panel`: the driver gives the data of the train to the speed control |
+
+A vehicle with a traction also has the controls of the doors, for the coaches behind it.
+
+## The cab
+
+`cab.ron` gives the eye of the driver, the edge of the desk and what each node of `cab.glb` stands for, in the axes of the body of the cab: X left, Y up, Z forward. The same cab serves both ends, turned around, as far from the rear end as from the front one.
+
+A cab in the middle of a locomotive, with a driving post on each side, never turns around. Give it the second post, whose driver looks towards -Z:
+
+```ron
+eye_point: (0.6, 3.1, -2.2),
+desk_edge: (0.6, 2.6, -2.45),
+rear_post: (eye_point: (-0.6, 3.1, -5.2), desk_edge: (-0.6, 2.6, -4.95)),
+```
+
+`desk_edge` can be left out. `hidden_exterior_nodes` are then hidden as written for both posts. The marks of a `Reverser` are the ends of the locomotive: at the rear post it shows the opposite of the direction of travel.
+
+Rain shows on the windows of `cab_windows` in `vehicle.ron`. `rear_cab_windows`, of the same form and in the same axes of the vehicle, is used when the rear end leads, with the wiper animation driven by `RearWipers`. A cab with a `rear_post` needs it; one that turns around uses `cab_windows` when it is left out.
+
+Besides the controls and the values that the train declares, `represents` knows:
+
+| Name | What |
+|---|---|
+| `ClockHours`, `ClockMinutes`, `ClockSeconds` | Gauges, with `value_range: (0, 12)`, `(0, 60)` and `(0, 60)` |
+| `DigitalSpeed` | A screen with the speed in red digits |
+| `SetSpeed` | Gauge of the chosen speed, in km/h, 0 for none |
+| `LampTest` | Button: while held, every lamp of the cab is lit |
+| `SetSpeedUp`, `SetSpeedDown` | Buttons: 5 km/h more or less |
+| `ControlAt(name: "compressor", place: 2)` | One place of a switch that has several, counted from 0: on when the switch is there, back to place 0 when used again |
+| `Unused(title: "Heating", places: 3)` | Switch, button or knob without any effect, which a click moves from place to place. `places` is 2 when left out. Its label says `Inop`, after its title. Leave the title out when nobody knows what the real one is for |
+
+A bogie with three axles names the wheelset in its middle: `middle_wheelset_node: "wheelset_2"`, beside the two of `wheelset_nodes`.
+
+## Wagons and their loads
+
+In the file of the vehicle, beside its masses:
+
+```ron
+code: "EAOS",
+// Middle of the number painted on both long sides, 1.6 m by 0.35 m, in metres.
+number_place: (across: 1.53, height: 1.9, along: 4.6),
+empty_mass_kilograms: 22000,
+loads: [
+    (goods: Scrap, kilograms: 58000, nodes: ["load_scrap"]),
+    (goods: Coal, kilograms: 55000, nodes: ["load_coal"]),
+],
+loaded_brake_factor: 2.6,
+```
+
+- `goods` is a name of the table in `crates/railer-sim/src/goods.rs`. One kind at a time.
+- `nodes` are nodes of the model of the wagon, children of its body. They and all they carry are only drawn with these goods on board. Without `nodes`, the load is not seen, as in a closed tank. The same node may serve several goods.
+- `number_place` is from the axis of the wagon, above the rails, and from its middle. Leave a flat and free place of this size. Without it, no number is painted.
+- `loaded_brake_factor` multiplies the braking force once loaded.
+- `payload_kilograms` is something else: what is always on board, such as passengers.
+
+A consist says what its wagons carry, and may mix them: `vehicles: [(vehicle: "eaos_wagon", count: 4, goods: Scrap)]`. Without `goods`, they are empty.
+
 ## The contract
 
 Your crate is a `cdylib` for `wasm32-unknown-unknown` that depends on `railer-train` and `railer-train-wasm`. It has one function and one line:

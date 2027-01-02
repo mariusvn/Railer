@@ -130,7 +130,7 @@ impl Equipment for SignalRepetition {
         );
     }
 
-    fn start(&self, status: &mut VehicleStatus) {
+    fn start(&mut self, _is_ready: bool, status: &mut VehicleStatus) {
         status.acknowledge_limit_seconds = Some(self.settings.acknowledge_seconds);
     }
 

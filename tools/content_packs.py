@@ -246,6 +246,11 @@ def write_attributions(project, destination, left_out=frozenset()):
             lines.append(f"- {name}: {licence_path.read_text(encoding='utf-8').splitlines()[0]}")
         else:
             missing.append(f"licence of {name}: no {licence_path.relative_to(project).as_posix()}")
+        recordings_path = licence_path.with_name("RECORDINGS.md")
+        if recordings_path.exists():
+            # Table rows: number and address, title, author, licence, use.
+            rows = re.findall(r"^\| \[\w+\]\((\S+)\) \| (.+?) \| (.+?) \| (.+?) \|", recordings_path.read_text(encoding="utf-8"), re.M)
+            lines += [f"  - {title}, by {author}, modified. {licence}. <{address}>" for address, title, author, licence in rows]
     routes = {path.parent.name for path in (project / "content/routes").glob("*/route.ron")
               if f"routes/{path.parent.name}" not in left_out}
     routes_with_pack = {name.removeprefix("routes/") for name in packs if name.startswith("routes/")}

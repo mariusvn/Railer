@@ -16,6 +16,8 @@ from assets.cad.bb26000.cab_frame import (  # noqa: E402
     DESK, EYE, GAUGES, INDICATOR_COLUMNS, INDICATOR_ROWS, INDICATORS, KVB, KVB_BUTTONS, KVB_CAP_TOP, KVB_LAMPS, KVB_ROW, KVB_SIGNAL, PANELS, SPEED_DIAL, STRIPS, WHEEL,
 )  # fmt: skip
 from assets.cad.bb26000.cab_prints import DIALS  # noqa: E402
+from assets.cad.bb26000.cab_small_parts import SMALL_PARTS  # noqa: E402
+from assets.cad.shared.desk_links import DATA_PANEL, linked, train_control, train_value, unused  # noqa: E402
 
 # The cab model has everything that shows from the seat, except the wipers.
 HIDDEN_EXTERIOR_NODES = ("cab_front",)
@@ -27,6 +29,7 @@ class Part:
     node: str
     # In the axes of the locomotive, millimetres.
     origin: tuple
+    # Empty for a part that the engine has no value for: see cab_small_parts.py.
     represents: str
     movement: str = "None"
     axis: tuple = ()
@@ -82,7 +85,7 @@ PARTS = [
     indicator("lamp_line_breaker", "LineBreakerLamp", 0, 0, "which square is estimated"),
     indicator("lamp_emergency_brake", "EmergencyBrakeLamp", 0, 1, "which square is estimated"),
     indicator("lamp_doors", "DoorsLamp", 1, 1, "which square is estimated"),
-    indicator("lamp_wheel_slide", "WheelSlideLamp", 2, 2, "which square is estimated"),
+    indicator("lamp_wheel_slide", "WheelSlideLamp", 0, 2, "square PATIN; its place is estimated"),
     kvb("screen_kvb", "KvbScreen", -27.5, 18, 6.6, "both windows of the KVB panel"),
     kvb("lamp_signal", "ClosedSignalLamp", *KVB_SIGNAL, 9, "round lamp LS(SF) in its housing"),
     kvb("lamp_kvb_speed", "KvbSpeedLamp", *KVB_LAMPS["speed"], 6.1, "lamp V: too fast"),
@@ -92,6 +95,32 @@ PARTS = [
     Part("button_kvb_pass", on("kvb", KVB[0] + KVB_BUTTONS["FC"], KVB[1] + KVB_ROW, KVB_CAP_TOP), "PassClosedSignal", "Translation", inwards("kvb"), 0, 0.0025, note="chequered button BP(FC)"),
     kvb("lamp_kvb_pass", "KvbPassLamp", KVB_BUTTONS["FC"], KVB_ROW, KVB_CAP_TOP + 0.1, "face of this button, it moves with it", "button_kvb_pass"),
 ]
+
+
+def small(item):
+    kind, axis, start, end = item.movement or ("None", "", 0, 0)
+    share = 0.001 if kind == "Translation" else 1
+    return Part(item.node, on(item.panel, *item.place), "", kind, getattr(PANELS[item.panel], axis) if axis else (), start * share, end * share, item.value_range, item.note)
+
+
+LINKS = DATA_PANEL | {
+    # Its plate says Z(VI), the set speed. The wipers are then Z-EV, on the right.
+    "switch_wipers": (train_control("set_speed"), {"start": 135, "end": -135, "note": "large pale knob Z(VI), set speed"}), "button_washer": ("Wipers", {"note": "Z-EV, wipers"}),
+    "switch_desk_light": unused("Desk light"), "button_lamp_test": "LampTest", "needle_clock_hours": "ClockHours", "needle_clock_minutes": "ClockMinutes", "needle_clock_seconds": "ClockSeconds",
+    "button_main_pipe_isolation": unused("Main pipe isolation"), "switch_brake_valve_isolation": train_control("brake_valve_neutral"), "lamp_overcharge": train_value("overcharge_lamp"), "lamp_neutral": train_value("neutral_lamp"),
+    "button_kvb_validate": train_control("train_data_validate"), "button_kvb_silence": unused("Speed control, MV"), "button_kvb_test": unused("Speed control, test"), "button_kvb_failure": unused("Speed control, SF"),
+    "lamp_ls_pt": train_value("pantograph_raised"), "lamp_signal_repeater": train_value("signal_repetition_lamp"), "lamp_cp": train_value("compressor_running"), "lamp_sa": train_value("sanding_active"),
+    "screen_speed": "DigitalSpeed", "button_speed_minus": unused("Digital speedometer, minus"), "button_speed_plus": unused("Digital speedometer, plus"),
+    "bar_current_1": (train_value("traction_current_amperes"), {"value_range": (0, 2000)}), "bar_current_2": (train_value("second_traction_current_amperes"), {"value_range": (0, 2000)}),
+    "switch_pantograph_selection": unused("Choice of the pantograph"), "switch_line_breaker_lock": "LineBreaker", "switch_line_breaker_close": train_control("line_breaker_close"), "switch_compressor": train_control("compressor"),
+    "switch_fans": unused("Fans"), "switch_heating": unused("Heating"), "switch_lighting": unused("Lighting"), "switch_bv": unused(), "button_right_panel": unused(),
+    "switch_machine_light": unused("Machine room light"), "switch_tail_lights": unused("Tail lights"), "switch_cab_heating": unused("Cab heating"), "switch_high_beam": unused("High beam"), "switch_demister": unused("Demister"),
+    "button_sanding": train_control("sanding"), "button_sanding_off": train_control("sanding_cancel"), "button_brake_release": unused("Brake release"), "button_quick_fill": train_control("quick_filling"),
+    "knob_volume_kvb": unused("Loudness of the speed control", 6), "knob_volume_radio": unused("Loudness of the radio", 6), "knob_heating": unused("Strength of the cab heating", 6),
+    "button_radio_red": unused("Radio"), "button_radio_green": unused("Radio"), "button_radio_call": unused("Radio"), "button_radio_alarm": unused("Radio alarm"),
+    "lever_direct_brake": train_control("direct_brake"), "lever_electric_brake": unused(), "lever_console_right": unused(places=3),
+}  # fmt: skip
+PARTS = linked([*PARTS, *(small(item) for item in SMALL_PARTS)], LINKS)
 
 
 def number(value):
@@ -122,6 +151,8 @@ def cab_file():
         "(", "    version: 2,", f"    eye_point: ({metres(EYE)}),", f"    desk_edge: ({metres(DESK_EDGE)}),", f"    hidden_exterior_nodes: [{names}],", "    parts: [",
     ]  # fmt: skip
     for part in PARTS:
+        if not part.represents:
+            continue
         values = f", value_range: ({part.value_range[0]:g}, {part.value_range[1]:g})" if part.value_range else ""
         lines.append(f'        (node: "{part.node}", movement: {movement(part)}, represents: {part.represents}{values}),')
     return "\n".join([*lines, "    ],", ")", ""])
@@ -131,7 +162,7 @@ def table():
     lines = ["| Node | Stands for | Movement | Values | Notes |", "|---|---|---|---|---|"]
     for part in PARTS:
         values = "{:g} to {:g}".format(*part.value_range) if part.value_range else ""
-        lines.append(f"| `{part.node}` | {part.represents} | {movement(part)} | {values} | {part.note} |")
+        lines.append(f"| `{part.node}` | {part.represents or '-'} | {movement(part)} | {values} | {part.note} |")
     return "\n".join(lines)
 
 

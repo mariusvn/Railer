@@ -125,7 +125,7 @@ A carré is never closed for good: nothing would open it. The end of the track c
 
 | Kind | What | Later |
 |---|---|---|
-| Freight | Wagons given by their numbers, from a named track to another one | Goods with their own weight, wagons to fill |
+| Freight | Wagons given by their numbers, from a named track to another one | Wagons to fill |
 | Passengers | A train, stations in order | A time between two stops, perhaps |
 
 - **Freight only goes to places made for it**, those listed in `yard.ron`: never to a station with two platforms on the main line. Real yards first, then invented ones where the game gains by it.
@@ -134,7 +134,7 @@ A carré is never closed for good: nothing would open it. The end of the track c
 - **No wagon belongs to the player.** They are all of clients. The player only buys what pulls: locomotives and trainsets.
 - **A destination always has room, and is never a run-round track.** The game must not block the player by itself.
 - **Passengers have no timetable.** The train waits for the player, and leaves when its doors are closed. Any platform of the right station will do. A stop that was missed is not paid.
-- Wagons are empty for now: 22 t each. Weights come with the goods.
+- All the wagons of a contract carry the same goods, or are empty. In one rake, wagons with other goods are for another client.
 - **The player hands a contract in**, with a button on the map, from anywhere. Nothing ends by itself, so they can take their time to place the wagons well.
   - Freight: all the wagons stand within the named track, uncoupled from the locomotive, in any order. Passengers: the last stop is done.
   - Until then the button is grey and says what is missing, such as `EAOS 147 is not on Lunel B1`.
@@ -142,11 +142,32 @@ A carré is never closed for good: nothing would open it. The end of the track c
   - Later, on foot, this may be done at an office in the station.
 - A contract that is given up pays nothing, and its wagons go back where they were.
 
+### Goods
+
+Added on 2027-01-01. **Each kind has a weight, and at most one weakness**, so that the player can remember it. All in one table, `goods.rs`.
+
+| Goods | Price, for 1 empty | Weakness |
+|---|---|---|
+| Ballast, coal | 1.4 | None |
+| Scrap | 1.5 | None |
+| Wheat | 1.6 | None |
+| Logs | 1.6 | Curves |
+| Containers | 1.7 | Shocks |
+| Fuel, steel coils | 1.9 | Hard braking |
+| Fruit | 2.5 | Time: 1 % every 3 minutes out of the yards |
+| Gas | 2.5 | Shocks |
+| Military vehicles | 3.0 | Curves |
+
+- **The weakness counts for 1.5 times the loss, everything else for half.** An empty wagon keeps the losses of the table above.
+- A loaded wagon weighs 60 to 90 t instead of 20 to 34 t. Its brakes are stronger too, but not as much as its weight.
+- **At another site, handing in changes the load**: what arrived is unloaded, and wagons that came empty are filled. So a heavy trip follows a light one. A move inside one yard changes nothing.
+- The wagon says which goods it takes, and how much: see [TRAIN_AUTHORING.md](TRAIN_AUTHORING.md#wagons-and-their-loads).
+
 ### Money
 
 `pay = price × share × condition`, **and never less than 10 % of `price × share`** once delivered. So a ruined load still has to be brought, for next to nothing.
 
-- The price depends on the distance and on the wagons or the stops. A move inside one yard pays little: with the first prices, it paid more per hour than the line.
+- The price depends on the distance, and on the wagons and their goods or on the stops. A move inside one yard pays little: with the first prices, it paid more per hour than the line.
 - The share has two values: small with a lent train, whole with one's own locomotive or trainset.
 - The energy is no longer charged, to keep one clear sum. It may come back with the fuel.
 - **Everything has to be balanced again**, on real trips, once it can be played.
@@ -173,7 +194,7 @@ Beside the career, it keeps what exists: traffic, timetables, dispatcher, automa
 
 - **Events on the line**, the first thing after this version, to be designed with the user. Made with the pieces that exist: works are a lower speed limit, a level crossing out of order is a signal, slippery rails are less adhesion. Until then, the line has little to offer and is not to be judged.
 - **Other trains as scenery**: on the other track, made and removed out of sight, never in the way.
-- **Goods** with their own weight, some of them exceptional. **Loading**: contracts where wagons are to be filled or emptied. **Licences**. A time for passengers.
+- **Loading**: contracts where wagons are to be filled or emptied. Goods chosen by the site. **Licences**. A time for passengers.
 - **Yards**, real then invented, drawn by the user in the editor.
 - **Company**: maintenance, fuel, employees.
 - **Network**: several lines that meet. The track will have to be loaded by areas.
@@ -182,16 +203,53 @@ On request, beside the career: external mods and ECS (after 1.0), multiplayer, V
 
 ## Rolling stock
 
-| Order | Series | Why |
+Chosen with the user on 2027-01-01. **Each one has a reason to be bought, and a link with this line.**
+
+| Bought | Series | Role |
 |---|---|---|
-| - | Z 27500 (electric AGC) | Done. [Data sheet](vehicles/z27500.md) |
-| - | BB 26000 | Done, with a simple simulation. Freight and Corail. [Data sheet](vehicles/bb26000.md) |
-| - | Eaos wagon | Done |
-| 1 | A small locomotive, series to be chosen. BB 63500 proposed | The first one of the career: made for the yards, able to run on the line |
-| 2 | Corail coaches | Passengers, behind the BB 26000 |
-| 3 | Z 56300 (Régio 2N) | Double-deck, very recognisable |
-| 4 | Régiolis | Version to be chosen |
-| Later | More wagons, diesel, steam | |
+| 1 | BB 63500 | Small diesel: at ease in the yards, slow on the line |
+| 2 | Z 7300 | Two cars: the small and cheap passenger train, driven by notches |
+| 3 | BB 7200 | The true line locomotive, with a set speed |
+| 4 | Z 27500 (electric AGC) | The regional trainset. [Data sheet](vehicles/z27500.md) |
+| 5 | BB 26000 | Stronger, and its electric brake never hurts the load. [Data sheet](vehicles/bb26000.md) |
+| 6 | Z 56300 (Régio 2N) | Six cars, two decks: the big passenger train |
+| 7 | CC 6500 | The one to collect, driven notch by notch, with two gears |
+| - | Corail coaches | Passengers behind the locomotives, and the night train to Cerbère |
+| - | Ten freight wagons | One for each kind of goods, all of clients |
+
+All of them are modelled, and the seven are in the shop since 2027-01-02. Their prices, from 4,000 to 20,000 €, are first guesses: passengers pay the same whatever the train.
+
+Left out for now: Régiolis, too close to the Z 27500. BB 27000, too close to the BB 26000. BB 67400, for a line without overhead wires. TGV, for a high-speed line.
+
+**To be changed for them to make sense**, none of it done:
+
+- Passengers pay by the number of seats: two cars now pay as much as six.
+- Some tracks of the yards have no overhead wires. The game electrifies them all, so the BB 63500 would be of no use after the second purchase.
+- The prices: the BB 26000 costs less than one military contract pays.
+
+### What makes each one different to drive
+
+Decided with the user on 2027-01-02. Facts and sources: [driving-differences.md](vehicles/driving-differences.md). Desks: [desks.md](vehicles/desks.md).
+
+**One simulation, pieces of equipment to choose from.** `railer-train-parts` has one file for each piece, and the vehicle file lists those of the train. A new locomotive is a new list, not new code.
+
+| Piece | Trains |
+|---|---|
+| Direct brake, for the locomotive alone | All the locomotives, Z 7300 |
+| Sand, by hand or by itself when the wheels slip | All but the BB 63500 |
+| Slipping: no protection, a slow one or a modern one | None on the BB 63500, CC 6500 and Z 7300, slow on the BB 7200 |
+| Diesel engine | BB 63500 |
+| Notches, couplings, resistors that heat up, field weakening | CC 6500, Z 7300 |
+| Two gears | CC 6500 |
+| Set speed | BB 7200, BB 26000, Z 27500, Z 56300 |
+| Freight or passenger position of the brake, set by the game when the train is made up | All the locomotives |
+| Electropneumatic brake: the whole train brakes at once | Ordered by the line locomotives, obeyed by the Corail coaches |
+| Brake handle that stays where it is put | BB 63500 |
+| Battery, breaker, compressor: start from cold | All but the BB 63500, which has its engine, and the Z 56300 |
+| Data of the train on the wheels of the KVB | BB 7200, BB 26000, CC 6500 |
+| Vigilance device, isolated unless the player wants it | All |
+
+In easy handling, the train does by itself whatever is a sequence rather than a choice: starting up, field weakening, data of the KVB.
 
 Each series has a data sheet with its sources, written **before** the model and the physics: dimensions, masses, tractive effort curve, brakes, voltages, desk, sounds. A value that cannot be found is marked as estimated. Sounds are recorded by us, or under a compatible licence.
 

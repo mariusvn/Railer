@@ -64,6 +64,7 @@ impl Traction {
     pub fn step(
         &mut self,
         positions: &Positions,
+        power: f64,
         input: &StepInput,
         links: &mut Links,
         output: &mut StepOutput,
@@ -73,7 +74,7 @@ impl Traction {
         let starting_effort_newtons = settings.starting_effort_newtons * share;
         let speed = input.speed.abs();
         let step_seconds = input.step_seconds;
-        let power = positions.get(Control::Power).clamp(-1.0, 1.0);
+        let power = power.clamp(-1.0, 1.0);
         let demand = links.brake_demand.max(-power);
         let mut pulling_newtons = 0.0;
         let mut braking_newtons = 0.0;

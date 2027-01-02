@@ -17,8 +17,10 @@ Only tested in the simulation: wagons coupled past a signal, end of the track, s
 1. A whole contract with mouse and keys: Nîmes to the Prés-d'Arènes, with the run-round at the station of Nîmes.
 2. Walking, climbing in, coupling by hand.
 3. The map: size of the switches, colours, names.
-4. Thresholds of damage and prices, all first guesses. They are at the top of `load_condition.rs` and of `economy.rs`.
+4. Thresholds of damage, prices and goods, all first guesses. They are at the top of `load_condition.rs`, `economy.rs` and `goods.rs`.
 5. The passenger contract from Montpellier to Nîmes, with its stops.
+
+**Goods**, added on 2027-01-01: weight, price, weakness, and a load that changes where it is handed in. Ten wagons, for the eleven kinds of goods, stand in the yards of the line. A new one brings its own `loads`, see [TRAIN_AUTHORING.md](TRAIN_AUTHORING.md#wagons-and-their-loads), then a consist and a place in `yard.ron`.
 
 **Known limits**:
 
@@ -27,6 +29,7 @@ Only tested in the simulation: wagons coupled past a signal, end of the track, s
 - The locomotive bought or boarded at the depot may face a dead end: change cab first.
 - Without a company, on foot, only the train of the trip can be boarded.
 - Companies and saves made before are not kept.
+- What the goods fear is not written in the contract yet.
 
 ### H5. Events on the line
 
@@ -39,7 +42,7 @@ Independent of it, and of one another.
 | Work | What is left |
 |---|---|
 | After v0.1 | Released on 2026-12-31. Performance on a mid-range card is still to be measured |
-| Rolling stock | A small locomotive, then Corail coaches, Régio 2N, Régiolis. A data sheet and photos before each model |
+| Rolling stock | The range of [PLAN.md](PLAN.md#rolling-stock) is modelled and for sale. Left: pay by the number of seats, tracks without wires, and prices set on real trips |
 | Narbonne - Port-Bou | Every model: stations, bridges, tunnel mouths, 21 level crossings |
 | Rest of the line | Ordinary bridges outside Nîmes - Avignon, churches and other objects of the [surveys](survey/). Generated structures are ready to be placed |
 | Depot of Nîmes | Its two turntables, and the switch of track 457 that opens on a stub |
@@ -50,12 +53,11 @@ Independent of it, and of one another.
 | What | For |
 |---|---|
 | A drive of the career, with mouse and ears | The tweaks, then H5 |
-| The series of the small locomotive. BB 63500 proposed | Its model |
 | Run-round tracks and more yards, in the editor | The career |
 | A test on a mid-range graphics card | The next version |
 | Permissions from SNCF, the Region and Alstom, or neutral liveries | Future releases |
 | Photos: the breaker cabinet of a Z 27500, and those listed at the end of each survey | Models |
-| Recordings of a real train, or permission to use some | Sounds, synthesised today |
+| Recordings of the real CC 6500, Z 7300, BB 26000 and Z 56300 | Their motors, which come from similar trains |
 | Agreement to delete the old terrain in `content-packs/replaced/` | Disk space |
 
 ## How we work

@@ -120,8 +120,9 @@ impl Cab {
     }
 
     fn press(&mut self, hit: &PartHit, pointer: Vec2, train: &Train) -> PartUse {
+        let position = self.parts[hit.part].position(train, false);
+        self.parts[hit.part].go_to_next_place();
         let function = self.parts[hit.part].function.clone();
-        let position = function.position(train, false);
         self.held_part = Some(HeldPart {
             part: hit.part,
             grip: hit.grip,
@@ -138,7 +139,8 @@ impl Cab {
         let Some(mut held) = self.held_part else {
             return PartUse::Nothing;
         };
-        let function = self.parts[held.part].function.clone();
+        let part = &self.parts[held.part];
+        let function = &part.function;
         let is_draggable =
             function.kind() == PartKind::Lever || function.represents == PartFunction::Horn;
         held.is_dragged |= pointer.distance(held.start_pointer) > DRAG_START_DISTANCE;
@@ -147,7 +149,7 @@ impl Cab {
             let position = function.snap(self.position_under(&held, camera, pointer, aspect_ratio));
             if position != held.last_position {
                 held.last_position = position;
-                part_use = function.drag(position);
+                part_use = part.drag(position);
             }
         }
         self.held_part = Some(held);
@@ -228,6 +230,16 @@ impl Cab {
     }
 }
 
+impl Cab {
+    /// The mouse holds a part, or is over a lever that the wheel moves.
+    pub(crate) fn takes_wheel(&self) -> bool {
+        self.held_part.is_some()
+            || self
+                .hovered_part
+                .is_some_and(|part| self.parts[part].function.kind() == PartKind::Lever)
+    }
+}
+
 impl GameState {
     /// Runs once per frame, on the image the player sees: before anything moves.
     pub fn use_cab_pointer(&mut self, (width, height): (u32, u32)) {
@@ -261,12 +273,12 @@ impl GameState {
             && let Some(hit) = cab.find_part(camera, camera.ray(pointer, aspect_ratio))
         {
             cab.hovered_part = Some(hit.part);
-            let function = cab.parts[hit.part].function.clone();
+            let part = &cab.parts[hit.part];
             let notches = input.wheel_steps().round() as i32;
             if input.is_left_button_just_pressed() {
                 cab.press(&hit, pointer, train)
-            } else if notches != 0 && function.kind() == PartKind::Lever {
-                function.drag(function.turn(train, notches))
+            } else if notches != 0 && part.function.kind() == PartKind::Lever {
+                part.turn(train, notches)
             } else {
                 PartUse::Nothing
             }
@@ -310,7 +322,9 @@ impl GameState {
     /// Clicks a button, or turns the wheel over a lever.
     pub fn click_cab_part(&mut self, node_name: &str, notches: Option<i32>) -> anyhow::Result<()> {
         let cab = self.known_cab()?;
-        let function = cab.parts[cab.part_called(node_name)?].function.clone();
+        let index = cab.part_called(node_name)?;
+        let part = &cab.parts[index];
+        let function = part.function.clone();
         let train = self
             .simulation
             .player_train()
@@ -329,8 +343,12 @@ impl GameState {
         if let Some(control) = held_control {
             anyhow::bail!("node: {node_name} has to be held, use {control} in /controls");
         }
+        ensure!(
+            function.represents != PartFunction::LampTest,
+            "node: {node_name} has to be held with the pointer"
+        );
         let part_use = match (kind, notches) {
-            (PartKind::Lever, Some(notches)) => function.drag(function.turn(train, notches)),
+            (PartKind::Lever, Some(notches)) => part.turn(train, notches),
             (PartKind::Lever, None) => {
                 anyhow::bail!("notches: expected a number for a lever, such as 1 or -1")
             }
@@ -340,6 +358,9 @@ impl GameState {
         // A declared button gets a short press, which lasts one step.
         let release = matches!(function.represents, PartFunction::Control(_))
             .then(|| function.let_go(train, false));
+        if let Ok(cab) = &mut self.cab {
+            cab.parts[index].go_to_next_place();
+        }
         self.apply(part_use)?;
         release.map_or(Ok(()), |release| self.apply(release))
     }
@@ -374,7 +395,7 @@ impl GameState {
         }
         Some(CabLabel {
             place: Vec2::new((minimum.x + maximum.x) / 2.0, minimum.y),
-            title: part.function.title().to_owned(),
+            title: part.function.title(train).to_owned(),
             state: part.function.describe(train),
             kind: part.function.kind(),
             is_held: cab.held_part.is_some(),
@@ -386,6 +407,7 @@ impl GameState {
 mod tests {
     use glam::{DQuat, DVec3, Quat};
     use railer_sim::track::TrackPose;
+    use railer_sim::train::Reverser;
 
     use super::*;
     use crate::cab::cab_file::Movement;
@@ -399,8 +421,9 @@ mod tests {
             orientation: DQuat::from_rotation_y(0.7),
         };
         let eye = DVec3::new(0.0, 2.5, 11.0);
-        let cab = Cab {
+        let mut cab = Cab {
             desk_edge: None,
+            rear_post: None,
             folder: String::new(),
             model: ModelId(0),
             eye_point: eye,
@@ -426,6 +449,9 @@ mod tests {
                 value_range: None,
                 shown_position: 0.0,
                 image_size: [0; 2],
+                day_seconds: 0.0,
+                is_flipped: false,
+                place: 0,
             }],
             body,
             placed_nodes: Vec::new(),
@@ -433,6 +459,16 @@ mod tests {
             part_hovered_by_script: None,
             held_part: None,
         };
+        // The reverser of a rear post shows and gives the opposite direction.
+        cab.parts[0].function = PartFunction::Reverser.into();
+        cab.parts[0].is_flipped = true;
+        let PartUse::Change(change) = cab.parts[0].drag(0.0) else {
+            panic!("the reverser does nothing");
+        };
+        assert_eq!(change.direction, Some(Reverser::Forward));
+        cab.parts[0].function = PartFunction::PowerLever.into();
+        cab.parts[0].is_flipped = false;
+
         let mut camera = Camera {
             position: body.position + body.orientation * eye,
             yaw: 0.0,

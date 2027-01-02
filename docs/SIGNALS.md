@@ -113,6 +113,8 @@ Two pieces of equipment in `vehicle.ron`, independent from the country rules exc
 - `SignalRepetition`: passing a signal that is not clear lights the lamp LS(SF) and sounds; the driver has a few seconds to press the acknowledge button (it already exists), otherwise emergency braking.
 - `SpeedControl` (KVB): knows only what it read at the last balises, that is when passing signals and speed signs. Keeps the current speed limit, the next target and its distance, and a braking curve for the train. Above the limit by a small margin: alarm. By a larger one, or a closed carré passed: emergency braking until the train stops. Its display is that of the real console.
 
+**No signal, sign or speed control of the game ever asks for a speed under 30 km/h**, except for a stop. The real speed control asks for 10 km/h before some signals: the game does not.
+
 Both can be isolated by a trip option, for a relaxed game.
 
 ### API for the others

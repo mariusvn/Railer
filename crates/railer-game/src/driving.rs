@@ -6,8 +6,9 @@ use anyhow::{Context, ensure};
 use railer_sim::format::track::Side;
 use railer_sim::mission::{MissionId, MissionOffer};
 use railer_sim::next_trip::PlannedTrip;
-use railer_sim::train::{BrakeHandle, DoorState, HornTone, Reverser, TrainId, WiperSpeed};
+use railer_sim::train::{BrakeHandle, DoorState, HornTone, Reverser, Train, TrainId, WiperSpeed};
 use railer_train::names::{controls as control_names, values as value_names};
+use railer_train::{ControlKind, Handling};
 use serde::Deserialize;
 
 use crate::game::GameState;
@@ -17,10 +18,24 @@ use railer_renderer::Renderer;
 
 /// Share of the travel of the power lever per second, on each side of zero.
 const POWER_LEVER_SPEED: f64 = 0.4;
+/// Seconds before a held key passes more notches than its first one.
+const NOTCH_REPEAT_DELAY: f64 = 0.35;
+/// The buttons of the desk that a key holds down.
+const HELD_BUTTONS: [(Action, &str); 7] = [
+    (Action::QuickFilling, control_names::QUICK_FILLING),
+    (Action::Overcharge, control_names::OVERCHARGE),
+    (Action::Vigilance, control_names::VIGILANCE),
+    (Action::Sanding, control_names::SANDING),
+    (Action::SandingCancel, control_names::SANDING_CANCEL),
+    (Action::EngineStart, control_names::ENGINE_START),
+    (Action::EngineStop, control_names::ENGINE_STOP),
+];
 /// A trigger or a stick moves the air brake handle or the horn from there.
 const HELD_AMOUNT: f32 = 0.5;
-/// Held with the key of the line breaker, on the trains that have it.
-const LINE_BREAKER_CLOSE: &str = "line_breaker_close";
+/// Of the travel of the direct brake lever per second.
+const DIRECT_BRAKE_LEVER_SPEED: f64 = 0.5;
+/// Kilometres per hour, for one press of a key or one notch of the wheel.
+pub(crate) const SET_SPEED_STEP: f64 = 5.0;
 /// To black, and as long to come back.
 pub(crate) const CAB_FADE_DURATION: Duration = Duration::from_millis(250);
 
@@ -50,9 +65,11 @@ pub struct LeverMemory {
     is_horn_held: bool,
     is_acknowledge_held: bool,
     is_pass_button_held: bool,
-    is_vigilance_held: bool,
-    is_sanding_held: bool,
     is_close_button_held: bool,
+    /// In the order of `HELD_BUTTONS`.
+    are_buttons_held: [bool; HELD_BUTTONS.len()],
+    /// On a train with notches, while a traction or electric brake key is held.
+    seconds_to_next_notch: Option<f64>,
 }
 
 /// New positions for some of the controls. Those left out do not move.
@@ -110,6 +127,19 @@ impl GameState {
                     | Action::RightDoors
                     | Action::Headlights
                     | Action::Wipers
+                    | Action::SetSpeedUp
+                    | Action::SetSpeedDown
+                    | Action::BrakePosition
+                    | Action::ElectropneumaticBrake
+                    | Action::BrakeValveNeutral
+                    | Action::FieldWeakeningUp
+                    | Action::FieldWeakeningDown
+                    | Action::SeriesStart
+                    | Action::Gear
+                    | Action::Battery
+                    | Action::Compressor
+                    | Action::FuelPump
+                    | Action::CabLight
             )
         {
             return Ok(());
@@ -138,7 +168,27 @@ impl GameState {
                 ..Default::default()
             },
             Action::ChangeCab => return self.fade_to_other_cab(),
+            Action::SetSpeedUp => return self.step_set_speed(1.0),
+            Action::SetSpeedDown => return self.step_set_speed(-1.0),
             Action::LineBreaker => return self.press_line_breaker(),
+            Action::BrakePosition => return self.turn_switch(control_names::BRAKE_POSITION),
+            Action::ElectropneumaticBrake => {
+                return self.turn_switch(control_names::ELECTROPNEUMATIC_BRAKE);
+            }
+            Action::BrakeValveNeutral => {
+                return self.turn_switch(control_names::BRAKE_VALVE_NEUTRAL);
+            }
+            Action::SeriesStart => return self.turn_switch(control_names::SERIES_START),
+            Action::Gear => return self.turn_switch(control_names::GEAR),
+            Action::Battery => return self.turn_switch(control_names::BATTERY),
+            Action::Compressor => return self.turn_switch(control_names::COMPRESSOR),
+            Action::FuelPump => return self.turn_switch(control_names::FUEL_PUMP),
+            Action::FieldWeakeningUp => return self.step_field_weakening(1.0),
+            Action::FieldWeakeningDown => return self.step_field_weakening(-1.0),
+            Action::CabLight => ControlChange {
+                cab_light_on: Some(!controls.cab_light_on),
+                ..Default::default()
+            },
             Action::Shunting => {
                 ensure!(self.current_trip.is_some(), "no trip on a route is running");
                 self.panels.shunting = !self.panels.shunting;
@@ -222,7 +272,14 @@ impl GameState {
             | Action::Acknowledge
             | Action::PassClosedSignal
             | Action::Vigilance
-            | Action::Sanding => {
+            | Action::Sanding
+            | Action::DirectBrakeApply
+            | Action::DirectBrakeRelease
+            | Action::QuickFilling
+            | Action::Overcharge
+            | Action::SandingCancel
+            | Action::EngineStart
+            | Action::EngineStop => {
                 anyhow::bail!("this control has to be held")
             }
         };
@@ -382,6 +439,7 @@ impl GameState {
         self.levers = LeverMemory::default();
         // Only fails for angles out of reach.
         self.cameras.turn_head(Some(0.0), Some(0.0)).ok();
+        self.cameras.zoom_cab(1.0).ok();
         self.cameras.cut();
     }
 
@@ -428,7 +486,7 @@ impl GameState {
     fn press_line_breaker(&mut self) -> anyhow::Result<()> {
         let train = self.simulation.player_train();
         let has_close_button =
-            train.is_some_and(|train| train.position(LINE_BREAKER_CLOSE).is_some());
+            train.is_some_and(|train| train.position(control_names::LINE_BREAKER_CLOSE).is_some());
         let is_closed = train.is_some_and(|train| {
             if has_close_button {
                 train
@@ -446,10 +504,67 @@ impl GameState {
             && !is_closed
             && let Some(train) = self.simulation.player_train_mut()
         {
-            train.move_control(LINE_BREAKER_CLOSE, 1.0)?;
+            train.move_control(control_names::LINE_BREAKER_CLOSE, 1.0)?;
             self.levers.is_close_button_held = true;
         }
         Ok(())
+    }
+
+    /// One step up or down. Nothing on a train without a set speed.
+    fn step_set_speed(&mut self, steps: f64) -> anyhow::Result<()> {
+        let Some(train) = self.simulation.player_train_mut() else {
+            return Ok(());
+        };
+        let Some(position) = train.position(control_names::SET_SPEED) else {
+            return Ok(());
+        };
+        let Some(ControlKind::Lever { lowest, highest }) =
+            control_kind(train, control_names::SET_SPEED)
+        else {
+            return Ok(());
+        };
+        let target = ((position / SET_SPEED_STEP).round() + steps) * SET_SPEED_STEP;
+        let target = target.clamp(*lowest, *highest);
+        train.move_control(control_names::SET_SPEED, target)
+    }
+
+    /// To its next place, and from the last one to the first.
+    fn turn_switch(&mut self, name: &str) -> anyhow::Result<()> {
+        self.move_switch(name, |place, count| (place + 1.0) % count)
+    }
+
+    fn step_field_weakening(&mut self, step: f64) -> anyhow::Result<()> {
+        let name = control_names::FIELD_WEAKENING;
+        let has_it = |train: &Train| train.position(name).is_some();
+        if self.simulation.handling == Handling::Easy
+            && self.simulation.player_train().is_some_and(has_it)
+        {
+            let error = anyhow::anyhow!("Field weakening is automatic in easy handling");
+            self.show_refusal(&error);
+            return Err(error);
+        }
+        self.move_switch(name, |place, count| (place + step).clamp(0.0, count - 1.0))
+    }
+
+    /// `next_place` takes the present place and how many there are.
+    fn move_switch(
+        &mut self,
+        name: &str,
+        next_place: impl Fn(f64, f64) -> f64,
+    ) -> anyhow::Result<()> {
+        let Some(train) = self.simulation.player_train_mut() else {
+            return Ok(());
+        };
+        let place = train.position(name);
+        if let (Some(place), Some(ControlKind::Switch { positions })) =
+            (place, control_kind(train, name))
+        {
+            let place = next_place(place, positions.len() as f64);
+            return train.move_control(name, place);
+        }
+        let error = anyhow::anyhow!("Not on this train");
+        self.show_refusal(&error);
+        Err(error)
     }
 
     /// Closed, or closing: a press opens them.
@@ -579,7 +694,7 @@ impl GameState {
                 self.input.held_amount(action, &self.settings)
             }
         };
-        let power_direction =
+        let mut power_direction =
             amount(Action::IncreaseTraction) - amount(Action::IncreaseElectricBrake);
         let is_applying = amount(Action::ApplyAirBrake) >= HELD_AMOUNT;
         let is_releasing = amount(Action::ReleaseAirBrake) >= HELD_AMOUNT;
@@ -588,9 +703,10 @@ impl GameState {
 
         let is_acknowledge_held = amount(Action::Acknowledge) >= HELD_AMOUNT;
         let is_pass_button_held = amount(Action::PassClosedSignal) >= HELD_AMOUNT;
-        let is_vigilance_held = amount(Action::Vigilance) >= HELD_AMOUNT;
-        let is_sanding_held = amount(Action::Sanding) >= HELD_AMOUNT;
         let is_line_breaker_held = amount(Action::LineBreaker) >= HELD_AMOUNT;
+        let are_buttons_held = HELD_BUTTONS.map(|(action, _)| amount(action) >= HELD_AMOUNT);
+        let direct_brake_direction =
+            amount(Action::DirectBrakeApply) - amount(Action::DirectBrakeRelease);
 
         let levers = &mut self.levers;
         let Some(train) = self.simulation.player_train_mut() else {
@@ -598,9 +714,46 @@ impl GameState {
         };
         let mut controls = train.controls();
 
+        let has_shared_lever = has_direct_brake_on_power_lever(train);
+        if has_shared_lever && direct_brake_direction > 0.0 {
+            controls.power = controls.power.min(0.0);
+            power_direction = -direct_brake_direction;
+            levers.is_power_stopped_at_zero = false;
+        } else if has_shared_lever && direct_brake_direction < 0.0 {
+            // Never into the traction.
+            power_direction = if controls.power < 0.0 {
+                -direct_brake_direction
+            } else {
+                0.0
+            };
+        }
+        let notch_count = |name| train.leading_vehicle().number(name).unwrap_or(0.0);
+        let notch_counts = (
+            notch_count(value_names::TRACTION_NOTCH_COUNT),
+            notch_count(value_names::BRAKE_NOTCH_COUNT),
+        );
         if power_direction == 0.0 {
             levers.is_power_stopped_at_zero = false;
-        } else if !levers.is_power_stopped_at_zero {
+            levers.seconds_to_next_notch = None;
+        } else if levers.is_power_stopped_at_zero {
+        } else if notch_counts.0 > 0.0 {
+            let direction = f64::from(power_direction.signum());
+            let mut seconds = levers
+                .seconds_to_next_notch
+                .map_or(0.0, |seconds| seconds - elapsed.as_secs_f64());
+            while seconds <= 0.0 && !levers.is_power_stopped_at_zero {
+                let power = next_power_notch(controls.power, direction, notch_counts);
+                levers.is_power_stopped_at_zero = controls.power != 0.0 && power == 0.0;
+                controls.power = power;
+                seconds += if levers.seconds_to_next_notch.is_none() {
+                    NOTCH_REPEAT_DELAY
+                } else {
+                    1.0 / (POWER_LEVER_SPEED * notch_counts.0.max(notch_counts.1))
+                };
+                levers.seconds_to_next_notch = Some(seconds);
+            }
+            levers.seconds_to_next_notch = Some(seconds);
+        } else {
             let change = f64::from(power_direction) * POWER_LEVER_SPEED * elapsed.as_secs_f64();
             let power = controls.power + change;
             if controls.power != 0.0 && controls.power * power <= 0.0 {
@@ -611,7 +764,12 @@ impl GameState {
             }
         }
 
-        if is_applying {
+        if has_staying_handle(train) {
+            // One place for each press, and it stays there.
+            if (is_applying || is_releasing) && !levers.is_air_brake_held {
+                controls.brake = next_brake_handle(controls.brake, is_applying);
+            }
+        } else if is_applying {
             controls.brake = BrakeHandle::Apply;
         } else if is_releasing {
             controls.brake = BrakeHandle::Release;
@@ -651,23 +809,29 @@ impl GameState {
         }
 
         let is_close_button_held = is_line_breaker_held && controls.line_breaker_closed;
-        for (name, was_held, is_held) in [
-            (
-                control_names::VIGILANCE,
-                &mut levers.is_vigilance_held,
-                is_vigilance_held,
-            ),
-            (
-                control_names::SANDING,
-                &mut levers.is_sanding_held,
-                is_sanding_held,
-            ),
-            (
-                LINE_BREAKER_CLOSE,
-                &mut levers.is_close_button_held,
-                is_close_button_held,
-            ),
-        ] {
+        if direct_brake_direction != 0.0
+            && !has_shared_lever
+            && let Some(position) = train.position(control_names::DIRECT_BRAKE)
+        {
+            let change = f64::from(direct_brake_direction)
+                * DIRECT_BRAKE_LEVER_SPEED
+                * elapsed.as_secs_f64();
+            let position = (position + change).clamp(0.0, 1.0);
+            if let Err(error) = train.move_control(control_names::DIRECT_BRAKE, position) {
+                log::info!("{error:#}");
+            }
+        }
+        let buttons = HELD_BUTTONS
+            .iter()
+            .zip(&mut levers.are_buttons_held)
+            .zip(are_buttons_held)
+            .map(|((&(_, name), was_held), is_held)| (name, was_held, is_held));
+        let close_button = (
+            control_names::LINE_BREAKER_CLOSE,
+            &mut levers.is_close_button_held,
+            is_close_button_held,
+        );
+        for (name, was_held, is_held) in buttons.chain([close_button]) {
             if (is_held || *was_held)
                 && train.position(name).is_some()
                 && let Err(error) = train.move_control(name, f64::from(is_held))
@@ -676,5 +840,78 @@ impl GameState {
             }
             *was_held = is_held;
         }
+    }
+}
+
+fn control_kind<'a>(train: &'a Train, name: &str) -> Option<&'a ControlKind> {
+    let declaration = train.leading_vehicle().systems.declaration();
+    declaration
+        .controls
+        .iter()
+        .find(|control| control.name == name)
+        .map(|control| &control.kind)
+}
+
+/// The H7A valve: its handle starts at running and does not spring back.
+pub(crate) fn has_staying_handle(train: &Train) -> bool {
+    matches!(
+        control_kind(train, control_names::AIR_BRAKE),
+        Some(ControlKind::Switch { positions }) if positions.first().is_some_and(|name| name == "running")
+    )
+}
+
+/// One place from a handle that stays. Applying never goes into emergency.
+fn next_brake_handle(handle: BrakeHandle, is_applying: bool) -> BrakeHandle {
+    match (handle, is_applying) {
+        (BrakeHandle::Release, true) => BrakeHandle::Hold,
+        (BrakeHandle::Hold, true) => BrakeHandle::Apply,
+        (BrakeHandle::Emergency, true) => BrakeHandle::Emergency,
+        (BrakeHandle::Emergency, false) => BrakeHandle::Apply,
+        (BrakeHandle::Apply, true) => BrakeHandle::Apply,
+        (BrakeHandle::Apply, false) => BrakeHandle::Hold,
+        (BrakeHandle::Hold | BrakeHandle::Release, false) => BrakeHandle::Release,
+    }
+}
+
+/// The BB 63500: the braking side of its power lever works the direct brake.
+pub(crate) fn has_direct_brake_on_power_lever(train: &Train) -> bool {
+    let electric_brake = value_names::ELECTRIC_BRAKE_EFFORT_NEWTONS;
+    train.position(control_names::DIRECT_BRAKE).is_some()
+        && train.leading_vehicle().number(electric_brake).is_none()
+}
+
+/// The power lever one notch further, `direction` being 1 towards traction and -1 towards the electric
+/// brake. Only the lever counts: the camshaft follows it later, and also works for the air brake.
+fn next_power_notch(power: f64, direction: f64, (traction, brake): (f64, f64)) -> f64 {
+    let side = if power == 0.0 {
+        direction
+    } else {
+        power.signum()
+    };
+    let count = if side > 0.0 { traction } else { brake };
+    let notch = (power.abs() * count).round() + direction * side;
+    if count <= 0.0 || notch <= 0.0 {
+        0.0
+    } else {
+        side * notch.min(count) / count
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_press_moves_the_lever_by_one_notch() {
+        let next = |power, direction| next_power_notch(power, direction, (10.0, 5.0));
+        assert_eq!(next(0.0, 1.0), 0.1);
+        assert_eq!(next(0.4, 1.0), 0.5);
+        assert_eq!(next(1.0, 1.0), 1.0);
+        // Down through zero, then into the notches of the brake.
+        assert_eq!(next(0.1, -1.0), 0.0);
+        assert_eq!(next(0.0, -1.0), -0.2);
+        assert_eq!(next(-0.4, -1.0), -0.6);
+        assert_eq!(next(-0.4, 1.0), -0.2);
+        assert_eq!(next_power_notch(0.0, -1.0, (10.0, 0.0)), 0.0);
     }
 }

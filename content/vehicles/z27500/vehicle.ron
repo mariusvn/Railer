@@ -61,6 +61,7 @@
             brake_pipe_consumption: 0.2,
             door_bar_per_second: 0.03,
         ),
+        SetSpeed(maximum_kilometres_per_hour: 160),
         SignalRepetition(acknowledge_seconds: 4),
         SpeedControl(
             maximum_speed_kilometres_per_hour: 160,

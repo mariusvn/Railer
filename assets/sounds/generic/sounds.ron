@@ -85,5 +85,6 @@
             volume_decibels: 0,
             level: [(signal: Speed, points: [(0.5, -36), (10, -20), (40, -9), (100, 0), (160, 4)])],
         ),
+        (event: Coupling, file: "generic/coupling.wav", volume_decibels: 4),
     ],
 )

@@ -9,66 +9,11 @@ use railer_train_parts::simple::signal_repetition::{
 use railer_train_parts::simple::speed_control::{
     SpeedControl, SpeedControlInput, SpeedControlMemory, SpeedControlSettings,
 };
+use railer_train_parts::simple::vigilance::Vacma;
 use serde::{Deserialize, Serialize};
 
 use crate::controls::{Control, Positions};
 use crate::vehicle::Links;
-
-// VACMA, seconds: the tone, then the emergency braking.
-const HELD_TONE_SECONDS: f64 = 55.0;
-const HELD_STOP_SECONDS: f64 = 60.0;
-const RELEASED_TONE_SECONDS: f64 = 2.5;
-const RELEASED_STOP_SECONDS: f64 = 5.0;
-// Kilometres per hour. The lower one is estimated.
-const ARMED_ABOVE: f64 = 3.0;
-const DISARMED_BELOW: f64 = 2.0;
-/// Metres per second.
-const STANDSTILL_SPEED: f64 = 0.05;
-
-#[derive(Clone, Copy, Default, Deserialize, Serialize)]
-struct Vacma {
-    is_armed: bool,
-    held_seconds: f64,
-    released_seconds: f64,
-    was_held: bool,
-    is_braking: bool,
-}
-
-impl Vacma {
-    /// Returns the lamp of the tone.
-    fn update(&mut self, is_held: bool, speed: f64, step_seconds: f64) -> CabLamp {
-        let is_pressed_again = is_held && !self.was_held;
-        self.was_held = is_held;
-        if self.is_braking && speed.abs() < STANDSTILL_SPEED && is_pressed_again {
-            self.is_braking = false;
-        }
-        let turning_speed = if self.is_armed {
-            DISARMED_BELOW
-        } else {
-            ARMED_ABOVE
-        };
-        self.is_armed = speed.abs() * 3.6 > turning_speed;
-        self.held_seconds = if self.is_armed && is_held {
-            self.held_seconds + step_seconds
-        } else {
-            0.0
-        };
-        self.released_seconds = if self.is_armed && !is_held {
-            self.released_seconds + step_seconds
-        } else {
-            0.0
-        };
-        self.is_braking |= self.held_seconds >= HELD_STOP_SECONDS
-            || self.released_seconds >= RELEASED_STOP_SECONDS;
-        let is_tone_on = self.held_seconds >= HELD_TONE_SECONDS
-            || self.released_seconds >= RELEASED_TONE_SECONDS;
-        if is_tone_on && !self.is_braking {
-            CabLamp::Flashing
-        } else {
-            CabLamp::Off
-        }
-    }
-}
 
 /// What changes, for a saved game.
 #[derive(Deserialize, Serialize)]
@@ -173,6 +118,7 @@ impl Safety {
                 reads_signals: reads_speed,
                 power: positions.get(Control::Power),
                 pass_closed_signal: positions.is_on(Control::PassClosedSignal),
+                train_data: None,
             })
         });
         links.signal_repetition = self.signal_repetition.as_mut().and_then(|repetition| {

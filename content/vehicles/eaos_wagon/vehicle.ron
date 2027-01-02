@@ -3,7 +3,14 @@
     version: 1,
     name: "Eaos open wagon",
     code: "EAOS",
+    // 2 cm outside the ribs (1.505 m).
+    number_place: (across: 1.53, height: 1.9, along: 4.6),
     empty_mass_kilograms: 22000,
+    loads: [
+        (goods: Scrap, kilograms: 58000, nodes: ["load_scrap"]),
+        (goods: Coal, kilograms: 55000, nodes: ["load_coal"]),
+    ],
+    loaded_brake_factor: 2.6,
     rotating_mass_factor: 1.05,
     motor_axle_mass_share: 0,
     running_resistance: (constant_per_tonne: 15, linear_per_tonne: 0.1, quadratic: 0.2),

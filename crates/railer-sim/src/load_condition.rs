@@ -27,6 +27,9 @@ mod thresholds {
     pub const RUINING_SIDE_FORCE: f64 = 4.0;
     /// Under the free force this long, a curve is over.
     pub const CURVE_OVER_SECONDS: f64 = 3.0;
+    /// Goods that spoil lose this much each time they spent this long on the way.
+    pub const SPOILING_LOSS: f64 = 0.01;
+    pub const SPOILING_SECONDS: f64 = 180.0;
 }
 
 const GRAVITY: f64 = 9.81;
@@ -39,6 +42,8 @@ pub enum LossCause {
     Shock,
     SideForce,
     Jolt,
+    /// Only of goods that spoil.
+    Time,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -116,8 +121,14 @@ pub(crate) struct CurveWatch {
 }
 
 impl CurveWatch {
-    /// Once a step, with the largest side force on the load.
-    pub(crate) fn follow(&mut self, force: f64, condition: &mut Condition, clock_seconds: f64) {
+    /// Once a step, with the largest side force on the load. `sensitivity` is that of its goods.
+    pub(crate) fn follow(
+        &mut self,
+        force: f64,
+        sensitivity: f64,
+        condition: &mut Condition,
+        clock_seconds: f64,
+    ) {
         if force <= thresholds::FREE_SIDE_FORCE {
             self.calm_seconds += STEP_SECONDS;
             if self.calm_seconds >= thresholds::CURVE_OVER_SECONDS {
@@ -129,9 +140,31 @@ impl CurveWatch {
         let range = thresholds::RUINING_SIDE_FORCE - thresholds::FREE_SIDE_FORCE;
         let share = ((force - thresholds::FREE_SIDE_FORCE) / range).min(1.0);
         if share > self.charged {
-            let added = share - self.charged;
+            let added = (share - self.charged) * sensitivity;
             self.charged = share;
             self.loss = condition.lose(LossCause::SideForce, added, clock_seconds, self.loss);
+        }
+    }
+}
+
+/// How long goods that spoil have been out of the yards since their last loss.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub(crate) struct SpoilingWatch {
+    seconds: f64,
+}
+
+impl SpoilingWatch {
+    /// Once a step on the way.
+    pub(crate) fn follow(&mut self, condition: &mut Condition, clock_seconds: f64) {
+        self.seconds += STEP_SECONDS;
+        if self.seconds >= thresholds::SPOILING_SECONDS {
+            self.seconds = 0.0;
+            condition.lose(
+                LossCause::Time,
+                thresholds::SPOILING_LOSS,
+                clock_seconds,
+                None,
+            );
         }
     }
 }

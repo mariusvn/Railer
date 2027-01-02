@@ -4,6 +4,7 @@ use anyhow::ensure;
 use serde::Deserialize;
 
 use super::{ContentFile, from_ron};
+use crate::goods::Goods;
 
 const LARGEST_VEHICLE_COUNT: u32 = 200;
 
@@ -25,6 +26,9 @@ pub struct ConsistEntry {
     pub vehicle: String,
     #[serde(default = "one")]
     pub count: u32,
+    /// Among the `loads` of the vehicle. Empty without it.
+    #[serde(default)]
+    pub goods: Option<Goods>,
 }
 
 fn one() -> u32 {
@@ -37,6 +41,13 @@ impl ConsistFile {
         self.vehicles
             .iter()
             .flat_map(|entry| (0..entry.count).map(|_| entry.vehicle.as_str()))
+    }
+
+    /// What each vehicle carries, in the same order.
+    pub fn goods(&self) -> impl Iterator<Item = Option<Goods>> {
+        self.vehicles
+            .iter()
+            .flat_map(|entry| (0..entry.count).map(|_| entry.goods))
     }
 }
 

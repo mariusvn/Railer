@@ -29,9 +29,10 @@ PANEL_SHAPES = {
     "switches": (-32, 236, 214), "blank": (-54, 236, 206), "speaker_right": (-73, 150, 122),
 }  # fmt: skip
 EYE = (DRIVER, -6885, 2895)
-WHEEL = (DRIVER, -7420, 2425)
+WHEEL = (DRIVER, -7420, 2410)
 WHEEL_RADIUS = 212
-CONSOLE_LEAN = math.radians(14)
+# Low and nearly flat: the wheels of the KVB show above the rim, as on the photos taken from the seat.
+CONSOLE_LEAN, LID_LEAN = math.radians(11), math.radians(9)
 DESK_EDGE = [(1336, -6830), (1240, -6816), (945, -7080), (880, -7126), (730, -7154), (560, -7162), (390, -7154), (240, -7126), (175, -7080), (-90, -6860), (-330, -6860)]
 
 
@@ -60,9 +61,9 @@ PANELS |= {
     "low_left": low_panel(1112, -6946, 44, 28, 2110),
     "low_right": low_panel(18, -6962, -44, 28, 2110),
     # Console in the wheel: its lid, and the strip in front of it.
-    "lid": Panel((DRIVER, -7416, 2478), (0, math.sin(CONSOLE_LEAN), math.cos(CONSOLE_LEAN)), (0, -1, 0.2)),
-    "lid_front": Panel((DRIVER, -7287, 2410), (0, math.cos(math.radians(28)), math.sin(math.radians(28)))),
-    "console": Panel((DRIVER, -7420, 2418), (0, math.sin(CONSOLE_LEAN), math.cos(CONSOLE_LEAN)), (0, -1, 0.2)),
+    "lid": Panel((DRIVER, -7416, 2448), (0, math.sin(LID_LEAN), math.cos(LID_LEAN)), (0, -1, 0.2)),
+    "lid_front": Panel((DRIVER, -7287, 2391), (0, math.cos(math.radians(28)), math.sin(math.radians(28)))),
+    "console": Panel((DRIVER, -7420, 2403), (0, math.sin(CONSOLE_LEAN), math.cos(CONSOLE_LEAN)), (0, -1, 0.2)),
 }
 # Between the two windows, seen from the seat.
 PANELS["post_middle"] = Panel((0, corner_front(3010) + 108, 3010), unit((0, 1, -0.594)))
@@ -83,6 +84,10 @@ KVB_LAMPS = {"speed": (19, 18.4), "brake": (34, 18.4), "ground": (23.2, -20.5), 
 KVB_SIGNAL = (61, 20)
 INDICATORS = (0, 202)
 INDICATOR_COLUMNS, INDICATOR_ROWS = tuple(-79 + k * 22.6 for k in range(8)), (32, 11, -10, -31)
+INDICATOR_NAMES = (
+    ("DJ", "LS(PT)", "LS(CC)", "SIGNAL", "LS(MT)", "VENT", "AUX", "BA"), ("URG", "FP", "FD", "FE", "FR", "CVS", "CP", "RG"),
+    ("PATIN", "SA", "ANTI E", "PCA", "VMA", "RS", "KVB", "BL"), ("M1", "M2", "HA1", "HA2", "OND1", "OND2", "TFP", "LIGNE"),
+)  # fmt: skip
 STRIPS = (-92, -69, -46, -23)
 SPEED_DIAL = (46, 205)
 GAUGES = {"main": (6, 205, 53), "cylinder": (-52, 92, 41), "equalising": (58, 92, 41)}

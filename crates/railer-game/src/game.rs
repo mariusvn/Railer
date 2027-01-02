@@ -482,7 +482,13 @@ impl GameState {
         let targets = CameraTargets {
             simulation: &self.simulation,
             placed_vehicles: &placed_vehicles,
-            eye_point: self.cab.as_ref().ok().map(|cab| cab.eye_point),
+            eye_point: self
+                .cab
+                .as_ref()
+                .ok()
+                .zip(self.simulation.player_train())
+                .map(|(cab, train)| cab.driver_eye_point(train.leading_end())),
+            is_wheel_on_lever: self.cab.as_ref().is_ok_and(Cab::takes_wheel),
             track_points: self
                 .loaded_route
                 .as_ref()
@@ -927,6 +933,7 @@ impl GameState {
     }
 
     fn show_cab(&mut self, placed_vehicles: &[PlacedVehicle], elapsed: Duration) {
+        let day_seconds = self.trip_seconds();
         let (Ok(cab), Some(train), Some(body)) = (
             &mut self.cab,
             self.simulation.player_train(),
@@ -935,11 +942,11 @@ impl GameState {
             return;
         };
         let is_night = self.scene.direction_to_sun.y < DUSK_SUN_HEIGHT;
-        cab.follow(train, body, elapsed);
+        cab.follow(train, body, elapsed, day_seconds);
         self.scene.wet_cab = self.simulation.cab_glass().map(|glass| WetCab {
             body,
             glass,
-            desk_edge: cab.desk_edge,
+            desk_edge: cab.driver_desk_edge(train.leading_end()),
             running_water: self.rain.running_water,
             seconds_since_wiped: train.leading_vehicle().moving_parts.seconds_since_wiped(),
         });
@@ -981,7 +988,8 @@ impl GameState {
             }
         }
         if let Ok(cab) = &self.cab {
-            self.simulation.hide_in_cab_view(&cab.hidden_exterior_nodes);
+            self.simulation
+                .hide_in_cab_view(&cab.hidden_exterior_nodes, cab.has_rear_post());
         }
     }
 

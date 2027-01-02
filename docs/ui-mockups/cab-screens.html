@@ -32,6 +32,9 @@ The round lamp SF flashes until the driver acknowledges, then stays lit until an
   .stop { left: calc(6 * var(--unit)); top: calc(81 * var(--unit)); font-size: calc(11 * var(--unit)); }
   .distance { right: calc(6 * var(--unit)); top: calc(81 * var(--unit)); font-size: calc(11 * var(--unit)); }
 
+  /* Digital speedometer of the BB 7200 and BB 26000: red digits alone on a black window, as on the photos of their desks. */
+  .digital-speed { --unit: 1.1px; aspect-ratio: 2.2; background: #000; color: #ff2214; display: grid; place-items: center; font-size: calc(85 * var(--unit)); font-weight: 600; line-height: 1; }
+
   /* Around the screens: only in the mockup. */
   .left { width: 560px; display: flex; flex-direction: column; gap: 24px; }
   .codes { background: var(--window); border: 1px solid var(--border); }
@@ -56,6 +59,7 @@ The round lamp SF flashes until the driver acknowledges, then stays lit until an
       <span class="stop">Frontignan</span>
       <span class="distance">4.4 km</span>
     </section>
+    <section class="screen digital-speed" aria-label="Digital speedometer">137</section>
     <table class="data codes">
       <thead><tr><th>Shown</th><th>Speed control</th></tr></thead>
       <tbody id="codes"></tbody>

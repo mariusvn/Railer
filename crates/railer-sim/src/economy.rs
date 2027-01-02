@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::goods::Goods;
+
 const PASSENGER_FIXED_PRICE: f64 = 500.0;
 const PASSENGER_PRICE_PER_KILOMETRE: f64 = 80.0;
 const PRICE_PER_STOP: f64 = 250.0;
@@ -37,11 +39,14 @@ pub fn passenger_price(metres: f64, stop_count: usize) -> f64 {
         + PRICE_PER_STOP * stop_count as f64
 }
 
-pub fn freight_price(metres: f64, wagon_count: usize) -> f64 {
-    wagon_count as f64 * (WAGON_FIXED_PRICE + WAGON_PRICE_PER_KILOMETRE * metres / 1000.0)
+/// Without goods for empty wagons.
+pub fn freight_price(metres: f64, wagon_count: usize, goods: Option<Goods>) -> f64 {
+    wagon_count as f64
+        * (WAGON_FIXED_PRICE + WAGON_PRICE_PER_KILOMETRE * metres / 1000.0)
+        * goods.map_or(1.0, Goods::price_factor)
 }
 
-/// Inside one yard.
+/// Inside one yard, whatever they carry.
 pub fn move_price(wagon_count: usize) -> f64 {
     wagon_count as f64 * WAGON_MOVE_PRICE
 }

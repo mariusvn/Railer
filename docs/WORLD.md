@@ -72,7 +72,7 @@ One file per save, written through a temporary one: header, clock, trains, insid
 | Coupling, contact | `train/coupling.rs`, `modules/contact.rs`, `format/yard.rs` |
 | Route to a point of the map | `route_choice.rs` |
 | Missions of the free drive, report | `mission.rs`, `trip_report.rs` |
-| Career: contracts, condition of the load, prices | `contracts.rs`, `load_condition.rs`, `economy.rs` |
+| Career: contracts, goods, condition of the load, prices | `contracts.rs`, `goods.rs`, `load_condition.rs`, `economy.rs` |
 | Career: paths by the switches | `hand_path.rs`, `modules/hand_paths.rs` |
 | Depot: free places, trains left and boarded | `depot.rs` |
 | Company | `company.rs` in `railer-play` and `railer-game` |

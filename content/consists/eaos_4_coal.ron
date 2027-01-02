@@ -1,0 +1,5 @@
+(
+    version: 1,
+    name: "EAOS, 4 wagons of coal",
+    vehicles: [(vehicle: "eaos_wagon", count: 4, goods: Coal)],
+)

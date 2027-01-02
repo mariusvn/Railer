@@ -2,6 +2,20 @@
     version: 1,
     items: [
         (
+            id: "bb63500",
+            name: "BB 63500",
+            consist: "bb63500",
+            price: 4000.0,
+            description: "A small diesel locomotive. At ease in the yards, slow on the line.",
+        ),
+        (
+            id: "bb7200",
+            name: "BB 7200",
+            consist: "bb7200",
+            price: 5000.0,
+            description: "An electric locomotive that holds the speed you choose.",
+        ),
+        (
             id: "bb26000",
             name: "BB 26000",
             consist: "bb26000",
@@ -9,11 +23,32 @@
             description: "An electric locomotive. Pulls the wagons of clients.",
         ),
         (
+            id: "z7300",
+            name: "Z 7300",
+            consist: "z7300",
+            price: 7000.0,
+            description: "An old railcar of 2 cars, driven by notches. Takes passengers, for the whole pay.",
+        ),
+        (
             id: "z27500",
             name: "Z 27500",
             consist: "z27500_4_cars",
             price: 9000.0,
             description: "A regional trainset of 4 cars. Pulls its own passengers, for the whole pay.",
+        ),
+        (
+            id: "z56300",
+            name: "Z 56300 Régio 2N",
+            consist: "z56300",
+            price: 14000.0,
+            description: "A trainset of 6 cars on two decks. Takes passengers, for the whole pay.",
+        ),
+        (
+            id: "cc6500",
+            name: "CC 6500",
+            consist: "cc6500",
+            price: 20000.0,
+            description: "The legend: six axles, 48 notches and two gears.",
         ),
     ],
 )

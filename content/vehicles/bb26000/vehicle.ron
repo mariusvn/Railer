@@ -14,6 +14,8 @@
     maximum_speed_kilometres_per_hour: 200,
     equipment: [
         Pantograph(),
+        // Estimated, but for the voltage.
+        ColdStart(battery_volts: 72, breaker_close_seconds: 2),
         ElectricTraction(
             starting_effort_newtons: 320000,
             maximum_power_watts: 5600000,
@@ -21,6 +23,10 @@
             effort_rise_seconds: 4,
             efficiency: 0.87,
             auxiliary_power_watts: 120000,
+            // The dials go up to 2,000 A. Estimated.
+            maximum_motor_amperes: 1800,
+            // French rule for locomotives, SAM F 006.
+            brake_rise_newtons_per_second: 30000,
             // Resistors on the roof. Estimated.
             electric_brake: (
                 effort_newtons: 130000,
@@ -38,7 +44,14 @@
             fill_seconds: 4,
             release_seconds: 17,
             wheel_slide_protection: true,
+            // 3.5 bar at most, full in less than 3 s and empty in less than 5 s: docs/vehicles/driving-differences.md.
+            direct_brake: (maximum_cylinder_bar: 3.5, fill_seconds: 2.5, release_seconds: 4.5),
+            // Usual UIC values, position G.
+            freight_position: (fill_seconds: 24, release_seconds: 52),
         ),
+        BrakeValve(orders_electropneumatic_brake: true),
+        // Estimated.
+        Sanding(is_automatic: true, box_litres: 60),
         // Estimated.
         Compressor(
             start_bar: 8.0,
@@ -49,7 +62,9 @@
             brake_pipe_consumption: 0.2,
             door_bar_per_second: 0,
         ),
+        SetSpeed(maximum_kilometres_per_hour: 200),
         SignalRepetition(acknowledge_seconds: 4),
+        Vigilance(),
         // The values of the Z 27500. Estimated.
         SpeedControl(
             maximum_speed_kilometres_per_hour: 200,
@@ -57,6 +72,7 @@
             reaction_seconds: 3,
             alarm_margin_kilometres_per_hour: 5,
             emergency_margin_kilometres_per_hour: 10,
+            has_data_panel: true,
         ),
     ],
     shape: (

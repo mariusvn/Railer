@@ -1,0 +1,101 @@
+// SNCF Corail B11tu, second class. Values and sources: docs/vehicles/corail.md.
+(
+    version: 2,
+    name: "Corail B11tu, second class",
+    empty_mass_kilograms: 42000,
+    // 88 seats of 75 kg, all taken. Estimated.
+    payload_kilograms: 6600,
+    // Estimated: two brake discs on each axle.
+    rotating_mass_factor: 1.05,
+    motor_axle_mass_share: 0,
+    // The usual formula for coaches on bogies, 1.5 + V^2 / 4500 daN per tonne, for a loaded coach. Estimated.
+    running_resistance: (constant_per_tonne: 15, linear_per_tonne: 0, quadratic: 0.105),
+    // Screw coupling, tightened until the buffers touch. Estimated.
+    coupler: (slack_metres: 0, buffer_stiffness: 1e7, draw_stiffness: 1.5e7),
+    maximum_speed_kilometres_per_hour: 160,
+    // Estimated: folding doors, lighter than those of a railcar.
+    doors: (opening_seconds: 2.5, closing_seconds: 3),
+    equipment: [
+        AirBrake(
+            motor_axle_force_newtons: 0,
+            // Estimated: about 1 m/s2 for a loaded coach.
+            trailer_axle_force_newtons: 48000,
+            // Usual UIC values, position P.
+            maximum_cylinder_bar: 3.8,
+            fill_seconds: 4,
+            release_seconds: 17,
+            wheel_slide_protection: true,
+            // The whole train brakes at once behind a locomotive that orders it.
+            has_electropneumatic_valve: true,
+        ),
+    ],
+    shape: (
+        model: "vehicles/corail_b11tu",
+        length: 26.4,
+        bogies: [
+            (
+                pivot_distance: 4.047,
+                wheelbase: 2.56,
+                wheel_diameter: 0.92,
+                node: "bogie_1",
+                wheelset_nodes: ("wheelset_1", "wheelset_2"),
+            ),
+            (
+                pivot_distance: 22.353,
+                wheelbase: 2.56,
+                wheel_diameter: 0.92,
+                node: "bogie_2",
+                wheelset_nodes: ("wheelset_3", "wheelset_4"),
+            ),
+        ],
+        bodies: [(front_bogie: 0, rear_bogie: 1, node: "body")],
+    ),
+    // Folding doors: the narrow panel turns inwards and carries the leaf, which folds back against it.
+    animations: [
+        (
+            nodes: ["door_left_front"],
+            driven_by: LeftDoors,
+            movement: Rotation(axis: (0, 1, 0), keys: [(0, 0), (1, -90)]),
+        ),
+        (
+            nodes: ["door_left_front_leaf"],
+            driven_by: LeftDoors,
+            movement: Rotation(axis: (0, 1, 0), keys: [(0, 0), (1, 180)]),
+        ),
+        (
+            nodes: ["door_left_rear"],
+            driven_by: LeftDoors,
+            movement: Rotation(axis: (0, 1, 0), keys: [(0, 0), (1, 90)]),
+        ),
+        (
+            nodes: ["door_left_rear_leaf"],
+            driven_by: LeftDoors,
+            movement: Rotation(axis: (0, 1, 0), keys: [(0, 0), (1, -180)]),
+        ),
+        (
+            nodes: ["door_right_front"],
+            driven_by: RightDoors,
+            movement: Rotation(axis: (0, 1, 0), keys: [(0, 0), (1, 90)]),
+        ),
+        (
+            nodes: ["door_right_front_leaf"],
+            driven_by: RightDoors,
+            movement: Rotation(axis: (0, 1, 0), keys: [(0, 0), (1, -180)]),
+        ),
+        (
+            nodes: ["door_right_rear"],
+            driven_by: RightDoors,
+            movement: Rotation(axis: (0, 1, 0), keys: [(0, 0), (1, -90)]),
+        ),
+        (
+            nodes: ["door_right_rear_leaf"],
+            driven_by: RightDoors,
+            movement: Rotation(axis: (0, 1, 0), keys: [(0, 0), (1, 180)]),
+        ),
+    ],
+    // A coach has no headlights: `headlight` is a finish hidden behind the red lenses.
+    lamps: [
+        (end: Front, node: "lamps_front", headlight_material: "headlight", tail_light_material: "tail_light"),
+        (end: Rear, node: "lamps_rear", headlight_material: "headlight", tail_light_material: "tail_light"),
+    ],
+)

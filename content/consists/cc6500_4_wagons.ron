@@ -1,0 +1,12 @@
+// Four wagons of different kinds.
+(
+    version: 1,
+    name: "CC 6500, 4 wagons",
+    vehicles: [
+        (vehicle: "cc6500"),
+        (vehicle: "eaos_wagon", goods: Scrap),
+        (vehicle: "zacns_wagon", goods: Fuel),
+        (vehicle: "faccns_wagon", goods: Ballast),
+        (vehicle: "snps_wagon", goods: Logs),
+    ],
+)

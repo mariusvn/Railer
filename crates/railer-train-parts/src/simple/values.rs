@@ -3,7 +3,8 @@
 use railer_train::names::values as names;
 use railer_train::{ShortText, Value, ValueDeclaration, ValueKind};
 
-use super::{SimpleVehicle, rules};
+use super::rules::Control;
+use super::{APPLIED_BAR, OVERCHARGED_BAR, SimpleVehicle};
 
 enum Kind {
     Number(&'static str),
@@ -56,8 +57,28 @@ fn text_of(value: Option<&str>) -> Value {
     value.map_or(Value::Missing, |text| Value::Text(ShortText::new(text)))
 }
 
-fn is_switched_on(vehicle: &SimpleVehicle, control: usize) -> bool {
-    vehicle.positions[control] == 1.0
+fn is_switched_on(vehicle: &SimpleVehicle, control: Control) -> bool {
+    vehicle.positions.is_on(control)
+}
+
+/// As the breaker really is, which may differ from its switch.
+fn is_line_breaker_closed(vehicle: &SimpleVehicle) -> bool {
+    vehicle
+        .status
+        .battery
+        .map_or(is_switched_on(vehicle, Control::LineBreaker), |battery| {
+            battery.is_breaker_closed
+        })
+}
+
+/// Lit until the pump of this number runs.
+fn oil_pump_lamp(vehicle: &SimpleVehicle, pump: u32) -> Value {
+    match vehicle.status.battery {
+        Some(battery) if pump < battery.oil_pump_count => {
+            Value::Flag(battery.volts > 0.0 && pump >= battery.running_oil_pumps)
+        }
+        _ => Value::Missing,
+    }
 }
 
 const TABLE: &[Row] = &[
@@ -66,49 +87,54 @@ const TABLE: &[Row] = &[
         "Pantograph",
         "Electricity",
         Kind::Flag,
-        |v| flag_if(v.has_pantograph, is_switched_on(v, rules::PANTOGRAPH)),
+        |v| {
+            flag_if(
+                v.fittings.has_pantograph,
+                is_switched_on(v, Control::Pantograph),
+            )
+        },
     ),
     row(
         names::PANTOGRAPH_HEIGHT,
         "Pantograph height",
         "Electricity",
         Kind::Number(""),
-        |v| number_if(v.has_pantograph, v.pantograph_height),
+        |v| number_if(v.fittings.has_pantograph, v.pantograph_height),
     ),
     row(
         names::LINE_BREAKER_CLOSED,
         "Line breaker",
         "Electricity",
         Kind::Flag,
-        |v| flag_if(v.has_pantograph, is_switched_on(v, rules::LINE_BREAKER)),
+        |v| flag_if(v.fittings.has_pantograph, is_line_breaker_closed(v)),
     ),
     row(
         names::LINE_VOLTAGE_VOLTS,
         "Line voltage",
         "Electricity",
         Kind::Number("V"),
-        |v| number_if(v.has_pantograph, v.status.line_voltage_volts),
+        |v| number_if(v.fittings.has_pantograph, v.status.line_voltage_volts),
     ),
     row(
         names::LINE_CURRENT_AMPERES,
         "Line current",
         "Electricity",
         Kind::Number("A"),
-        |v| number_if(v.has_traction, v.status.line_current_amperes),
+        |v| number_if(v.fittings.has_traction, v.status.line_current_amperes),
     ),
     row(
         names::TRACTION_EFFORT_NEWTONS,
         "Traction effort",
         "Electricity",
         Kind::Number("N"),
-        |v| number_if(v.has_traction, v.status.traction_effort_newtons),
+        |v| number_if(v.fittings.has_traction, v.status.traction_effort_newtons),
     ),
     row(
         names::TRACTION_SHARE,
         "Traction share",
         "Electricity",
         Kind::Number(""),
-        |v| number_if(v.has_traction, v.status.traction_share),
+        |v| number_if(v.fittings.has_traction, v.status.traction_share),
     ),
     row(
         names::MAIN_RESERVOIR_BAR,
@@ -155,28 +181,38 @@ const TABLE: &[Row] = &[
         "Motor bogie cylinders",
         "Brakes",
         Kind::Number("bar"),
-        |v| number_if(v.has_air_brake, v.status.motor_cylinder_bar),
+        |v| number_if(v.fittings.has_air_brake, v.status.motor_cylinder_bar),
     ),
     row(
         names::TRAILER_CYLINDER_BAR,
         "Trailer bogie cylinders",
         "Brakes",
         Kind::Number("bar"),
-        |v| number_if(v.has_air_brake, v.status.trailer_cylinder_bar),
+        |v| number_if(v.fittings.has_air_brake, v.status.trailer_cylinder_bar),
     ),
     row(
         names::ELECTRIC_BRAKE_EFFORT_NEWTONS,
         "Electric brake effort",
         "Brakes",
         Kind::Number("N"),
-        |v| number_if(v.has_traction, v.status.electric_brake_effort_newtons),
+        |v| {
+            number_if(
+                v.fittings.has_electric_brake,
+                v.status.electric_brake_effort_newtons,
+            )
+        },
     ),
     row(
         names::ELECTRIC_BRAKE_EFFORT_SHARE,
         "Electric brake share",
         "Brakes",
         Kind::Number(""),
-        |v| number_if(v.has_traction, v.status.electric_brake_effort_share),
+        |v| {
+            number_if(
+                v.fittings.has_electric_brake,
+                v.status.electric_brake_effort_share,
+            )
+        },
     ),
     row(
         names::WHEEL_SLIP,
@@ -204,7 +240,7 @@ const TABLE: &[Row] = &[
         "Headlights",
         "Cab",
         Kind::Flag,
-        |v| Value::Flag(is_switched_on(v, rules::HEADLIGHTS)),
+        |v| Value::Flag(is_switched_on(v, Control::Headlights)),
     ),
     row(
         names::SALOON_LIT,
@@ -213,7 +249,7 @@ const TABLE: &[Row] = &[
         Kind::Flag,
         |v| {
             Value::Flag(
-                is_switched_on(v, rules::PANTOGRAPH) && is_switched_on(v, rules::LINE_BREAKER),
+                is_switched_on(v, Control::Pantograph) && is_switched_on(v, Control::LineBreaker),
             )
         },
     ),
@@ -360,6 +396,321 @@ const TABLE: &[Row] = &[
                 .map_or(Value::Missing, |state| Value::Lamp(state.pass_button_lamp))
         },
     ),
+    row(
+        names::BRAKES_APPLIED,
+        "Brakes applied",
+        "Brakes",
+        Kind::Flag,
+        |v| {
+            let status = &v.status;
+            let cylinder_bar = status.motor_cylinder_bar.max(status.trailer_cylinder_bar);
+            flag_if(v.fittings.has_air_brake, cylinder_bar >= APPLIED_BAR)
+        },
+    ),
+    row(
+        names::DIRECT_BRAKE_BAR,
+        "Direct brake",
+        "Brakes",
+        Kind::Number("bar"),
+        |v| number(v.status.direct_brake_bar),
+    ),
+    row(
+        names::SANDING_ACTIVE,
+        "Sanding",
+        "Brakes",
+        Kind::Flag,
+        |v| v.status.is_sanding.map_or(Value::Missing, Value::Flag),
+    ),
+    row(
+        names::OVERCHARGE_LAMP,
+        "Overcharge",
+        "Brakes",
+        Kind::Flag,
+        |v| {
+            flag_if(
+                v.fittings.has_traction && v.fittings.has_air_brake,
+                v.equalising_reservoir_bar > OVERCHARGED_BAR,
+            )
+        },
+    ),
+    row(
+        names::NEUTRAL_LAMP,
+        "Brake valve in neutral",
+        "Brakes",
+        Kind::Flag,
+        |v| {
+            flag_if(
+                v.fittings.has_traction && v.fittings.has_air_brake,
+                is_switched_on(v, Control::BrakeValveNeutral),
+            )
+        },
+    ),
+    row(
+        names::ELECTROPNEUMATIC_LAMP,
+        "Electropneumatic brake",
+        "Brakes",
+        Kind::Flag,
+        |v| {
+            flag_if(
+                v.fittings.orders_electropneumatic_brake,
+                is_switched_on(v, Control::ElectropneumaticBrake),
+            )
+        },
+    ),
+    row(
+        names::SET_SPEED_KILOMETRES_PER_HOUR,
+        "Set speed",
+        "Cab",
+        Kind::Number("km/h"),
+        |v| number(v.status.set_speed_kilometres_per_hour),
+    ),
+    row(
+        names::TRACTION_CURRENT_AMPERES,
+        "Current of the first motor",
+        "Electricity",
+        Kind::Number("A"),
+        |v| {
+            number(
+                v.status
+                    .traction_current_amperes
+                    .map(|currents| currents[0]),
+            )
+        },
+    ),
+    row(
+        names::SECOND_TRACTION_CURRENT_AMPERES,
+        "Current of the second motor",
+        "Electricity",
+        Kind::Number("A"),
+        |v| {
+            number(
+                v.status
+                    .traction_current_amperes
+                    .map(|currents| currents[1]),
+            )
+        },
+    ),
+    row(
+        names::BRAKE_CURRENT_AMPERES,
+        "Current of the electric brake",
+        "Electricity",
+        Kind::Number("A"),
+        |v| number(v.status.brake_current_amperes),
+    ),
+    row(
+        names::TRACTION_CUT,
+        "Traction cut",
+        "Electricity",
+        Kind::Flag,
+        |v| flag_if(v.fittings.has_traction, v.is_traction_cut),
+    ),
+    row(
+        names::FIELD_WEAKENED,
+        "Field weakened",
+        "Electricity",
+        Kind::Flag,
+        |v| {
+            v.status
+                .is_field_weakened
+                .map_or(Value::Missing, Value::Flag)
+        },
+    ),
+    row(
+        names::TRACTION_NOTCH,
+        "Traction notch",
+        "Electricity",
+        Kind::Number(""),
+        |v| number(v.status.notches.map(|notches| f64::from(notches.traction))),
+    ),
+    row(
+        names::TRACTION_NOTCH_COUNT,
+        "Traction notches",
+        "Electricity",
+        Kind::Number(""),
+        |v| {
+            number(
+                v.status
+                    .notches
+                    .map(|notches| f64::from(notches.traction_count)),
+            )
+        },
+    ),
+    row(
+        names::FIRST_COUPLING_NOTCH_COUNT,
+        "Notches of the first coupling",
+        "Electricity",
+        Kind::Number(""),
+        |v| {
+            number(
+                v.status
+                    .notches
+                    .map(|notches| f64::from(notches.first_coupling_count)),
+            )
+        },
+    ),
+    row(
+        names::FIELD_NOTCH,
+        "Field weakening notch",
+        "Electricity",
+        Kind::Number(""),
+        |v| number(v.status.notches.map(|notches| f64::from(notches.field))),
+    ),
+    row(
+        names::FIELD_NOTCH_COUNT,
+        "Field weakening notches",
+        "Electricity",
+        Kind::Number(""),
+        |v| {
+            number(
+                v.status
+                    .notches
+                    .map(|notches| f64::from(notches.field_count)),
+            )
+        },
+    ),
+    row(
+        names::BRAKE_NOTCH,
+        "Electric brake notch",
+        "Electricity",
+        Kind::Number(""),
+        |v| number(v.status.notches.map(|notches| f64::from(notches.brake))),
+    ),
+    row(
+        names::BRAKE_NOTCH_COUNT,
+        "Electric brake notches",
+        "Electricity",
+        Kind::Number(""),
+        |v| {
+            number(
+                v.status
+                    .notches
+                    .map(|notches| f64::from(notches.brake_count)),
+            )
+        },
+    ),
+    row(
+        names::RESISTORS_IN_CIRCUIT,
+        "Resistors in circuit",
+        "Electricity",
+        Kind::Flag,
+        |v| {
+            v.status
+                .notches
+                .map(|notches| notches.are_resistors_in)
+                .map_or(Value::Missing, Value::Flag)
+        },
+    ),
+    row(
+        names::SERIES_COUPLING,
+        "Motors in series",
+        "Electricity",
+        Kind::Flag,
+        |v| {
+            v.status
+                .notches
+                .map(|notches| notches.is_in_series)
+                .map_or(Value::Missing, Value::Flag)
+        },
+    ),
+    row(
+        names::PARALLEL_COUPLING,
+        "Motors in parallel",
+        "Electricity",
+        Kind::Flag,
+        |v| {
+            v.status
+                .notches
+                .map(|notches| notches.is_in_parallel)
+                .map_or(Value::Missing, Value::Flag)
+        },
+    ),
+    row(
+        names::RESISTOR_HEAT,
+        "Heat of the resistors",
+        "Electricity",
+        Kind::Number(""),
+        |v| number(v.status.notches.map(|notches| notches.resistor_heat)),
+    ),
+    row(
+        names::BATTERY_VOLTS,
+        "Battery",
+        "Electricity",
+        Kind::Number("V"),
+        |v| number(v.status.battery.map(|battery| battery.volts)),
+    ),
+    row(
+        names::BATTERY_CHARGE_AMPERES,
+        "Battery charge",
+        "Electricity",
+        Kind::Number("A"),
+        |v| number(v.status.engine.map(|engine| engine.battery_charge_amperes)),
+    ),
+    row(
+        names::OIL_PUMP_LAMPS[0],
+        "Oil pump 1",
+        "Electricity",
+        Kind::Flag,
+        |v| oil_pump_lamp(v, 0),
+    ),
+    row(
+        names::OIL_PUMP_LAMPS[1],
+        "Oil pump 2",
+        "Electricity",
+        Kind::Flag,
+        |v| oil_pump_lamp(v, 1),
+    ),
+    row(
+        names::OIL_PUMP_LAMPS[2],
+        "Oil pump 3",
+        "Electricity",
+        Kind::Flag,
+        |v| oil_pump_lamp(v, 2),
+    ),
+    row(
+        names::OIL_PUMP_LAMPS[3],
+        "Oil pump 4",
+        "Electricity",
+        Kind::Flag,
+        |v| oil_pump_lamp(v, 3),
+    ),
+    row(
+        names::OIL_PUMP_LAMPS[4],
+        "Oil pump 5",
+        "Electricity",
+        Kind::Flag,
+        |v| oil_pump_lamp(v, 4),
+    ),
+    row(
+        names::OIL_PUMP_LAMPS[5],
+        "Oil pump 6",
+        "Electricity",
+        Kind::Flag,
+        |v| oil_pump_lamp(v, 5),
+    ),
+    row(
+        names::ENGINE_SPEED_RPM,
+        "Engine speed",
+        "Engine",
+        Kind::Number("rpm"),
+        |v| number(v.status.engine.map(|engine| engine.revolutions_per_minute)),
+    ),
+    row(
+        names::ENGINE_RUNNING,
+        "Engine running",
+        "Engine",
+        Kind::Flag,
+        |v| {
+            v.status
+                .engine
+                .map(|engine| engine.is_running)
+                .map_or(Value::Missing, Value::Flag)
+        },
+    ),
+    row(names::VIGILANCE_LAMP, "VACMA", "Safety", Kind::Lamp, |v| {
+        v.status
+            .vigilance
+            .map_or(Value::Missing, |state| Value::Lamp(state.lamp))
+    }),
 ];
 
 pub(super) fn declare() -> Vec<ValueDeclaration> {

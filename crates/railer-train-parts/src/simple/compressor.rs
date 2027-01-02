@@ -4,8 +4,12 @@ use anyhow::ensure;
 use railer_train::StepOutput;
 use serde::Deserialize;
 
+use super::rules::Control;
 use super::{Equipment, EquipmentInput, EquipmentState, VehicleStatus};
 use crate::checks::{ensure_not_negative, ensure_positive};
+
+/// Above the stop pressure, where the safety valve opens.
+const SAFETY_VALVE_MARGIN_BAR: f64 = 0.5;
 
 // shortcut: a reservoir that is too low does not weaken the brakes, until failures are simulated.
 #[derive(Clone, Debug, Deserialize)]
@@ -74,13 +78,22 @@ impl Equipment for Compressor {
             .replace(input.brake_pipe_bar)
             .map_or(0.0, |previous| (input.brake_pipe_bar - previous).max(0.0));
 
-        let is_supplied = status.line_voltage_volts > 0.0 && input.controls.line_breaker_closed;
+        let is_supplied = status.engine.map_or(
+            status.line_voltage_volts > 0.0 && input.controls.line_breaker_closed,
+            |engine| engine.is_running,
+        );
         let turning_point = if self.is_running {
             settings.stop_bar
         } else {
             settings.start_bar
         };
-        self.is_running = is_supplied && self.reservoir_bar < turning_point;
+        // Off, automatic, direct. A vehicle without the switch is always on automatic.
+        let mode = match status.battery {
+            Some(_) => input.controls.positions[Control::Compressor] as u8,
+            None => 1,
+        };
+        self.is_running =
+            is_supplied && (mode == 2 || (mode == 1 && self.reservoir_bar < turning_point));
 
         let production = if self.is_running {
             settings.filling_bar_per_second
@@ -93,13 +106,13 @@ impl Equipment for Compressor {
             + (production - steady_consumption) * input.step_seconds
             - cylinder_filling * settings.cylinder_consumption
             - pipe_filling * settings.brake_pipe_consumption)
-            .max(0.0);
+            .clamp(0.0, settings.stop_bar + SAFETY_VALVE_MARGIN_BAR);
 
         status.main_reservoir_bar = Some(self.reservoir_bar);
         status.is_compressor_running = self.is_running;
     }
 
-    fn start(&self, status: &mut VehicleStatus) {
+    fn start(&mut self, _is_ready: bool, status: &mut VehicleStatus) {
         status.main_reservoir_bar = Some(self.reservoir_bar);
     }
 
@@ -191,5 +204,16 @@ mod tests {
         assert!(!status.is_compressor_running);
         let drop = before - status.main_reservoir_bar.unwrap();
         assert!((drop - (0.38 + 0.05 + 0.01)).abs() < 1e-6, "{drop}");
+
+        // In direct mode, only the safety valve stops it.
+        input.controls.line_breaker_closed = true;
+        input.moving_door_sides = 0;
+        input.controls.positions.set(Control::Compressor, 2.0);
+        status.battery = Some(Default::default());
+        for _ in 0..10_000 {
+            compressor.step(&input, &mut status, &mut output);
+        }
+        assert!(status.is_compressor_running);
+        assert_eq!(status.main_reservoir_bar, Some(9.5));
     }
 }

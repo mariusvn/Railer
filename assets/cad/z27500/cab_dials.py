@@ -547,47 +547,6 @@ def draw_isolating_switches(canvas):
             canvas.text(x + a, y + b, mark, 3.6)
 
 
-def draw_memo(canvas):
-    """SHEET OF REMINDERS, OUR OWN TEXT."""
-    width, height = canvas.item.width, canvas.item.height
-    canvas.box(0, 0, width, height, PAPER)
-    canvas.text(0, height / 2 - 21, "AIDE-MEMOIRE", 5.6, bold=0.05)
-    canvas.line([(-width / 2 + 10, height / 2 - 28), (width / 2 - 10, height / 2 - 28)], INK, 0.5)
-    lines = (
-        "PRISE DE SERVICE", "- ESSAI DE FREIN COMPLET", "- ESSAI VACMA ET RADIO", "- CONTROLE DES FEUX", "- NIVEAU DE SABLE", "",
-        "AVANT DEPART", "- PORTES FERMEES, LAMPE ETEINTE", "- SIGNAL OUVERT, HEURE VERIFIEE", "- AUTORISATION DE DEPART RECUE", "",
-        "CHANGEMENT DE CABINE", "- INVERSEUR AU NEUTRE", "- MANIPULATEUR RETIRE", "- FREIN D'IMMOBILISATION SERRE",
-    )  # fmt: skip
-    for index, line in enumerate(lines):
-        is_title = line and line[0] != "-"
-        canvas.text(-width / 2 + 11, height / 2 - 39 - index * 9.8, line, 3.7 if is_title else 3.3, (40, 44, 60), "lm", 0.04 if is_title else 0)
-
-
-def draw_timetable(canvas):
-    """Line SHEET WITH ITS COLUMNS LEFT TO FILL IN BY HAND: NO TIME THAT COULD CONTRADICT THE GAME."""
-    width, height = canvas.item.width, canvas.item.height
-    canvas.box(0, 0, width, height, PAPER)
-    canvas.box(0, height / 2 - 20, width - 12, 12, (58, 84, 120))
-    canvas.text(0, height / 2 - 20, "AVIGNON - PORT-BOU", 4.8, PAPER, bold=0.04)
-    stations = (
-        "AVIGNON", "TARASCON", "BEAUCAIRE", "NIMES", "LUNEL", "MONTPELLIER", "FRONTIGNAN", "SETE", "AGDE", "BEZIERS",
-        "NARBONNE", "RIVESALTES", "PERPIGNAN", "ELNE", "ARGELES", "COLLIOURE", "PORT-VENDRES", "BANYULS", "CERBERE", "PORT-BOU",
-    )  # fmt: skip
-    left, top, pitch = -width / 2 + 6, height / 2 - 36, (height - 48) / len(stations)
-    columns = (left, left + 62, left + 86, left + 110, width / 2 - 6)
-    for x, name in zip(columns, ("GARE", "ARR.", "DEP.", "VOIE")):
-        canvas.text(x + 2, top + 4.5, name, 2.9, anchor="lm", bold=0.04)
-    for index, name in enumerate(stations):
-        y = top - (index + 0.5) * pitch
-        if index % 2 == 0:
-            canvas.box(0, y, width - 12, pitch, (222, 226, 230))
-        canvas.text(left + 2, y, name, 3.5, anchor="lm")
-    for index in range(len(stations) + 1):
-        canvas.line([(left, top - index * pitch), (-left, top - index * pitch)], GREY, 0.2)
-    for x in columns:
-        canvas.line([(x, top), (x, top - len(stations) * pitch)], GREY, 0.3)
-
-
 def draw_extinguisher_label(canvas):
     canvas.box(0, 0, canvas.item.width, canvas.item.height, (232, 230, 222))
     canvas.box(0, 46, canvas.item.width, 26, (178, 24, 18))
@@ -663,8 +622,6 @@ PRINTS = [
     Print("climate_1", "overhead_right", 416, 82, 54, 74, 1.5, draw_rotary, "Z-CLIM-1|0|I|II", angle=6, scale=7, outline="arch"),
     Print("climate_2", "overhead_right", 473, 88, 54, 74, 1.5, draw_rotary, "Z-CLIM-2|-|0|+", angle=6, scale=7, outline="arch"),
     Print("isolating_switches", "cabinet", 0, 0, 480, 190, 1.5, draw_isolating_switches, scale=2.2),
-    Print("memo", "left", -128, 92, 128, 186, 0.7, draw_memo, scale=4.5),
-    Print("timetable", "rest", -14, -8, 148, 210, 0.7, draw_timetable, scale=4.6, angle=1.5),
     Print("extinguisher_label", "bulkhead", -700, -140, 78, 118, 1.6, draw_extinguisher_label, scale=4),
     Print("door_notice", "bulkhead", 0, -80, 150, 44, 43, draw_door_notice, "CABINE DE CONDUITE\nACCES INTERDIT", scale=4),
     Print("cupboard_notice", "bulkhead", 742, 250, 120, 40, 369.6, draw_door_notice, "APPAREILLAGE\n400 V", scale=4),

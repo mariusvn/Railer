@@ -2,7 +2,9 @@
 //! images are made in renderer/rain.rs.
 
 use glam::{DVec3, Vec2};
-use railer_sim::format::vehicle::{AnimationDriver, NodeMovement, VehicleFile, WindowPane};
+use railer_sim::format::vehicle::{
+    AnimationDriver, CabWindows, NodeMovement, VehicleFile, WindowPane,
+};
 use railer_sim::track::TrackPose;
 use railer_sim::train::WIPER_PLACE_COUNT;
 use railer_sim::world::{DRY_RAIL_ADHESION, STEP_SECONDS};
@@ -181,10 +183,38 @@ fn wetness_after(rain: f32, wetness: f32, elapsed_seconds: f64) -> f32 {
 impl CabGlass {
     /// Nothing for a vehicle that does not describe its windows, or has no moving wiper.
     pub fn of(vehicle: &VehicleFile) -> Option<Self> {
-        let windows = vehicle.cab_windows.as_ref()?;
+        Self::of_windows(
+            vehicle,
+            vehicle.cab_windows.as_ref()?,
+            &AnimationDriver::Wipers,
+        )
+    }
+
+    /// Those of `rear_cab_windows`, turned to the axes of a driver who looks towards the rear.
+    pub fn of_rear(vehicle: &VehicleFile) -> Option<Self> {
+        let mut glass = Self::of_windows(
+            vehicle,
+            vehicle.rear_cab_windows.as_ref()?,
+            &AnimationDriver::RearWipers,
+        )?;
+        // The wiper is described within its pane: it turns with it.
+        let turned = |side: DVec3| DVec3::new(-side.x, side.y, -side.z);
+        glass.panes = glass.panes.map(|pane| Pane {
+            corner: turned(pane.corner),
+            across: turned(pane.across),
+            up: turned(pane.up),
+        });
+        Some(glass)
+    }
+
+    fn of_windows(
+        vehicle: &VehicleFile,
+        windows: &CabWindows,
+        wipers: &AnimationDriver,
+    ) -> Option<Self> {
         let (axis, sweep) = vehicle.animations.iter().find_map(|animation| {
             match (&animation.driven_by, &animation.movement) {
-                (AnimationDriver::Wipers, NodeMovement::Rotation { axis, keys }) => {
+                (driver, NodeMovement::Rotation { axis, keys }) if driver == wipers => {
                     let sweep_degrees = keys.last()?.1 - keys.first()?.1;
                     Some((DVec3::from(*axis).normalize(), sweep_degrees.to_radians()))
                 }

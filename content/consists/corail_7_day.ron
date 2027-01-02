@@ -1,0 +1,9 @@
+// Day train: two coaches of first class, then five of second class.
+(
+    version: 1,
+    name: "Corail, 7 coaches",
+    vehicles: [
+        (vehicle: "corail_a10tu", count: 2),
+        (vehicle: "corail_b11tu", count: 5),
+    ],
+)

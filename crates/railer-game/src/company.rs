@@ -240,6 +240,7 @@ impl GameState {
         let Some(company) = &mut self.company else {
             return;
         };
+        let handling = company.handling.handling();
         for purchase in &mut company.purchases {
             let is_there = purchase
                 .vehicles
@@ -251,7 +252,10 @@ impl GameState {
             let item = shop.iter().find(|item| item.id == purchase.item);
             let added = item
                 .with_context(|| format!("the shop has no item {:?}", purchase.item))
-                .and_then(|item| self.simulation.add_owned_train(&item.consist, true));
+                .and_then(|item| {
+                    self.simulation
+                        .add_owned_train(&item.consist, true, handling)
+                });
             purchase.vehicles = added.unwrap_or_else(|error| {
                 log::error!("a train of the company is missing: {error:#}");
                 Vec::new()
@@ -637,7 +641,9 @@ impl GameState {
             .with_context(|| format!("the shop has no item {item_id:?}"))?;
         let company = self.company.as_mut().context("Only with a company")?;
         ensure!(company.money >= item.price, "Not enough money");
-        let vehicles = self.simulation.add_owned_train(&item.consist, false)?;
+        let vehicles =
+            self.simulation
+                .add_owned_train(&item.consist, false, company.handling.handling())?;
         company.money -= item.price;
         company.purchases.push(Purchase {
             item: item.id.clone(),

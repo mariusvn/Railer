@@ -38,6 +38,13 @@ const DESK_WEIGHT: f32 = 0.03;
 // head is turned.
 const USUAL_ASPECT_RATIO: f32 = 16.0 / 9.0;
 
+const USUAL_FIELD_OF_VIEW: f32 = 60_f32.to_radians();
+/// Enough to read the smallest label of a desk.
+const LARGEST_CAB_ZOOM: f32 = 5.0;
+const ZOOM_FACTOR_PER_WHEEL_STEP: f32 = 1.2;
+/// Seconds to cover about two thirds of a change of zoom.
+const ZOOM_INERTIA: f32 = 0.07;
+
 const BODY_CENTRE_HEIGHT: f64 = 2.0;
 const DEFAULT_ORBIT_DISTANCE: f32 = 35.0;
 const ORBIT_DISTANCES: std::ops::RangeInclusive<f32> = 6.0..=400.0;
@@ -83,11 +90,24 @@ pub struct Cameras {
     watched_distance: Option<f64>,
 }
 
-/// Turned from the axis of the car, in radians.
-#[derive(Default)]
 struct CabCamera {
+    /// Turned from the axis of the car, in radians.
     yaw: f32,
     pitch: f32,
+    /// How many times larger things look. The second one is late on the first.
+    asked_zoom: f32,
+    shown_zoom: f32,
+}
+
+impl Default for CabCamera {
+    fn default() -> Self {
+        Self {
+            yaw: 0.0,
+            pitch: 0.0,
+            asked_zoom: 1.0,
+            shown_zoom: 1.0,
+        }
+    }
 }
 
 struct ExternalCamera {
@@ -112,6 +132,8 @@ pub struct CameraTargets<'a> {
     /// Of the driver, in the axes of the body of the active cab, looking ahead. Missing without a cab
     /// model.
     pub eye_point: Option<DVec3>,
+    /// The wheel turns a lever of the cab: it does not zoom.
+    pub is_wheel_on_lever: bool,
     /// Points of every track of the route, a few metres apart.
     pub track_points: &'a [DVec3],
     pub terrain: Option<&'a Terrain>,
@@ -212,6 +234,17 @@ impl Cameras {
         Ok(())
     }
 
+    /// Of the cab view, from 1, at once.
+    pub fn zoom_cab(&mut self, zoom: f32) -> anyhow::Result<()> {
+        ensure!(
+            (1.0..=LARGEST_CAB_ZOOM).contains(&zoom),
+            "zoom: expected a number from 1 to {LARGEST_CAB_ZOOM}"
+        );
+        self.cab.asked_zoom = zoom;
+        self.cab.shown_zoom = zoom;
+        Ok(())
+    }
+
     pub fn watched_distance(&self) -> Option<f64> {
         self.watched_distance
     }
@@ -236,8 +269,9 @@ impl Cameras {
         elapsed: Duration,
     ) -> bool {
         self.watched_distance = None;
+        camera.vertical_field_of_view = USUAL_FIELD_OF_VIEW;
         match self.view {
-            View::Cab => self.update_cab(camera, input, targets),
+            View::Cab => self.update_cab(camera, input, targets, elapsed),
             View::External => self.update_external(camera, input, targets),
             View::Trackside => self.update_trackside(camera, targets),
             View::Free => self.free.update(camera, input, elapsed),
@@ -246,8 +280,25 @@ impl Cameras {
         std::mem::take(&mut self.is_cut_pending)
     }
 
-    fn update_cab(&mut self, camera: &mut Camera, input: &InputState, targets: &CameraTargets) {
-        let motion = input.look_motion();
+    fn update_cab(
+        &mut self,
+        camera: &mut Camera,
+        input: &InputState,
+        targets: &CameraTargets,
+        elapsed: Duration,
+    ) {
+        if !targets.is_wheel_on_lever {
+            self.cab.asked_zoom = (self.cab.asked_zoom
+                * ZOOM_FACTOR_PER_WHEEL_STEP.powf(input.wheel_steps()))
+            .clamp(1.0, LARGEST_CAB_ZOOM);
+        }
+        let share = -(-elapsed.as_secs_f32() / ZOOM_INERTIA).exp_m1();
+        self.cab.shown_zoom += (self.cab.asked_zoom - self.cab.shown_zoom) * share;
+        camera.vertical_field_of_view =
+            2.0 * ((USUAL_FIELD_OF_VIEW / 2.0).tan() / self.cab.shown_zoom).atan();
+
+        // What is seen moves as fast under the pointer, however close it looks.
+        let motion = input.look_motion() / self.cab.shown_zoom;
         self.cab.yaw = (self.cab.yaw - motion.x).clamp(-LARGEST_CAB_YAW, LARGEST_CAB_YAW);
         self.cab.pitch = (self.cab.pitch - motion.y).clamp(-LARGEST_CAB_PITCH, LARGEST_CAB_PITCH);
 
@@ -363,20 +414,12 @@ impl Cameras {
 /// Along the vehicle, from the end of the active cab to the middle of its body.
 fn cab_end_to_body_centre(train: &Train) -> f64 {
     let shape = &train.leading_vehicle().shape;
-    let body = match train.leading_end() {
-        VehicleEnd::Front => shape.bodies.first(),
-        VehicleEnd::Rear => shape.bodies.last(),
-    };
-    let Some(body) = body else {
+    // The rear cab stands as far from its end as the front one: see `Simulation::active_cab_body`.
+    let Some(body) = shape.bodies.first() else {
         return 0.0;
     };
-    let from_front = (shape.bogies[body.front_bogie].pivot_distance
-        + shape.bogies[body.rear_bogie].pivot_distance)
-        / 2.0;
-    match train.leading_end() {
-        VehicleEnd::Front => from_front,
-        VehicleEnd::Rear => shape.length - from_front,
-    }
+    (shape.bogies[body.front_bogie].pivot_distance + shape.bogies[body.rear_bogie].pivot_distance)
+        / 2.0
 }
 
 /// Beside the path, away from every track. Closer to the train when there is no better place.

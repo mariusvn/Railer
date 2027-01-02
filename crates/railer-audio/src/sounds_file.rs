@@ -76,6 +76,8 @@ pub enum OneShotEvent {
     LineBreaker,
     EmergencyVent,
     CompressorStop,
+    /// Buffers that meet.
+    Coupling,
     /// Heard in the cab only, like the next ones.
     WiperTurn,
     /// The driver has to acknowledge a signal.
@@ -84,6 +86,8 @@ pub enum OneShotEvent {
     /// A declared value goes on, then off.
     ValueOn(String),
     ValueOff(String),
+    /// It went from a whole number to another one, such as a notch.
+    ValueStep(String),
     /// Sent by the train.
     Event(String),
 }
@@ -156,7 +160,9 @@ impl OneShotSettings {
     /// The first value or event it needs and that the vehicle does not declare.
     pub fn unknown_name(&self, names: &TrainNames) -> Option<&str> {
         let unknown_event = match &self.event {
-            OneShotEvent::ValueOn(name) | OneShotEvent::ValueOff(name) => {
+            OneShotEvent::ValueOn(name)
+            | OneShotEvent::ValueOff(name)
+            | OneShotEvent::ValueStep(name) => {
                 (!names.values.contains(name)).then_some(name.as_str())
             }
             OneShotEvent::Event(name) => (!names.events.contains(name)).then_some(name.as_str()),

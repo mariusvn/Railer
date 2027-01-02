@@ -37,6 +37,8 @@ const CAB_LIGHT_FLOOR: f32 = 1.0;
 const CAB_LIGHT_CEILING: f32 = 4.1;
 
 const CAB_GLASS_TRANSMISSION: f32 = 0.8;
+// Metres under the edge of the desk over which its shade comes.
+const DESK_EDGE_FADE: f32 = 0.04;
 
 fn is_inside_cab(camera_relative_position: vec3<f32>) -> bool {
     if cab.is_shown == 0u {
@@ -68,7 +70,9 @@ fn open_over_desk(start: vec2<f32>, end: vec2<f32>) -> f32 {
     }
     let crossing =
         mix(start.y, end.y, saturate(height_to_desk / max(end.x - start.x, 0.001)));
-    return smoothstep(-0.35, 0.35, cab.desk_edge.y - crossing);
+    let open = smoothstep(-0.35, 0.35, cab.desk_edge.y - crossing);
+    // The top of the desk may be as high as its edge: a sharp limit would make it flicker.
+    return mix(1.0, open, smoothstep(0.005, DESK_EDGE_FADE, height_to_desk));
 }
 
 // Share of a beam of light that goes through the windows, from 0 to 1. It starts from a place in the cab

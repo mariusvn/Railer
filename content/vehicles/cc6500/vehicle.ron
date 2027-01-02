@@ -1,0 +1,188 @@
+// SNCF CC 6500, here CC 6530. Values and sources: docs/vehicles/cc6500.md.
+(
+    version: 2,
+    name: "CC 6500",
+    empty_mass_kilograms: 116700,
+    // Estimated: two heavy motors, geared at 1.31 to 1.14 m wheels.
+    rotating_mass_factor: 1.15,
+    motor_axle_mass_share: 1.0,
+    // Estimated: a broken nose, six axles.
+    running_resistance: (constant_per_tonne: 13, linear_per_tonne: 0.1, quadratic: 0.38),
+    // Screw coupling, the values of the wagons. Estimated.
+    coupler: (slack_metres: 0.01, buffer_stiffness: 1e7, draw_stiffness: 1.5e7),
+    cabs: [Front, Rear],
+    // With the gear for passenger trains. The other one, for 100 km/h, is changed by hand at a stand.
+    maximum_speed_kilometres_per_hour: 200,
+    equipment: [
+        Pantograph(),
+        // Estimated, but for the voltage.
+        ColdStart(battery_volts: 72, breaker_close_seconds: 2, oil_pumps: 6, oil_pump_seconds: 1.5),
+        // Gear for passenger trains, from the curves of effort: 130 kN up to about 140 km/h.
+        ResistorTraction(
+            starting_effort_newtons: 130000,
+            full_effort_up_to_kilometres_per_hour: 140,
+            // In series-parallel, then in parallel.
+            notches: (28, 20),
+            // Slower than on other locomotives of its time. Estimated.
+            notch_seconds: 0.4,
+            field_notches: 8,
+            // Estimated.
+            weakest_field: 0.4,
+            has_series_start: true,
+            passenger_maximum_kilometres_per_hour: 200,
+            // The curve of effort says 285 kN, the text of the same sheet 235 kN.
+            freight_gear: (starting_effort_newtons: 285000, maximum_kilometres_per_hour: 100),
+            // Estimated, down to the heat of the resistors.
+            maximum_motor_amperes: 1000,
+            motors_in_parallel: 2,
+            auxiliary_power_watts: 60000,
+            resistor_heat_seconds: 60,
+            // Separate excitation, from its curve of effort. The dial goes up to 1,000 A.
+            brake: (
+                notches: 25,
+                electric: (
+                    effort_newtons: 110000,
+                    maximum_power_watts: 3600000,
+                    full_above_kilometres_per_hour: 15,
+                    none_below_kilometres_per_hour: 8,
+                ),
+                maximum_amperes: 1000,
+            ),
+        ),
+        AirBrake(
+            // Estimated: about 0.8 m/s2 for the locomotive alone.
+            motor_axle_force_newtons: 105000,
+            trailer_axle_force_newtons: 0,
+            // Usual UIC values, position P.
+            maximum_cylinder_bar: 3.8,
+            fill_seconds: 4,
+            release_seconds: 17,
+            wheel_slide_protection: false,
+            // 3.5 bar at most, full in less than 3 s and empty in less than 5 s: docs/vehicles/driving-differences.md.
+            direct_brake: (maximum_cylinder_bar: 3.5, fill_seconds: 2.5, release_seconds: 4.5),
+            // Usual UIC values, position G.
+            freight_position: (fill_seconds: 24, release_seconds: 52),
+        ),
+        BrakeValve(orders_electropneumatic_brake: true),
+        // Estimated.
+        Sanding(is_automatic: true, box_litres: 60),
+        // Estimated.
+        Compressor(
+            start_bar: 8.0,
+            stop_bar: 9.0,
+            filling_bar_per_second: 0.05,
+            leak_bar_per_second: 0.004,
+            cylinder_consumption: 0.05,
+            brake_pipe_consumption: 0.2,
+            door_bar_per_second: 0,
+        ),
+        SignalRepetition(acknowledge_seconds: 4),
+        Vigilance(),
+        // The values of the Z 27500. Estimated.
+        SpeedControl(
+            maximum_speed_kilometres_per_hour: 200,
+            deceleration: 0.7,
+            reaction_seconds: 3,
+            alarm_margin_kilometres_per_hour: 5,
+            emergency_margin_kilometres_per_hour: 10,
+            has_data_panel: true,
+        ),
+    ],
+    shape: (
+        model: "vehicles/cc6500",
+        length: 20.19,
+        bogies: [
+            (
+                pivot_distance: 4.1,
+                wheelbase: 3.216,
+                wheel_diameter: 1.14,
+                node: "bogie_1",
+                wheelset_nodes: ("wheelset_1", "wheelset_2"),
+                middle_wheelset_node: "wheelset_middle_1",
+            ),
+            (
+                pivot_distance: 16.09,
+                wheelbase: 3.216,
+                wheel_diameter: 1.14,
+                node: "bogie_2",
+                wheelset_nodes: ("wheelset_3", "wheelset_4"),
+                middle_wheelset_node: "wheelset_middle_2",
+            ),
+        ],
+        bodies: [(front_bogie: 0, rear_bogie: 1, node: "body")],
+    ),
+    // Movements: assets/cad/cc6500/REFERENCES.md. Only the rear pantograph goes up.
+    animations: [
+        (
+            nodes: ["pantograph_lower_arm"],
+            driven_by: Pantograph,
+            movement: Rotation(
+                axis: (1, 0, 0),
+                keys: [(4.283, 0), (4.6, -5.39), (5.0, -12.54), (5.5, -21.85), (6.0, -31.81), (6.5, -42.92)],
+            ),
+        ),
+        (
+            nodes: ["pantograph_upper_arm"],
+            driven_by: Pantograph,
+            movement: Rotation(
+                axis: (1, 0, 0),
+                keys: [(4.283, 0), (4.6, 10.29), (5.0, 23.53), (5.5, 40.66), (6.0, 58.94), (6.5, 79.24)],
+            ),
+        ),
+        (
+            nodes: ["pantograph_head"],
+            driven_by: Pantograph,
+            movement: Rotation(
+                axis: (1, 0, 0),
+                keys: [(4.283, 0), (4.6, -4.9), (5.0, -10.98), (5.5, -18.81), (6.0, -27.13), (6.5, -36.32)],
+            ),
+        ),
+        // Around the normal of each windscreen, from the middle outwards. Estimated sweep. Only the wipers of the active cab move.
+        (
+            nodes: ["wiper_front_left"],
+            driven_by: Wipers,
+            movement: Rotation(axis: (0.103, -0.377, 0.921), keys: [(0, 0), (1, 76)]),
+        ),
+        (
+            nodes: ["wiper_front_right"],
+            driven_by: Wipers,
+            movement: Rotation(axis: (-0.103, -0.377, 0.921), keys: [(0, 0), (1, -76)]),
+        ),
+        (
+            nodes: ["wiper_rear_left"],
+            driven_by: RearWipers,
+            movement: Rotation(axis: (-0.103, -0.377, -0.921), keys: [(0, 0), (1, 76)]),
+        ),
+        (
+            nodes: ["wiper_rear_right"],
+            driven_by: RearWipers,
+            movement: Rotation(axis: (0.103, -0.377, -0.921), keys: [(0, 0), (1, -76)]),
+        ),
+    ],
+    lamps: [
+        (
+            end: Front,
+            node: "cab_front",
+            headlight_material: "headlight",
+            tail_light_material: "tail_light",
+        ),
+        (
+            end: Rear,
+            node: "cab_rear",
+            headlight_material: "headlight",
+            tail_light_material: "tail_light",
+        ),
+    ],
+    // For the rain. The windscreens form an open V: this is the plane of the one of the driver, carried on to the right.
+    cab_windows: (
+        windscreen: (corner: (-1.144, 2.765, 9.175), across: (2.288, 0, -0.256), up: (0.01945, 0.43, 0.17382)),
+        side_windows: (
+            (corner: (1.447, 2.628, 7.894), across: (0.015, 0, -0.382), up: (0, 0.556, 0)),
+            (corner: (-1.462, 2.628, 7.512), across: (0.015, 0, 0.382), up: (0, 0.556, 0)),
+        ),
+        wiper: (
+            pivot: (0.636, 3.322, 9.224),
+            blade: ((0.471, 3.135, 9.162), (0.236, 2.867, 9.077)),
+        ),
+    ),
+)

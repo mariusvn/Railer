@@ -6,25 +6,25 @@ use std::ops::RangeInclusive;
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Stroke, Ui, pos2, vec2};
 use railer_sim::format::track::Side;
 use railer_sim::track::{PathPlatform, PathSection};
-use railer_sim::train::{BrakeHandle, DoorState, Reverser, Train};
+use railer_sim::train::{DoorState, Reverser, Train, Vehicle};
 use railer_sim::trip::Trip;
-use railer_train::names::pipes::{FULL_SERVICE_PIPE_BAR, RELEASED_PIPE_BAR};
 use railer_train::names::{controls as control_names, values};
 
+use super::power_bars::show_power_bars;
 use super::signals::{aspect_order, aspect_title, find_signal, has_signals, show_signal_target};
 use railer_game::cab::{one_decimal, without_negative_zero};
 use railer_play::running_ahead::RunningAhead;
 use railer_play::simulation::{CHOSEN_POINT, Simulation};
 use railer_widgets::style::{DARK, heading_font, text_font};
 use railer_widgets::widgets::{
-    show_field_frame, show_paragraph, show_paragraph_in, show_text, show_text_in, text_width,
+    show_paragraph, show_paragraph_in, show_text, show_text_in, text_width,
 };
 
 /// Without the space for the line ahead beside the rest, it goes below.
 const NARROW_WIDTH: f32 = 1240.0;
 const NARROW_WIDTH_WITH_SIGNALS: f32 = 1650.0;
 const WIDE_HEIGHT: f32 = 167.0;
-const NARROW_TOP_HEIGHT: f32 = 141.0;
+const NARROW_TOP_HEIGHT: f32 = 147.0;
 
 const SPEED_WIDTH: f32 = 176.0;
 const SIGNAL_WIDTH: f32 = 300.0;
@@ -43,16 +43,16 @@ const SPEED_SIZE: f32 = 60.0;
 const LIMIT_SIZE: f32 = 18.0;
 /// Three digits: the unit after them never moves.
 const SPEED_VALUE_WIDTH: f32 = 99.0;
-const LEVER_HEIGHT: f32 = 59.2;
 const TARGET_WIDTH: f32 = 68.0;
 const TARGET_STEP: f32 = 18.0;
 const SIGNAL_DISTANCE_SIZE: f32 = 26.0;
-/// Share of the scale of the air brake for a full service braking. The rest is the emergency.
-const FULL_SERVICE_SHARE: f64 = 0.8;
 
 /// Metres shown by a train that stands, and from `HIGHEST_LIMIT` on. In between, by its speed.
 const SHORTEST_VIEW: f64 = 2_000.0;
 const LONGEST_VIEW: f64 = 10_000.0;
+/// Of the resistors, which cut the traction at 1.
+const COOL_HEAT: f64 = 0.05;
+const HOT_HEAT: f64 = 0.7;
 /// Of the curve of the speed to come.
 const PREDICTION: Color32 = Color32::from_rgb(0xf0, 0x7d, 0x28);
 /// Kilometres per hour, at the top of the lane of limits.
@@ -125,7 +125,7 @@ pub fn show_driving_display(ui: &Ui, rect: Rect, simulation: &Simulation) {
         show_speed_control(ui, add_column(SPEED_CONTROL_WIDTH), simulation, train);
         free_width -= SIGNAL_WIDTH + SPEED_CONTROL_WIDTH;
     }
-    show_levers(ui, add_column(LEVERS_WIDTH), train);
+    show_power_bars(ui, add_column(LEVERS_WIDTH), train);
 
     let is_narrow = is_narrow(rect.width(), simulation);
     let states_width = if is_narrow { free_width } else { STATES_WIDTH };
@@ -293,7 +293,7 @@ fn show_next_signal(
     // The train only learns at the signal that it has opened, and still brakes for it.
     if is_expected_closed && aspect.stop.is_none() {
         let order =
-            "It has opened, but the speed control still expects it closed: keep slowing down";
+            "It has opened, but the speed control does not know yet: reach it at 30 km/h or less";
         show_paragraph(ui, order_place, width, order, DARK.warning);
     } else {
         show_paragraph(ui, order_place, width, &aspect_order(aspect), DARK.text);
@@ -354,100 +354,6 @@ fn show_rows(ui: &Ui, column: Rect, rows: &[(&str, String, Color32)]) {
     }
 }
 
-fn show_levers(ui: &Ui, rect: Rect, train: &Train) {
-    let controls = train.controls();
-    let percentage = (controls.power.abs() * 100.0).round();
-    let power_text = if percentage == 0.0 {
-        "Off".to_owned()
-    } else if controls.power > 0.0 {
-        format!("Traction {percentage:.0} %")
-    } else {
-        format!("Electric brake {percentage:.0} %")
-    };
-    let zero = 0.5;
-    let power = zero + controls.power as f32 / 2.0;
-    let scale = show_lever(
-        ui,
-        rect.min,
-        rect.width(),
-        ["Power and brake", &power_text],
-        ["Electric brake", "Traction"],
-        (zero.min(power), zero.max(power)),
-    );
-    ui.painter().vline(
-        scale.center().x,
-        scale.top() - 3.0..=scale.bottom() + 3.0,
-        Stroke::new(1.0, DARK.muted),
-    );
-
-    let Some(equalising_bar) = train
-        .leading_vehicle()
-        .number(values::EQUALISING_RESERVOIR_BAR)
-    else {
-        return;
-    };
-    let reduction = RELEASED_PIPE_BAR - equalising_bar;
-    let service_share = reduction / (RELEASED_PIPE_BAR - FULL_SERVICE_PIPE_BAR);
-    let brake_text = if controls.brake == BrakeHandle::Emergency {
-        "Emergency".to_owned()
-    } else if service_share < 0.01 {
-        "Released".to_owned()
-    } else {
-        format!("Applied {:.0} %", service_share.min(1.0) * 100.0)
-    };
-    let emergency_share = (FULL_SERVICE_PIPE_BAR - equalising_bar) / FULL_SERVICE_PIPE_BAR;
-    let share = if service_share <= 1.0 {
-        service_share * FULL_SERVICE_SHARE
-    } else {
-        FULL_SERVICE_SHARE + emergency_share * (1.0 - FULL_SERVICE_SHARE)
-    };
-    // A thin mark stays when the brake is released, so that the scale does not look empty.
-    let smallest_share = 3.0 / rect.width();
-    show_lever(
-        ui,
-        pos2(rect.left(), rect.bottom() - LEVER_HEIGHT),
-        rect.width(),
-        ["Air brake", &brake_text],
-        ["", "Emergency"],
-        (0.0, (share as f32).clamp(smallest_share, 1.0)),
-    );
-}
-
-/// A name and a value, a scale filled between two shares of its width, and the ends of the scale.
-/// Returns the inside of the scale.
-fn show_lever(
-    ui: &Ui,
-    top_left: Pos2,
-    width: f32,
-    [name, value]: [&str; 2],
-    [left_end, right_end]: [&str; 2],
-    (filled_from, filled_to): (f32, f32),
-) -> Rect {
-    let show_ends = |centre_y: f32, left: &str, right: &str, color: Color32| {
-        let left_position = pos2(top_left.x, centre_y);
-        let right_position = pos2(top_left.x + width, centre_y);
-        show_text(ui, left_position, Align2::LEFT_CENTER, left, color);
-        show_text(ui, right_position, Align2::RIGHT_CENTER, right, color);
-    };
-    show_ends(top_left.y + LINE_HEIGHT / 2.0, name, value, DARK.text);
-    let frame = Rect::from_min_size(top_left + vec2(0.0, 23.6), vec2(width, 14.0));
-    show_field_frame(ui, frame, &DARK);
-    let inside = frame.shrink(1.0);
-    let filled = Rect::from_x_y_ranges(
-        inside.left() + filled_from * inside.width()..=inside.left() + filled_to * inside.width(),
-        inside.y_range(),
-    );
-    ui.painter()
-        .rect_filled(filled, CornerRadius::ZERO, DARK.text);
-    show_ends(
-        frame.bottom() + 2.0 + LINE_HEIGHT / 2.0,
-        left_end,
-        right_end,
-        DARK.muted,
-    );
-    inside
-}
-
 fn show_states(ui: &Ui, rect: Rect, train: &Train) {
     let leading = train.leading_vehicle();
     let effort = train
@@ -465,47 +371,32 @@ fn show_states(ui: &Ui, rect: Rect, train: &Train) {
         Reverser::Neutral => "Neutral",
         Reverser::Reverse => "Reverse",
     };
-    let pantograph = if leading.flag(values::PANTOGRAPH_RAISED) {
-        "Raised"
-    } else {
-        "Lowered"
-    };
-    let has_pantograph = leading.number(values::PANTOGRAPH_HEIGHT).is_some();
     let cylinder_bar = [values::MOTOR_CYLINDER_BAR, values::TRAILER_CYLINDER_BAR]
         .into_iter()
         .filter_map(|name| leading.number(name))
         .reduce(f64::max);
+    let [first, second, third] = supply_rows(leading);
     let columns = [
         [
-            ("Direction", Some(direction.to_owned())),
-            ("Pantograph", has_pantograph.then(|| pantograph.to_owned())),
-            (
-                "Line voltage",
-                leading
-                    .number(values::LINE_VOLTAGE_VOLTS)
-                    .map(|volts| format!("{} V", with_thousands(volts))),
-            ),
-            (
-                "Line current",
-                leading
-                    .number(values::LINE_CURRENT_AMPERES)
-                    .map(|amperes| format!("{} A", with_thousands(amperes))),
-            ),
+            ("Direction", Some((direction.to_owned(), DARK.text))),
+            first,
+            second,
+            third,
         ],
         [
             (
                 "Brake pipe",
-                Some(format!("{:.1} bar", leading.brake_pipe_bar())),
+                plain(Some(format!("{:.1} bar", leading.brake_pipe_bar()))),
             ),
             (
                 "Brake cylinder",
-                cylinder_bar.map(|bar| format!("{bar:.1} bar")),
+                plain(cylinder_bar.map(|bar| format!("{bar:.1} bar"))),
             ),
             (
                 "Effort",
-                effort.map(|effort| format!("{} kN", one_decimal(effort / 1000.0))),
+                plain(effort.map(|effort| format!("{} kN", one_decimal(effort / 1000.0)))),
             ),
-            ("Doors", Some(describe_doors(train))),
+            ("Doors", plain(Some(describe_doors(train)))),
         ],
     ];
     let column_gap = 24.0;
@@ -515,10 +406,75 @@ fn show_states(ui: &Ui, rect: Rect, train: &Train) {
         let column = Rect::from_x_y_ranges(left..=left + column_width, rect.y_range());
         let rows: Vec<_> = rows
             .into_iter()
-            .filter_map(|(name, value)| Some((name, value?, DARK.text)))
+            .filter_map(|(name, value)| {
+                let (text, color) = value?;
+                Some((name, text, color))
+            })
             .collect();
         show_rows(ui, column, &rows);
     }
+}
+
+type StateRow = (&'static str, Option<(String, Color32)>);
+
+fn plain(text: Option<String>) -> Option<(String, Color32)> {
+    text.map(|text| (text, DARK.text))
+}
+
+/// What matters most of the way the train gets its power: its engine, its notches, or the line.
+fn supply_rows(leading: &Vehicle) -> [StateRow; 3] {
+    let amperes = |name| {
+        plain(
+            leading
+                .number(name)
+                .map(|amperes| format!("{} A", with_thousands(amperes))),
+        )
+    };
+    if let Some(revolutions) = leading.number(values::ENGINE_SPEED_RPM) {
+        let revolutions = format!("{} rpm", with_thousands(revolutions));
+        return [
+            ("Engine", plain(Some(revolutions))),
+            ("Motor current", amperes(values::TRACTION_CURRENT_AMPERES)),
+            ("", None),
+        ];
+    }
+    let pantograph = leading.number(values::PANTOGRAPH_HEIGHT).map(|_| {
+        if leading.flag(values::PANTOGRAPH_RAISED) {
+            "Raised".to_owned()
+        } else {
+            "Lowered".to_owned()
+        }
+    });
+    let pantograph = ("Pantograph", plain(pantograph));
+    if let Some(heat) = leading.number(values::RESISTOR_HEAT) {
+        let is_braking = leading
+            .number(values::BRAKE_NOTCH)
+            .is_some_and(|notch| notch > 0.0);
+        let current = if is_braking {
+            ("Brake current", amperes(values::BRAKE_CURRENT_AMPERES))
+        } else {
+            ("Motor current", amperes(values::TRACTION_CURRENT_AMPERES))
+        };
+        let resistors = if heat < COOL_HEAT {
+            ("Cool".to_owned(), DARK.text)
+        } else {
+            let color = if heat >= HOT_HEAT {
+                DARK.warning
+            } else {
+                DARK.text
+            };
+            (format!("{:.0} %", heat * 100.0), color)
+        };
+        return [pantograph, current, ("Resistors", Some(resistors))];
+    }
+    let volts = leading
+        .number(values::LINE_VOLTAGE_VOLTS)
+        .map(|volts| format!("{} V", with_thousands(volts)));
+    [
+        pantograph,
+        ("Line voltage", plain(volts)),
+        ("Line current", amperes(values::LINE_CURRENT_AMPERES)),
+    ]
 }
 
 fn describe_doors(train: &Train) -> String {

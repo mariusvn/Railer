@@ -1,0 +1,5 @@
+(
+    version: 1,
+    name: "TAGNPPS, 4 wagons of wheat",
+    vehicles: [(vehicle: "tagnpps_wagon", count: 4, goods: Wheat)],
+)

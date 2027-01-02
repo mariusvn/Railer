@@ -135,10 +135,11 @@ impl UserSettings {
             );
             // Actions added to the game since the file was written.
             for description in &ACTIONS {
-                settings
-                    .keyboard
-                    .entry(description.action)
-                    .or_insert(description.default_key);
+                // The player may have given its key to something else: it then stays without one.
+                let key = description.default_key;
+                if !settings.keyboard.values().any(|&used| used == key) {
+                    settings.keyboard.entry(description.action).or_insert(key);
+                }
                 if let Some(input) = description.default_gamepad_input {
                     settings.gamepad.entry(description.action).or_insert(input);
                 }
@@ -227,7 +228,7 @@ mod tests {
         let mut settings = UserSettings::default();
         settings.sound.master_volume = 35;
         settings.frame_rate_limit = FrameRateLimit::FramesPerSecond(60);
-        settings.bind_key(Action::HighHorn, KeyCode::KeyI).unwrap();
+        settings.bind_key(Action::HighHorn, KeyCode::F12).unwrap();
         settings.write(&path).unwrap();
         settings.write(&path).unwrap();
         assert_eq!(UserSettings::read(&path).unwrap(), settings);
@@ -248,7 +249,7 @@ mod tests {
         assert_eq!(UserSettings::read(&path).unwrap(), settings);
 
         assert_eq!(
-            settings.bind_key(Action::Wipers, KeyCode::KeyI),
+            settings.bind_key(Action::Wipers, KeyCode::F12),
             Err("Horn, high tone")
         );
         assert!(settings.bind_key(Action::Wipers, FREE_CAMERA_KEY).is_err());

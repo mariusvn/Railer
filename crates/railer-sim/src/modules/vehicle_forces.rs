@@ -43,11 +43,13 @@ pub fn step(world: &mut World) {
             vehicle.end_isolation_pulse();
             let weight = vehicle.mass_kilograms * GRAVITY;
             let kilometres_per_hour = vehicle.speed.abs() * 3.6;
+            let brake_factor = vehicle.brake_factor();
             let (driving, braking) = wheels::transmit(
                 &mut vehicle.systems,
                 weight,
                 adhesion_at(*rail_adhesion, travel_speed),
                 travel_speed,
+                brake_factor,
             );
 
             let mut gradient = 0.0;

@@ -4,9 +4,13 @@ import math
 
 from ..shared.facets import FacetMesh
 from ..z27500.cab_controls import emergency
-from ..z27500.cab_shapes import body, cap, collar, disc, pane, pointer
-from .cab_frame import PANELS, WHEEL_RADIUS
+from ..z27500.cab_shapes import body, cap, collar, disc, pane, plate, pointer
+from ..z27500.detail_shapes import spindle, tube
+from .cab_frame import INDICATOR_NAMES, PANELS, WHEEL_RADIUS
 from .cab_prints import DIALS
+from .cab_small_parts import DRUM_RADIUS, DRUM_WIDTH, SMALL_PARTS
+from .markings import words
+from .sheets import Sheet, polygons_of
 
 
 def along(panel, mesh):
@@ -40,18 +44,16 @@ def wheel():
 
 
 def brake():
-    """Thin handle on a round foot, with a rubber collar."""
+    """Thin handle on a ball. Its chrome foot belongs to the desk: see on_table() in cab_desk.py."""
     mesh = FacetMesh()
-    collar(mesh, "chrome", 0, 0, [(0, 27), (4, 27), (9, 22), (11, 20)], 28)
-    profile = [(9, 0), (9, 20), (15, 16), (20, 12), (26, 7), (34, 5.4), (84, 5), (88, 6.4), (100, 9.4), (118, 11.4), (134, 10.6), (142, 7), (145, 0)]
+    profile = [(-2, 0), (-2, 19.4), (4, 19.1), (9, 17.3), (13, 14.5), (17, 9.6), (26, 7), (34, 5.4), (84, 5), (88, 6.4), (100, 9.4), (118, 11.4), (134, 10.6), (142, 7), (145, 0)]
     mesh.turned("gloss_plastic", "z", (0, 0, 0), profile, 24)
     return mesh
 
 
 def direct_brake():
     mesh = FacetMesh()
-    collar(mesh, "chrome", 0, 0, [(0, 30), (5, 30), (11, 24), (14, 22)], 28)
-    profile = [(10, 0), (10, 22), (18, 18), (24, 14), (30, 10), (36, 7.4), (62, 7), (66, 10), (82, 14.6), (104, 18), (124, 18.4), (138, 15), (146, 9), (149, 0)]
+    profile = [(-2, 0), (-2, 21.4), (5, 20.9), (10, 19), (15, 15.4), (19, 11), (28, 9), (36, 7.4), (62, 7), (66, 10), (82, 14.6), (104, 18), (124, 18.4), (138, 15), (146, 9), (149, 0)]
     mesh.turned("gloss_plastic", "z", (0, 0, 0), profile, 28)
     return mesh
 
@@ -103,6 +105,15 @@ def square(material, width=17, height=15):
     return mesh
 
 
+def lit_square(material, legend, width=17, height=15, size=3):
+    """Lamp of the box with its legend, which stays dark when the square is lit."""
+    mesh, (shape, length) = square(material, width, height), words(legend, size, 0.05)
+    share = min(1, (width - 1.4) / length)
+    for polygon in polygons_of(shape):
+        Sheet("square_ink", polygon).build(mesh, lambda u, v: ((u - length / 2) * share, (v - size / 2) * share, 0.12))
+    return mesh
+
+
 def pass_face():
     mesh = FacetMesh()
     pane(mesh, 14, 14, 0, material="lamp_kvb_white_cap")
@@ -146,10 +157,10 @@ def controls():
         "needle_speed": along("switches", pointer("sticker_red", 34, 0, 3, 1.6, DIALS["speed"].zero_angle, 6)),
         "bar_line_voltage": along("switches", ribbon("bar_red")),
         "bar_effort": along("switches", ribbon("bar_red")),
-        "lamp_line_breaker": along("kvb", square("square_red")),
-        "lamp_emergency_brake": along("kvb", square("square_red")),
-        "lamp_doors": along("kvb", square("square_red")),
-        "lamp_wheel_slide": along("kvb", square("square_amber")),
+        "lamp_line_breaker": along("kvb", lit_square("square_red", INDICATOR_NAMES[0][0])),
+        "lamp_emergency_brake": along("kvb", lit_square("square_red", INDICATOR_NAMES[1][0])),
+        "lamp_doors": along("kvb", lit_square("square_red", INDICATOR_NAMES[1][1])),
+        "lamp_wheel_slide": along("kvb", lit_square("square_amber", INDICATOR_NAMES[2][0])),
         "screen_kvb": along("kvb", square("screen_off", 79, 17)),
         "lamp_signal": along("kvb", lens("lamp_kvb_signal", 10.8, 6)),
         "lamp_kvb_speed": along("kvb", dome("lamp_kvb_clear")),
@@ -158,7 +169,112 @@ def controls():
         "lamp_kvb_train": along("kvb", dome("lamp_kvb_red")),
         "button_kvb_pass": along("kvb", pass_button()),
         "lamp_kvb_pass": along("kvb", pass_face()),
+        **{item.node: along(item.panel, SHAPES[item.shape](*item.values)) for item in SMALL_PARTS},
     }
+
+
+def printed(width, height):
+    """Its picture is found from its place, see cab_prints.texture_coordinates."""
+    return square("cab_prints", width, height)
+
+
+def kvb_button():
+    mesh = FacetMesh()
+    mesh.box("kvb_cap", (-7.6, 7.6), (-7.6, 7.6), (-6, -0.1), without=("bottom",))
+    return mesh.add(printed(14, 14))
+
+
+def drum():
+    """Ten flat faces around the axis u, one for each digit."""
+    mesh = FacetMesh()
+    half, low = DRUM_WIDTH / 2, DRUM_RADIUS * math.tan(math.pi / 10)
+    for k in range(10):
+        a, b = math.cos(math.radians(36 * k)), math.sin(math.radians(36 * k))
+        # Turned around u: what faces the driver goes down.
+        place = lambda u, v: (u, v * a - DRUM_RADIUS * b, v * b + DRUM_RADIUS * a)
+        mesh.polygon("cab_prints", [place(-half, -low), place(half, -low), place(half, low), place(-half, low)])
+    ring = [(DRUM_RADIUS / math.cos(math.pi / 10) * math.cos(math.radians(18 + 36 * k)), DRUM_RADIUS / math.cos(math.pi / 10) * math.sin(math.radians(18 + 36 * k))) for k in range(10)]
+    for side in (-1, 1):
+        face = [(side * half, v, w) for v, w in ring]
+        mesh.polygon("gloss_plastic", face if side > 0 else face[::-1])
+    return mesh
+
+
+def slider():
+    mesh = FacetMesh()
+    plate(mesh, "gloss_plastic", 9, 12, 2, 0, 4, steps=3)
+    mesh.box("needle_white", (-0.5, 0.5), (-4, 4), (4, 4.3), without=("bottom",))
+    return mesh
+
+
+def oval(is_plus):
+    mesh = FacetMesh()
+    plate(mesh, "button_white", 18, 26, 8.8, -1, 3, steps=8)
+    mesh.box("joint_shadow", (-4.5, 4.5), (-1.2, 1.2), (3, 3.2), without=("bottom",))
+    if is_plus:
+        mesh.box("joint_shadow", (-1.2, 1.2), (-4.5, 4.5), (3, 3.3), without=("bottom",))
+    return mesh
+
+
+def turned_switch():
+    mesh = FacetMesh()
+    collar(mesh, "gloss_plastic", 0, 0, [(4, 11), (12, 10), (13, 8)], 20)
+    disc(mesh, "gloss_plastic", 0, 0, 13, 8, 20)
+    mesh.box("gloss_plastic", (-5, 5), (-19, 6), (10, 22))
+    return mesh
+
+
+def volume():
+    mesh = FacetMesh()
+    collar(mesh, "switch_plastic", 0, 0, [(1, 15), (14, 14), (16, 12)], 28)
+    disc(mesh, "switch_plastic", 0, 0, 16, 12, 28)
+    mesh.box("joint_shadow", (-1, 1), (0, 11), (16, 16.4), without=("bottom",))
+    return mesh
+
+
+def heating():
+    mesh = FacetMesh()
+    collar(mesh, "gloss_plastic", 0, 0, [(1.2, 17), (16, 16), (18, 14)], 32)
+    disc(mesh, "button_white", 0, 0, 18, 14, 32)
+    mesh.box("joint_shadow", (-1, 1), (3, 13), (18, 18.4), without=("bottom",))
+    return mesh
+
+
+def key(material):
+    mesh = FacetMesh()
+    plate(mesh, material, 25, 29, 3, -1, 4, steps=3)
+    return mesh
+
+
+def alarm():
+    mesh = FacetMesh()
+    collar(mesh, "button_red", 0, 0, [(3, 21), (12, 20), (15, 17), (13, 13)], 28)
+    disc(mesh, "button_white", 0, 0, 12, 13, 28)
+    return mesh
+
+
+def curved_lever():
+    """From its foot in the side of the console."""
+    mesh = FacetMesh()
+    shifted = lambda points: [(x - 150, y + 96, z + 22) for x, y, z in points]
+    tube(mesh, "gloss_plastic", shifted([(150, -96, -22), (196, -128, -28), (232, -128, -20), (252, -114, 4)]), 9, 16, 8)
+    spindle(mesh, "black_steel", *shifted([(248, -116, 0), (300, -92, 30)]), [(0, 13), (8, 17), (30, 21), (46, 23), (54, 20), (58, 12)], 28)
+    spindle(mesh, "chrome", *shifted([(248, -116, 0), (300, -92, 30)]), [(56, 14), (60, 14)], 28)
+    return mesh
+
+
+def cone():
+    mesh = FacetMesh()
+    spindle(mesh, "gloss_plastic", (0, 0, 0), (72, -12, 0), [(0, 7), (22, 6.5), (28, 9), (54, 14), (62, 14), (66, 10)], 22)
+    return mesh
+
+
+SHAPES = {
+    "cap": lambda material, radius, height: lens(material, radius, height) if material.startswith("lens") else cap(material, 0, radius, height),
+    "lens": lens, "flap": lambda is_up: flap(up=is_up), "hand": lambda material, length, tail, width: pointer(material, length, tail, width, width * 0.6, 0, 3.4),
+    "turned_switch": turned_switch, "kvb_button": kvb_button, "drum": drum, "slider": slider, "square_print": lambda: printed(19, 17), "lit_square": lit_square, "screen": lambda width, height: square("screen_off", width, height),
+    "oval": oval, "ribbon": lambda: ribbon("bar_red"), "volume": volume, "key": key, "heating": heating, "alarm": alarm, "direct_brake": direct_brake, "curved_lever": curved_lever, "cone": cone,
+}  # fmt: skip
 
 
 def white_knob():

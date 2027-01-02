@@ -1,0 +1,175 @@
+// SNCF BB 7200. Values and sources: docs/vehicles/bb7200.md.
+(
+    version: 2,
+    name: "BB 7200",
+    empty_mass_kilograms: 84000,
+    // Estimated: two large motors geared to 1.25 m wheels, as the BB 26000.
+    rotating_mass_factor: 1.12,
+    motor_axle_mass_share: 1.0,
+    // Estimated: a front that leans back, four axles.
+    running_resistance: (constant_per_tonne: 13, linear_per_tonne: 0.1, quadratic: 0.36),
+    // Screw coupling, the values of the wagons. Estimated.
+    coupler: (slack_metres: 0.01, buffer_stiffness: 1e7, draw_stiffness: 1.5e7),
+    cabs: [Front, Rear],
+    maximum_speed_kilometres_per_hour: 160,
+    equipment: [
+        Pantograph(),
+        // Estimated, but for the voltage.
+        ColdStart(battery_volts: 72, breaker_close_seconds: 2),
+        ElectricTraction(
+            starting_effort_newtons: 295000,
+            maximum_power_watts: 4040000,
+            // Estimated, and the two next ones.
+            effort_rise_seconds: 5,
+            efficiency: 0.86,
+            auxiliary_power_watts: 80000,
+            // A chopper of the 1970s: it eases off late. Estimated.
+            slip_control: Simple,
+            // The dial goes up to 1,500 A. Estimated.
+            maximum_motor_amperes: 1250,
+            // French rule for locomotives, SAM F 006.
+            brake_rise_newtons_per_second: 30000,
+            // Resistors on the roof, none of it goes back to the line. They are certain, no figure was found: estimated.
+            electric_brake: (
+                effort_newtons: 110000,
+                maximum_power_watts: 2000000,
+                full_above_kilometres_per_hour: 30,
+                none_below_kilometres_per_hour: 10,
+            ),
+        ),
+        AirBrake(
+            // Estimated: about 0.8 m/s2 for the locomotive alone.
+            motor_axle_force_newtons: 73000,
+            trailer_axle_force_newtons: 0,
+            // Usual UIC values, position P.
+            maximum_cylinder_bar: 3.8,
+            fill_seconds: 4,
+            release_seconds: 17,
+            wheel_slide_protection: true,
+            // 3.5 bar at most, full in less than 3 s and empty in less than 5 s: docs/vehicles/driving-differences.md.
+            direct_brake: (maximum_cylinder_bar: 3.5, fill_seconds: 2.5, release_seconds: 4.5),
+            // Usual UIC values, position G.
+            freight_position: (fill_seconds: 24, release_seconds: 52),
+        ),
+        BrakeValve(orders_electropneumatic_brake: true),
+        // Estimated.
+        Sanding(is_automatic: true, box_litres: 60),
+        // Estimated.
+        Compressor(
+            start_bar: 8.0,
+            stop_bar: 9.0,
+            filling_bar_per_second: 0.05,
+            leak_bar_per_second: 0.004,
+            cylinder_consumption: 0.05,
+            brake_pipe_consumption: 0.2,
+            door_bar_per_second: 0,
+        ),
+        SetSpeed(maximum_kilometres_per_hour: 160),
+        SignalRepetition(acknowledge_seconds: 4),
+        Vigilance(),
+        // The values of the Z 27500. Estimated.
+        SpeedControl(
+            maximum_speed_kilometres_per_hour: 160,
+            deceleration: 0.7,
+            reaction_seconds: 3,
+            alarm_margin_kilometres_per_hour: 5,
+            emergency_margin_kilometres_per_hour: 10,
+            has_data_panel: true,
+        ),
+    ],
+    shape: (
+        model: "vehicles/bb7200",
+        length: 17.48,
+        bogies: [
+            (
+                pivot_distance: 3.893,
+                wheelbase: 2.8,
+                wheel_diameter: 1.25,
+                node: "bogie_1",
+                wheelset_nodes: ("wheelset_1", "wheelset_2"),
+            ),
+            (
+                pivot_distance: 13.587,
+                wheelbase: 2.8,
+                wheel_diameter: 1.25,
+                node: "bogie_2",
+                wheelset_nodes: ("wheelset_3", "wheelset_4"),
+            ),
+        ],
+        bodies: [(front_bogie: 0, rear_bogie: 1, node: "body")],
+    ),
+    // Movements: assets/cad/bb7200/REFERENCES.md. Only the pantograph over cab 2 goes up, the other one stays folded.
+    animations: [
+        (
+            nodes: ["pantograph_lower_arm"],
+            driven_by: Pantograph,
+            movement: Rotation(
+                axis: (1, 0, 0),
+                keys: [(4.25, 0), (4.6, -4.62), (5.0, -11.62), (5.5, -20.95), (6.0, -31.05), (6.5, -42.43)],
+            ),
+        ),
+        (
+            nodes: ["pantograph_upper_arm"],
+            driven_by: Pantograph,
+            movement: Rotation(
+                axis: (1, 0, 0),
+                keys: [(4.25, 0), (4.6, 11.05), (5.0, 24.46), (5.5, 41.92), (6.0, 60.64), (6.5, 81.61)],
+            ),
+        ),
+        (
+            nodes: ["pantograph_head"],
+            driven_by: Pantograph,
+            movement: Rotation(
+                axis: (1, 0, 0),
+                keys: [(4.25, 0), (4.6, -6.43), (5.0, -12.84), (5.5, -20.97), (6.0, -29.59), (6.5, -39.18)],
+            ),
+        ),
+        // Estimated sweep, around the normal of each pane: both halves of the front are swept back. Only the wipers of the active cab move.
+        (
+            nodes: ["wiper_front_left"],
+            driven_by: Wipers,
+            movement: Rotation(axis: (0.097, -0.212, 0.972), keys: [(0, 0), (1, -66)]),
+        ),
+        (
+            nodes: ["wiper_front_right"],
+            driven_by: Wipers,
+            movement: Rotation(axis: (-0.097, -0.212, 0.972), keys: [(0, 0), (1, 66)]),
+        ),
+        (
+            nodes: ["wiper_rear_left"],
+            driven_by: RearWipers,
+            movement: Rotation(axis: (-0.097, -0.212, -0.972), keys: [(0, 0), (1, -66)]),
+        ),
+        (
+            nodes: ["wiper_rear_right"],
+            driven_by: RearWipers,
+            movement: Rotation(axis: (0.097, -0.212, -0.972), keys: [(0, 0), (1, 66)]),
+        ),
+    ],
+    lamps: [
+        (
+            end: Front,
+            node: "cab_front",
+            headlight_material: "headlight",
+            tail_light_material: "tail_light",
+        ),
+        (
+            end: Rear,
+            node: "cab_rear",
+            headlight_material: "headlight",
+            tail_light_material: "tail_light",
+        ),
+    ],
+    // For the rain. One plane for both windscreens, which are swept back by 6 degrees: it is 5 cm off at most.
+    cab_windows: (
+        windscreen: (corner: (-1.146, 2.664, 7.748), across: (2.292, 0, 0), up: (0, 0.516, 0.112)),
+        side_windows: (
+            (corner: (1.431, 2.62, 6.557), across: (0, 0, -0.373), up: (0, 0.546, 0)),
+            (corner: (-1.431, 2.62, 6.184), across: (0, 0, 0.373), up: (0, 0.546, 0)),
+        ),
+        wiper: (
+            pivot: (0.655, 3.262, 7.944),
+            blade: ((0.722, 3.13, 7.843), (0.96, 2.8, 7.747)),
+        ),
+    ),
+)

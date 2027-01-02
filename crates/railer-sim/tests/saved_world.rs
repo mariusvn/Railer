@@ -14,6 +14,7 @@ use railer_sim::format::signalling::SignallingFile;
 use railer_sim::format::track::SegmentId;
 use railer_sim::format::vehicle::VehicleFile;
 use railer_sim::format::yard::YardFile;
+use railer_sim::goods::Goods;
 use railer_sim::level_crossing::LevelCrossing;
 use railer_sim::saved_world::SavedWorld;
 use railer_sim::track::{Direction, Path, Track, TrackPosition};
@@ -261,6 +262,9 @@ fn coupled_wagons_saved_in_a_braking_stop_the_same() {
     let wagon = leak("eaos_wagon");
     let files = [locomotive, wagon, wagon, wagon, wagon];
     let mut world = world_with_start(0.0, &files, StartState::Ready, 20.0);
+    train_mut(&mut world).vehicles[2]
+        .set_goods(Some(Goods::Scrap))
+        .unwrap();
     let mut orders = train(&world).controls();
     orders.brake = BrakeHandle::Apply;
     train_mut(&mut world).set_controls(&orders).unwrap();

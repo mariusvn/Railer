@@ -96,6 +96,79 @@ Without a directory, all of them write in `build/look/vehicles/bb26000/`. Each p
 - To look at the layers, open `build/bb26000/texturecraft/locomotive.tcraft` or `build/bb26000/cab_texturecraft/cab.tcraft` in TextureCraft.
 - `painted_groups.json` says which plain finishes share a texture.
 
+## Freight wagons
+
+```powershell
+python assets/cad/freight_wagons/build.py running_gear zacns_wagon zags_wagon faccns_wagon tagnpps_wagon eaos_wagon sgnss_wagon shimmns_wagon snps_wagon
+```
+
+```powershell
+python assets/cad/freight_wagons/build.py heavy_running_gear samms_wagon samms_vab_wagon
+```
+
+Writes `model.glb` and its painted textures in `content-packs/vehicles/<wagon>/`. Name only the wagons to build again: a running gear is needed once. `--only-shapes` leaves the textures as they are, `--only-paint` the shapes, `--scale 4` paints at a quarter of the size. Needs the same programs as the BB 26000. The old Eaos below is replaced by this one.
+
+- `UNITS` in `build.py` lists what shares a texture: a running gear, the body of a wagon, its loads. `WAGONS` says how they go together, and where each piece of a load stands.
+- Each unit is written twice, sculpted for the bakes and lean for the game. Buffers, coupling, hoses and steps are in `running_gear.py`, the texts in `inscriptions.py`.
+- Budget of a wagon: 12,000 triangles close by, 4,000 then 1,300 farther away, and three materials with its loads. All levels share the same texture.
+- `half` is turned to make the other half, and shares its texture. What exists once goes in `details`.
+- The build stops when the texture of a node is stretched. Stains follow the sheets: on a round tank, `painting.py` measures them around it.
+- Loads are nodes named `load_...`, for `loads` in `vehicle.ron`.
+
+## BB 63500
+
+```powershell
+python assets/cad/bb63500/outside_build.py content-packs/vehicles/bb63500
+
+python assets/cad/bb63500/cab_build.py content-packs/vehicles/bb63500
+
+python assets/cad/bb63500/cab_painting.py content-packs/vehicles/bb63500
+```
+
+Without a directory, all of them write in `build/look/vehicles/bb63500/`. They need the same programs as the BB 26000. This is the example to copy for a new vehicle:
+
+- `shared/vehicle_build.py` does the outside: raw models, optimisation, unwrapping, assembly, baking, painting. A vehicle gives it its units (what shares a texture), its nodes, its masks and its layers. `--only-shapes`, `--only-paint UNIT --` and `--scale 4` do a part of it. One end, one bogie and one wheelset make them all.
+- `shared/weathering.py` places the dirt by hand (soot of the louvres, runs, brown water, chips) from the hollows and edges of the bakes. A look takes it with a third member, see `looks` in `bb63500/outside_build.py`. No grunge of the TextureCraft generators: on a long model it is stretched into dashes.
+- Each painted finish also needs a row in `content/surfaces.ron`: its fine grain is what keeps it sharp from close by. Without it, a cab looks blurred.
+- `shared/cab_texturing.py` paints the finishes of a cab.
+- `shared/one_at_a_time.py` makes the vehicles that are built at the same time wait for the graphics card.
+
+## Corail coaches
+
+```powershell
+python assets/cad/corail/outside_build.py content-packs/vehicles/corail_b11tu
+```
+
+Three coaches from five shared units: two bodies, the ends, the bogies and the small parts. Every painted unit but the bodies is the same in all of them. Doors, glass, lamps and saloons have no baked texture.
+
+## BB 7200, CC 6500, Z 7300 and Z 56300
+
+```powershell
+python assets/cad/bb7200/outside_build.py content-packs/vehicles/bb7200
+
+python assets/cad/bb7200/cab_build.py content-packs/vehicles/bb7200
+
+python assets/cad/bb7200/cab_painting.py content-packs/vehicles/bb7200
+```
+
+The same three programs are in `cc6500/`, `z7300/` and `z56300/`. They work as those of the BB 63500. `cab_painting.py` always comes after `cab_build.py`: a new build moves pieces of the textures.
+
+- Hard paint: `nicked` in the table `WEAR` of a cab gives small bare chips on the edges instead of a soft wear, see the CC 6500.
+- Lamps that the game does not drive yet have an unlit finish: nothing would turn them off.
+- `LINKS` in `cab_parts.py` says what each part of the desk stands for, with the helpers of `shared/desk_links.py`. After a change there, without touching the model: `python assets/cad/<vehicle>/cab_parts.py content-packs/vehicles/<vehicle>/cab.ron`, then `python assets/cad/shared/check_desk.py <vehicle>`.
+
+## Checking a model
+
+Before the game, with `blender --background --factory-startup --python`:
+
+- `assets/blender/check_faces.py -- MODEL.glb` casts rays from everywhere and lists the faces that show their back, which the engine leaves out: less than 0.1 % is good. `--from X Y Z` does it from a seat, for a cab.
+- `assets/blender/check_overlaps.py -- MODEL.glb` lists the faces that lie on each other, less than 0.4 mm apart. Prints and screws do by design. Plates and panels must not.
+- `assets/blender/check_sight.py -- CAB.glb CAB.ron` lists the instruments that something hides from the seat. The speed, the pressures and the KVB must show in full.
+- `assets/blender/check_desk_parts.py -- VEHICLE [CAB.glb CAB.ron]` lists labels under a part, hidden or off their panel, buttons that float or go past an edge, and feet of levers that tilt with them.
+- `assets/blender/preview_model.py -- --out PREFIX --textures build/<vehicle> --outside LENGTH --file MODEL.glb` takes the same pictures of every vehicle, with its textures, and shows these faces in magenta. `--seat X Y Z` does it for a cab.
+
+Then in the game: both cabs in every direction, lights by night, moving parts at both ends of their travel, and the reduced levels.
+
 ## Weathered walls
 
 The upright faces of the bridges, tanks and silos share painted sheets, so that rain and rust run down from the top of each wall. After building one of these models:

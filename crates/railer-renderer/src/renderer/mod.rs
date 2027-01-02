@@ -77,7 +77,9 @@ pub use depth_of_field::DepthOfField;
 use depth_of_field::{DISTANCE_FORMAT, DepthOfFieldPass, LensImages};
 use detail_focus::DetailMetric;
 pub use exposure::MeteringArea;
-use frame_uniforms::{FrameUniforms, JITTER_COUNT, ViewPoint, jitter, jitter_count};
+use frame_uniforms::{
+    CAB_OCCLUSION_RADIUS, FrameUniforms, JITTER_COUNT, ViewPoint, jitter, jitter_count,
+};
 use fullscreen_pass::{FullscreenPass, clear_attachment, create_bind_group, update_attachment};
 pub use interface_painter::InterfaceFrame;
 use interface_painter::InterfacePainter;
@@ -1278,6 +1280,9 @@ impl Renderer {
             &request.previous_view,
         );
         uniforms.resolution_share = resolution_share;
+        if scene.wet_cab.is_some() {
+            uniforms.near_occlusion_radius = CAB_OCCLUSION_RADIUS;
+        }
         uniforms.weather = WeatherUniforms::new(
             &weather,
             &self.light_passes.vegetation.air,
@@ -1431,6 +1436,7 @@ impl Renderer {
                         frame_index: request.frame_index,
                         is_complete: !is_window,
                         is_enabled: is_on,
+                        is_in_cab: scene.wet_cab.is_some(),
                     },
                     timer,
                 ),

@@ -99,6 +99,7 @@ fn cascade_visibility(camera_relative_position: vec3<f32>, normal: vec3<f32>) ->
 
     var light = 0.0;
     var remaining_weight = 1.0;
+    var last_covering = CASCADE_COUNT;
     for (var index = 0u; index < CASCADE_COUNT; index++) {
         // The first cascade that holds the point is the most detailed one, whatever its distance: a
         // distant cascade can be one image late after a quick turn.
@@ -126,9 +127,15 @@ fn cascade_visibility(camera_relative_position: vec3<f32>, normal: vec3<f32>) ->
         let weight = remaining_weight * saturate((CASCADE_LIMIT - edge) / CASCADE_BLEND);
         light += weight * filter_shadow(index, shadow_position, depth_slope);
         remaining_weight -= weight;
+        last_covering = index;
         if remaining_weight < 0.01 {
             break;
         }
+    }
+    // The edge of a cascade on the side of the camera: the next one is farther and does not hold this
+    // point, which would look lit. It happens with a narrow field of view.
+    if last_covering + 1u < CASCADE_COUNT && remaining_weight < 1.0 {
+        return light / (1.0 - remaining_weight);
     }
     // Nothing casts a shadow beyond the last cascade.
     return light + remaining_weight;

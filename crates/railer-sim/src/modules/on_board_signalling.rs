@@ -14,11 +14,9 @@ use railer_train::{NextSignalBalises, SignalBalises, SpeedZone, TracksideMessage
 const SIGN_TOLERANCE: f64 = 100.0;
 /// Metres before a place whose slope its balises give.
 const SLOPE_LENGTH: f64 = 1500.0;
-/// Kilometres per hour, up to a signal that may be closed. The lower one is for a signal with a
-/// switch at less than `SHORT_OVERLAP` metres behind it.
+/// Kilometres per hour, up to a signal that may be closed. The real one asks for 10 before some of
+/// them: too slow for the yards of the game, where a switch follows nearly every signal.
 const APPROACH_SPEED: f64 = 30.0;
-const SHORT_OVERLAP_APPROACH_SPEED: f64 = 10.0;
-const SHORT_OVERLAP: f64 = 100.0;
 
 pub fn step(world: &mut World) {
     let World {
@@ -110,17 +108,7 @@ fn signal_balises(
             distance,
             rise_per_metre: rise_before(track, path, front, block_end),
             kilometres_per_hour: aspect.speed_at_next.map(f64::from),
-            approach_kilometres_per_hour: aspect.next_may_be_closed.then(|| {
-                let overlap_end = block_end + SHORT_OVERLAP;
-                if switches_between(track, path, block_end, overlap_end)
-                    .next()
-                    .is_some()
-                {
-                    SHORT_OVERLAP_APPROACH_SPEED
-                } else {
-                    APPROACH_SPEED
-                }
-            }),
+            approach_kilometres_per_hour: aspect.next_may_be_closed.then_some(APPROACH_SPEED),
         }),
     }
 }

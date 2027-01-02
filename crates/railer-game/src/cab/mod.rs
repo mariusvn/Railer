@@ -12,12 +12,13 @@ use std::time::Duration;
 use anyhow::{Context, ensure};
 use glam::{DVec3, Quat, Vec3};
 use railer_sim::format::read_file;
+use railer_sim::format::vehicle::VehicleEnd;
 use railer_sim::track::TrackPose;
 use railer_sim::train::Train;
 use railer_train::VehicleDeclaration;
 
-use cab_file::{CabFile, Movement, PartSettings};
-use parts::BoundFunction;
+use cab_file::{CabFile, Movement, PartSettings, RearPost};
+use parts::{BoundFunction, PartUse};
 pub use parts::{PartFunction, PartKind};
 use pointer::HeldPart;
 use railer_play::simulation::Simulation;
@@ -52,6 +53,7 @@ pub struct Cab {
     /// In the axes of the leading body.
     pub eye_point: DVec3,
     pub desk_edge: Option<DVec3>,
+    rear_post: Option<RearPost>,
     pub hidden_exterior_nodes: Vec<String>,
     /// Those of the model, in the same order: parents come before their children.
     nodes: Vec<CabNode>,
@@ -87,6 +89,12 @@ pub struct CabPart {
     shown_position: f64,
     /// In pixels. Zero when it is not a screen.
     pub image_size: [u32; 2],
+    /// For the clocks, as last shown.
+    day_seconds: f64,
+    /// The reverser of a rear post: its marks are the ends of the locomotive.
+    is_flipped: bool,
+    /// Of a part without any effect, counted from 0.
+    place: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -112,8 +120,14 @@ impl Cab {
             .enumerate()
             .map(|(index, settings)| {
                 let name = settings.node.clone();
-                CabPart::new(settings, declaration, &mut model, file.eye_point)
-                    .with_context(|| format!("part {} ({name:?})", index + 1))
+                let rear_eye = file.rear_post.map(|post| post.eye_point);
+                CabPart::new(
+                    settings,
+                    declaration,
+                    &mut model,
+                    (file.eye_point, rear_eye),
+                )
+                .with_context(|| format!("part {} ({name:?})", index + 1))
             })
             .collect::<anyhow::Result<Vec<CabPart>>>()
             .with_context(|| {
@@ -126,6 +140,7 @@ impl Cab {
             folder: folder.to_owned(),
             eye_point: file.eye_point.as_dvec3(),
             desk_edge: file.desk_edge.map(|edge| edge.as_dvec3()),
+            rear_post: file.rear_post,
             hidden_exterior_nodes: file.hidden_exterior_nodes,
             nodes,
             parts,
@@ -158,6 +173,29 @@ impl Cab {
         })
     }
 
+    pub fn has_rear_post(&self) -> bool {
+        self.rear_post.is_some()
+    }
+
+    /// The post that is used when this end leads, if it is the second one.
+    fn active_rear_post(&self, leading_end: VehicleEnd) -> Option<RearPost> {
+        self.rear_post.filter(|_| leading_end == VehicleEnd::Rear)
+    }
+
+    /// In the axes of the driver, Z ahead of them: see `Simulation::active_cab_body`.
+    pub fn driver_eye_point(&self, leading_end: VehicleEnd) -> DVec3 {
+        self.active_rear_post(leading_end)
+            .map_or(self.eye_point, |post| turned(post.eye_point.as_dvec3()))
+    }
+
+    /// Like `driver_eye_point`.
+    pub fn driver_desk_edge(&self, leading_end: VehicleEnd) -> Option<DVec3> {
+        match self.active_rear_post(leading_end) {
+            Some(post) => post.desk_edge.map(|edge| turned(edge.as_dvec3())),
+            None => self.desk_edge,
+        }
+    }
+
     pub fn parts(&self) -> &[CabPart] {
         &self.parts
     }
@@ -172,10 +210,16 @@ impl Cab {
 
     /// Moves the parts. Without any time to do it, or the first time, they are at once where they
     /// have to be: a screenshot taken through the control API shows the current state.
-    pub fn follow(&mut self, train: &Train, body: TrackPose, elapsed: Duration) {
+    /// `body` is that of `Simulation::active_cab_body`, `day_seconds` the time of day.
+    pub fn follow(&mut self, train: &Train, body: TrackPose, elapsed: Duration, day_seconds: f64) {
+        let is_rear_post = self.active_rear_post(train.leading_end()).is_some();
+        // A cab with two posts never turns around.
+        let body = if is_rear_post { body.reversed() } else { body };
         let is_immediate = elapsed.is_zero() || self.placed_nodes.is_empty();
         let held_part = self.held_part.map(|held| held.part);
         for (index, part) in self.parts.iter_mut().enumerate() {
+            part.day_seconds = day_seconds;
+            part.is_flipped = is_rear_post && part.function.represents == PartFunction::Reverser;
             let position = part.position(train, held_part == Some(index));
             let inertia = match part.function.kind() {
                 PartKind::Gauge => GAUGE_INERTIA,
@@ -186,7 +230,11 @@ impl Cab {
             } else {
                 -(-elapsed.as_secs_f64() / inertia).exp_m1()
             };
-            part.shown_position += (position - part.shown_position) * share;
+            let is_clock = matches!(
+                part.function.represents,
+                PartFunction::ClockHours | PartFunction::ClockMinutes | PartFunction::ClockSeconds
+            );
+            part.shown_position = followed(part.shown_position, position, share, is_clock);
         }
 
         self.body = body;
@@ -226,9 +274,15 @@ impl Cab {
             .iter()
             .filter(|part| part.function.kind() == PartKind::Gauge)
             .map(|part| self.placed_nodes[part.node].pose.position);
-        let eye = self.body.position + self.body.orientation * self.eye_point;
+        let own_eye = self
+            .active_rear_post(train.leading_end())
+            .map_or(self.eye_point, |post| post.eye_point.as_dvec3());
+        let eye = self.body.position + self.body.orientation * own_eye;
         add_dial_lamps(dials, eye, darkness, lamps);
         let highlighted_part = self.pointed_part();
+        let is_testing_lamps = self.held_part.is_some_and(|held| {
+            self.parts[held.part].function.represents == PartFunction::LampTest
+        });
         for (index, (node, placed)) in self.nodes.iter().zip(&self.placed_nodes).enumerate() {
             let Some(drawn_node) = node.drawn_node else {
                 continue;
@@ -247,7 +301,8 @@ impl Cab {
                         let half_period = 0.5 / FLASHES_PER_SECOND;
                         let is_dark_now = part.function.is_flashing(train)
                             && simulation.displayed_seconds() / half_period % 2.0 >= 1.0;
-                        let luminance = if part.function.is_on(train) && !is_dark_now {
+                        let is_lit = part.function.is_on(train) && !is_dark_now;
+                        let luminance = if is_testing_lamps || is_lit {
                             LAMP_LUMINANCE * dimming
                         } else {
                             0.0
@@ -290,7 +345,7 @@ impl CabPart {
         settings: PartSettings,
         declaration: &VehicleDeclaration,
         model: &mut ModelData,
-        eye_point: Vec3,
+        (eye_point, rear_eye_point): (Vec3, Option<Vec3>),
     ) -> anyhow::Result<Self> {
         let function = BoundFunction::new(
             settings.represents,
@@ -310,7 +365,12 @@ impl CabPart {
             let drawn_node = nodes[node]
                 .drawn_node
                 .context("node: a screen needs a mesh of its own")?;
-            spread_image(model, drawn_node, eye_point)
+            // A screen is seen by the driver who is the nearest to it.
+            let place = Vec3::from(nodes[node].position);
+            let seen_from = rear_eye_point
+                .filter(|rear| rear.distance(place) < eye_point.distance(place))
+                .unwrap_or(eye_point);
+            spread_image(model, drawn_node, seen_from)
         } else {
             [0; 2]
         };
@@ -322,16 +382,50 @@ impl CabPart {
             value_range: settings.value_range,
             shown_position: 0.0,
             image_size,
+            day_seconds: 0.0,
+            is_flipped: false,
+            place: 0,
         })
     }
 
     /// Where the train puts it.
     pub fn position(&self, train: &Train, is_held: bool) -> f64 {
-        match self.value_range {
+        if let PartFunction::Unused { places, .. } = self.function.represents {
+            return f64::from(self.place) / f64::from(places - 1);
+        }
+        let position = match self.value_range {
             Some((start, end)) => {
-                ((self.function.value(train) - start) / (end - start)).clamp(0.0, 1.0)
+                let value = self.function.value(train, self.day_seconds);
+                ((value - start) / (end - start)).clamp(0.0, 1.0)
             }
             None => self.function.position(train, is_held),
+        };
+        if self.is_flipped {
+            1.0 - position
+        } else {
+            position
+        }
+    }
+
+    /// Dragged to this position of the part.
+    fn drag(&self, position: f64) -> PartUse {
+        self.function.drag(if self.is_flipped {
+            1.0 - position
+        } else {
+            position
+        })
+    }
+
+    /// After some notches of the wheel.
+    fn turn(&self, train: &Train, notches: i32) -> PartUse {
+        let notches = if self.is_flipped { -notches } else { notches };
+        self.function.drag(self.function.turn(train, notches))
+    }
+
+    /// Of a part without any effect, when it is clicked.
+    fn go_to_next_place(&mut self) {
+        if let PartFunction::Unused { places, .. } = self.function.represents {
+            self.place = (self.place + 1) % places;
         }
     }
 }
@@ -422,6 +516,21 @@ impl CabNode {
     }
 }
 
+/// From the axes of the body to those of a driver who looks towards its rear, and back.
+fn turned(point: DVec3) -> DVec3 {
+    DVec3::new(-point.x, point.y, -point.z)
+}
+
+/// Towards the position, by this share of the way. The needle of a clock that ends its turn jumps to
+/// its start instead of sweeping back through the whole dial.
+fn followed(shown: f64, position: f64, share: f64, is_clock: bool) -> f64 {
+    if is_clock && position - shown < -0.5 {
+        position
+    } else {
+        shown + (position - shown) * share
+    }
+}
+
 pub fn one_decimal(value: f64) -> String {
     without_negative_zero(value, 1)
 }
@@ -432,5 +541,18 @@ pub fn without_negative_zero(value: f64, decimals: usize) -> String {
     match text.strip_prefix('-') {
         Some(digits) if digits.bytes().all(|byte| matches!(byte, b'0' | b'.')) => digits.to_owned(),
         _ => text,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clock_needle_jumps_over_midnight() {
+        assert_eq!(followed(0.999, 0.001, 0.5, true), 0.001);
+        assert_eq!(followed(0.2, 0.4, 0.5, true), 0.30000000000000004);
+        // A speedometer that falls still sweeps.
+        assert_eq!(followed(1.0, 0.0, 0.5, false), 0.5);
     }
 }

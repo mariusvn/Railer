@@ -27,6 +27,10 @@ pub struct BogieShape {
     pub node: String,
     /// The front one first.
     pub wheelset_nodes: [String; 2],
+    /// Of a bogie with three axles: the wheelset in its middle.
+    // shortcut: not counted in the axles that the sounds hear, until the physics knows of three.
+    #[serde(default)]
+    pub middle_wheelset_node: Option<String>,
 }
 
 /// A body rests on two bogies. Two neighbouring bodies can share one, as in the AGC.
@@ -77,6 +81,22 @@ impl VehicleShape {
             );
         }
         Ok(())
+    }
+
+    /// How far towards the rear the rear cab stands from the middle of the last body, turned around,
+    /// to be as far from the rear end as the middle of the first body is from the front.
+    pub fn rear_cab_shift(&self) -> f64 {
+        let middle = |body: &BodyShape| {
+            (self.bogies[body.front_bogie].pivot_distance
+                + self.bogies[body.rear_bogie].pivot_distance)
+                / 2.0
+        };
+        self.bodies
+            .first()
+            .zip(self.bodies.last())
+            .map_or(0.0, |(first, last)| {
+                self.length - middle(first) - middle(last)
+            })
     }
 
     /// Whether its bogies and bodies are the same seen from the other end, within 1 cm.
@@ -148,5 +168,37 @@ fn supported_by(front: TrackPose, rear: TrackPose) -> TrackPose {
     TrackPose {
         position: (front.position + rear.position) / 2.0,
         orientation: DQuat::from_mat3(&DMat3::from_cols(left, forward.cross(left), forward)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_rear_cab_stands_as_far_from_its_end_as_the_front_one() {
+        let bogie = |pivot_distance| BogieShape {
+            pivot_distance,
+            wheelbase: 2.0,
+            wheel_diameter: 1.0,
+            node: String::new(),
+            wheelset_nodes: Default::default(),
+            middle_wheelset_node: None,
+        };
+        let body = |front_bogie, rear_bogie| BodyShape {
+            front_bogie,
+            rear_bogie,
+            node: String::new(),
+        };
+        let mut shape = VehicleShape {
+            model: String::new(),
+            length: 40.0,
+            bogies: vec![bogie(2.0), bogie(12.0), bogie(22.0), bogie(38.0)],
+            bodies: vec![body(0, 1), body(2, 3)],
+        };
+        // Middles at 7 m and 30 m: the rear cab belongs at 33 m.
+        assert_eq!(shape.rear_cab_shift(), 3.0);
+        shape.bogies[2].pivot_distance = 28.0;
+        assert_eq!(shape.rear_cab_shift(), 0.0);
     }
 }

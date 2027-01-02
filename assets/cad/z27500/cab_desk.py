@@ -143,20 +143,7 @@ def left_instruments(level):
         mesh.add(knob().mapped(lambda p: (32 + p[0], -97 + p[1], 1.5 + p[2])))
         for u, v in ((-249, 326), (-207, -136), (200, 130), (182, -139)):
             screw(mesh, u, v)
-        clip(mesh, BY_NAME["memo"])
     return on_panel("left", mesh)
-
-
-def clip(mesh, item):
-    """Spring clip at the head of a sheet of paper."""
-    head = FacetMesh()
-    top = item.height / 2
-    plate(head, "brushed_steel", 64, 15, 3, 0, 2.2, 0, top - 2)
-    head.turned("brushed_steel", "x", (0, top + 3, 3.2), [(-26, 0), (-26, 2.6), (26, 2.6), (26, 0)], 12)
-    plate(head, "brushed_steel", 46, 9, 2, 2.2, 3.4, 0, top - 5)
-    for side in (-1, 1):
-        socket_screw(head, side * 28, top - 2, 2.2, 2.2)
-    mesh.add(tilted(head, item.u, item.v, item.angle))
 
 
 def centre_instruments(level):
@@ -532,10 +519,7 @@ def document_rest(level):
     for u in (-104, 96):
         frame(frames, "satin_plastic", [(36, 26, 0), (36, 26, 1.6), (34.6, 24.6, 2.4), (28.4, 20.4, 2.4), (27.4, 19.4, 0.4)], 2.4, 3, u, 15)
         pane(frames, 27.4, 19.4, 0.4, u, 15, "joint_shadow")
-    mesh.add(on_panel("rest_front", frames))
-    papers = FacetMesh()
-    clip(papers, BY_NAME["timetable"])
-    return mesh.add(on_panel("rest", papers))
+    return mesh.add(on_panel("rest_front", frames))
 
 
 def keyboard(level):

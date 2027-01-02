@@ -2,6 +2,7 @@
 
 use anyhow::{Context, ensure};
 use railer_train::names::pipes::BRAKE_PIPE;
+use railer_train::names::{controls as control_names, values as value_names};
 
 use super::{Handling, StepConditions, Train, TrainId, Vehicle, VehicleId, opposite_end};
 use crate::format::vehicle::VehicleEnd;
@@ -211,6 +212,21 @@ impl Train {
         self.connect();
     }
 
+    /// Every brake in the freight position behind or ahead of a freight wagon, else in the
+    /// passenger one: nobody has to think of it.
+    pub(super) fn choose_brake_position(&mut self) {
+        // A wagon neither pulls nor has doors.
+        let has_freight_wagon = self.vehicles.iter().any(|vehicle| {
+            !vehicle.systems.declaration().is_powered
+                && vehicle.number(value_names::LEFT_DOORS).is_none()
+        });
+        for vehicle in &mut self.vehicles {
+            // Both positions exist wherever the control does: nothing to refuse.
+            let _ =
+                vehicle.set_if_present(control_names::BRAKE_POSITION, f64::from(has_freight_wagon));
+        }
+    }
+
     /// Keeps the part with the leading vehicle, returns the other one.
     fn split_off(&mut self, at: usize) -> Train {
         let is_driven_from_rear_part = self.driver_vehicle >= at;
@@ -352,6 +368,13 @@ impl Train {
             VehicleEnd::Rear => self.body_path.reversed(),
         };
         self.end_path_here();
+        for control in [
+            control_names::BATTERY,
+            control_names::COMPRESSOR,
+            control_names::FUEL_PUMP,
+        ] {
+            self.vehicles[index].set_if_present(control, 1.0)?;
+        }
         let mut orders = self.controls();
         orders.pantograph_raised = true;
         orders.line_breaker_closed = true;

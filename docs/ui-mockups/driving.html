@@ -47,12 +47,19 @@
   .states .danger { color: var(--danger); }
   .states .warning { color: var(--warning); }
 
-  .levers { gap: 6px; display: flex; flex-direction: column; justify-content: space-between; }
-  .lever .name { white-space: nowrap; display: flex; justify-content: space-between; }
-  .scale { position: relative; height: 14px; background: var(--field); border: 1px solid var(--border); margin: 4px 0 2px; }
-  .scale .fill { position: absolute; top: 0; bottom: 0; background: var(--text); }
-  .scale .zero { position: absolute; top: -4px; bottom: -4px; left: 50%; width: 1px; background: var(--muted); }
-  .ends { display: flex; justify-content: space-between; color: var(--muted); }
+  /* One bar for each thing that pulls or brakes, always in this order. A train only shows those that it has. */
+  .levers { display: flex; flex-direction: column; justify-content: space-between; }
+  .lever .name { white-space: nowrap; display: flex; justify-content: space-between; line-height: 18px; }
+  .lever .name span:first-child { color: var(--muted); }
+  .lever.used .name span:first-child { color: var(--text); }
+  .scale { position: relative; height: 12px; background: var(--field); border: 1px solid var(--border); margin-top: 2px; }
+  .scale .fill { position: absolute; top: 0; bottom: 0; left: 0; background: var(--text); }
+  /* Trains with notches: one cell each. */
+  .scale .notch { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--window); }
+  /* Where the coupling changes, or where the emergency braking begins. */
+  .scale .mark { position: absolute; top: -3px; bottom: -3px; width: 1px; background: var(--muted); }
+  /* What the lever asks for, when the train is not there yet. */
+  .scale .asked { position: absolute; top: 100%; width: 0; height: 0; margin-left: -4px; border: 4px solid transparent; border-top: 0; border-bottom-color: var(--warning); }
 
   .states { display: grid; grid-template-columns: 1fr 1fr; column-gap: 24px; align-content: space-between; margin: 0; }
   .states div { display: flex; justify-content: space-between; }
@@ -96,7 +103,7 @@
 <body class="dark">
 <main class="view">
   <p class="placeholder">3D view: <span id="view-name">Cab</span></p>
-  <label class="mock-state">State <select id="state"></select></label>
+  <label class="mock-state">State <select id="state"></select> Train <select id="train"></select></label>
   <div class="alert" id="alert" role="alert"></div>
   <div class="tools">
     <section class="tool" id="forces" hidden>
@@ -145,26 +152,15 @@
   </div>
   <!-- What the speed control read at the last balises, not what the line has. -->
   <dl class="states single" id="speed-control" aria-label="Speed control"></dl>
-  <div class="levers">
-    <div class="lever">
-      <div class="name"><span>Power and brake</span><span id="power">Traction 60 %</span></div>
-      <div class="scale"><div class="fill" id="power-fill" style="left:50%;width:30%"></div><div class="zero"></div></div>
-      <div class="ends"><span>Electric brake</span><span>Traction</span></div>
-    </div>
-    <div class="lever">
-      <div class="name"><span>Air brake</span><span id="air-brake">Released</span></div>
-      <div class="scale"><div class="fill" id="air-brake-fill" style="left:0"></div></div>
-      <div class="ends"><span></span><span>Emergency</span></div>
-    </div>
-  </div>
+  <div class="levers" id="levers"></div>
   <dl class="states">
-    <div><dt>Direction</dt><dd>Forward</dd></div>
+    <div><dt>Direction</dt><dd id="direction">Forward</dd></div>
     <div><dt>Brake pipe</dt><dd id="brake-pipe">5.0 bar</dd></div>
-    <div><dt>Pantograph</dt><dd>Raised</dd></div>
+    <div><dt id="row-2">Pantograph</dt><dd id="value-2">Raised</dd></div>
     <div><dt>Brake cylinder</dt><dd id="brake-cylinder">0.0 bar</dd></div>
-    <div><dt>Line voltage</dt><dd>1,480 V</dd></div>
+    <div><dt id="row-3">Line voltage</dt><dd id="value-3">1,480 V</dd></div>
     <div><dt>Effort</dt><dd id="effort">20.5 kN</dd></div>
-    <div><dt>Line current</dt><dd>590 A</dd></div>
+    <div><dt id="row-4">Line current</dt><dd id="value-4">590 A</dd></div>
     <div><dt>Doors</dt><dd>Closed</dd></div>
   </dl>
   <div class="line-ahead" id="line-ahead" aria-label="Line ahead, 6 km">
@@ -292,6 +288,38 @@ const states = {
   noData: ["No data yet", 34, "S 91,4", "740 m", "clear", ["No data yet"]],
   isolated: ["Speed control isolated", 137, "S 93,7", "1.4 km", "clear", ["Isolated"]],
 };
+/* Bars: value, share of the bar, and if needed notches, a mark and what is asked, as shares too. Then the three rows under the direction. */
+const line = [["Pantograph", "Raised"], ["Line voltage", "1,480 V"], ["Line current", "590 A"]];
+const hot = (current, heat, kind) => [["Pantograph", "Raised"], ["Motor current", current], ["Resistors", heat, kind]];
+const off = ["Off", 0], released = ["Released", 0], emergencyMark = 0.8;
+const trains = {
+  z27500: ["Z 27500", { Traction: ["60 %", 0.6], "Electric brake": off, "Air brake": released }, line, "20.5 kN", "0.0 bar"],
+  climbing: ["CC 6500, notches going up", { Traction: ["Notch 14 of 48, series", 14 / 48, { notches: 48, mark: 28 / 48, asked: 1 }], "Electric brake": ["Off", 0, { notches: 25 }], "Air brake": released, "Direct brake": released }, hot("1,020 A", "45 %"), "131.0 kN", "0.0 bar"],
+  waiting: ["CC 6500, held on a notch", { Traction: ["Notch 14 of 48, series", 14 / 48, { notches: 48, mark: 28 / 48 }], "Electric brake": ["Off", 0, { notches: 25 }], "Air brake": released, "Direct brake": released }, hot("610 A", "82 %", "warning"), "48.0 kN", "0.0 bar"],
+  full: ["CC 6500, last notch, field weakened", { Traction: ["Notch 48, field 3 of 8", 1, { notches: 48, mark: 28 / 48 }], "Electric brake": ["Off", 0, { notches: 25 }], "Air brake": released, "Direct brake": released }, hot("930 A", "Cool"), "105.0 kN", "0.0 bar"],
+  braking: ["CC 6500, electric and air brakes", { Traction: ["Off", 0, { notches: 48, mark: 28 / 48 }], "Electric brake": ["Notch 9 of 25", 9 / 25, { notches: 25, asked: 15 / 25 }], "Air brake": ["Applied 40 %", 0.32], "Direct brake": released }, [["Pantograph", "Raised"], ["Brake current", "360 A"], ["Resistors", "Cool"]], "-39.6 kN", "0.9 bar"],
+  setSpeed: ["BB 7200, set speed", { Traction: ["Holding 100 km/h", 0.24, { asked: 1 }], "Electric brake": off, "Air brake": released, "Direct brake": released }, line, "52.0 kN", "0.0 bar"],
+  speedSet: ["BB 7200, speed set, lever at zero", { Traction: ["Off, 100 km/h set", 0], "Electric brake": off, "Air brake": released, "Direct brake": released }, line, "0.0 kN", "0.0 bar"],
+  diesel: ["BB 63500, pulling", { Traction: ["100 %", 1], "Air brake": released, "Direct brake": released }, [["Engine", "1,500 rpm"], ["Motor current", "390 A"]], "54.3 kN", "0.0 bar"],
+  directBrake: ["BB 63500, locomotive braked alone", { Traction: off, "Air brake": released, "Direct brake": ["49 %", 0.49] }, [["Engine", "700 rpm"], ["Motor current", "0 A"]], "0.0 kN", "1.7 bar"],
+};
+function bar([name, [value, share, { notches = 1, mark = name === "Air brake" ? emergencyMark : undefined, asked } = {}]]) {
+  const cells = Array.from({ length: notches - 1 }, (_, index) => `<div class="notch" style="left:${(index + 1) / notches * 100}%"></div>`).join("");
+  return `<div class="lever ${share ? "used" : ""}"><div class="name"><span>${name}</span><span>${value}</span></div><div class="scale">` +
+    `<div class="fill" style="width:${share * 100}%"></div>${cells}` +
+    (mark ? `<div class="mark" style="left:${mark * 100}%"></div>` : "") + (asked ? `<div class="asked" style="left:${asked * 100}%"></div>` : "") + `</div></div>`;
+}
+function showTrain(name, changes = {}) {
+  const [, bars, rows, effort, cylinder] = trains[name];
+  element("levers").innerHTML = Object.entries({ ...bars, ...changes }).map(bar).join("");
+  for (let row = 2; row <= 4; row++) {
+    const [label = "", text = "", kind = ""] = rows[row - 2] ?? [];
+    element(`row-${row}`).textContent = label;
+    [element(`value-${row}`).textContent, element(`value-${row}`).className] = [text, kind];
+  }
+  [element("effort").textContent, element("brake-cylinder").textContent] = [effort, cylinder];
+  element("brake-pipe").textContent = bars["Air brake"][1] ? "4.4 bar" : "5.0 bar";
+}
 function showState(name) {
   const [, speed, signal, distance, aspect, [control, limit, nextLimit, nextDistance], alert] = states[name];
   const [type, lamps, title, order] = aspects[aspect];
@@ -306,20 +334,21 @@ function showState(name) {
   const rows = [["Speed control", control, colour], ["Limit", limit ? `${limit} km/h` : "-"], ["Next limit", nextLimit ?? "-", nextLimit && "warning"], ["Distance", nextDistance ?? "-"]];
   element("speed-control").innerHTML = rows.map(([label, value, kind = ""]) => `<div><dt>${label}</dt><dd class="${kind}">${value}</dd></div>`).join("");
   const isEmergency = control === "Emergency", isBraking = isEmergency || nextLimit;
-  element("power").textContent = isBraking ? "Off" : "Traction 60 %";
-  element("power-fill").style.width = isBraking ? "0" : "30%";
-  element("air-brake").textContent = isEmergency ? "Emergency" : isBraking ? "Applied 40 %" : "Released";
-  element("air-brake-fill").style.width = isEmergency ? "100%" : isBraking ? "32%" : "3px";
+  showTrain("z27500", isBraking ? { Traction: off, "Air brake": isEmergency ? ["Emergency", 1] : ["Applied 40 %", 0.32] } : {});
   element("brake-pipe").textContent = isEmergency ? "0.0 bar" : isBraking ? "4.4 bar" : "5.0 bar";
   element("brake-cylinder").textContent = isEmergency ? "3.8 bar" : isBraking ? "1.5 bar" : "0.0 bar";
   element("effort").textContent = isBraking ? "0.0 kN" : "20.5 kN";
   element("alert").hidden = !alert;
   if (alert) [element("alert").className, element("alert").innerHTML] = [`alert ${alert[0]}`, alert[1]];
 }
+element("train").innerHTML = Object.entries(trains).map(([name, [title]]) => `<option value="${name}">${title}</option>`).join("");
+element("train").onchange = event => { showTrain(event.target.value); event.target.blur(); };
 element("state").innerHTML = Object.entries(states).map(([name, [title]]) => `<option value="${name}">${title}</option>`).join("");
 element("state").onchange = event => { showState(event.target.value); event.target.blur(); };
 element("state").value = new URLSearchParams(location.search).get("state") ?? "clear";
 showState(element("state").value);
+element("train").value = new URLSearchParams(location.search).get("train") ?? "z27500";
+if (element("train").value !== "z27500") showTrain(element("train").value);
 
 element("menu").onclick = () => element("pause").showModal();
 element("resume").onclick = () => element("pause").close();

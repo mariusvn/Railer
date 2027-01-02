@@ -31,7 +31,10 @@ use railer_train_parts::simple;
 use serde::{Deserialize, Serialize};
 
 use crate::format::track::Side;
-use crate::format::vehicle::{CouplerSettings, RunningResistance, VehicleEnd, VehicleFile};
+use crate::format::vehicle::{
+    CouplerSettings, NumberPlace, RunningResistance, VehicleEnd, VehicleFile, WagonLoad,
+};
+use crate::goods::Goods;
 use crate::track::{Path, Track};
 use crate::world::STANDSTILL_SPEED;
 
@@ -111,6 +114,11 @@ pub struct Vehicle {
     pub id: Option<VehicleId>,
     /// `VehicleFile::code`.
     pub code: Option<String>,
+    pub number_place: Option<NumberPlace>,
+    /// What it can carry.
+    loads: Vec<WagonLoad>,
+    loaded_brake_factor: f64,
+    goods: Option<Goods>,
     /// As it was created, to create it the same way from a save.
     start: Start,
     pub shape: VehicleShape,
@@ -268,6 +276,7 @@ impl Train {
         if let Some(last) = self.vehicles.last_mut() {
             last.rear_coupler_force = 0.0;
         }
+        self.choose_brake_position();
     }
 
     pub fn length(&self) -> f64 {
@@ -689,9 +698,13 @@ impl Vehicle {
         let train_lines = vec![0.0; systems.declaration().train_lines.len()];
         let mut moving_parts = MovingParts::default();
         moving_parts.settle(systems.published_parts());
-        Ok(Self {
+        let mut vehicle = Self {
             id: None,
             code: file.code.clone(),
+            number_place: file.number_place,
+            loads: file.loads.clone(),
+            loaded_brake_factor: file.loaded_brake_factor,
+            goods: None,
             start: *start,
             shape: file.shape.clone(),
             front_distance,
@@ -711,7 +724,38 @@ impl Vehicle {
             rear_coupler_force: 0.0,
             cabs: file.cabs.clone(),
             isolation_to_restore: None,
-        })
+        };
+        vehicle.set_goods(file.goods)?;
+        Ok(vehicle)
+    }
+
+    /// Nothing for an empty wagon, nor for what never carries any.
+    pub fn goods(&self) -> Option<Goods> {
+        self.goods
+    }
+
+    pub fn loads(&self) -> &[WagonLoad] {
+        &self.loads
+    }
+
+    /// Takes the place of what it carried. Its mass and its brakes follow.
+    pub fn set_goods(&mut self, goods: Option<Goods>) -> anyhow::Result<()> {
+        let kilograms = |goods: Option<Goods>| {
+            goods.map_or(Some(0.0), |goods| {
+                let load = self.loads.iter().find(|load| load.goods == goods)?;
+                Some(load.kilograms)
+            })
+        };
+        let added = kilograms(goods).with_context(|| format!("it cannot carry {goods:?}"))?;
+        let removed = kilograms(self.goods).unwrap_or(0.0);
+        self.mass_kilograms += added - removed;
+        self.goods = goods;
+        Ok(())
+    }
+
+    /// Multiplies the braking force that its systems ask for.
+    pub fn brake_factor(&self) -> f64 {
+        self.goods.map_or(1.0, |_| self.loaded_brake_factor)
     }
 
     fn set_if_present(&mut self, control: &str, position: f64) -> anyhow::Result<()> {
@@ -790,7 +834,8 @@ impl Vehicle {
             Side::Right => (control_names::DOORS_RIGHT, value_names::RIGHT_DOORS),
         };
         let is_asked_open = self.systems.position(self.systems.control(control)?) == 1.0;
-        let openness = self.number(openness).unwrap_or_default();
+        // A locomotive has the control for the coaches behind it, and no doors.
+        let openness = self.number(openness)?;
         Some(match is_asked_open {
             true if openness >= 1.0 => DoorState::Open,
             true => DoorState::Opening,

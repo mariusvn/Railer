@@ -1,0 +1,49 @@
+// Dimensions and masses: assets/cad/freight_wagons/REFERENCES.md. Resistance, coupler and brake are estimated, as for the
+// Eaos.
+(
+    version: 1,
+    name: "Snps timber wagon",
+    code: "SNPS",
+    number_place: (across: 1.36, height: 0.93, along: 2.25),
+    empty_mass_kilograms: 24990,
+    loads: [
+        (goods: Logs, kilograms: 45000, nodes: ["load_logs"]),
+    ],
+    loaded_brake_factor: 2.6,
+    rotating_mass_factor: 1.05,
+    motor_axle_mass_share: 0,
+    running_resistance: (constant_per_tonne: 15, linear_per_tonne: 0.1, quadratic: 0.2),
+    coupler: (slack_metres: 0.01, buffer_stiffness: 1e7, draw_stiffness: 1.5e7),
+    maximum_speed_kilometres_per_hour: 100,
+    equipment: [
+        // UIC position G, for freight trains: the brakes fill and release slowly.
+        AirBrake(
+            motor_axle_force_newtons: 0,
+            trailer_axle_force_newtons: 20000,
+            maximum_cylinder_bar: 3.8,
+            fill_seconds: 20,
+            release_seconds: 45,
+        ),
+    ],
+    shape: (
+        model: "vehicles/snps_wagon",
+        length: 20.84,
+        bogies: [
+            (
+                pivot_distance: 2.52,
+                wheelbase: 1.8,
+                wheel_diameter: 0.92,
+                node: "bogie_1",
+                wheelset_nodes: ("wheelset_1", "wheelset_2"),
+            ),
+            (
+                pivot_distance: 18.32,
+                wheelbase: 1.8,
+                wheel_diameter: 0.92,
+                node: "bogie_2",
+                wheelset_nodes: ("wheelset_3", "wheelset_4"),
+            ),
+        ],
+        bodies: [(front_bogie: 0, rear_bogie: 1, node: "body")],
+    ),
+)

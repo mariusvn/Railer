@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from assets.cad.bb26000.cab_frame import (  # noqa: E402
     GAUGES, INDICATOR_COLUMNS, INDICATOR_ROWS, INDICATORS, KVB, KVB_BUTTONS, KVB_CAP_TOP, KVB_ROW, PANELS, SPEED_DIAL, STRIPS, dot,
 )  # fmt: skip
+from assets.cad.bb26000.cab_small_parts import DRUM_RADIUS, DRUM_V, DRUM_W, DRUM_WIDTH, DRUMS, lamp_squares  # noqa: E402
 from assets.cad.z27500 import cab_dials  # noqa: E402
 from assets.cad.z27500.cab_dials import INK, WHITE, Canvas, Dial, Print, draw_kvb, draw_kvb_cap, packed  # noqa: E402
 
@@ -59,11 +60,6 @@ def draw_clock(canvas):
         canvas.line([canvas.polar(33, angle), canvas.polar(33 - length, angle)], WHITE, 1.3 if index % 5 == 0 else 0.7)
     for text, angle in (("12", 0), ("3", 90), ("6", 180), ("9", 270)):
         canvas.text(*canvas.polar(21.5, angle), text, 4.2, WHITE)
-    # The clock of the desk is stopped: the time of the game is on the screens.
-    canvas.line([canvas.polar(-4, 304), canvas.polar(16, 304)], WHITE, 2.4)
-    canvas.line([canvas.polar(-5, 48), canvas.polar(24, 48)], WHITE, 1.8)
-    canvas.line([canvas.polar(-8, 14), canvas.polar(27, 14)], (206, 54, 40), 0.8)
-    canvas.disc(0, 0, 2.6, (206, 54, 40))
 
 
 def draw_strip(canvas):
@@ -80,16 +76,26 @@ def draw_strip(canvas):
 
 
 def draw_indicators(canvas):
-    """Every lamp is off here. Those the engine lights are parts of their own, laid over the print."""
+    """Dark frame of the lamp box. Each lamp is a part of its own, laid over it."""
     canvas.box(0, 0, canvas.item.width, canvas.item.height, (14, 14, 15))
-    names = (
-        ("DJ", "LS(PT)", "LS(CC)", "SIGNAL", "LS(MT)", "VENT", "AUX", "BA"), ("URG", "FP", "FD", "FE", "FR", "CVS", "CP", "RG"),
-        ("PATIN", "SA", "ANTI E", "PCA", "VMA", "RS", "KVB", "BL"), ("M1", "M2", "HA1", "HA2", "OND1", "OND2", "TFP", "LIGNE"),
-    )  # fmt: skip
-    for y, row in zip(INDICATOR_ROWS, names):
-        for x, name in zip(INDICATOR_COLUMNS, row):
+    for y in INDICATOR_ROWS:
+        for x in INDICATOR_COLUMNS:
             canvas.box(x, y, 20, 18, (24, 23, 24), (46, 45, 45), 0.4)
-            canvas.text(x, y, name, 3.4 if len(name) < 5 else 2.8, (78, 62, 60))
+
+
+def draw_square(canvas):
+    """A lamp of the box, off."""
+    name = canvas.item.text
+    canvas.box(0, 0, canvas.item.width, canvas.item.height, (27, 26, 27))
+    canvas.text(0, 0, name, 3.4 if len(name) < 5 else 2.8, (92, 76, 73))
+
+
+def draw_digits(canvas):
+    """Ten faces of a drum, side by side."""
+    item, step = canvas.item, canvas.item.width / 10
+    canvas.box(0, 0, item.width, item.height, (26, 27, 28))
+    for digit in range(10):
+        canvas.text(-item.width / 2 + (digit + 0.5) * step, 0, str(digit), 7, WHITE, bold=0.03)
 
 
 def draw_small(canvas):
@@ -123,12 +129,11 @@ def draw_wheels(canvas):
     canvas.box(0, 0, canvas.item.width, canvas.item.height, (17, 18, 19))
     for x, text in ((-70, "V"), (-36, "L"), (-4, "D")):
         canvas.text(x, 13, text, 4, WHITE, bold=0.03)
-    for x, digit in ((-76, "1"), (-65, "0"), (-36, "0"), (-13, "0"), (-3, "5"), (7, "7")):
-        canvas.box(x, -4, 9.4, 17, (30, 31, 32), (70, 72, 72), 0.4)
-        canvas.text(x, -4, digit, 7, WHITE, bold=0.02)
+    for x, _ in DRUMS.values():
+        canvas.box(x, -4, 10, 18, (4, 4, 4), (70, 72, 72), 0.4)
     for x, text in ((56, "VO"), (72, "ME"), (88, "MA")):
         canvas.text(x, 13, text, 3.6, WHITE, bold=0.03)
-        canvas.line([(x, 8), (x, 0)], WHITE, 0.8)
+        canvas.line([(x, 9), (x, 3)], WHITE, 0.8)
     for x in range(26, 46, 4):
         for y in range(-11, 8, 4):
             canvas.disc(x, y, 1.1, (4, 4, 4))
@@ -232,18 +237,6 @@ def draw_sheet(canvas):
             canvas.line([(-half + 40, y + 6 - line * 6), (half - (14 if line == 2 else 2), y + 6 - line * 6)], (120, 120, 118), 0.8)
 
 
-def draw_paper(canvas):
-    """Sheet of the line on the lid of the console. Its times are left blank."""
-    canvas.box(0, 0, canvas.item.width, canvas.item.height, (226, 204, 204))
-    half, top = canvas.item.width / 2 - 10, canvas.item.height / 2
-    canvas.text(0, top - 14, "FICHE TRAIN", 6, INK, bold=0.02)
-    for index in range(15):
-        y = top - 32 - index * 12.5
-        canvas.line([(-half, y), (half, y)], (120, 104, 106), 0.5)
-    for x in (-half, -half + 62, half - 34, half):
-        canvas.line([(x, top - 32), (x, top - 207)], (120, 104, 106), 0.6)
-
-
 def draw_failure(canvas):
     canvas.box(0, 0, canvas.item.width, canvas.item.height, (20, 20, 20))
     canvas.text(0, 68, "MALAISE DU CONDUCTEUR", 5.4, YELLOW, bold=0.02)
@@ -267,8 +260,8 @@ PRINTS = [
     Print("clock", "speaker_left", 0, 112, 74, 74, 4, draw_clock, scale=9),
     small("lamp_white", "speaker_left", -30, 18, "BP(LI)\nECLAIR PUPITRE"), small("lamp_test", "speaker_left", 30, 18, "BP(TEST)\nESSAI LAMPES"),
     *(Print(f"gauge_{name}", "gauges", u, v, 2 * (r - 9), 2 * (r - 9), 5, draw_gauge, dial, scale=13, outline="round") for (name, (u, v, r)), dial in zip(GAUGES.items(), ("bar_10", "bar_6", "bar_10"))),
-    small("man_cp", "gauges", 78, 158, "MAN-CP-RE", 40, 9), small("man_cf", "gauges", -58, 43, "MAN-CYL-F", 40, 9),
-    small("isolate", "gauges", -84, 4, "BP(IS)CP\nARMEMENT", 46, 13), small("pbl", "gauges", -28, 4, "Z(IS)PBL\nREARMEMENT", 46, 13), small("neutral", "gauges", 28, 4, "LS(S)\nSURCHARGE", 46, 13), small("train_line", "gauges", 82, 4, "LS(N)\nTEMOIN NEUTRE", 46, 13),
+    small("man_cp", "gauges", 78, 158, "MAN-CP-RE", 40, 9), small("man_cf", "gauges", 3, 59, "MAN-CYL-F", 40, 9),
+    small("isolate", "gauges", -84, 7.5, "BP(IS)CP\nARMEMENT", 46, 12), small("pbl", "gauges", -28, 7.5, "Z(IS)PBL\nREARMEMENT", 46, 12), small("neutral", "gauges", 28, 7.5, "LS(S)\nSURCHARGE", 46, 12), small("train_line", "gauges", 82, 7.5, "LS(N)\nTEMOIN NEUTRE", 46, 12),
     Print("indicators", "kvb", *INDICATORS, 188, 92, 7, draw_indicators, scale=9),
     Print("kvb", "kvb", *KVB, 172, 72, 4, draw_kvb, scale=11),
     Print("wheels", "kvb", 0, 28, 196, 34, 5, draw_wheels, scale=11),
@@ -280,14 +273,13 @@ PRINTS = [
     small("set_speed", "switches", 88, 92, "Z(VI)", 40, 11),
     Print("intensity", "lid_front", 0, 0, 176, 28, 1.6, draw_intensity, scale=10),
     Print("round_left", "console", 124, 10, 56, 38, 6.2, draw_round, scale=9, outline="round"), Print("round_right", "console", 118, -72, 56, 38, 6.2, draw_round, scale=9, outline="round"),
-    Print("paper", "lid", 0, 6, 184, 236, 9, draw_paper, scale=5),
     Print("gate", "desk", -893, 7436, 84, 66, 2, draw_gate, scale=9, angle=18), Print("direct", "desk", -1010, 7322, 84, 66, 2, draw_direct, scale=9, angle=26),
-    small("emergency", "desk", -1086, 7116, "BP(URG)\nURGENCE", 50, 16, 30), small("gauge_big", "desk", -830, 7530, "BP(GD)\nGRAND DEBIT", 46, 15, 10),
+    small("emergency", "desk", -1086, 7116, "BP(URG)\nURGENCE", 50, 16, 30), small("gauge_big", "desk", -905, 7530, "BP(GD)\nGRAND DEBIT", 46, 15, 10),
     small("acknowledge", "desk", -168, 7250, "BP(AC)SF\nACQUITTEMENT", 52, 16, -14), small("horn", "desk", -108, 7362, "VA-AVER\nAVERTISSEUR", 52, 16, -20),
     Print("rotary_plate", "desk", 104, 7176, 262, 116, 3, draw_rotary_plate, scale=5, angle=-30),
     small("direction", "desk", 32, 7098, "Z-LB  DJ", 52, 13, -30), small("pantograph", "desk", 138, 7036, "Z-PT  PANTO", 52, 13, -30),
     *(small(f"low_{index}", "low_left", -126 + index * 33, 98, text, 32, 14) for index, text in enumerate(("Z-LI\nCABINE", "Z-LM\nMACHINE", "Z-LFR\nF.ROUGE", "Z-CH\nCABINE", "Z-LF\nFANAUX", "Z-LP\nPHARES", "Z-DES\nDESEMB"))),
-    small("sanding", "low_left", 134, 116, "BP-SA\nSABLAGE", 48, 16), small("sanding_off", "low_left", 134, 40, "BP(A)SA\nANNUL SABLAGE", 48, 16), small("brake_slide", "low_left", 134, -36, "BP(D)F\nDESSER FREIN", 48, 16),
+    small("sanding", "low_left", 134, 119, "BP-SA\nSABLAGE", 48, 12), small("sanding_off", "low_left", 134, 46, "BP(A)SA\nANNUL SABLAGE", 48, 16), small("brake_slide", "low_left", 134, -30, "BP(D)F\nDESSER FREIN", 48, 16),
     small("volume_kvb", "low_left", -118, 2, "VR(SON)KVB", 52, 13), small("volume_radio", "low_left", -118, -68, "VR(SON)RAD", 52, 13),
     Print("volume_1", "low_left", -62, 4, 62, 62, 1, draw_volume, scale=6, outline="round"), Print("volume_2", "low_left", -62, -66, 62, 62, 1, draw_volume, scale=6, outline="round"),
     small("heating", "low_right", -72, 78, "RH-TAC\nCHAUF CABINE", 58, 17), Print("heating_scale", "low_right", -72, 14, 92, 92, 1, draw_volume, scale=5, outline="round"),
@@ -296,6 +288,11 @@ PRINTS = [
     Print("failure", "post_middle", 0, 0, 132, 176, 1.5, draw_failure, scale=6),
 ]  # fmt: skip
 PRINTS += [Print(f"kvb_{name.lower()}", "kvb", KVB[0] + x, KVB[1] + KVB_ROW, 14, 14, KVB_CAP_TOP, draw_kvb_cap, name, scale=12) for name, x in KVB_BUTTONS.items() if name != "FC"]
+PRINTS += [Print(f"square_{node}", "kvb", u, v, 19, 17, 7.6, draw_square, name, scale=12) for node, name, u, v in lamp_squares()]
+# Out of reach of every face: only the drums use it.
+PRINTS.append(Print("digits", "kvb", 0, 0, 10 * DRUM_WIDTH, 2 * DRUM_RADIUS * math.tan(math.pi / 10), -1000, draw_digits, scale=16))
+# Carried by parts of their own, not by the desk.
+ON_PARTS = {item.name for item in PRINTS if item.name == "digits" or item.name.startswith(("square_", "kvb_"))}
 
 
 # What the image has room for.
@@ -303,8 +300,23 @@ PRINTS = [replace(item, scale=item.scale * 0.82) for item in PRINTS]
 PLACES = packed(PRINTS)
 
 
+def on_drum(node, position, centre):
+    """The face of the drum which holds `centre`, on the print of the ten digits."""
+    digits = next(item for item in PRINTS if item.name == "digits")
+    u0, at_rest = DRUMS[node]
+    (_, v, w), (u, b, c) = (PANELS["kvb"].local(tuple(point)) for point in (centre, position))
+    face = round(math.degrees(math.atan2(w - DRUM_W, v - DRUM_V) - math.pi / 2) / 36)
+    turn = math.radians(-36 * face)
+    x, y = u - u0, (b - DRUM_V) * math.cos(turn) - (c - DRUM_W) * math.sin(turn)
+    left, top = PLACES["digits"]
+    column = ((at_rest + face) % 10) * DRUM_WIDTH + min(max(x + DRUM_WIDTH / 2, 0.1), DRUM_WIDTH - 0.1)
+    return (left + column * digits.scale) / IMAGE_SIZE[0], (top + min(max(digits.height / 2 - y, 0.1), digits.height - 0.1) * digits.scale) / IMAGE_SIZE[1]
+
+
 def texture_coordinates(node, position, centre, normal):
     """For assets/blender/optimize.py. Positions in the axes of the locomotive, in millimetres."""
+    if node in DRUMS:
+        return on_drum(node, position, centre)
     for item in PRINTS:
         panel = PANELS[item.panel]
         if dot(normal, panel.w) < 0.9:

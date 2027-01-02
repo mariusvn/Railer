@@ -1,0 +1,7 @@
+(
+    version: 1,
+    name: "Corail B11tu, second class",
+    vehicles: [
+        (vehicle: "corail_b11tu"),
+    ],
+)

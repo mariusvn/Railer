@@ -4,7 +4,7 @@ use anyhow::{Context, ensure};
 use railer_train::StepOutput;
 use serde::Deserialize;
 
-use super::slip_protection::SlipProtection;
+use super::slip_protection::{SlipControl, SlipProtection};
 use super::{Brake, Equipment, EquipmentInput, EquipmentState, MOTOR_AXLES, VehicleStatus};
 use crate::checks::{approach, ensure_not_negative, ensure_positive};
 
@@ -21,6 +21,14 @@ pub struct ElectricTractionSettings {
     pub auxiliary_power_watts: f64,
     #[serde(default)]
     pub electric_brake: Option<ElectricBrakeSettings>,
+    #[serde(default)]
+    pub slip_control: SlipControl,
+    /// The electric brake then changes no faster than this.
+    #[serde(default)]
+    pub brake_rise_newtons_per_second: Option<f64>,
+    /// Of one motor at the starting effort. Without it, no motor current is shown.
+    #[serde(default)]
+    pub maximum_motor_amperes: Option<f64>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -37,7 +45,6 @@ struct ElectricTraction {
     settings: ElectricTractionSettings,
     /// Asked of the wheels. Positive when pulling, negative when braking.
     effort_newtons: f64,
-    /// Inverters always limit the slip.
     protection: SlipProtection,
 }
 
@@ -53,6 +60,12 @@ impl ElectricTractionSettings {
             self.efficiency
         );
         ensure_not_negative("auxiliary_power_watts", self.auxiliary_power_watts)?;
+        if let Some(rate) = self.brake_rise_newtons_per_second {
+            ensure_positive("brake_rise_newtons_per_second", rate)?;
+        }
+        if let Some(amperes) = self.maximum_motor_amperes {
+            ensure_positive("maximum_motor_amperes", amperes)?;
+        }
         self.electric_brake
             .as_ref()
             .map_or(Ok(()), ElectricBrakeSettings::validate)
@@ -63,13 +76,13 @@ impl ElectricTractionSettings {
         Box::new(ElectricTraction {
             settings: self.clone(),
             effort_newtons: 0.0,
-            protection: SlipProtection::new(true),
+            protection: SlipProtection::with_control(self.slip_control),
         })
     }
 }
 
 impl ElectricBrakeSettings {
-    fn validate(&self) -> anyhow::Result<()> {
+    pub(super) fn validate(&self) -> anyhow::Result<()> {
         ensure_positive("effort_newtons", self.effort_newtons)?;
         ensure_positive("maximum_power_watts", self.maximum_power_watts)?;
         ensure_not_negative(
@@ -122,15 +135,27 @@ impl Equipment for ElectricTraction {
                 -braking * status.electric_brake_share * largest_effort
             })
         } else if can_pull {
+            // Without electronics the wheels may run away, and the motors follow them.
+            let motor_speed = match settings.slip_control {
+                SlipControl::Electronic => speed,
+                SlipControl::Simple | SlipControl::None => {
+                    speed + input.wheels[MOTOR_AXLES].slip_speed
+                }
+            };
             power
                 * settings
                     .starting_effort_newtons
-                    .min(settings.maximum_power_watts / speed)
+                    .min(settings.maximum_power_watts / motor_speed)
         } else {
             0.0
         };
-        let largest_change =
-            settings.starting_effort_newtons / settings.effort_rise_seconds * input.step_seconds;
+        let is_brake_change =
+            self.effort_newtons < 0.0 || (self.effort_newtons == 0.0 && target < 0.0);
+        let newtons_per_second = settings
+            .brake_rise_newtons_per_second
+            .filter(|_| is_brake_change)
+            .unwrap_or(settings.starting_effort_newtons / settings.effort_rise_seconds);
+        let largest_change = newtons_per_second * input.step_seconds;
         self.effort_newtons = approach(self.effort_newtons, target, largest_change);
 
         let is_braking = self.effort_newtons < 0.0;
@@ -166,6 +191,19 @@ impl Equipment for ElectricTraction {
         } else {
             0.0
         };
+        if let Some(maximum_amperes) = settings.maximum_motor_amperes {
+            let amperes = maximum_amperes * asked / settings.starting_effort_newtons;
+            let (traction_amperes, brake_amperes) = if is_braking {
+                (0.0, amperes)
+            } else {
+                (amperes, 0.0)
+            };
+            // The slipping motor draws less.
+            let slipping_share = (1.0 - wheels.slip_speed / 3.0).clamp(0.0, 1.0);
+            status.traction_current_amperes =
+                Some([traction_amperes, traction_amperes * slipping_share]);
+            status.brake_current_amperes = Some(brake_amperes);
+        }
         if is_braking {
             output.wheels[MOTOR_AXLES].braking_newtons += asked;
         } else {

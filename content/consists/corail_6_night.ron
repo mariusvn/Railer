@@ -1,0 +1,9 @@
+// Night train to Cerbere: seats behind the locomotive, then the couchette coaches.
+(
+    version: 1,
+    name: "Corail, night train of 6 coaches",
+    vehicles: [
+        (vehicle: "corail_b11tu"),
+        (vehicle: "corail_couchette", count: 5),
+    ],
+)

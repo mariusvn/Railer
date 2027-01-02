@@ -1,0 +1,12 @@
+// Freight: four wagons of different kinds.
+(
+    version: 1,
+    name: "BB 7200, 4 wagons",
+    vehicles: [
+        (vehicle: "bb7200"),
+        (vehicle: "eaos_wagon", goods: Scrap),
+        (vehicle: "zacns_wagon", goods: Fuel),
+        (vehicle: "faccns_wagon", goods: Ballast),
+        (vehicle: "snps_wagon", goods: Logs),
+    ],
+)

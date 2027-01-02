@@ -1,0 +1,6 @@
+// The locomotive alone.
+(
+    version: 1,
+    name: "BB 63500",
+    vehicles: [(vehicle: "bb63500")],
+)

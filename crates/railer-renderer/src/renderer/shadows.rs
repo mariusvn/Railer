@@ -29,6 +29,9 @@ pub const CONTACT_SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Un
 
 /// Metres from the camera, along its axis, that each cascade covers.
 const CASCADE_DISTANCES: [f32; MOST_CASCADES] = [15.0, 70.0, 325.0, 1500.0];
+/// The same from the seat of the driver. The first cascade only holds the cab: on a desk so close to
+/// the eyes, texels of more than a few millimetres show as teeth along the shadows.
+const CAB_CASCADE_DISTANCES: [f32; MOST_CASCADES] = [3.0, 50.0, 300.0, 1500.0];
 /// Each cascade starts before the end of the previous one, for the blending between them.
 const CASCADE_OVERLAP: f32 = 0.8;
 /// Metres towards the sun, beyond the cascade, where objects keep their true depth. Farther ones are
@@ -105,6 +108,8 @@ pub struct ShadowView<'a> {
     /// Draws all the cascades. For a screenshot, which must not depend on the previous images.
     pub is_complete: bool,
     pub is_enabled: bool,
+    /// From the seat of the driver.
+    pub is_in_cab: bool,
 }
 
 pub struct Shadows {
@@ -541,10 +546,15 @@ impl Cascade {
         let half_height = (view.camera.vertical_field_of_view * 0.5).tan();
         let corner_slope_squared =
             half_height * half_height * (1.0 + view.aspect_ratio * view.aspect_ratio);
-        let end = CASCADE_DISTANCES[index];
+        let distances = if view.is_in_cab {
+            CAB_CASCADE_DISTANCES
+        } else {
+            CASCADE_DISTANCES
+        };
+        let end = distances[index];
         let start = match index {
             0 => 0.0,
-            _ => CASCADE_DISTANCES[index - 1] * CASCADE_OVERLAP,
+            _ => distances[index - 1] * CASCADE_OVERLAP,
         };
         let center_distance = ((start + end) * 0.5 * (1.0 + corner_slope_squared)).min(end);
         let half_size = ((end - center_distance).powi(2) + end * end * corner_slope_squared).sqrt();
@@ -631,6 +641,7 @@ mod tests {
                     frame_index: 0,
                     is_complete: false,
                     is_enabled: true,
+                    is_in_cab: false,
                 };
                 let cascade = Cascade::new(index, &view, direction_to_sun, MAP_SIZE);
                 let camera_relative_point = (fixed_point - camera.position).as_vec3();

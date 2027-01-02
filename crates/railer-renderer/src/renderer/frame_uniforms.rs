@@ -38,10 +38,15 @@ pub struct FrameUniforms {
     /// Pixels drawn for each pixel shown, along one side. Set after `new`.
     pub resolution_share: f32,
     pub camera_offset: Vec3,
-    pub offset_padding: f32,
-    /// Set after `new`.
+    /// Metres that the ambient occlusion reaches near the camera. Set after `new`, like the next one.
+    pub near_occlusion_radius: f32,
     pub weather: WeatherUniforms,
 }
+
+/// Metres that the ambient occlusion reaches. Must match `RADIUS` in ambient_occlusion.wgsl.
+pub const OCCLUSION_RADIUS: f32 = 2.0;
+/// In the driving cab, where 2 m would darken everything: only what touches.
+pub const CAB_OCCLUSION_RADIUS: f32 = 0.15;
 
 /// A world position in single precision: the cube of one metre that holds it, and where it is from
 /// the corner of this cube. The difference of two of them is exact enough hundreds of kilometres from
@@ -129,7 +134,7 @@ impl FrameUniforms {
             camera_cell: grid_position.cell,
             resolution_share: 1.0,
             camera_offset: grid_position.offset,
-            offset_padding: 0.0,
+            near_occlusion_radius: OCCLUSION_RADIUS,
             weather: WeatherUniforms::NONE,
         }
     }
@@ -217,6 +222,10 @@ mod tests {
         assert_eq!(std::mem::offset_of!(FrameUniforms, camera_cell), 368);
         assert_eq!(std::mem::offset_of!(FrameUniforms, resolution_share), 380);
         assert_eq!(std::mem::offset_of!(FrameUniforms, camera_offset), 384);
+        assert_eq!(
+            std::mem::offset_of!(FrameUniforms, near_occlusion_radius),
+            396
+        );
         assert_eq!(std::mem::offset_of!(FrameUniforms, weather), 400);
         assert_eq!(size_of::<FrameUniforms>(), 432);
     }

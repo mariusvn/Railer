@@ -1,0 +1,266 @@
+// SNCF Z 56300 "Régio 2N", 6 cars, set 442Cm of the Occitanie region. Values and sources: docs/vehicles/z56300.md.
+(
+    version: 2,
+    name: "Z 56300",
+    // Estimated: no source gives the mass. 19 to 20 t for each axle at most, fully loaded.
+    empty_mass_kilograms: 176000,
+    // Half of the 360 seats taken. Estimated.
+    payload_kilograms: 13500,
+    // Estimated.
+    rotating_mass_factor: 1.07,
+    // Three motor bogies out of seven. Estimated.
+    motor_axle_mass_share: 0.42,
+    // Estimated from those of the Z 27500.
+    running_resistance: (constant_per_tonne: 15, linear_per_tonne: 0.1, quadratic: 0.5),
+    // Automatic coupler, no slack. Estimated.
+    coupler: (slack_metres: 0, buffer_stiffness: 3e7, draw_stiffness: 3e7),
+    cabs: [Front, Rear],
+    maximum_speed_kilometres_per_hour: 160,
+    // Estimated: usual for double-leaf plug doors.
+    doors: (opening_seconds: 3, closing_seconds: 4),
+    equipment: [
+        Pantograph(),
+        ElectricTraction(
+            // Calculated: gives the 0.78 m/s2 of the maker up to 50 km/h, where the full power is reached.
+            starting_effort_newtons: 180000,
+            maximum_power_watts: 2400000,
+            // Estimated, and the two next ones.
+            effort_rise_seconds: 2,
+            efficiency: 0.88,
+            auxiliary_power_watts: 200000,
+            // Resistors on the roof. Estimated.
+            electric_brake: (
+                effort_newtons: 130000,
+                maximum_power_watts: 2400000,
+                full_above_kilometres_per_hour: 15,
+                none_below_kilometres_per_hour: 8,
+            ),
+        ),
+        AirBrake(
+            // Estimated: about 1 m/s2 in all.
+            motor_axle_force_newtons: 80000,
+            trailer_axle_force_newtons: 120000,
+            // Usual UIC values.
+            maximum_cylinder_bar: 3.8,
+            fill_seconds: 4,
+            release_seconds: 17,
+            wheel_slide_protection: true,
+        ),
+        // Estimated.
+        Sanding(is_automatic: true, box_litres: 60),
+        // Magnets on the drawing of every bogie. The force is estimated.
+        TrackBrake(force_newtons: 40000, application_seconds: 3),
+        // Estimated.
+        Compressor(
+            start_bar: 8.0,
+            stop_bar: 9.5,
+            filling_bar_per_second: 0.06,
+            leak_bar_per_second: 0.008,
+            cylinder_consumption: 0.1,
+            brake_pipe_consumption: 0.2,
+            door_bar_per_second: 0.02,
+        ),
+        SetSpeed(maximum_kilometres_per_hour: 160),
+        SignalRepetition(acknowledge_seconds: 4),
+        Vigilance(),
+        // The values of the Z 27500. Estimated.
+        SpeedControl(
+            maximum_speed_kilometres_per_hour: 160,
+            deceleration: 0.8,
+            reaction_seconds: 3,
+            alarm_margin_kilometres_per_hour: 5,
+            emergency_margin_kilometres_per_hour: 10,
+        ),
+    ],
+    shape: (
+        model: "vehicles/z56300",
+        length: 82.695,
+        bogies: [
+            (
+                pivot_distance: 4.3,
+                wheelbase: 2.55,
+                wheel_diameter: 0.86,
+                node: "bogie_1",
+                wheelset_nodes: ("wheelset_1", "wheelset_2"),
+            ),
+            (
+                pivot_distance: 14.3,
+                wheelbase: 2.8,
+                wheel_diameter: 0.86,
+                node: "bogie_2",
+                wheelset_nodes: ("wheelset_3", "wheelset_4"),
+            ),
+            (
+                pivot_distance: 29.745,
+                wheelbase: 2.8,
+                wheel_diameter: 0.86,
+                node: "bogie_3",
+                wheelset_nodes: ("wheelset_5", "wheelset_6"),
+            ),
+            (
+                pivot_distance: 39.765,
+                wheelbase: 2.8,
+                wheel_diameter: 0.86,
+                node: "bogie_4",
+                wheelset_nodes: ("wheelset_7", "wheelset_8"),
+            ),
+            (
+                pivot_distance: 53.46,
+                wheelbase: 2.8,
+                wheel_diameter: 0.86,
+                node: "bogie_5",
+                wheelset_nodes: ("wheelset_9", "wheelset_10"),
+            ),
+            (
+                pivot_distance: 63.48,
+                wheelbase: 2.8,
+                wheel_diameter: 0.86,
+                node: "bogie_6",
+                wheelset_nodes: ("wheelset_11", "wheelset_12"),
+            ),
+            (
+                pivot_distance: 78.395,
+                wheelbase: 2.55,
+                wheel_diameter: 0.86,
+                node: "bogie_7",
+                wheelset_nodes: ("wheelset_13", "wheelset_14"),
+            ),
+        ],
+        bodies: [
+            (front_bogie: 0, rear_bogie: 1, node: "car_1"),
+            (front_bogie: 1, rear_bogie: 2, node: "car_2"),
+            (front_bogie: 2, rear_bogie: 3, node: "car_3"),
+            (front_bogie: 3, rear_bogie: 4, node: "car_4"),
+            (front_bogie: 4, rear_bogie: 5, node: "car_5"),
+            (front_bogie: 5, rear_bogie: 6, node: "car_6"),
+        ],
+    ),
+    // Movements: assets/cad/z56300/REFERENCES.md. The doors first come out, then slide along the car.
+    animations: [
+        (
+            nodes: [
+                "door_1_left_front",
+                "door_3_1_left_front",
+                "door_3_2_left_front",
+                "door_5_1_left_front",
+                "door_5_2_left_front",
+                "door_6_left_front",
+            ],
+            driven_by: LeftDoors,
+            movement: Translation(
+                keys: [(0, (0, 0, 0)), (0.25, (0.075, 0, 0)), (1, (0.075, 0, 0.88))],
+            ),
+        ),
+        (
+            nodes: [
+                "door_1_left_rear",
+                "door_3_1_left_rear",
+                "door_3_2_left_rear",
+                "door_5_1_left_rear",
+                "door_5_2_left_rear",
+                "door_6_left_rear",
+            ],
+            driven_by: LeftDoors,
+            movement: Translation(
+                keys: [(0, (0, 0, 0)), (0.25, (0.075, 0, 0)), (1, (0.075, 0, -0.88))],
+            ),
+        ),
+        (
+            nodes: [
+                "door_1_right_front",
+                "door_3_1_right_front",
+                "door_3_2_right_front",
+                "door_5_1_right_front",
+                "door_5_2_right_front",
+                "door_6_right_front",
+            ],
+            driven_by: RightDoors,
+            movement: Translation(
+                keys: [(0, (0, 0, 0)), (0.25, (-0.075, 0, 0)), (1, (-0.075, 0, 0.88))],
+            ),
+        ),
+        (
+            nodes: [
+                "door_1_right_rear",
+                "door_3_1_right_rear",
+                "door_3_2_right_rear",
+                "door_5_1_right_rear",
+                "door_5_2_right_rear",
+                "door_6_right_rear",
+            ],
+            driven_by: RightDoors,
+            movement: Translation(
+                keys: [(0, (0, 0, 0)), (0.25, (-0.075, 0, 0)), (1, (-0.075, 0, -0.88))],
+            ),
+        ),
+        // Only that of the third car goes up, the other one stays down. The elbow points to the front.
+        (
+            nodes: ["pantograph_3_lower_arm"],
+            driven_by: Pantograph,
+            movement: Rotation(
+                axis: (1, 0, 0),
+                keys: [(4.195, 0), (5.0, -14.78), (5.25, -19.42), (5.5, -24.18), (5.75, -29.11), (6.0, -34.28)],
+            ),
+        ),
+        (
+            nodes: ["pantograph_3_upper_arm"],
+            driven_by: Pantograph,
+            movement: Rotation(
+                axis: (1, 0, 0),
+                keys: [(4.195, 0), (5.0, 26.81), (5.25, 35.39), (5.5, 44.2), (5.75, 53.33), (6.0, 62.86)],
+            ),
+        ),
+        (
+            nodes: ["pantograph_3_head"],
+            driven_by: Pantograph,
+            movement: Rotation(
+                axis: (1, 0, 0),
+                keys: [(4.195, 0), (5.0, -12.03), (5.25, -15.97), (5.5, -20.02), (5.75, -24.21), (6.0, -28.59)],
+            ),
+        ),
+        // Estimated sweep. Only the wiper of the active cab moves.
+        (
+            nodes: ["wiper_1"],
+            driven_by: Wipers,
+            movement: Rotation(
+                axis: (0, 0.465, 0.885),
+                keys: [(0, 0), (1, -72)],
+            ),
+        ),
+        (
+            nodes: ["wiper_6"],
+            driven_by: RearWipers,
+            movement: Rotation(
+                axis: (0, 0.465, -0.885),
+                keys: [(0, 0), (1, -72)],
+            ),
+        ),
+    ],
+    // Both noses are child nodes: each cab hides the one of its own end.
+    lamps: [
+        (
+            end: Front,
+            node: "nose_1",
+            headlight_material: "headlight",
+            tail_light_material: "tail_light",
+        ),
+        (
+            end: Rear,
+            node: "nose_6",
+            headlight_material: "headlight",
+            tail_light_material: "tail_light",
+        ),
+    ],
+    // For the rain. The windscreen is a plane near the glass, which is curved both ways.
+    cab_windows: (
+        windscreen: (corner: (-0.9, 2.37, 8.5), across: (1.8, 0, 0), up: (0, 1.335, -0.97)),
+        side_windows: (
+            (corner: (1.468, 2.53, 6.44), across: (0, 0, -0.33), up: (0.002, 0.58, 0)),
+            (corner: (-1.468, 2.53, 6.11), across: (0, 0, 0.33), up: (-0.002, 0.58, 0)),
+        ),
+        wiper: (
+            pivot: (0, 2.29, 8.567),
+            blade: ((-0.302, 2.55, 8.434), (-0.567, 3.084, 8.052)),
+        ),
+    ),
+)

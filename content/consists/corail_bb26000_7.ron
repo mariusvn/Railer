@@ -1,0 +1,10 @@
+// Day train behind a BB 26000.
+(
+    version: 1,
+    name: "BB 26000, 7 Corail",
+    vehicles: [
+        (vehicle: "bb26000"),
+        (vehicle: "corail_a10tu", count: 2),
+        (vehicle: "corail_b11tu", count: 5),
+    ],
+)

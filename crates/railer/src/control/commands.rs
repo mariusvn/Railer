@@ -151,7 +151,7 @@ pub static COMMANDS: &[Command] = &[
         method: "GET",
         path: "/state",
         query_parameters: &[],
-        description: "Screen, trip (stops, limits, next stop), controls, view, camera, status of each vehicle, frame time, window, graphics adapter, streaming (tiles of the surroundings: loaded, waiting, late; megabytes sent and kept; longest time taken from a frame since the last call), graphics_memory_megabytes, rendering (GPU time of each pass in the window, quality, profile, options, reload errors), simulation (every vehicle of the player's train, from the front, with its folder and length, and coupling_candidate, the id of the train that /couple would take; only name, position, speed and driver state of the other trains), traffic (level of the trip, count of the other trains, departures given up, trains removed), loaded models and placed instances. trip.shunting, of a shunting trip or of a route to a point: siding (its name, or the chosen point outside any), distance_to_end, joins (id of the standing train it ends against, or null). simulation.sidings lists the sidings of the route: name, what_stands_there, straight_distance_metres from the front of the player's train. contracts is the number of accepted contracts, is_on_foot tells whether the player walks.",
+        description: "Screen, trip (stops, limits, next stop), controls, view, camera, status of each vehicle, frame time, window, graphics adapter, streaming (tiles of the surroundings: loaded, waiting, late; megabytes sent and kept; longest time taken from a frame since the last call), graphics_memory_megabytes, rendering (GPU time of each pass in the window, quality, profile, options, reload errors), simulation (every vehicle of the player's train, from the front, with its folder and length, and coupling_candidate, the id of the train that /couple would take; only name, position, speed and driver state of the other trains), traffic (level of the trip, count of the other trains, departures given up, trains removed), loaded models and placed instances. trip.shunting, of a shunting trip or of a route to a point: siding (its name, or the chosen point outside any), distance_to_end, joins (id of the standing train it ends against, or null). simulation.sidings lists the sidings of the route: name, what_stands_there, straight_distance_metres from the front of the player's train. controls also gives, null on a train without them: traction_notch, traction_notch_count, brake_notch and brake_notch_count (camshaft), set_speed_kilometres_per_hour (0 when none is chosen), direct_brake (lever, 0 to 1) and direct_brake_bar, engine_speed_rpm (diesel) and is_sanding. contracts is the number of accepted contracts, is_on_foot tells whether the player walks.",
         example_arguments: "",
         handler: describe_state,
     },
@@ -407,7 +407,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/action",
         query_parameters: &[],
-        description: "Does what a key does. Fields: action (increase_traction, increase_electric_brake, apply_air_brake, release_air_brake, emergency_brake, direction_forward, direction_reverse, change_cab, pantograph, line_breaker, left_doors, right_doors, high_horn, low_horn, headlights, wipers, acknowledge, pass_closed_signal, vigilance, sanding, cab_view, external_view, trackside_view, driving_display, train_forces, rendering_time, train_systems, shunting, couple, traffic_map, pause_menu), and held (true, then false) for the first four, the two horns, acknowledge, pass_closed_signal, vigilance and sanding.",
+        description: "Does what a key does. Fields: action (increase_traction, increase_electric_brake, apply_air_brake, release_air_brake, emergency_brake, direction_forward, direction_reverse, change_cab, pantograph, line_breaker, left_doors, right_doors, high_horn, low_horn, headlights, wipers, acknowledge, pass_closed_signal, vigilance, sanding, direct_brake_apply, direct_brake_release, quick_filling, overcharge, sanding_cancel, engine_start, engine_stop, brake_position, electropneumatic_brake, brake_valve_neutral, field_weakening_up, field_weakening_down, series_start, gear, battery, compressor, fuel_pump, cab_light, set_speed_up, set_speed_down, cab_view, external_view, trackside_view, driving_display, train_forces, rendering_time, train_systems, shunting, couple, traffic_map, pause_menu), and held (true, then false) for the first four, the two horns, acknowledge, pass_closed_signal, vigilance, sanding, sanding_cancel, quick_filling, overcharge, engine_start, engine_stop and both of the direct brake.",
         example_arguments: r#"-d '{"action":"left_doors"}'"#,
         handler: perform_action,
     },
@@ -487,7 +487,7 @@ pub static COMMANDS: &[Command] = &[
         method: "POST",
         path: "/view",
         query_parameters: &[],
-        description: "Chooses the view of the train. Fields: view (cab, external, trackside, free), car (for the external view, counted from 1 at the front), and yaw_degrees and pitch_degrees (for the cab view, turn the head of the driver to the left up to 140 and up to 60, negative to the right and down; the head stays where it is without them).",
+        description: "Chooses the view of the train. Fields: view (cab, external, trackside, free), car (for the external view, counted from 1 at the front), and yaw_degrees and pitch_degrees (for the cab view, turn the head of the driver to the left up to 140 and up to 60, negative to the right and down; the head stays where it is without them), and zoom (for the cab view, from 1, the usual one, to 5).",
         example_arguments: r#"-d '{"view":"external","car":1}'"#,
         handler: choose_view,
     },
@@ -743,6 +743,7 @@ fn describe_controls(state: &GameState) -> Value {
         return Value::Null;
     };
     let controls = train.controls();
+    let leading = train.leading_vehicle();
     json!({
         "power": controls.power,
         "air_brake": controls.brake,
@@ -761,6 +762,17 @@ fn describe_controls(state: &GameState) -> Value {
         "last_refusal": state.simulation.last_refusal,
         "blocked_by": train.blocked_by().collect::<Vec<_>>(),
         "activity": train.activity().map(|(text, activity)| json!({"text": text, "step": activity.step, "step_count": activity.step_count})),
+        "traction_notch": leading.number(values::TRACTION_NOTCH),
+        "traction_notch_count": leading.number(values::TRACTION_NOTCH_COUNT),
+        "brake_notch": leading.number(values::BRAKE_NOTCH),
+        "brake_notch_count": leading.number(values::BRAKE_NOTCH_COUNT),
+        "set_speed_kilometres_per_hour": leading.number(values::SET_SPEED_KILOMETRES_PER_HOUR),
+        "direct_brake": train.position(control_names::DIRECT_BRAKE),
+        "direct_brake_bar": leading.number(values::DIRECT_BRAKE_BAR),
+        "engine_speed_rpm": leading.number(values::ENGINE_SPEED_RPM),
+        "is_sanding": train
+            .position(control_names::SANDING)
+            .map(|_| leading.flag(values::SANDING_ACTIVE)),
     })
 }
 
@@ -1021,6 +1033,8 @@ fn describe_vehicle(vehicle: &Vehicle) -> Value {
     let number = |name: &str| vehicle.number(name).unwrap_or(0.0);
     json!({
         "model": vehicle.shape.model,
+        "goods": vehicle.goods(),
+        "mass_kilograms": vehicle.mass_kilograms,
         "line_voltage_volts": number(values::LINE_VOLTAGE_VOLTS),
         "line_current_amperes": number(values::LINE_CURRENT_AMPERES),
         "traction_effort_newtons": number(values::TRACTION_EFFORT_NEWTONS),
@@ -2307,7 +2321,7 @@ fn cab_reply(state: &GameState) -> CommandResult {
                 "node": part.node_name,
                 "represents": part.function,
                 "kind": kind,
-                "title": part.function.title(),
+                "title": part.function.title(train),
                 "state": part.function.describe(train),
                 "position": has_position.then(|| part.position(train, false)),
             })
@@ -2366,6 +2380,8 @@ struct ViewRequest {
     yaw_degrees: Option<f32>,
     #[serde(default)]
     pitch_degrees: Option<f32>,
+    #[serde(default)]
+    zoom: Option<f32>,
 }
 
 fn choose_view(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
@@ -2392,6 +2408,9 @@ fn choose_view(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
             .cameras
             .turn_head(request.yaw_degrees, request.pitch_degrees)
             .map_err(refused)?;
+    }
+    if let Some(zoom) = request.zoom {
+        state.cameras.zoom_cab(zoom).map_err(refused)?;
     }
     if request.view == View::OnFoot {
         return Err(ControlError::new(

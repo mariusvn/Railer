@@ -2,14 +2,18 @@
 
 use std::cmp::Reverse;
 
+use railer_train::names::pipes::RELEASED_PIPE_BAR;
+use railer_train::names::values;
 use serde::{Deserialize, Serialize};
 
 use crate::format::signalling::StopRule;
 use crate::format::track::Side;
 use crate::timetable::{RunningSettings, plan};
+use crate::track::Track;
 use crate::traffic::StopTime;
 use crate::train::moving_parts::{read_places, write_places};
 use crate::train::{DoorState, SafetyStop, Train, TrainId};
+use crate::trip::Trip;
 use crate::world::{Event, STANDSTILL_SPEED, STEP_SECONDS, World};
 
 /// Metres per second, above which meeting the buffers of another train is a shock.
@@ -27,6 +31,16 @@ const SECONDS_BETWEEN_JOLTS: f64 = 5.0;
 const JOLT_QUIET_SECONDS: f64 = 1.0;
 const STEPS_PER_HALF_SECOND: usize = 50;
 const SPEED_HISTORY: usize = 2 * STEPS_PER_HALF_SECOND + 1;
+/// km/h: switches this slow or slower forbid the electric brake alone (RC A-B 2d n°1).
+const SLOW_SWITCH_LIMIT: f64 = 30.0;
+/// Newtons.
+const LARGEST_ELECTRIC_BRAKE_ON_SWITCHES: f64 = 20_000.0;
+/// Below the released pressure by more than this, the air brake is applied.
+const AIR_BRAKE_APPLIED_DROP_BAR: f64 = 0.1;
+/// Metres on each side of the point of a switch that it covers. Estimated.
+const SWITCH_REACH: f64 = 30.0;
+/// Metres to run before switches count as another place. Estimated.
+const SAME_PLACE_METRES: f64 = 300.0;
 
 /// What takes points away from the 100 of a trip.
 mod weights {
@@ -52,6 +66,8 @@ mod weights {
     pub const JOLT: u32 = 1;
     /// Points per shock against another train.
     pub const SHOCK: u32 = 5;
+    /// Points per place where the electric brake alone was used on slow switches.
+    pub const ELECTRIC_BRAKE_ON_SWITCHES: u32 = 5;
 }
 
 /// What happened during one trip, kept once it is over.
@@ -72,6 +88,7 @@ pub struct TripReport {
     pub hard_brakings: u32,
     pub jolts: u32,
     pub shocks: u32,
+    pub electric_brakings_on_switches: u32,
     pub energy_used_kilowatt_hours: f64,
     pub energy_returned_kilowatt_hours: f64,
     pub is_given_up: bool,
@@ -94,6 +111,7 @@ impl TripReport {
             hard_brakings: 0,
             jolts: 0,
             shocks: 0,
+            electric_brakings_on_switches: 0,
             energy_used_kilowatt_hours: 0.0,
             energy_returned_kilowatt_hours: 0.0,
             is_given_up: false,
@@ -171,6 +189,8 @@ pub struct TripWatch {
     last_stand_seconds: f64,
     is_stopped_by_safety_systems: bool,
     smoothness: Smoothness,
+    /// `metres_run` when the electric brake was last used on slow switches.
+    last_switch_braking_metres: Option<f64>,
 }
 
 /// Hard brakings and jolts, as those on board feel them.
@@ -288,6 +308,7 @@ impl TripWatch {
             last_stand_seconds: f64::NEG_INFINITY,
             is_stopped_by_safety_systems: train.safety_stop().is_some(),
             smoothness: Smoothness::default(),
+            last_switch_braking_metres: None,
         })
     }
 
@@ -411,6 +432,16 @@ impl TripWatch {
         self.report.hard_brakings += u32::from(is_hard_braking);
         self.report.jolts += u32::from(is_jolt);
         self.follow_energy(train, world.line_voltage_volts);
+        if !is_standing && is_braking_electrically_on_slow_switches(train, trip, &world.track) {
+            let metres_run = self.report.metres_run;
+            if self
+                .last_switch_braking_metres
+                .is_none_or(|last| metres_run - last > SAME_PLACE_METRES)
+            {
+                self.report.electric_brakings_on_switches += 1;
+            }
+            self.last_switch_braking_metres = Some(metres_run);
+        }
 
         if !is_standing {
             if let Some(index) = self.standing_at.take() {
@@ -482,6 +513,32 @@ impl TripWatch {
             self.report.energy_returned_kilowatt_hours -= kilowatt_hours;
         }
     }
+}
+
+/// Of a locomotive-hauled train whose front is on switches, with the air brake released.
+// shortcut: the track gives no speed to a switch, so the limit of the line at the front stands for
+// it, and nothing is counted where it has none. To improve once switches have their own speed.
+fn is_braking_electrically_on_slow_switches(train: &Train, trip: &Trip, track: &Track) -> bool {
+    let electric_brake_newtons: f64 = train
+        .vehicles
+        .iter()
+        .filter_map(|vehicle| vehicle.number(values::ELECTRIC_BRAKE_EFFORT_NEWTONS))
+        .sum();
+    let front = train.front_distance();
+    electric_brake_newtons > LARGEST_ELECTRIC_BRAKE_ON_SWITCHES
+        && train.leading_vehicle().brake_pipe_bar()
+            >= RELEASED_PIPE_BAR - AIR_BRAKE_APPLIED_DROP_BAR
+        && train
+            .vehicles
+            .iter()
+            .any(|vehicle| !vehicle.systems.declaration().is_powered)
+        && trip
+            .speed_limit(front, front)
+            .is_some_and(|limit| limit <= SLOW_SWITCH_LIMIT)
+        && train
+            .travel_path()
+            .nodes_between(front - SWITCH_REACH, front + SWITCH_REACH)
+            .any(|node| track.node(node).is_some_and(|place| place.is_switch))
 }
 
 /// Out of 100, with what took points away, the most first.
@@ -561,6 +618,14 @@ pub fn mark(report: &TripReport) -> Mark {
     ] {
         lose(count * weight, plural(count, noun));
     }
+    let brakings = report.electric_brakings_on_switches;
+    lose(
+        brakings * weights::ELECTRIC_BRAKE_ON_SWITCHES,
+        format!(
+            "{} alone on slow switches",
+            plural(brakings, "electric braking")
+        ),
+    );
     losses.sort_by_key(|loss| Reverse(loss.points));
     let lost: u32 = losses.iter().map(|loss| loss.points).sum();
     Mark {

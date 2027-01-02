@@ -94,8 +94,7 @@ Wipers: around the normal of the glass, 50 degrees, estimated. On the real one a
 | Place of the desk in the cab, height of the floor | **estimated**: from the windows and the seat |
 | Rear wall, cupboards, place of both seats, ceiling, extinguisher, first aid box | **estimated**. Only the edge of a door is on the photos |
 | Shape of the seat | the one of the Z 27500, with the brown leather and the checked cloth of the photo |
-| Digital speedometer | off: the engine has no such display. The speed is on the small dial |
-| Clock | does not run |
+| Height and tilt of the wheel and of its lid | from the line of sight of the driver to the instruments, as on the photos taken from the seat: **estimated** |
 
 ### Parts
 
@@ -103,9 +102,9 @@ Written by `cab_parts.py`, the same as in `cab.ron`.
 
 | Node | Stands for | Movement | Values | Notes |
 |---|---|---|---|---|
-| `wheel_power` | PowerLever | Rotation(axis: (0, 0.9703, -0.2419), start_degrees: 100, end_degrees: -100) |  | wheel: electric brake to the left, traction to the right, zero in the middle; the real one starts from a stop, angles estimated |
+| `wheel_power` | PowerLever | Rotation(axis: (0, 0.9816, -0.1908), start_degrees: 100, end_degrees: -100) |  | wheel: electric brake to the left, traction to the right, zero in the middle; the real one starts from a stop, angles estimated |
 | `lever_brake` | BrakeLever | Rotation(axis: (1, 0, 0), start_degrees: -18, end_degrees: 18) |  | PBL lever: release forwards, application backwards; angles estimated |
-| `lever_reverser` | Reverser | Rotation(axis: (0, 0.9703, -0.2419), start_degrees: -22, end_degrees: 22) |  | cone on the left of the console; which handle is the reverser is estimated |
+| `lever_reverser` | Reverser | Rotation(axis: (0, 0.9816, -0.1908), start_degrees: -22, end_degrees: 22) |  | cone on the left of the console; which handle is the reverser is estimated |
 | `button_emergency_brake` | EmergencyBrake | Translation(axis: (0, -1, 0), start_metres: 0, end_metres: 0.01) |  | BP(URG), read on the photo |
 | `button_horn` | Horn | Rotation(axis: (1, 0, 0), start_degrees: -12, end_degrees: 12) |  | VA-AVER, read on the photo: low towards the driver, high forwards, directions estimated |
 | `button_acknowledge` | Acknowledge | Translation(axis: (0, -1, 0), start_metres: 0, end_metres: 0.005) |  | BP(AC)SF ACQUITTEMENT, read on the photo |
@@ -113,7 +112,7 @@ Written by `cab_parts.py`, the same as in `cab.ron`.
 | `switch_pantograph` | Pantograph | Rotation(axis: (0, 1, 0), start_degrees: 0, end_degrees: -45) |  | second knob of the plate, estimated |
 | `switch_headlights` | Headlights | Rotation(axis: (-0.7193, 0, 0.6947), start_degrees: 24, end_degrees: -10) |  | Z-LF of the row of switches; which one is estimated |
 | `switch_cab_light` | CabLight | Rotation(axis: (-0.7193, 0, 0.6947), start_degrees: 24, end_degrees: -10) |  | Z-LI, first of the row |
-| `switch_wipers` | Wipers | Rotation(axis: (0.4841, 0.4067, -0.7747), start_degrees: 45, end_degrees: -45) |  | large pale knob: its real use was not found |
+| `switch_wipers` | Control("set_speed") | Rotation(axis: (0.4841, 0.4067, -0.7747), start_degrees: 135, end_degrees: -135) |  | large pale knob Z(VI), set speed |
 | `needle_main_reservoir` | MainReservoirPressure | Rotation(axis: (-0.5042, 0.4067, -0.7618), start_degrees: 0, end_degrees: -270) | 0 to 10 | red needle of the upper gauge |
 | `needle_brake_pipe` | BrakePipePressure | Rotation(axis: (-0.5042, 0.4067, -0.7618), start_degrees: 0, end_degrees: -270) | 0 to 10 | white needle of the upper gauge |
 | `needle_brake_cylinder` | BrakeCylinderPressure | Rotation(axis: (-0.5042, 0.4067, -0.7618), start_degrees: 0, end_degrees: -270) | 0 to 6 | MAN-CYL-F |
@@ -124,7 +123,7 @@ Written by `cab_parts.py`, the same as in `cab.ron`.
 | `lamp_line_breaker` | LineBreakerLamp | None |  | which square is estimated |
 | `lamp_emergency_brake` | EmergencyBrakeLamp | None |  | which square is estimated |
 | `lamp_doors` | DoorsLamp | None |  | which square is estimated |
-| `lamp_wheel_slide` | WheelSlideLamp | None |  | which square is estimated |
+| `lamp_wheel_slide` | WheelSlideLamp | None |  | square PATIN; its place is estimated |
 | `screen_kvb` | KvbScreen | None |  | both windows of the KVB panel |
 | `lamp_signal` | ClosedSignalLamp | None |  | round lamp LS(SF) in its housing |
 | `lamp_kvb_speed` | KvbSpeedLamp | None |  | lamp V: too fast |
@@ -133,3 +132,85 @@ Written by `cab_parts.py`, the same as in `cab.ron`.
 | `lamp_kvb_train` | KvbTrainLamp | None |  | PANNE ENGIN |
 | `button_kvb_pass` | PassClosedSignal | Translation(axis: (0.1743, -0.4067, 0.8968), start_metres: 0, end_metres: 0.0025) |  | chequered button BP(FC) |
 | `lamp_kvb_pass` | KvbPassLamp | None |  | face of this button, it moves with it |
+| `switch_desk_light` | Unused(title: "Desk light") | Translation(axis: (-0.7149, 0.4067, -0.5687), start_metres: 0, end_metres: -0.004) |  | BP(LI) ECLAIR PUPITRE, read on the photo |
+| `button_lamp_test` | LampTest | Translation(axis: (-0.7149, 0.4067, -0.5687), start_metres: 0, end_metres: -0.004) |  | BP(TEST) ESSAI LAMPES, read on the photo |
+| `needle_clock_hours` | ClockHours | Rotation(axis: (-0.7149, 0.4067, -0.5687), start_degrees: 0, end_degrees: -360) | 0 to 12 | clock of the desk |
+| `needle_clock_minutes` | ClockMinutes | Rotation(axis: (-0.7149, 0.4067, -0.5687), start_degrees: 0, end_degrees: -360) | 0 to 60 | clock of the desk |
+| `needle_clock_seconds` | ClockSeconds | Rotation(axis: (-0.7149, 0.4067, -0.5687), start_degrees: 0, end_degrees: -360) | 0 to 60 | clock of the desk |
+| `button_main_pipe_isolation` | Unused(title: "Main pipe isolation") | Translation(axis: (-0.5042, 0.4067, -0.7618), start_metres: 0, end_metres: -0.004) |  | BP(IS)CP ARMEMENT |
+| `switch_brake_valve_isolation` | Control("brake_valve_neutral") | Rotation(axis: (-0.5042, 0.4067, -0.7618), start_degrees: 0, end_degrees: 90) |  | Z(IS)PBL REARMEMENT |
+| `lamp_overcharge` | Value("overcharge_lamp") | None |  | LS(S) SURCHARGE |
+| `lamp_neutral` | Value("neutral_lamp") | None |  | LS(N) TEMOIN NEUTRE |
+| `button_kvb_validate` | Control("train_data_validate") | Translation(axis: (-0.1743, 0.4067, -0.8968), start_metres: 0, end_metres: -0.0025) |  | button VAL of the speed control |
+| `button_kvb_silence` | Unused(title: "Speed control, MV") | Translation(axis: (-0.1743, 0.4067, -0.8968), start_metres: 0, end_metres: -0.0025) |  | button MV of the speed control |
+| `button_kvb_test` | Unused(title: "Speed control, test") | Translation(axis: (-0.1743, 0.4067, -0.8968), start_metres: 0, end_metres: -0.0025) |  | button TEST of the speed control |
+| `button_kvb_failure` | Unused(title: "Speed control, SF") | Translation(axis: (-0.1743, 0.4067, -0.8968), start_metres: 0, end_metres: -0.0025) |  | button SF of the speed control |
+| `kvb_wheel_v1` | Control("train_data_speed_1") | Rotation(axis: (-0.9816, 0, 0.1908), start_degrees: 36, end_degrees: -288) |  | top speed, tens of km/h: shows 1 at rest |
+| `kvb_wheel_v2` | Control("train_data_speed_2") | Rotation(axis: (-0.9816, 0, 0.1908), start_degrees: 0, end_degrees: -324) |  | top speed, tens of km/h: shows 0 at rest |
+| `kvb_wheel_l` | Control("train_data_length") | Rotation(axis: (-0.9816, 0, 0.1908), start_degrees: 0, end_degrees: -324) |  | length, hundreds of metres: shows 0 at rest |
+| `kvb_wheel_d1` | Control("train_data_deceleration_1") | Rotation(axis: (-0.9816, 0, 0.1908), start_degrees: 0, end_degrees: -324) |  | deceleration, cm/s2: shows 0 at rest |
+| `kvb_wheel_d2` | Control("train_data_deceleration_2") | Rotation(axis: (-0.9816, 0, 0.1908), start_degrees: 180, end_degrees: -144) |  | deceleration, cm/s2: shows 5 at rest |
+| `kvb_wheel_d3` | Control("train_data_deceleration_3") | Rotation(axis: (-0.9816, 0, 0.1908), start_degrees: 252, end_degrees: -72) |  | deceleration, cm/s2: shows 7 at rest |
+| `switch_kvb_class` | Control("train_data_class") | Translation(axis: (-0.9816, 0, 0.1908), start_metres: -0.016, end_metres: 0.016) |  | class of the train, VO, ME or MA; its shape is estimated |
+| `lamp_ls_pt` | Value("pantograph_raised") | None |  | square LS(PT) of the lamp box; its place is estimated |
+| `lamp_ls_cc` | - | None |  | square LS(CC) of the lamp box; its place is estimated |
+| `lamp_signal_repeater` | Value("signal_repetition_lamp") | None |  | square SIGNAL of the lamp box; its place is estimated |
+| `lamp_ls_mt` | - | None |  | square LS(MT) of the lamp box; its place is estimated |
+| `lamp_vent` | - | None |  | square VENT of the lamp box; its place is estimated |
+| `lamp_aux` | - | None |  | square AUX of the lamp box; its place is estimated |
+| `lamp_ba` | - | None |  | square BA of the lamp box; its place is estimated |
+| `lamp_fd` | - | None |  | square FD of the lamp box; its place is estimated |
+| `lamp_fe` | - | None |  | square FE of the lamp box; its place is estimated |
+| `lamp_fr` | - | None |  | square FR of the lamp box; its place is estimated |
+| `lamp_cvs` | - | None |  | square CVS of the lamp box; its place is estimated |
+| `lamp_cp` | Value("compressor_running") | None |  | square CP of the lamp box; its place is estimated |
+| `lamp_rg` | - | None |  | square RG of the lamp box; its place is estimated |
+| `lamp_sa` | Value("sanding_active") | None |  | square SA of the lamp box; its place is estimated |
+| `lamp_anti_e` | - | None |  | square ANTI E of the lamp box; its place is estimated |
+| `lamp_pca` | - | None |  | square PCA of the lamp box; its place is estimated |
+| `lamp_vma` | - | None |  | square VMA of the lamp box; its place is estimated |
+| `lamp_rs` | - | None |  | square RS of the lamp box; its place is estimated |
+| `lamp_kvb` | - | None |  | square KVB of the lamp box; its place is estimated |
+| `lamp_bl` | - | None |  | square BL of the lamp box; its place is estimated |
+| `lamp_m1` | - | None |  | square M1 of the lamp box; its place is estimated |
+| `lamp_m2` | - | None |  | square M2 of the lamp box; its place is estimated |
+| `lamp_ha1` | - | None |  | square HA1 of the lamp box; its place is estimated |
+| `lamp_ha2` | - | None |  | square HA2 of the lamp box; its place is estimated |
+| `lamp_ond1` | - | None |  | square OND1 of the lamp box; its place is estimated |
+| `lamp_ond2` | - | None |  | square OND2 of the lamp box; its place is estimated |
+| `lamp_tfp` | - | None |  | square TFP of the lamp box; its place is estimated |
+| `lamp_ligne` | - | None |  | square LIGNE of the lamp box; its place is estimated |
+| `screen_speed` | DigitalSpeed | None |  | window of the digital speedometer, off |
+| `button_speed_minus` | Unused(title: "Digital speedometer, minus") | Translation(axis: (0.1665, 0.4067, -0.8982), start_metres: 0, end_metres: -0.002) |  | minus of the digital speedometer |
+| `button_speed_plus` | Unused(title: "Digital speedometer, plus") | Translation(axis: (0.1665, 0.4067, -0.8982), start_metres: 0, end_metres: -0.002) |  | plus of the digital speedometer |
+| `bar_current_1` | Value("traction_current_amperes") | Translation(axis: (-0.2155, 0.9135, 0.3449), start_metres: 0, end_metres: 0.082) | 0 to 2000 | third strip: current of the first motor, kA |
+| `bar_current_2` | Value("second_traction_current_amperes") | Translation(axis: (-0.2155, 0.9135, 0.3449), start_metres: 0, end_metres: 0.082) | 0 to 2000 | fourth strip: current of the second motor, kA |
+| `switch_pantograph_selection` | Unused(title: "Choice of the pantograph") | Rotation(axis: (-0.848, 0, -0.5299), start_degrees: 24, end_degrees: -10) |  | Z(PT) |
+| `switch_line_breaker_lock` | LineBreaker | Rotation(axis: (-0.848, 0, -0.5299), start_degrees: 24, end_degrees: -10) |  | BL(DJ) |
+| `switch_line_breaker_close` | Control("line_breaker_close") | Rotation(axis: (-0.848, 0, -0.5299), start_degrees: 24, end_degrees: -10) |  | Z(EN)DJ |
+| `switch_compressor` | Control("compressor") | Rotation(axis: (-0.848, 0, -0.5299), start_degrees: 24, end_degrees: -10) |  | BL(CP) |
+| `switch_fans` | Unused(title: "Fans") | Rotation(axis: (-0.848, 0, -0.5299), start_degrees: 24, end_degrees: -10) |  | BL(VE) |
+| `switch_heating` | Unused(title: "Heating") | Rotation(axis: (-0.848, 0, -0.5299), start_degrees: 24, end_degrees: -10) |  | Z(CH) |
+| `switch_lighting` | Unused(title: "Lighting") | Rotation(axis: (-0.848, 0, -0.5299), start_degrees: 24, end_degrees: -10) |  | Z(LI) |
+| `switch_bv` | Unused() | Rotation(axis: (-0.848, 0, -0.5299), start_degrees: 24, end_degrees: -10) |  | Z(BV): its use was not found |
+| `button_right_panel` | Unused() | Translation(axis: (0.8736, 0.4067, -0.2671), start_metres: 0, end_metres: -0.004) |  | its use was not found |
+| `switch_machine_light` | Unused(title: "Machine room light") | Rotation(axis: (-0.7193, 0, 0.6947), start_degrees: 24, end_degrees: -10) |  | Z-LM MACHINE |
+| `switch_tail_lights` | Unused(title: "Tail lights") | Rotation(axis: (-0.7193, 0, 0.6947), start_degrees: 24, end_degrees: -10) |  | Z-LFR F.ROUGE |
+| `switch_cab_heating` | Unused(title: "Cab heating") | Rotation(axis: (-0.7193, 0, 0.6947), start_degrees: 24, end_degrees: -10) |  | Z-CH CABINE |
+| `switch_high_beam` | Unused(title: "High beam") | Rotation(axis: (-0.7193, 0, 0.6947), start_degrees: 24, end_degrees: -10) |  | Z-LP PHARES |
+| `switch_demister` | Unused(title: "Demister") | Rotation(axis: (-0.7193, 0, 0.6947), start_degrees: 24, end_degrees: -10) |  | Z-DES DESEMB |
+| `button_sanding` | Control("sanding") | Translation(axis: (-0.6133, 0.4695, -0.6351), start_metres: 0, end_metres: -0.004) |  | BP-SA SABLAGE |
+| `button_sanding_off` | Control("sanding_cancel") | Translation(axis: (-0.6133, 0.4695, -0.6351), start_metres: 0, end_metres: -0.004) |  | BP(A)SA ANNUL SABLAGE |
+| `button_brake_release` | Unused(title: "Brake release") | Translation(axis: (-0.6133, 0.4695, -0.6351), start_metres: 0, end_metres: -0.004) |  | BP(D)F DESSER FREIN |
+| `knob_volume_kvb` | Unused(title: "Loudness of the speed control", places: 6) | Rotation(axis: (-0.6133, 0.4695, -0.6351), start_degrees: 0, end_degrees: -270) |  | VR(SON)KVB |
+| `knob_volume_radio` | Unused(title: "Loudness of the radio", places: 6) | Rotation(axis: (-0.6133, 0.4695, -0.6351), start_degrees: 0, end_degrees: -270) |  | VR(SON)RAD |
+| `button_radio_red` | Unused(title: "Radio") | Translation(axis: (-0.6133, 0.4695, -0.6351), start_metres: 0, end_metres: -0.002) |  | red key of the radio |
+| `button_radio_green` | Unused(title: "Radio") | Translation(axis: (-0.6133, 0.4695, -0.6351), start_metres: 0, end_metres: -0.002) |  | green key of the radio |
+| `button_radio_call` | Unused(title: "Radio") | Translation(axis: (-0.6133, 0.4695, -0.6351), start_metres: 0, end_metres: -0.004) |  | below the keys of the radio |
+| `knob_heating` | Unused(title: "Strength of the cab heating", places: 6) | Rotation(axis: (0.6133, 0.4695, -0.6351), start_degrees: 0, end_degrees: -270) |  | RH-TAC CHAUF CABINE |
+| `button_washer` | Wipers | Translation(axis: (0.6133, 0.4695, -0.6351), start_metres: 0, end_metres: -0.004) |  | Z-EV, wipers |
+| `button_radio_alarm` | Unused(title: "Radio alarm") | Translation(axis: (0.6133, 0.4695, -0.6351), start_metres: 0, end_metres: -0.003) |  | red and white button of the radio |
+| `button_quick_fill` | Control("quick_filling") | Translation(axis: (0, 1, 0), start_metres: 0, end_metres: -0.004) |  | BP(GD) GRAND DEBIT, read on the photo |
+| `lever_direct_brake` | Control("direct_brake") | Rotation(axis: (-1, 0, 0), start_degrees: 18, end_degrees: -18) |  | lever beside the emergency button, D to S on its plate; that it is the direct brake is estimated |
+| `lever_electric_brake` | Unused() | Rotation(axis: (0, 0.9816, -0.1908), start_degrees: -15, end_degrees: 15) |  | curved lever on the right of the wheel; its use is estimated |
+| `lever_console_right` | Unused(places: 3) | Rotation(axis: (0, 0.9816, -0.1908), start_degrees: -22, end_degrees: 22) |  | cone on the right of the console, like the one of the reverser; its use was not found |

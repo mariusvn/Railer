@@ -18,6 +18,8 @@ const REDRAW_INTERVAL: Duration = Duration::from_millis(250);
 /// In hundredths of the height of the screen, like every place and size below.
 const MARGIN: f32 = 6.0;
 
+const DIGITAL_SPEED_RED: Color32 = Color32::from_rgb(0xff, 0x22, 0x14);
+
 /// Millimetres, like the sizes below.
 const KVB_SCREEN_SIZE: Vec2 = vec2(79.0, 17.0);
 const KVB_FRAME: Color32 = Color32::from_rgb(0x10, 0x12, 0x13);
@@ -92,6 +94,7 @@ impl CabScreens {
             let draw_image: fn(&Painter, Rect, &GameState) = match part.function.represents {
                 PartFunction::InformationScreen => draw_information,
                 PartFunction::KvbScreen => draw_kvb,
+                PartFunction::DigitalSpeed => draw_digital_speed,
                 _ => continue,
             };
             let [width, height] = part.image_size;
@@ -147,6 +150,22 @@ fn draw_kvb(painter: &Painter, rect: Rect, state: &GameState) {
             draw_digit(painter, top_left, unit, &window, character);
         }
     }
+}
+
+fn draw_digital_speed(painter: &Painter, rect: Rect, state: &GameState) {
+    painter.rect_filled(rect, CornerRadius::ZERO, Color32::BLACK);
+    let Some(train) = state.simulation.player_train() else {
+        return;
+    };
+    // Room for three digits.
+    let size = (rect.height() * 0.85).min(rect.width() * 0.5);
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        format!("{:.0}", train.speed().abs() * 3.6),
+        FontId::new(size, heading_font().family),
+        DIGITAL_SPEED_RED,
+    );
 }
 
 /// Of seven segments: a at the top, then clockwise to f, and g in the middle.

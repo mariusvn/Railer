@@ -1,0 +1,213 @@
+// SNCF Z 7300 ("Z2"), motor car and trailer. Values and sources: docs/vehicles/z7300.md.
+(
+    version: 2,
+    name: "Z 7300",
+    empty_mass_kilograms: 114000,
+    // About half of the 151 seats taken.
+    payload_kilograms: 6000,
+    // Estimated: four motors with their gears, out of eight axles.
+    rotating_mass_factor: 1.07,
+    // 64 t out of 114.
+    motor_axle_mass_share: 0.56,
+    // Estimated: no measurement of a Z2 was found.
+    running_resistance: (constant_per_tonne: 15, linear_per_tonne: 0.1, quadratic: 0.38),
+    // Estimated: an automatic coupler has no slack.
+    coupler: (slack_metres: 0, buffer_stiffness: 2e7, draw_stiffness: 2e7),
+    cabs: [Front, Rear],
+    maximum_speed_kilometres_per_hour: 160,
+    // Estimated: single sliding leaf, moved by air.
+    doors: (opening_seconds: 3, closing_seconds: 4),
+    equipment: [
+        Pantograph(),
+        // Estimated, but for the voltage.
+        ColdStart(battery_volts: 72, breaker_close_seconds: 2),
+        ResistorTraction(
+            // Estimated: about a fifth of the weight on the motor axles. The continuous effort is 63 kN.
+            starting_effort_newtons: 130000,
+            // 1,275 kW at this effort.
+            full_effort_up_to_kilometres_per_hour: 35,
+            // Two couplings are certain. The number of notches and their pace are estimated.
+            notches: (16, 12),
+            notch_seconds: 0.25,
+            // 3 or 4: the drivers disagree.
+            field_notches: 3,
+            weakest_field: 0.45,
+            has_series_start: false,
+            passenger_maximum_kilometres_per_hour: 160,
+            // Estimated, down to the brake.
+            maximum_motor_amperes: 500,
+            motors_in_parallel: 2,
+            auxiliary_power_watts: 60000,
+            resistor_heat_seconds: 40,
+            brake: (
+                notches: 16,
+                electric: (
+                    effort_newtons: 65000,
+                    maximum_power_watts: 1400000,
+                    full_above_kilometres_per_hour: 45,
+                    none_below_kilometres_per_hour: 20,
+                ),
+                maximum_amperes: 500,
+            ),
+        ),
+        AirBrake(
+            // Estimated: about 1 m/s2 for the whole train, tread brakes on the motor car and discs on the trailer.
+            motor_axle_force_newtons: 62000,
+            trailer_axle_force_newtons: 58000,
+            // Usual UIC values, position P.
+            maximum_cylinder_bar: 3.8,
+            fill_seconds: 4,
+            release_seconds: 15,
+            wheel_slide_protection: false,
+            // 3.5 bar at most, full in less than 3 s and empty in less than 5 s: docs/vehicles/driving-differences.md.
+            direct_brake: (maximum_cylinder_bar: 3.5, fill_seconds: 2.5, release_seconds: 4.5),
+        ),
+        // Estimated.
+        Sanding(is_automatic: true, box_litres: 60),
+        // Estimated.
+        Compressor(
+            start_bar: 7.5,
+            stop_bar: 9.0,
+            filling_bar_per_second: 0.05,
+            leak_bar_per_second: 0.006,
+            cylinder_consumption: 0.08,
+            brake_pipe_consumption: 0.2,
+            door_bar_per_second: 0.04,
+        ),
+        SignalRepetition(acknowledge_seconds: 4),
+        Vigilance(),
+        SpeedControl(
+            maximum_speed_kilometres_per_hour: 160,
+            // Estimated, a little below the brakes of the train.
+            deceleration: 0.75,
+            reaction_seconds: 3,
+            alarm_margin_kilometres_per_hour: 5,
+            emergency_margin_kilometres_per_hour: 10,
+        ),
+    ],
+    // From coupler to coupler. Each car stands on its own two bogies.
+    shape: (
+        model: "vehicles/z7300",
+        length: 50.2,
+        bogies: [
+            (
+                pivot_distance: 3.8,
+                wheelbase: 2.6,
+                wheel_diameter: 1.0,
+                node: "bogie_1",
+                wheelset_nodes: ("wheelset_1", "wheelset_2"),
+            ),
+            (
+                pivot_distance: 21.65,
+                wheelbase: 2.6,
+                wheel_diameter: 1.0,
+                node: "bogie_2",
+                wheelset_nodes: ("wheelset_3", "wheelset_4"),
+            ),
+            (
+                pivot_distance: 28.35,
+                wheelbase: 2.6,
+                wheel_diameter: 0.89,
+                node: "bogie_3",
+                wheelset_nodes: ("wheelset_5", "wheelset_6"),
+            ),
+            (
+                pivot_distance: 46.6,
+                wheelbase: 2.6,
+                wheel_diameter: 0.89,
+                node: "bogie_4",
+                wheelset_nodes: ("wheelset_7", "wheelset_8"),
+            ),
+        ],
+        bodies: [
+            (front_bogie: 0, rear_bogie: 1, node: "car_m"),
+            (front_bogie: 2, rear_bogie: 3, node: "car_r"),
+        ],
+    ),
+    // The leaves first come out, then slide along the wall, all of a car towards its cab. The sides in the names are those of
+    // each car, seen from its own cab: the trailer looks to the rear.
+    animations: [
+        (
+            nodes: ["door_m_left_front", "door_m_left_rear"],
+            driven_by: LeftDoors,
+            movement: Translation(keys: [(0, (0, 0, 0)), (0.2, (0.062, 0, 0)), (1, (0.062, 0, 0.74))]),
+        ),
+        (
+            nodes: ["door_r_right_front", "door_r_right_rear"],
+            driven_by: LeftDoors,
+            movement: Translation(keys: [(0, (0, 0, 0)), (0.2, (0.062, 0, 0)), (1, (0.062, 0, -0.74))]),
+        ),
+        (
+            nodes: ["door_m_right_front", "door_m_right_rear"],
+            driven_by: RightDoors,
+            movement: Translation(keys: [(0, (0, 0, 0)), (0.2, (-0.062, 0, 0)), (1, (-0.062, 0, 0.74))]),
+        ),
+        (
+            nodes: ["door_r_left_front", "door_r_left_rear"],
+            driven_by: RightDoors,
+            movement: Translation(keys: [(0, (0, 0, 0)), (0.2, (-0.062, 0, 0)), (1, (-0.062, 0, -0.74))]),
+        ),
+        // Angles computed from the lengths of the arms, see assets/cad/z7300/roof.py.
+        (
+            nodes: ["pantograph_lower_arm"],
+            driven_by: Pantograph,
+            movement: Rotation(
+                axis: (1, 0, 0),
+                keys: [(4.235, 0), (4.6, -6.8), (5.0, -14.05), (5.5, -23.41), (6.0, -33.44), (6.5, -44.67)],
+            ),
+        ),
+        (
+            nodes: ["pantograph_upper_arm"],
+            driven_by: Pantograph,
+            movement: Rotation(
+                axis: (1, 0, 0),
+                keys: [(4.235, 0), (4.6, 12.08), (5.0, 25.45), (5.5, 42.78), (6.0, 61.31), (6.5, 82.0)],
+            ),
+        ),
+        (
+            nodes: ["pantograph_head"],
+            driven_by: Pantograph,
+            movement: Rotation(
+                axis: (1, 0, 0),
+                keys: [(4.235, 0), (4.6, -5.28), (5.0, -11.41), (5.5, -19.37), (6.0, -27.87), (6.5, -37.33)],
+            ),
+        ),
+        // Estimated sweep, around the normal of the glass. Only the wipers of the active cab move.
+        (
+            nodes: ["wiper_m_left"],
+            driven_by: Wipers,
+            movement: Rotation(axis: (0, 0.261, 0.965), keys: [(0, 0), (1, 48)]),
+        ),
+        (
+            nodes: ["wiper_m_right"],
+            driven_by: Wipers,
+            movement: Rotation(axis: (0, 0.261, 0.965), keys: [(0, 0), (1, -48)]),
+        ),
+        (
+            nodes: ["wiper_r_left"],
+            driven_by: RearWipers,
+            movement: Rotation(axis: (0, 0.261, -0.965), keys: [(0, 0), (1, 48)]),
+        ),
+        (
+            nodes: ["wiper_r_right"],
+            driven_by: RearWipers,
+            movement: Rotation(axis: (0, 0.261, -0.965), keys: [(0, 0), (1, -48)]),
+        ),
+    ],
+    lamps: [
+        (end: Front, node: "nose_m", headlight_material: "headlight", tail_light_material: "tail_light"),
+        (end: Rear, node: "nose_r", headlight_material: "headlight", tail_light_material: "tail_light"),
+    ],
+    // For the rain. The windscreen covers both panes, whose post is between them.
+    cab_windows: (
+        windscreen: (corner: (-1.19, 2.5, 12.157), across: (2.38, 0, 0), up: (0, 0.98, -0.294)),
+        side_windows: (
+            (corner: (1.42, 2.54, 11.39), across: (0, 0, -0.7), up: (-0.026, 0.66, 0)),
+            (corner: (-1.42, 2.54, 10.69), across: (0, 0, 0.7), up: (0.026, 0.66, 0)),
+        ),
+        wiper: (
+            pivot: (0.609, 3.545, 11.87),
+            blade: ((0.377, 3.425, 11.92), (0.371, 2.98, 12.043)),
+        ),
+    ),
+)

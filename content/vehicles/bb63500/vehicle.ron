@@ -1,0 +1,115 @@
+// SNCF BB 63500. Values and sources: docs/vehicles/bb63500.md.
+(
+    version: 2,
+    name: "BB 63500",
+    empty_mass_kilograms: 68000,
+    // Estimated: four small motors, geared, on 1.05 m wheels.
+    rotating_mass_factor: 1.1,
+    motor_axle_mass_share: 1.0,
+    // Estimated: a blunt front, four axles on plain bearings.
+    running_resistance: (constant_per_tonne: 16, linear_per_tonne: 0.12, quadratic: 0.34),
+    // Screw coupling, the values of the wagons. Estimated.
+    coupler: (slack_metres: 0.01, buffer_stiffness: 1e7, draw_stiffness: 1.5e7),
+    cabs: [Front, Rear],
+    maximum_speed_kilometres_per_hour: 90,
+    equipment: [
+        DieselTraction(
+            // One source for each: docs/vehicles/bb63500.md.
+            starting_effort_newtons: 167000,
+            maximum_power_watts: 450000,
+            effort_rise_seconds: 2,
+            // Estimated, but for the full speed.
+            idle_revolutions_per_minute: 700,
+            full_revolutions_per_minute: 1500,
+            revving_seconds: 8,
+            // The dial goes up to 1,500 A. Estimated, and the next one.
+            maximum_motor_amperes: 1200,
+            field_weakened_above_kilometres_per_hour: 35,
+        ),
+        AirBrake(
+            // Estimated: about 0.75 m/s2 for the locomotive alone.
+            motor_axle_force_newtons: 56000,
+            trailer_axle_force_newtons: 0,
+            // Usual UIC values, position P.
+            maximum_cylinder_bar: 3.8,
+            fill_seconds: 4,
+            release_seconds: 17,
+            wheel_slide_protection: false,
+            // 3.5 bar at most, full in less than 3 s and empty in less than 5 s: docs/vehicles/driving-differences.md.
+            direct_brake: (maximum_cylinder_bar: 3.5, fill_seconds: 2.5, release_seconds: 4.5, is_on_power_lever: true),
+            // Usual UIC values, position G.
+            freight_position: (fill_seconds: 24, release_seconds: 52),
+        ),
+        // An H7A valve: its handle stays where it is put.
+        BrakeValve(has_staying_handle: true),
+        // Estimated.
+        Compressor(
+            start_bar: 7.5,
+            stop_bar: 9.0,
+            filling_bar_per_second: 0.05,
+            leak_bar_per_second: 0.004,
+            cylinder_consumption: 0.05,
+            brake_pipe_consumption: 0.2,
+            door_bar_per_second: 0,
+        ),
+        SignalRepetition(acknowledge_seconds: 4),
+        Vigilance(),
+    ],
+    shape: (
+        model: "vehicles/bb63500",
+        length: 14.68,
+        bogies: [
+            (
+                pivot_distance: 3.59,
+                wheelbase: 2.6,
+                wheel_diameter: 1.05,
+                node: "bogie_1",
+                wheelset_nodes: ("wheelset_1", "wheelset_2"),
+            ),
+            (
+                pivot_distance: 11.09,
+                wheelbase: 2.6,
+                wheel_diameter: 1.05,
+                node: "bogie_2",
+                wheelset_nodes: ("wheelset_3", "wheelset_4"),
+            ),
+        ],
+        bodies: [(front_bogie: 0, rear_bogie: 1, node: "body")],
+    ),
+    // The end walls are upright: the wipers turn around the axis of the locomotive. Estimated sweep.
+    animations: [
+        (nodes: ["wiper_front_left"], driven_by: Wipers, movement: Rotation(axis: (0, 0, 1), keys: [(0, -18), (1, 26)])),
+        (nodes: ["wiper_front_right"], driven_by: Wipers, movement: Rotation(axis: (0, 0, 1), keys: [(0, 18), (1, -26)])),
+        // The one of the driver first: the rain follows it.
+        (nodes: ["wiper_rear_right"], driven_by: RearWipers, movement: Rotation(axis: (0, 0, 1), keys: [(0, 18), (1, -26)])),
+        (nodes: ["wiper_rear_left"], driven_by: RearWipers, movement: Rotation(axis: (0, 0, 1), keys: [(0, -18), (1, 26)])),
+    ],
+    lamps: [
+        (end: Front, node: "end_front", headlight_material: "headlight", tail_light_material: "tail_light"),
+        (end: Rear, node: "end_rear", headlight_material: "headlight", tail_light_material: "tail_light"),
+    ],
+    // For the rain. The driver of the first post looks through the left pane and the window over the hood.
+    cab_windows: (
+        windscreen: (corner: (-1.34, 2.84, -2.706), across: (2.68, 0, 0), up: (0, 0.8, 0)),
+        side_windows: (
+            (corner: (1.4, 2.96, -2.98), across: (0, 0, -1.45), up: (-0.133, 0.67, 0)),
+            (corner: (-1.4, 2.96, -4.43), across: (0, 0, 1.45), up: (0.133, 0.67, 0)),
+        ),
+        wiper: (
+            pivot: (1.085, 3.5, -2.718),
+            blade: ((1.063, 3.349, -2.718), (0.932, 3.003, -2.718)),
+        ),
+    ),
+    // The second post looks over the small hood, through the other end of the same cab.
+    rear_cab_windows: (
+        windscreen: (corner: (1.34, 2.84, -4.754), across: (-2.68, 0, 0), up: (0, 0.8, 0)),
+        side_windows: (
+            (corner: (1.4, 2.96, -2.98), across: (0, 0, -1.45), up: (-0.133, 0.67, 0)),
+            (corner: (-1.4, 2.96, -4.43), across: (0, 0, 1.45), up: (0.133, 0.67, 0)),
+        ),
+        wiper: (
+            pivot: (-1.085, 3.5, -4.742),
+            blade: ((-1.063, 3.349, -4.742), (-0.932, 3.003, -4.742)),
+        ),
+    ),
+)

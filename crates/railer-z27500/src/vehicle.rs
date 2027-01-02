@@ -12,6 +12,7 @@ use railer_train_parts::simple::air_brake::AirBrakeSettings;
 use railer_train_parts::simple::compressor::CompressorSettings;
 use railer_train_parts::simple::doors::DoorsMemory;
 use railer_train_parts::simple::electric_traction::ElectricTractionSettings;
+use railer_train_parts::simple::set_speed::{SpeedRegulator, WantedSpeed};
 use railer_train_parts::simple::signal_repetition::{
     SignalRepetitionSettings, SignalRepetitionState,
 };
@@ -102,6 +103,8 @@ pub(crate) struct Links {
     pub is_sanding: bool,
     /// In the box of the leading end.
     pub sand_litres: f64,
+    /// Chosen by the driver, 0 for none. Missing without the equipment.
+    pub set_speed_kilometres_per_hour: Option<f64>,
 }
 
 pub(crate) struct Z27500 {
@@ -110,6 +113,7 @@ pub(crate) struct Z27500 {
     is_easy: bool,
     /// The easy start of a cold train is under way.
     is_starting_up: bool,
+    was_leading: bool,
     compressor_start_bar: f64,
     /// At the previous step, after the rules.
     positions: Positions,
@@ -120,6 +124,8 @@ pub(crate) struct Z27500 {
     safety: Safety,
     brakes: BrakePanels,
     traction: Traction,
+    has_set_speed: bool,
+    speed_regulator: SpeedRegulator,
     sanding: Sanding,
     track_brakes: TrackBrakes,
     doors: PassengerDoors,
@@ -129,6 +135,7 @@ pub(crate) struct Z27500 {
 #[derive(Deserialize, Serialize)]
 struct SavedZ27500 {
     is_starting_up: bool,
+    was_leading: bool,
     positions: Vec<f64>,
     links: Links,
     battery: Battery,
@@ -137,6 +144,7 @@ struct SavedZ27500 {
     safety: SafetyMemory,
     brakes: [[f64; 3]; BOGIE_COUNT],
     traction: [[f64; 3]; 2],
+    speed_regulator: SpeedRegulator,
     sanding: Sanding,
     track_brakes: (f64, bool, f64),
     doors: Option<DoorsMemory>,
@@ -149,11 +157,13 @@ struct Equipment<'a> {
     track_brake: Option<&'a TrackBrakeSettings>,
     signal_repetition: Option<&'a SignalRepetitionSettings>,
     speed_control: Option<&'a SpeedControlSettings>,
+    has_set_speed: bool,
 }
 
 fn equipment_of<'a>(settings: &SimpleVehicleSettings<'a>) -> Option<Equipment<'a>> {
     let (mut traction, mut brake, mut compressor) = (None, None, None);
     let (mut track_brake, mut signal_repetition, mut speed_control) = (None, None, None);
+    let mut has_set_speed = false;
     for equipment in settings.equipment {
         match equipment {
             EquipmentSettings::ElectricTraction(settings) => traction = Some(settings),
@@ -162,6 +172,7 @@ fn equipment_of<'a>(settings: &SimpleVehicleSettings<'a>) -> Option<Equipment<'a
             EquipmentSettings::TrackBrake(settings) => track_brake = Some(settings),
             EquipmentSettings::SignalRepetition(settings) => signal_repetition = Some(settings),
             EquipmentSettings::SpeedControl(settings) => speed_control = Some(settings),
+            EquipmentSettings::SetSpeed(_) => has_set_speed = true,
             _ => {}
         }
     }
@@ -172,6 +183,7 @@ fn equipment_of<'a>(settings: &SimpleVehicleSettings<'a>) -> Option<Equipment<'a
         track_brake,
         signal_repetition,
         speed_control,
+        has_set_speed,
     })
 }
 
@@ -212,6 +224,7 @@ pub(crate) fn create(settings: &SimpleVehicleSettings, start: &Start) -> Option<
             .map(|settings| settings.acknowledge_seconds),
         track_brake_tank_bar: air_bar,
         sand_litres: sanding::BOX_LITRES,
+        set_speed_kilometres_per_hour: equipment.has_set_speed.then_some(0.0),
         ..Links::default()
     };
     let battery = Battery::new(is_ready, &mut links);
@@ -229,6 +242,7 @@ pub(crate) fn create(settings: &SimpleVehicleSettings, start: &Start) -> Option<
         main_pipe_volume_litres,
         is_easy: start.handling == Handling::Easy,
         is_starting_up: start.is_leading && start.handling == Handling::Easy && !is_ready,
+        was_leading: start.is_leading,
         compressor_start_bar: equipment.compressor.start_bar,
         positions,
         links,
@@ -242,6 +256,8 @@ pub(crate) fn create(settings: &SimpleVehicleSettings, start: &Start) -> Option<
         ),
         brakes,
         traction: Traction::new(equipment.traction),
+        has_set_speed: equipment.has_set_speed,
+        speed_regulator: SpeedRegulator::default(),
         sanding: Sanding::new(),
         track_brakes: TrackBrakes::new(equipment.track_brake, air_bar),
         doors: PassengerDoors::new(settings.doors),
@@ -250,7 +266,8 @@ pub(crate) fn create(settings: &SimpleVehicleSettings, start: &Start) -> Option<
     let line_names = controls::declare_lines();
     let mut initial_lines = vec![0.0; line_names.len()];
     if start.is_leading {
-        controls::publish_orders(&train.positions, &mut initial_lines);
+        let power = train.positions.get(Control::Power);
+        controls::publish_orders(&train.positions, power, &mut initial_lines);
         controls::publish_line(&mut initial_lines, controls::PREPARE_LINE, is_ready);
         controls::publish_line(&mut initial_lines, controls::EMERGENCY_LINE, !is_ready);
     }
@@ -311,6 +328,11 @@ impl VehicleSimulation for Z27500 {
                 output,
             );
         }
+        // A driver gets into a train that was left switched off.
+        if self.is_easy && input.is_leading && !self.was_leading {
+            self.is_starting_up = true;
+        }
+        self.was_leading = input.is_leading;
         let mut requests = Requests::default();
         if self.is_starting_up {
             self.is_starting_up = controls::start_up(
@@ -382,7 +404,28 @@ impl VehicleSimulation for Z27500 {
             links,
             output,
         );
-        self.traction.step(&positions, input, links, output);
+        // The lever stays what the safety systems read: the regulator only replaces it for the
+        // traction of this trainset and of the others.
+        let lever = positions.get(Control::Power);
+        let chosen_speed = positions.get(Control::SetSpeed);
+        let is_regulating = self.has_set_speed
+            && input.is_leading
+            && chosen_speed > 0.0
+            && lever > 0.0
+            && links.brake_demand == 0.0
+            && positions.get(Control::AirBrake) < 2.0
+            && positions.direction() != 0.0
+            && links.is_traction_allowed;
+        let wanted = is_regulating.then_some(WantedSpeed {
+            kilometres_per_hour: chosen_speed,
+            largest_power: lever,
+        });
+        let power = self
+            .speed_regulator
+            .update(wanted, input.speed, step_seconds)
+            .unwrap_or(lever);
+        links.set_speed_kilometres_per_hour = self.has_set_speed.then_some(chosen_speed);
+        self.traction.step(&positions, power, input, links, output);
         self.track_brakes.step(
             &positions,
             input.speed,
@@ -425,7 +468,7 @@ impl VehicleSimulation for Z27500 {
         if !output.train_lines.is_empty() {
             output.train_lines.fill(0.0);
             if input.is_leading {
-                controls::publish_orders(&positions, &mut output.train_lines);
+                controls::publish_orders(&positions, power, &mut output.train_lines);
                 controls::publish_line(
                     &mut output.train_lines,
                     controls::PREPARE_LINE,
@@ -469,6 +512,7 @@ impl VehicleSimulation for Z27500 {
     fn save(&self) -> Option<Vec<u8>> {
         to_saved_bytes(&SavedZ27500 {
             is_starting_up: self.is_starting_up,
+            was_leading: self.was_leading,
             positions: self.positions.to_saved(),
             links: self.links,
             battery: self.battery,
@@ -477,6 +521,7 @@ impl VehicleSimulation for Z27500 {
             safety: self.safety.memory(),
             brakes: self.brakes.memory(),
             traction: self.traction.memory(),
+            speed_regulator: self.speed_regulator,
             sanding: self.sanding,
             track_brakes: self.track_brakes.memory(),
             doors: self.doors.memory(),
@@ -492,6 +537,7 @@ impl VehicleSimulation for Z27500 {
             })
             .ok_or("the equipment of the vehicle has changed since the save")?;
         self.is_starting_up = saved.is_starting_up;
+        self.was_leading = saved.was_leading;
         self.positions = positions;
         self.links = saved.links;
         self.battery = saved.battery;
@@ -500,6 +546,7 @@ impl VehicleSimulation for Z27500 {
         self.safety.restore_memory(saved.safety);
         self.brakes.restore_memory(saved.brakes);
         self.traction.restore_memory(saved.traction);
+        self.speed_regulator = saved.speed_regulator;
         self.sanding = saved.sanding;
         self.track_brakes.restore_memory(saved.track_brakes);
         self.doors.restore_memory(saved.doors);

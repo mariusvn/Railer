@@ -6,7 +6,7 @@ use railer_train::{Activity, ControlDeclaration, ControlKind, Start, StartState,
 use crate::vehicle::Links;
 
 enum Kind {
-    Lever,
+    Lever { lowest: f64, highest: f64 },
     Button,
     Switch(&'static [&'static str]),
 }
@@ -35,6 +35,15 @@ const COCK: Kind = Kind::Switch(&["open", "isolated"]);
 const RELEASE_VALVE: Kind = Kind::Switch(&["closed", "open"]);
 const PIPE_FAULT: Kind = Kind::Switch(&["intact", "broken"]);
 const DOOR_SIDE: Kind = Kind::Switch(&["closed", "open"]);
+const POWER_LEVER: Kind = Kind::Lever {
+    lowest: -1.0,
+    highest: 1.0,
+};
+/// Kilometres per hour, 0 for none.
+const SET_SPEED_LEVER: Kind = Kind::Lever {
+    lowest: 0.0,
+    highest: 160.0,
+};
 
 fn off(_: &Start) -> f64 {
     0.0
@@ -129,7 +138,8 @@ controls! {
     DoorsRight: names::DOORS_RIGHT, "Right doors", DOORS, "Prepared 72 V", DOOR_SIDE, off;
     BreakerDoors: "breaker_doors", "Door supply", DOORS, "Prepared 72 V", BREAKER, on;
 
-    Power: names::POWER, "Power", CAB, "", Kind::Lever, off;
+    Power: names::POWER, "Power", CAB, "", POWER_LEVER, off;
+    SetSpeed: names::SET_SPEED, "Set speed", CAB, "", SET_SPEED_LEVER, off;
     Direction: names::DIRECTION, "Direction", CAB, "", Kind::Switch(&["reverse", "neutral", "forward"]), direction_at_start;
     Horn: names::HORN, "Horn", CAB, "", Kind::Switch(&["off", "low", "high"]), off;
     Headlights: names::HEADLIGHTS, "Headlights", CAB, "Prepared 72 V", Kind::Switch(&["off", "on"]), on_when_ready;
@@ -236,10 +246,7 @@ pub(crate) fn declare(start: &Start) -> Vec<ControlDeclaration> {
             group: row.group.to_owned(),
             fed_by: row.fed_by.to_owned(),
             kind: match row.kind {
-                Kind::Lever => ControlKind::Lever {
-                    lowest: -1.0,
-                    highest: 1.0,
-                },
+                Kind::Lever { lowest, highest } => ControlKind::Lever { lowest, highest },
                 Kind::Button => ControlKind::Button,
                 Kind::Switch(positions) => ControlKind::Switch {
                     positions: positions.iter().map(|&name| name.to_owned()).collect(),
@@ -319,9 +326,13 @@ pub(crate) fn declare_lines() -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn publish_orders(positions: &Positions, published: &mut [f64]) {
+/// `power` is the one that the train follows, which the set speed may choose.
+pub(crate) fn publish_orders(positions: &Positions, power: f64, published: &mut [f64]) {
     for (order, (_, control, offset)) in published.iter_mut().zip(ORDERS) {
-        *order = positions.get(control) - offset;
+        *order = match control {
+            Control::Power => power,
+            _ => positions.get(control) - offset,
+        };
     }
 }
 

@@ -4,7 +4,7 @@ use std::path::{Path as FilePath, PathBuf};
 
 use railer_sim::format::read_file;
 use railer_sim::format::signalling::StopRule;
-use railer_sim::format::track::{NodeId, NodeKind, SegmentEnd, SegmentId, SignalId};
+use railer_sim::format::track::{NodeId, NodeKind, SegmentEnd, SegmentId, SignalId, SignalKind};
 use railer_sim::format::vehicle::VehicleFile;
 use railer_sim::signals::SwitchPosition;
 use railer_sim::track::{Direction, Path, Track, TrackPosition};
@@ -193,4 +193,36 @@ fn wagons_are_reached_past_a_signal_and_the_end_of_the_track_is_hit_once() {
         .collect();
     assert_eq!(hits.len(), 1);
     assert!((0.5..1.1).contains(&hits[0]), "{}", hits[0]);
+}
+
+#[test]
+fn a_shunting_train_at_21_kilometres_per_hour_is_not_stopped_before_an_open_signal() {
+    const LOCOMOTIVE_LENGTH: f64 = 20.0;
+    let mut reached_count = 0;
+    for signal in yard_world().track.signals() {
+        let direction = signal.direction.into();
+        let track_length = yard_world().track.segment(signal.segment).unwrap().length();
+        let (front, left_behind) = match direction {
+            Direction::Forward => (signal.distance - 2.0, signal.distance - 2.0),
+            Direction::Backward => {
+                let front = signal.distance + 2.0;
+                (front, track_length - front)
+            }
+        };
+        if signal.kind != SignalKind::Shunting || left_behind < LOCOMOTIVE_LENGTH {
+            continue;
+        }
+        let mut world = locomotive_alone(signal.segment.0, direction, front);
+        let mut passed_count = 0;
+        for _ in 0..60 {
+            let events = drive(&mut world, 21.0 / 3.6, 1.0);
+            let passed = |event: &&Event| matches!(event, Event::SignalPassed { .. });
+            passed_count += events.iter().filter(passed).count();
+            // The other systems brake too: nobody acknowledges the signals here.
+            let state = world.trains[&LOCOMOTIVE].speed_control().unwrap();
+            assert!(!state.is_emergency_braking, "{}: {state:?}", signal.name);
+        }
+        reached_count += u32::from(passed_count >= 2);
+    }
+    assert!(reached_count > 0);
 }

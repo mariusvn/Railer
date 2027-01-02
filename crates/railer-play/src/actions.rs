@@ -23,6 +23,26 @@ pub enum Action {
     Pantograph,
     LineBreaker,
     Sanding,
+    DirectBrakeApply,
+    DirectBrakeRelease,
+    SetSpeedUp,
+    SetSpeedDown,
+    QuickFilling,
+    BrakePosition,
+    ElectropneumaticBrake,
+    BrakeValveNeutral,
+    Overcharge,
+    SandingCancel,
+    FieldWeakeningUp,
+    FieldWeakeningDown,
+    SeriesStart,
+    Gear,
+    Battery,
+    Compressor,
+    FuelPump,
+    EngineStart,
+    EngineStop,
+    CabLight,
     LeftDoors,
     RightDoors,
     HighHorn,
@@ -85,7 +105,7 @@ const fn describe(
     }
 }
 
-pub const ACTIONS: [ActionDescription; 34] = [
+pub const ACTIONS: [ActionDescription; 54] = [
     describe(
         Action::IncreaseTraction,
         "Increase traction",
@@ -155,6 +175,86 @@ pub const ACTIONS: [ActionDescription; 34] = [
     describe(Action::Pantograph, "Pantograph", KeyCode::KeyP, None),
     describe(Action::LineBreaker, "Line breaker", KeyCode::KeyO, None),
     describe(Action::Sanding, "Sanding", KeyCode::KeyX, None),
+    describe(
+        Action::DirectBrakeApply,
+        "Apply direct brake",
+        KeyCode::BracketRight,
+        None,
+    ),
+    describe(
+        Action::DirectBrakeRelease,
+        "Release direct brake",
+        KeyCode::BracketLeft,
+        None,
+    ),
+    describe(Action::SetSpeedUp, "Raise set speed", KeyCode::Equal, None),
+    describe(
+        Action::SetSpeedDown,
+        "Lower set speed",
+        KeyCode::Minus,
+        None,
+    ),
+    describe(Action::QuickFilling, "Quick filling", KeyCode::KeyU, None),
+    describe(
+        Action::BrakePosition,
+        "Brake position, passenger or freight",
+        KeyCode::Period,
+        None,
+    ),
+    describe(
+        Action::ElectropneumaticBrake,
+        "Electropneumatic brake",
+        KeyCode::Comma,
+        None,
+    ),
+    describe(
+        Action::BrakeValveNeutral,
+        "Brake valve, neutral",
+        KeyCode::Slash,
+        None,
+    ),
+    describe(
+        Action::Overcharge,
+        "Overcharge the brake pipe",
+        KeyCode::Backslash,
+        None,
+    ),
+    describe(
+        Action::SandingCancel,
+        "Stop the automatic sand",
+        KeyCode::KeyY,
+        None,
+    ),
+    describe(
+        Action::FieldWeakeningUp,
+        "More field weakening",
+        KeyCode::Quote,
+        None,
+    ),
+    describe(
+        Action::FieldWeakeningDown,
+        "Less field weakening",
+        KeyCode::Semicolon,
+        None,
+    ),
+    describe(Action::SeriesStart, "Series start", KeyCode::Digit0, None),
+    describe(
+        Action::Gear,
+        "Gear, passenger or freight",
+        KeyCode::Backquote,
+        None,
+    ),
+    describe(Action::Battery, "Battery", KeyCode::Digit5, None),
+    describe(Action::Compressor, "Compressor", KeyCode::Digit6, None),
+    describe(Action::FuelPump, "Fuel pump", KeyCode::Digit7, None),
+    describe(
+        Action::EngineStart,
+        "Start the engine",
+        KeyCode::Digit8,
+        None,
+    ),
+    describe(Action::EngineStop, "Stop the engine", KeyCode::Digit9, None),
+    describe(Action::CabLight, "Cab light", KeyCode::KeyI, None),
     describe(
         Action::LeftDoors,
         "Doors, left side",
@@ -248,6 +348,13 @@ impl Action {
                 | Self::PassClosedSignal
                 | Self::Vigilance
                 | Self::Sanding
+                | Self::DirectBrakeApply
+                | Self::DirectBrakeRelease
+                | Self::QuickFilling
+                | Self::Overcharge
+                | Self::SandingCancel
+                | Self::EngineStart
+                | Self::EngineStop
         )
     }
 }

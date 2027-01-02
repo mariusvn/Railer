@@ -119,6 +119,14 @@ pub struct VehicleFiles {
     pub simulation: Option<PathBuf>,
 }
 
+/// What the cab model tells about its vehicle.
+struct CabModelFacts {
+    /// For the front end.
+    hidden_node_names: Vec<String>,
+    /// A cab in the middle with a post on each side: it never turns around.
+    has_rear_post: bool,
+}
+
 struct VehicleLabel {
     folder: String,
     name: String,
@@ -127,6 +135,7 @@ struct VehicleLabel {
     /// Shared by the vehicles of the same folder. Missing when the model is.
     rig: Option<Arc<VehicleRig>>,
     cab_glass: Option<CabGlass>,
+    rear_cab_glass: Option<CabGlass>,
 }
 
 /// A vehicle as shown in this frame, between the last two steps.
@@ -156,6 +165,8 @@ pub struct SimulationNews {
     pub axle_crossings: Vec<AxleCrossing>,
     /// The player's train passed something that its driver has to acknowledge.
     pub is_signal_repeated: bool,
+    /// Where the buffers of the player's train met those of another one.
+    pub coupling_place: Option<DVec3>,
 }
 
 /// A siding of the route, as the control API lists it.
@@ -243,8 +254,8 @@ pub struct Simulation {
     loaded_models: HashMap<String, LoadedModel>,
     /// One per node of the leading vehicle: true for those that would be in front of the driver.
     hidden_in_cab_view: Vec<bool>,
-    /// Given by the cab model, for the front end. Missing until it is loaded.
-    cab_hidden_node_names: Option<Vec<String>>,
+    /// Missing until the cab model is loaded.
+    cab_model: Option<CabModelFacts>,
     news: SimulationNews,
     placed_train_count: u16,
     breakers: Vec<Breaker>,
@@ -299,7 +310,7 @@ impl Simulation {
             logged_removal_count: 0,
             loaded_models: HashMap::new(),
             hidden_in_cab_view: Vec::new(),
-            cab_hidden_node_names: None,
+            cab_model: None,
             news: SimulationNews::default(),
             placed_train_count: 0,
             breakers: Vec::new(),
@@ -367,7 +378,8 @@ impl Simulation {
         self.yard = Some(yard.clone());
         let mut taken_places = Vec::new();
         for (number, entry) in (FIRST_STANDING_TRAIN_NUMBER..).zip(&yard.standing_trains) {
-            match self.make_standing_train(yard, entry, consists, &mut taken_places) {
+            let driver = (DrivenBy::Ai, Handling::Easy);
+            match self.make_standing_train(yard, entry, consists, &mut taken_places, driver) {
                 Ok((train, labels)) => {
                     let id = TrainId(number);
                     self.vehicle_labels.insert(id, labels);
@@ -384,6 +396,8 @@ impl Simulation {
         entry: &StandingTrainEntry,
         consists: &BTreeMap<String, Vec<LoadedVehicle>>,
         taken_places: &mut Vec<(SegmentId, f64, f64)>,
+        // Who will drive it, one day.
+        (driven_by, handling): (DrivenBy, Handling),
     ) -> anyhow::Result<(Train, Vec<VehicleLabel>)> {
         let siding = yard
             .sidings
@@ -430,9 +444,9 @@ impl Simulation {
         let front_distance = front_distance + path.extend_behind(track, STANDING_PATH_MARGIN);
         path.extend_ahead(track, STANDING_PATH_MARGIN);
         let start = TrainStart {
-            driven_by: DrivenBy::Ai,
+            driven_by,
             state: StartState::Ready,
-            handling: Handling::Easy,
+            handling,
             speed: 0.0,
             is_service_brake_applied: true,
         };
@@ -577,6 +591,15 @@ impl Simulation {
         self.distance_to_train(other, leading) < self.distance_to_train(other, trailing)
     }
 
+    /// The end of the first train that is the closest to the other one.
+    fn meeting_place(&self, id: TrainId, other: TrainId) -> Option<DVec3> {
+        let other = self.world.trains.get(&other)?;
+        let (leading, trailing) = self.buffer_positions(self.world.trains.get(&id)?);
+        let is_leading =
+            self.distance_to_train(other, leading) < self.distance_to_train(other, trailing);
+        Some(if is_leading { leading } else { trailing })
+    }
+
     /// Of the leading end, then of the other one.
     fn buffer_positions(&self, train: &Train) -> (DVec3, DVec3) {
         let first = &train.vehicles[0];
@@ -615,7 +638,9 @@ impl Simulation {
                     .map(|(_, other)| other)
             })
             .context("there is no train close enough to couple")?;
+        let place = self.meeting_place(id, other);
         self.change_consist(&[id, other], &[id], |world| world.couple(id, other))?;
+        self.news.coupling_place = place;
         self.interrupt_fast_forward("Train changed");
         Ok(())
     }
@@ -819,7 +844,7 @@ impl Simulation {
         self.diverging_switches = self.trip().map_or_else(HashSet::new, |trip| {
             diverging_switches(&self.world.track, &trip.path)
         });
-        self.cab_hidden_node_names = None;
+        self.cab_model = None;
         self.follow_active_cab();
         // After the cab, which forgets them.
         self.safety_watch = saved.safety_watch;
@@ -1249,6 +1274,10 @@ impl Simulation {
         })
     }
 
+    fn has_rear_post(&self) -> bool {
+        self.cab_model.as_ref().is_some_and(|cab| cab.has_rear_post)
+    }
+
     /// Of the body that holds the active cab of the player's train, facing the direction of travel.
     pub fn active_cab_body(&self, placed_vehicles: &[PlacedVehicle]) -> Option<TrackPose> {
         let train = self.player_train()?;
@@ -1258,7 +1287,20 @@ impl Simulation {
         })?;
         match train.leading_end() {
             VehicleEnd::Front => placed.placement.bodies.first().copied(),
-            VehicleEnd::Rear => placed.placement.bodies.last().map(|body| body.reversed()),
+            VehicleEnd::Rear => {
+                let shift = if self.has_rear_post() {
+                    0.0
+                } else {
+                    train.leading_vehicle().shape.rear_cab_shift()
+                };
+                placed.placement.bodies.last().map(|body| {
+                    let turned = body.reversed();
+                    TrackPose {
+                        position: turned.position + turned.forward() * shift,
+                        ..turned
+                    }
+                })
+            }
         }
     }
 
@@ -1387,7 +1429,7 @@ impl Simulation {
         self.handling = start.handling;
         self.service_braking = ServiceBraking::of(&train);
         let labels = label_vehicles(&self.loaded_models, vehicles);
-        self.cab_hidden_node_names = None;
+        self.cab_model = None;
         self.remove_player_train();
         let id = self.unused_train_id();
         self.player_train_id = Some(id);
@@ -1516,14 +1558,11 @@ impl Simulation {
     pub fn contract_offers(&self) -> Vec<ContractOffer> {
         // A lent train is not the player's.
         let player = self.player_train_id.filter(|_| !self.is_train_lent);
-        let consists = self.consist_names();
-        let consist = consists.first().filter(|_| player.is_some());
         self.contracts.offers(
             &self.world,
             self.yard.as_ref(),
             self.services.as_ref(),
             player,
-            consist.map(String::as_str),
         )
     }
 
@@ -1542,8 +1581,12 @@ impl Simulation {
     }
 
     pub fn hand_in_contract(&mut self, id: ContractId) -> anyhow::Result<()> {
-        self.contracts
-            .hand_in(&self.world, self.yard.as_ref(), self.player_train_id, id)
+        self.contracts.hand_in(
+            &mut self.world,
+            self.yard.as_ref(),
+            self.player_train_id,
+            id,
+        )
     }
 
     /// Its wagons go back where they were.
@@ -1745,7 +1788,7 @@ impl Simulation {
             self.service_braking = braking;
         }
         self.is_failure_logged = false;
-        self.cab_hidden_node_names = None;
+        self.cab_model = None;
         self.news = SimulationNews::default();
         self.placed_train_count = self.placed_train_count.wrapping_add(1);
         self.follow_active_cab();
@@ -1769,6 +1812,7 @@ impl Simulation {
         &mut self,
         consist: &str,
         is_anywhere_allowed: bool,
+        handling: Handling,
     ) -> anyhow::Result<Vec<VehicleId>> {
         let length = self
             .consist_length(consist)
@@ -1792,8 +1836,14 @@ impl Simulation {
             distance: 0.0,
             is_forward: true,
         };
-        let (train, labels) =
-            self.make_standing_train(yard, &entry, &self.traffic_consists, &mut Vec::new())?;
+        // For the player, or it would come without its safety systems nor those of a detailed train.
+        let (train, labels) = self.make_standing_train(
+            yard,
+            &entry,
+            &self.traffic_consists,
+            &mut Vec::new(),
+            (DrivenBy::Player, handling),
+        )?;
         self.vehicle_labels.insert(id, labels);
         self.world.add_standing_train(id, train);
         if let Err(error) = self.world.relocate_train(id, &siding, front_distance) {
@@ -1858,13 +1908,22 @@ impl Simulation {
 
     /// Of the leading vehicle of the player's train.
     pub fn cab_glass(&self) -> Option<CabGlass> {
-        self.leading_label()?.cab_glass
+        let label = self.leading_label()?;
+        match self.player_train()?.leading_end() {
+            VehicleEnd::Front => label.cab_glass,
+            // The front windows would be behind the driver of a rear post.
+            VehicleEnd::Rear if self.has_rear_post() => label.rear_cab_glass,
+            VehicleEnd::Rear => label.rear_cab_glass.or(label.cab_glass),
+        }
     }
 
     /// Once the cab of the leading vehicle is there to be seen. Until then, its whole leading body is
     /// hidden: it would hide the line.
-    pub fn hide_in_cab_view(&mut self, node_names: &[String]) {
-        self.cab_hidden_node_names = Some(node_names.to_vec());
+    pub fn hide_in_cab_view(&mut self, node_names: &[String], has_rear_post: bool) {
+        self.cab_model = Some(CabModelFacts {
+            hidden_node_names: node_names.to_vec(),
+            has_rear_post,
+        });
         self.hide_leading_nodes();
     }
 
@@ -1873,11 +1932,12 @@ impl Simulation {
             return;
         };
         let rig = self.leading_label().and_then(|label| label.rig.as_ref());
-        self.hidden_in_cab_view =
-            rig.map_or_else(Vec::new, |rig| match &self.cab_hidden_node_names {
-                Some(names) => rig.named(names, end),
-                None => rig.on_leading_body(end),
-            });
+        self.hidden_in_cab_view = rig.map_or_else(Vec::new, |rig| match &self.cab_model {
+            // The cab of a rear post stays as it is: the names are not mirrored.
+            Some(cab) if cab.has_rear_post => rig.named(&cab.hidden_node_names, VehicleEnd::Front),
+            Some(cab) => rig.named(&cab.hidden_node_names, end),
+            None => rig.on_leading_body(end),
+        });
     }
 
     /// Read once per model. A missing one is reported in the log and in the list of trains.
@@ -1962,7 +2022,8 @@ impl Simulation {
             self.follow_breakers(false);
             self.world.step();
             if self.is_company {
-                self.contracts.follow(&self.world, self.player_train_id);
+                self.contracts
+                    .follow(&self.world, self.yard.as_ref(), self.player_train_id);
             } else {
                 self.follow_traffic();
                 self.follow_missions();
@@ -2500,7 +2561,7 @@ impl ServiceBraking {
         for vehicle in &train.vehicles {
             let brake = vehicle.systems.declaration().service_brake;
             moving_mass += vehicle.moving_mass();
-            force += brake.force_newtons;
+            force += brake.force_newtons * vehicle.brake_factor();
             delay_seconds = delay_seconds.max(brake.delay_seconds);
         }
         Self {
@@ -2534,6 +2595,7 @@ fn label_vehicles(
                     files: files.clone(),
                     rig: rig.clone(),
                     cab_glass: CabGlass::of(file),
+                    rear_cab_glass: CabGlass::of_rear(file),
                 }
             },
         )

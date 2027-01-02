@@ -6,6 +6,7 @@ pub mod day_traffic;
 mod depot;
 pub mod economy;
 pub mod format;
+pub mod goods;
 pub mod hand_path;
 pub mod level_crossing;
 pub mod line_stations;

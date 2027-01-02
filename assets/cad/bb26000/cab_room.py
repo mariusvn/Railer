@@ -50,7 +50,7 @@ def windows(mesh, level):
         for k in range(count):
             y, z = (a[i] + (b[i] - a[i]) * (k + 0.5) / count for i in (0, 1))
             x, _, _ = inner_side(y, z)
-            spindle(mesh, "screw_steel", (x, y, z), (x - 5, y, z), [(0, 6), (3, 6), (5, 3.6)], 10, is_open=True)
+            spindle(mesh, "screw_steel", (x, y, z), (x - 5, y, z), [(0, 6), (3, 6), (5, 3.6)], 10)
     # Two panes that slide in their rail, their handle, and the arm rest below.
     for y, depth in ((-6422, 26), (-6414, 38)):
         a, b = side(y, 2770, depth), side(y, 3282, depth)
@@ -89,7 +89,7 @@ def windscreen(mesh, level):
         for x in (WINDSCREEN[0] + 8, WINDSCREEN[1] - 8):
             for z in range(2740, 3440, 170):
                 a = front_lining(sign * (x + (24 if x > 600 else -24)), z)
-                spindle(mesh, "screw_steel", a, (a[0], a[1] + 4, a[2] - 2), [(0, 5.5), (4, 4)], 8, is_open=True)
+                spindle(mesh, "screw_steel", a, (a[0], a[1] + 4, a[2] - 2), [(0, 5.5), (4, 4)], 8)
 
 
 def blind(mesh, sign):
@@ -151,9 +151,9 @@ def footrest(mesh, x, level):
     for sign in SIDES:
         Sheet("pedal_black", profile).build(mesh, lambda y, z: (x + sign * half, y, z), reverse=sign < 0)
     for (ya, za), (yb, zb) in zip(profile, profile[1:]):
-        mesh.patch("pedal_black", [(x - half, ya, za), (x + half, ya, za), (x + half, yb, zb), (x - half, yb, zb)][::-1])
+        mesh.patch("pedal_black", [(x - half, ya, za), (x + half, ya, za), (x + half, yb, zb), (x - half, yb, zb)])
     tread = [(x - half + 10, -7610, FLOOR + 252), (x + half - 10, -7610, FLOOR + 252), (x + half - 10, front_y - 6, FLOOR + 26), (x - half + 10, front_y - 6, FLOOR + 26)]
-    mesh.patch("rubber_bumper", [(a, b, c + 6) for a, b, c in tread][::-1])
+    mesh.patch("rubber_bumper", [(a, b, c + 6) for a, b, c in tread])
     if level == 0:
         chamfered_box(mesh, "satin_aluminium", (x - 34, x + 34), (-7596, -7576), (FLOOR + 330, FLOOR + 333), 1)
         rod(mesh, "brushed_steel", (x - half, -7562, FLOOR + 262), (x + half, -7562, FLOOR + 262), 6, 8)
@@ -191,13 +191,38 @@ def below_desk(mesh, level):
             chamfered_box(mesh, "joint_shadow", (-960, -740), (-7040.5, -7039), (1680 + index * 22, 1690 + index * 22), 0.3)
 
 
+def door_window(middle):
+    return softened(rectangle(middle - 175, middle + 175, 2620, 3220), 90)
+
+
+def machine_room(mesh, middle, level):
+    """What shows through the window of a door: the narrow corridor, its cable duct and the cabinets along it."""
+    near, far = BULKHEAD + 2, BULKHEAD + 900
+    (x0, x1), (z0, z1) = (middle - 250, middle + 250), (2420, 3420)
+    corners = [(x0, z0), (x1, z0), (x1, z1), (x0, z1)]
+    for (a, b), (c, d) in zip(corners, corners[1:] + corners[:1]):
+        mesh.patch("louvre_shadow" if b == d else "black_steel", [(c, near, d), (c, far, d), (a, far, b), (a, near, b)])
+    mesh.polygon("black_steel", [(x0, far, z0), (x1, far, z0), (x1, far, z1), (x0, far, z1)])
+    if level:
+        return
+    inwards = -1 if middle > 0 else 1
+    wall = middle - inwards * 250
+    for index in range(3):
+        y = near + 130 + index * 270
+        mesh.box("post_grey_plain", sorted((wall, wall + inwards * 90)), (y, y + 235), (z0, 3020))
+        mesh.box("satin_aluminium", sorted((wall + inwards * 90, wall + inwards * 104)), (y + 190, y + 205), (2700, 2820))
+    for z, radius in ((3150, 24), (3210, 16), (3262, 20)):
+        rod(mesh, "pipe_steel", (wall + inwards * 60, near + 10, z), (wall + inwards * 60, far, z), radius, 8)
+    mesh.box("light_diffuser", (middle - 40, middle + 40), (far - 260, far - 60), (z1 - 30, z1 - 2))
+
+
 def door(mesh, middle, level, hinge):
     """Door to the machine room, with a rounded window and a thick seal."""
     y = BULKHEAD
     low, high, half = FLOOR + 40, FLOOR + 1900, 290
     place = lambda x, z, depth=0: (x, y - depth, z)
     outline = softened(rectangle(middle - half, middle + half, low, high), 110)
-    window = softened(rectangle(middle - 175, middle + 175, 2620, 3220), 90)
+    window = door_window(middle)
     leaf = outline.buffer(-26)
     Sheet("rubber_seal", outline.buffer(14)).cut(leaf).build(mesh, lambda x, z: place(x, z, 14))
     ring = ring_of(outline.buffer(14))
@@ -207,8 +232,8 @@ def door(mesh, middle, level, hinge):
     ring = ring_of(leaf)
     for a, b in zip(ring, ring[1:] + ring[:1]):
         mesh.patch(CREAM, [place(*a, 10), place(*b, 10), place(*b, 20), place(*a, 20)])
-    reveal(mesh, "rubber_seal", window, lambda x, z, depth: place(x, z, 20 - depth), 15)
-    Sheet("screen_off", window).build(mesh, lambda x, z: place(x, z, 5))
+    reveal(mesh, "rubber_seal", window, lambda x, z, depth: place(x, z, 20 - depth), 24)
+    machine_room(mesh, middle, level)
     if level:
         return
     x = middle - hinge * 235
@@ -222,7 +247,7 @@ def door(mesh, middle, level, hinge):
 def rear_wall(mesh, level):
     edge = [(half_width(z) - INNER, z) for z in (FLOOR, 2050, 3330, CEILING)]
     outline = edge + [(-x, z) for x, z in reversed(edge)]
-    Sheet(CREAM, outline).paint(YELLOW + "_plain", rectangle(-2000, 2000, 0, FLOOR + 420)).build(mesh, lambda x, z: (x, BULKHEAD, z))
+    Sheet(CREAM, outline).cut(door_window(860), door_window(-860)).paint(YELLOW + "_plain", rectangle(-2000, 2000, 0, FLOOR + 420)).build(mesh, lambda x, z: (x, BULKHEAD, z))
     door(mesh, 860, level, 1)
     door(mesh, -860, level, -1)
     # Electrical cupboard in the middle: grey above, yellow below, with a grille.

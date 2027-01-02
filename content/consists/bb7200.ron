@@ -1,0 +1,5 @@
+(
+    version: 1,
+    name: "BB 7200",
+    vehicles: [(vehicle: "bb7200")],
+)

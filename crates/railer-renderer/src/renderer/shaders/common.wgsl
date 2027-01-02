@@ -51,6 +51,8 @@ struct FrameUniforms {
     // enlarges the image.
     resolution_share: f32,
     camera_offset: vec3<f32>,
+    // Metres that the ambient occlusion reaches near the camera: less in the driving cab.
+    near_occlusion_radius: f32,
     weather: WeatherUniforms,
 }
 

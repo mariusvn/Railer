@@ -2,7 +2,7 @@
 
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use glam::DVec3;
@@ -15,7 +15,7 @@ use super::Engine;
 use super::library::Library;
 use super::sounds_file::SoundsFile;
 use railer_play::simulation::AxleCrossing;
-use railer_play::sound_state::{SoundEvent, SoundState, VehicleSound};
+use railer_play::sound_state::{SoundEvent, SoundState, TrainNames, VehicleSound};
 
 const SAMPLE_RATE: u32 = 48_000;
 const FRAME_SECONDS: f64 = 1.0 / 60.0;
@@ -82,7 +82,7 @@ fn write_wav(path: &Path, samples: &[f32], channel_count: u16) {
 
 /// A train on a straight track towards -Z, with a joint at every multiple of `joint_spacing`.
 struct ScriptedTrain {
-    sounds: &'static str,
+    sounds: String,
     axle_distances: &'static [f64],
     joint_spacing: f64,
     front_distance: f64,
@@ -115,7 +115,7 @@ impl ScriptedTrain {
         state.vehicles.push(VehicleSound {
             train: TrainId(1),
             vehicle_index: 0,
-            sounds: self.sounds.to_owned(),
+            sounds: self.sounds.clone(),
             position: wheel_positions.iter().sum::<DVec3>() / wheel_positions.len() as f64,
             velocity: DVec3::NEG_Z * speed,
             speed,
@@ -135,6 +135,7 @@ impl ScriptedTrain {
             values: Vec::new(),
             events: Vec::new(),
             switched: Vec::new(),
+            stepped: Vec::new(),
         });
         state
     }
@@ -177,7 +178,7 @@ fn loops_have_no_seam_and_joints_land_on_time() {
     // The front axle meets the only joint after 2 seconds, the other one 2.7 m later.
     let speed = 40.0;
     let mut train = ScriptedTrain {
-        sounds: "without_folder",
+        sounds: "without_folder".to_owned(),
         axle_distances: &[0.0, 2.7],
         joint_spacing: 1000.0,
         front_distance: 920.0,
@@ -227,15 +228,47 @@ fn sound_settings_are_checked() {
     );
 }
 
-/// Writes `target/audio_demonstration.wav`: a trip of the Z 27500, mostly from its cab.
-/// `cargo test -p railer render_demonstration -- --ignored --nocapture`
+/// A mistake in one of them silences the whole vehicle.
+#[test]
+fn every_sounds_file_is_valid() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/sounds");
+    for entry in std::fs::read_dir(folder).unwrap().flatten() {
+        let path = entry.path().join("sounds.ron");
+        if path.is_file() {
+            let text = std::fs::read_to_string(&path).unwrap();
+            if let Err(error) = parse::<SoundsFile>(&text) {
+                panic!("{}: {error:#}", path.display());
+            }
+        }
+    }
+}
+
+/// Writes `target/audio_demonstration.wav`: a trip of the Z 27500, mostly from its cab. `SOUND_VEHICLE`
+/// gives another vehicle, such as `bb26000`, then heard from beside it until 40 s.
+/// `cargo test -p railer-audio render_demonstration -- --ignored --nocapture`
+/// `SOUND_PACKS` gives another folder than `content-packs`, to compare two sets of sounds.
 #[test]
 #[ignore = "needs content-packs/sounds"]
 fn render_demonstration() {
     let project_directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let chosen_vehicle = std::env::var("SOUND_VEHICLE").ok();
+    let axle_distances: &[f64] = match chosen_vehicle.as_deref() {
+        None => &[3.25, 5.95, 19.6, 22.4, 35.0, 37.8, 50.4, 53.2, 66.85, 69.55],
+        Some("z7300") => &[2.5, 5.1, 20.35, 22.95, 27.05, 29.65, 45.3, 47.9],
+        Some("z56300") => &[
+            3.0, 5.6, 13.0, 15.6, 28.4, 31.0, 38.5, 41.1, 52.2, 54.8, 62.2, 64.8, 77.1, 79.7,
+        ],
+        Some(_) => &[2.3, 5.1, 12.3, 15.1],
+    };
+    let has_notches = matches!(chosen_vehicle.as_deref(), Some("cc6500" | "z7300"));
+    let notch_names = Arc::new(TrainNames {
+        values: vec!["traction_notch".to_owned()],
+        events: Vec::new(),
+    });
+    let is_followed = chosen_vehicle.is_some();
     let mut train = ScriptedTrain {
-        sounds: "z27500",
-        axle_distances: &[3.25, 5.95, 19.6, 22.4, 35.0, 37.8, 50.4, 53.2, 66.85, 69.55],
+        sounds: chosen_vehicle.unwrap_or_else(|| "z27500".to_owned()),
+        axle_distances,
         joint_spacing: 36.0,
         front_distance: 100.0,
     };
@@ -252,10 +285,16 @@ fn render_demonstration() {
 
         // Stands beside the track while the train goes past.
         let is_trackside = (60.0..70.0).contains(&seconds);
-        state.listener.is_in_cab = !is_trackside;
-        state.listener.camera_cut_count = u32::from(seconds >= 60.0) + u32::from(seconds >= 70.0);
+        let is_beside = is_followed && seconds < 40.0;
+        state.listener.is_in_cab = !is_trackside && !is_beside;
+        state.listener.camera_cut_count = [40.0, 60.0, 70.0]
+            .map(|cut| u32::from(seconds >= cut))
+            .iter()
+            .sum();
         state.listener.position = if is_trackside {
             DVec3::new(7.0, 1.7, -(100.0 + 0.35 * 40.0_f64.powi(2) + 27.8 * 9.0))
+        } else if is_beside {
+            front + DVec3::new(7.0, 1.7, 9.0)
         } else {
             front + DVec3::new(0.0, 2.6, 2.0)
         };
@@ -281,6 +320,13 @@ fn render_demonstration() {
         };
 
         let vehicle = &mut state.vehicles[0];
+        // One notch every 0.4 s.
+        let changes_notch = (14.0..25.0).contains(&seconds) || (27.0..35.0).contains(&seconds);
+        if has_notches && changes_notch && frame % 24 == 0 {
+            vehicle.names = notch_names.clone();
+            vehicle.values = vec![1.0];
+            vehicle.stepped.push("traction_notch".to_owned());
+        }
         for (moment, door_state) in [
             (7.0, DoorState::Closing),
             (10.0, DoorState::Closed),
@@ -317,7 +363,9 @@ fn render_demonstration() {
         }
         state
     });
-    let samples = render(&project_directory.join("content-packs"), states);
+    let content_directory = std::env::var_os("SOUND_PACKS")
+        .map_or_else(|| project_directory.join("content-packs"), Into::into);
+    let samples = render(&content_directory, states);
 
     write_wav(
         &project_directory.join("target/audio_demonstration.wav"),

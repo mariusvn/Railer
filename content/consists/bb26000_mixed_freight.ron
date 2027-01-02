@@ -1,0 +1,20 @@
+// One wagon for each kind of goods.
+(
+    version: 1,
+    name: "BB 26000, mixed freight",
+    vehicles: [
+        (vehicle: "bb26000"),
+        (vehicle: "zacns_wagon", goods: Fuel),
+        (vehicle: "zags_wagon", goods: Gas),
+        (vehicle: "faccns_wagon", goods: Ballast),
+        (vehicle: "tagnpps_wagon", goods: Wheat),
+        (vehicle: "sgnss_wagon", goods: Containers),
+        (vehicle: "sgnss_wagon", goods: Fruit),
+        (vehicle: "shimmns_wagon", goods: SteelCoils),
+        (vehicle: "snps_wagon", goods: Logs),
+        (vehicle: "eaos_wagon", goods: Scrap),
+        (vehicle: "eaos_wagon", goods: Coal),
+        (vehicle: "samms_wagon", goods: MilitaryVehicles),
+        (vehicle: "samms_vab_wagon", goods: MilitaryVehicles),
+    ],
+)

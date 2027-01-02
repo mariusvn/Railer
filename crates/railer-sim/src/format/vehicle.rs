@@ -7,6 +7,7 @@ use railer_train_parts::simple::{DoorSettings, EquipmentSettings, SimpleVehicleS
 use serde::{Deserialize, Serialize};
 
 use super::{ContentFile, ensure_not_negative, ensure_positive, from_ron};
+use crate::goods::Goods;
 use crate::train::VehicleShape;
 use crate::world::STEP_SECONDS;
 
@@ -24,9 +25,22 @@ pub struct VehicleFile {
     /// Before the number of each wagon of this type, such as `EAOS`. Missing for what needs none.
     #[serde(default)]
     pub code: Option<String>,
+    /// Missing when the number is not painted.
+    #[serde(default)]
+    pub number_place: Option<NumberPlace>,
     pub empty_mass_kilograms: f64,
+    /// Always on board, such as the passengers.
     #[serde(default)]
     pub payload_kilograms: f64,
+    /// What a wagon can carry, one at a time.
+    #[serde(default)]
+    pub loads: Vec<WagonLoad>,
+    /// Of the braking force of the empty wagon, once loaded: the empty-loaded changeover.
+    #[serde(default = "same_force")]
+    pub loaded_brake_factor: f64,
+    /// What it carries when it is made, from its consist.
+    #[serde(skip)]
+    pub goods: Option<Goods>,
     /// Rotating parts resist acceleration as if the vehicle were this many times heavier.
     pub rotating_mass_factor: f64,
     /// From 0, a wagon, to 1.
@@ -59,6 +73,36 @@ pub struct VehicleFile {
     /// Missing when the rain does not show on them.
     #[serde(default)]
     pub cab_windows: Option<CabWindows>,
+    /// Those of the rear end, in the axes of the body as it stands, for a cab that does not turn
+    /// around or differs from the front one.
+    #[serde(default)]
+    pub rear_cab_windows: Option<CabWindows>,
+}
+
+fn same_force() -> f64 {
+    1.0
+}
+
+/// The middle of the number painted on both long sides, 1.6 m by 0.35 m. In metres.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NumberPlace {
+    /// From the axis of the wagon.
+    pub across: f64,
+    /// Above the rails.
+    pub height: f64,
+    /// From the middle of the wagon, towards the front on its left side and the rear on the other.
+    pub along: f64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WagonLoad {
+    pub goods: Goods,
+    pub kilograms: f64,
+    /// Of the model of the wagon, with all they carry: only drawn with these goods on board.
+    #[serde(default)]
+    pub nodes: Vec<String>,
 }
 
 /// What simulates the vehicle when the AI drives it.
@@ -197,6 +241,24 @@ impl ContentFile for VehicleFile {
         ensure!(!self.name.trim().is_empty(), "name: expected some text");
         ensure_positive("empty_mass_kilograms", self.empty_mass_kilograms)?;
         ensure_not_negative("payload_kilograms", self.payload_kilograms)?;
+        for (index, load) in self.loads.iter().enumerate() {
+            ensure_positive("kilograms", load.kilograms)
+                .with_context(|| format!("load {}", index + 1))?;
+            ensure!(
+                self.loads[..index].iter().all(|l| l.goods != load.goods),
+                "loads: {:?} is there twice",
+                load.goods
+            );
+        }
+        ensure_positive("loaded_brake_factor", self.loaded_brake_factor)?;
+        if let Some(place) = self.number_place {
+            ensure_positive("number_place: across", place.across)?;
+            ensure_positive("number_place: height", place.height)?;
+            ensure!(
+                place.along.is_finite(),
+                "number_place: along: expected a number"
+            );
+        }
         ensure!(
             self.rotating_mass_factor.is_finite() && self.rotating_mass_factor >= 1.0,
             "rotating_mass_factor: expected 1 or a number above it, got {}",
@@ -243,6 +305,9 @@ impl ContentFile for VehicleFile {
         }
         if let Some(windows) = &self.cab_windows {
             windows.validate().context("cab_windows")?;
+        }
+        if let Some(windows) = &self.rear_cab_windows {
+            windows.validate().context("rear_cab_windows")?;
         }
         Ok(())
     }

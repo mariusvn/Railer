@@ -267,7 +267,8 @@ pub fn load_consist_vehicles(train: &str) -> anyhow::Result<(String, Vec<LoadedV
             .join(train)
             .with_extension("ron");
         let consist: ConsistFile = read_file(&path)?;
-        let vehicles = load_vehicles(consist.vehicle_names(), None)?;
+        let mut vehicles = load_vehicles(consist.vehicle_names(), None)?;
+        load_goods(&consist, &mut vehicles)?;
         return Ok((consist.name, vehicles));
     };
     let train_file = read_train_file(folder)?;
@@ -276,8 +277,21 @@ pub fn load_consist_vehicles(train: &str) -> anyhow::Result<(String, Vec<LoadedV
         .ok()
         .and_then(|index| train_file.consists.get(index))
         .with_context(|| format!("train {folder} has no consist {index:?}"))?;
-    let vehicles = load_vehicles(consist.vehicle_names(), Some((folder, &train_file)))?;
+    let mut vehicles = load_vehicles(consist.vehicle_names(), Some((folder, &train_file)))?;
+    load_goods(consist, &mut vehicles)?;
     Ok((consist.name.clone(), vehicles))
+}
+
+fn load_goods(consist: &ConsistFile, vehicles: &mut [LoadedVehicle]) -> anyhow::Result<()> {
+    for (vehicle, goods) in vehicles.iter_mut().zip(consist.goods()) {
+        ensure!(
+            goods.is_none_or(|goods| vehicle.file.loads.iter().any(|load| load.goods == goods)),
+            "goods: {} cannot carry {goods:?}",
+            vehicle.file.name
+        );
+        vehicle.file.goods = goods;
+    }
+    Ok(())
 }
 
 /// With a stop at every platform.

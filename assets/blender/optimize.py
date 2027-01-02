@@ -51,6 +51,10 @@ from mathutils import Matrix, Vector
 ORIGIN_MARKER = "origin"
 WELD_DISTANCE = 1e-5
 SMOOTH_ANGLE = math.radians(37)
+# Under it, two printed faces are one.
+FLAT_ANGLE = math.radians(2)
+# Of the largest face of a corner: smaller ones do not bend its normal.
+SMALL_FACE_SHARE = 0.25
 # (suffix, share of the full triangle count, smallest detail kept as a share of the node size)
 DETAIL_LEVELS = [("_LOD1", 0.25, 0.03), ("_LOD2", 0.05, 0.12)]
 # Parts this simple are not reduced.
@@ -178,7 +182,8 @@ def unwrap(mesh, node, origin, textured, texture_coordinates):
             layer.data[loop].uv = (u, 1 - v)
 
 
-def shade_by_angle(mesh):
+def shade_by_angle(mesh, flat_materials=()):
+    """`flat_materials`: indices of the printed ones, whose faces are flat: a line would show along their diagonal."""
     geometry = bmesh.new()
     geometry.from_mesh(mesh)
     bevelled = geometry.faces.layers.int.get(BEVEL_LAYER)
@@ -186,7 +191,8 @@ def shade_by_angle(mesh):
         face.smooth = True
     for edge in geometry.edges:
         is_bevelled = bevelled is not None and any(face[bevelled] for face in edge.link_faces)
-        edge.smooth = edge.is_manifold and (is_bevelled or edge.calc_face_angle() < SMOOTH_ANGLE)
+        is_printed = any(face.material_index in flat_materials for face in edge.link_faces) and edge.is_manifold and edge.calc_face_angle() > FLAT_ANGLE
+        edge.smooth = edge.is_manifold and not is_printed and (is_bevelled or edge.calc_face_angle() < SMOOTH_ANGLE)
     geometry.to_mesh(mesh)
     geometry.free()
 
@@ -207,7 +213,45 @@ def bevel_components(edges):
         yield component
 
 
-def bevel_hard_edges(node, width_of_material):
+def corners_around(vertex):
+    """The corners of a vertex, in groups that share their shading."""
+    unvisited = set(vertex.link_loops)
+    while unvisited:
+        group = [unvisited.pop()]
+        for loop in group:
+            for edge in (loop.edge, loop.link_loop_prev.edge):
+                if edge.smooth:
+                    near = [other for face in edge.link_faces for other in face.loops if other.vert == vertex and other in unvisited]
+                    unvisited.difference_update(near)
+                    group += near
+        yield group
+
+
+def set_corner_normals(mesh):
+    """The large faces of a corner decide alone, and not the cut edges: a flat plate is lit as a flat plate."""
+    geometry = bmesh.new()
+    geometry.from_mesh(mesh)
+    bevelled = geometry.faces.layers.int[BEVEL_LAYER]
+    geometry.faces.ensure_lookup_table()
+    areas = {face: face.calc_area() for face in geometry.faces}
+    normals = [Vector((0, 0, 1))] * len(mesh.loops)
+    geometry.faces.index_update()
+    starts = [polygon.loop_start for polygon in mesh.polygons]
+    place = {loop: starts[face.index] + k for face in geometry.faces for k, loop in enumerate(face.loops)}
+    for vertex in geometry.verts:
+        for group in corners_around(vertex):
+            faces = {loop.face for loop in group}
+            faces = {face for face in faces if not face[bevelled]} or faces
+            largest = max(areas[face] for face in faces)
+            total = sum((face.normal * areas[face] for face in faces if areas[face] >= SMALL_FACE_SHARE * largest), Vector())
+            normal = total.normalized() if total.length > 0 else group[0].face.normal.copy()
+            for loop in group:
+                normals[place[loop]] = normal
+    geometry.free()
+    mesh.normals_split_custom_set(normals)
+
+
+def bevel_hard_edges(node, width_of_material, flat_materials=()):
     """Cuts the hard outer edges, then lets the large faces decide the normals: they stay flat."""
     mesh = node.data
     widths = [width_of_material(material) for material in mesh.materials]
@@ -236,14 +280,9 @@ def bevel_hard_edges(node, width_of_material):
             face[bevelled] = 1
     geometry.to_mesh(mesh)
     geometry.free()
-    shade_by_angle(mesh)
+    shade_by_angle(mesh, {index for index, material in enumerate(mesh.materials) if material in flat_materials})
+    set_corner_normals(mesh)
     mesh.attributes.remove(mesh.attributes[BEVEL_LAYER])
-    select_only([node])
-    modifier = node.modifiers.new("normals", "WEIGHTED_NORMAL")
-    modifier.keep_sharp = True
-    # The largest face of a corner decides nearly alone.
-    modifier.weight = 100
-    bpy.ops.object.modifier_apply(modifier=modifier.name)
 
 
 def select_only(items):
@@ -378,7 +417,7 @@ def build_nodes(parts, textured_names=(), texture_coordinates=None, bevel_widths
         names = {material: name for name, material in materials.items()}
         width_of_material = lambda material: bevel_widths.get(names[material], bevel_widths[None])
         for node in nodes.values():
-            bevel_hard_edges(node, width_of_material)
+            bevel_hard_edges(node, width_of_material, [materials[name] for name in textured_names if name in materials])
     # The plain copy of each painted material, once a level needs it.
     painted = {materials[name]: None for name in painted_sides or {}}
     for name, pixels in (painted_sides or {}).items():

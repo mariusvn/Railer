@@ -1,0 +1,5 @@
+(
+    version: 1,
+    name: "Z 7300, 2 sets",
+    vehicles: [(vehicle: "z7300"), (vehicle: "z7300")],
+)

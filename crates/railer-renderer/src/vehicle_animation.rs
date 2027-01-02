@@ -9,6 +9,7 @@ use glam::{DQuat, DVec3};
 use railer_sim::format::vehicle::{
     AnimationDriver, NodeAnimation, NodeMovement, VehicleEnd, VehicleFile,
 };
+use railer_sim::goods::Goods;
 use railer_sim::track::TrackPose;
 use railer_sim::train::{PartPositions, Vehicle, VehiclePlacement};
 
@@ -48,6 +49,8 @@ struct RigNode {
     lamps: Option<Lamps>,
     /// Middle and half length of a saloon, in the axes of the node.
     saloon: Option<(DVec3, f64)>,
+    /// Only drawn with one of these on board. Empty for what is always there.
+    shown_with: Vec<Goods>,
 }
 
 /// What a node stands on. The numbers are those of `VehiclePlacement`.
@@ -56,6 +59,11 @@ enum NodeBase {
     Bogie(usize),
     Wheelset {
         index: usize,
+        radius: f64,
+    },
+    /// Halfway between the two others of this bogie.
+    MiddleWheelset {
+        bogie: usize,
         radius: f64,
     },
     Node {
@@ -142,11 +150,20 @@ impl VehicleRig {
                 };
                 (&bogie.wheelset_nodes[side], base)
             };
+            let middle = bogie.middle_wheelset_node.as_ref().map(|node| {
+                let base = NodeBase::MiddleWheelset {
+                    bogie: index,
+                    radius: bogie.wheel_diameter / 2.0,
+                };
+                (node, base)
+            });
             [
                 (&bogie.node, NodeBase::Bogie(index)),
                 wheelset(0),
                 wheelset(1),
             ]
+            .into_iter()
+            .chain(middle)
         });
         let placed_nodes: Vec<(&String, NodeBase)> = bodies.chain(bogies).collect();
         let is_placed: Vec<bool> = model
@@ -189,11 +206,12 @@ impl VehicleRig {
             .animations
             .iter()
             .flat_map(|animation| &animation.nodes)
-            .chain(file.lamps.iter().map(|lamps| &lamps.node));
+            .chain(file.lamps.iter().map(|lamps| &lamps.node))
+            .chain(file.loads.iter().flat_map(|load| &load.nodes));
         for name in named_nodes {
             if !rig.nodes.iter().any(|node| node.name == *name) {
                 log::warn!(
-                    "{folder}: node {name}, animated or lit by vehicle.ron, is not placed with the model {}",
+                    "{folder}: node {name}, animated, lit or loaded by vehicle.ron, is not placed with the model {}",
                     model.identifier
                 );
             }
@@ -203,13 +221,21 @@ impl VehicleRig {
 
     /// For the cab view, one answer per node: hides those of the list and all they carry, but the
     /// wipers, which the driver sees through the windscreen. The names are those of the front end:
-    /// in the cab at the rear end, a named body stands for the one at the same place from the rear.
+    /// in the cab at the rear end, a named body stands for the one at the same place from the rear,
+    /// and the part with the lamps of the front end for the one with those of the rear end.
     pub fn named(&self, names: &[String], cab_end: VehicleEnd) -> Vec<bool> {
         for name in names {
             if !self.nodes.iter().any(|node| node.name == *name) {
                 log::warn!("hidden_exterior_nodes: the vehicle has no node {name}");
             }
         }
+        let has_lamps_of = |node: &RigNode, end: VehicleEnd| {
+            node.lamps.as_ref().is_some_and(|lamps| lamps.end == end)
+        };
+        let is_front_listed = self
+            .nodes
+            .iter()
+            .any(|node| has_lamps_of(node, VehicleEnd::Front) && names.contains(&node.name));
         let mut is_hidden: Vec<bool> = Vec::with_capacity(self.nodes.len());
         for node in &self.nodes {
             let is_wiper = matches!(
@@ -227,8 +253,8 @@ impl VehicleRig {
                         if front_index + index == self.last_body())
                         && names.contains(&front.name)
                 }),
-                // shortcut: only whole bodies are mirrored, until a cab hides a single part.
-                (VehicleEnd::Rear, _) => false,
+                // shortcut: of the parts of a body, only the one with the lamps, until a cab hides others.
+                (VehicleEnd::Rear, _) => is_front_listed && has_lamps_of(node, VehicleEnd::Rear),
             };
             is_hidden.push(is_listed || (is_carrier_hidden && !is_wiper));
         }
@@ -254,7 +280,9 @@ impl VehicleRig {
             is_carried.push(match node.base {
                 NodeBase::Body(index) => index == cab_body,
                 NodeBase::Node { parent, .. } => is_carried[parent],
-                NodeBase::Bogie(_) | NodeBase::Wheelset { .. } => false,
+                NodeBase::Bogie(_)
+                | NodeBase::Wheelset { .. }
+                | NodeBase::MiddleWheelset { .. } => false,
             });
         }
         is_carried
@@ -274,8 +302,10 @@ impl VehicleRig {
                 NodeBase::Body(index) => placement.bodies[index],
                 NodeBase::Bogie(index) => placement.bogies[index],
                 NodeBase::Wheelset { index, radius } => {
-                    let turn = DQuat::from_rotation_x((motion.front_distance / radius) % TAU);
-                    child_pose(placement.wheelsets[index], DVec3::Y * radius, turn)
+                    rolling(placement.wheelsets[index], radius, motion.front_distance)
+                }
+                NodeBase::MiddleWheelset { bogie, radius } => {
+                    rolling(placement.bogies[bogie], radius, motion.front_distance)
                 }
                 NodeBase::Node {
                     parent,
@@ -289,10 +319,15 @@ impl VehicleRig {
             }
             poses.push(pose);
         }
+        let goods = motion.vehicle.and_then(Vehicle::goods);
         self.nodes
             .iter()
             .zip(&*poses)
             .enumerate()
+            .filter(move |(_, (node, _))| {
+                node.shown_with.is_empty()
+                    || goods.is_some_and(|goods| node.shown_with.contains(&goods))
+            })
             .filter_map(move |(index, (node, pose))| {
                 Some(PlacedNode {
                     index,
@@ -315,6 +350,12 @@ impl VehicleRig {
     }
 }
 
+/// A wheelset on the rails at this place.
+fn rolling(rails: TrackPose, radius: f64, front_distance: f64) -> TrackPose {
+    let turn = DQuat::from_rotation_x((front_distance / radius) % TAU);
+    child_pose(rails, DVec3::Y * radius, turn)
+}
+
 struct RigBuilder<'a> {
     file: &'a VehicleFile,
     model: &'a ModelSummary,
@@ -329,6 +370,18 @@ impl RigBuilder<'_> {
         let model = self.model;
         let node = &model.nodes[model_index];
         let index = self.nodes.len();
+        let mut shown_with: Vec<Goods> = self
+            .file
+            .loads
+            .iter()
+            .filter(|load| load.nodes.contains(&node.name))
+            .map(|load| load.goods)
+            .collect();
+        if let NodeBase::Node { parent, .. } = base
+            && shown_with.is_empty()
+        {
+            shown_with.clone_from(&self.nodes[parent].shown_with);
+        }
         self.nodes.push(RigNode {
             name: node.name.clone(),
             drawn_node: node.drawn_node,
@@ -350,6 +403,7 @@ impl RigBuilder<'_> {
                 .sphere
                 .filter(|_| node.name.starts_with(INTERIOR_NODES))
                 .map(|(center, radius)| (center.as_dvec3(), f64::from(radius))),
+            shown_with,
         });
         let first_child = self.nodes.len();
         for (child_index, child) in model.nodes.iter().enumerate() {
@@ -505,6 +559,53 @@ mod tests {
             // Runs towards the east.
             orientation: DQuat::from_rotation_y(std::f64::consts::FRAC_PI_2),
         }
+    }
+
+    #[test]
+    fn a_load_is_shown_with_its_goods_and_all_it_carries() {
+        let text = include_str!("../../../content/vehicles/eaos_wagon/vehicle.ron");
+        let mut file: VehicleFile = parse(text).unwrap();
+        file.loads[0].nodes = vec!["load".to_owned()];
+        let model = ModelSummary {
+            identifier: "test".to_owned(),
+            minimum: [0.0; 3],
+            maximum: [0.0; 3],
+            size_metres: [0.0; 3],
+            triangle_count: 3,
+            nodes: vec![
+                node("body", None, Vec3::ZERO, 0),
+                node("load", Some(0), Vec3::ZERO, 1),
+                node("heap", Some(1), Vec3::ZERO, 2),
+            ],
+            materials: Vec::new(),
+        };
+        let rig = VehicleRig::new("test", &file, ModelId(0), &model);
+        let shown: Vec<&[Goods]> = rig.nodes.iter().map(|n| n.shown_with.as_slice()).collect();
+        let goods: &[Goods] = &[file.loads[0].goods];
+        assert_eq!(shown, [&[], goods, goods]);
+    }
+
+    #[test]
+    fn each_cab_of_a_locomotive_hides_the_nose_of_its_own_end() {
+        let text = include_str!("../../../content/vehicles/bb26000/vehicle.ron");
+        let file: VehicleFile = parse(text).unwrap();
+        let model = ModelSummary {
+            identifier: "test".to_owned(),
+            minimum: [0.0; 3],
+            maximum: [0.0; 3],
+            size_metres: [0.0; 3],
+            triangle_count: 3,
+            nodes: vec![
+                node("body", None, Vec3::ZERO, 0),
+                node("cab_front", Some(0), Vec3::ZERO, 1),
+                node("cab_rear", Some(0), Vec3::ZERO, 2),
+            ],
+            materials: vec!["headlight".to_owned(), "tail_light".to_owned()],
+        };
+        let rig = VehicleRig::new("test", &file, ModelId(0), &model);
+        let names = ["cab_front".to_owned()];
+        assert_eq!(rig.named(&names, VehicleEnd::Front), [false, true, false]);
+        assert_eq!(rig.named(&names, VehicleEnd::Rear), [false, false, true]);
     }
 
     #[test]

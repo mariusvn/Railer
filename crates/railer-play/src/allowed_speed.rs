@@ -2,6 +2,7 @@
 //! train, the signals, the end of the trip or the speed control.
 
 use railer_sim::track::Path;
+use railer_sim::train::ON_SIGHT_SPEED;
 
 use crate::simulation::Simulation;
 
@@ -98,10 +99,20 @@ impl Simulation {
             && let Some(permitted) = control.permitted_kilometres_per_hour
             && permitted < allowed.kilometres_per_hour
         {
+            let signalling = &self.world.signalling;
+            let is_next_signal_closed = signalling
+                .next_signal(path, front)
+                .is_some_and(|(signal, _)| signalling.aspect(signal).stop.is_some());
             allowed = AllowedSpeed {
                 kilometres_per_hour: permitted,
                 slows_for: control.target.map(|target| SpeedAhead {
-                    kilometres_per_hour: target.kilometres_per_hour,
+                    kilometres_per_hour: if target.kilometres_per_hour == 0.0
+                        && !is_next_signal_closed
+                    {
+                        ON_SIGHT_SPEED
+                    } else {
+                        target.kilometres_per_hour
+                    },
                     distance: target.distance,
                 }),
             };

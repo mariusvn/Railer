@@ -26,14 +26,6 @@ const NUMBER_PLATE: [Vec3; 2] = [
     Vec3::new(-0.8, -0.175, -0.005),
     Vec3::new(0.8, 0.175, 0.005),
 ];
-// shortcut: where the number stands fits the Eaos, the only type with a code. Put it in the file of
-// the vehicle once another type has one.
-/// Metres from the axis of the wagon: 2 cm outside the ribs of the Eaos (1.505 m).
-const NUMBER_ACROSS: f64 = 1.53;
-/// Above the rails.
-const NUMBER_HEIGHT: f64 = 1.9;
-/// From the middle of the wagon.
-const NUMBER_ALONG: f64 = 4.6;
 const NUMBER_DRAWN_DISTANCE: f64 = 300.0;
 const PIXELS_PER_METRE: f32 = 600.0;
 
@@ -123,7 +115,9 @@ impl WagonNumbers {
             else {
                 continue;
             };
-            let (Some(label), Some(id)) = (vehicle.label(), vehicle.id) else {
+            let (Some(label), Some(id), Some(place)) =
+                (vehicle.label(), vehicle.id, vehicle.number_place)
+            else {
                 continue;
             };
             let Some(plate) = self.plates.get(&label) else {
@@ -137,7 +131,7 @@ impl WagonNumbers {
             let orientation =
                 body.orientation.as_quat() * Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
             for (index, side) in [1.0, -1.0].into_iter().enumerate() {
-                let offset = DVec3::new(side * NUMBER_ACROSS, NUMBER_HEIGHT, side * NUMBER_ALONG);
+                let offset = DVec3::new(side * place.across, place.height, side * place.along);
                 instances.push(instance(
                     NUMBER_INSTANCES | (u64::from(id.0) << 1) | index as u64,
                     plate,

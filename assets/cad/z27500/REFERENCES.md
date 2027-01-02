@@ -161,7 +161,7 @@ The positions of the cameras and of 70 points were solved together from six phot
 | Texts of the smallest labels, layout of the indicator box | partly read, partly plausible. "POSSIBILITE UM" on the yellow sticker is half hidden on every photo |
 | Seat | **no photo of it was found**: general type from the brochure above. The striped arm covers are on the photos |
 | Ceiling, reading lamp, loudspeaker, bulkhead, door, left cupboard, extinguisher, hooks, handrails, conduits, floor trap, roller of the blinds, footrest, pedal, inside of the leg space | **estimated, no photo**. The red folding object and the guide wires are on the photos |
-| Two sheets of paper (reminder, line sheet) | our own drawings. A sheet at the place of the reminder is on the photo of the B 81500; the line sheet on the document box is an addition. Its times are left blank |
+| Document rest and left panel | left empty: the game does not use sheets of paper, and they hide the desk. The photo of the B 81500 shows a reminder on the left panel |
 | Angles of the handles and switches | estimated, order of the positions read on the stickers |
 | Cabinet controls | **read on the photo of the B 81500 cabinet** (DSCI0035): round push breakers in rows, black knobs with red seals, one white button. **Estimated**: which breaker is where; the short names Q-BA, ECL, CVS, OND 1, OND 2, COMP, COMP AUX, FEM, SABL, KVB, RS, VACMA, PORTES (ours, on the second row); the 6 mm a tripped breaker comes out; which knob is turned by the game |
 | Lever box controls | prepare is the key switch, the only control under the name BATTERIE (no lever stands there). ENCL DJ, our name, is a lever in the place of a blank plate. Which switch does what is **estimated** |

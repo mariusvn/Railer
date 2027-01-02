@@ -7,8 +7,8 @@ from ..z27500 import detail_shapes
 from ..z27500.detail_shapes import roundness, swept
 
 
-def bent_tube(mesh, material, corners, radius, bend=50, sides=10):
-    steps = 2 if detail_shapes.is_coarse else 3 if detail_shapes.is_lean else 5
+def bent_tube(mesh, material, corners, radius, bend=50, sides=10, fine_steps=None):
+    steps = 2 if detail_shapes.is_coarse else fine_steps or (3 if detail_shapes.is_lean else 5)
     path = [tuple(corners[0])]
     for before, corner, after in zip(corners, corners[1:], corners[2:]):
         first, second = unit(subtract(before, corner)), unit(subtract(after, corner))

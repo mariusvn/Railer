@@ -3,10 +3,12 @@
 use std::path::{Path as FilePath, PathBuf};
 
 use railer_sim::contracts::{ContractBook, ContractId, ContractKind, usual_tracks};
+use railer_sim::economy;
 use railer_sim::format::read_file;
 use railer_sim::format::track::{SegmentId, TrackFile};
-use railer_sim::format::vehicle::VehicleFile;
+use railer_sim::format::vehicle::{VehicleFile, WagonLoad};
 use railer_sim::format::yard::{Siding, YardFile};
+use railer_sim::goods::Goods;
 use railer_sim::load_condition::{LossCause, side_force};
 use railer_sim::track::{Direction, Path, Track, TrackPosition};
 use railer_sim::train::{DrivenBy, Handling, StartState, Train, TrainId, TrainStart};
@@ -56,10 +58,25 @@ struct Game {
 impl Game {
     /// A contract to move the four wagons of the first depot track, the locomotive coupled to them.
     fn coupled() -> Self {
+        Self::coupled_with(None, true)
+    }
+
+    fn coupled_with(goods: Option<Goods>, stays_in_the_yard: bool) -> Self {
         let track_file: TrackFile = read_file(&content("routes/test_yard/track.ron")).unwrap();
         let mut world = World::new(Track::new(&track_file).unwrap());
-        let yard: YardFile = read_file(&content("routes/test_yard/yard.ron")).unwrap();
-        let (locomotive, wagon) = (vehicle("bb26000"), vehicle("eaos_wagon"));
+        let mut yard: YardFile = read_file(&content("routes/test_yard/yard.ron")).unwrap();
+        if !stays_in_the_yard {
+            for siding in &mut yard.sidings[1..] {
+                siding.name = format!("Elsewhere {}", siding.id.0);
+            }
+        }
+        let (locomotive, mut wagon) = (vehicle("bb26000"), vehicle("eaos_wagon"));
+        wagon.loads.push(WagonLoad {
+            goods: Goods::Fruit,
+            kilograms: 30_000.0,
+            nodes: Vec::new(),
+        });
+        wagon.goods = goods;
         let entry = &yard.standing_trains[0];
         let depot = yard.sidings.iter().find(|s| s.id == entry.siding).unwrap();
         let rear = depot.start_distance + entry.distance;
@@ -74,7 +91,7 @@ impl Game {
         world.trains.insert(PLAYER, loco);
 
         let mut book = ContractBook::default();
-        let offers = book.offers(&world, Some(&yard), None, Some(PLAYER), None);
+        let offers = book.offers(&world, Some(&yard), None, Some(PLAYER));
         let offer = offers.first().unwrap();
         let ContractKind::Freight { to, ref wagons, .. } = offer.kind else {
             panic!("not a freight contract");
@@ -101,7 +118,8 @@ impl Game {
 
     fn follow(&mut self, steps: usize) {
         for _ in 0..steps {
-            self.book.follow(&self.world, Some(PLAYER));
+            self.book
+                .follow(&self.world, Some(&self.yard), Some(PLAYER));
         }
     }
 
@@ -114,6 +132,27 @@ impl Game {
 
     fn condition(&self) -> f64 {
         self.book.accepted[0].condition.share
+    }
+
+    fn bring_and_uncouple(&mut self) {
+        let only_there = YardFile {
+            version: 1,
+            sidings: vec![self.to.clone()],
+            standing_trains: Vec::new(),
+        };
+        let length = self.world.trains[&PLAYER].length();
+        let (siding, front) = self
+            .world
+            .free_place_ignoring(&only_there, length, false, &[PLAYER])
+            .unwrap();
+        self.world.relocate_train(PLAYER, &siding, front).unwrap();
+        let vehicles = &self.world.trains[&PLAYER].vehicles;
+        let after = if vehicles[0].cabs.is_empty() {
+            vehicles.len() - 2
+        } else {
+            0
+        };
+        self.world.uncouple(PLAYER, after, LEFT).unwrap();
     }
 }
 
@@ -128,27 +167,10 @@ fn wagons_are_brought_uncoupled_and_paid() {
         "{missing:?}"
     );
 
-    let only_there = YardFile {
-        version: 1,
-        sidings: vec![game.to.clone()],
-        standing_trains: Vec::new(),
-    };
-    let length = game.world.trains[&PLAYER].length();
-    let (siding, front) = game
-        .world
-        .free_place_ignoring(&only_there, length, false, &[PLAYER])
-        .unwrap();
-    game.world.relocate_train(PLAYER, &siding, front).unwrap();
-    let vehicles = &game.world.trains[&PLAYER].vehicles;
-    let after = if vehicles[0].cabs.is_empty() {
-        vehicles.len() - 2
-    } else {
-        0
-    };
-    game.world.uncouple(PLAYER, after, LEFT).unwrap();
+    game.bring_and_uncouple();
     game.follow(100);
     game.book
-        .hand_in(&game.world, Some(&game.yard), Some(PLAYER), game.id)
+        .hand_in(&mut game.world, Some(&game.yard), Some(PLAYER), game.id)
         .unwrap();
     let done = &game.book.done[0];
     assert_eq!((done.condition.share, done.total), (1.0, 120.0));
@@ -221,6 +243,74 @@ fn each_cause_damages_the_load_and_pay_keeps_a_tenth() {
 
     game.book.complete(&game.world, game.id);
     assert_eq!(game.book.done[0].total, 12.0);
+}
+
+#[test]
+fn goods_have_one_weakness_and_change_where_they_arrive() {
+    let mut game = Game::coupled_with(Some(Goods::Fruit), false);
+    game.world.events.clear();
+    assert!(game.book.accepted[0].title.contains("of fruit to"));
+    let empty_price = economy::freight_price(game.book.accepted[0].metres, 4, None);
+    assert!((game.book.accepted[0].price / empty_price - 2.5).abs() < 1e-9);
+
+    // Sturdy against the brakes, and nothing spoils in a yard.
+    game.set(10.0, 3.6);
+    game.follow(250);
+    assert!((game.condition() - 0.975).abs() < 1e-9);
+    game.set(0.0, 5.0);
+    game.follow(18_500);
+    assert!((game.condition() - 0.975).abs() < 1e-9);
+    let line = Siding {
+        segment: SegmentId(238),
+        start_distance: 0.0,
+        end_distance: 2000.0,
+        ..game.to.clone()
+    };
+    game.world.relocate_train(PLAYER, &line, 1000.0).unwrap();
+    game.follow(18_500);
+    assert!((game.condition() - 0.965).abs() < 1e-9);
+
+    let carried = |game: &Game| {
+        let train = &game.world.trains[&LEFT];
+        let wagons = train.vehicles.iter().filter(|v| v.cabs.is_empty());
+        let mut loads: Vec<_> = wagons.map(|v| (v.goods(), v.mass_kilograms)).collect();
+        loads.dedup();
+        assert_eq!(loads.len(), 1, "{loads:?}");
+        loads[0]
+    };
+    for goods in [Some(Goods::Fruit), None] {
+        let mut game = Game::coupled_with(goods, false);
+        game.bring_and_uncouple();
+        game.book
+            .hand_in(&mut game.world, Some(&game.yard), Some(PLAYER), game.id)
+            .unwrap();
+        let (next, kilograms) = carried(&game);
+        assert_eq!(next.is_none(), goods.is_some());
+        assert_eq!(kilograms > 22_000.0, next.is_some());
+    }
+}
+
+#[test]
+fn a_loaded_wagon_brakes_harder() {
+    let track_file: TrackFile = read_file(&content("routes/test_yard/track.ron")).unwrap();
+    let mut world = World::new(Track::new(&track_file).unwrap());
+    let empty = vehicle("eaos_wagon");
+    let mut loaded = empty.clone();
+    loaded.goods = Some(Goods::Scrap);
+    let rake = train_on(&world, SegmentId(238), 700.0, &[&empty, &loaded]);
+    world.add_standing_train(RAKE, rake);
+    for _ in 0..3000 {
+        world.step();
+    }
+    let [empty_force, loaded_force] = [0, 1].map(|index| {
+        let vehicle = &world.trains[&RAKE].vehicles[index];
+        vehicle.braking_force - 15.0 * vehicle.mass_kilograms / 1000.0
+    });
+    let factor = loaded_force / empty_force;
+    assert!(
+        (factor - loaded.loaded_brake_factor).abs() < 0.05,
+        "{factor}"
+    );
 }
 
 /// Who respects the limits never damages anything in a curve.

@@ -4,16 +4,20 @@
 use anyhow::{Context, bail, ensure};
 use railer_sim::format::track::Side;
 use railer_sim::train::{BrakeHandle, CabLamp, DoorState, HornTone, Reverser, Train, WiperSpeed};
-use railer_train::names::values;
+use railer_train::names::{controls as control_names, values};
 use railer_train::{ControlKind, Value, ValueKind, VehicleDeclaration};
 use serde::{Deserialize, Serialize};
 
 use super::one_decimal;
-use crate::driving::{ControlChange, HornChange};
+use crate::driving::{
+    ControlChange, HornChange, SET_SPEED_STEP, has_direct_brake_on_power_lever, has_staying_handle,
+};
 use railer_play::actions::Action;
 
 /// Share of the travel of the power lever around its middle where it falls into its zero notch.
 const ZERO_NOTCH: f64 = 0.02;
+/// Written on what moves but does nothing.
+const INOPERATIVE: &str = "Inop";
 /// Metres per second, from which the lamp lights. Estimated.
 const LIT_WHEEL_SLIP: f64 = 0.3;
 
@@ -58,8 +62,33 @@ pub enum PartFunction {
     KvbPassLamp,
     InformationScreen,
     KvbScreen,
+    /// Of a clock of 12 hours, from the time of day.
+    ClockHours,
+    ClockMinutes,
+    ClockSeconds,
+    /// A screen with the speed in large digits.
+    DigitalSpeed,
+    /// While held, every lamp of the cab is lit.
+    LampTest,
+    /// A switch, button or knob without any effect on the train. Without a title when nobody knows
+    /// what the real one is for.
+    Unused {
+        #[serde(default)]
+        title: String,
+        #[serde(default = "two_places")]
+        places: u32,
+    },
+    /// One key for a step up or down of the set speed.
+    SetSpeedUp,
+    SetSpeedDown,
     /// A control that the train declares.
     Control(String),
+    /// A button or a switch for a single place of a control that has several: on when the control is
+    /// there, and back to its first place when it is used again.
+    ControlAt {
+        name: String,
+        place: u32,
+    },
     /// A value that the train declares.
     Value(String),
 }
@@ -104,7 +133,11 @@ impl PartFunction {
             | Self::LineBreaker
             | Self::Headlights
             | Self::Wipers
-            | Self::CabLight => PartKind::Button,
+            | Self::CabLight
+            | Self::LampTest
+            | Self::SetSpeedUp
+            | Self::SetSpeedDown
+            | Self::Unused { .. } => PartKind::Button,
             Self::Speed
             | Self::SetSpeed
             | Self::MainReservoirPressure
@@ -112,7 +145,10 @@ impl PartFunction {
             | Self::EqualisingReservoirPressure
             | Self::BrakeCylinderPressure
             | Self::LineVoltage
-            | Self::Effort => PartKind::Gauge,
+            | Self::Effort
+            | Self::ClockHours
+            | Self::ClockMinutes
+            | Self::ClockSeconds => PartKind::Gauge,
             Self::DoorsLamp
             | Self::LineBreakerLamp
             | Self::EmergencyBrakeLamp
@@ -123,9 +159,9 @@ impl PartFunction {
             | Self::KvbGroundLamp
             | Self::KvbTrainLamp
             | Self::KvbPassLamp => PartKind::Lamp,
-            Self::InformationScreen | Self::KvbScreen => PartKind::Screen,
+            Self::InformationScreen | Self::KvbScreen | Self::DigitalSpeed => PartKind::Screen,
             // Only the train knows: see `BoundFunction`.
-            Self::Control(_) => PartKind::Button,
+            Self::Control(_) | Self::ControlAt { .. } => PartKind::Button,
             Self::Value(_) => PartKind::Gauge,
         }
     }
@@ -163,7 +199,16 @@ impl PartFunction {
             Self::PassClosedSignal | Self::KvbPassLamp => "Pass closed signal",
             Self::InformationScreen => "Information screen",
             Self::KvbScreen => "Speed control (KVB)",
-            Self::Control(name) | Self::Value(name) => name,
+            Self::ClockHours => "Clock, hours",
+            Self::ClockMinutes => "Clock, minutes",
+            Self::ClockSeconds => "Clock, seconds",
+            Self::DigitalSpeed => "Speed",
+            Self::LampTest => "Lamp test",
+            Self::SetSpeedUp => "Set speed, up",
+            Self::SetSpeedDown => "Set speed, down",
+            Self::Unused { title, .. } if title.is_empty() => INOPERATIVE,
+            Self::Unused { title, .. } => title,
+            Self::Control(name) | Self::ControlAt { name, .. } | Self::Value(name) => name,
         }
     }
 
@@ -199,6 +244,7 @@ impl PartFunction {
             },
             Self::Acknowledge => f64::from(is_held || controls.acknowledge),
             Self::PassClosedSignal => f64::from(is_held || controls.pass_closed_signal),
+            Self::LampTest | Self::SetSpeedUp | Self::SetSpeedDown => f64::from(is_held),
             _ => f64::from(self.is_on(train)),
         }
     }
@@ -268,8 +314,9 @@ impl PartFunction {
         }
     }
 
-    /// Shown by a gauge: km/h, bar, volts, and kN for the effort, negative with the electric brake.
-    pub fn value(&self, train: &Train) -> f64 {
+    /// Shown by a gauge: km/h, bar, volts, kN for the effort, negative with the electric brake, and
+    /// the hours, minutes or seconds of the clock, from the seconds since midnight.
+    pub fn value(&self, train: &Train, day_seconds: f64) -> f64 {
         let vehicle = train.leading_vehicle();
         let number = |name: &str| vehicle.number(name).unwrap_or(0.0);
         match self {
@@ -286,7 +333,11 @@ impl PartFunction {
                     - number(values::ELECTRIC_BRAKE_EFFORT_NEWTONS))
                     / 1000.0
             }
-            // There is no cruise control yet, and the other parts show no value.
+            Self::SetSpeed => number(values::SET_SPEED_KILOMETRES_PER_HOUR),
+            Self::ClockHours => (day_seconds / 3600.0).rem_euclid(12.0),
+            Self::ClockMinutes => (day_seconds / 60.0).rem_euclid(60.0),
+            Self::ClockSeconds => day_seconds.rem_euclid(60.0),
+            // The other parts show no value.
             _ => 0.0,
         }
     }
@@ -309,18 +360,24 @@ impl PartFunction {
                     "Zero".to_owned()
                 } else if controls.power > 0.0 {
                     format!("Traction {percentage:.0} %")
-                } else {
+                } else if train
+                    .leading_vehicle()
+                    .number(values::ELECTRIC_BRAKE_EFFORT_NEWTONS)
+                    .is_some()
+                {
                     format!("Electric brake {percentage:.0} %")
+                } else {
+                    format!("Direct brake {percentage:.0} %")
                 };
             }
-            Self::Speed => return format!("{:.0} km/h", self.value(train)),
-            Self::LineVoltage => return format!("{:.0} V", self.value(train)),
-            Self::Effort => return format!("{} kN", one_decimal(self.value(train))),
+            Self::Speed => return format!("{:.0} km/h", self.value(train, 0.0)),
+            Self::LineVoltage => return format!("{:.0} V", self.value(train, 0.0)),
+            Self::Effort => return format!("{} kN", one_decimal(self.value(train, 0.0))),
             Self::MainReservoirPressure
             | Self::BrakePipePressure
             | Self::EqualisingReservoirPressure
             | Self::BrakeCylinderPressure => {
-                return format!("{} bar", one_decimal(self.value(train)));
+                return format!("{} bar", one_decimal(self.value(train, 0.0)));
             }
             Self::BrakeLever => match controls.brake {
                 BrakeHandle::Release => "Release",
@@ -346,7 +403,9 @@ impl PartFunction {
             Self::Pantograph => "Lowered",
             Self::LineBreaker | Self::LineBreakerLamp if controls.line_breaker_closed => "Closed",
             Self::LineBreaker | Self::LineBreakerLamp => "Open",
-            Self::SetSpeed => "Not set",
+            Self::SetSpeed => return describe_set_speed(self.value(train, 0.0)),
+            Self::Unused { title, .. } if !title.is_empty() => INOPERATIVE,
+            Self::Unused { .. } => "",
             Self::Wipers => match controls.wipers {
                 WiperSpeed::Off => "Off",
                 WiperSpeed::Slow => "Slow",
@@ -367,6 +426,14 @@ impl PartFunction {
             | Self::PassClosedSignal
             | Self::InformationScreen
             | Self::KvbScreen
+            | Self::ClockHours
+            | Self::ClockMinutes
+            | Self::ClockSeconds
+            | Self::DigitalSpeed
+            | Self::LampTest
+            | Self::SetSpeedUp
+            | Self::SetSpeedDown
+            | Self::ControlAt { .. }
             | Self::Control(_)
             | Self::Value(_) => "",
         };
@@ -390,6 +457,8 @@ impl PartFunction {
             Self::Pantograph => PartUse::Press(Action::Pantograph),
             Self::Headlights => PartUse::Press(Action::Headlights),
             Self::Wipers => PartUse::Press(Action::Wipers),
+            Self::SetSpeedUp => PartUse::Press(Action::SetSpeedUp),
+            Self::SetSpeedDown => PartUse::Press(Action::SetSpeedDown),
             Self::LineBreaker => PartUse::Change(ControlChange {
                 line_breaker_closed: Some(!controls.line_breaker_closed),
                 ..Default::default()
@@ -466,7 +535,9 @@ impl PartFunction {
             Self::Acknowledge => PartUse::Change(acknowledge_change(false)),
             Self::PassClosedSignal => PartUse::Change(pass_change(false)),
             Self::BrakeLever
-                if was_moved && matches!(brake, BrakeHandle::Release | BrakeHandle::Apply) =>
+                if was_moved
+                    && !has_staying_handle(train)
+                    && matches!(brake, BrakeHandle::Release | BrakeHandle::Apply) =>
             {
                 PartUse::Change(ControlChange {
                     air_brake: Some(BrakeHandle::Hold),
@@ -494,6 +565,12 @@ enum Declared {
         name: String,
         title: String,
         kind: ControlKind,
+    },
+    /// See `PartFunction::ControlAt`.
+    Place {
+        name: String,
+        title: String,
+        place: f64,
     },
     Lamp {
         name: String,
@@ -534,6 +611,25 @@ impl BoundFunction {
                     name: name.clone(),
                     title: control.title.clone(),
                     kind: control.kind.clone(),
+                })
+            }
+            PartFunction::ControlAt { name, place } => {
+                let control = declaration
+                    .controls
+                    .iter()
+                    .find(|control| control.name == *name)
+                    .with_context(|| format!("represents: the train has no control {name}"))?;
+                let ControlKind::Switch { positions } = &control.kind else {
+                    bail!("represents: {name} is not a switch");
+                };
+                let position = positions
+                    .get(*place as usize)
+                    .filter(|_| *place > 0)
+                    .with_context(|| format!("represents: {name} has no place {place}"))?;
+                Some(Declared::Place {
+                    name: name.clone(),
+                    title: format!("{}, {position}", control.title),
+                    place: f64::from(*place),
                 })
             }
             PartFunction::Value(name) => {
@@ -584,16 +680,23 @@ impl BoundFunction {
                 ControlKind::Switch { positions } if positions.len() > 2 => PartKind::Lever,
                 ControlKind::Switch { .. } | ControlKind::Button => PartKind::Button,
             },
+            Some(Declared::Place { .. }) => PartKind::Button,
             Some(Declared::Lamp { .. }) => PartKind::Lamp,
             Some(Declared::Gauge { .. }) => PartKind::Gauge,
         }
     }
 
-    pub fn title(&self) -> &str {
+    pub fn title(&self, train: &Train) -> &str {
         match &self.declared {
+            None if self.represents == PartFunction::PowerLever
+                && has_direct_brake_on_power_lever(train) =>
+            {
+                "Power and direct brake"
+            }
             None => self.represents.title(),
             Some(
                 Declared::Control { title, .. }
+                | Declared::Place { title, .. }
                 | Declared::Lamp { title, .. }
                 | Declared::Gauge { title, .. },
             ) => title,
@@ -623,6 +726,7 @@ impl BoundFunction {
         match &self.declared {
             None => self.represents.is_on(train),
             Some(Declared::Control { .. }) => self.position(train, false) > 0.0,
+            Some(Declared::Place { name, place, .. }) => train.position(name) == Some(*place),
             Some(Declared::Lamp { name, .. }) => {
                 let vehicle = train.leading_vehicle();
                 vehicle.flag(name) || vehicle.lamp(name) != CabLamp::Off
@@ -641,9 +745,9 @@ impl BoundFunction {
         }
     }
 
-    pub fn value(&self, train: &Train) -> f64 {
+    pub fn value(&self, train: &Train, day_seconds: f64) -> f64 {
         match &self.declared {
-            None => self.represents.value(train),
+            None => self.represents.value(train, day_seconds),
             Some(Declared::Gauge { name, .. }) => {
                 train.leading_vehicle().number(name).unwrap_or(0.0)
             }
@@ -655,6 +759,9 @@ impl BoundFunction {
         match &self.declared {
             None => self.represents.describe(train),
             Some(Declared::Control { name, kind, .. }) => match kind {
+                ControlKind::Lever { .. } if name == control_names::SET_SPEED => {
+                    describe_set_speed(train.position(name).unwrap_or(0.0))
+                }
                 ControlKind::Lever { .. } => {
                     format!("{:.0} %", self.position(train, false) * 100.0)
                 }
@@ -667,9 +774,11 @@ impl BoundFunction {
                 }
                 ControlKind::Button => String::new(),
             },
-            Some(Declared::Lamp { .. }) => if self.is_on(train) { "On" } else { "Off" }.to_owned(),
+            Some(Declared::Lamp { .. } | Declared::Place { .. }) => {
+                if self.is_on(train) { "On" } else { "Off" }.to_owned()
+            }
             Some(Declared::Gauge { unit, .. }) => {
-                format!("{} {unit}", one_decimal(self.value(train)))
+                format!("{} {unit}", one_decimal(self.value(train, 0.0)))
             }
         }
     }
@@ -687,6 +796,9 @@ impl BoundFunction {
                 };
                 move_to(name, position)
             }
+            Some(Declared::Place { name, place, .. }) => {
+                move_to(name, if self.is_on(train) { 0.0 } else { *place })
+            }
             Some(_) => PartUse::Nothing,
         }
     }
@@ -696,7 +808,10 @@ impl BoundFunction {
             None => self.represents.drag(position),
             Some(Declared::Control { name, kind, .. }) => match kind {
                 ControlKind::Lever { lowest, highest } => {
-                    let target = lowest + position * (highest - lowest);
+                    let mut target = lowest + position * (highest - lowest);
+                    if name == control_names::SET_SPEED {
+                        target = (target / SET_SPEED_STEP).round() * SET_SPEED_STEP;
+                    }
                     move_to(name, target.clamp(*lowest, *highest))
                 }
                 ControlKind::Switch { positions } => {
@@ -715,6 +830,14 @@ impl BoundFunction {
                 kind: ControlKind::Switch { positions },
                 ..
             }) => (position * last_notch(positions)).round() / last_notch(positions),
+            Some(Declared::Control {
+                name,
+                kind: ControlKind::Lever { lowest, highest },
+                ..
+            }) if name == control_names::SET_SPEED => {
+                let count = set_speed_steps(*lowest, *highest);
+                (position * count).round() / count
+            }
             Some(_) => position,
         }
     }
@@ -726,6 +849,11 @@ impl BoundFunction {
                 kind: ControlKind::Switch { positions },
                 ..
             }) => last_notch(positions),
+            Some(Declared::Control {
+                name,
+                kind: ControlKind::Lever { lowest, highest },
+                ..
+            }) if name == control_names::SET_SPEED => set_speed_steps(*lowest, *highest),
             // A twentieth of the travel of a lever.
             Some(_) => 20.0,
         };
@@ -744,6 +872,23 @@ impl BoundFunction {
             Some(_) => PartUse::Nothing,
         }
     }
+}
+
+/// Never zero so that it can divide.
+fn set_speed_steps(lowest: f64, highest: f64) -> f64 {
+    ((highest - lowest) / SET_SPEED_STEP).max(1.0)
+}
+
+fn describe_set_speed(kilometres_per_hour: f64) -> String {
+    if kilometres_per_hour > 0.0 {
+        format!("{kilometres_per_hour:.0} km/h")
+    } else {
+        "Not set".to_owned()
+    }
+}
+
+fn two_places() -> u32 {
+    2
 }
 
 /// Of a switch, never zero so that it can divide.

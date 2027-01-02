@@ -1,0 +1,218 @@
+// Z 7300: docs/vehicles/z7300.md. Every level is estimated.
+// Copied into content-packs/sounds by generate.py.
+(
+    version: 1,
+    loops: [
+        // Rolling: about 30 log10(speed), as measured on real trains, in three layers.
+        (
+            file: "generic/rolling_low.wav",
+            place: EachBogie,
+            volume_decibels: 0,
+            level: [(signal: Speed, points: [(0.5, -60), (3, -40), (10, -26), (30, -12), (55, -6), (80, -7), (120, -12)])],
+            pitch: (signal: Speed, points: [(0, 0.7), (60, 1.1), (160, 1.3)]),
+        ),
+        (
+            file: "generic/rolling_medium.wav",
+            place: EachBogie,
+            volume_decibels: 2,
+            level: [(signal: Speed, points: [(18, -60), (30, -24), (55, -9), (90, -2), (130, -1), (160, -2)])],
+            pitch: (signal: Speed, points: [(30, 0.8), (90, 1), (160, 1.25)]),
+        ),
+        (
+            file: "generic/rolling_high.wav",
+            place: EachBogie,
+            volume_decibels: 2,
+            level: [(signal: Speed, points: [(50, -60), (75, -20), (100, -8), (130, -1), (160, 3), (320, 10)])],
+            pitch: (signal: Speed, points: [(60, 0.85), (160, 1.1), (320, 1.35)]),
+        ),
+        // From a radius of about 400 m, loudest at 200 m.
+        (
+            file: "generic/flange_squeal.wav",
+            place: EachBogie,
+            volume_decibels: -6,
+            level: [
+                (signal: Curvature, points: [(2.4, -60), (3, -18), (5, 0)]),
+                (signal: Speed, points: [(4, -60), (12, -10), (40, 0), (80, -8), (120, -24)]),
+            ],
+            pitch: (signal: Speed, points: [(10, 0.94), (80, 1.05)]),
+        ),
+        (
+            file: "generic/brake_rub.wav",
+            place: EachBogie,
+            volume_decibels: -4,
+            level: [
+                (signal: CylinderBar, points: [(0.15, -60), (0.5, -16), (2, -4), (3.8, 0)]),
+                (signal: Speed, points: [(0.3, -60), (2, -18), (20, -8), (80, 0)]),
+            ],
+            pitch: (signal: Speed, points: [(0, 0.6), (30, 0.9), (120, 1.2)]),
+        ),
+        // The last metres before the stop.
+        (
+            file: "generic/brake_squeal.wav",
+            place: EachBogie,
+            volume_decibels: 0,
+            level: [
+                (signal: CylinderBar, points: [(0.3, -60), (0.8, -14), (2, 0)]),
+                (signal: Speed, points: [(0.2, -60), (0.8, -8), (3, 0), (8, -8), (16, -60)]),
+            ],
+            pitch: (signal: Speed, points: [(0, 0.93), (6, 1), (16, 1.04)]),
+        ),
+        (
+            file: "generic/air_fill.wav",
+            place: EachBogie,
+            volume_decibels: -12,
+            level: [(signal: CylinderFilling, points: [(0.02, -60), (0.15, -14), (0.9, 0)])],
+        ),
+        (
+            file: "generic/air_exhaust.wav",
+            place: EachBogie,
+            volume_decibels: -10,
+            level: [(signal: CylinderVenting, points: [(0.01, -60), (0.08, -14), (0.25, -4), (1, 0)])],
+        ),
+
+        // The motors cool themselves: no blower.
+        (
+            file: "z7300/motor.wav",
+            place: Bogies([0, 1]),
+            volume_decibels: 0,
+            level: [
+                (signal: Speed, points: [(0.5, -60), (3, -12), (10, -1), (28, 0), (50, -8), (75, -20), (95, -60)]),
+                (signal: MotorEffort, points: [(0, -16), (0.1, -8), (1, 0)]),
+            ],
+            pitch: (signal: Speed, points: [(1.08, 0.06), (72, 4)]),
+        ),
+        (
+            file: "z27500/auxiliaries.wav",
+            place: Body,
+            volume_decibels: -10,
+            level: [
+                (signal: Powered, points: [(0, -60), (1, 0)]),
+            ],
+            pitch: (signal: Speed, points: [(0, 0.8)]),
+        ),
+        // The gears are those of the Z 27500, at the pitch of this one (estimated).
+        (
+            file: "z27500/gear.wav",
+            place: Bogies([0, 1]),
+            volume_decibels: -4,
+            level: [
+                (signal: Speed, points: [(20, -60), (45, -16), (80, -5), (120, 0), (200, 2)]),
+                (signal: MotorEffort, points: [(0, -9), (1, 0)]),
+            ],
+            pitch: (signal: Speed, points: [(8, 0.08), (200, 2)]),
+        ),
+        (
+            file: "z27500/gear_fast.wav",
+            place: Bogies([0, 1]),
+            volume_decibels: -7,
+            level: [
+                (signal: Speed, points: [(10, -60), (30, -12), (60, -1), (100, -8), (160, -16)]),
+                (signal: MotorEffort, points: [(0, -14), (0.3, -4), (1, 0)]),
+            ],
+            pitch: (signal: Speed, points: [(8, 0.08), (200, 2)]),
+        ),
+        (
+            file: "z27500/compressor.wav",
+            place: Body,
+            volume_decibels: 0,
+            level: [
+                (signal: Compressor, points: [(0, -60), (1, 0)]),
+            ],
+            pitch: (signal: Speed, points: [(0, 1.1)]),
+        ),
+
+        (
+            file: "z27500/cab_rumble.wav",
+            place: InsideCab,
+            volume_decibels: -4,
+            level: [(signal: Speed, points: [(1, -60), (5, -30), (30, -14), (80, -5), (160, 2)])],
+            pitch: (signal: Speed, points: [(0, 0.7), (100, 1), (200, 1.2)]),
+        ),
+        (
+            file: "z27500/cab_wind.wav",
+            place: InsideCab,
+            volume_decibels: -6,
+            level: [(signal: Speed, points: [(35, -60), (60, -26), (100, -12), (160, 0)])],
+            pitch: (signal: Speed, points: [(40, 0.8), (160, 1.15)]),
+        ),
+        (
+            file: "z27500/cab_ventilation.wav",
+            place: CabEquipment,
+            volume_decibels: -16,
+            level: [(signal: Powered, points: [(0, -60), (1, 0)])],
+        ),
+        // The driver's brake valve empties the brake pipe under the desk.
+        (
+            file: "generic/air_exhaust.wav",
+            place: CabEquipment,
+            volume_decibels: -14,
+            level: [(signal: PipeVenting, points: [(0.03, -60), (0.2, -6), (1, 0)])],
+            pitch: (signal: PipeVenting, points: [(0, 0.8), (1, 1)]),
+        ),
+        (
+            file: "z27500/speed_control_alarm.wav",
+            place: CabEquipment,
+            volume_decibels: 4,
+            level: [(signal: SpeedAlarm, points: [(0, -60), (1, 0)])],
+        ),
+        (
+            file: "z27500/speed_control_emergency.wav",
+            place: CabEquipment,
+            volume_decibels: 4,
+            level: [(signal: SpeedControlBraking, points: [(0, -60), (1, 0)])],
+        ),
+        (
+            file: "z27500/vigilance_tone.wav",
+            place: CabEquipment,
+            volume_decibels: -8,
+            level: [(signal: Value("vigilance_lamp"), points: [(0, -60), (1, 0)])],
+        ),
+        (
+            file: "z27500/sanding.wav",
+            place: Bogies([0]),
+            volume_decibels: -6,
+            level: [(signal: Value("sanding_active"), points: [(0, -60), (1, 0)])],
+        ),
+        (
+            file: "z27500/horn_low.wav",
+            place: TrainFront,
+            volume_decibels: 14,
+            level: [(signal: HornLow, points: [(0, -60), (1, 0)])],
+        ),
+        (
+            file: "z27500/horn_high.wav",
+            place: TrainFront,
+            volume_decibels: 14,
+            level: [(signal: HornHigh, points: [(0, -60), (1, 0)])],
+        ),
+    ],
+    one_shots: [
+        (
+            event: Joint,
+            file: "generic/joint.wav",
+            volume_decibels: -2,
+            level: [(signal: Speed, points: [(0.5, -36), (10, -20), (40, -9), (100, 0), (160, 4)])],
+        ),
+        (
+            event: Switch,
+            file: "generic/switch.wav",
+            volume_decibels: 1,
+            level: [(signal: Speed, points: [(0.5, -36), (10, -20), (40, -9), (100, 0), (160, 4)])],
+        ),
+        (event: DoorsOpen, file: "z27500/door_open.wav", volume_decibels: 0),
+        (event: DoorsClose, file: "z27500/door_close.wav", volume_decibels: 0),
+        (event: DoorsLock, file: "z27500/door_lock.wav", volume_decibels: -4),
+        // Each step of the resistors, of the field and of the brake.
+        (event: ValueStep("traction_notch"), file: "z7300/notch.wav", volume_decibels: -2),
+        (event: ValueStep("field_notch"), file: "z7300/notch.wav", volume_decibels: -2),
+        (event: ValueStep("brake_notch"), file: "z7300/notch.wav", volume_decibels: -2),
+        (event: PantographRaise, file: "z27500/pantograph_raise.wav", volume_decibels: 4),
+        (event: PantographLower, file: "z27500/pantograph_lower.wav", volume_decibels: 4),
+        (event: LineBreaker, file: "z27500/line_breaker.wav", volume_decibels: 4),
+        (event: EmergencyVent, file: "generic/emergency_vent.wav", volume_decibels: 6),
+        (event: SignalRepetition, file: "z27500/signal_repetition.wav", volume_decibels: -10),
+        (event: SpeedControlBeep, file: "z27500/speed_control_beep.wav", volume_decibels: -14),
+        (event: CompressorStop, file: "z27500/compressor_stop.wav", volume_decibels: -2),
+        (event: Coupling, file: "generic/coupling.wav", volume_decibels: 4),
+    ],
+)

@@ -21,10 +21,23 @@ pub struct CabFile {
     /// from there to the front, and hides the windows from what is below it.
     #[serde(default)]
     pub desk_edge: Option<Vec3>,
+    /// For a cab with a second driving post, which looks towards the rear: used when the rear end
+    /// leads, and the cab then never turns around. In the same axes.
+    #[serde(default)]
+    pub rear_post: Option<RearPost>,
     /// Nodes of the vehicle model left out in the cab view, with all they carry but the wipers.
     #[serde(default)]
     pub hidden_exterior_nodes: Vec<String>,
     pub parts: Vec<PartSettings>,
+}
+
+/// See `eye_point` and `desk_edge` of `CabFile`.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RearPost {
+    pub eye_point: Vec3,
+    #[serde(default)]
+    pub desk_edge: Option<Vec3>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -83,6 +96,12 @@ impl ContentFile for CabFile {
             self.desk_edge.is_none_or(Vec3::is_finite),
             "desk_edge: expected finite numbers"
         );
+        ensure!(
+            self.rear_post.is_none_or(|post| {
+                post.eye_point.is_finite() && post.desk_edge.is_none_or(Vec3::is_finite)
+            }),
+            "rear_post: expected finite numbers"
+        );
         for (index, part) in self.parts.iter().enumerate() {
             part.validate()
                 .and_then(|()| {
@@ -103,6 +122,9 @@ impl ContentFile for CabFile {
 impl PartSettings {
     fn validate(&self) -> anyhow::Result<()> {
         self.movement.validate().context("movement")?;
+        if let PartFunction::Unused { places, .. } = self.represents {
+            ensure!(places >= 2, "represents: places: expected 2 or more");
+        }
         let is_moving_gauge =
             self.represents.kind() == PartKind::Gauge && !matches!(self.movement, Movement::None);
         // What a declared value needs depends on its train: checked when the cab is loaded.

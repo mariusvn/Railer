@@ -5,11 +5,10 @@ import math
 from shapely.geometry import Polygon
 
 from ..shared.facets import FacetMesh
-from ..z27500.cab_shapes import at_height, bezel, cap, collar, disc, gauge, inset, plate, rounded, screw, square_frame, stack
-from ..z27500.detail_shapes import spindle, tube
-from .cab_controls import direct_brake, flap, lens, on
+from ..z27500.cab_shapes import at_height, bezel, collar, disc, gauge, inset, plate, rounded, screw, square_frame, stack
+from .cab_controls import on
 from .cab_frame import *
-from .cab_prints import PRINTS
+from .cab_prints import ON_PARTS, PRINTS
 from .sheets import Sheet
 
 GREY, DARK, EDGE = "desk_blue_grey", "fascia_dark", "dash_edge"
@@ -135,7 +134,7 @@ def console(mesh, level):
         stack(shoulder, GREY, rings)
         shoulder.polygon(GREY, rings[-1])
     mesh.add(on("console", shoulder))
-    # Lid: a wedge with a black tray, a sheet of paper under its frame.
+    # Lid: a wedge with an empty black tray.
     lid = PANELS["lid"]
     outline = [(-108, -132), (108, -132), (92, 132), (-92, 132)]
     foot = [PANELS["console"].place(*PANELS["console"].onto(lid.place(u, v, 0)), 4) for u, v in [(-112, -132), (112, -132), (94, 134), (-94, 134)]]
@@ -145,10 +144,8 @@ def console(mesh, level):
     sheet = FacetMesh()
     plate(sheet, "satin_plastic", 214, 262, 5, 0, 6, steps=2)
     if level == 0:
-        plate(sheet, "cab_paper", 188, 240, 1, 6, 8.6, 0, 6, 1)
         for u, v in ((-100, -122), (100, -122), (-100, 122), (100, 122)):
             screw(sheet, u, v, 6, 3.4)
-        sheet.box("chrome", (-34, 34), (118, 128), (6, 17))
     mesh.add(on("lid", sheet))
     strip = FacetMesh()
     plate(strip, "satin_plastic", 186, 38, 3, -4, 1.4, steps=2)
@@ -156,16 +153,11 @@ def console(mesh, level):
     holes = FacetMesh()
     for u, v in ((124, 10), (118, -72)):
         collar(holes, "joint_shadow", u, v, [(6.6, 31), (6.6, 28), (6.2, 27.4)], 24)
-    # Curved lever of the electric brake, on the right: fixed, the wheel already does it.
     mesh.add(on("console", holes))
     if level:
         return
     handle = FacetMesh()
-    tube(handle, "gloss_plastic", [(150, -96, -22), (196, -128, -28), (232, -128, -20), (252, -114, 4)], 9, 12, 5)
-    spindle(handle, "black_steel", (248, -116, 0), (300, -92, 30), [(0, 13), (8, 17), (30, 21), (46, 23), (54, 20), (58, 12)], 24)
-    spindle(handle, "chrome", (248, -116, 0), (300, -92, 30), [(56, 14), (60, 14)], 24)
     plate(handle, "joint_shadow", 96, 12, 5, 5, 5.4, 120, -118, 2)
-    spindle(handle, "gloss_plastic", (166, -26, -26), (238, -38, -26), [(0, 7), (22, 6.5), (28, 9), (54, 14), (62, 14), (66, 10)], 18)
     mesh.add(on("console", handle))
 
 
@@ -174,15 +166,13 @@ def fittings(mesh, level):
     parts = {name: FacetMesh() for name in ("speaker_left", "gauges", "kvb", "speed", "switches", "speaker_right", "low_left", "low_right")}
     items = {item.name: item for item in PRINTS}
     square_frame(parts["speaker_left"], 0, 112, 98, 98, 76, 76, 13, 4, "instrument_black", level, 4, glass=level == 0)
-    for u, material in ((-30, "button_white"), (30, "lens_amber")):
-        fixed(parts["speaker_left"], u, 46, material, level)
+    # Here and below, the buttons, tumblers, lamps and levers are parts of their own: see cab_small_parts.py.
+    for u in (-30, 30):
+        bezel(parts["speaker_left"], u, 46, level, 17, 11.5)
     for name, (_, _, radius) in GAUGES.items():
         gauge(parts["gauges"], items[f"gauge_{name}"], radius, level)
-    for u, material in ((-84, "gloss_plastic"), (28, "lens_amber"), (82, "lens_white")):
-        fixed(parts["gauges"], u, 28, material, level)
-    bezel(parts["gauges"], -28, 28, level)
-    if level == 0:
-        parts["gauges"].add(turned_switch().moved(-28, 28))
+    for u in (-84, -28, 28, 82):
+        bezel(parts["gauges"], u, 32, level, 17, 11.5)
     # Indicator box and KVB, one above the other in the same dark housing.
     square_frame(parts["kvb"], *INDICATORS, 206, 108, 190, 94, 14, 7, "instrument_black", level, 5)
     plate(parts["kvb"], "instrument_black", 204, 126, 4, 0, 3.6, 0, 72, 2)
@@ -191,28 +181,15 @@ def fittings(mesh, level):
             screw(parts["kvb"], u, v, 5, 3.8)
         x, y = KVB[0] + KVB_SIGNAL[0], KVB[1] + KVB_SIGNAL[1]
         collar(parts["kvb"], "satin_plastic", x, y, [(4, 19), (24, 18), (30, 16.6), (30, 14), (9, 11.4)], 32)
-        for name, u in KVB_BUTTONS.items():
-            parts["kvb"].box("kvb_cap", (KVB[0] + u - 7.6, KVB[0] + u + 7.6), (KVB[1] + KVB_ROW - 7.6, KVB[1] + KVB_ROW + 7.6), (4, 11.3 if name != "FC" else 5), without=("bottom",))
+        for u in KVB_BUTTONS.values():
+            parts["kvb"].box("kvb_cap", (KVB[0] + u - 7.6, KVB[0] + u + 7.6), (KVB[1] + KVB_ROW - 7.6, KVB[1] + KVB_ROW + 7.6), (4, 5), without=("bottom",))
         plate(parts["kvb"], "satin_plastic", 86, 24, 3, 4, 6.4, KVB[0] - 27.5, KVB[1] + 18, 2)
     speed_box(parts["speed"], level)
     switches(parts["switches"], items, level)
-    fixed(parts["speaker_right"], 24, 66, "button_white", level, 14, 12)
+    bezel(parts["speaker_right"], 24, 66, level, 20, 14.5)
     low_boxes(parts, items, level)
     for name, part in parts.items():
         mesh.add(on(name, part))
-
-
-def fixed(mesh, u, v, material, level, radius=11, height=8):
-    bezel(mesh, u, v, level, radius + 6, radius + 0.5)
-    mesh.add((lens(material, radius, height) if material.startswith("lens") else cap(material, level, radius, height)).moved(u, v))
-
-
-def turned_switch():
-    mesh = FacetMesh()
-    collar(mesh, "gloss_plastic", 0, 0, [(4, 11), (12, 10), (13, 8)], 20)
-    disc(mesh, "gloss_plastic", 0, 0, 13, 8, 20)
-    mesh.box("gloss_plastic", (-5, 5), (-19, 6), (10, 22))
-    return mesh
 
 
 def speed_box(mesh, level):
@@ -236,11 +213,9 @@ def switches(mesh, items, level):
     for index in range(5):
         u = -92 + index * 32
         plate(mesh, "satin_plastic", 24, 34, 2, 0, 1.6, u, 132, 1)
-        mesh.add(flap(up=index % 2 == 0).moved(u, 132, 1))
     for index in range(3):
         u = -28 + index * 32
         plate(mesh, "satin_plastic", 24, 34, 2, 0, 1.6, u, 52, 1)
-        mesh.add(flap(up=index != 1).moved(u, 52, 1))
     for u in (-92, -60):
         plate(mesh, "fascia_plate", 24, 34, 2, 0, 1.4, u, 52, 1)
 
@@ -266,38 +241,30 @@ def low_boxes(parts, items, level):
         u = -126 + index * 33
         if level == 0:
             plate(left, "switch_plate", 27, 40, 2, 0, 2, u, 66, 1)
-            if index not in (0, 4):
-                left.add(flap(up=index % 3 != 1).moved(u, 66, 2))
-    for v, material in ((92, "gloss_plastic"), (16, "gloss_plastic"), (-60, "button_red")):
-        fixed(left, 134, v, material, level, 14, 11)
-    for v in (4, -66):
-        collar(left, "switch_plastic", -62, v, [(1, 15), (14, 14), (16, 12)], 28)
-        disc(left, "switch_plastic", -62, v, 16, 12, 28)
-        left.box("needle_white", (-63, -61), (v, v + 11), (16, 16.4), without=("bottom",))
+    for v in (92, 16, -60):
+        bezel(left, 134, v, level, 20, 14.5)
     if level == 0:
         plate(left, "fascia_plate", 96, 112, 7, 0, 3, 34, -40, 3)
-        for u, v, material in ((14, -18, "button_red"), (58, -26, "button_green")):
+        for u, v in ((14, -18), (58, -26)):
             plate(left, "switch_plastic", 30, 34, 3, 3, 10, u, v, 2)
-            plate(left, material, 25, 29, 3, 10, 14, u, v, 2)
-        fixed(left, 26, -70, "satin_plastic", 0, 12, 9)
-    collar(right, "gloss_plastic", -72, 14, [(1.2, 17), (16, 16), (18, 14)], 32)
-    disc(right, "button_white", -72, 14, 18, 14, 32)
-    fixed(right, -140, 72, "button_white", level, 14, 11)
+        bezel(left, 26, -70, 0, 18, 12.5)
+    bezel(right, -140, 72, level, 20, 14.5)
     if level == 0:
         plate(right, "fascia_plate", 156, 84, 5, 0, 2.6, 62, 22, 3)
-        collar(right, "button_red", 116, 36, [(3, 21), (12, 20), (15, 17), (13, 13)], 28)
-        disc(right, "button_white", 116, 36, 12, 13, 28)
 
 
 def on_table(mesh, level):
     """Plates and fixed handles that stand on the desk."""
-    mesh.add(direct_brake().moved(1010, -7252, DESK + 2))
     flat = FacetMesh()
     # Rosette of the emergency button, then the base of the horn.
     collar(flat, "brushed_steel", -1118, 7196, [(0, 46), (4, 46), (6, 43), (6, 24)], 40)
-    collar(flat, "black_steel", -128, 7430, [(0, 32), (4, 32), (9, 26), (12, 22)], 32)
-    bezel(flat, -830, 7560, level, 20, 14.5)
-    flat.add(cap("button_green", level, 14, 10).moved(-830, 7560))
+    collar(flat, "black_steel", -128, 7430, [(0, 32), (4, 32), (9, 26), (12, 22), (12, 18), (4, 17.8)], 32)
+    # Feet of both brake levers: they do not tilt with them.
+    collar(flat, "chrome", -893, 7436, [(2, 24), (6, 24), (10, 21.6), (12, 20.8), (12, 20), (5, 19.8)], 36)
+    collar(flat, "chrome", -1010, 7322, [(2, 30), (7, 30), (13, 24.4), (16, 23), (16, 22), (6, 21.8)], 36)
+    for u, v, w, radius in ((-128, 7430, 4, 17.8), (-893, 7436, 5, 19.8), (-1010, 7322, 6, 21.8)):
+        disc(flat, "joint_shadow", u, v, w, radius, 24)
+    bezel(flat, -905, 7560, level, 20, 14.5)
     bezel(flat, -188, 7300, level, 23, 17.5)
     mesh.add(flat.mapped(lambda p: (-p[0], 70 - p[1], DESK + p[2])))
     if level == 0:
@@ -314,7 +281,7 @@ def on_table(mesh, level):
 def printed(mesh, level):
     """Every printed face, with the edge of the plate that carries it."""
     for item in PRINTS:
-        if level and item.name.startswith("label"):
+        if item.name in ON_PARTS or level and item.name.startswith("label"):
             continue
         sheet = FacetMesh()
         face = item.corners(item.outline_points())

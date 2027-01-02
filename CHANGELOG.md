@@ -10,7 +10,34 @@ Companies and saves of 0.1.0 cannot be read.
 - The load is damaged by hard and emergency braking, shocks, and curves taken too fast. It sets the pay, never under 10 %.
 - Driving display: an orange curve shows where the speed goes with the present effort and brakes, over the limits ahead.
 - On foot: leave the cab, walk, couple and uncouple by hand. The player steps over the rails and is stopped by trains, buildings and objects.
+- Rear cab of the BB 26000: nothing hides the desk any more.
+- New sounds: rolling, brakes, air, doors, weather and the motors of the Z 27500 come from recordings, most of them of French trains. Every locomotive and railcar has its motors, blowers, horn and compressor: diesel engine of the BB 63500, notches of the CC 6500 and Z 7300, chopper of the BB 7200. Buffers are heard when they meet.
+- No more sheets of paper on the desks, which hid part of them.
 - Numbers on the wagons, and a sign at each track of the yards.
+- Wagons carry goods, with their weight, their price and at most one weakness. Loaded wagons start and stop much more slowly. Goods are unloaded where they are handed in, and empty wagons are filled there.
+- New wagons, each with its load in sight: Zacns, Zags, Faccns, Tagnpps, Sgnss, Shimmns, Snps and Samms. The Eaos is made again, with scrap or coal.
+- BB 63500 diesel locomotive, with its cab and its two driving posts.
+- Corail coaches: first class, second class and couchettes, with doors that open and lit saloons.
+- BB 7200 and CC 6500 electric locomotives, and the Z 7300 railcar in the colours of Languedoc-Roussillon, each with its cab.
+- Z 56300 Régio 2N, double-deck trainset of six cars in the colours of Occitanie, with its cab.
+- Each new locomotive drives in its own way: diesel engine of the BB 63500, notches of the CC 6500 and Z 7300 with two gears on the CC 6500, set speed on the BB 7200, BB 26000, Z 27500 and Z 56300.
+- Direct brake for the locomotive alone, sand, and wheels that slip for good on old machines. New keys for the direct brake, the set speed and the quick filling.
+- Freight trains brake slowly and the Corail coaches all at once. The doors of the coaches open from the locomotive.
+- Old locomotives start from cold: battery, air, pantograph, breaker, compressor. The easy handling does it alone.
+- Nearly everything moves on the new desks: clocks, digital speedometer, lamps and their test, wheels of the KVB, switches.
+- Second driving post of the BB 63500, which looks the other way in the same cab.
+- The shop sells the BB 63500, BB 7200, Z 7300, Z 56300 and CC 6500. Any train of the player with doors takes passengers for the whole pay.
+- A bought train has all its systems: the Z 27500 gets its cab back, and every locomotive its speed control and signal repetition.
+- The desks of the BB 7200 and CC 6500 no longer flicker. In the cabs, the soft shadows between things are smaller, and without grain everywhere.
+- In the cabs, the shadows of the sun have clean edges instead of teeth, and zooming no longer lights up what is in the shade.
+- From every seat the speed, the pressures and the KVB show in full: the trays in the wheels are lower. Lit lamps keep their text, and the line across dials and labels is gone.
+- The label of a control that does nothing says so: `Inop`.
+- Cab view: the wheel of the mouse zooms, up to 5 times, except over a lever, which it moves. With the right button held, it always zooms.
+- CC 6500 and Z 7300: a press of a traction or electric brake key moves the lever by one notch, and holding it passes more. It no longer jumps to the last notch while the air brake is applied.
+- A key for every brake control: brake position, electropneumatic brake, neutral brake valve and overcharge. Also for the battery, the compressor, the diesel engine, the field weakening, the gear, the series start, the automatic sand and the cab light.
+- The speed control lets a train reach a signal announced closed at 30 km/h, never 10: no more emergency braking at 20 km/h on the way into a yard.
+- BB 63500: the direct brake keys move its power lever, which works that brake beyond its zero, as on the real one.
+- Driving display: one bar for the traction and one for each brake, with the notches of the trains that have them, the chosen speed, the heat of the resistors and the speed of the diesel engine.
 - The yard of the Prés-d'Arènes, in Montpellier, is joined to the line.
 
 ## 0.1.0 - 2026-12-31

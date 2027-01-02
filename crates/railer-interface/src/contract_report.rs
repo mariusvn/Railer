@@ -26,6 +26,7 @@ pub(super) fn cause_text(cause: LossCause) -> &'static str {
         LossCause::Shock => "Hit too hard",
         LossCause::SideForce => "Curve or switch too fast",
         LossCause::Jolt => "Jolt",
+        LossCause::Time => "Too long on the way",
     }
 }
 
@@ -46,6 +47,7 @@ pub(super) fn show_contract_report(
         LossCause::Shock,
         LossCause::SideForce,
         LossCause::Jolt,
+        LossCause::Time,
     ];
     for cause in causes {
         let shares: Vec<f64> = finished

@@ -628,6 +628,14 @@ const TABLE: &[Row] = &[
         |l, _| Value::Number(l.door_openness[1]),
     ),
     row(
+        names::SET_SPEED_KILOMETRES_PER_HOUR,
+        "Set speed",
+        CAB,
+        "",
+        Kind::Number("km/h"),
+        |l, _| number(l.set_speed_kilometres_per_hour),
+    ),
+    row(
         names::HEADLIGHTS_LIT,
         "Headlights",
         CAB,

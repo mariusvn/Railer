@@ -18,12 +18,13 @@ const SLIP_ACCELERATION: f64 = 0.1 * 9.81 / 0.06;
 const SANDED_RAIL_ADHESION: f64 = 0.25;
 
 /// Passes what the vehicle asks of its wheels to the rails. Returns the driving force, positive
-/// along the path, and the braking force, never negative.
+/// along the path, and the braking force, never negative. `brake_factor` is that of the vehicle.
 pub fn transmit(
     systems: &mut VehicleSystems,
     weight_newtons: f64,
     adhesion: f64,
     speed: f64,
+    brake_factor: f64,
 ) -> (f64, f64) {
     let mut driving = 0.0;
     let mut braking = systems.output().track_brake_newtons;
@@ -32,7 +33,8 @@ pub fn transmit(
         return (driving, braking);
     }
     for group in 0..systems.declaration().wheel_groups.len() {
-        let effort = systems.output().wheels[group];
+        let mut effort = systems.output().wheels[group];
+        effort.braking_newtons *= brake_factor;
         // Sand only ever helps.
         let sand_gain = (adhesion_at(SANDED_RAIL_ADHESION, speed) - adhesion).max(0.0);
         let grip = weight_newtons

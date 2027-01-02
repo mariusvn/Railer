@@ -17,6 +17,7 @@ mod on_foot;
 mod options;
 mod pause_menu;
 mod photo_mode;
+mod power_bars;
 mod safety_alert;
 mod safety_message;
 mod saves;

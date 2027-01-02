@@ -13,8 +13,9 @@ use crate::economy::{self, Supply};
 use crate::format::services::ServicesFile;
 use crate::format::track::Side;
 use crate::format::yard::{Siding, SidingId, YardFile};
+use crate::goods::Goods;
 use crate::load_condition::{
-    Condition, CurveWatch, LossCause, Shaken, TrainWatch, shock_loss, side_force,
+    Condition, CurveWatch, LossCause, Shaken, SpoilingWatch, TrainWatch, shock_loss, side_force,
 };
 use crate::track::Track;
 use crate::train::{DoorState, Train, TrainId, Vehicle, VehicleId};
@@ -49,6 +50,8 @@ pub enum ContractKind {
         from: SidingId,
         to: SidingId,
         wagons: Vec<VehicleId>,
+        /// The same in each wagon. Nothing when they are empty.
+        goods: Option<Goods>,
     },
     Passengers {
         consist: String,
@@ -81,6 +84,7 @@ pub struct Contract {
     pub condition: Condition,
     /// Of a passenger contract, one per station after the first.
     pub stops: Vec<ContractStop>,
+    spoiling: SpoilingWatch,
     #[serde(skip)]
     curve: CurveWatch,
     /// Whether `ContractStop::track` was looked for since the contract was taken or loaded.
@@ -138,28 +142,31 @@ fn short_labels(labels: &[String]) -> String {
 }
 
 impl ContractBook {
-    /// `services` gives the lines of the passenger contracts. `player_consist` is the name of the
-    /// consist that the own train of the player is, if any.
+    /// `services` gives the lines of the passenger contracts. `player` is the own train that the
+    /// player drives, if any: it takes passengers for the whole pay when it has doors.
     pub fn offers(
         &self,
         world: &World,
         yard: Option<&YardFile>,
         services: Option<&ServicesFile>,
-        _player: Option<TrainId>,
-        player_consist: Option<&str>,
+        player: Option<TrainId>,
     ) -> Vec<ContractOffer> {
         let mut offers = yard.map_or_else(Vec::new, |yard| self.freight_offers(world, yard));
         if let Some(services) = services
             && !self.has_passengers()
         {
-            offers.extend(passenger_offers(world, services, player_consist));
+            let has_doors = player
+                .and_then(|id| world.trains.get(&id))
+                .is_some_and(|train| train.door_state(Side::Left).is_some());
+            offers.extend(passenger_offers(world, services, has_doors));
         }
         offers
     }
 
     fn freight_offers(&self, world: &World, yard: &YardFile) -> Vec<ContractOffer> {
-        // Free wagons of the clients, with the siding they stand in.
-        let mut rakes: Vec<(Vec<VehicleId>, &Siding)> = world
+        // Free wagons of the clients, with what they carry and the siding they stand in. Those of one
+        // train that carry other goods are for another client.
+        let mut rakes: Vec<(Vec<VehicleId>, Option<Goods>, &Siding)> = world
             .trains
             .values()
             .filter(|train| {
@@ -174,22 +181,28 @@ impl ContractBook {
                     .sidings
                     .iter()
                     .find(|siding| stands_on(world, train, siding))?;
-                let wagons: Vec<VehicleId> = train
+                let wagons: Vec<(VehicleId, Option<Goods>)> = train
                     .vehicles
                     .iter()
-                    .filter_map(|vehicle| vehicle.id)
-                    .filter(|&id| self.contract_of(id).is_none())
+                    .filter_map(|vehicle| Some((vehicle.id?, vehicle.goods())))
+                    .filter(|&(id, _)| self.contract_of(id).is_none())
                     .collect();
-                (!wagons.is_empty()).then_some((wagons, from))
+                Some(
+                    wagons
+                        .chunk_by(|(_, first), (_, second)| first == second)
+                        .map(|rake| (rake.iter().map(|&(id, _)| id).collect(), rake[0].1, from))
+                        .collect::<Vec<_>>(),
+                )
             })
+            .flatten()
             .collect();
-        rakes.sort_by_key(|(wagons, _)| wagons.iter().min().copied());
+        rakes.sort_by_key(|(wagons, ..)| wagons.iter().min().copied());
 
         let mut moves: Vec<ContractOffer> = Vec::new();
         let mut hauls: Vec<ContractOffer> = Vec::new();
         let mut used: BTreeMap<SidingId, usize> = BTreeMap::new();
         for (is_move, is_half) in [(true, false), (false, false), (false, true)] {
-            for (wagons, from) in &rakes {
+            for &(ref wagons, goods, from) in &rakes {
                 if is_move && moves.len() == MOVE_OFFERS {
                     break;
                 }
@@ -240,18 +253,23 @@ impl ContractBook {
                 let price = if is_move {
                     economy::move_price(group.len())
                 } else {
-                    economy::freight_price(metres, group.len())
+                    economy::freight_price(metres, group.len(), goods)
                 };
                 let count = group.len();
                 let plural = if count == 1 { "" } else { "s" };
+                let what = match goods {
+                    Some(goods) => format!("{count} wagon{plural} of {}", goods.name()),
+                    None => format!("{count} empty wagon{plural}"),
+                };
                 let list = if is_move { &mut moves } else { &mut hauls };
                 list.push(ContractOffer {
                     kind: ContractKind::Freight {
                         from: from.id,
                         to: to.id,
                         wagons: group.to_vec(),
+                        goods,
                     },
-                    title: format!("{count} wagon{plural} to {}", to.name),
+                    title: format!("{what} to {}", to.name),
                     from: from.name.clone(),
                     to: to.name.clone(),
                     metres,
@@ -309,7 +327,12 @@ impl ContractBook {
     ) -> anyhow::Result<ContractId> {
         let mut stops = Vec::new();
         let price = match &offer.kind {
-            ContractKind::Freight { from, to, wagons } => {
+            ContractKind::Freight {
+                from,
+                to,
+                wagons,
+                goods,
+            } => {
                 let yard = yard.context("there is no yard")?;
                 let from = siding_of(yard, *from)?;
                 let to = siding_of(yard, *to)?;
@@ -331,7 +354,7 @@ impl ContractBook {
                 if from.site() == to.site() {
                     economy::move_price(wagons.len())
                 } else {
-                    economy::freight_price(offer.metres, wagons.len())
+                    economy::freight_price(offer.metres, wagons.len(), *goods)
                 }
             }
             ContractKind::Passengers { stations, .. } => {
@@ -361,6 +384,7 @@ impl ContractBook {
             price,
             condition: Condition::default(),
             stops,
+            spoiling: SpoilingWatch::default(),
             curve: CurveWatch::default(),
             has_tracks: false,
         });
@@ -428,14 +452,25 @@ impl ContractBook {
     /// The last of `done` afterwards. The error is for the player.
     pub fn hand_in(
         &mut self,
-        world: &World,
+        world: &mut World,
         yard: Option<&YardFile>,
         player: Option<TrainId>,
         id: ContractId,
     ) -> anyhow::Result<()> {
-        ensure!(self.contract(id).is_some(), "there is no such contract");
+        let contract = self.contract(id).context("there is no such contract")?;
         let missing = self.missing(world, yard, player, id);
         ensure!(missing.is_empty(), "{}", missing.join(", "));
+        if let ContractKind::Freight {
+            from,
+            to,
+            wagons,
+            goods,
+        } = &contract.kind
+            && let Some(yard) = yard
+            && siding_of(yard, *from)?.site() != siding_of(yard, *to)?.site()
+        {
+            exchange_goods(world, wagons, *goods, self.done.len() as u64);
+        }
         self.record(world, id, false);
         Ok(())
     }
@@ -512,7 +547,7 @@ impl ContractBook {
     }
 
     /// After each step of the world: damage and stops.
-    pub fn follow(&mut self, world: &World, player: Option<TrainId>) {
+    pub fn follow(&mut self, world: &World, yard: Option<&YardFile>, player: Option<TrainId>) {
         if self.accepted.is_empty() {
             self.train_watches.clear();
             return;
@@ -549,8 +584,14 @@ impl ContractBook {
                     }
                 }
             }
+            let goods = match contract.kind {
+                ContractKind::Freight { goods, .. } => goods,
+                ContractKind::Passengers { .. } => None,
+            };
+            let sensitivity = |cause| goods.map_or(1.0, |goods| goods.sensitivity(cause));
             let mut shock: f64 = 0.0;
             let mut force: f64 = 0.0;
+            let mut is_spoiling = false;
             for (&train_id, shaken) in &shaken {
                 let train = &world.trains[&train_id];
                 let is_of_the_load = |vehicle: &&Vehicle| match &contract.kind {
@@ -574,6 +615,7 @@ impl ContractBook {
                     ContractKind::Passengers { .. } => &shaken.passengers,
                 };
                 for &(cause, share) in losses {
+                    let share = share * sensitivity(cause);
                     contract.condition.lose(cause, share, clock_seconds, None);
                 }
                 for event in &world.events {
@@ -592,14 +634,29 @@ impl ContractBook {
                         path.curvature_at(&world.track, middle),
                         path.cant_at(&world.track, middle),
                     ));
+                    // Never in a yard, where the player sorts the wagons.
+                    is_spoiling |= goods.is_some_and(Goods::spoils)
+                        && !yard.is_some_and(|yard| {
+                            let mut sidings = yard.sidings.iter();
+                            sidings.any(|siding| vehicle_stands_on(world, train, vehicle, siding))
+                        });
                 }
             }
+            shock *= sensitivity(LossCause::Shock);
             contract
                 .condition
                 .lose(LossCause::Shock, shock, clock_seconds, None);
-            contract
-                .curve
-                .follow(force, &mut contract.condition, clock_seconds);
+            contract.curve.follow(
+                force,
+                sensitivity(LossCause::SideForce),
+                &mut contract.condition,
+                clock_seconds,
+            );
+            if is_spoiling {
+                contract
+                    .spoiling
+                    .follow(&mut contract.condition, clock_seconds);
+            }
         }
 
         if let Some(train) = player.and_then(|id| world.trains.get(&id)) {
@@ -722,7 +779,7 @@ fn serve_stop(world: &World, train: &Train, stops: &mut [ContractStop]) {
 fn passenger_offers(
     world: &World,
     services: &ServicesFile,
-    player_consist: Option<&str>,
+    has_own_train: bool,
 ) -> Vec<ContractOffer> {
     let place = |station: &str| -> Option<DVec3> {
         let id = *platforms_of(&world.track, station).first()?;
@@ -767,9 +824,8 @@ fn passenger_offers(
                 }
                 starts.push(part[0].clone());
                 let price = economy::passenger_price(metres, count - 1);
-                let is_own = player_consist == Some(service.train.as_str());
                 for supply in [Supply::OwnTrain, Supply::LentTrain] {
-                    if supply == Supply::OwnTrain && !is_own {
+                    if supply == Supply::OwnTrain && !has_own_train {
                         continue;
                     }
                     offers.push(ContractOffer {
@@ -816,6 +872,25 @@ fn vehicle_of(world: &World, id: VehicleId) -> Option<(TrainId, &Train, &Vehicle
         let vehicle = train.vehicles.iter().find(|v| v.id == Some(id))?;
         Some((train_id, train, vehicle))
     })
+}
+
+/// Goods that arrived are unloaded. Wagons that came empty are loaded for their next contract, all
+/// with the same goods.
+fn exchange_goods(world: &mut World, wagons: &[VehicleId], carried: Option<Goods>, draw: u64) {
+    let vehicles = world
+        .trains
+        .values_mut()
+        .flat_map(|train| &mut train.vehicles)
+        .filter(|vehicle| vehicle.id.is_some_and(|id| wagons.contains(&id)));
+    let mut next = None;
+    for vehicle in vehicles {
+        if carried.is_none() && next.is_none() && !vehicle.loads().is_empty() {
+            let index = scrambled(draw) % vehicle.loads().len() as u64;
+            next = Some(vehicle.loads()[index as usize].goods);
+        }
+        // One of another type, that cannot take them, stays empty.
+        let _ = vehicle.set_goods(next);
+    }
 }
 
 /// Whether all of the train is on the siding, but for a small margin.

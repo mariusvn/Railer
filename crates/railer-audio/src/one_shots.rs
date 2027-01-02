@@ -74,6 +74,20 @@ pub fn find_one_shots<'a>(
                     vehicle.map(|vehicle| at_vehicle(OneShotEvent::CompressorStop, vehicle)),
                 );
             }
+            SoundEvent::Coupled(place) => {
+                let nearest = state
+                    .vehicles
+                    .iter()
+                    .filter(|vehicle| Some(vehicle.train) == own_train)
+                    .min_by(|first, second| {
+                        let distance = |vehicle: &VehicleSound| vehicle.position.distance(*place);
+                        distance(first).total_cmp(&distance(second))
+                    });
+                one_shots.extend(nearest.map(|vehicle| OneShot {
+                    position: *place + DVec3::Y * EQUIPMENT_HEIGHT,
+                    ..at_vehicle(OneShotEvent::Coupling, vehicle)
+                }));
+            }
             SoundEvent::WipersTurned => one_shots.extend(in_cab(OneShotEvent::WiperTurn)),
             SoundEvent::SignalRepeated => {
                 one_shots.extend(in_cab(OneShotEvent::SignalRepetition));
@@ -128,7 +142,12 @@ pub fn find_one_shots<'a>(
                 OneShotEvent::ValueOff(name.clone())
             }
         });
-        one_shots.extend(sent.chain(switched).map(|event| at_vehicle(event, vehicle)));
+        let stepped = vehicle
+            .stepped
+            .iter()
+            .map(|name| OneShotEvent::ValueStep(name.clone()));
+        let events = sent.chain(switched).chain(stepped);
+        one_shots.extend(events.map(|event| at_vehicle(event, vehicle)));
         let key = (vehicle.train, vehicle.vehicle_index);
         let venting = -vehicle.brake_pipe_bar_per_second;
         if venting > EMERGENCY_VENTING {
