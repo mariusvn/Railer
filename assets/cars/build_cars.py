@@ -57,6 +57,7 @@ CARS = {
         "paints": PAINTS,
         "weight": 62,
         "plates": (0.42, 0.50),
+        "lamp_glass": ("window", 1.0),
     },
     "small_car": {
         "model": "SmallCar/Models/SmallCar.fbx",
@@ -67,6 +68,7 @@ CARS = {
         "paints": PAINTS,
         "weight": 16,
         "plates": (0.42, 0.86),
+        "lamp_glass": ("window", 1.0),
     },
     "van": {
         "model": "Van/Model/Van.fbx",
@@ -77,6 +79,7 @@ CARS = {
         "paints": WORK_PAINTS,
         "weight": 16,
         "plates": (0.48, 0.92),
+        "lamp_glass": ("white", 1.3),
     },
     "truck": {
         "model": "Truck_2t/Model/Truck_2t.fbx",
@@ -87,6 +90,7 @@ CARS = {
         "paints": TRUCK_PAINTS,
         "weight": 6,
         "plates": (0.50, 0.72),
+        "lamp_glass": ("window", 1.25),
     },
 }
 
@@ -94,6 +98,8 @@ CARS = {
 PLAIN_MATERIALS = {
     "car_window": {"color": (0.012, 0.015, 0.018), "roughness": 0.06, "metallic": 0.0},
     "car_headlight": {"color": (0.62, 0.64, 0.66), "roughness": 0.15, "metallic": 0.0},
+    # Never lit: no car goes backwards.
+    "car_reverse_light": {"color": (0.5, 0.5, 0.5), "roughness": 0.15, "metallic": 0.0},
     "car_tail_light": {"color": (0.22, 0.006, 0.006), "roughness": 0.18, "metallic": 0.0},
     "car_brake_light": {"color": (0.28, 0.008, 0.008), "roughness": 0.18, "metallic": 0.0},
     "car_signal": {"color": (0.45, 0.16, 0.02), "roughness": 0.2, "metallic": 0.0},
@@ -109,7 +115,7 @@ def material_of(name):
     words = name.lower().replace("_", "")
     for word, material in (
         ("window", "car_window"), ("stop", "car_brake_light"), ("brake", "car_brake_light"), ("head", "car_headlight"),
-        ("turn", "car_signal"), ("reverse", "car_headlight"), ("rear", "car_tail_light"),
+        ("turn", "car_signal"), ("reverse", "car_reverse_light"), ("rear", "car_tail_light"),
     ):  # fmt: skip
         if word in words:
             return material
@@ -154,6 +160,33 @@ def build_texture(car, output, preview):
     if preview:
         pack_painted.write_preview(output, preview / output.parent.name)
     return share
+
+
+def hides_lamps(car, arrays, level, color):
+    """The glass in front of the lamps, which the game would show opaque, over lamps modelled below it. It is a
+    window below a height, or the white places of the texture at both ends of the body."""
+    kind, height = car["lamp_glass"]
+    middles = arrays[f"body_positions_{level}"].reshape(-1, 3, 3).mean(1)
+    names = [material_of(str(name)) for name in arrays["body_material_names"]]
+    materials = np.array(names)[arrays[f"body_materials_{level}"]]
+    is_low = middles[:, 1] < height
+    if kind == "window":
+        return is_low & (materials == "car_window")
+    places = arrays[f"body_uvs_{level}"].reshape(-1, 3, 2).mean(1)
+    rows, columns = (np.stack([1.0 - places[:, 1], places[:, 0]]) % 1.0 * TEXTURE_SIZE).astype(int)
+    is_white = color[rows, columns].min(1) > 235
+    along = np.abs(middles[:, 2]) / np.abs(middles[:, 2]).max()
+    is_lamp_place = (along > 0.75) & (np.abs(middles[:, 0]) > 0.5) & (middles[:, 1] > 0.7)
+    return is_low & is_white & is_lamp_place & (materials == "car")
+
+
+def without_lamp_glass(car, arrays):
+    color = read_image(car["color"], "RGB")
+    for level in range(len(BODY_TRIANGLES)):
+        kept = ~hides_lamps(car, arrays, level, color)
+        arrays[f"body_materials_{level}"] = arrays[f"body_materials_{level}"][kept]
+        for key in ("positions", "normals", "uvs"):
+            arrays[f"body_{key}_{level}"] = arrays[f"body_{key}_{level}"][np.repeat(kept, 3)]
 
 
 def split_materials(car_arrays, part, level, tinted_texels):
@@ -307,6 +340,7 @@ def main():
             continue
         folder.mkdir(exist_ok=True)
         tinted_texels = build_texture(car, texture, arguments.preview)
+        without_lamp_glass(car, arrays)
         counts = write_model(folder / "model.glb", arrays, tinted_texels, car["plates"])
         print(f"{name}: {' / '.join(map(str, counts))} triangles without the wheels", flush=True)
     text = "// Made by assets/cars/build_cars.py.\n(\n    version: 1,\n    cars: [\n" + "\n".join(entries) + "\n    ],\n)\n"

@@ -29,12 +29,12 @@ const GREY_TONE = vec3<f32>(0.88, 1.0, 1.1);
 const FLOWER_COLORS = array<vec3<f32>, 4>(
     vec3<f32>(0.42, 0.018, 0.008),
     vec3<f32>(0.5, 0.34, 0.015),
-    vec3<f32>(0.6, 0.58, 0.48),
+    vec3<f32>(0.42, 0.41, 0.34),
     vec3<f32>(0.24, 0.085, 0.27),
 );
 // Metres: half the height of a flower, and its width.
 const FLOWER_REACH: f32 = 0.022;
-const FLOWER_WIDTH: f32 = 0.042;
+const FLOWER_WIDTH: f32 = 0.034;
 
 struct GrassBlade {
     root: vec2<f32>,
