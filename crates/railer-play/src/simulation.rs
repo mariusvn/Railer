@@ -2587,6 +2587,7 @@ impl Simulation {
         &self,
         placed_vehicles: &[PlacedVehicle],
         darkness: Darkness,
+        rain: f32,
         sky_openness: impl Fn(DVec3) -> f64,
         people: &mut Vec<PersonInstance>,
     ) {
@@ -2599,8 +2600,18 @@ impl Simulation {
             let is_lit = vehicle.is_some_and(|vehicle| vehicle.flag(values::SALOON_LIT));
             SaloonLight::new(is_lit, darkness, sky_openness(place) as f32).illuminance
         };
-        self.passengers
-            .add_instances(placed_vehicles, self.step_progress(), saloon_light, people);
+        // Nobody needs an umbrella below a roof.
+        let rain_at = |place: DVec3| {
+            let is_dry = rain == 0.0 || sky_openness(place + DVec3::Y * 1.5) < 0.35;
+            if is_dry { 0.0 } else { rain }
+        };
+        self.passengers.add_instances(
+            placed_vehicles,
+            self.step_progress(),
+            saloon_light,
+            rain_at,
+            people,
+        );
     }
 
     pub fn cab_instance_id(&self, node_index: usize) -> u64 {

@@ -107,6 +107,7 @@ Destruction, general 3D physics, crowds of thousands, hundreds of moving lights,
 - Both passes that matter use the same bones: geometry with its motion vectors, from the bones of the previous image, and shadows.
 - A walk goes on with the metres walked and not with the time, and each pair of person and animation has its height corrected when it is read: feet neither slide nor float.
 - One texture of 1024 x 1024 for a person, in the format of the painted materials. Its alpha cuts the hair out, and its third detail tells clothes from skin. `PersonInstance::outfit` turns the hue and the brightness of the clothes, apart above and below the waist, whose height `people.ron` gives for each model: 22 persons look like many more for a few instructions.
+- **What they carry** (`luggage.rs`) is made in code and added to the buffers of each person: the rucksack follows a bone, while the suitcase and the umbrella have a place of their own, computed from the hand. The arm that pulls or holds leaves its animation. Nothing is drawn below 24 pixels.
 - **Cars** are models like the others, with their wheels apart up to 220 m. Materials whose name ends with `_tinted` take the colour of the instance. Windows are opaque: no sorting, and nothing to show inside. At night, the six nearest ones light the road, and the lights of the far ones go with those of the signals, which keep the priority.
 
 ### Light and shadows

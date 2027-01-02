@@ -18,7 +18,7 @@ use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
 use glam::{DVec2, DVec3, dvec2, dvec3};
-use railer_renderer::luggage::Luggage;
+use railer_renderer::luggage::{Carried, Luggage};
 use railer_renderer::people::PersonDescription;
 use railer_renderer::scene::PersonInstance;
 use railer_sim::track::TrackPose;
@@ -80,6 +80,7 @@ mod about {
     pub const LATE: u64 = 19;
     pub const OUTFIT: u64 = 20;
     pub const LUGGAGE: u64 = 21;
+    pub const UMBRELLA: u64 = 22;
 }
 
 /// Around the viewer.
@@ -548,12 +549,14 @@ impl Passengers {
     }
 
     /// Those to draw. `placed_vehicles` are those of this image, and `progress` goes from 0 to 1 between the
-    /// last two steps of the simulation. `saloon_light` gives the lux inside a vehicle, at a place.
+    /// last two steps of the simulation. `saloon_light` gives the lux inside a vehicle, at a place, and `rain_at` how
+    /// hard it rains there, from 0 to 1.
     pub fn add_instances(
         &self,
         placed_vehicles: &[PlacedVehicle],
         progress: f64,
         saloon_light: impl Fn(TrainId, usize, DVec3) -> f32,
+        rain_at: impl Fn(DVec3) -> f32,
         people: &mut Vec<PersonInstance>,
     ) {
         let share = (f64::from(self.step_count) + progress) / f64::from(STEPS_PER_TICK);
@@ -586,16 +589,28 @@ impl Passengers {
                 orientation = pose.orientation * orientation;
                 lamp_illuminance = saloon_light(train, vehicle, position);
             }
+            let umbrella = if pose.is_none() {
+                person.umbrella(rain_at(position))
+            } else {
+                0.0
+            };
+            let mut gestures = person.pose(seconds, share);
+            if umbrella > 0.0 {
+                gestures.free_right_hand();
+            }
             people.push(PersonInstance {
                 instance_id: person.id,
                 model: person.model,
                 position,
                 orientation: orientation.as_quat(),
                 scale: person.scale as f32,
-                pose: person.pose(seconds, share),
+                pose: gestures,
                 outfit: person.outfit(),
-                luggage: person.luggage(),
-                luggage_color: person.luggage_color(),
+                carried: Carried {
+                    luggage: person.luggage(),
+                    umbrella,
+                },
+                carried_colors: [person.luggage_color(), person.umbrella_color()],
                 lamp_illuminance,
                 is_in_saloon: pose.is_some(),
             });

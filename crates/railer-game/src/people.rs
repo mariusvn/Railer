@@ -6,7 +6,7 @@ use std::thread;
 
 use glam::{DVec3, Quat};
 use railer_play::passengers::Passengers;
-use railer_renderer::luggage::Luggage;
+use railer_renderer::luggage::{Carried, Luggage};
 use railer_renderer::people::{Gesture, GestureMoment, PersonPose};
 use railer_renderer::scene::{PersonInstance, USUAL_OUTFIT};
 use railer_renderer::{Renderer, UploadedPeople};
@@ -134,8 +134,11 @@ impl People {
                     look: [0.0; 2],
                 },
                 outfit: USUAL_OUTFIT,
-                luggage: [Luggage::Rucksack, Luggage::Suitcase, Luggage::None][model % 3],
-                luggage_color: [0.02, 0.05, 0.12],
+                carried: Carried {
+                    luggage: [Luggage::Rucksack, Luggage::Suitcase, Luggage::None][model % 3],
+                    umbrella: 0.0,
+                },
+                carried_colors: [[0.02, 0.05, 0.12]; 2],
                 lamp_illuminance: 0.0,
                 is_in_saloon: false,
             }

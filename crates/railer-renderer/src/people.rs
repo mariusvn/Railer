@@ -10,7 +10,9 @@ use glam::{Mat4, Quat, Vec3, Vec3Swizzles};
 use gltf::animation::util::ReadOutputs;
 use serde::Deserialize;
 
-use crate::luggage::{Luggage, LuggageBuilder, LuggageMeshes, suitcase_place};
+use crate::luggage::{
+    Carried, Luggage, LuggageBuilder, LuggageMeshes, suitcase_place, umbrella_place,
+};
 
 const PEOPLE_FOLDER: &str = "content-packs/people";
 const LIST_VERSION: u32 = 1;
@@ -40,6 +42,10 @@ const PULLING_ARM_ANGLE: f32 = 0.3;
 const STANDING: GestureMoment = GestureMoment {
     gesture: Gesture::Stand1,
     progress: 0.0,
+};
+const CALLING: GestureMoment = GestureMoment {
+    gesture: Gesture::Call,
+    progress: 4.0,
 };
 /// The bones of a standing person never go farther from the middle than this share of their height.
 const SPHERE_SHARE: f32 = 0.62;
@@ -241,6 +247,19 @@ impl PersonPose {
         self.now.gesture.holds_phone()
     }
 
+    /// For someone who holds something else: nobody telephones with an umbrella in the same hand.
+    pub fn free_right_hand(&mut self) {
+        let moments = [
+            Some(&mut self.now),
+            self.before.as_mut().map(|(before, _)| before),
+        ];
+        for moment in moments.into_iter().flatten() {
+            if moment.gesture.holds_phone() {
+                moment.gesture = Gesture::Stand2;
+            }
+        }
+    }
+
     /// A rucksack is off the back of someone who sits.
     pub fn is_seated(&self) -> bool {
         self.now.gesture.is_seated()
@@ -346,13 +365,14 @@ impl PeopleModels {
         Ok(Self { models, animations })
     }
 
-    /// From the axes of the file to those of the person, for each bone, and where the suitcase is.
+    /// From the axes of the file to those of the person, for each bone, and where the suitcase
+    /// and the umbrella are.
     pub fn pose(
         &self,
         model: usize,
         pose: &PersonPose,
-        luggage: Luggage,
-    ) -> ([Mat4; BONE_COUNT], Mat4) {
+        carried: Carried,
+    ) -> ([Mat4; BONE_COUNT], [Mat4; 2]) {
         let person = &self.models[model];
         let skeleton = &person.skeleton;
         let (mut turns, mut hips) = self.sample(person, pose.now);
@@ -365,7 +385,7 @@ impl PeopleModels {
             }
             hips = hips.lerp(old_hips, share);
         }
-        let pulled = if luggage == Luggage::Suitcase {
+        let pulled = if carried.luggage == Luggage::Suitcase {
             pose.walking_share()
         } else {
             0.0
@@ -375,6 +395,13 @@ impl PeopleModels {
             let (still, _) = self.sample(person, STANDING);
             for bone in RIGHT_UPPER_ARM..=RIGHT_HAND {
                 turns[bone] = turns[bone].lerp(still[bone], pulled);
+            }
+        }
+        if carried.umbrella > 0.0 {
+            // As to hold a telephone at the ear.
+            let (raised, _) = self.sample(person, CALLING);
+            for bone in RIGHT_UPPER_ARM..=RIGHT_HAND {
+                turns[bone] = turns[bone].lerp(raised[bone], carried.umbrella.min(1.0));
             }
         }
         let mut places = skeleton.places(&turns, hips);
@@ -395,7 +422,8 @@ impl PeopleModels {
             }
             Mat4::from_rotation_translation(turn, place) * skeleton.inverse_binds[bone]
         });
-        (bones, suitcase)
+        let umbrella = umbrella_place(places[RIGHT_HAND].0, carried.umbrella);
+        (bones, [suitcase, umbrella])
     }
 
     fn sample(&self, person: &PersonModel, moment: GestureMoment) -> ([Quat; BONE_COUNT], Vec3) {
@@ -494,9 +522,13 @@ impl PersonModel {
         let middle = builder.indices.len() as u32;
         builder.bone = 0;
         builder.suitcase();
+        let suitcase = middle..builder.indices.len() as u32;
+        builder.umbrella();
+        let umbrella = suitcase.end..builder.indices.len() as u32;
         let luggage = LuggageMeshes {
             rucksack: start..middle,
-            suitcase: middle..builder.indices.len() as u32,
+            suitcase,
+            umbrella,
         };
         let lifts = std::array::from_fn(|index| {
             skeleton.lift(&animations[index], Gesture::ALL[index].is_seated())

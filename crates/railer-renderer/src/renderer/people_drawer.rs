@@ -21,7 +21,7 @@ use super::painted_textures::PaintedTextures;
 use super::quality::PeopleDetail;
 use super::scene_drawer::FrameContent;
 use super::static_mesh::Frustum;
-use crate::luggage::{Luggage, LuggageMeshes};
+use crate::luggage::{Carried, Luggage, LuggageMeshes};
 use crate::people::{BONE_COUNT, PeopleModels, PersonPose, SkinnedVertex};
 use crate::scene::{PersonInstance, Scene};
 
@@ -41,6 +41,7 @@ const PHONE_COLOR: [f32; 4] = [0.012, 0.012, 0.014, 1.0];
 const PHONE_ROUGHNESS: f32 = 0.18;
 const RUCKSACK_ROUGHNESS: f32 = 0.85;
 const SUITCASE_ROUGHNESS: f32 = 0.38;
+const UMBRELLA_ROUGHNESS: f32 = 0.45;
 /// The same for what they carry.
 const LUGGAGE_SIZE_LIMIT: f32 = 24.0;
 /// Metres in one frame. Beyond, a person was placed somewhere else.
@@ -148,7 +149,9 @@ struct KnownPerson {
     placement: Placement,
     pose: PersonPose,
     bones: Box<Bones>,
-    suitcase: Rows,
+    carried: Carried,
+    /// Places of the suitcase and of the umbrella.
+    objects: [Rows; 2],
     detail_level: usize,
 }
 
@@ -175,6 +178,7 @@ enum Part {
     Phone,
     Rucksack,
     Suitcase,
+    Umbrella,
 }
 
 struct Buffers {
@@ -295,6 +299,7 @@ impl PeopleDrawer {
                 luggage: LuggageMeshes {
                     rucksack: shifted(&model.luggage.rucksack),
                     suitcase: shifted(&model.luggage.suitcase),
+                    umbrella: shifted(&model.luggage.umbrella),
                 },
             });
             vertices.extend(&model.vertices);
@@ -377,16 +382,16 @@ impl PeopleDrawer {
                 model.detail_levels.len(),
             );
             let is_pose_kept = known.is_some_and(|known| {
-                known.pose == person.pose
+                (known.pose, known.carried) == (person.pose, person.carried)
                     || (content.is_remembered
                         && !is_pose_due(size_in_pixels, person.instance_id, self.frame_number))
             });
-            let (new_bones, suitcase) = match known.filter(|_| is_pose_kept) {
-                Some(known) => (known.bones.clone(), known.suitcase),
+            let (new_bones, objects) = match known.filter(|_| is_pose_kept) {
+                Some(known) => (known.bones.clone(), known.objects),
                 None => {
                     let models = &people.models;
-                    let (bones, suitcase) = models.pose(person.model, &person.pose, person.luggage);
-                    (Box::new(bones.map(rows_of)), rows_of(suitcase))
+                    let (bones, objects) = models.pose(person.model, &person.pose, person.carried);
+                    (Box::new(bones.map(rows_of)), objects.map(rows_of))
                 }
             };
 
@@ -435,40 +440,55 @@ impl PeopleDrawer {
             }
             // A suitcase goes on the rack of the train, and a rucksack on the knees.
             let is_luggage_seen = !person.pose.is_seated() && size_in_pixels > LUGGAGE_SIZE_LIMIT;
-            let [red, green, blue] = person.luggage_color;
-            let object = PersonRecord {
-                base_color: [red, green, blue, 1.0],
+            let object = |color: [f32; 3], roughness: f32| PersonRecord {
+                base_color: [color[0], color[1], color[2], 1.0],
+                outfit: [roughness; 4],
                 texture: 0,
                 surface: record.surface & IS_IN_SALOON,
                 ..record
             };
-            match person.luggage {
-                Luggage::Rucksack if is_luggage_seen => {
-                    let object = PersonRecord {
-                        outfit: [RUCKSACK_ROUGHNESS; 4],
-                        ..object
-                    };
-                    let part = Part::Rucksack;
-                    records.push((object, DrawnPerson { part, ..drawn }));
+            let [luggage_color, umbrella_color] = person.carried_colors;
+            if person.carried.luggage == Luggage::Rucksack && is_luggage_seen {
+                let part = Part::Rucksack;
+                let object = object(luggage_color, RUCKSACK_ROUGHNESS);
+                records.push((object, DrawnPerson { part, ..drawn }));
+            }
+            let has_suitcase = person.carried.luggage == Luggage::Suitcase;
+            let has_umbrella = person.carried.umbrella > 0.0;
+            for (index, (is_there, part, color, roughness)) in [
+                (
+                    has_suitcase,
+                    Part::Suitcase,
+                    luggage_color,
+                    SUITCASE_ROUGHNESS,
+                ),
+                (
+                    has_umbrella,
+                    Part::Umbrella,
+                    umbrella_color,
+                    UMBRELLA_ROUGHNESS,
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if !is_there || !is_luggage_seen {
+                    continue;
                 }
-                Luggage::Suitcase if is_luggage_seen => {
-                    let first_bone = (bones.len() * BONE_COUNT) as u32;
-                    bones.push([suitcase; BONE_COUNT]);
-                    let mut previous_first_bone = first_bone;
-                    if let Some(known) = known.filter(|_| !is_pose_kept) {
-                        previous_first_bone = (bones.len() * BONE_COUNT) as u32;
-                        bones.push([known.suitcase; BONE_COUNT]);
-                    }
-                    let object = PersonRecord {
-                        outfit: [SUITCASE_ROUGHNESS; 4],
-                        first_bone,
-                        previous_first_bone,
-                        ..object
-                    };
-                    let part = Part::Suitcase;
-                    records.push((object, DrawnPerson { part, ..drawn }));
+                // These follow a place of their own, and not a bone.
+                let first_bone = (bones.len() * BONE_COUNT) as u32;
+                bones.push([objects[index]; BONE_COUNT]);
+                let mut previous_first_bone = first_bone;
+                if let Some(known) = known.filter(|_| !is_pose_kept) {
+                    previous_first_bone = (bones.len() * BONE_COUNT) as u32;
+                    bones.push([known.objects[index]; BONE_COUNT]);
                 }
-                _ => {}
+                let object = PersonRecord {
+                    first_bone,
+                    previous_first_bone,
+                    ..object(color, roughness)
+                };
+                records.push((object, DrawnPerson { part, ..drawn }));
             }
             known_now.insert(
                 person.instance_id,
@@ -481,7 +501,12 @@ impl PeopleDrawer {
                         person.pose
                     },
                     bones: new_bones,
-                    suitcase,
+                    carried: if is_pose_kept {
+                        known.map_or(person.carried, |known| known.carried)
+                    } else {
+                        person.carried
+                    },
+                    objects,
                     detail_level,
                 },
             );
@@ -562,6 +587,7 @@ impl PeopleDrawer {
                     Part::Phone => &mesh.phone,
                     Part::Rucksack => &mesh.luggage.rucksack,
                     Part::Suitcase => &mesh.luggage.suitcase,
+                    Part::Umbrella => &mesh.luggage.umbrella,
                 };
                 render_pass.draw_indexed(indices.clone(), mesh.first_vertex, persons);
             }

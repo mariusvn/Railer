@@ -6,7 +6,7 @@ use glam::{DVec3, Quat, Vec2, Vec3};
 use serde::Serialize;
 
 use crate::level_crossings::CrossingRig;
-use crate::luggage::Luggage;
+use crate::luggage::Carried;
 use crate::night::NightLamps;
 use crate::people::PersonPose;
 use crate::rain::WetCab;
@@ -111,9 +111,9 @@ pub struct PersonInstance {
     /// Of the clothes, above then below the waist: a turn of their hue in radians, and a factor on their
     /// brightness. `USUAL_OUTFIT` keeps those of the model.
     pub outfit: [f32; 4],
-    pub luggage: Luggage,
-    /// Linear.
-    pub luggage_color: [f32; 3],
+    pub carried: Carried,
+    /// Linear, of the luggage then of the umbrella.
+    pub carried_colors: [[f32; 3]; 2],
     /// Lux received from everywhere, in addition to the sun and the sky.
     pub lamp_illuminance: f32,
     /// Behind the windows of a car.

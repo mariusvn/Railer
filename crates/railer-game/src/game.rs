@@ -582,6 +582,7 @@ impl GameState {
         let darkness = Darkness::under(self.scene.direction_to_sun);
         self.scene.night_share = darkness.lamps;
         let camera_position = self.scene.camera.position;
+        let rain = self.scene.weather.rain;
         let Scene {
             instances,
             people,
@@ -610,6 +611,7 @@ impl GameState {
         self.simulation.add_people(
             &placed_vehicles,
             darkness,
+            rain,
             |place| streaming.map_or(1.0, |streaming| streaming.sky_openness(place)),
             people,
         );

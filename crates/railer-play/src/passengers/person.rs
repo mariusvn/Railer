@@ -48,6 +48,18 @@ const COMPANION_RANGE: f64 = 9.0;
 const USUAL_OUTFIT_SHARE: f64 = 0.3;
 /// Of the adults with a rucksack, then with a suitcase.
 const LUGGAGE_SHARES: [f64; 2] = [0.24, 0.13];
+const UMBRELLA_SHARE: f64 = 0.62;
+/// Linear. Most are black.
+const UMBRELLA_COLORS: [[f32; 3]; 8] = [
+    [0.012, 0.012, 0.014],
+    [0.012, 0.012, 0.014],
+    [0.015, 0.015, 0.018],
+    [0.01, 0.02, 0.07],
+    [0.07, 0.07, 0.08],
+    [0.3, 0.02, 0.02],
+    [0.02, 0.12, 0.1],
+    [0.42, 0.3, 0.05],
+];
 /// Linear: black, grey, navy, burgundy, green and sand.
 const LUGGAGE_COLORS: [[f32; 3]; 6] = [
     [0.012, 0.012, 0.014],
@@ -585,6 +597,24 @@ impl Passenger {
         } else {
             Luggage::None
         }
+    }
+
+    /// How open it is, from 0 to 1. Not everyone has one, nor opens it at the first drop. Those who pull a
+    /// suitcase or who sit have no hand for it.
+    pub fn umbrella(&self, rain: f32) -> f32 {
+        if share(&[about::UMBRELLA, self.id]) > UMBRELLA_SHARE
+            || self.luggage() == Luggage::Suitcase
+            || self.is_sitting()
+            || self.gesture == Gesture::Run
+        {
+            return 0.0;
+        }
+        let patience = between(&[about::UMBRELLA, self.id, 1], 0.03, 0.2) as f32;
+        ((rain - patience) / 0.03).clamp(0.0, 1.0)
+    }
+
+    pub fn umbrella_color(&self) -> [f32; 3] {
+        UMBRELLA_COLORS[pick(&[about::UMBRELLA, self.id, 2], UMBRELLA_COLORS.len())]
     }
 
     pub fn luggage_color(&self) -> [f32; 3] {

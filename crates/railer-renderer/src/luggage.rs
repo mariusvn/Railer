@@ -1,5 +1,5 @@
 //! What the passengers carry: a rucksack on the back, or a suitcase with wheels, which stands beside
-//! them and rolls behind them. Both are made of a few soft boxes.
+//! them and rolls behind them, and an umbrella when it rains. All are made of a few simple shapes.
 
 use std::ops::Range;
 
@@ -21,6 +21,12 @@ const WHEEL_HEIGHT: f32 = 0.05;
 const HANDLE_HEIGHT: f32 = 0.98;
 /// Metres from a person to the suitcase that stands on their right.
 const STANDING_PLACE: Vec3 = Vec3::new(-0.42, 0.0, 0.06);
+/// Metres, from the hand that holds the umbrella.
+const CANOPY_RADIUS: f32 = 0.5;
+const CANOPY_HEIGHT: f32 = 0.19;
+const SHAFT: [f32; 2] = [-0.1, 0.62];
+const RIBS: usize = 8;
+const CANOPY_RINGS: usize = 3;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Luggage {
@@ -28,6 +34,13 @@ pub enum Luggage {
     None,
     Rucksack,
     Suitcase,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Carried {
+    pub luggage: Luggage,
+    /// How open the umbrella is, from 0 to 1.
+    pub umbrella: f32,
 }
 
 /// Adds triangles that follow one bone. Places are in the axes of the file of the person.
@@ -159,6 +172,43 @@ impl LuggageBuilder<'_> {
         }
     }
 
+    /// Open, around the hand that holds it.
+    pub fn umbrella(&mut self) {
+        let shaft = vec3(0.012, SHAFT[1] - SHAFT[0], 0.012);
+        self.soft_box(Vec3::Y * f32::midpoint(SHAFT[0], SHAFT[1]), shaft, 0.004);
+        self.soft_box(Vec3::Y * (SHAFT[0] + 0.04), vec3(0.028, 0.1, 0.028), 0.01);
+        let top = self.vertex(Vec3::Y * SHAFT[1], Vec3::Y);
+        // Two sides for each rib, where the cloth folds, and the cloth is tight between them.
+        let corner_count = 2 * RIBS as u32;
+        for ring in 1..=CANOPY_RINGS {
+            let reach = ring as f32 / CANOPY_RINGS as f32;
+            for corner in 0..corner_count {
+                let angle = corner as f32 / corner_count as f32 * std::f32::consts::TAU;
+                let is_between = corner % 2 == 1;
+                let radius = CANOPY_RADIUS * reach * if is_between { 0.9 } else { 1.0 };
+                let drop = CANOPY_HEIGHT * reach.powf(1.8) * if is_between { 0.86 } else { 1.0 };
+                let outwards = vec3(angle.cos(), 0.0, angle.sin());
+                let place = outwards * radius + Vec3::Y * (SHAFT[1] - drop);
+                let slope = 1.8 * CANOPY_HEIGHT / CANOPY_RADIUS * reach.powf(0.8);
+                self.vertex(place, outwards * slope + Vec3::Y);
+            }
+        }
+        for corner in 0..corner_count {
+            let next = (corner + 1) % corner_count;
+            self.indices.extend([top, top + 1 + next, top + 1 + corner]);
+            for ring in 0..CANOPY_RINGS as u32 - 1 {
+                let (inner, outer) = (
+                    top + 1 + ring * corner_count,
+                    top + 1 + (ring + 1) * corner_count,
+                );
+                self.indices
+                    .extend([inner + corner, inner + next, outer + next]);
+                self.indices
+                    .extend([inner + corner, outer + next, outer + corner]);
+            }
+        }
+    }
+
     /// Upright, from the ground between its wheels. Its handle is out.
     pub fn suitcase(&mut self) {
         let middle = vec3(0.0, WHEEL_HEIGHT + SUITCASE.y / 2.0, 0.0);
@@ -188,6 +238,14 @@ impl LuggageBuilder<'_> {
 pub struct LuggageMeshes {
     pub rucksack: Range<u32>,
     pub suitcase: Range<u32>,
+    pub umbrella: Range<u32>,
+}
+
+/// Where the umbrella is, in the axes of the person: upright, a little forward and towards the head.
+pub(super) fn umbrella_place(hand: Vec3, open: f32) -> Mat4 {
+    let width = 0.12 + 0.88 * open;
+    let lean = Quat::from_rotation_x(0.12) * Quat::from_rotation_z(-0.16);
+    Mat4::from_scale_rotation_translation(vec3(width, 1.0, width), lean, hand)
 }
 
 /// Where the suitcase is, in the axes of the person. `pulled` goes from 0 when it stands to 1 when it

@@ -14,6 +14,7 @@ place of `living-line`). Enough to go on after an interruption.
 | Conversion of the cars | Done: `assets/cars/build_cars.py`, 4 vehicles |
 | Road traffic, level crossings | Done: `railer-play/src/road_traffic/`. Seen on `test_crossing`, with a closed crossing |
 | Polish | On the branch `claude/zen-bohr-ay32cv-polish`: benches, telephones, pairs, late ones, own paces, clothes of other colours. Seen in the game, except a late one who runs |
+| Luggage, umbrellas, parked cars, flowers, plane trees | Done on the polish branch, and seen in the game. The plants have to be built again for the bark: see `assets/plants/README.md` |
 | Yards in the editor | Done on the polish branch: F10, `railer-editor/src/yards.rs`. Built, saved, then seen in a trip with its wagons and signs |
 
 To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the models, then `/people`, `/cars` and
@@ -56,6 +57,7 @@ To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the model
 - Never seen on the real line: its roads, bridges and stations are not in this environment. To look at first:
   cars on the road bridges, and roads wrongly left empty.
 - Nobody waits and no car drives during a test drive of the editor.
+- Passengers have no umbrella in the hand that pulls a suitcase, and luggage is out of sight inside the trains.
 - Trains other than the Z 27500 have no `saloons` yet: people wait beside them.
 - Turning on the spot has no animation of its own.
 
