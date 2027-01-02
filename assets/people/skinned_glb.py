@@ -4,11 +4,11 @@ Every person has the same 22 bones, in the same order. The fingers are closed on
 animation of someone who stands, and the face does not move: nobody sees them from a train.
 """
 
-import json
 import re
-import struct
 
 import numpy as np
+
+from glb import FLOAT, UNSIGNED_BYTE, UNSIGNED_INT, Glb
 
 BONES = [
     "Pelvis", "Spine", "Spine1", "Spine2", "Neck", "Head",
@@ -22,47 +22,7 @@ PARENTS = [-1, 0, 1, 2, 3, 4, 4, 6, 7, 8, 4, 10, 11, 12, 0, 14, 15, 16, 0, 18, 1
 PREFIX = "Bip01 "
 # About one second.
 LOOP_STEPS = 16
-FLOAT, UNSIGNED_BYTE, UNSIGNED_INT = 5126, 5121, 5125
-
-
-class Glb:
-    def __init__(self):
-        self.content = bytearray()
-        self.document = {
-            "asset": {
-                "version": "2.0",
-                "generator": "Railer assets/people",
-                "copyright": "Microsoft Rocketbox, Copyright (c) Microsoft Corporation, MIT License. Converted for Railer.",
-            },
-            "scene": 0,
-            "nodes": [],
-            "accessors": [],
-            "bufferViews": [],
-        }
-
-    def add(self, values, component_type, kind, is_normalized=False, has_bounds=False):
-        self.content.extend(b"\0" * (-len(self.content) % 4))
-        data = values.tobytes()
-        views, accessors = self.document["bufferViews"], self.document["accessors"]
-        views.append({"buffer": 0, "byteOffset": len(self.content), "byteLength": len(data)})
-        accessor = {"bufferView": len(views) - 1, "componentType": component_type, "count": len(values), "type": kind}
-        if is_normalized:
-            accessor["normalized"] = True
-        if has_bounds:
-            bounds = values.reshape(len(values), -1)
-            accessor |= {"min": bounds.min(0).tolist(), "max": bounds.max(0).tolist()}
-        accessors.append(accessor)
-        self.content.extend(data)
-        return len(accessors) - 1
-
-    def write(self, path):
-        self.content.extend(b"\0" * (-len(self.content) % 4))
-        self.document["buffers"] = [{"byteLength": len(self.content)}]
-        header = json.dumps(self.document, separators=(",", ":")).encode()
-        header += b" " * (-len(header) % 4)
-        size = 12 + 8 + len(header) + 8 + len(self.content)
-        chunks = struct.pack("<4s2I", b"glTF", 2, size) + struct.pack("<I4s", len(header), b"JSON") + header
-        path.write_bytes(chunks + struct.pack("<I4s", len(self.content), b"BIN\0") + self.content)
+COPYRIGHT = "Microsoft Rocketbox, Copyright (c) Microsoft Corporation, MIT License. Converted for Railer."
 
 
 def bone_names(file):
@@ -134,7 +94,7 @@ def write_person(path, avatar, hand_pose_file, to_texture, level_count):
         place_of.append(kept.index(index))
     place_of = np.array(place_of)
 
-    glb = Glb()
+    glb = Glb(COPYRIGHT)
     add_skeleton(glb, bind[kept])
     document = glb.document
     inverse_binds = np.linalg.inv(bind[kept]).swapaxes(1, 2).astype("<f4")
@@ -222,7 +182,7 @@ def back_to_start(values, name):
 
 def write_animations(path, files, longest_seconds):
     """`root` holds how far the person walks: the other bones stay over the same place."""
-    glb = Glb()
+    glb = Glb(COPYRIGHT)
     document = glb.document
     document["animations"] = []
     root = len(BONES)

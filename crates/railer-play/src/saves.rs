@@ -377,9 +377,26 @@ fn hash_folder(folder: &str) -> anyhow::Result<u64> {
     };
     // Git may change the ends of the lines.
     bytes.retain(|&byte| byte != b'\r');
+    forget_saloons(&mut bytes);
     Ok(bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     }))
+}
+
+/// What the passengers need changes nothing for a train, and came after the first saves.
+fn forget_saloons(bytes: &mut Vec<u8>) {
+    let find = |bytes: &[u8], text: &[u8]| {
+        bytes
+            .windows(text.len())
+            .position(|window| window == text)
+            .map(|place| place + text.len())
+    };
+    const START: &[u8] = b"\n    saloons: [";
+    if let Some(after_start) = find(bytes, START)
+        && let Some(length) = find(&bytes[after_start..], b"\n    ],")
+    {
+        bytes.drain(after_start - START.len()..after_start + length);
+    }
 }
 
 fn train_folder_of(files: &VehicleFiles) -> Option<&str> {
@@ -435,5 +452,13 @@ mod tests {
 
         bytes[MAGIC.len()] += 1;
         assert!(decode_header(&bytes).is_err());
+    }
+
+    #[test]
+    fn the_seats_of_the_passengers_do_not_make_older_saves_unusable() {
+        let content = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content");
+        // Of the file before its `saloons` were added.
+        let hash = hash_folder(&format!("{content}/vehicles/z27500")).unwrap();
+        assert_eq!(hash, 0x1bad_1903_b9ca_5b27);
     }
 }

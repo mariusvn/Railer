@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use glam::DVec2;
+use railer_sim::format::roads::RoadsFile;
 use railer_sim::format::track::SegmentId;
 
 use super::displayed::DisplayedTile;
@@ -12,7 +13,7 @@ use super::files::TerrainFolder;
 use super::ground_track::{GroundTrack, Piece};
 use super::layers::{TerrainLayers, TilePaint};
 use super::natural::NaturalTile;
-use super::paving::{GroundSurface, PavedArea, Paving};
+use super::paving::{GroundSurface, PavedArea, PavedSource, Paving, Road};
 use super::shore::{Neighbour, WaterAround};
 use super::textures::TileTextures;
 use super::{BLOCK_QUADS, FINEST_INTERVALS, TILE_SIZE, TileCoordinates};
@@ -25,6 +26,8 @@ const FLAT_GROUND_MARGIN: i32 = 15;
 const LARGEST_EARTHWORK: f64 = 8.0;
 /// Metres from a tile within which a tunnel opening can still cut one of its levels of detail.
 const OPENING_REACH: f64 = 130.0;
+/// The source of the paving that holds the roads written by hand.
+const ROADS_SOURCE: &str = "roads.ron";
 
 pub struct TerrainSource {
     folder: TerrainFolder,
@@ -95,6 +98,18 @@ impl TerrainSource {
                 rings: vec![outline],
             })
             .collect();
+    }
+
+    /// Adds the roads written by hand to the ground, over those of the same file added before. A flat
+    /// route shows them too.
+    pub fn add_roads(&mut self, roads: &RoadsFile) {
+        self.paving
+            .set_source(ROADS_SOURCE.to_owned(), PavedSource::from(roads));
+    }
+
+    /// Every road of every source.
+    pub fn roads(&self) -> impl Iterator<Item = &Road> {
+        self.paving.roads()
     }
 
     /// Whether the tiles depend on where the track is.

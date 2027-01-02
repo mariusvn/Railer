@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, HashMap};
 use anyhow::{Context, ensure};
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec2, Vec2};
+use railer_sim::format::roads::{RoadSurface, RoadsFile};
 use railer_sim::format::terrain_layers::ClearedKind;
 
 use super::layers::TerrainLayers;
@@ -135,6 +136,43 @@ impl GroundSurface {
     }
 }
 
+impl From<RoadSurface> for GroundSurface {
+    fn from(surface: RoadSurface) -> Self {
+        match surface {
+            RoadSurface::Asphalt => Self::Asphalt,
+            RoadSurface::OldAsphalt => Self::OldAsphalt,
+            RoadSurface::Concrete => Self::Concrete,
+            RoadSurface::PavingStones => Self::PavingStones,
+            RoadSurface::Gravel => Self::Gravel,
+        }
+    }
+}
+
+impl From<&RoadsFile> for PavedSource {
+    fn from(file: &RoadsFile) -> Self {
+        let roads = file
+            .roads
+            .iter()
+            .map(|road| Road {
+                // North is -z.
+                shape: road
+                    .points
+                    .iter()
+                    .map(|&[east, north]| DVec2::new(east, -north))
+                    .collect(),
+                surface: road.surface.into(),
+                width: road.width,
+                lane_count: road.lane_count,
+                is_main: road.is_main,
+            })
+            .collect();
+        Self {
+            roads,
+            areas: Vec::new(),
+        }
+    }
+}
+
 /// Whether the box around the points meets another one.
 fn touches(points: &[DVec2], low: DVec2, high: DVec2) -> bool {
     let (first, last) = bounds(points);
@@ -143,9 +181,18 @@ fn touches(points: &[DVec2], low: DVec2, high: DVec2) -> bool {
 
 impl Paving {
     /// Those of every source.
+    pub fn roads(&self) -> impl Iterator<Item = &Road> {
+        self.sources.values().flat_map(|source| &source.roads)
+    }
+
+    /// Those of every source.
     pub fn all_roads(&self) -> Vec<Road> {
-        let sources = self.sources.values();
-        sources.flat_map(|source| &source.roads).cloned().collect()
+        self.roads().cloned().collect()
+    }
+
+    /// Gives a source all its content at once.
+    pub(super) fn set_source(&mut self, id: String, source: PavedSource) {
+        self.sources.insert(id, source);
     }
 
     /// Replaces what this source gave in a box.

@@ -63,7 +63,7 @@ const NAME_PLATE: [Vec3; 2] = [Vec3::new(-0.72, 2.58, -0.064), Vec3::new(0.72, 2
 /// Fixed to a lamp post, across the platform. X goes away from the post.
 const TRACK_PLATE: [Vec3; 2] = [Vec3::new(0.05, 2.5, -0.015), Vec3::new(0.5, 2.95, 0.015)];
 
-type Triangle = [DVec3; 3];
+pub(crate) type Triangle = [DVec3; 3];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Piece {
@@ -246,6 +246,12 @@ impl PlatformFurniture {
 }
 
 impl PlacedPiece {
+    /// Its middle on the platform, then metres on each side of it along the platform and across.
+    pub(crate) fn footprint(&self) -> (DVec3, [f64; 2]) {
+        let size = self.piece.size();
+        (self.position, [size.half_length, size.back.max(size.front)])
+    }
+
     fn instance(&self, model: ModelId, added_turn: f64) -> ModelInstance {
         ModelInstance {
             instance_id: FURNITURE_INSTANCES,
@@ -485,7 +491,7 @@ fn is_near_box([first, second, third]: &Triangle, low: DVec3, high: DVec3) -> bo
 }
 
 /// Cuts away what is outside each face of the box: something is left when the triangle enters it.
-fn enters_box(triangle: Triangle, low: DVec3, high: DVec3) -> bool {
+pub(crate) fn enters_box(triangle: Triangle, low: DVec3, high: DVec3) -> bool {
     if !is_near_box(&triangle, low, high) {
         return false;
     }
@@ -511,7 +517,7 @@ fn enters_box(triangle: Triangle, low: DVec3, high: DVec3) -> bool {
 }
 
 /// Two crossed walls around the mast of a signal.
-fn signal_box(foot: DVec3) -> [Triangle; 4] {
+pub(crate) fn signal_box(foot: DVec3) -> [Triangle; 4] {
     let wall = |across: DVec3| {
         let [low, high] = [-1.0, 1.0].map(|side| foot + across * side * SIGNAL_HALF_WIDTH);
         let up = DVec3::Y * SIGNAL_HEIGHT;
@@ -522,7 +528,7 @@ fn signal_box(foot: DVec3) -> [Triangle; 4] {
 }
 
 /// The placed models and the walls of the generated buildings around a platform.
-fn list_obstacles(
+pub(crate) fn list_obstacles(
     track: &Track,
     chords: &TrackChords,
     platform: &Platform,

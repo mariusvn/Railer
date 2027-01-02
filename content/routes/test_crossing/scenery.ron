@@ -1,0 +1,37 @@
+// The level crossing at north 500 is square to the road. The one at north 900 is 25 degrees askew.
+(
+    version: 1,
+    objects: [
+        (
+            id: 101,
+            model: "generated/101_level_crossing",
+            position: (0.0, 500.0),
+            height: Absolute(metres: 0.0),
+            heading_degrees: 90.0,
+            structure: LevelCrossing(
+                road_width: 6.0,
+                road_ends: ((-0.73, -14.0), (-0.73, 14.0)),
+                tracks: [(forward: 0.0, height: 0.0, skew_degrees: 0.0)],
+                hut: (6.0, -8.0),
+            ),
+        ),
+        (
+            id: 102,
+            model: "generated/102_level_crossing",
+            position: (0.0, 900.0),
+            height: Absolute(metres: 0.0),
+            heading_degrees: 65.0,
+            structure: LevelCrossing(
+                road_width: 5.0,
+                road_ends: ((-0.73, -15.0), (-0.73, 15.0)),
+                tracks: [(forward: 0.0, height: 0.0, skew_degrees: 25.0)],
+                hut: (6.0, -8.0),
+            ),
+        ),
+    ],
+    vegetation: [
+        (id: 1, outline: [(-300.0, -150.0), (-30.0, -150.0), (-30.0, 350.0), (-300.0, 350.0)], plants: ["pine_wood"], plants_per_hectare: 320.0),
+        (id: 2, outline: [(100.0, 620.0), (300.0, 620.0), (300.0, 820.0), (100.0, 820.0)], plants: ["olive_grove"], plants_per_hectare: 278.0),
+        (id: 3, outline: [(-200.0, 980.0), (-20.0, 980.0), (-20.0, 1250.0), (-200.0, 1250.0)], plants: ["garrigue"], plants_per_hectare: 900.0),
+    ],
+)

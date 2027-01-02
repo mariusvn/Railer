@@ -2,6 +2,7 @@
 //! the control API, always through the same functions.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -37,6 +38,7 @@ use railer_play::cameras::{CameraTargets, Cameras, View, windscreen_area};
 use railer_play::company::{self, Company, CompanySummary};
 use railer_play::fast_run::{FastRun, FastRunRequest};
 use railer_play::input::InputState;
+use railer_play::passengers::PlatformGround;
 use railer_play::platform_furniture::PlatformFurniture;
 use railer_play::saves::{
     self, Fingerprints, Header, SaveSummary, SaveWriter, SavedTrip, list_saves,
@@ -182,6 +184,8 @@ pub struct LoadedRoute {
     pub terrain: Terrain,
     pub objects: Vec<ModelInstance>,
     pub furniture: PlatformFurniture,
+    /// Where passengers stand and walk.
+    pub platform_grounds: Arc<[PlatformGround]>,
     /// Missing during a test drive: the editor then shows the surroundings, and has their grass.
     pub streaming: Option<Streaming>,
     /// Arrives during the first seconds of the trip.
@@ -442,7 +446,8 @@ impl GameState {
         self.place_level_crossings();
         self.advance_fast_run(frame_time, renderer);
         if self.has_train_or_world() {
-            self.people.load(renderer);
+            self.people.load(renderer, &mut self.simulation.passengers);
+            self.simulation.settle_passengers();
         }
         let placed_vehicles = self.update_view(elapsed);
         self.wagon_numbers.load_missing(renderer);
@@ -576,6 +581,12 @@ impl GameState {
             |place| streaming.map_or(1.0, |streaming| streaming.sky_openness(place)),
             instances,
             lamps,
+        );
+        self.simulation.add_people(
+            &placed_vehicles,
+            darkness,
+            |place| streaming.map_or(1.0, |streaming| streaming.sky_openness(place)),
+            people,
         );
         self.wagon_numbers.add_instances(
             &placed_vehicles,

@@ -23,6 +23,8 @@ pub use saved::SavedTrain;
 pub use shape::{BodyShape, BogieShape, VehiclePlacement, VehicleShape};
 pub use vehicle_systems::{StepConditions, VehicleSystems};
 
+use std::sync::Arc;
+
 use anyhow::{Context, ensure};
 use railer_train::names::pipes::{BRAKE_PIPE, FULL_SERVICE_PIPE_BAR, RELEASED_PIPE_BAR};
 use railer_train::names::{controls as control_names, values as value_names};
@@ -32,7 +34,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::format::track::Side;
 use crate::format::vehicle::{
-    CouplerSettings, NumberPlace, RunningResistance, VehicleEnd, VehicleFile, WagonLoad,
+    CouplerSettings, NumberPlace, RunningResistance, Saloon, VehicleEnd, VehicleFile, WagonLoad,
 };
 use crate::goods::Goods;
 use crate::track::{Path, Track};
@@ -148,6 +150,8 @@ pub struct Vehicle {
     pub rear_coupler_force: f64,
     /// The ends that have a driver's cab.
     pub cabs: Vec<VehicleEnd>,
+    /// Where passengers go. The simulation does nothing with them.
+    pub saloons: Arc<[Saloon]>,
     /// The choice of the player, while the safety systems are isolated for one step.
     isolation_to_restore: Option<f64>,
 }
@@ -723,6 +727,7 @@ impl Vehicle {
             braking_force: 0.0,
             rear_coupler_force: 0.0,
             cabs: file.cabs.clone(),
+            saloons: file.saloons.as_slice().into(),
             isolation_to_restore: None,
         };
         vehicle.set_goods(file.goods)?;

@@ -403,6 +403,7 @@ impl Loading {
                 let PreparedRoute {
                     streaming,
                     furniture,
+                    platform_grounds,
                     track_points,
                 } = *route;
                 self.route = Some(LoadedRoute {
@@ -411,6 +412,7 @@ impl Loading {
                     terrain: Terrain::default(),
                     objects: Vec::new(),
                     furniture,
+                    platform_grounds,
                     streaming: Some(streaming),
                     late_track: None,
                 });
@@ -504,6 +506,10 @@ impl Loading {
                 report_platform_faults(&route.terrain, streaming, &content.track);
             }
         }
+        state
+            .simulation
+            .passengers
+            .restart(Arc::clone(&route.platform_grounds));
         state.loaded_route = Some(route);
         state.shop.clone_from(&content.shop);
         state.current_trip = Some(CurrentTrip {

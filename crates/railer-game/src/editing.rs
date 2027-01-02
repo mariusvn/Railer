@@ -1,6 +1,7 @@
 //! What the route editor changes in the game: opening it, leaving it, and the test drives.
 
 use std::iter;
+use std::sync::Arc;
 
 use anyhow::{Context, ensure};
 use glam::DVec3;
@@ -223,12 +224,15 @@ impl GameState {
         self.simulation.world = World::new(test.track);
         self.simulation
             .start_trip_at(test.trip, test.front_distance, &test.vehicles)?;
+        self.simulation.passengers.restart(Arc::new([]));
         self.loaded_route = Some(LoadedRoute {
             folder,
             track_points: points,
             terrain: Terrain::default(),
             objects: Vec::new(),
             furniture: PlatformFurniture::default(),
+            // shortcut: nobody waits during a test drive, survey the edited platforms when it is missed.
+            platform_grounds: Arc::new([]),
             streaming: None,
             late_track: None,
         });

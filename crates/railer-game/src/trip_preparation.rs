@@ -14,6 +14,7 @@ use glam::{DVec2, DVec3};
 use railer_editor::{RouteFolders, finish_interrupted_save};
 use railer_play::catalogue::load_consist_vehicles;
 use railer_play::company::COMPANY_STATION;
+use railer_play::passengers::{PlatformGround, survey_platforms};
 use railer_play::platform_furniture::{self, PlatformFurniture, place_all_pieces};
 use railer_play::saves::{Fingerprints, SavedFleet, load_saved_vehicles};
 use railer_play::scenery_objects::{ObjectShapes, load_objects};
@@ -97,6 +98,7 @@ pub struct ResumedContent {
 pub struct PreparedRoute {
     pub streaming: Streaming,
     pub furniture: PlatformFurniture,
+    pub platform_grounds: Arc<[PlatformGround]>,
     /// Along every track, a few metres apart.
     pub track_points: Vec<DVec3>,
 }
@@ -752,13 +754,15 @@ fn prepare_route(
             let mut shapes = shapes.clone();
             let mut furniture = PlatformFurniture::default();
             let pieces = place_all_pieces(track, chords, scenery, &shapes, signal_feet);
+            let grounds: Arc<[PlatformGround]> =
+                survey_platforms(track, chords, scenery, &shapes, signal_feet, &pieces).into();
             furniture.show(track, &pieces, &mut shapes, &mut models.clone());
             if let Some(yard) = yard {
                 let signs =
                     yard_signs::sign_instances(track, track_file, yard, &mut models.clone());
                 furniture.instances.extend(signs);
             }
-            furniture
+            (furniture, grounds)
         });
         let points = scope.spawn(|| track_points(track));
         let streaming = Streaming::new(
@@ -770,9 +774,13 @@ fn prepare_route(
             sight_lines,
             uploaders,
         )?;
+        let (furniture, platform_grounds) = furniture
+            .join()
+            .unwrap_or_else(|_| (PlatformFurniture::default(), Arc::new([])));
         Ok(PreparedRoute {
             streaming,
-            furniture: furniture.join().unwrap_or_default(),
+            furniture,
+            platform_grounds,
             track_points: points.join().unwrap_or_default(),
         })
     })

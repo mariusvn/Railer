@@ -1,0 +1,7 @@
+(
+    version: 1,
+    name: "Test crossing",
+    projection: (central_latitude_degrees: 43.4, central_longitude_degrees: 3.7),
+    utc_offset_hours: 1,
+    has_summer_time: true,
+)

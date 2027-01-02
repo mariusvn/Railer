@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
 use glam::{DVec3, Vec3};
-use railer_sim::contracts::{ContractBook, ContractId, ContractOffer};
+use railer_sim::contracts::{ContractBook, ContractId, ContractKind, ContractOffer};
 use railer_sim::day_traffic::{DayTraffic, TrainMaker};
 use railer_sim::economy::Supply;
 use railer_sim::format::read_file;
@@ -41,6 +41,7 @@ use railer_train::{ControlDeclaration, ControlKind, Handling};
 use serde::{Deserialize, Serialize};
 
 use crate::catalogue::TRAINS_FOLDER;
+use crate::passengers::{Passengers, Surroundings};
 use crate::safety_watch::SafetyWatch;
 use crate::saves::{SavedFleet, SavedSimulation, VehicleRef};
 use crate::train_modules;
@@ -48,7 +49,7 @@ use railer_renderer::night::{
     Darkness, SaloonLight, add_headlights, add_tail_lights, add_window_lights,
 };
 use railer_renderer::rain::{CabGlass, RailSurface};
-use railer_renderer::scene::{InstanceLight, Lamp, ModelId, ModelInstance};
+use railer_renderer::scene::{InstanceLight, Lamp, ModelId, ModelInstance, PersonInstance};
 use railer_renderer::vehicle_animation::{EndLight, VehicleMotion, VehicleRig};
 use railer_renderer::weather::WeatherConditions;
 use railer_renderer::{ModelSink, ModelSummary, Renderer, read_model_file};
@@ -225,6 +226,8 @@ pub struct Simulation {
     pub contracts: ContractBook,
     /// Of the route, for the passenger contracts of a company.
     services: Option<ServicesFile>,
+    /// Around the viewer, on the platforms and in the trains.
+    pub passengers: Passengers,
     /// Those that a company bought.
     pub owned_vehicles: Vec<VehicleId>,
     /// `Mission::run_count` as last seen.
@@ -290,6 +293,7 @@ impl Simulation {
             missions: MissionBook::default(),
             contracts: ContractBook::default(),
             services: None,
+            passengers: Passengers::default(),
             owned_vehicles: Vec::new(),
             mission_run_count: 0,
             due_reports: VecDeque::new(),
@@ -2028,6 +2032,7 @@ impl Simulation {
                 self.follow_traffic();
                 self.follow_missions();
             }
+            self.step_passengers();
             self.follow_breakers(true);
             if let Some(id) = self.player_train_id {
                 self.safety_watch.follow(&self.world, id);
@@ -2045,6 +2050,35 @@ impl Simulation {
             self.last_refusal = Some(refusal);
             self.refused_at = Some(Instant::now());
         }
+    }
+
+    fn step_passengers(&mut self) {
+        let is_service = self.has_passenger_service();
+        self.passengers.step(&Surroundings {
+            world: &self.world,
+            viewer: self.world.traffic.viewer.unwrap_or_default(),
+            carries_passengers: &|_, train| is_service && train.has_driver(),
+        });
+    }
+
+    /// Before the first step of a trip, for a game that is paused.
+    pub fn settle_passengers(&mut self) {
+        let is_service = self.has_passenger_service();
+        self.passengers.settle(&Surroundings {
+            world: &self.world,
+            viewer: self.world.traffic.viewer.unwrap_or_default(),
+            carries_passengers: &|_, train| is_service && train.has_driver(),
+        });
+    }
+
+    /// In a company, nobody rides without a contract.
+    fn has_passenger_service(&self) -> bool {
+        !self.is_company
+            || self
+                .contracts
+                .accepted
+                .iter()
+                .any(|contract| matches!(contract.kind, ContractKind::Passengers { .. }))
     }
 
     pub fn advance(&mut self, elapsed: Duration) {
@@ -2537,6 +2571,31 @@ impl Simulation {
                 });
             }
         }
+    }
+
+    /// Those that are around. `sky_openness` is that of `add_instances`.
+    pub fn add_people(
+        &self,
+        placed_vehicles: &[PlacedVehicle],
+        darkness: Darkness,
+        sky_openness: impl Fn(DVec3) -> f64,
+        people: &mut Vec<PersonInstance>,
+    ) {
+        let saloon_light = |train: TrainId, vehicle: usize, place: DVec3| {
+            let vehicle = self
+                .world
+                .trains
+                .get(&train)
+                .and_then(|train| train.vehicles.get(vehicle));
+            let is_lit = vehicle.is_some_and(|vehicle| vehicle.flag(values::SALOON_LIT));
+            SaloonLight::new(is_lit, darkness, sky_openness(place) as f32).illuminance
+        };
+        self.passengers.add_instances(
+            placed_vehicles,
+            self.step_progress(),
+            saloon_light,
+            people,
+        );
     }
 
     pub fn cab_instance_id(&self, node_index: usize) -> u64 {

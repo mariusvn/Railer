@@ -1,0 +1,38 @@
+// One straight track going north, with two level crossings at north 500 and 900.
+(
+    version: 1,
+    segments: [
+        (
+            id: 1,
+            start: (east: 0, north: -200, height: 0, heading_degrees: 0),
+            layout: [Straight(length: 1600)],
+            profile: [Gradient(length: 1600, per_mille: 0)],
+        ),
+    ],
+    nodes: [
+        (id: 1, kind: TrackEnd(Start(1))),
+        (id: 2, kind: TrackEnd(End(1))),
+    ],
+    platforms: [
+        (
+            id: 1,
+            station: "South",
+            track: "1",
+            segment: 1,
+            start_distance: 40,
+            end_distance: 180,
+            side: Left,
+            height: 0.55,
+        ),
+        (
+            id: 2,
+            station: "North",
+            track: "1",
+            segment: 1,
+            start_distance: 1450,
+            end_distance: 1590,
+            side: Left,
+            height: 0.55,
+        ),
+    ],
+)

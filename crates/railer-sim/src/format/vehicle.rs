@@ -77,6 +77,61 @@ pub struct VehicleFile {
     /// around or differs from the front one.
     #[serde(default)]
     pub rear_cab_windows: Option<CabWindows>,
+    /// Where passengers go. Without any, nobody gets on.
+    #[serde(default)]
+    pub saloons: Vec<Saloon>,
+}
+
+/// The inside of a body. Lengths are in metres, in the axes of the body: `along` from its middle towards
+/// the front, `across` from its axis towards the left, and heights from the top of the rails.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Saloon {
+    /// In `shape.bodies`, counted from 0.
+    pub body: usize,
+    /// There is one on each side.
+    pub doors: Vec<SaloonDoor>,
+    /// The way that passengers walk, from the front to the rear.
+    pub aisle: Vec<AislePoint>,
+    pub seat_rows: Vec<SeatRow>,
+    #[serde(default = "usual_cushion_height")]
+    pub cushion_height: f64,
+}
+
+/// Above the floor of its row.
+fn usual_cushion_height() -> f64 {
+    0.44
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SaloonDoor {
+    /// Of the middle of the opening.
+    pub along: f64,
+    /// Of the free way, once open.
+    pub half_width: f64,
+    /// From the axis of the body to the closed doors.
+    pub threshold: f64,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AislePoint {
+    pub along: f64,
+    #[serde(default)]
+    pub across: f64,
+    pub floor: f64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeatRow {
+    pub faces: VehicleEnd,
+    /// Of the hips of those who sit there.
+    pub along: f64,
+    pub floor: f64,
+    /// Of the middle of each seat.
+    pub across: Vec<f64>,
 }
 
 fn same_force() -> f64 {
@@ -272,6 +327,11 @@ impl ContentFile for VehicleFile {
         self.running_resistance
             .validate()
             .context("running_resistance")?;
+        for (index, saloon) in self.saloons.iter().enumerate() {
+            saloon
+                .validate(self.shape.bodies.len())
+                .with_context(|| format!("saloon {}", index + 1))?;
+        }
         self.coupler
             .validate(self.empty_mass_kilograms)
             .context("coupler")?;
@@ -365,6 +425,38 @@ impl CabWindows {
             near_end < far_end && far_end.is_finite(),
             "wiper: blade: expected the end that is nearest to the pivot, then the other one"
         );
+        Ok(())
+    }
+}
+
+impl Saloon {
+    fn validate(&self, body_count: usize) -> anyhow::Result<()> {
+        ensure!(self.body < body_count, "body: there are {body_count}");
+        ensure!(!self.doors.is_empty(), "doors: expected at least one");
+        for door in &self.doors {
+            ensure!(door.along.is_finite(), "doors: along: expected a number");
+            ensure_positive("doors: half_width", door.half_width)?;
+            ensure_positive("doors: threshold", door.threshold)?;
+        }
+        ensure!(
+            self.aisle.len() > 1
+                && self
+                    .aisle
+                    .windows(2)
+                    .all(|points| points[0].along > points[1].along),
+            "aisle: expected at least two points, from the front to the rear"
+        );
+        ensure_positive("cushion_height", self.cushion_height)?;
+        let has_only_numbers = self
+            .aisle
+            .iter()
+            .flat_map(|point| [point.across, point.floor])
+            .chain(self.seat_rows.iter().flat_map(|row| {
+                let across = row.across.iter().copied();
+                across.chain([row.along, row.floor])
+            }))
+            .all(f64::is_finite);
+        ensure!(has_only_numbers, "expected finite numbers");
         Ok(())
     }
 }

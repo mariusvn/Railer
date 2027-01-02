@@ -5,6 +5,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 
 use glam::{DVec3, Quat};
+use railer_play::passengers::Passengers;
 use railer_renderer::people::{Gesture, GestureMoment, PersonPose};
 use railer_renderer::scene::PersonInstance;
 use railer_renderer::{Renderer, UploadedPeople};
@@ -65,7 +66,7 @@ pub enum PeopleState {
 
 impl People {
     /// Once per frame, as soon as there is a world to show.
-    pub fn load(&mut self, renderer: &mut Renderer) {
+    pub fn load(&mut self, renderer: &mut Renderer, passengers: &mut Passengers) {
         match &self.models {
             Models::NotAsked => {
                 let (sender, receiver) = mpsc::channel();
@@ -80,6 +81,8 @@ impl People {
                 Ok(Ok(people)) => {
                     log::info!("{} persons are ready", people.models().models.len());
                     self.model_count = people.models().models.len();
+                    let models = people.models().models.iter();
+                    passengers.set_models(models.map(|model| model.description.clone()).collect());
                     renderer.show_people(people);
                     self.models = Models::Shown;
                 }

@@ -1,0 +1,220 @@
+use std::path::Path as FilePath;
+
+use railer_scenery::platform_mesh::TrackChords;
+use railer_sim::format::read_file;
+use railer_sim::format::track::{Side, TrackFile};
+use railer_sim::format::vehicle::VehicleFile;
+use railer_sim::track::{Direction, Path, Track, TrackPosition};
+use railer_sim::train::{DoorState, StartState, TrainStart};
+use railer_train::names::controls;
+use railer_train::{DrivenBy, Handling};
+
+use super::*;
+use railer_renderer::people::BodyKind;
+
+const TRAIN: TrainId = TrainId(1);
+
+/// A Z 27500 stands at the first platform of the test route, at 8:00.
+struct Stage {
+    world: World,
+    passengers: Passengers,
+    viewer: DVec3,
+}
+
+impl Stage {
+    fn new() -> Self {
+        let content = FilePath::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        let track_file: TrackFile =
+            read_file(&content.join("routes/test_route/track.ron")).unwrap();
+        let track = Track::new(&track_file).unwrap();
+        let vehicle: VehicleFile =
+            read_file(&content.join("vehicles/z27500/vehicle.ron")).unwrap();
+        let chords = TrackChords::new(&track);
+        let grounds: Arc<[PlatformGround]> = track
+            .platforms()
+            .iter()
+            .filter_map(|platform| PlatformGround::new(&track, &chords, platform, &[], &[]))
+            .collect();
+        let segment = track.platforms()[0].segment;
+        let position = |distance| TrackPosition { segment, distance };
+        let path =
+            Path::find(&track, position(0.0), Direction::Forward, &[position(299.0)]).unwrap();
+        let start = TrainStart {
+            driven_by: DrivenBy::Player,
+            state: StartState::Ready,
+            handling: Handling::Easy,
+            speed: 0.0,
+            is_service_brake_applied: true,
+        };
+        let train = Train::new(path, 240.0, &[&vehicle], &start).unwrap();
+        let mut world = World::new(track);
+        world.start_seconds = 8.0 * 3600.0;
+        world.trains.insert(TRAIN, train);
+        let mut passengers = Passengers::default();
+        passengers.set_models(
+            (0..6)
+                .map(|index| PersonDescription {
+                    name: format!("person_{index}"),
+                    animations: BodyKind::Female,
+                    is_child: index == 5,
+                })
+                .collect(),
+        );
+        passengers.density = 2.0;
+        passengers.restart(grounds);
+        Self {
+            world,
+            passengers,
+            viewer: dvec3(-20.0, 3.0, -200.0),
+        }
+    }
+
+    fn run(&mut self, seconds: f64, mut check: impl FnMut(&Self)) {
+        for step in 0..(seconds * 100.0) as u32 {
+            self.world.step();
+            self.passengers.step(&Surroundings {
+                world: &self.world,
+                viewer: self.viewer,
+                carries_passengers: &|_, _| true,
+            });
+            if step % 10 == 0 {
+                check(self);
+            }
+        }
+    }
+
+    fn move_doors(&mut self, is_open: bool) {
+        let train = self.world.trains.get_mut(&TRAIN).unwrap();
+        train
+            .move_control(controls::DOORS_LEFT, f64::from(u8::from(is_open)))
+            .unwrap();
+    }
+
+    fn door_state(&self) -> DoorState {
+        self.world.trains[&TRAIN].door_state(Side::Left).unwrap()
+    }
+
+    fn count(&self, is_counted: impl Fn(&Passenger) -> bool) -> usize {
+        self.passengers
+            .people
+            .values()
+            .filter(|person| is_counted(person))
+            .count()
+    }
+
+    fn aboard(&self) -> Vec<u64> {
+        let people = self.passengers.people.values();
+        people
+            .filter(|person| person.frame != Frame::World)
+            .map(|person| person.id)
+            .collect()
+    }
+
+    /// Nobody holds two seats or a seat that is not theirs.
+    fn check_seats(&self) {
+        // Before their first tick, they have not seen the train yet.
+        let Some(train) = self.passengers.trains.get(&TRAIN) else {
+            return;
+        };
+        for (seat, person) in &train.seats {
+            let Some(person) = person else { continue };
+            let goal = self.passengers.people[person].goal;
+            assert!(
+                matches!(goal, Goal::Ride(own) | Goal::Alight { seat: own, .. } if own == *seat),
+                "{person} {goal:?}"
+            );
+        }
+        let holders = train.seats.iter().filter(|(_, person)| person.is_some()).count();
+        let riders = self.count(|person| matches!(person.goal, Goal::Ride(_)));
+        let leaving = self.count(|person| {
+            matches!(person.goal, Goal::Alight { .. }) && person.frame != Frame::World
+        });
+        assert_eq!(holders, riders + leaving);
+    }
+}
+
+#[test]
+fn passengers_get_off_then_on_and_never_through_a_closed_door() {
+    let mut stage = Stage::new();
+    stage.run(20.0, Stage::check_seats);
+    let first_aboard = stage.aboard();
+    assert!(first_aboard.len() > 20, "{}", first_aboard.len());
+    let queueing = stage.count(|person| matches!(person.goal, Goal::Queue { .. }));
+    assert!(queueing > 2, "{queueing}");
+    assert_eq!(stage.door_state(), DoorState::Closed);
+
+    stage.move_doors(true);
+    let mut aboard = stage.aboard();
+    let mut entered = 0;
+    let mut left = 0;
+    stage.run(60.0, |stage| {
+        stage.check_seats();
+        let now = stage.aboard();
+        let changes = now.len().abs_diff(aboard.len());
+        let went_in = now.iter().filter(|id| !aboard.contains(id)).count();
+        let went_out = aboard.iter().filter(|id| !now.contains(id)).count();
+        assert!(changes == 0 || stage.door_state() == DoorState::Open);
+        entered += went_in;
+        left += went_out;
+        aboard = now;
+    });
+    assert!(entered > 2 && left > 2, "{entered} in, {left} out");
+    // Everyone in the train ends up on a seat.
+    let walking = stage.count(|person| person.frame != Frame::World && !person.way.is_empty());
+    assert_eq!(walking, 0);
+}
+
+#[test]
+fn closing_the_doors_leaves_everyone_on_their_side() {
+    let mut stage = Stage::new();
+    stage.run(12.0, |_| {});
+    stage.move_doors(true);
+    // In the middle of the boarding.
+    stage.run(7.0, |_| {});
+    stage.move_doors(false);
+    stage.run(0.2, |_| {});
+    let aboard = stage.aboard();
+    stage.run(4.0, |stage| {
+        assert_eq!(stage.aboard(), aboard);
+        if stage.door_state() == DoorState::Closed {
+            for id in stage.passengers.people.keys() {
+                assert!(!stage.passengers.is_going_through(*id), "{id}");
+            }
+        }
+    });
+    assert_eq!(stage.door_state(), DoorState::Closed);
+    stage.run(30.0, Stage::check_seats);
+    assert_eq!(stage.aboard(), aboard);
+    let lost = stage.count(|person| matches!(person.goal, Goal::Alight { .. }));
+    assert_eq!(lost, 0);
+}
+
+#[test]
+fn the_same_situation_gives_the_same_people() {
+    let describe = || {
+        let mut stage = Stage::new();
+        stage.run(8.0, |_| {});
+        stage.move_doors(true);
+        stage.run(15.0, |_| {});
+        stage
+            .passengers
+            .people
+            .values()
+            .map(|person| (person.id, person.model, person.positions[1], person.gesture))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(describe(), describe());
+}
+
+#[test]
+fn nobody_waits_near_the_edge_nor_in_furniture() {
+    let stage = Stage::new();
+    for ground in stage.passengers.grounds.iter() {
+        assert!(ground.places.len() > 10);
+        for place in &ground.places {
+            assert!(ground.is_free(*place) && place.y > 1.3, "{place}");
+            let back = ground.locate(ground.position(*place));
+            assert!(back.distance(*place) < 0.05, "{back} {place}");
+        }
+    }
+}

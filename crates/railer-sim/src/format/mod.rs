@@ -2,6 +2,7 @@
 
 pub mod consist;
 pub mod imported_scenery;
+pub mod roads;
 pub mod route;
 pub mod scenery;
 pub mod services;

@@ -13,15 +13,8 @@ list of all that.
 """
 
 import argparse
-import json
-import os
-import shutil
 import struct
-import subprocess
 import sys
-import time
-import urllib.parse
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -30,15 +23,17 @@ from PIL import Image
 
 ASSETS = Path(__file__).resolve().parents[1]
 ROOT = ASSETS.parent
-sys.path[:0] = [str(ASSETS / "materials"), str(ASSETS / "people")]
+sys.path[:0] = [str(ASSETS / folder) for folder in ("materials", "people", "shared")]
 
 import bc7
 import pack_painted
 from skinned_glb import write_animations, write_person
+from sources import Source, run_blender
 
 # The files never change under this commit.
-SOURCE = "https://raw.githubusercontent.com/microsoft/Microsoft-Rocketbox/0943055db6ec570bcef9f2c8b41c9e5467c808f9/"
+ROCKETBOX = "https://raw.githubusercontent.com/microsoft/Microsoft-Rocketbox/0943055db6ec570bcef9f2c8b41c9e5467c808f9/"
 DOWNLOADS = ROOT / "build" / "people"
+SOURCE = Source(ROCKETBOX, DOWNLOADS)
 OUTPUT = ROOT / "content-packs" / "people"
 
 ADULTS, CHILDREN, WORKERS = "Adults", "Children", "Professions"
@@ -99,49 +94,6 @@ ATLAS = {"body": (0, 0, 1024, 640), "head": (0, 640, 640, 384), "opacity": (640,
 ATLAS_MARGIN = 4
 
 
-def download(path):
-    target = DOWNLOADS / path
-    if target.is_file():
-        return target
-    target.parent.mkdir(parents=True, exist_ok=True)
-    part = target.with_name(target.name + ".part")
-    for attempt in range(4):
-        try:
-            with urllib.request.urlopen(SOURCE + urllib.parse.quote(path), timeout=60) as reply, part.open("wb") as file:
-                shutil.copyfileobj(reply, file)
-            part.replace(target)
-            return target
-        except urllib.error.HTTPError as error:
-            if error.code == 404:
-                return None
-            failure = error
-        except OSError as error:
-            failure = error
-        time.sleep(2**attempt)
-    raise SystemExit(f"cannot download {path}: {failure}")
-
-
-def find_blender():
-    installed = Path(os.environ.get("ProgramFiles", "")) / "Blender Foundation"
-    candidates = [os.environ.get("BLENDER"), shutil.which("blender")]
-    candidates += sorted((str(path) for path in installed.glob("Blender */blender.exe")), reverse=True)
-    for candidate in candidates:
-        if candidate and Path(candidate).is_file():
-            return candidate
-    raise SystemExit("Blender was not found: install it or set the BLENDER variable to its program")
-
-
-def run_blender(jobs):
-    jobs = [job for job in jobs if not Path(job["output"]).is_file()]
-    if not jobs:
-        return
-    list_file = DOWNLOADS / "jobs.json"
-    list_file.write_text(json.dumps(jobs), encoding="utf-8")
-    script = ASSETS / "people" / "extract_fbx.py"
-    command = [find_blender(), "--background", "--factory-startup", "--python-exit-code", "1"]
-    subprocess.run([*command, "--python", str(script), "--", str(list_file)], check=True, stdout=subprocess.DEVNULL)
-
-
 def avatar_folder(group, name):
     return f"Assets/Avatars/{group}/{name}"
 
@@ -154,7 +106,7 @@ def material_kind(material):
 
 def read_texture(folder, prefix, name, mode, default):
     """Some avatars have no opacity map, and a few have no head of their own."""
-    path = download(f"{folder}/Textures/{prefix}_{name}.tga")
+    path = SOURCE.download(f"{folder}/Textures/{prefix}_{name}.tga")
     if path is None:
         return Image.new(mode, (ATLAS_SIZE, ATLAS_SIZE), default)
     with Image.open(path) as image:
@@ -243,7 +195,7 @@ def main():
     print("downloading", flush=True)
     jobs, avatars, animations = [], [], {}
     with ThreadPoolExecutor(8) as pool:
-        sources = pool.map(lambda person: download(f"{avatar_folder(*person[:2])}/Export/{person[1]}.fbx"), people)
+        sources = pool.map(lambda person: SOURCE.download(f"{avatar_folder(*person[:2])}/Export/{person[1]}.fbx"), people)
         for (group, name, kind, is_child), source in zip(people, sources):
             if source is None:
                 raise SystemExit(f"Rocketbox has no avatar {name}")
@@ -252,7 +204,7 @@ def main():
             jobs.append({"kind": "avatar", "source": str(source), "output": str(extracted), "triangles": TRIANGLES})
 
         def find_animation(file_name):
-            return next(filter(None, (download(f"Assets/Animations/{folder}/{file_name}") for folder in ANIMATION_FOLDERS)), None)
+            return next(filter(None, (SOURCE.download(f"Assets/Animations/{folder}/{file_name}") for folder in ANIMATION_FOLDERS)), None)
 
         wanted = [(f"{prefix}_{ours}", f"{prefix}_{theirs}.max.fbx") for prefix in "fm" for ours, theirs in ANIMATIONS.items()]
         for (ours, file_name), source in zip(wanted, pool.map(find_animation, [file for _, file in wanted])):
@@ -263,7 +215,7 @@ def main():
 
     print("reading the FBX files with Blender", flush=True)
     (DOWNLOADS / "extracted").mkdir(parents=True, exist_ok=True)
-    run_blender(jobs)
+    run_blender(ASSETS / "people" / "extract_fbx.py", jobs, DOWNLOADS)
 
     OUTPUT.mkdir(parents=True, exist_ok=True)
     write_animations(OUTPUT / "animations.glb", animations, LONGEST_ANIMATION_SECONDS)
