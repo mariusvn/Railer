@@ -60,6 +60,17 @@ One file per save, written through a temporary one: header, clock, trains, insid
 - The inside of a vehicle comes from `save` and `restore` of its simulation. For a WASM train, the game copies the memory of the module. Without them, the vehicle is made again, ready and at its speed.
 - By itself at each stop at a platform, the last three kept. From the pause menu at any time.
 
+## Passengers and cars
+
+They look at the world and never change it: no train waits for them, they have no weight in the pay, and nothing of them is saved. Both live in `railer-play`, in steps of a tenth of a second, from a seed: the same situation gives the same people and the same cars.
+
+- **Passengers** (`passengers/`): a platform within 450 m of the viewer fills at once, with as many people as the hour, its length and the size of its station ask for. Those who leave a train walk to the ramps, and others come from there. When a train stands, they gather beside its doors. Once these are open, those who leave go first, then the others while there are seats. When they close, everyone stays on their side.
+- **Roads** (`road_traffic/`): the imported roads within 350 m of the track, from 4.5 m wide. Those that would meet the rails without a bridge or a level crossing have no traffic.
+- **Cars** drive on the right, keep their distance with the Intelligent Driver Model, slow down in bends, and pass junctions one at a time. At a level crossing they stop as soon as the lights are on, and only go over when there is room beyond.
+- Content that is missing leaves the platforms or the roads empty.
+
+`test_crossing` has two level crossings and its roads in `roads.ron`, the text version of `paving.bin`.
+
 ## Where it is
 
 | Part | File, in `crates/railer-sim/src` |

@@ -27,8 +27,7 @@ impl Stage {
         let track_file: TrackFile =
             read_file(&content.join("routes/test_route/track.ron")).unwrap();
         let track = Track::new(&track_file).unwrap();
-        let vehicle: VehicleFile =
-            read_file(&content.join("vehicles/z27500/vehicle.ron")).unwrap();
+        let vehicle: VehicleFile = read_file(&content.join("vehicles/z27500/vehicle.ron")).unwrap();
         let chords = TrackChords::new(&track);
         let grounds: Arc<[PlatformGround]> = track
             .platforms()
@@ -37,8 +36,13 @@ impl Stage {
             .collect();
         let segment = track.platforms()[0].segment;
         let position = |distance| TrackPosition { segment, distance };
-        let path =
-            Path::find(&track, position(0.0), Direction::Forward, &[position(299.0)]).unwrap();
+        let path = Path::find(
+            &track,
+            position(0.0),
+            Direction::Forward,
+            &[position(299.0)],
+        )
+        .unwrap();
         let start = TrainStart {
             driven_by: DrivenBy::Player,
             state: StartState::Ready,
@@ -124,7 +128,11 @@ impl Stage {
                 "{person} {goal:?}"
             );
         }
-        let holders = train.seats.iter().filter(|(_, person)| person.is_some()).count();
+        let holders = train
+            .seats
+            .iter()
+            .filter(|(_, person)| person.is_some())
+            .count();
         let riders = self.count(|person| matches!(person.goal, Goal::Ride(_)));
         let leaving = self.count(|person| {
             matches!(person.goal, Goal::Alight { .. }) && person.frame != Frame::World
@@ -159,7 +167,9 @@ fn passengers_get_off_then_on_and_never_through_a_closed_door() {
         aboard = now;
     });
     assert!(entered > 2 && left > 2, "{entered} in, {left} out");
-    // Everyone in the train ends up on a seat.
+    // Everyone in the train ends up on a seat, once nobody comes any more.
+    stage.move_doors(false);
+    stage.run(30.0, Stage::check_seats);
     let walking = stage.count(|person| person.frame != Frame::World && !person.way.is_empty());
     assert_eq!(walking, 0);
 }

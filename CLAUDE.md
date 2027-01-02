@@ -52,6 +52,7 @@ curl -s localhost:4777/ | jq '.commands[] | select(.path == "/trip")'           
 | `GET /screenshot?width=1280&height=720&interface=true` | PNG image of any size, the window can be minimised |
 | `/wait` | Replies once everything around the camera is loaded |
 | `/batch` | Several commands in one request |
+| `GET /people`, `/people/density`, `/people/line_up`, `GET /cars`, `/cars/density` | Passengers and road traffic |
 | `/passes`, `/quality`, `/profile`, `/display` | Rendering |
 | `/photo`, `/photo/save`, `/photo/close`, `/fast_run`, `GET /fast_run/result` | Photo mode, and frame times along a whole trip |
 | `/editor/open`, `/editor/apply`, `/editor/view`, `GET /editor`, `GET /editor/content?part=track`, `GET /editor/problems`, `/editor/test`, `/editor/save`, `/editor/close`... | The route editor |

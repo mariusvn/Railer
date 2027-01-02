@@ -15,12 +15,21 @@ A command that fails, or a `check` that finds a difference, ends with exit code 
 
 ## Archives
 
-- One per pack: `materials`, `plants`, `sounds`, `structures`, `vehicles`, and one per folder of `content-packs/routes/`. The `cache`, `editor` and `replaced` folders are never archived.
+- One per pack: `cars`, `materials`, `people`, `plants`, `sounds`, `structures`, `vehicles`, and one per folder of `content-packs/routes/`. The `cache`, `editor` and `replaced` folders are never archived.
 - The same content always gives the same SHA-256: names are sorted, dates are fixed, and nothing is compressed, since the result of zlib depends on its version. Compression would save about a fifth.
 - The version of a pack goes up by one when its content changes. The manifest gives the file name, version, size, SHA-256, changes since the previous version, and the hash of each file.
 - An archive of 2 GiB or more is refused, and the manifest is left as it was. The largest one, `structures`, is at 1.4 GB.
 
 Do not run `pack` while the editor or a script is writing in `content-packs/`: the archive would hold unfinished files.
+
+## Passengers and cars
+
+Their models come from other projects, so they are made from the originals instead of being kept: about five minutes, with Blender 5.3 and the network. Without them, the platforms and the roads stay empty, and one line of the log says so.
+
+```
+uv run --with numpy --with pillow assets/people/build_people.py
+uv run --with numpy --with pillow assets/cars/build_cars.py
+```
 
 ## Releases
 

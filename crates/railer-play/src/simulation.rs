@@ -2599,12 +2599,8 @@ impl Simulation {
             let is_lit = vehicle.is_some_and(|vehicle| vehicle.flag(values::SALOON_LIT));
             SaloonLight::new(is_lit, darkness, sky_openness(place) as f32).illuminance
         };
-        self.passengers.add_instances(
-            placed_vehicles,
-            self.step_progress(),
-            saloon_light,
-            people,
-        );
+        self.passengers
+            .add_instances(placed_vehicles, self.step_progress(), saloon_light, people);
     }
 
     pub fn cab_instance_id(&self, node_index: usize) -> u64 {

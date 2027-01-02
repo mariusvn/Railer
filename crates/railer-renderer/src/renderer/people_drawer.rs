@@ -14,7 +14,9 @@ use glam::{Mat4, Quat, Vec3};
 use super::draw_group::rows_of;
 use super::frame_uniforms::GridPosition;
 use super::fullscreen_pass::create_bind_group;
-use super::material_textures::{MaterialTextures, MaterialUploader, TexturePlaces, UploadedTextures};
+use super::material_textures::{
+    MaterialTextures, MaterialUploader, TexturePlaces, UploadedTextures,
+};
 use super::painted_textures::PaintedTextures;
 use super::quality::PeopleDetail;
 use super::scene_drawer::FrameContent;
@@ -448,12 +450,7 @@ impl PeopleDrawer {
             return;
         }
         render_pass.set_pipeline(&pipelines.shadow);
-        self.draw(
-            render_pass,
-            people,
-            volume,
-            SHADOW_LEVEL_SHIFT + cascade,
-        );
+        self.draw(render_pass, people, volume, SHADOW_LEVEL_SHIFT + cascade);
     }
 
     /// One draw for each run of persons side by side in the records, with the same model and level.

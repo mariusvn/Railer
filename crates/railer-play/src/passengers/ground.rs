@@ -7,9 +7,7 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 use glam::{DVec2, DVec3, dvec2, dvec3};
-use railer_scenery::platform_mesh::{
-    LINE_END, TrackChords, extent_with_ramps, section_at,
-};
+use railer_scenery::platform_mesh::{LINE_END, TrackChords, extent_with_ramps, section_at};
 use railer_scenery::processor_cores::map_in_parallel;
 use railer_sim::format::scenery::SceneryFile;
 use railer_sim::format::track::{Platform, PlatformId};
@@ -118,7 +116,10 @@ impl PlatformGround {
                 }
             })
             .collect();
-        let widest = sections.iter().map(|section| section.width).fold(0.0, f64::max);
+        let widest = sections
+            .iter()
+            .map(|section| section.width)
+            .fold(0.0, f64::max);
         let rows = (widest / CELL).ceil().max(1.0) as usize;
         let columns = ((last - first) / CELL).ceil().max(1.0) as usize;
         let mut ground = Self {
@@ -169,7 +170,10 @@ impl PlatformGround {
         let (from, to) = (&self.sections[index], &self.sections[index + 1]);
         GroundSection {
             edge: from.edge.lerp(to.edge, share),
-            outward: from.outward.lerp(to.outward, share).normalize_or(from.outward),
+            outward: from
+                .outward
+                .lerp(to.outward, share)
+                .normalize_or(from.outward),
             width: from.width + (to.width - from.width) * share,
         }
     }
@@ -230,9 +234,8 @@ impl PlatformGround {
     }
 
     fn cell(&self, place: DVec2) -> [usize; 2] {
-        let index = |metres: f64, count: usize| {
-            ((metres / CELL).floor().max(0.0) as usize).min(count - 1)
-        };
+        let index =
+            |metres: f64, count: usize| ((metres / CELL).floor().max(0.0) as usize).min(count - 1);
         [
             index(place.x - self.first, self.columns()),
             index(place.y, self.rows),
@@ -255,7 +258,8 @@ impl PlatformGround {
         if high.x < self.first || low.x > self.last || high.y < 0.0 {
             return;
         }
-        let ([first_column, first_row], [last_column, last_row]) = (self.cell(low), self.cell(high));
+        let ([first_column, first_row], [last_column, last_row]) =
+            (self.cell(low), self.cell(high));
         for column in first_column..=last_column {
             for row in first_row..=last_row {
                 let place = self.middle([column, row]);
@@ -272,9 +276,10 @@ impl PlatformGround {
         let section = self.section(along);
         let direction = DVec3::Y.cross(section.outward);
         // The segment may run the other way.
-        let forward = (self.position(dvec2(self.last, 0.0)) - self.position(dvec2(self.first, 0.0)))
-            .dot(direction)
-            .signum();
+        let forward = (self.position(dvec2(self.last, 0.0))
+            - self.position(dvec2(self.first, 0.0)))
+        .dot(direction)
+        .signum();
         let corners = triangle.map(|corner| {
             let offset = corner - section.edge;
             dvec3(
@@ -299,7 +304,11 @@ impl PlatformGround {
         for column in first_column..=last_column {
             for row in first_row..=last_row {
                 let place = self.middle([column, row]);
-                let box_low = dvec3(place.x - BODY_RADIUS, LOWEST_OBSTACLE, place.y - BODY_RADIUS);
+                let box_low = dvec3(
+                    place.x - BODY_RADIUS,
+                    LOWEST_OBSTACLE,
+                    place.y - BODY_RADIUS,
+                );
                 let box_high = dvec3(place.x + BODY_RADIUS, BODY_HEIGHT, place.y + BODY_RADIUS);
                 let cell = column * self.rows + row;
                 if !self.is_blocked[cell] && enters_box(corners, box_low, box_high) {
@@ -317,14 +326,13 @@ impl PlatformGround {
             .filter(|cell| reachable[*cell])
             .filter_map(|cell| {
                 let jitter = |axis: u64| (share(&[seed, cell as u64, axis]) - 0.5) * CELL;
-                let place = self.middle([cell / self.rows, cell % self.rows])
-                    + dvec2(jitter(1), jitter(2));
+                let place =
+                    self.middle([cell / self.rows, cell % self.rows]) + dvec2(jitter(1), jitter(2));
                 let is_inside = place.x > self.start + 1.0
                     && place.x < self.end - 1.0
                     && place.y > WAITING_FRONT
                     && place.y < self.width(place.x) - WAITING_BACK;
-                let from_middle =
-                    (2.0 * (place.x - self.start) / self.length() - 1.0).abs();
+                let from_middle = (2.0 * (place.x - self.start) / self.length() - 1.0).abs();
                 let rank = share(&[seed, cell as u64, 3]) * (1.0 + from_middle);
                 is_inside.then_some((rank, place))
             })
@@ -368,10 +376,14 @@ impl PlatformGround {
             .flat_map(|reach| {
                 let low = column.saturating_sub(reach);
                 let high = (column + reach).min(columns - 1);
-                let sides = if reach == 0 { vec![low] } else { vec![low, high] };
-                sides.into_iter().flat_map(move |column| {
-                    (0..self.rows).map(move |row| [column, row])
-                })
+                let sides = if reach == 0 {
+                    vec![low]
+                } else {
+                    vec![low, high]
+                };
+                sides
+                    .into_iter()
+                    .flat_map(move |column| (0..self.rows).map(move |row| [column, row]))
             })
             .filter(|cell| !self.is_cell_blocked(*cell))
             .min_by_key(|cell| (cell[0].abs_diff(column), cell[1].abs_diff(row)))
@@ -385,9 +397,8 @@ impl PlatformGround {
             let is_inside = (0..columns).contains(&column) && (0..rows).contains(&row);
             is_inside.then_some([column as usize, row as usize])
         };
-        let is_free = move |across, along| {
-            at(across, along).filter(|cell| !self.is_cell_blocked(*cell))
-        };
+        let is_free =
+            move |across, along| at(across, along).filter(|cell| !self.is_cell_blocked(*cell));
         (-1..=1).flat_map(move |along: isize| {
             (-1..=1).filter_map(move |across: isize| {
                 if along == 0 && across == 0 {

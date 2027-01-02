@@ -233,8 +233,7 @@ impl RoadNetwork {
         for (road, shape) in &kept {
             let centre = round_corners(shape);
             let reversed: Vec<DVec2> = centre.iter().rev().copied().collect();
-            let is_joined =
-                |end: DVec2| nodes.get(&key(end)).is_some_and(|roads| roads.len() > 1);
+            let is_joined = |end: DVec2| nodes.get(&key(end)).is_some_and(|roads| roads.len() > 1);
             for centre in [centre, reversed] {
                 let joins = [centre[0], centre[centre.len() - 1]].map(is_joined);
                 segments.push(lane(road, &centre, joins, crossings, &crossing_cells));
@@ -415,8 +414,7 @@ fn round_corners(points: &[DVec2]) -> Vec<DVec2> {
         let (from, to) = (tangent(before), tangent(after));
         rounded.extend((0..=CORNER_STEPS).map(|step| {
             let share = step as f64 / CORNER_STEPS as f64;
-            from.lerp(middle, share)
-                .lerp(middle.lerp(to, share), share)
+            from.lerp(middle, share).lerp(middle.lerp(to, share), share)
         }));
     }
     rounded.push(points[points.len() - 1]);
@@ -502,7 +500,7 @@ fn lane(
             let crossing = &crossings[index];
             let (distance, gap) = whole.closest_distance(crossing.position);
             let alignment = whole.direction_at(distance).dot(crossing.direction).abs();
-            (gap <= crossing.half_width && alignment >= CROSSING_ALIGNMENT).then(|| LaneZone {
+            (gap <= crossing.half_width && alignment >= CROSSING_ALIGNMENT).then_some(LaneZone {
                 id: crossing.id,
                 stop: distance - crossing.half_length - start_trim,
                 end: distance + crossing.half_length - start_trim,

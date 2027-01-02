@@ -8,7 +8,7 @@ use railer_renderer::level_crossings::crossing_id;
 use railer_scenery::platform_mesh::TrackChords;
 use railer_scenery::terrain::Road;
 use railer_sim::format::structure::{Carried, Structure};
-use railer_sim::format::track::{StructureKind, StructureSection};
+use railer_sim::format::track::{SegmentId, StructureKind, StructureSection};
 use railer_sim::track::Track;
 
 use super::cars::RoadPlace;
@@ -120,7 +120,11 @@ pub fn roads_clear_of_track<'a>(
     objects: &[LoadedObject],
 ) -> Vec<Road> {
     let mut allowed = road_bridges(objects);
-    allowed.extend(crossings.iter().map(|crossing| (crossing.position, CROSSING_REACH)));
+    allowed.extend(
+        crossings
+            .iter()
+            .map(|crossing| (crossing.position, CROSSING_REACH)),
+    );
     let is_allowed = |place: DVec2| {
         allowed
             .iter()
@@ -157,11 +161,7 @@ pub fn roads_clear_of_track<'a>(
 }
 
 /// Whether the track is on a bridge or in a tunnel there: the road passes below or above.
-fn is_apart(
-    structures: &[StructureSection],
-    segment: railer_sim::format::track::SegmentId,
-    distance: f64,
-) -> bool {
+fn is_apart(structures: &[StructureSection], segment: SegmentId, distance: f64) -> bool {
     structures.iter().any(|structure| {
         structure.segment == segment
             && structure.kind != StructureKind::Covered
@@ -302,4 +302,43 @@ fn smoothed(heights: &[f64]) -> Vec<f64> {
             around.iter().sum::<f64>() / around.len() as f64
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use railer_scenery::terrain::GroundSurface;
+    use railer_scenery::terrain::test_support::test_route;
+
+    use super::*;
+
+    /// The track of the test route goes north from the origin, on the ground.
+    #[test]
+    fn a_road_meets_the_rails_only_at_a_level_crossing() {
+        let (_, track, _) = test_route();
+        let chords = TrackChords::new(&track);
+        let road = |from: [f64; 2], to: [f64; 2]| Road {
+            shape: vec![DVec2::from(from), DVec2::from(to)],
+            surface: GroundSurface::Asphalt,
+            width: 6.0,
+            lane_count: 2,
+            is_main: false,
+        };
+        let across = road([-80.0, -150.0], [90.0, -150.0]);
+        let roads = [
+            road([-80.0, -50.0], [90.0, -50.0]),
+            across.clone(),
+            road([20.0, 0.0], [20.0, -200.0]),
+        ];
+        let crossing = CrossingPlace {
+            id: 1,
+            position: dvec2(0.0, -150.0),
+            direction: DVec2::X,
+            half_length: 6.0,
+            half_width: 3.0,
+        };
+        let kept = roads_clear_of_track(roads.iter(), &track, &chords, &[], &[crossing], &[]);
+        assert_eq!(kept, [across, roads[2].clone()]);
+        let none = roads_clear_of_track(roads.iter(), &track, &chords, &[], &[], &[]);
+        assert_eq!(none, [roads[2].clone()]);
+    }
 }

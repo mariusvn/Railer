@@ -36,7 +36,7 @@ A shooter must plan for everything: the player goes wherever they want. **A trai
 **Outside the corridor**, with the free camera or in the editor, we fall back to distance-based loading and regular culling. It is slower, but never broken.
 
 ### What we do not need
-Destruction, general 3D physics, animated crowds, hundreds of moving lights, mouse response within a few milliseconds. Nothing is written for these cases.
+Destruction, general 3D physics, crowds of thousands, hundreds of moving lights, mouse response within a few milliseconds. Nothing is written for these cases.
 
 ### Holding 320 km/h
 - **Margin**: everything is tested at 400 km/h.
@@ -100,6 +100,14 @@ Destruction, general 3D physics, animated crowds, hundreds of moving lights, mou
 - Leaves are cut out in the depth pass, so lighting is only paid for once.
 - Crowns read as volumes: the colour holds the occlusion of the closest leaves, a shade by depth below the surface of the crown dims the light of the sky and what goes through the leaves, and the sky visibility grid darkens them from top to bottom. The depth comes from the shape of the leaves (`crown_shade`), the same for models and impostors, so nothing changes from one to the other. Leaves only keep 30 % of their shine: a whole crown that shines like one smooth surface is white against the sun.
 - Wind shared by the whole scene, stronger when the train passes.
+
+### Passengers and cars
+- **Persons** follow 22 bones, computed on the processor and applied in the vertex shader. Engines for thousands of persons bake the animations in textures instead ([GPU Gems 3](https://developer.nvidia.com/gpugems/GPUGems3/gpugems3_ch02.html)): a platform has a hundred at most, and bones of their own allow to blend two gestures and to fit an animation to each size. The code is in `people.rs`, `renderer/people_drawer.rs` and `shaders/people.wgsl`.
+- **What keeps a crowd cheap**: all the persons share three buffers, and those with the same model and level are one draw. Four levels of detail, of about 8,000, 3,500, 1,300 and 450 triangles, chosen from the height on the screen. Bones move in one image out of two below 200 pixels, four below 90, eight below 40. Each view only draws those it touches, and each cascade uses lower levels than the camera. `PeopleDetail` in `renderer/quality.rs` sets the limits of each quality level. To be measured on the PC: less than 0.5 ms in all with the cars.
+- Both passes that matter use the same bones: geometry with its motion vectors, from the bones of the previous image, and shadows.
+- A walk goes on with the metres walked and not with the time, and each pair of person and animation has its height corrected when it is read: feet neither slide nor float.
+- One texture of 1024 x 1024 for a person, in the format of the painted materials. Its alpha cuts the hair out.
+- **Cars** are models like the others, with their wheels apart up to 220 m. Materials whose name ends with `_tinted` take the colour of the instance. Windows are opaque: no sorting, and nothing to show inside. At night, the six nearest ones light the road, and the lights of the far ones go with those of the signals, which keep the priority.
 
 ### Light and shadows
 - **Sun**: 4 stabilised shadow cascades. The most distant ones are not recomputed every frame. From the seat of the driver, the first one only holds the cab: texels of 3 mm instead of 17, for the same cost.
@@ -255,6 +263,7 @@ A high standard has to be measured, otherwise it drops without anyone noticing.
 
 - GPU-driven rendering: [Aaltonen and Haar, 2015](https://advances.realtimerendering.com/s2015/aaltonenhaar_siggraph2015_combined_final_footer_220dpi.pdf), [Nanite, 2021](https://advances.realtimerendering.com/s2021/Karis_Nanite_SIGGRAPH_Advances_2021_final.pdf), [Bevy 0.16](https://bevy.org/news/bevy-0-16/), [Bevy 0.17](https://bevy.org/news/bevy-0-17/), [Solari](https://jms55.github.io/posts/2025-09-20-solari-bevy-0-17/)
 - Atmosphere and fog: [Hillaire, 2020](https://diglib.eg.org/handle/10.1111/cgf14050), [Wronski, 2014](https://www.advances.realtimerendering.com/s2014/wronski/bwronski_volumetric_fog_siggraph2014.pdf)
+- Crowds: [Animated Crowd Rendering, 2007](https://developer.nvidia.com/gpugems/GPUGems3/gpugems3_ch02.html), [animation at a lower rate](https://dev.epicgames.com/documentation/unreal-engine/animation-optimization-in-unreal-engine)
 - Terrain: [CDLOD](https://github.com/fstrugar/CDLOD), [Hex-tiling](https://jcgt.org/published/0011/03/05/)
 - Vegetation: [grass in Ghost of Tsushima](https://gdcvault.com/play/1027214)
 - Shadows and occlusion: [A Sampling of Shadow Techniques](https://therealmjp.github.io/posts/shadow-maps), [XeGTAO](https://github.com/GameTechDev/XeGTAO)

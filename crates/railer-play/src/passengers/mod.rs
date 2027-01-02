@@ -312,8 +312,7 @@ impl Passengers {
         let grounds = Arc::clone(&self.grounds);
         let clock_seconds = around.world.clock_seconds();
         for (index, ground) in grounds.iter().enumerate() {
-            let distance =
-                ground.middle_position().distance(around.viewer) - ground.length() / 2.0;
+            let distance = ground.middle_position().distance(around.viewer) - ground.length() / 2.0;
             let is_active = self.platforms.contains_key(&index);
             if !is_active && distance < PLATFORM_RANGE[0] {
                 self.fill_platform(index, ground, clock_seconds);
@@ -471,13 +470,18 @@ impl Passengers {
             }
         }
         let candidates = || {
-            let right_age = self.descriptions.iter().any(|one| one.is_child == wants_child);
+            let right_age = self
+                .descriptions
+                .iter()
+                .any(|one| one.is_child == wants_child);
             (0..self.descriptions.len()).filter(move |model| {
                 !right_age || self.descriptions[*model].is_child == wants_child
             })
         };
         let least = candidates().map(|model| counts[model]).min().unwrap_or(0);
-        let models: Vec<usize> = candidates().filter(|model| counts[*model] == least).collect();
+        let models: Vec<usize> = candidates()
+            .filter(|model| counts[*model] == least)
+            .collect();
         models[pick(&[about::MODEL, id, 1], models.len())]
     }
 
@@ -620,12 +624,7 @@ impl Passengers {
 }
 
 /// The nearest to `from`, or any. Not in front of the viewer if the other one is better.
-fn choose_exit(
-    ground: &PlatformGround,
-    chance: u64,
-    from: Option<DVec2>,
-    viewer: DVec3,
-) -> DVec2 {
+fn choose_exit(ground: &PlatformGround, chance: u64, from: Option<DVec2>, viewer: DVec3) -> DVec2 {
     let exits = ground.exits();
     let is_second = from.map_or(chance % 2 == 1, |from| {
         let is_nearer = from.distance(exits[1]) < from.distance(exits[0]);
@@ -837,7 +836,11 @@ impl Passenger {
                 } else {
                     -1.0
                 };
-                let slowdown = if is_walking && ahead < 0.6 { 0.45 } else { 0.85 };
+                let slowdown = if is_walking && ahead < 0.6 {
+                    0.45
+                } else {
+                    0.85
+                };
                 (side * away * strength, slowdown)
             })
     }

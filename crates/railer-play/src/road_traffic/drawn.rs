@@ -12,9 +12,7 @@ use railer_sim::level_crossing::LevelCrossing;
 use railer_sim::world::World;
 use serde::{Deserialize, Serialize};
 
-use super::{
-    CarKind, CarView, Conditions, RoadGround, RoadHeights, RoadNetwork, RoadTraffic,
-};
+use super::{CarKind, CarView, Conditions, RoadGround, RoadHeights, RoadNetwork, RoadTraffic};
 use crate::dice::roll;
 
 const CARS_FOLDER: &str = "content-packs/cars";
@@ -356,7 +354,9 @@ impl RoadCars {
             let front = self.models[*kind].description.front_bumper;
             view.lamps.push(Lamp {
                 position: *position + *orientation * dvec3(0.0, 0.65, front + 0.1),
-                direction: (*orientation * dvec3(0.0, -0.09, 1.0)).normalize().as_vec3(),
+                direction: (*orientation * dvec3(0.0, -0.09, 1.0))
+                    .normalize()
+                    .as_vec3(),
                 intensity: BEAM_INTENSITY * view.night_share,
                 range: 45.0,
                 outer_cosine: 0.86,
@@ -485,4 +485,3 @@ impl CarModel {
         })
     }
 }
-

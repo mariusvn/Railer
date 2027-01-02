@@ -120,6 +120,27 @@ loaded_brake_factor: 2.6,
 
 A consist says what its wagons carry, and may mix them: `vehicles: [(vehicle: "eaos_wagon", count: 4, goods: Scrap)]`. Without `goods`, they are empty.
 
+## Passengers
+
+`saloons` in the file of the vehicle says where passengers go. It is optional: without it, nobody gets on, and the rest works the same. One entry for each body:
+
+```ron
+saloons: [
+    (
+        body: 0,                                                   // in shape.bodies
+        doors: [(along: 0.3, half_width: 0.7, threshold: 1.3)],    // one on each side
+        aisle: [(along: 8.9, floor: 1.26), (along: -7.9, across: 0.2, floor: 0.72)],
+        seat_rows: [(faces: Rear, along: 8.56, floor: 1.26, across: [1.09, 0.56, -1.08])],
+    ),
+],
+```
+
+- Metres, in the axes of the body: `along` from its middle towards the front, `across` from its axis towards the left, heights from the top of the rails.
+- `threshold` goes from the axis to the closed doors, `aisle` from the front to the rear, with its steps and its ramps.
+- `along` of a row is that of the hips, about 15 cm in front of the back of the seats. `cushion_height` is 0.44 m above the floor of the row unless given.
+- Passengers go in when the doors of the side of the platform are open. They never hold the train.
+- Keep the list last in the file, with its `saloons: [` and `],` at the first level: changing it does not make the saves of the players unusable.
+
 ## The contract
 
 Your crate is a `cdylib` for `wasm32-unknown-unknown` that depends on `railer-train` and `railer-train-wasm`. It has one function and one line:

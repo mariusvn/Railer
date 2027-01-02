@@ -9,8 +9,8 @@ use std::sync::Arc;
 use glam::DVec2;
 
 use super::density_at;
-use crate::dice::{roll, share};
 use super::network::{CHUNK_CELL, RoadNetwork, cell};
+use crate::dice::{roll, share};
 
 /// Of one step of the traffic.
 pub const CAR_STEP_SECONDS: f64 = 0.1;
@@ -459,12 +459,7 @@ impl RoadTraffic {
         places.sort_by(|first, second| first.0.total_cmp(&second.0));
         places.truncate(conditions.most_cars.saturating_sub(self.cars.len()));
         // From the front of each lane, so that each car sees the one it follows.
-        places.sort_by(|first, second| {
-            first
-                .1
-                .cmp(&second.1)
-                .then(second.2.total_cmp(&first.2))
-        });
+        places.sort_by(|first, second| first.1.cmp(&second.1).then(second.2.total_cmp(&first.2)));
         let margin = STANDSTILL_GAP + 1.0;
         for (_, lane, distance) in places {
             self.try_spawn(lane, Some(distance), margin);
@@ -709,7 +704,11 @@ impl RoadTraffic {
                     && zone.stop - front <= claim_distance(car.speed, CLAIM_MARGIN)
             });
         let is_first = sight.ahead.iter().all(|other| other.rear >= entry);
-        let is_lit = |zone: &Zone| zone.crossings.iter().any(|id| (conditions.are_lights_on)(*id));
+        let is_lit = |zone: &Zone| {
+            zone.crossings
+                .iter()
+                .any(|id| (conditions.are_lights_on)(*id))
+        };
         let stops_before = sight.zones.iter().any(|zone| {
             (front..entry).contains(&zone.stop)
                 && is_lit(zone)
@@ -755,12 +754,17 @@ impl RoadTraffic {
             self.cars[request.car].waiting_since = Some(request.since);
         }
         requests.sort_by_key(|request| {
-            (request.junction, request.is_minor, request.since, request.id)
+            (
+                request.junction,
+                request.is_minor,
+                request.since,
+                request.id,
+            )
         });
         for group in requests.chunk_by(|first, second| first.junction == second.junction) {
             let junction = group[0].junction;
-            let holder = self.holders[junction]
-                .and_then(|id| self.cars.iter().position(|car| car.id == id));
+            let holder =
+                self.holders[junction].and_then(|id| self.cars.iter().position(|car| car.id == id));
             let is_empty = self.network.junctions[junction]
                 .iter()
                 .all(|curve| self.occupancy[*curve].is_empty());
@@ -1044,7 +1048,10 @@ mod tests {
             step(&mut traffic, number % 300 < 150);
             let cars: Vec<CarView> = traffic.cars(1.0).collect();
             for (index, car) in cars.iter().enumerate() {
-                assert!(car.speed > 0.05 || !is_in_zone(car), "step {number}: {car:?}");
+                assert!(
+                    car.speed > 0.05 || !is_in_zone(car),
+                    "step {number}: {car:?}"
+                );
                 let (front, is_eastwards) = along(car);
                 for other in &cars[index + 1..] {
                     let (other_front, is_other_eastwards) = along(other);

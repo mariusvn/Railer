@@ -140,6 +140,8 @@ You can play, read, modify and share Railer, but **not sell it**. This is public
 |---|---|
 | Code | [PolyForm Noncommercial 1.0.0](LICENSE.md) |
 | Models, textures, sounds and the scripts in `assets` | [CC BY-NC-SA 4.0](assets/cad/LICENSE) |
+| Passengers, from Microsoft Rocketbox | [MIT](assets/people/LICENSE) |
+| Cars, from AWSIM | [CC BY-NC 4.0](assets/cars/LICENSE) |
 | Track layouts derived from OpenStreetMap and SNCF data | [ODbL 1.0](content/routes/LICENSE.md) |
 | Rust libraries | [Their own licences](THIRD_PARTY_LICENSES.md) |
 

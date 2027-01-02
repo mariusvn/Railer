@@ -16,8 +16,8 @@ use railer_sim::train::{DoorState, Train, TrainId, VehicleShape};
 
 use super::ground::PlatformGround;
 use super::{
-    Frame, Goal, Passengers, Surroundings, TICK_SECONDS, TRAIN_RANGE, Waypoint, about,
-    choose_exit, heading_of, inside, plan, rush, way_on,
+    Frame, Goal, Passengers, Surroundings, TICK_SECONDS, TRAIN_RANGE, Waypoint, about, choose_exit,
+    heading_of, inside, plan, rush, way_on,
 };
 use crate::dice::{between, pick, roll, share};
 
@@ -262,7 +262,11 @@ impl Passengers {
             }
         }
         for (&id, train) in &world.trains {
-            if train.vehicles.iter().all(|vehicle| vehicle.saloons.is_empty()) {
+            if train
+                .vehicles
+                .iter()
+                .all(|vehicle| vehicle.saloons.is_empty())
+            {
                 continue;
             }
             let is_known = self.trains.contains_key(&id);
@@ -348,10 +352,11 @@ impl Passengers {
         };
         carried.are_doors_open = train.door_state(stop.side) == Some(DoorState::Open);
         for (index, vehicle) in train.vehicles.iter().enumerate() {
-            let placement =
-                vehicle
-                    .shape
-                    .place(&around.world.track, train.body_path(), vehicle.front_distance);
+            let placement = vehicle.shape.place(
+                &around.world.track,
+                train.body_path(),
+                vehicle.front_distance,
+            );
             self.poses.insert((id, index), placement.bodies);
         }
     }
@@ -534,8 +539,7 @@ impl Passengers {
 
     /// From anywhere in the saloon, or through a door of it.
     fn send_to_seat(&mut self, id: u64, seat: SeatKey, door: Option<DoorKey>) {
-        let (Some(train), Some(person)) =
-            (self.trains.get(&seat.train), self.people.get_mut(&id))
+        let (Some(train), Some(person)) = (self.trains.get(&seat.train), self.people.get_mut(&id))
         else {
             return;
         };
@@ -622,8 +626,7 @@ impl Passengers {
     }
 
     fn send_to_door(&mut self, id: u64, seat: SeatKey, key: DoorKey, side: Side) {
-        let (Some(train), Some(person)) =
-            (self.trains.get(&key.train), self.people.get_mut(&id))
+        let (Some(train), Some(person)) = (self.trains.get(&key.train), self.people.get_mut(&id))
         else {
             return;
         };
@@ -688,8 +691,11 @@ impl Passengers {
                 }
             }
         }
-        let doors: Vec<(DoorKey, DVec2)> =
-            stop.doors.iter().map(|door| (door.key, door.place)).collect();
+        let doors: Vec<(DoorKey, DVec2)> = stop
+            .doors
+            .iter()
+            .map(|door| (door.key, door.place))
+            .collect();
         let waiting: Vec<(u64, DVec3)> = self
             .people
             .values()
@@ -760,7 +766,12 @@ impl Passengers {
             let already = self
                 .people
                 .values()
-                .filter(|person| person.way.iter().any(|waypoint| waypoint.door == Some(door.key)))
+                .filter(|person| {
+                    person
+                        .way
+                        .iter()
+                        .any(|waypoint| waypoint.door == Some(door.key))
+                })
                 .count();
             let ready = self.people.values().filter(|person| {
                 matches!(person.goal, Goal::Queue { door: key, .. } if key == door.key)
@@ -793,7 +804,11 @@ impl Passengers {
 
     /// The step on the platform just before the door.
     fn approach_door(&mut self, id: u64, key: DoorKey) {
-        let Some(stop) = self.trains.get(&key.train).and_then(|train| train.stop.as_ref()) else {
+        let Some(stop) = self
+            .trains
+            .get(&key.train)
+            .and_then(|train| train.stop.as_ref())
+        else {
             return;
         };
         let Some(door) = stop.doors.iter().find(|door| door.key == key) else {
@@ -872,7 +887,10 @@ impl Passengers {
 
     /// Straight out of the door, then along the platform.
     fn leave_from_door(&mut self, id: u64, platform: usize, viewer: DVec3) {
-        let first = self.people.get(&id).and_then(|person| person.way.front().copied());
+        let first = self
+            .people
+            .get(&id)
+            .and_then(|person| person.way.front().copied());
         self.send_away(id, platform, viewer);
         if let (Some(first), Some(person)) = (first, self.people.get_mut(&id)) {
             person.way.push_front(first);

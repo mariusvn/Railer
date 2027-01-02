@@ -22,7 +22,7 @@ ROUTE = "content-packs/routes/avignon_narbonne"
 ARCHIVES = {
     "line": [ROUTE],
     "structures": ["content-packs/structures"],
-    "trains": [f"content-packs/{name}" for name in ("materials", "plants", "sounds", "vehicles")],
+    "trains": [f"content-packs/{name}" for name in ("cars", "materials", "people", "plants", "sounds", "vehicles")],
 }
 # That of Windows writes .7z files. Another one may come first in PATH.
 TAR = Path(os.environ["SystemRoot"]) / "System32/tar.exe"

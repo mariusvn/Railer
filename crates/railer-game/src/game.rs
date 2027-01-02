@@ -23,13 +23,13 @@ use serde::{Deserialize, Serialize};
 use winit::keyboard::KeyCode;
 
 use crate::cab::Cab;
+use crate::cars::{CarModels, RouteGround};
 use crate::company::Jump;
 pub use crate::company::{LauncherPage, OwnedTrain, ShopOffer, Transition};
 use crate::debug::DebugCommand;
 use crate::driving::{CabFade, LeverMemory, PendingCabChange};
 use crate::loading::{LateTrack, Loading, LoadingError, report_slow_step};
 use crate::on_foot::FootAction;
-use crate::cars::{CarModels, RouteGround};
 use crate::people::{ModelState, People};
 use crate::photo::{PhotoMode, PhotoValues};
 use railer_editor::Editor;
@@ -379,7 +379,8 @@ impl GameState {
             return false;
         }
         if self.people.state() == ModelState::Loading
-            || self.car_models.state() == ModelState::Loading {
+            || self.car_models.state() == ModelState::Loading
+        {
             return false;
         }
         if let Some(editor) = &self.editor {

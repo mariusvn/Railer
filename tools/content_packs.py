@@ -16,6 +16,7 @@ PROJECT = Path(__file__).resolve().parents[1]
 MANIFEST = "content/packs.json"
 MAXIMUM_ARCHIVE_SIZE = 2 * 1024**3
 ASSET_FOLDER_OF_PACK = {
+    "cars": "cars",
     "materials": "materials",
     "plants": "plants",
     "people": "people",

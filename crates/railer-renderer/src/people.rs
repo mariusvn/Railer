@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, ensure};
 use glam::{Mat4, Quat, Vec3};
-use gltf::animation::Property;
 use gltf::animation::util::ReadOutputs;
 use serde::Deserialize;
 
@@ -469,7 +468,7 @@ impl Animation {
                 }
                 _ => anyhow::bail!(
                     "a channel moves the {:?} of node {bone}",
-                    Property::from(channel.target().property())
+                    channel.target().property()
                 ),
             }
         }

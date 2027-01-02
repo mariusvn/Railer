@@ -19,11 +19,11 @@ use super::lamps::Lamps;
 use super::local_exposure::{LocalExposure, LocalExposurePipelines};
 use super::material_textures::{TEXTURE_ARRAY_FEATURES, TEXTURE_ARRAY_LENGTH, TEXTURE_FORMAT};
 use super::motion_blur::MotionBlur;
-use super::people_drawer::{PERSON_VERTEX_BUFFERS, PeopleDrawer, PeoplePipelines};
 use super::passes::{
     AMBIENT_OCCLUSION_FORMAT, BASE_COLOR_FORMAT, COLOR_FORMAT, DEPTH_FORMAT, MATERIAL_FORMAT,
     MOTION_FORMAT, NORMAL_FORMAT,
 };
+use super::people_drawer::{PERSON_VERTEX_BUFFERS, PeopleDrawer, PeoplePipelines};
 use super::quality::QualityLevel;
 use super::rain::Rain;
 use super::reflections::ReflectionPipelines;

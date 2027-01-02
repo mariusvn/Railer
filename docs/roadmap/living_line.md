@@ -9,10 +9,14 @@ place of `living-line`). Enough to go on after an interruption.
 |---|---|
 | Conversion of the persons | Done: `assets/people/build_people.py`, 22 persons, 26 animations |
 | Skeletal animation in the renderer | Done: `people.rs`, `renderer/people_drawer.rs`, `shaders/people.wgsl`. Seen in the game on a platform |
-| Crowd on the platforms | To do |
-| Boarding, alighting, seats | To do |
-| Conversion of the cars | To do |
-| Road traffic, level crossings | To do |
+| Crowd on the platforms | Done: `railer-play/src/passengers/`. Seen by day and at dusk |
+| Boarding, alighting, seats | Done for the Z 27500: `saloons` in its `vehicle.ron`. Seen with its doors open |
+| Conversion of the cars | Done: `assets/cars/build_cars.py`, 4 vehicles |
+| Road traffic, level crossings | Done: `railer-play/src/road_traffic/`. Seen on `test_crossing`, with a closed crossing |
+| Polish | On the branch `claude/zen-bohr-ay32cv-polish`: benches, less regular movements |
+
+To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the models, then `/people`, `/cars` and
+`test_crossing` in the control API.
 
 ## Choices
 
@@ -28,6 +32,24 @@ place of `living-line`). Enough to go on after an interruption.
   `assets/materials/bc7.py` so that the NVIDIA tools are not needed.
 - The height of the feet is corrected for each person and each animation when the files are read, and a walk
   follows the metres walked: feet neither float nor slide.
+
+- **Passengers and cars live in `railer-play`**, in steps of 0.1 s counted in steps of the world: pause, fast
+  forward and `/time` need nothing more. They are made again around the viewer, never saved.
+- The hash of a vehicle in the saves skips `saloons`, so the saves made before are still read. A test checks it.
+- Parents of the thighs: the pelvis and not the spine as in Rocketbox, which would stretch the legs.
+- Doors: one place on each side for two persons at once, 1.1 s between two of them in a lane.
+- In a company, people ride only during a passenger contract.
+- Roads that meet the rails without a known bridge or level crossing have no traffic, so that no car ever goes
+  through a train. Roads with one lane, of gravel or below 4.5 m neither.
+- The windows of the cars are opaque: cheaper, and it hides that they drive on the left in Japan.
+
+## Not done, or not checked
+
+- Never seen on the real line: its roads, bridges and stations are not in this environment. To look at first:
+  cars on the road bridges, and roads wrongly left empty.
+- Nobody waits and no car drives during a test drive of the editor.
+- Trains other than the Z 27500 have no `saloons` yet: people wait beside them.
+- Turning on the spot has no animation of its own.
 
 ## Problems met
 
