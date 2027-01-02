@@ -215,7 +215,10 @@ Decided with the user on 2027-01-02: **the game will hold a network, not one lin
 
 - **A long route is cut into squares of 32 km**, `square_side` in `route.ron`. A short one stays whole. What a square holds only depends on where it is, and lists are in the order of the ids: see `squares.rs`.
 - **Nothing is cut at the edge of a square.** A segment is in the one where it starts, even if it goes 27 km further. The list of the squares tells how far the content of each really goes.
-- **The area changes without a pause**: the next one is made on another thread, and replaces the present one between two steps, known in advance, so that the same situation still gives the same result.
+- **The area changes without a pause**: the next one is made on another thread, and replaces the present one between two frames. When it does changes nothing: a train never sees nor holds anything near an edge.
+- **Going far is a jump** behind the black screen, as for any other train: the area of the destination loads first.
+- **The atlas is a whole track, only lighter** (`network.ron`): exact layout, nodes and platforms, without signals, limits nor gradients. So the map, the contracts, the depot and the trains that sleep use the same code as the area, with `World::network` instead of `World::track`.
+- **A save only depends on the track under its trains**, and ahead of them: the rest of the network may change.
 - **What is far away sleeps.** Standing trains are put aside as they are, and come back when the player does: see `area.rs`. Switches stay as they were left.
 - **One projection**, that of the present line. At the other end of France, lengths are wrong by 0.5 % at most, and nothing has to be imported again.
 
@@ -375,6 +378,7 @@ content/                              in git
   routes/<route>/scenery.ron          placed objects, buildings and vegetation areas the author changed
   routes/<route>/services.ron         services: trains, stations in order, frequency and busy hours
   routes/<route>/yard.ron             named tracks, those to run round, and the wagons that stand there
+  routes/<route>/network.ron          of a long route: its atlas, made by the editor
   routes/<route>/squares.ron          of a long route: its squares, and how far each one goes
   routes/<route>/squares/<square>/    its track.ron and its scenery.ron, cut. The scenery.ron of the route keeps what belongs to no place
   vehicles/<vehicle>/vehicle.ron      mass, resistance, traction, brakes, sounds, version for the AI

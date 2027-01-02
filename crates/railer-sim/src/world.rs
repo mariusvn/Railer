@@ -193,9 +193,12 @@ impl World {
         self.signalling.is_by_hand()
     }
 
-    /// To the other position. Refused under a vehicle. The error is for the player.
+    /// To the other position, however far it is. Refused under a vehicle. The error is for the player.
     pub fn throw_switch(&mut self, node: NodeId) -> anyhow::Result<SwitchPosition> {
         ensure!(self.is_by_hand(), "the switches are not set by hand");
+        if self.signalling.switch_position(node).is_none() && self.has_area() {
+            return self.throw_far_switch(node);
+        }
         let is_occupied = self.trains.values().any(|train| {
             self.signalling.is_on_switch(
                 node,

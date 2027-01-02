@@ -7,14 +7,18 @@
 
 use std::sync::Arc;
 
-use anyhow::ensure;
+use anyhow::{Context, ensure};
 
 use crate::format::signalling::SignallingFile;
+use crate::format::track::{NodeId, SegmentEnd};
 use crate::level_crossing::LevelCrossing;
-use crate::signals::{SavedInterlocking, Signalling};
-use crate::track::{Path, Track};
+use crate::signals::{SavedInterlocking, Signalling, SwitchPosition, SwitchState};
+use crate::track::{Path, Track, TrackPosition};
 use crate::train::{Train, TrainId};
 use crate::world::World;
+
+/// Metres from the tip of a switch out of the area, within which a vehicle keeps it from moving.
+const SWITCH_REACH: f64 = 40.0;
 
 pub struct Area {
     track: Arc<Track>,
@@ -83,6 +87,65 @@ impl World {
         };
         world.network = network;
         world
+    }
+
+    /// How a switch is set, in the area or not. Missing when there is no such switch.
+    pub fn switch_setting(&self, node: NodeId) -> Option<SwitchPosition> {
+        if let Some(state) = self.signalling.switch_position(node) {
+            return Some(state.position);
+        }
+        if let Some(state) = self.far_switches.get(&node) {
+            return Some(state.position);
+        }
+        let mut switches = self.network.switches().iter();
+        switches
+            .any(|known| known.id == node)
+            .then_some(SwitchPosition::Through)
+    }
+
+    /// Out of the area, where nothing moves.
+    pub(crate) fn throw_far_switch(&mut self, node: NodeId) -> anyhow::Result<SwitchPosition> {
+        let mut switches = self.network.switches().iter();
+        let found = switches.find(|known| known.id == node);
+        let ends = found
+            .context("there is no such switch")?
+            .kind
+            .segment_ends();
+        let is_occupied = self.sleeping_trains.values().any(|train| {
+            let path = train.body_path();
+            train.vehicles.iter().any(|vehicle| {
+                let front = vehicle.front_distance;
+                [front, front - vehicle.shape.length]
+                    .map(|distance| path.locate(&self.network, distance).0)
+                    .iter()
+                    .any(|place| ends.iter().any(|&end| self.is_near_end(place, end)))
+            })
+        });
+        ensure!(!is_occupied, "A vehicle stands on this switch");
+        let position = match self.switch_setting(node) {
+            Some(SwitchPosition::Diverging) => SwitchPosition::Through,
+            _ => SwitchPosition::Diverging,
+        };
+        // In place by the time anyone gets there.
+        let state = SwitchState {
+            position,
+            moved_share: 1.0,
+            is_locked: false,
+        };
+        self.far_switches.insert(node, state);
+        Ok(position)
+    }
+
+    fn is_near_end(&self, place: &TrackPosition, end: SegmentEnd) -> bool {
+        let (SegmentEnd::Start(segment) | SegmentEnd::End(segment)) = end;
+        let Some(geometry) = self.network.segment(segment) else {
+            return false;
+        };
+        let metres = match end {
+            SegmentEnd::Start(_) => place.distance,
+            SegmentEnd::End(_) => geometry.length() - place.distance,
+        };
+        place.segment == segment && metres < SWITCH_REACH
     }
 
     /// Which trains are awake on this track.

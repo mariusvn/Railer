@@ -12,7 +12,7 @@ use railer_sim::format::route_files::{
 };
 use railer_sim::format::signalling::SignallingFile;
 use railer_sim::format::squares::SquareId;
-use railer_sim::format::track::SegmentId;
+use railer_sim::format::track::{NodeId, SegmentId};
 use railer_sim::format::vehicle::VehicleFile;
 use railer_sim::format::yard::YardFile;
 use railer_sim::signals::SwitchPosition;
@@ -144,12 +144,7 @@ fn a_train_runs_the_same_when_the_area_follows_it() {
         assert_eq!(place_of(&whole), place_of(&moving), "step {number}");
         let wanted = index.around(&[place_of(&moving)], &squares);
         if wanted != squares {
-            let area = Area::new(
-                track_of(Some(&wanted)),
-                Some(rules.clone()),
-                true,
-                Vec::new(),
-            );
+            let area = Area::new(track_of(Some(&wanted)), Some(rules.clone()), true);
             assert_same_signals(&whole, &moving);
             moving.change_area(area).unwrap();
             squares = wanted;
@@ -243,6 +238,57 @@ fn the_wagons_out_of_the_area_still_have_contracts() {
         assert_eq!((&first.kind, &first.to), (&second.kind, &second.to));
         assert!((first.metres - second.metres).abs() < 1.0);
     }
+
+    // A far switch is thrown, and stays so once the area is there.
+    let [whole_world, far_world] = &mut worlds;
+    let near_wagon = |node: NodeId| {
+        let place = far_world.network.node(node).unwrap().position;
+        place.distance(
+            far_world
+                .network
+                .segment(SegmentId(SIDING.0))
+                .unwrap()
+                .pose_at(0.0)
+                .position,
+        )
+    };
+    let mut switches: Vec<NodeId> = far_world
+        .network
+        .switches()
+        .iter()
+        .map(|it| it.id)
+        .collect();
+    switches.sort_by(|a, b| near_wagon(*a).total_cmp(&near_wagon(*b)));
+    let node = switches[0];
+    assert!(far_world.signalling.switch_position(node).is_none());
+    assert_eq!(
+        far_world.throw_switch(node).unwrap(),
+        SwitchPosition::Diverging
+    );
+    assert_eq!(
+        far_world.switch_setting(node),
+        Some(SwitchPosition::Diverging)
+    );
+    far_world
+        .change_area(Area::new(
+            Arc::clone(&whole_world.track),
+            Some(rules.clone()),
+            true,
+        ))
+        .unwrap();
+    let state = far_world.signalling.switch_position(node).unwrap();
+    assert_eq!(state.position, SwitchPosition::Diverging);
+    far_world
+        .change_area(Area::new(
+            track_of(Some(&squares)),
+            Some(rules.clone()),
+            true,
+        ))
+        .unwrap();
+    assert_eq!(
+        far_world.switch_setting(node),
+        Some(SwitchPosition::Diverging)
+    );
 
     // A far wagon can be moved by the game, as when its contract is given up.
     let sleeper = *worlds[1].sleeping_trains.keys().next().unwrap();

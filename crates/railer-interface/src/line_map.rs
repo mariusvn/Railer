@@ -2,6 +2,7 @@
 //!
 //! World points are (east, south) in metres, so that they point the same way as the screen.
 
+use std::cell::OnceCell;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::f64::consts::FRAC_PI_2;
@@ -13,7 +14,7 @@ use egui::{
 use egui::{Painter, Response};
 use glam::{DVec2, DVec3};
 use railer_sim::format::track::{PlatformId, SegmentId, Side};
-use railer_sim::track::{Direction, Track, TrackPosition};
+use railer_sim::track::{Direction, SegmentGeometry, Track, TrackPosition};
 use railer_sim::trip::Trip;
 
 use railer_widgets::style::{self, STUDIO};
@@ -25,6 +26,25 @@ const PLATFORM: Color32 = Color32::from_rgb(0x44, 0x44, 0x44);
 const PLATFORM_USED: Color32 = Color32::from_rgb(0x2f, 0x56, 0x74);
 const RAISED: Color32 = Color32::from_rgb(0x3d, 0x3d, 0x3d);
 
+/// Lines of the network, seen from far enough for them to be all there is.
+const NETWORK_RAIL: Color32 = Color32::from_rgb(0x8a, 0x8a, 0x8a);
+const NETWORK_STATION: Color32 = Color32::from_rgb(0xb5, 0xb5, 0xb5);
+
+/// Pixels per metre, below which the map of a network only shows its lines and its largest stations.
+pub(super) const NETWORK_SCALE: f64 = 1.0 / 120.0;
+/// Below it, small stations are left out.
+const SMALL_STATION_SCALE: f64 = 1.0 / 150.0;
+/// Platforms of a station that is always shown.
+const LARGE_STATION: usize = 4;
+/// In pixels, between two stations of the map of a network.
+const STATION_SPACING: f32 = 38.0;
+/// Pixels per metre, above which a segment is drawn from its fine samples.
+const FINE_SCALE: f64 = 0.02;
+const COARSE_SPACING: f64 = 400.0;
+/// Metres by which a curve may go out of the box of its coarse points.
+const COARSE_MARGIN: f64 = 100.0;
+/// Pixels per metre, up to which contracts are marks and not coloured tracks.
+pub(super) const MARK_SCALE: f64 = 0.15;
 const SAMPLE_SPACING: f64 = 10.0;
 const STRAIGHT_SAMPLE_SPACING: f64 = 50.0;
 /// From the middle of the track to the near and far edges of a platform.
@@ -63,32 +83,71 @@ struct MapPlatform {
     forward: DVec2,
 }
 
+struct MapSegment {
+    geometry: SegmentGeometry,
+    coarse: Vec<DVec2>,
+    /// Around the coarse points.
+    minimum: DVec2,
+    maximum: DVec2,
+    /// Made the first time it is seen from near: a network has thousands of segments.
+    fine: OnceCell<Samples>,
+}
+
+impl MapSegment {
+    fn new(geometry: &SegmentGeometry) -> Self {
+        let length = geometry.length();
+        let step_count = (length / COARSE_SPACING).ceil().max(1.0) as usize;
+        let coarse: Vec<DVec2> = (0..=step_count)
+            .map(|step| length * step as f64 / step_count as f64)
+            .map(|distance| flat(geometry.pose_at(distance).position))
+            .collect();
+        let (minimum, maximum) = bounds(coarse.iter().copied());
+        Self {
+            geometry: geometry.clone(),
+            coarse,
+            minimum,
+            maximum,
+            fine: OnceCell::new(),
+        }
+    }
+
+    fn samples(&self) -> &Samples {
+        self.fine.get_or_init(|| {
+            let geometry = &self.geometry;
+            let mut samples = Vec::new();
+            let mut distance = 0.0;
+            while distance < geometry.length() {
+                samples.push((distance, flat(geometry.pose_at(distance).position)));
+                let is_straight = geometry.curvature_at(distance) == 0.0
+                    && geometry.curvature_at(distance + STRAIGHT_SAMPLE_SPACING) == 0.0;
+                distance += if is_straight {
+                    STRAIGHT_SAMPLE_SPACING
+                } else {
+                    SAMPLE_SPACING
+                };
+            }
+            let length = geometry.length();
+            samples.push((length, flat(geometry.pose_at(length).position)));
+            samples
+        })
+    }
+
+    fn may_touch(&self, minimum: DVec2, maximum: DVec2) -> bool {
+        (self.minimum - COARSE_MARGIN).cmple(maximum).all()
+            && (self.maximum + COARSE_MARGIN).cmpge(minimum).all()
+    }
+}
+
 pub(super) struct LineMap {
-    segments: BTreeMap<SegmentId, Samples>,
+    segments: BTreeMap<SegmentId, MapSegment>,
     platforms: Vec<MapPlatform>,
 }
 
 impl LineMap {
     pub(super) fn new(track: &Track) -> Self {
-        let segments = track
-            .segments()
-            .map(|(id, geometry)| {
-                let mut samples = Vec::new();
-                let mut distance = 0.0;
-                while distance < geometry.length() {
-                    samples.push((distance, flat(geometry.pose_at(distance).position)));
-                    let is_straight = geometry.curvature_at(distance) == 0.0
-                        && geometry.curvature_at(distance + STRAIGHT_SAMPLE_SPACING) == 0.0;
-                    distance += if is_straight {
-                        STRAIGHT_SAMPLE_SPACING
-                    } else {
-                        SAMPLE_SPACING
-                    };
-                }
-                let length = geometry.length();
-                samples.push((length, flat(geometry.pose_at(length).position)));
-                (id, samples)
-            })
+        let segments = track.segments();
+        let segments = segments
+            .map(|(id, geometry)| (id, MapSegment::new(geometry)))
             .collect();
 
         let platforms = track
@@ -137,6 +196,15 @@ impl LineMap {
         }
     }
 
+    /// Each station once, with its number of platforms.
+    pub(super) fn stations(&self) -> BTreeMap<&str, usize> {
+        let mut stations = BTreeMap::new();
+        for platform in &self.platforms {
+            *stations.entry(platform.station.as_str()).or_default() += 1;
+        }
+        stations
+    }
+
     /// The dot of a station on the map of the trains.
     pub(super) fn station_position(&self, station: &str) -> Option<DVec2> {
         self.platforms
@@ -153,8 +221,10 @@ impl LineMap {
     ) -> Option<TrackPosition> {
         let mut nearest = None;
         let mut nearest_distance = maximum_distance;
-        for (&segment, samples) in &self.segments {
-            for ends in samples.windows(2) {
+        let (low, high) = (point - maximum_distance, point + maximum_distance);
+        let near = self.segments.iter();
+        for (&segment, known) in near.filter(|(_, known)| known.may_touch(low, high)) {
+            for ends in known.samples().windows(2) {
                 let ((start_distance, start), (end_distance, end)) = (ends[0], ends[1]);
                 let along = end - start;
                 let progress = ((point - start).dot(along)
@@ -176,7 +246,11 @@ impl LineMap {
     /// The middle of a train stopped at the far end of a platform, and the way it travels there,
     /// which on a curve is not that of the middle of the platform.
     fn stopped_train(&self, overlay: &MapOverlay, platform: &MapPlatform) -> (DVec2, DVec2) {
-        let Some(samples) = self.segments.get(&platform.segment) else {
+        let Some(samples) = self
+            .segments
+            .get(&platform.segment)
+            .map(MapSegment::samples)
+        else {
             return (
                 platform.track_middle,
                 travel_direction(overlay.trip, platform),
@@ -200,7 +274,8 @@ impl LineMap {
         let mut path_samples = Samples::new();
         let mut start_distance = 0.0;
         for directed_segment in trip.path.segments() {
-            let Some(samples) = self.segments.get(&directed_segment.segment) else {
+            let segment = self.segments.get(&directed_segment.segment);
+            let Some(samples) = segment.map(MapSegment::samples) else {
                 continue;
             };
             let length = samples.last().map_or(0.0, |&(distance, _)| distance);
@@ -358,7 +433,10 @@ impl MapView {
     fn apply_request(&mut self, rect: Rect, map: &LineMap, overlay: &MapOverlay, route: &[DVec2]) {
         match self.request.take() {
             Some(ViewRequest::Fit) => {
-                let all_points = map.segments.values().flatten().map(|&(_, point)| point);
+                let all_points = map
+                    .segments
+                    .values()
+                    .flat_map(|known| known.coarse.iter().copied());
                 let (minimum, maximum) = if route.is_empty() {
                     bounds(all_points)
                 } else {
@@ -414,6 +492,19 @@ pub(super) struct MapOverlay<'a> {
     pub train_length: f64,
     /// Where the driver opens the doors at the selected station.
     pub doors: Option<Side>,
+    /// From far, only the lines and the largest stations.
+    pub is_network: bool,
+    pub marks: &'a [MapMark],
+    /// A place to point out, from far.
+    pub highlight: Option<DVec2>,
+}
+
+/// Of a contract, on a map too far to colour its tracks.
+pub(super) struct MapMark {
+    pub place: DVec2,
+    pub colour: Color32,
+    /// A ring around the destination, or else a square above the wagons.
+    pub is_destination: bool,
 }
 
 /// A train on its own track, never moved aside.
@@ -436,6 +527,12 @@ pub(super) struct MapVehicle {
     pub colour: Option<Color32>,
 }
 
+/// Of the map of a company.
+pub(super) struct NetworkMarks<'a> {
+    pub marks: &'a [MapMark],
+    pub highlight: Option<DVec2>,
+}
+
 /// What the player just did on the map of the trains.
 pub(super) struct TrafficMapInput {
     /// In the order given.
@@ -448,6 +545,8 @@ pub(super) struct TrafficMapInput {
     pub clicked_station: Option<String>,
     /// Of the pointer over the map, when it does not drag it.
     pub hovered: Option<Pos2>,
+    /// Where there is room beside the buttons.
+    pub tools_end: Pos2,
 }
 
 pub(super) fn show_line_map(
@@ -467,6 +566,7 @@ pub(super) fn show_traffic_line_map(
     map: &LineMap,
     view: &mut MapView,
     trains: &[MapTrain],
+    network: Option<NetworkMarks>,
     draw_under_trains: impl FnOnce(&Painter, &MapView),
 ) -> TrafficMapInput {
     let overlay = MapOverlay {
@@ -475,8 +575,11 @@ pub(super) fn show_traffic_line_map(
         selected_station: None,
         train_length: 0.0,
         doors: None,
+        is_network: network.is_some(),
+        marks: network.as_ref().map_or(&[], |network| network.marks),
+        highlight: network.as_ref().and_then(|network| network.highlight),
     };
-    let (_, clicked_train, response, clicked_station) = draw_line_map(
+    let (_, clicked_train, response, clicked_station, tools_end) = draw_line_map(
         ui,
         rect,
         map,
@@ -495,6 +598,7 @@ pub(super) fn show_traffic_line_map(
             .interact_pointer_pos()
             .filter(|_| response.clicked()),
         hovered: response.hover_pos().filter(|_| !response.dragged()),
+        tools_end,
     }
 }
 
@@ -506,7 +610,13 @@ fn draw_line_map(
     overlay: &MapOverlay,
     trains: Option<&[MapTrain]>,
     draw_under_trains: impl FnOnce(&Painter, &MapView),
-) -> (Option<PlatformId>, Option<usize>, Response, Option<String>) {
+) -> (
+    Option<PlatformId>,
+    Option<usize>,
+    Response,
+    Option<String>,
+    Pos2,
+) {
     // The part of the path from the first stop to the last one, and its distances.
     let path_samples = overlay
         .trip
@@ -577,11 +687,11 @@ fn draw_line_map(
     };
 
     let grid_step = [
-        10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0,
+        10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0, 20_000.0, 50_000.0,
     ]
     .into_iter()
     .find(|step| step * view.pixels_per_metre > 70.0)
-    .unwrap_or(10_000.0);
+    .unwrap_or(100_000.0);
     let corners = [
         rect.left_top(),
         rect.right_top(),
@@ -599,12 +709,21 @@ fn draw_line_map(
             Stroke::new(1.0, GRID),
         );
     };
-    let mut east = (minimum.x / grid_step).ceil() * grid_step;
+    let is_network = overlay.is_network && view.pixels_per_metre < NETWORK_SCALE;
+    let mut east = if is_network {
+        f64::INFINITY
+    } else {
+        (minimum.x / grid_step).ceil() * grid_step
+    };
     while east <= maximum.x {
         grid_line(DVec2::new(east, minimum.y), DVec2::new(east, maximum.y));
         east += grid_step;
     }
-    let mut south = (minimum.y / grid_step).ceil() * grid_step;
+    let mut south = if is_network {
+        f64::INFINITY
+    } else {
+        (minimum.y / grid_step).ceil() * grid_step
+    };
     while south <= maximum.y {
         grid_line(DVec2::new(minimum.x, south), DVec2::new(maximum.x, south));
         south += grid_step;
@@ -635,12 +754,22 @@ fn draw_line_map(
     }
 
     let rail_width = (view.pixels_per_metre as f32 * 1.5).clamp(1.0, 2.5);
-    for samples in map.segments.values() {
-        let points = samples
-            .iter()
-            .map(|&(_, point)| view.to_screen(rect, point))
-            .collect();
-        painter.line(points, Stroke::new(rail_width, RAIL));
+    let rail = if is_network {
+        Stroke::new(2.0, NETWORK_RAIL)
+    } else {
+        Stroke::new(rail_width, RAIL)
+    };
+    let seen = map.segments.values();
+    for segment in seen.filter(|segment| segment.may_touch(minimum, maximum)) {
+        let points = if view.pixels_per_metre > FINE_SCALE {
+            let samples = segment.samples().iter();
+            samples
+                .map(|&(_, point)| view.to_screen(rect, point))
+                .collect()
+        } else {
+            screen_line(&segment.coarse)
+        };
+        painter.line(points, rail);
     }
     painter.line(
         screen_line(&route),
@@ -681,7 +810,10 @@ fn draw_line_map(
                                 && met.start_distance <= to
                         })
                     });
-                let train_line = match (call, map.segments.get(&platform.segment)) {
+                let train_line = match (
+                    call,
+                    map.segments.get(&platform.segment).map(MapSegment::samples),
+                ) {
                     (Some(call), _) => slice(
                         &path_samples,
                         call.end_distance - overlay.train_length,
@@ -758,7 +890,7 @@ fn draw_line_map(
             if Some(&platform.station) != nearest_station {
                 continue;
             }
-            let Some(samples) = map.segments.get(&platform.segment) else {
+            let Some(samples) = map.segments.get(&platform.segment).map(MapSegment::samples) else {
                 continue;
             };
             let middle = view.to_screen(rect, platform.track_middle);
@@ -803,6 +935,8 @@ fn draw_line_map(
                 clicked_platform = Some(platform.id);
             }
         }
+    } else if is_network {
+        clicked_station = draw_network(&painter, rect, map, view, overlay, clicked_position);
     } else {
         let is_on_trip = |id: PlatformId| {
             overlay
@@ -896,6 +1030,22 @@ fn draw_line_map(
                 clicked_platform = Some(shown.id);
                 clicked_station = Some(station.to_owned());
             }
+        }
+    }
+
+    if view.pixels_per_metre <= MARK_SCALE {
+        for mark in overlay.marks {
+            let place = view.to_screen(rect, mark.place);
+            if mark.is_destination {
+                painter.circle_stroke(place, 9.0, Stroke::new(2.5, mark.colour));
+            } else {
+                let square = Rect::from_center_size(place - vec2(0.0, 16.0), vec2(10.0, 10.0));
+                painter.rect_filled(square, 0.0, mark.colour);
+            }
+        }
+        if let Some(place) = overlay.highlight {
+            let place = view.to_screen(rect, place);
+            painter.circle_stroke(place, 15.0, Stroke::new(1.5, STUDIO.text));
         }
     }
 
@@ -1011,7 +1161,9 @@ fn draw_line_map(
     if tools.button("−").on_hover_text("Zoom out").clicked() {
         view.zoom(rect, 1.0 / 1.8, rect.center());
     }
-    let fit_title = if trains.is_some() {
+    let fit_title = if overlay.is_network {
+        "Network"
+    } else if trains.is_some() {
         "Whole line"
     } else {
         "Whole trip"
@@ -1025,7 +1177,108 @@ fn draw_line_map(
         ui.ctx().request_repaint();
     }
 
-    (clicked_platform, clicked_train, response, clicked_station)
+    let tools_end = tools.min_rect().right_top();
+    (
+        clicked_platform,
+        clicked_train,
+        response,
+        clicked_station,
+        tools_end,
+    )
+}
+
+/// The stations of a network from far, the largest ones first. Returns the one that was clicked.
+fn draw_network(
+    painter: &Painter,
+    rect: Rect,
+    map: &LineMap,
+    view: &MapView,
+    overlay: &MapOverlay,
+    clicked: Option<Pos2>,
+) -> Option<String> {
+    let mut stations: BTreeMap<&str, (usize, DVec2)> = BTreeMap::new();
+    for platform in &map.platforms {
+        let known = stations.entry(&platform.station);
+        known.or_insert((0, platform.middle)).0 += 1;
+    }
+    let least = if view.pixels_per_metre < SMALL_STATION_SCALE {
+        LARGE_STATION
+    } else {
+        0
+    };
+    let mut places: Vec<(&str, usize, Pos2)> = stations
+        .into_iter()
+        .filter(|(_, (count, _))| *count >= least)
+        .map(|(station, (count, place))| (station, count, view.to_screen(rect, place)))
+        .filter(|(.., place)| rect.expand(50.0).contains(*place))
+        .collect();
+    places.sort_by_key(|&(_, count, _)| Reverse(count));
+    // Too close to a larger one, a station waits for a nearer view.
+    let mut kept: Vec<(&str, usize, Pos2)> = Vec::new();
+    for station in places {
+        let is_free = |other: &(&str, usize, Pos2)| other.2.distance(station.2) >= STATION_SPACING;
+        if kept.iter().all(is_free) {
+            kept.push(station);
+        }
+    }
+
+    // Names avoid the stations and the marks.
+    let around = |place: Pos2, size: f32| Rect::from_center_size(place, vec2(size, size));
+    let mut taken: Vec<Rect> = kept
+        .iter()
+        .map(|&(.., place)| around(place, 14.0))
+        .collect();
+    for mark in overlay.marks {
+        let place = view.to_screen(rect, mark.place);
+        let centre = if mark.is_destination {
+            place
+        } else {
+            place - vec2(0.0, 16.0)
+        };
+        taken.push(around(centre, 22.0));
+    }
+    let mut found = None;
+    for (station, count, place) in kept {
+        let (radius, colour) = if count >= LARGE_STATION {
+            (4.5, STUDIO.text)
+        } else {
+            (3.0, STUDIO.muted)
+        };
+        painter.circle(place, radius, VIEWPORT, Stroke::new(2.0, NETWORK_STATION));
+        let galley = painter.layout_no_wrap(station.to_owned(), style::heading_font(), colour);
+        let size = galley.size();
+        let name = [14.0_f32, 26.0]
+            .into_iter()
+            .flat_map(|gap| {
+                [
+                    Align2::LEFT_CENTER.anchor_size(place + vec2(gap, 0.0), size),
+                    Align2::RIGHT_CENTER.anchor_size(place - vec2(gap, 0.0), size),
+                ]
+            })
+            .chain([
+                Align2::CENTER_BOTTOM.anchor_size(place - vec2(0.0, 10.0), size),
+                Align2::CENTER_TOP.anchor_size(place + vec2(0.0, 10.0), size),
+            ])
+            .map(|name| {
+                // Above or below, it may slide along the edge of the map.
+                let beyond = (name.right() + 4.0 - rect.right()).max(0.0);
+                name.translate(vec2(-beyond.min(name.width() / 2.0), 0.0))
+            })
+            .find(|name| {
+                rect.contains_rect(*name) && taken.iter().all(|other| !other.intersects(*name))
+            });
+        let is_clicked = clicked.is_some_and(|clicked| {
+            clicked.distance(place) <= 12.0 || name.is_some_and(|name| name.contains(clicked))
+        });
+        if is_clicked {
+            found = Some(station.to_owned());
+        }
+        if let Some(name) = name {
+            taken.push(name);
+            painter.galley(name.min, galley, colour);
+        }
+    }
+    found
 }
 
 pub(super) fn distance_to_segment(point: Pos2, start: Pos2, end: Pos2) -> f32 {
@@ -1037,20 +1290,27 @@ pub(super) fn distance_to_segment(point: Pos2, start: Pos2, end: Pos2) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use railer_sim::format::track::TrackFile;
+
     use super::*;
 
     #[test]
     fn the_nearest_track_position_is_interpolated_along_its_segment() {
-        let samples = |south: f64| {
-            vec![
-                (0.0, DVec2::new(0.0, south)),
-                (50.0, DVec2::new(50.0, south)),
-            ]
+        let segment = |id: u32, north: f64| {
+            format!(
+                "(id: {id}, start: (east: 0, north: {north}, height: 0, heading_degrees: 90), \
+                 layout: [Straight(length: 50)], profile: [Gradient(length: 50, per_mille: 0)])"
+            )
         };
-        let map = LineMap {
-            segments: BTreeMap::from([(SegmentId(1), samples(0.0)), (SegmentId(2), samples(8.0))]),
-            platforms: Vec::new(),
-        };
+        let text = format!(
+            "(version: 1, segments: [{}, {}], nodes: [\
+             (id: 1, kind: TrackEnd(Start(1))), (id: 2, kind: TrackEnd(End(1))), \
+             (id: 3, kind: TrackEnd(Start(2))), (id: 4, kind: TrackEnd(End(2)))])",
+            segment(1, 0.0),
+            segment(2, -8.0)
+        );
+        let file: TrackFile = railer_sim::format::parse(&text).unwrap();
+        let map = LineMap::new(&Track::new(&file).unwrap());
         let nearest = map.nearest_position(DVec2::new(20.0, 5.0), 12.0).unwrap();
         assert_eq!(nearest.segment, SegmentId(2));
         assert!((nearest.distance - 20.0).abs() < 0.001);

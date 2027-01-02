@@ -43,10 +43,12 @@ Why and how: [plan](PLAN.md#network). In this order, the career before the free 
 |---|---|
 | N1. Route files cut into squares | Done. `cargo run -p railer-editor --example cut_route -- <route>` cuts a route. The editor still opens all of it, and only writes the files that changed |
 | N2. Blocks of track follow the camera, as the ground and the buildings do | Done. Same images, and 1.15 GB of graphics memory instead of 1.64 on the line to Port-Bou, without its content packs. To be confirmed by the user with them |
-| N3. Simulation on a moving area | Written and tested: over 105 km, a train runs the same, step by step, as on the whole track. Not used by the game yet: that comes with N4, as the map and the contracts still look for everything on the track of the world. Saves and companies made before are lost |
-| N4. Career on the moving area: who asks for the next one, platforms, signals and objects that come with it, contracts about sleeping wagons, atlas, map of the network | Next. The map waits for the approval of its mockup, [network-map.html](ui-mockups/network-map.html) |
+| N3. Simulation on a moving area | Done. Over 105 km, a train runs the same, step by step, as on the whole track |
+| N4. Career on the moving area, map of the network | Done, to be tried by the user: map, jump to a far train, a contract from one area to another |
 | N5. Free drive: the squares of the trip stay loaded, other trains enter and leave at the edge | To do |
 | N6. Editor and content packs by region | To do |
+
+**What N4 does.** A company only reads the area around its train, and the next one behind the game, in a few seconds. Seen in the game: start, save and return, lent train at Narbonne then back in the locomotive of Nîmes, map, search, a switch of Perpignan thrown from Nîmes. The same views with two different areas do not differ more than two images of the same scene. Still whole for each area: the paving, the terrain layers, the list of the ground tiles, and the buildings until `cut_route` has run.
 
 **On the computer of the user**, where the content packs are: run `cut_route` once on `avignon_narbonne`, which cuts its buildings and its vegetation. Until then they are read whole, as before.
 

@@ -17,6 +17,7 @@ use railer_play::trip_request::format_clock_time;
 use railer_sim::ai_driver::AiDriver;
 use railer_sim::day_traffic::{ConsistSize, DayTraffic};
 use railer_sim::format::read_file;
+use railer_sim::track::Track;
 
 fn look(simulation: &Simulation) {
     let world = &simulation.world;

@@ -40,6 +40,8 @@ Companies and saves of 0.1.0 cannot be read.
 - Driving display: one bar for the traction and one for each brake, with the notches of the trains that have them, the chosen speed, the heat of the resistors and the speed of the diesel engine.
 - The yard of the Prés-d'Arènes, in Montpellier, is joined to the line.
 - The track is loaded around the camera, as far as the ground: trips start sooner and take less graphics memory, with the same image.
+- The career only loads the part of the line around the player, and goes on with the next one without a pause. Wagons and locomotives far away wait as they were left.
+- Map of a company: whole network with its largest stations, search by name, contracts marked from far, distances, offers from the nearest. Switches are thrown however far they are.
 - A long route is cut into squares on the disk, the first step towards a network. The editor only writes the files that changed.
 
 ## 0.1.0 - 2026-12-31

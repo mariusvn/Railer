@@ -89,7 +89,7 @@ On 2026-12-31, from 5:00 to 21:00 without breakdowns: 1,419 stops, 16 departures
 
 ## Known limits
 
-- **A changed track, signal rule or vehicle file makes saves unusable.** Scenery does not.
+- **A changed track, signal rule or vehicle file makes saves unusable.** Scenery does not. A company on a route cut into squares only depends on the track under and ahead of its trains.
 - Own trains are only made at the depot, and need a free track there.
 - A train that waits for its departure at a platform already holds its way out.
 - A player who waits at a small station holds its track: 6 departures given up instead of 3 in two hours at Milhaud or Vias.
