@@ -333,6 +333,20 @@ impl RoadTraffic {
         self.viewer = None;
     }
 
+    /// Without any car near the viewer, as if they had all gone: others come from afar.
+    pub fn start_empty(&mut self, conditions: &Conditions<'_>) {
+        self.viewer = Some(conditions.viewer);
+        let nobody = Conditions {
+            density: 0.0,
+            ..*conditions
+        };
+        self.refresh(&nobody, false);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.cars.is_empty()
+    }
+
     /// Advances by `CAR_STEP_SECONDS`.
     pub fn step(&mut self, conditions: &Conditions<'_>) {
         let has_jumped = self
@@ -1351,6 +1365,29 @@ mod tests {
         let [first, second] = both.map(|traffic| traffic.cars(0.5).collect::<Vec<_>>());
         assert!(!first.is_empty());
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn cars_come_from_afar_on_roads_that_start_empty() {
+        let mut traffic = traffic();
+        let viewer = DVec2::new(0.0, 20.0);
+        let conditions = Conditions {
+            viewer,
+            clock_seconds: 8.0 * 3600.0,
+            density: 4.0,
+            most_cars: 200,
+            are_lights_on: &|_| false,
+        };
+        traffic.start_empty(&conditions);
+        let mut known = std::collections::BTreeSet::new();
+        for _ in 0..1200 {
+            traffic.step(&conditions);
+            for car in traffic.cars(1.0) {
+                let is_new = known.insert(car.id);
+                assert!(!is_new || car.front_axle.distance(viewer) > 200.0);
+            }
+        }
+        assert!(known.len() > 3, "{}", known.len());
     }
 
     #[test]

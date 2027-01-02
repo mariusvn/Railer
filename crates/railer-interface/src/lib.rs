@@ -11,6 +11,7 @@ mod launcher;
 mod line_map;
 mod loading_screen;
 mod main_menu;
+mod map_search;
 mod map_switches;
 mod next_trip;
 mod on_foot;

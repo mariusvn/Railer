@@ -4,7 +4,8 @@
 use std::time::{Duration, Instant};
 
 use egui::{
-    Color32, CornerRadius, FontId, Pos2, Rect, ScrollArea, Sense, Ui, UiBuilder, pos2, vec2,
+    Align2, Color32, CornerRadius, FontId, Pos2, Rect, Response, ScrollArea, Sense, Ui, UiBuilder,
+    pos2, vec2,
 };
 use glam::DVec2;
 use railer_game::game::{GameState, OwnedTrain, PlayerCommand, ShopOffer};
@@ -15,7 +16,7 @@ use railer_sim::train::{TrainId, VehicleId};
 use railer_widgets::style::STUDIO;
 use railer_widgets::widgets::{ButtonKind, show_button};
 
-use super::line_map::{LineMap, flat};
+use super::line_map::{LineMap, MapMark, flat};
 use super::money_text;
 use super::traffic_map::{
     CELL_PADDING, HEAD_HEIGHT, SELECTED_ROW, TEXT_SIZE, bold_font, cut_text, show_head,
@@ -58,6 +59,8 @@ pub(super) struct CareerPanel {
     buy_asked: Option<(String, f64)>,
     /// The contract that was last clicked, and whether its destination is shown.
     focused: Option<(ContractId, bool)>,
+    /// Where the offer under the pointer starts, or else the selected one.
+    pub highlight: Option<DVec2>,
 }
 
 impl CareerPanel {
@@ -123,7 +126,13 @@ impl CareerPanel {
             for (index, owned) in self.owned_trains.iter().enumerate() {
                 if clickable(ui, ("owned train", index), |ui| {
                     show_line(ui, &owned.description, STUDIO.text);
-                    show_line(ui, &owned.place, STUDIO.muted);
+                    let place = match owned.metres {
+                        Some(metres) if !owned.is_driven => {
+                            format!("{}, {}", owned.place, kilometres(metres))
+                        }
+                        _ => owned.place.clone(),
+                    };
+                    show_line(ui, &place, STUDIO.muted);
                 }) {
                     focus = train_middle(simulation, owned.train);
                 }
@@ -326,7 +335,14 @@ impl CareerPanel {
         simulation: &Simulation,
         commands: &mut Vec<PlayerCommand>,
     ) {
-        show_part(ui, "Offers");
+        let player = simulation.player_train_id();
+        let player = player.and_then(|id| simulation.place_of_train(id));
+        let line = allocate(ui, HEAD_HEIGHT);
+        show_part_on(ui, line, "Offers");
+        if player.is_some() {
+            show_at_right(ui, line, "Nearest to your train first");
+        }
+        self.highlight = None;
         let row = allocate(ui, BUTTON_HEIGHT + 6.0);
         let width = (row.width() - 2.0 * CELL_PADDING) / 2.0;
         for (index, (is_passengers, title)) in [(false, "Freight"), (true, "Passengers")]
@@ -362,7 +378,7 @@ impl CareerPanel {
             let is_selected = self.selected.as_ref() == Some(&offer.kind);
             let background = ui.painter().add(egui::Shape::Noop);
             let top = ui.cursor().top();
-            let is_clicked = clickable(ui, ("offer", index), |ui| {
+            let response = interactive(ui, ("offer", index), |ui| {
                 show_line(ui, &offer.title, STUDIO.text);
                 show_line(
                     ui,
@@ -375,7 +391,11 @@ impl CareerPanel {
                     ""
                 };
                 let pay = format!("{}{lent}", money_text(offer.pay));
-                show_line(ui, &pay, STUDIO.text);
+                let line = show_line(ui, &pay, STUDIO.text);
+                if let Some(player) = player {
+                    let metres = player.distance(offer.place);
+                    show_at_right(ui, line, &format!("{} from you", kilometres(metres)));
+                }
                 if is_selected && let ContractKind::Freight { wagons, .. } = &offer.kind {
                     show_line(ui, &wagon_labels(simulation, wagons), STUDIO.text);
                 }
@@ -384,7 +404,10 @@ impl CareerPanel {
                     show_line(ui, &stops, STUDIO.text);
                 }
             });
-            if is_clicked {
+            if response.hovered() || (is_selected && self.highlight.is_none()) {
+                self.highlight = Some(flat(offer.place));
+            }
+            if response.clicked() {
                 self.selected = Some(offer.kind.clone());
             }
             if is_selected {
@@ -418,6 +441,10 @@ impl CareerPanel {
     }
 }
 
+fn kilometres(metres: f64) -> String {
+    format!("{:.0} km", (metres / 1000.0).max(1.0))
+}
+
 fn way_text(from: &str, to: &str, metres: f64) -> String {
     format!("{from} to {to}, {:.0} km", metres / 1000.0)
 }
@@ -426,9 +453,8 @@ fn way_text(from: &str, to: &str, metres: f64) -> String {
 fn wagon_labels(simulation: &Simulation, wagons: &[VehicleId]) -> String {
     let labels: Vec<String> = simulation
         .world
-        .trains
-        .values()
-        .flat_map(|train| &train.vehicles)
+        .every_train()
+        .flat_map(|(_, train)| &train.vehicles)
         .filter(|vehicle| vehicle.id.is_some_and(|id| wagons.contains(&id)))
         .filter_map(|vehicle| vehicle.label())
         .collect();
@@ -436,11 +462,11 @@ fn wagon_labels(simulation: &Simulation, wagons: &[VehicleId]) -> String {
 }
 
 fn train_middle(simulation: &Simulation, id: TrainId) -> Option<DVec2> {
-    let train = simulation.world.trains.get(&id)?;
+    let train = simulation.world.train(id)?;
     let distance = (train.front_distance() + train.rear_distance()) / 2.0;
     let pose = train
         .travel_path()
-        .pose_at(&simulation.world.track, distance);
+        .pose_at(&simulation.world.network, distance);
     Some(flat(pose.position))
 }
 
@@ -448,12 +474,11 @@ fn wagons_middle(simulation: &Simulation, kind: &ContractKind) -> Option<DVec2> 
     let ContractKind::Freight { wagons, .. } = kind else {
         return None;
     };
-    let track = &simulation.world.track;
+    let track = &simulation.world.network;
     let positions: Vec<DVec2> = simulation
         .world
-        .trains
-        .values()
-        .flat_map(|train| train.vehicles.iter().map(move |vehicle| (train, vehicle)))
+        .every_train()
+        .flat_map(|(_, train)| train.vehicles.iter().map(move |vehicle| (train, vehicle)))
         .filter(|(_, vehicle)| vehicle.id.is_some_and(|id| wagons.contains(&id)))
         .map(|(train, vehicle)| {
             let distance = vehicle.front_distance - vehicle.shape.length / 2.0;
@@ -471,12 +496,33 @@ fn destination(simulation: &Simulation, map: &LineMap, kind: &ContractKind) -> O
                 .sidings
                 .iter()
                 .find(|siding| siding.id == *to)?;
-            let geometry = simulation.world.track.segment(siding.segment)?;
+            let geometry = simulation.world.network.segment(siding.segment)?;
             let middle = (siding.start_distance + siding.end_distance) / 2.0;
             Some(flat(geometry.pose_at(middle).position))
         }
         ContractKind::Passengers { stations, .. } => map.station_position(stations.last()?),
     }
+}
+
+/// For the map seen from far: the wagons and the destination of each contract, in its colour.
+pub(super) fn contract_marks(simulation: &Simulation, map: &LineMap) -> Vec<MapMark> {
+    let accepted = simulation.contracts.accepted.iter().enumerate();
+    accepted
+        .flat_map(|(index, contract)| {
+            let mark = |place: Option<DVec2>, is_destination| {
+                place.map(|place| MapMark {
+                    place,
+                    colour: contract_colour(index),
+                    is_destination,
+                })
+            };
+            [
+                mark(destination(simulation, map, &contract.kind), true),
+                mark(wagons_middle(simulation, &contract.kind), false),
+            ]
+        })
+        .flatten()
+        .collect()
 }
 
 fn enabled(is_enabled: bool) -> ButtonKind {
@@ -513,9 +559,28 @@ fn clickable(
     id: impl std::hash::Hash + std::fmt::Debug,
     add: impl FnOnce(&mut Ui),
 ) -> bool {
+    interactive(ui, id, add).clicked()
+}
+
+fn interactive(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    add: impl FnOnce(&mut Ui),
+) -> Response {
     let id = ui.make_persistent_id(id);
     let rect = ui.scope(add).response.rect;
-    ui.interact(rect, id, Sense::click()).clicked()
+    ui.interact(rect, id, Sense::click())
+}
+
+/// On a line that is already there.
+fn show_at_right(ui: &Ui, line: Rect, text: &str) {
+    ui.painter().text(
+        pos2(line.right() - CELL_PADDING, line.center().y),
+        Align2::RIGHT_CENTER,
+        text,
+        FontId::proportional(TEXT_SIZE),
+        STUDIO.muted,
+    );
 }
 
 /// A button alone at the right of its line.
@@ -531,6 +596,10 @@ fn row_button(ui: &mut Ui, name: &str, title: &str, kind: ButtonKind) -> bool {
 
 fn show_part(ui: &mut Ui, title: &str) {
     let line = allocate(ui, HEAD_HEIGHT);
+    show_part_on(ui, line, title);
+}
+
+fn show_part_on(ui: &Ui, line: Rect, title: &str) {
     ui.painter()
         .rect_filled(line, CornerRadius::ZERO, STUDIO.caption);
     cut_text(ui, line, title, bold_font(), STUDIO.text);

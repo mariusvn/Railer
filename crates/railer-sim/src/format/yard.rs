@@ -5,8 +5,9 @@ use std::collections::{HashMap, HashSet};
 use anyhow::{Context, ensure};
 use serde::{Deserialize, Serialize};
 
-use super::track::{SegmentId, TrackFile};
+use super::track::{Segment, SegmentId, TrackFile};
 use super::{ContentFile, ensure_not_negative, from_ron};
+use crate::track::Track;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -111,19 +112,29 @@ impl YardFile {
     }
 
     /// Checks the sidings against the segments of the track they are on.
-    pub fn validate_on(&self, track: &TrackFile) -> anyhow::Result<()> {
+    pub fn validate_on(&self, track: &Track) -> anyhow::Result<()> {
+        self.validate_lengths(|segment| Some(track.segment(segment)?.length()))
+    }
+
+    /// The same, for the editor.
+    pub fn validate_on_file(&self, track: &TrackFile) -> anyhow::Result<()> {
+        self.validate_lengths(|id| {
+            let mut segments = track.segments.iter();
+            segments.find(|segment| segment.id == id).map(Segment::length)
+        })
+    }
+
+    fn validate_lengths(
+        &self,
+        length_of: impl Fn(SegmentId) -> Option<f64>,
+    ) -> anyhow::Result<()> {
         for siding in &self.sidings {
-            let segment = track
-                .segments
-                .iter()
-                .find(|segment| segment.id == siding.segment)
-                .with_context(|| {
-                    format!(
-                        "siding {:?}: segment: expected a segment of the track, got {}",
-                        siding.name, siding.segment.0
-                    )
-                })?;
-            let segment_length = segment.length();
+            let segment_length = length_of(siding.segment).with_context(|| {
+                format!(
+                    "siding {:?}: segment: expected a segment of the track, got {}",
+                    siding.name, siding.segment.0
+                )
+            })?;
             ensure!(
                 siding.end_distance <= segment_length,
                 "siding {:?}: end_distance: {} m is past the end of segment {}, which is {segment_length} m long",

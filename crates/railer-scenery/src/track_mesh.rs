@@ -6,7 +6,7 @@ use std::f64::consts::TAU;
 use std::fmt::Debug;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use glam::{DVec2, DVec3, Vec3};
 use railer_sim::format::scenery::SceneryFile;
@@ -19,7 +19,6 @@ use crate::mesh::{
     BedChunk, BedVertex, PreparedMesh, RAIL_PERIOD, Sleeper, StaticMesh, StaticMeshPart, Surface,
     TrackPart, Vertex,
 };
-use crate::processor_cores::map_in_parallel;
 use crate::signal_placement::SightLine;
 
 /// Each mesh covers this length of track, so that the renderer can skip those out of view.
@@ -230,73 +229,55 @@ impl Hash for SwitchBlade {
     }
 }
 
-/// Every block of a route, on several threads. The editor only builds those near the camera, see
-/// railer-editor/src/drawing.rs.
-pub struct TrackBlocks<'a> {
-    builder: TrackBuilder<'a>,
-    supports: Vec<SupportedSegment>,
-    /// The nearest ones first: place in `supports`, number and distance.
-    blocks: Vec<(usize, u32, f64)>,
+/// Every block of a track, built on demand. The editor has its own, which follow the changes of the
+/// author: see railer-editor/src/drawing.rs.
+pub struct TrackBlocks {
+    builder: TrackBuilder,
+    supports: BTreeMap<SegmentId, SupportedSegment>,
 }
 
-impl<'a> TrackBlocks<'a> {
-    /// `place` is where they are needed first.
+impl TrackBlocks {
     pub fn new(
-        file: &'a TrackFile,
-        track: &'a Track,
+        file: Arc<TrackFile>,
+        track: Arc<Track>,
         scenery: &SceneryFile,
         sight_lines: Vec<SightLine>,
-        place: DVec3,
     ) -> Self {
         let builder = TrackBuilder::new(file, track, scenery);
         let supports = builder.place_supports(sight_lines);
-        let mut blocks = Vec::new();
-        for (index, supported) in supports.iter().enumerate() {
-            let Some(segment) = track.segment(supported.id) else {
-                continue;
-            };
-            let length = segment.length();
-            blocks.extend((0..block_count(length)).map(|block| {
-                let range = block_range(length, block);
-                let distance = [range.start, range.end]
-                    .map(|along| segment.pose_at(along).position.distance(place))
-                    .into_iter()
-                    .fold(f64::INFINITY, f64::min);
-                (index, block, distance)
-            }));
-        }
-        blocks.sort_by(|(_, _, first), (_, _, second)| first.total_cmp(second));
+        let supports = supports.into_iter().map(|known| (known.id, known));
         Self {
+            supports: supports.collect(),
             builder,
-            supports,
-            blocks,
         }
     }
 
-    pub fn count(&self) -> usize {
-        self.blocks.len()
+    /// With the start, the middle and the end of each one.
+    pub fn blocks(&self) -> impl Iterator<Item = (TrackPart, [DVec3; 3])> {
+        self.builder
+            .track
+            .segments()
+            .flat_map(|(segment, geometry)| {
+                let length = geometry.length();
+                (0..block_count(length)).map(move |block| {
+                    let Range { start, end } = block_range(length, block);
+                    let places = [start, f64::midpoint(start, end), end]
+                        .map(|along| geometry.pose_at(along).position);
+                    (TrackPart::Segment { segment, block }, places)
+                })
+            })
     }
 
-    /// How many are closer than this to the place, in metres.
-    pub fn count_within(&self, range: f64) -> usize {
-        self.blocks
-            .partition_point(|(_, _, distance)| *distance < range)
-    }
-
-    /// Waits for the end. `receive` also gets the distance to the place. It runs on any thread, and stops the work when it returns false.
-    pub fn build(&self, receive: impl Fn(TrackPart, f64, TrackMeshes) -> bool + Sync) {
-        let is_stopped = AtomicBool::new(false);
-        map_in_parallel(&self.blocks, |&(index, block, distance)| {
-            if is_stopped.load(Ordering::Relaxed) {
-                return;
-            }
-            let supported = &self.supports[index];
-            let segment = supported.id;
-            let meshes = self.builder.build_block(supported, block);
-            if !receive(TrackPart::Segment { segment, block }, distance, meshes) {
-                is_stopped.store(true, Ordering::Relaxed);
-            }
-        });
+    /// Any thread can do it. Nothing for what is not one of `blocks`.
+    pub fn build(&self, part: TrackPart) -> TrackMeshes {
+        match part {
+            TrackPart::Segment { segment, block } => self
+                .supports
+                .get(&segment)
+                .map(|supported| self.builder.build_block(supported, block))
+                .unwrap_or_default(),
+            TrackPart::Platform(_) => TrackMeshes::default(),
+        }
     }
 }
 
@@ -330,9 +311,9 @@ pub fn hash_of(value: &impl Debug) -> u64 {
 }
 
 /// What the meshes of every segment depend on.
-pub struct TrackBuilder<'a> {
-    file: &'a TrackFile,
-    track: &'a Track,
+pub struct TrackBuilder {
+    file: Arc<TrackFile>,
+    track: Arc<Track>,
     /// On one of the tracks. Their height is not known.
     level_crossings: Vec<DVec3>,
     ceilings: LowCeilings,
@@ -345,8 +326,8 @@ pub struct SupportedSegment {
     supports: Vec<(f64, Option<Support>)>,
 }
 
-impl<'a> TrackBuilder<'a> {
-    pub fn new(file: &'a TrackFile, track: &'a Track, scenery: &SceneryFile) -> Self {
+impl TrackBuilder {
+    pub fn new(file: Arc<TrackFile>, track: Arc<Track>, scenery: &SceneryFile) -> Self {
         let level_crossings = scenery
             .objects
             .iter()
@@ -378,7 +359,7 @@ impl<'a> TrackBuilder<'a> {
     /// In the order of the segments: the wires of each one can hang from the portals of those before
     /// it.
     pub fn place_supports(&self, sight_lines: Vec<SightLine>) -> Vec<SupportedSegment> {
-        let mut obstacles = Obstacles::new(self.track, sight_lines);
+        let mut obstacles = Obstacles::new(&self.track, sight_lines);
         obstacles.level_crossings.clone_from(&self.level_crossings);
         let mut portals: Vec<[DVec3; 2]> = Vec::new();
         let mut segments = Vec::new();
@@ -435,7 +416,7 @@ impl<'a> TrackBuilder<'a> {
     ) -> TrackMeshes {
         let mut meshes = TrackMeshes::default();
         let (chunk_count, chunk_length) = chunks_of(segment.length());
-        let branches = switch_branches(self.file, self.track, supported.id, segment);
+        let branches = switch_branches(&self.file, &self.track, supported.id, segment);
         let mut plain_rails = 0.0..segment.length();
         for branch in &branches {
             let switch_chunk = if branch.starts_segment {
@@ -1914,8 +1895,9 @@ mod tests {
                 kind: NodeKind::TrackEnd(end),
             })
             .collect();
-        let track = Track::new(&file).unwrap();
-        let builder = TrackBuilder::new(&file, &track, &SceneryFile::empty());
+        let track = Arc::new(Track::new(&file).unwrap());
+        let scenery = SceneryFile::empty();
+        let builder = TrackBuilder::new(Arc::new(file), Arc::clone(&track), &scenery);
         let supports = builder.place_supports(place_signals(&track).sight_lines);
         let supported = supports.iter().find(|supported| supported.id == id);
         let supported = supported.unwrap();

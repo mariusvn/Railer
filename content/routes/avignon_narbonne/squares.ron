@@ -1,0 +1,250 @@
+(
+    version: 1,
+    squares: [
+        (
+            id: (
+                east: -3,
+                north: -4,
+            ),
+            track: None,
+            scenery: (
+                west: -76393,
+                south: -110119,
+                east: -61991,
+                north: -95925,
+            ),
+        ),
+        (
+            id: (
+                east: -3,
+                north: -3,
+            ),
+            track: (
+                west: -72681,
+                south: -104925,
+                east: -53595,
+                north: -58267,
+            ),
+            scenery: (
+                west: -74651,
+                south: -96038,
+                east: -61532,
+                north: -62792,
+            ),
+        ),
+        (
+            id: (
+                east: -3,
+                north: -2,
+            ),
+            track: None,
+            scenery: (
+                west: -80661,
+                south: -67595,
+                east: -61882,
+                north: -59395,
+            ),
+        ),
+        (
+            id: (
+                east: -2,
+                north: -4,
+            ),
+            track: (
+                west: -70775,
+                south: -115061,
+                east: -47889,
+                north: -86718,
+            ),
+            scenery: (
+                west: -65898,
+                south: -116715,
+                east: -47425,
+                north: -95713,
+            ),
+        ),
+        (
+            id: (
+                east: -2,
+                north: -3,
+            ),
+            track: None,
+            scenery: (
+                west: -64131,
+                south: -96135,
+                east: -57133,
+                north: -63496,
+            ),
+        ),
+        (
+            id: (
+                east: -2,
+                north: -2,
+            ),
+            track: (
+                west: -67938,
+                south: -68753,
+                east: -57310,
+                north: -31217,
+            ),
+            scenery: (
+                west: -64027,
+                south: -64257,
+                east: -48350,
+                north: -31858,
+            ),
+        ),
+        (
+            id: (
+                east: -2,
+                north: -1,
+            ),
+            track: (
+                west: -62421,
+                south: -40509,
+                east: -26654,
+                north: -13524,
+            ),
+            scenery: (
+                west: -63047,
+                south: -32154,
+                east: -31719,
+                north: -12066,
+            ),
+        ),
+        (
+            id: (
+                east: -1,
+                north: -1,
+            ),
+            track: (
+                west: -40938,
+                south: -16585,
+                east: -965,
+                north: -4251,
+            ),
+            scenery: (
+                west: -33420,
+                south: -18072,
+                east: 119,
+                north: 540,
+            ),
+        ),
+        (
+            id: (
+                east: -1,
+                north: 0,
+            ),
+            track: None,
+            scenery: (
+                west: -6911,
+                south: -781,
+                east: 608,
+                north: 6209,
+            ),
+        ),
+        (
+            id: (
+                east: 0,
+                north: -1,
+            ),
+            track: (
+                west: -1038,
+                south: -4289,
+                east: 694,
+                north: -1927,
+            ),
+            scenery: (
+                west: -218,
+                south: -3731,
+                east: 5269,
+                north: 102,
+            ),
+        ),
+        (
+            id: (
+                east: 0,
+                north: 0,
+            ),
+            track: (
+                west: 673,
+                south: -2023,
+                east: 38496,
+                north: 31364,
+            ),
+            scenery: (
+                west: -1086,
+                south: -263,
+                east: 32200,
+                north: 31989,
+            ),
+        ),
+        (
+            id: (
+                east: 0,
+                north: 1,
+            ),
+            track: None,
+            scenery: (
+                west: 30271,
+                south: 32002,
+                east: 32322,
+                north: 34814,
+            ),
+        ),
+        (
+            id: (
+                east: 1,
+                north: 0,
+            ),
+            track: (
+                west: 31402,
+                south: 24762,
+                east: 45976,
+                north: 38889,
+            ),
+            scenery: (
+                west: 31695,
+                south: 21659,
+                east: 44133,
+                north: 32439,
+            ),
+        ),
+        (
+            id: (
+                east: 1,
+                north: 1,
+            ),
+            track: (
+                west: 40185,
+                south: 31937,
+                east: 69863,
+                north: 43324,
+            ),
+            scenery: (
+                west: 31732,
+                south: 31527,
+                east: 64159,
+                north: 45465,
+            ),
+        ),
+        (
+            id: (
+                east: 2,
+                north: 1,
+            ),
+            track: (
+                west: 61519,
+                south: 36777,
+                east: 85861,
+                north: 54565,
+            ),
+            scenery: (
+                west: 63849,
+                south: 35228,
+                east: 86942,
+                north: 55227,
+            ),
+        ),
+    ],
+)

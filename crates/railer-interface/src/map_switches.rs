@@ -1,7 +1,6 @@
 //! What the map of a company draws on the line: switches, ends of track, named tracks and the way of
 //! the player's train by the switches as they stand.
 
-use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use egui::{Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rect, Shape, Stroke, vec2};
@@ -137,11 +136,11 @@ impl CompanyMap {
 
     /// What pointing at a switch says.
     pub fn switch_text(&self, node: NodeId, simulation: &Simulation) -> &'static str {
-        let track = &simulation.world.track;
+        let track = &simulation.world.network;
         let Some(switch) = self.switches.iter().find(|switch| switch.node == node) else {
             return "";
         };
-        let is_under = simulation.world.trains.values().any(|train| {
+        let is_under = simulation.world.every_train().any(|(_, train)| {
             train.vehicles.iter().any(|vehicle| {
                 let front = vehicle.front_distance;
                 let rear = front - vehicle.shape.length;
@@ -155,12 +154,7 @@ impl CompanyMap {
         if is_under {
             return "Under a vehicle, cannot move.";
         }
-        let state = simulation
-            .world
-            .signalling
-            .switches()
-            .find(|(known, _)| *known == node);
-        match state.map(|(_, state)| state.position) {
+        match simulation.world.switch_setting(node) {
             Some(SwitchPosition::Through) => "Set straight. Click to change",
             Some(SwitchPosition::Diverging) => "Set to the side. Click to change",
             None => "",
@@ -220,18 +214,12 @@ impl CompanyMap {
         if !is_detailed {
             return;
         }
-        let states: BTreeMap<NodeId, SwitchPosition> = simulation
-            .world
-            .signalling
-            .switches()
-            .map(|(node, state)| (node, state.position))
-            .collect();
         for switch in &self.switches {
             let centre = view.to_screen(rect, switch.position);
             if !area.contains(centre) {
                 continue;
             }
-            let Some(&position) = states.get(&switch.node) else {
+            let Some(position) = simulation.world.switch_setting(switch.node) else {
                 continue;
             };
             let (branch, colour) = match position {
@@ -311,7 +299,7 @@ fn screen(view: &MapView, rect: Rect, points: &[DVec2]) -> Vec<Pos2> {
 }
 
 fn sidings(simulation: &Simulation) -> impl Iterator<Item = (&Siding, Vec<DVec2>)> {
-    let track = &simulation.world.track;
+    let track = &simulation.world.network;
     let sidings = simulation.yard().map_or(&[][..], |yard| &yard.sidings[..]);
     sidings.iter().filter_map(move |siding| {
         let geometry = track.segment(siding.segment)?;

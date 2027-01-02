@@ -1,0 +1,194 @@
+(
+    version: 1,
+    earthworks: (
+        slope_degrees: 34.0,
+        shoulder: 1.2,
+        ballast: 0.35,
+    ),
+    objects: [
+        (
+            id: 398880,
+            model: "structures/high_speed_steel_bridge",
+            position: (32684.93, 27159.88),
+            height: Absolute(
+                metres: 17.75,
+            ),
+            heading_degrees: 298.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 398881,
+            model: "structures/vidourle_viaduct",
+            position: (33134.49, 27742.59),
+            height: Absolute(
+                metres: 18.67,
+            ),
+            heading_degrees: 313.2,
+            is_always_shown: false,
+        ),
+        (
+            id: 398882,
+            model: "structures/cubelle_viaduct_section",
+            position: (33627.64, 28264.65),
+            height: Absolute(
+                metres: 19.49,
+            ),
+            heading_degrees: 315.3,
+            is_always_shown: false,
+        ),
+        (
+            id: 398883,
+            model: "structures/cubelle_viaduct_section",
+            position: (33604.8, 28241.8),
+            height: Absolute(
+                metres: 19.46,
+            ),
+            heading_degrees: 314.7,
+            is_always_shown: false,
+        ),
+        (
+            id: 398884,
+            model: "structures/cubelle_viaduct_section",
+            position: (33582.24, 28218.77),
+            height: Absolute(
+                metres: 19.43,
+            ),
+            heading_degrees: 314.1,
+            is_always_shown: false,
+        ),
+        (
+            id: 398885,
+            model: "structures/cubelle_viaduct_section",
+            position: (33559.87, 28195.44),
+            height: Absolute(
+                metres: 19.4,
+            ),
+            heading_degrees: 313.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 398886,
+            model: "structures/cubelle_viaduct_section",
+            position: (33537.77, 28172.04),
+            height: Absolute(
+                metres: 19.36,
+            ),
+            heading_degrees: 313.2,
+            is_always_shown: false,
+        ),
+        (
+            id: 398887,
+            model: "structures/cubelle_viaduct_section",
+            position: (33515.68, 28148.52),
+            height: Absolute(
+                metres: 19.32,
+            ),
+            heading_degrees: 313.2,
+            is_always_shown: false,
+        ),
+        (
+            id: 398888,
+            model: "structures/cubelle_viaduct_section",
+            position: (33493.55, 28124.96),
+            height: Absolute(
+                metres: 19.27,
+            ),
+            heading_degrees: 313.2,
+            is_always_shown: false,
+        ),
+        (
+            id: 398889,
+            model: "structures/cubelle_viaduct_end",
+            position: (33482.51, 28113.2),
+            height: Absolute(
+                metres: 19.25,
+            ),
+            heading_degrees: 313.2,
+            is_always_shown: false,
+        ),
+        (
+            id: 398890,
+            model: "structures/cubelle_viaduct_end",
+            position: (33641.72, 28273.58),
+            height: Absolute(
+                metres: 19.51,
+            ),
+            heading_degrees: 135.6,
+            is_always_shown: false,
+        ),
+        (
+            id: 398950,
+            model: "structures/gallargues_station",
+            position: (33921.6, 28540.6),
+            height: Absolute(
+                metres: 20.21,
+            ),
+            heading_degrees: 126.9,
+            is_always_shown: false,
+        ),
+        (
+            id: 398951,
+            model: "structures/vergeze_station",
+            position: (37773.0, 31203.3),
+            height: Absolute(
+                metres: 23.06,
+            ),
+            heading_degrees: 154.4,
+            is_always_shown: false,
+        ),
+        (
+            id: 398954,
+            model: "structures/gallargues_shelter",
+            position: (33943.7, 28548.1),
+            height: Absolute(
+                metres: 20.2,
+            ),
+            heading_degrees: 145.1,
+            is_always_shown: false,
+        ),
+        (
+            id: 398955,
+            model: "structures/gallargues_shelter",
+            position: (33953.5, 28534.0),
+            height: Absolute(
+                metres: 20.05,
+            ),
+            heading_degrees: 325.1,
+            is_always_shown: false,
+        ),
+        (
+            id: 399054,
+            model: "structures/pn64_level_crossing",
+            position: (37153.86, 30758.88),
+            height: Absolute(
+                metres: 21.89,
+            ),
+            heading_degrees: 323.6,
+            is_always_shown: false,
+        ),
+        (
+            id: 399058,
+            model: "structures/pn64_level_crossing",
+            position: (35703.87, 29706.26),
+            height: Absolute(
+                metres: 20.17,
+            ),
+            heading_degrees: 325.4,
+            is_always_shown: false,
+        ),
+    ],
+    buildings: [],
+    imported_buildings: (
+        count: 20498,
+        fingerprint: 10046218826216128650,
+    ),
+    deleted_features: [],
+    vegetation: [],
+    imported_vegetation: (
+        count: 2992,
+        fingerprint: 14138783517479229802,
+    ),
+    catenary: [],
+    terrain_layers: [],
+    terrain_groups: [],
+)

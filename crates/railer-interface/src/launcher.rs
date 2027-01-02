@@ -584,6 +584,9 @@ impl Launcher {
                 selected_station: None,
                 train_length: 0.0,
                 doors: None,
+                is_network: false,
+                marks: &[],
+                highlight: None,
             };
             show_line_map(ui, preview, &line.map, &mut self.view, &overlay);
         } else {
@@ -927,6 +930,9 @@ impl Launcher {
             selected_station: Some(&self.selected_station),
             train_length,
             doors,
+            is_network: false,
+            marks: &[],
+            highlight: None,
         };
         let clicked = show_line_map(ui, rect, &line.map, &mut self.view, &overlay);
         self.show_station_card(ui, rect);

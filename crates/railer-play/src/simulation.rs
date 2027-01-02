@@ -7,10 +7,12 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
 use glam::{DVec3, Vec3};
+use railer_sim::area::Area;
 use railer_sim::contracts::{ContractBook, ContractId, ContractKind, ContractOffer};
 use railer_sim::day_traffic::{DayTraffic, TrainMaker};
 use railer_sim::economy::Supply;
 use railer_sim::format::read_file;
+use railer_sim::format::route_files::read_track;
 use railer_sim::format::services::ServicesFile;
 use railer_sim::format::signalling::SignallingFile;
 use railer_sim::format::track::{
@@ -374,7 +376,7 @@ impl Simulation {
     pub fn remove_all_trains(&mut self) {
         self.stop_traffic();
         self.remove_player_train();
-        let standing: Vec<TrainId> = self.world.trains.keys().copied().collect();
+        let standing: Vec<TrainId> = self.world.every_train().map(|(id, _)| id).collect();
         for id in standing {
             self.world.remove_train(id);
         }
@@ -442,7 +444,7 @@ impl Simulation {
             siding.name
         );
 
-        let track = &self.world.track;
+        let track = &self.world.network;
         let direction = if entry.is_forward {
             Direction::Forward
         } else {
@@ -574,7 +576,7 @@ impl Simulation {
 
     fn unused_train_id(&self) -> TrainId {
         let mut number = 1;
-        while self.world.trains.contains_key(&TrainId(number)) {
+        while self.world.train(TrainId(number)).is_some() {
             number += 1;
         }
         TrainId(number)
@@ -669,7 +671,7 @@ impl Simulation {
         let id = self.player_train_id.context("there is no train to drive")?;
         let new_id = (FIRST_STANDING_TRAIN_NUMBER..END_OF_STANDING_TRAIN_NUMBERS)
             .map(TrainId)
-            .find(|new_id| !self.world.trains.contains_key(new_id))
+            .find(|new_id| self.world.train(*new_id).is_none())
             .context("there are too many trains to cut one more")?;
         self.change_consist(&[id], &[id, new_id], |world| {
             world.uncouple(id, after_vehicle, new_id)
@@ -787,14 +789,14 @@ impl Simulation {
         })
     }
 
-    /// Goes on from a save, on its track. `day` and the vehicles of its trains were read from it
+    /// Goes on from a save, on its track and the network that it is a part of. `day` and the vehicles of its trains were read from it
     /// beforehand, and every model of them must be there. Level crossings are left to the caller:
     /// add them, then call `World::restore_level_crossings`.
     #[expect(clippy::too_many_arguments)]
     pub fn resume(
         &mut self,
         saved: SavedSimulation,
-        track: Track,
+        [track, network]: [Arc<Track>; 2],
         day: Option<DayTraffic>,
         yard: Option<YardFile>,
         services: Option<ServicesFile>,
@@ -815,8 +817,9 @@ impl Simulation {
         let missions: MissionBook = postcard::from_bytes(&saved.missions)?;
         let contracts: ContractBook = postcard::from_bytes(&saved.contracts)?;
         let rules = signalling_rules(&track);
-        let world =
+        let mut world =
             World::from_saved(track, rules, saved.world, &mut restore_train, &mut warnings)?;
+        world.network = network;
         ensure!(
             saved
                 .player
@@ -1182,7 +1185,7 @@ impl Simulation {
         train.vehicles.iter().any(|vehicle| {
             [0.0, 0.5, 1.0].iter().any(|share| {
                 let distance = vehicle.front_distance - share * vehicle.shape.length;
-                let (position, _) = train.body_path().locate(&self.world.track, distance);
+                let (position, _) = train.body_path().locate(&self.world.network, distance);
                 position.segment == segment && (start..=end).contains(&position.distance)
             })
         })
@@ -1520,7 +1523,7 @@ impl Simulation {
         let destinations = platforms_of(second);
         let mut ways = Vec::new();
         for origin in platforms_of(first) {
-            let is_taken = self.world.trains.values().any(|train| {
+            let is_taken = self.world.every_train().any(|(_, train)| {
                 self.is_on_stretch(
                     train,
                     origin.segment,
@@ -1576,11 +1579,13 @@ impl Simulation {
     pub fn contract_offers(&self) -> Vec<ContractOffer> {
         // A lent train is not the player's.
         let player = self.player_train_id.filter(|_| !self.is_train_lent);
+        let near = self.player_train_id.and_then(|id| self.place_of_train(id));
         self.contracts.offers(
             &self.world,
             self.yard.as_ref(),
             self.services.as_ref(),
             player,
+            near,
         )
     }
 
@@ -1653,16 +1658,16 @@ impl Simulation {
     ) -> anyhow::Result<()> {
         self.release_buttons();
         let mut labels = HashMap::new();
-        for (id, train) in &self.world.trains {
+        for (id, train) in self.world.every_train() {
             if train.vehicles.iter().all(|vehicle| vehicle.id.is_some())
-                && let Some(train_labels) = self.vehicle_labels.remove(id)
+                && let Some(train_labels) = self.vehicle_labels.remove(&id)
             {
                 let ids = train.vehicles.iter().filter_map(|vehicle| vehicle.id);
                 labels.extend(ids.zip(train_labels));
             }
         }
         let result = change(&mut self.contracts, &mut self.world, self.yard.as_ref());
-        for (&id, train) in &self.world.trains {
+        for (id, train) in self.world.every_train() {
             let train_labels: Vec<VehicleLabel> = train
                 .vehicles
                 .iter()
@@ -1699,20 +1704,19 @@ impl Simulation {
             else {
                 return Ok(());
             };
-            let known: Vec<TrainId> = self.world.trains.keys().copied().collect();
+            let known: Vec<TrainId> = self.world.every_train().map(|(id, _)| id).collect();
             self.uncouple(last_of_a_part)?;
             let cut: Vec<TrainId> = self
                 .world
-                .trains
-                .keys()
-                .copied()
+                .every_train()
+                .map(|(id, _)| id)
                 .filter(|id| !known.contains(id))
                 .collect();
             for id in cut {
                 if self.siding_of(id).is_some() {
                     continue;
                 }
-                let length = self.world.trains.get(&id).map_or(0.0, Train::length);
+                let length = self.world.train(id).map_or(0.0, Train::length);
                 // shortcut: with every siding full, they stay where they are.
                 let place = self
                     .yard
@@ -1765,9 +1769,8 @@ impl Simulation {
 
     pub fn has_vehicle(&self, id: VehicleId) -> bool {
         self.world
-            .trains
-            .values()
-            .flat_map(|train| &train.vehicles)
+            .every_train()
+            .flat_map(|(_, train)| &train.vehicles)
             .any(|vehicle| vehicle.id == Some(id))
     }
 
@@ -1781,6 +1784,16 @@ impl Simulation {
         self.fast_forward = None;
         self.follow_active_cab();
         Ok(())
+    }
+
+    /// The driver gets off, and the train goes to the depot, however far it is. Returns it.
+    pub fn send_to_depot(&mut self) -> anyhow::Result<TrainId> {
+        let id = self.player_train_id.context("there is no train to drive")?;
+        let length = self.player_train().map_or(0.0, Train::length);
+        let (siding, front_distance) = self.place_for_player_train(length)?;
+        self.leave_train()?;
+        self.world.relocate_train(id, &siding, front_distance)?;
+        Ok(id)
     }
 
     /// The driver gets off: the train stays where it stands.
@@ -1844,7 +1857,7 @@ impl Simulation {
         })?;
         let id = (FIRST_STANDING_TRAIN_NUMBER..END_OF_STANDING_TRAIN_NUMBERS)
             .map(TrainId)
-            .find(|id| !self.world.trains.contains_key(id))
+            .find(|id| self.world.train(*id).is_none())
             .context("there are too many trains to add one more")?;
         let yard = self.yard.as_ref().context("there is no yard")?;
         // Built anywhere on its siding, then moved to its place.
@@ -1870,9 +1883,11 @@ impl Simulation {
             return Err(error);
         }
         self.world.traffic.kept_trains.insert(id);
-        let vehicles: Vec<VehicleId> = self.world.trains[&id]
-            .vehicles
-            .iter()
+        let vehicles: Vec<VehicleId> = self
+            .world
+            .train(id)
+            .into_iter()
+            .flat_map(|train| &train.vehicles)
             .filter_map(|vehicle| vehicle.id)
             .collect();
         self.owned_vehicles.extend(vehicles.iter().copied());
@@ -1882,8 +1897,7 @@ impl Simulation {
     /// Those with a vehicle of the player.
     pub fn owned_trains(&self) -> Vec<TrainId> {
         self.world
-            .trains
-            .iter()
+            .every_train()
             .filter(|(_, train)| {
                 train.vehicles.iter().any(|vehicle| {
                     vehicle
@@ -1891,13 +1905,27 @@ impl Simulation {
                         .is_some_and(|id| self.owned_vehicles.contains(&id))
                 })
             })
-            .map(|(&id, _)| id)
+            .map(|(id, _)| id)
             .collect()
+    }
+
+    /// Of its front, in the world, however far it is.
+    pub fn place_of_train(&self, id: TrainId) -> Option<DVec3> {
+        let train = self.world.train(id)?;
+        let path = train.travel_path();
+        let pose = path.pose_at(&self.world.network, train.front_distance());
+        Some(pose.position)
+    }
+
+    /// The part of the network around the player, made on another thread with `new_area`, takes the
+    /// place of the present one.
+    pub fn change_area(&mut self, area: Area) -> anyhow::Result<()> {
+        self.world.change_area(area)
     }
 
     /// The name of the siding where a train stands.
     pub fn siding_of(&self, id: TrainId) -> Option<&str> {
-        let train = self.world.trains.get(&id)?;
+        let train = self.world.train(id)?;
         self.yard_sidings()
             .iter()
             .find(|siding| self.is_on_siding(train, siding))
@@ -2829,10 +2857,17 @@ pub fn read_vehicle_model(
         .ok()
 }
 
+/// A part of the network for `Simulation::change_area`. Slow: any thread can do it. The player sets its
+/// switches.
+pub fn new_area(track: Arc<Track>) -> Area {
+    let rules = signalling_rules(&track);
+    Area::new(track, rules, true)
+}
+
 pub fn load_track(route_directory: &Path) -> anyhow::Result<(TrackFile, Track)> {
-    let path = route_directory.join("track.ron");
-    let file: TrackFile = read_file(&path)?;
-    let track = Track::new(&file).with_context(|| format!("invalid file {}", path.display()))?;
+    let file = read_track(route_directory)?;
+    let track = Track::new(&file)
+        .with_context(|| format!("invalid track in {}", route_directory.display()))?;
     Ok((file, track))
 }
 

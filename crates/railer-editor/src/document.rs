@@ -33,7 +33,7 @@ impl RouteContent {
 
     fn validate_yard(&self) -> anyhow::Result<()> {
         self.yard.validate().context("yard")?;
-        self.yard.validate_on(&self.track).context("yard")
+        self.yard.validate_on_file(&self.track).context("yard")
     }
 
     /// The same, for a change of a valid content: a hundred thousand buildings that stayed the same

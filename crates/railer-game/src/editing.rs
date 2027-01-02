@@ -1,5 +1,6 @@
 //! What the route editor changes in the game: opening it, leaving it, and the test drives.
 
+use std::collections::BTreeSet;
 use std::iter;
 use std::sync::Arc;
 
@@ -12,6 +13,7 @@ use railer_editor::{Editor, NewRoute, RouteFolders};
 use railer_play::cameras::View;
 use railer_play::passengers::PlatformGround;
 use railer_play::platform_furniture::PlatformFurniture;
+use railer_play::scenery_objects::ObjectShapes;
 use railer_play::sound_state::SoundState;
 use railer_play::trip_request::{DEFAULT_START_TIME, parse_clock_time};
 use railer_renderer::scene::Camera;
@@ -253,10 +255,12 @@ impl GameState {
             track_points: points,
             terrain: Terrain::default(),
             objects: Vec::new(),
+            shapes: ObjectShapes::default(),
             furniture: PlatformFurniture::default(),
             platform_grounds: Arc::clone(&platform_grounds),
+            platforms: BTreeSet::new(),
             streaming: None,
-            late_track: None,
+            late_models: None,
         });
         self.simulation
             .passengers

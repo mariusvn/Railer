@@ -1,5 +1,6 @@
 //! The map of the trains on the line, over the whole window while the game goes on, where the
-//! player also sets their route. Mockup: docs/ui-mockups/traffic-map.html.
+//! player also sets their route. Mockups: docs/ui-mockups/traffic-map.html, and network-map.html for
+//! the map of a company.
 
 use std::sync::Arc;
 
@@ -15,8 +16,12 @@ use railer_sim::track::{Path, Track, TrackPosition};
 use railer_sim::train::{Train, TrainId};
 use winit::keyboard::KeyCode;
 
-use super::career_panel::{CareerPanel, contract_colour};
-use super::line_map::{LineMap, MapTrain, MapVehicle, MapView, flat, show_traffic_line_map};
+use super::career_panel::{CareerPanel, contract_colour, contract_marks};
+use super::line_map::{
+    LineMap, MapTrain, MapVehicle, MapView, NETWORK_SCALE, NetworkMarks, flat,
+    show_traffic_line_map,
+};
+use super::map_search::MapSearch;
 use super::map_switches::{CompanyMap, map_label};
 use super::money_text;
 use super::show_fixed_area;
@@ -69,6 +74,8 @@ const LATE_WARNING_MINUTES: i64 = 5;
 const FOLLOW_PIXELS_PER_METRE: f64 = 0.15;
 /// When the map opens: enough to see the switches around the train of the player.
 const OPENING_PIXELS_PER_METRE: f64 = 0.6;
+/// Around a place that was searched or clicked from far.
+const FOUND_PIXELS_PER_METRE: f64 = 0.8;
 /// Between two points of the body of a vehicle.
 const BODY_SPACING: f64 = 5.0;
 const NOSE_LENGTH: f64 = 4.0;
@@ -100,6 +107,7 @@ pub struct TrafficMap {
     /// Only for a company.
     career: CareerPanel,
     company_map: Option<CompanyMap>,
+    search: MapSearch,
     /// The key that would close the map, while there is no train to go back to.
     locked_map_key: Option<KeyCode>,
 }
@@ -248,7 +256,8 @@ impl TrafficMap {
         }
 
         let simulation = &state.simulation;
-        let track = &simulation.world.track;
+        // All of it, whatever is loaded around the player.
+        let track = &simulation.world.network;
         if !matches!(&self.line, Some((sampled, _)) if Arc::ptr_eq(sampled, track)) {
             // shortcut: sampled on the main thread, once per track; move it to a thread as the
             // launcher does if opening the map ever stutters.
@@ -346,7 +355,7 @@ impl TrafficMap {
         commands: &mut Vec<PlayerCommand>,
     ) {
         let simulation = &state.simulation;
-        let track = &simulation.world.track;
+        let track = &simulation.world.network;
         let player = simulation.player_train_id().and_then(|id| {
             let train = simulation.world.trains.get(&id)?;
             let middle = (train.front_distance() + train.rear_distance()) / 2.0;
@@ -393,7 +402,11 @@ impl TrafficMap {
                 ui,
                 pos2(bottom.left() + CELL_PADDING, bottom.center().y),
                 Align2::LEFT_CENTER,
-                "Click a switch to change it. The blue line is where your train goes. The game goes on while this map is open.",
+                if self.view.pixels_per_metre() < NETWORK_SCALE {
+                    "Zoom in to see the tracks and their switches. Click a station to go there."
+                } else {
+                    "Click a switch to change it, however far it is. The blue line is where your train goes. The game goes on while this map is open."
+                },
                 STUDIO.muted,
             );
         });
@@ -417,13 +430,20 @@ impl TrafficMap {
         let pixels_per_metre = self.view.pixels_per_metre();
         let player = simulation.player_train_id();
         let mut labels = Vec::new();
-        let mut ids: Vec<TrainId> = simulation.world.trains.keys().copied().collect();
+        // From far, the yards would be heaps of wagons.
+        let is_far = pixels_per_metre < NETWORK_SCALE;
+        let mut ids: Vec<TrainId> = simulation
+            .world
+            .every_train()
+            .map(|(id, _)| id)
+            .filter(|&id| !is_far || Some(id) == player)
+            .collect();
         // The player's train is never hidden by another one.
         ids.sort_by_key(|&id| Some(id) == player);
         let trains: Vec<MapTrain> = ids
             .iter()
             .filter_map(|id| {
-                let train = simulation.world.trains.get(id)?;
+                let train = simulation.world.train(*id)?;
                 let base = if Some(*id) == player {
                     STUDIO.accent
                 } else {
@@ -463,10 +483,28 @@ impl TrafficMap {
             .pointer_hover_pos()
             .filter(|&pointer| rect.contains(pointer));
         let pointed = pointer.and_then(|pointer| company_map.switch_at(rect, &self.view, pointer));
-        let input =
-            show_traffic_line_map(ui, rect, map, &mut self.view, &trains, |painter, view| {
-                company_map.draw(painter, rect, view, simulation, pointed);
-            });
+        let marks = contract_marks(simulation, map);
+        let network = NetworkMarks {
+            marks: &marks,
+            highlight: self.career.highlight,
+        };
+        let input = show_traffic_line_map(
+            ui,
+            rect,
+            map,
+            &mut self.view,
+            &trains,
+            Some(network),
+            |painter, view| company_map.draw(painter, rect, view, simulation, pointed),
+        );
+        let found = self.search.show(ui, rect, input.tools_end, map, simulation);
+        let clicked_station = input.clicked_station.as_deref();
+        let station = clicked_station.and_then(|station| map.station_position(station));
+        if let Some(place) = found.or(station) {
+            self.view.centre_on(place, FOUND_PIXELS_PER_METRE);
+            ui.ctx().request_repaint();
+            return;
+        }
         let view = &self.view;
         let painter = ui.painter().with_clip_rect(rect);
         for (position, label, colour) in labels {
@@ -649,12 +687,19 @@ impl TrafficMap {
             })
             .collect();
         let (route, contracts) = (&self.route, &self.contracts);
-        let input =
-            show_traffic_line_map(ui, rect, map, &mut self.view, &trains, |painter, view| {
+        let input = show_traffic_line_map(
+            ui,
+            rect,
+            map,
+            &mut self.view,
+            &trains,
+            None,
+            |painter, view| {
                 route.draw(painter, rect, view, simulation);
                 contracts.draw_way(painter, rect, view, simulation);
                 contracts.draw_badges(painter, rect, view);
-            });
+            },
+        );
 
         let view = &self.view;
         let nearest = |pointer: Pos2| {

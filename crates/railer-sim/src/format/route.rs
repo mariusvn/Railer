@@ -20,9 +20,16 @@ pub struct RouteFile {
     /// Of the overhead line, over every track. 0 when the route has none.
     #[serde(default = "default_line_voltage_volts")]
     pub line_voltage_volts: f64,
+    /// Metres. Of the squares that the track and the scenery are cut into, see [`super::squares`].
+    /// Missing when the route is short enough to stay whole.
+    #[serde(default)]
+    pub square_side: Option<u32>,
     #[serde(default)]
     pub sources: Vec<SourceCredit>,
 }
+
+/// The ground is made of tiles of 1 km, and a square holds whole ones.
+const TILE_SIDE: u32 = 1000;
 
 pub fn default_line_voltage_volts() -> f64 {
     1500.0
@@ -76,6 +83,12 @@ impl ContentFile for RouteFile {
             "line_voltage_volts: expected a number from 0, got {}",
             self.line_voltage_volts
         );
+        if let Some(side) = self.square_side {
+            ensure!(
+                side > 0 && side.is_multiple_of(TILE_SIDE),
+                "square_side: expected a multiple of {TILE_SIDE}, got {side}"
+            );
+        }
         Ok(())
     }
 }

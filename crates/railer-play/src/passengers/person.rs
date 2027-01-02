@@ -251,6 +251,15 @@ impl Waypoint {
 }
 
 impl Goal {
+    pub fn platform_mut(&mut self) -> Option<&mut usize> {
+        match self {
+            Self::Wait { platform, .. }
+            | Self::Queue { platform, .. }
+            | Self::Leave { platform } => Some(platform),
+            Self::Ride(_) | Self::Alight { .. } => None,
+        }
+    }
+
     pub fn platform(&self) -> Option<usize> {
         match self {
             Self::Wait { platform, .. }

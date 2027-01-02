@@ -33,6 +33,9 @@ const PARKED_WHEEL_RANGE: f64 = 90.0;
 /// Metres. Lorries do not fit in the bays.
 const LONGEST_PARKED: f64 = 5.5;
 
+/// Metres of the viewer in one step of the world.
+const CAMERA_JUMP: f64 = 100.0;
+
 /// Luminances in cd/m2.
 const BRAKE_LIGHT: f32 = 9_000.0;
 const NIGHT_BRAKE_LIGHT: f32 = 900.0;
@@ -202,19 +205,23 @@ impl RoadSurroundings {
                 .collect(),
         }
     }
+
+    fn look(&self, use_conditions: impl FnOnce(&Conditions<'_>)) {
+        use_conditions(&Conditions {
+            viewer: self.viewer,
+            clock_seconds: self.clock_seconds,
+            density: self.density,
+            most_cars: self.most_cars,
+            are_lights_on: &|id| self.closed_crossings.contains(&id),
+        });
+    }
 }
 
 impl Life for RoadTraffic {
     type Surroundings = RoadSurroundings;
 
     fn tick(&mut self, around: &RoadSurroundings) {
-        self.step(&Conditions {
-            viewer: around.viewer,
-            clock_seconds: around.clock_seconds,
-            density: around.density,
-            most_cars: around.most_cars,
-            are_lights_on: &|id| around.closed_crossings.contains(&id),
-        });
+        around.look(|conditions| self.step(conditions));
     }
 
     fn shown(&self) -> Self {
@@ -227,6 +234,11 @@ pub struct RoadCars {
     models: Vec<CarModel>,
     network: Option<Arc<RoadNetwork>>,
     traffic: Option<Background<RoadTraffic>>,
+    /// Of the part of the network that was just loaded. The cars keep the roads of the one before, which go
+    /// far enough, until nobody can see the change.
+    next_network: Option<Arc<RoadNetwork>>,
+    /// At the last step.
+    viewer: DVec3,
     heights: RoadHeights,
     car_parks: Arc<CarParks>,
     parked: ParkedCars,
@@ -246,6 +258,8 @@ impl Default for RoadCars {
             models: Vec::new(),
             network: None,
             traffic: None,
+            next_network: None,
+            viewer: DVec3::ZERO,
             heights: RoadHeights::default(),
             car_parks: Arc::default(),
             parked: ParkedCars::default(),
@@ -287,8 +301,46 @@ impl RoadCars {
     ) {
         self.car_parks = car_parks.unwrap_or_default();
         self.network = network.filter(|network| !network.is_empty());
+        self.next_network = None;
         self.heights = RoadHeights::default();
         self.restart();
+    }
+
+    /// For another part of the same network.
+    pub fn change_network(&mut self, network: Arc<RoadNetwork>, car_parks: Arc<CarParks>) {
+        // The same cars stand on the car parks that both have.
+        self.car_parks = car_parks;
+        self.parked.choose_again();
+        self.next_network = Some(network);
+    }
+
+    /// Takes the roads of the next part of the network, once no car is there to vanish.
+    fn change_roads(&mut self, world: &World) {
+        let viewer = world.traffic.viewer.unwrap_or_default();
+        let has_jumped = viewer.distance(self.viewer) > CAMERA_JUMP;
+        self.viewer = viewer;
+        let is_empty = self
+            .traffic
+            .as_ref()
+            .is_none_or(|traffic| traffic.is_empty());
+        if self.next_network.is_none() || !(is_empty || has_jumped) {
+            return;
+        }
+        let network = self.next_network.take();
+        let car_parks = Arc::clone(&self.car_parks);
+        self.set_network(network, Some(car_parks));
+        if has_jumped {
+            return;
+        }
+        self.settle_quietly(world);
+    }
+
+    fn settle_quietly(&mut self, world: &World) {
+        self.is_new = false;
+        let around = RoadSurroundings::of(world, self.density, self.most_cars);
+        if let Some(traffic) = &mut self.traffic {
+            traffic.change(|traffic| around.look(|conditions| traffic.start_empty(conditions)));
+        }
     }
 
     pub fn set_density(&mut self, density: f64) {
@@ -311,6 +363,7 @@ impl RoadCars {
 
     /// After each step of the world.
     pub fn step(&mut self, world: &World) {
+        self.change_roads(world);
         self.settle(world, false);
         let (density, most_cars) = (self.density, self.most_cars);
         if let Some(traffic) = &mut self.traffic {

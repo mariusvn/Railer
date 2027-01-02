@@ -811,7 +811,7 @@ impl Editor {
         self.changed_files().is_ok_and(|files| !files.is_empty())
     }
 
-    pub fn changed_files(&self) -> anyhow::Result<Vec<&'static str>> {
+    pub fn changed_files(&self) -> anyhow::Result<Vec<String>> {
         storage::changed_files(&self.folders, &self.known_files)
     }
 

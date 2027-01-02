@@ -64,7 +64,7 @@ use railer_scenery::signal_placement::place_signals;
 use railer_scenery::terrain::{Terrain, terrain_directory};
 use railer_scenery::vegetation::GrassField;
 use storage::{KnownFiles, LoadedFiles, RouteFiles};
-pub use storage::{RouteFolders, finish_interrupted_save, to_ron};
+pub use storage::{RouteFolders, finish_interrupted_save, rewrite};
 use structures::StructureFinder;
 use survey::{Survey, plan};
 use workspace::{ImportRequest, LayerDisplay, Workspace};
@@ -419,8 +419,9 @@ impl Editor {
     /// Why imported buildings or vegetation are missing. Nothing once they were imported again.
     pub fn missing_warning(&self) -> Option<&str> {
         let scenery = &self.content().scenery;
-        let is_missing =
-            scenery.imported_buildings.is_some() || scenery.imported_vegetation.is_some();
+        let is_missing = scenery.imported_buildings.is_some()
+            || scenery.imported_vegetation.is_some()
+            || !scenery.missing_imports.is_empty();
         self.missing_warning.as_deref().filter(|_| is_missing)
     }
 
@@ -783,18 +784,10 @@ impl NewRoute {
                 utc_offset_hours: self.utc_offset_hours,
                 has_summer_time: self.has_summer_time,
                 line_voltage_volts: default_line_voltage_volts(),
+                square_side: None,
                 sources: Vec::new(),
             }),
-            track: Arc::new(TrackFile {
-                version: TrackFile::VERSION,
-                segments: Vec::new(),
-                nodes: Vec::new(),
-                speed_limits: Vec::new(),
-                platforms: Vec::new(),
-                structures: Vec::new(),
-                signals: Vec::new(),
-                signs: Vec::new(),
-            }),
+            track: Arc::new(TrackFile::empty()),
             scenery: Arc::new(SceneryFile::empty()),
             yard: Arc::new(YardFile::empty()),
         }

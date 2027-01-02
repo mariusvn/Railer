@@ -35,6 +35,25 @@ Only tested in the simulation: wagons coupled past a signal, end of the track, s
 
 The next step, to be designed with the user after their drive.
 
+## The network
+
+Why and how: [plan](PLAN.md#network). In this order, the career before the free drive.
+
+| Step | State |
+|---|---|
+| N1. Route files cut into squares | Done. `cargo run -p railer-editor --example cut_route -- <route>` cuts a route. The editor still opens all of it, and only writes the files that changed |
+| N2. Blocks of track follow the camera, as the ground and the buildings do | Done. Same images, and 1.15 GB of graphics memory instead of 1.64 on the line to Port-Bou, without its content packs. To be confirmed by the user with them |
+| N3. Simulation on a moving area | Done. Over 105 km, a train runs the same, step by step, as on the whole track |
+| N4. Career on the moving area, map of the network | Done. On the PC, 50 km driven from Narbonne through two changes of area, 15 to 17 ms each. To be tried by the user |
+| N5. Free drive: the squares of the trip stay loaded, other trains enter and leave at the edge | To do |
+| N6. Editor and content packs by region | To do |
+
+**What N4 does.** A company only reads the area around its train, and the next one behind the game, in a few seconds. Seen in the game: start, save and return, lent train at Narbonne then back in the locomotive of Nîmes, map, search, a switch of Perpignan thrown from Nîmes. The same views with two different areas do not differ more than two images of the same scene. Still whole for each area: the paving, the terrain layers, the list of the ground tiles, and the buildings until `cut_route` has run.
+
+`cut_route` ran on 2027-01-02 on the computer of the user: 523,324 buildings and 59,092 areas of vegetation, the same as before the cut. The content pack of the route is to be packed again before a release.
+
+Not in these steps: the voltage is the same for a whole route. It has to be given by section before a line at 25 kV, which also gives tracks without wires.
+
 ## Beside the career
 
 Independent of it, and of one another.

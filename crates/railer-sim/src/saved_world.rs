@@ -2,16 +2,17 @@
 //! the track and the signalling rules it was made with, which the fingerprints tell.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use anyhow::Context;
+use anyhow::{Context, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::ai_driver::AiDriver;
 use crate::format::signalling::SignallingFile;
-use crate::format::track::TrackFile;
+use crate::format::track::{NodeId, TrackFile};
 use crate::level_crossing::SavedCrossing;
 use crate::modules::contact::Contacts;
-use crate::signals::SavedInterlocking;
+use crate::signals::{SavedInterlocking, SwitchState};
 use crate::track::Track;
 use crate::traffic::SavedTraffic;
 use crate::train::{SavedTrain, Train, TrainId};
@@ -22,6 +23,8 @@ use crate::world::World;
 #[derive(Deserialize, Serialize)]
 pub struct SavedWorld {
     trains: BTreeMap<TrainId, SavedTrain>,
+    sleeping_trains: BTreeMap<TrainId, SavedTrain>,
+    far_switches: BTreeMap<NodeId, SwitchState>,
     trips: BTreeMap<TrainId, Trip>,
     ai_drivers: BTreeMap<TrainId, AiDriver>,
     traffic: SavedTraffic,
@@ -50,6 +53,12 @@ impl World {
                 .iter()
                 .map(|(&id, train)| (id, train.save()))
                 .collect(),
+            sleeping_trains: self
+                .sleeping_trains
+                .iter()
+                .map(|(&id, train)| (id, train.save()))
+                .collect(),
+            far_switches: self.far_switches.clone(),
             trips: self.trips.clone(),
             ai_drivers: self.ai_drivers.clone(),
             traffic: self.save_traffic(),
@@ -72,7 +81,7 @@ impl World {
     /// On the same track, with the same rules. Level crossings come from the scenery: add them, then
     /// call `restore_level_crossings`. Problems that did not prevent it go to `warnings`.
     pub fn from_saved(
-        track: Track,
+        track: impl Into<Arc<Track>>,
         rules: Option<SignallingFile>,
         saved: SavedWorld,
         restore_train: &mut TrainRestorer,
@@ -82,11 +91,22 @@ impl World {
             Some(rules) => World::with_signalling(track, rules),
             None => World::new(track),
         };
-        for (id, train) in saved.trains {
+        let mut restore = |(id, train): (TrainId, SavedTrain)| {
             let train =
                 restore_train(id, train, warnings).with_context(|| format!("train {}", id.0))?;
-            world.trains.insert(id, train);
-        }
+            anyhow::Ok((id, train))
+        };
+        world.trains = saved
+            .trains
+            .into_iter()
+            .map(&mut restore)
+            .collect::<anyhow::Result<_>>()?;
+        world.sleeping_trains = saved
+            .sleeping_trains
+            .into_iter()
+            .map(&mut restore)
+            .collect::<anyhow::Result<_>>()?;
+        world.far_switches = saved.far_switches;
         world.trips = saved.trips;
         world.ai_drivers = saved.ai_drivers;
         world.start_seconds = saved.start_seconds;
@@ -97,7 +117,21 @@ impl World {
         world.contacts = saved.contacts;
         world.named_vehicle_count = saved.named_vehicle_count;
         world.returned_departures = saved.returned_departures;
-        world.signalling.restore(&world.track, saved.signalling)?;
+        // The area may not be the one of the save.
+        let track = Arc::clone(&world.track);
+        world.sort_trains(&track);
+        ensure!(
+            world
+                .sleeping_trains
+                .values()
+                .all(|train| !train.has_driver()),
+            "the train of the player is not on this track"
+        );
+        let mut signalling = saved.signalling;
+        if let Some(saved) = &mut signalling {
+            world.sort_signalling(saved, &track);
+        }
+        world.signalling.restore(&track, signalling)?;
         // After the signals: the pending searches need their sections.
         world.restore_traffic(saved.traffic)?;
         Ok(world)
@@ -126,6 +160,7 @@ pub fn track_fingerprint(file: &TrackFile) -> u64 {
         structures: _,
         signals,
         signs,
+        open_ends: _,
     } = file;
     fingerprint(&(segments, nodes, speed_limits, platforms, signals, signs))
 }

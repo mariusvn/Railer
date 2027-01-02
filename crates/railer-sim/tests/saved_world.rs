@@ -9,6 +9,7 @@ use common::{train, train_mut, vehicle_file, world_with_start};
 use glam::DVec3;
 use railer_sim::day_traffic::{ConsistSize, DayTraffic};
 use railer_sim::format::read_file;
+use railer_sim::format::route_files::read_track;
 use railer_sim::format::services::{ServicesFile, TrafficLevel};
 use railer_sim::format::signalling::SignallingFile;
 use railer_sim::format::track::SegmentId;
@@ -161,7 +162,7 @@ fn leak(name: &str) -> &'static VehicleFile {
 #[test]
 fn a_day_of_traffic_goes_on_the_same() {
     let route = "routes/test_yard";
-    let track_file = read_file(&content(&format!("{route}/track.ron"))).unwrap();
+    let track_file = read_track(&content(route)).unwrap();
     let services: ServicesFile = read_file(&content(&format!("{route}/services.ron"))).unwrap();
     let yard: YardFile = read_file(&content(&format!("{route}/yard.ron"))).unwrap();
     let rules: SignallingFile = read_file(&content("signalling/france.ron")).unwrap();

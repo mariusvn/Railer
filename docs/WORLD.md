@@ -68,6 +68,7 @@ They look at the world and never change it: no train waits for them, they have n
 - **Passengers** (`passengers/`): a platform within 450 m of the viewer fills at once, with as many people as the hour, its length and the size of its station ask for. Those who leave a train walk to the ramps, and others come from there. When a train stands, they gather beside its doors. Once these are open, those who leave go first, then the others while there are seats. When they close, everyone stays on their side.
 - **Nobody moves like the next one**: each person has their own pace, time to react and way to wait. Some sit on the benches and in the shelters and stand up when the train comes in, some telephone, pairs talk together and board together, and a few only arrive at the last moment. Those who leave spread over the whole platform. Everyone keeps to their right and walks around the others, and whoever stands in the way steps aside. The same model comes back in other colours. One adult out of four has a rucksack and one out of eight a suitcase, and more than half open an umbrella once it rains enough for them, except below a roof.
 - **Children** standing on a platform wave at each train that comes in or leaves near them.
+- **When the area of a company changes**, people and yard workers stay where they are, by the id of their platform or siding. Cars keep the roads of the last area, which go far enough, until none is around the viewer or the camera jumps.
 - **Yard workers** (`yard_staff.rs`): four sidings out of ten have one by day, one out of ten by night. They walk along their siding, stop to look around, and stand still to raise an arm when a train passes.
 - **Roads** (`road_traffic/`): the imported roads within 350 m of the track, from 2.8 m wide. Two cars do not pass each other below 4.5 m, and most streets of a town are so narrow: each of these has one way, chosen so that cars can always go on, since the import does not keep it. Roads that only lead to dead ends near the track have no cars, for nobody turns back there. Those that would meet the rails without a bridge or a level crossing have no traffic.
 - **Cars** drive on the right, keep their distance with the Intelligent Driver Model, slow down in bends, flash before they turn, and pass a junction together only when their ways do not cross. They avoid the dead ends in sight of the viewer, and keep coming to someone who stays at the same place. At a level crossing they stop as soon as the lights are on, and only go over when there is room beyond.
@@ -92,6 +93,7 @@ They look at the world and never change it: no train waits for them, they have n
 | Career: paths by the switches | `hand_path.rs`, `modules/hand_paths.rs` |
 | Depot: free places, trains left and boarded | `depot.rs` |
 | Company | `company.rs` in `railer-play` and `railer-game` |
+| Part of a network that is simulated, trains that sleep out of it | `area.rs`, squares in `format/squares.rs` |
 | Saves | `saved_world.rs`, `train/saved.rs`, and `saves.rs` in `railer-play` |
 
 A day of traffic, without the game:
@@ -104,7 +106,7 @@ On 2026-12-31, from 5:00 to 21:00 without breakdowns: 1,419 stops, 16 departures
 
 ## Known limits
 
-- **A changed track, signal rule or vehicle file makes saves unusable.** Scenery does not.
+- **A changed track, signal rule or vehicle file makes saves unusable.** Scenery does not. A company on a route cut into squares only depends on the track under and ahead of its trains.
 - Own trains are only made at the depot, and need a free track there.
 - A train that waits for its departure at a platform already holds its way out.
 - A player who waits at a small station holds its track: 6 departures given up instead of 3 in two hours at Milhaud or Vias.

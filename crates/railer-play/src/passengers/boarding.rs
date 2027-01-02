@@ -154,6 +154,17 @@ impl CarriedTrain {
         }
     }
 
+    /// `numbers` gives the new number of each platform, if it has one. Without it, the train is no longer
+    /// at a platform.
+    pub fn change_platform(&mut self, numbers: &[Option<usize>]) {
+        self.stop = self.stop.take().and_then(|stop| {
+            Some(TrainStop {
+                platform: numbers[stop.platform]?,
+                ..stop
+            })
+        });
+    }
+
     #[cfg(test)]
     pub fn saloons_of(&self, vehicle: usize) -> &[Saloon] {
         &self.saloons[vehicle]

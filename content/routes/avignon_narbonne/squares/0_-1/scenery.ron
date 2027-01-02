@@ -1,0 +1,324 @@
+(
+    version: 1,
+    earthworks: (
+        slope_degrees: 34.0,
+        shoulder: 1.2,
+        ballast: 0.35,
+    ),
+    objects: [
+        (
+            id: 34918,
+            model: "structures/frontignan_station",
+            position: (712.27, -1678.06),
+            height: Absolute(
+                metres: 6.12,
+            ),
+            heading_degrees: 278.6,
+            is_always_shown: false,
+        ),
+        (
+            id: 34919,
+            model: "structures/frontignan_canal_bridge",
+            position: (715.9, -1751.19),
+            height: Absolute(
+                metres: 6.46,
+            ),
+            heading_degrees: 278.2,
+            is_always_shown: false,
+        ),
+        (
+            id: 37095,
+            model: "structures/ditch_96_16_rail_bridge",
+            position: (1240.05, -230.03),
+            height: Absolute(
+                metres: 2.04,
+            ),
+            heading_degrees: 298.4,
+            is_always_shown: false,
+        ),
+        (
+            id: 37096,
+            model: "structures/frontignan_street_rail_bridge",
+            position: (736.99, -1616.33),
+            height: Absolute(
+                metres: 5.71,
+            ),
+            heading_degrees: 278.1,
+            is_always_shown: false,
+        ),
+        (
+            id: 37097,
+            model: "structures/d129_rail_bridge",
+            position: (704.63, -1847.88),
+            height: Absolute(
+                metres: 6.08,
+            ),
+            heading_degrees: 277.9,
+            is_always_shown: false,
+        ),
+        (
+            id: 37099,
+            model: "structures/d129_lift_bridge",
+            position: (675.16, -1771.48),
+            height: Absolute(
+                metres: 0.0,
+            ),
+            heading_degrees: 92.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37101,
+            model: "structures/frontignan_church",
+            position: (402.15, -1416.53),
+            height: Absolute(
+                metres: 3.2,
+            ),
+            heading_degrees: 145.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37108,
+            model: "structures/lattice_floodlight_mast",
+            position: (729.5, -1943.93),
+            height: Absolute(
+                metres: 1.36,
+            ),
+            heading_degrees: 98.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37109,
+            model: "structures/lattice_floodlight_mast",
+            position: (741.68, -1871.37),
+            height: Absolute(
+                metres: 1.46,
+            ),
+            heading_degrees: 98.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37110,
+            model: "structures/lattice_floodlight_mast",
+            position: (829.62, -1884.9),
+            height: Absolute(
+                metres: 1.32,
+            ),
+            heading_degrees: 98.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37111,
+            model: "structures/lattice_floodlight_mast",
+            position: (817.74, -1956.76),
+            height: Absolute(
+                metres: 1.25,
+            ),
+            heading_degrees: 98.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37112,
+            model: "structures/open_70m_oil_tank",
+            position: (156.62, -3113.99),
+            height: Absolute(
+                metres: 1.7,
+            ),
+            heading_degrees: 90.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37113,
+            model: "structures/cone_17m_oil_tank",
+            position: (292.78, -2933.35),
+            height: Absolute(
+                metres: 1.5,
+            ),
+            heading_degrees: 137.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37114,
+            model: "structures/cone_31m_oil_tank",
+            position: (447.97, -2737.86),
+            height: Absolute(
+                metres: 1.5,
+            ),
+            heading_degrees: 184.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37115,
+            model: "structures/cone_28m_oil_tank",
+            position: (387.2, -2652.87),
+            height: Absolute(
+                metres: 1.5,
+            ),
+            heading_degrees: 231.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37116,
+            model: "structures/cone_28m_oil_tank",
+            position: (471.46, -2648.82),
+            height: Absolute(
+                metres: 1.5,
+            ),
+            heading_degrees: 278.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37117,
+            model: "structures/dome_50m_oil_tank",
+            position: (239.79, -3018.86),
+            height: Absolute(
+                metres: 1.5,
+            ),
+            heading_degrees: 325.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37118,
+            model: "structures/cone_7m_oil_tank",
+            position: (161.15, -2910.21),
+            height: Absolute(
+                metres: 1.5,
+            ),
+            heading_degrees: 12.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37120,
+            model: "structures/open_50m_oil_tank",
+            position: (110.84, -2892.84),
+            height: Absolute(
+                metres: 1.5,
+            ),
+            heading_degrees: 106.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37121,
+            model: "structures/open_42m_oil_tank",
+            position: (337.82, -2689.99),
+            height: Absolute(
+                metres: 1.5,
+            ),
+            heading_degrees: 153.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37126,
+            model: "structures/open_50m_oil_tank",
+            position: (152.05, -2784.43),
+            height: Absolute(
+                metres: 1.5,
+            ),
+            heading_degrees: 28.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37127,
+            model: "structures/open_28m_oil_tank",
+            position: (505.55, -2673.99),
+            height: Absolute(
+                metres: 1.5,
+            ),
+            heading_degrees: 75.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37128,
+            model: "structures/open_70m_oil_tank",
+            position: (74.02, -3196.21),
+            height: Absolute(
+                metres: 1.5,
+            ),
+            heading_degrees: 122.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37129,
+            model: "structures/open_70m_oil_tank",
+            position: (4.99, -3439.05),
+            height: Absolute(
+                metres: 1.5,
+            ),
+            heading_degrees: 169.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37130,
+            model: "structures/open_50m_oil_tank",
+            position: (202.94, -2830.64),
+            height: Absolute(
+                metres: 1.5,
+            ),
+            heading_degrees: 216.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37131,
+            model: "structures/open_31m_oil_tank",
+            position: (419.32, -2786.57),
+            height: Absolute(
+                metres: 1.5,
+            ),
+            heading_degrees: 263.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37134,
+            model: "structures/cone_7m_oil_tank",
+            position: (49.42, -3102.32),
+            height: Absolute(
+                metres: 1.5,
+            ),
+            heading_degrees: 44.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37135,
+            model: "structures/open_31m_oil_tank",
+            position: (490.8, -2716.63),
+            height: Absolute(
+                metres: 1.5,
+            ),
+            heading_degrees: 91.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37136,
+            model: "structures/open_42m_oil_tank",
+            position: (257.45, -2737.8),
+            height: Absolute(
+                metres: 1.5,
+            ),
+            heading_degrees: 138.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37137,
+            model: "structures/open_31m_oil_tank",
+            position: (466.15, -2781.62),
+            height: Absolute(
+                metres: 1.5,
+            ),
+            heading_degrees: 185.5,
+            is_always_shown: false,
+        ),
+    ],
+    buildings: [],
+    imported_buildings: (
+        count: 8375,
+        fingerprint: 2933653173516077756,
+    ),
+    deleted_features: [],
+    vegetation: [],
+    imported_vegetation: (
+        count: 234,
+        fingerprint: 4378754728659210447,
+    ),
+    catenary: [],
+    terrain_layers: [],
+    terrain_groups: [],
+)

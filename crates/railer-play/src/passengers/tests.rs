@@ -23,6 +23,14 @@ struct Stage {
     viewer: DVec3,
 }
 
+fn survey(track: &Track) -> Vec<PlatformGround> {
+    let chords = TrackChords::new(track);
+    let platforms = track.platforms().iter();
+    platforms
+        .filter_map(|platform| PlatformGround::new(track, &chords, platform, &[], &[]))
+        .collect()
+}
+
 impl Stage {
     fn new() -> Self {
         let content = FilePath::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
@@ -30,12 +38,7 @@ impl Stage {
             read_file(&content.join("routes/test_route/track.ron")).unwrap();
         let track = Track::new(&track_file).unwrap();
         let vehicle: VehicleFile = read_file(&content.join("vehicles/z27500/vehicle.ron")).unwrap();
-        let chords = TrackChords::new(&track);
-        let grounds: Arc<[PlatformGround]> = track
-            .platforms()
-            .iter()
-            .filter_map(|platform| PlatformGround::new(&track, &chords, platform, &[], &[]))
-            .collect();
+        let grounds = survey(&track).into();
         let segment = track.platforms()[0].segment;
         let position = |distance| TrackPosition { segment, distance };
         let path = Path::find(
@@ -435,4 +438,28 @@ fn two_crowds_pass_through_each_other() {
         seconds += 1;
         assert!(seconds < 60, "they are still there");
     }
+}
+
+#[test]
+fn another_part_of_the_network_changes_nobody() {
+    let run = |is_changed: bool| {
+        let mut stage = Stage::new();
+        stage.run(10.0, |_| {});
+        stage.move_doors(true);
+        stage.run(8.0, |_| {});
+        if is_changed {
+            // The same platforms under other numbers.
+            let mut grounds = survey(&stage.world.track);
+            grounds.reverse();
+            stage.passengers.change_grounds(grounds.into());
+        }
+        stage.run(20.0, |_| {});
+        let people = stage.passengers.people.values();
+        people
+            .map(|person| (person.id, person.positions, person.frame))
+            .collect::<Vec<_>>()
+    };
+    let (same, changed) = (run(false), run(true));
+    assert!(same.len() > 20);
+    assert!(same == changed);
 }

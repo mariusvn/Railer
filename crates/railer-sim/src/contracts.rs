@@ -31,6 +31,8 @@ const DETOUR: f64 = 1.1;
 /// For everybody, while there are no licences.
 const LONGEST_METRES: f64 = 60_000.0;
 const FREIGHT_OFFERS: usize = 12;
+/// The nearest free wagons that are looked at, so that a network does not take longer than a line.
+const MOST_RAKES: usize = 40;
 /// Among them, moves inside one site.
 const MOVE_OFFERS: usize = 3;
 /// A rake of this many wagons is also offered by half.
@@ -65,6 +67,8 @@ pub struct ContractOffer {
     pub title: String,
     pub from: String,
     pub to: String,
+    /// Where it starts, in the world.
+    pub place: DVec3,
     pub metres: f64,
     pub supply: Supply,
     /// For a perfect condition.
@@ -143,32 +147,39 @@ fn short_labels(labels: &[String]) -> String {
 
 impl ContractBook {
     /// `services` gives the lines of the passenger contracts. `player` is the own train that the
-    /// player drives, if any: it takes passengers for the whole pay when it has doors.
+    /// player drives, if any: it takes passengers for the whole pay when it has doors. With a place,
+    /// those that start the nearest to it come first, and the far ones are left out.
     pub fn offers(
         &self,
         world: &World,
         yard: Option<&YardFile>,
         services: Option<&ServicesFile>,
         player: Option<TrainId>,
+        near: Option<DVec3>,
     ) -> Vec<ContractOffer> {
-        let mut offers = yard.map_or_else(Vec::new, |yard| self.freight_offers(world, yard));
+        let mut offers = yard.map_or_else(Vec::new, |yard| self.freight_offers(world, yard, near));
         if let Some(services) = services
             && !self.has_passengers()
         {
             let has_doors = player
                 .and_then(|id| world.trains.get(&id))
                 .is_some_and(|train| train.door_state(Side::Left).is_some());
-            offers.extend(passenger_offers(world, services, has_doors));
+            offers.extend(passenger_offers(world, services, has_doors, near));
         }
         offers
     }
 
-    fn freight_offers(&self, world: &World, yard: &YardFile) -> Vec<ContractOffer> {
+    fn freight_offers(
+        &self,
+        world: &World,
+        yard: &YardFile,
+        near: Option<DVec3>,
+    ) -> Vec<ContractOffer> {
         // Free wagons of the clients, with what they carry and the siding they stand in. Those of one
         // train that carry other goods are for another client.
         let mut rakes: Vec<(Vec<VehicleId>, Option<Goods>, &Siding)> = world
-            .trains
-            .values()
+            .every_train()
+            .map(|(_, train)| train)
             .filter(|train| {
                 !train.has_driver()
                     && train.speed().abs() < STANDSTILL_SPEED
@@ -196,6 +207,15 @@ impl ContractBook {
             })
             .flatten()
             .collect();
+        if let Some(near) = near
+            && rakes.len() > MOST_RAKES
+        {
+            let distance = |siding: &Siding| {
+                middle_of(world, siding).map_or(f64::INFINITY, |place| place.distance(near))
+            };
+            rakes.sort_by(|(.., first), (.., second)| distance(first).total_cmp(&distance(second)));
+            rakes.truncate(MOST_RAKES);
+        }
         rakes.sort_by_key(|(wagons, ..)| wagons.iter().min().copied());
 
         let mut moves: Vec<ContractOffer> = Vec::new();
@@ -272,21 +292,26 @@ impl ContractBook {
                     title: format!("{what} to {}", to.name),
                     from: from.name.clone(),
                     to: to.name.clone(),
+                    place: from_place,
                     metres,
                     supply: Supply::OwnTrain,
                     pay: economy::contract_pay(price, Supply::OwnTrain, 1.0),
                 });
             }
         }
-        hauls.truncate(FREIGHT_OFFERS - moves.len());
+        if near.is_none() {
+            hauls.truncate(FREIGHT_OFFERS - moves.len());
+        }
         hauls.extend(moves);
+        put_nearest_first(&mut hauls, near);
+        hauls.truncate(FREIGHT_OFFERS);
         hauls
     }
 
     /// What is left of a siding for more wagons than `coming`, in metres.
     fn room_on(&self, world: &World, siding: &Siding, coming: &[VehicleId]) -> f64 {
         let mut room = siding.length();
-        for train in world.trains.values() {
+        for (_, train) in world.every_train() {
             room -= train
                 .vehicles
                 .iter()
@@ -485,18 +510,17 @@ impl ContractBook {
         let contract = self.contract(id).context("there is no such contract")?;
         if let ContractKind::Freight { from, wagons, .. } = &contract.kind {
             let holders: Vec<TrainId> = world
-                .trains
-                .iter()
+                .every_train()
                 .filter(|(_, train)| {
                     let mut vehicles = train.vehicles.iter();
                     vehicles.any(|vehicle| vehicle.id.is_some_and(|id| wagons.contains(&id)))
                 })
-                .map(|(&train_id, _)| train_id)
+                .map(|(train_id, _)| train_id)
                 .collect();
             ensure!(
                 holders
                     .iter()
-                    .all(|train_id| !world.trains[train_id].has_driver()),
+                    .all(|&id| world.train(id).is_some_and(|train| !train.has_driver())),
                 "uncouple the wagons of this contract from your train first"
             );
             if let Some(yard) = yard {
@@ -578,7 +602,7 @@ impl ContractBook {
             if !contract.has_tracks {
                 contract.has_tracks = true;
                 if let ContractKind::Passengers { stations, .. } = &contract.kind {
-                    let tracks = usual_tracks(&world.track, stations);
+                    let tracks = usual_tracks(&world.network, stations);
                     for (stop, track) in contract.stops.iter_mut().zip(tracks.into_iter().skip(1)) {
                         stop.track = track;
                     }
@@ -710,7 +734,6 @@ impl ContractBook {
     }
 }
 
-/// After the last one served: those before are missed.
 /// The track of each station on the usual way from the first one to the last.
 pub fn usual_tracks(track: &Track, stations: &[String]) -> Vec<Option<String>> {
     let platforms = |station: Option<&String>| {
@@ -743,6 +766,7 @@ pub fn usual_tracks(track: &Track, stations: &[String]) -> Vec<Option<String>> {
         .collect()
 }
 
+/// After the last one served: those before are missed.
 fn first_left(stops: &[ContractStop]) -> usize {
     stops
         .iter()
@@ -756,14 +780,18 @@ fn serve_stop(world: &World, train: &Train, stops: &mut [ContractStop]) {
     if first == stops.len() || train.speed().abs() >= STANDSTILL_SPEED {
         return;
     }
-    for platform in train.travel_path().platforms(&world.track) {
+    for platform in train.travel_path().platforms(&world.network) {
         if platform.start_distance > train.rear_distance()
             || train.front_distance() > platform.end_distance
             || train.door_state(platform.side) != Some(DoorState::Open)
         {
             continue;
         }
-        let Some(station) = world.track.platform(platform.platform).map(|p| &p.station) else {
+        let Some(station) = world
+            .network
+            .platform(platform.platform)
+            .map(|p| &p.station)
+        else {
             continue;
         };
         if let Some(stop) = stops[first..]
@@ -776,18 +804,26 @@ fn serve_stop(world: &World, train: &Train, stops: &mut [ContractStop]) {
     }
 }
 
+fn put_nearest_first(offers: &mut [ContractOffer], near: Option<DVec3>) {
+    if let Some(near) = near {
+        let distance = |offer: &ContractOffer| offer.place.distance(near);
+        offers.sort_by(|first, second| distance(first).total_cmp(&distance(second)));
+    }
+}
+
 fn passenger_offers(
     world: &World,
     services: &ServicesFile,
     has_own_train: bool,
+    near: Option<DVec3>,
 ) -> Vec<ContractOffer> {
     let place = |station: &str| -> Option<DVec3> {
-        let id = *platforms_of(&world.track, station).first()?;
-        let platform = world.track.platform(id)?;
+        let id = *platforms_of(&world.network, station).first()?;
+        let platform = world.network.platform(id)?;
         let distance = (platform.start_distance + platform.end_distance) / 2.0;
         Some(
             world
-                .track
+                .network
                 .segment(platform.segment)?
                 .pose_at(distance)
                 .position,
@@ -799,7 +835,7 @@ fn passenger_offers(
         let mut stations: Vec<String> = service.stations.clone();
         for _way in 0..2 {
             for first in 0..stations.len() {
-                if starts.len() == PASSENGER_OFFERS {
+                if near.is_none() && starts.len() == PASSENGER_OFFERS {
                     break;
                 }
                 let mut metres = 0.0;
@@ -822,6 +858,9 @@ fn passenger_offers(
                 if starts.contains(&part[0]) {
                     continue;
                 }
+                let Some(start) = place(&part[0]) else {
+                    continue;
+                };
                 starts.push(part[0].clone());
                 let price = economy::passenger_price(metres, count - 1);
                 for supply in [Supply::OwnTrain, Supply::LentTrain] {
@@ -836,6 +875,7 @@ fn passenger_offers(
                         title: format!("{} - {}", part[0], part[count - 1]),
                         from: part[0].clone(),
                         to: part[count - 1].clone(),
+                        place: start,
                         metres,
                         supply,
                         pay: economy::contract_pay(price, supply, 1.0),
@@ -845,6 +885,7 @@ fn passenger_offers(
             stations.reverse();
         }
     }
+    put_nearest_first(&mut offers, near);
     offers.truncate(PASSENGER_OFFERS);
     offers
 }
@@ -860,7 +901,7 @@ fn middle_of(world: &World, siding: &Siding) -> Option<DVec3> {
     let distance = (siding.start_distance + siding.end_distance) / 2.0;
     Some(
         world
-            .track
+            .network
             .segment(siding.segment)?
             .pose_at(distance)
             .position,
@@ -868,7 +909,7 @@ fn middle_of(world: &World, siding: &Siding) -> Option<DVec3> {
 }
 
 fn vehicle_of(world: &World, id: VehicleId) -> Option<(TrainId, &Train, &Vehicle)> {
-    world.trains.iter().find_map(|(&train_id, train)| {
+    world.every_train().find_map(|(train_id, train)| {
         let vehicle = train.vehicles.iter().find(|v| v.id == Some(id))?;
         Some((train_id, train, vehicle))
     })
@@ -880,6 +921,7 @@ fn exchange_goods(world: &mut World, wagons: &[VehicleId], carried: Option<Goods
     let vehicles = world
         .trains
         .values_mut()
+        .chain(world.sleeping_trains.values_mut())
         .flat_map(|train| &mut train.vehicles)
         .filter(|vehicle| vehicle.id.is_some_and(|id| wagons.contains(&id)));
     let mut next = None;
@@ -908,7 +950,7 @@ fn vehicle_stands_on(world: &World, train: &Train, vehicle: &Vehicle, siding: &S
     ]
     .into_iter()
     .all(|distance| {
-        let (position, _) = train.body_path().locate(&world.track, distance);
+        let (position, _) = train.body_path().locate(&world.network, distance);
         position.segment == siding.segment
             && position.distance >= siding.start_distance - SIDING_MARGIN
             && position.distance <= siding.end_distance + SIDING_MARGIN
@@ -918,7 +960,7 @@ fn vehicle_stands_on(world: &World, train: &Train, vehicle: &Vehicle, siding: &S
 /// Puts the wagons of a contract that stand in this train back in the siding they came from, or in
 /// another one when there is no room left.
 fn put_back(world: &mut World, yard: &YardFile, id: TrainId, from: SidingId, wagons: &[VehicleId]) {
-    let Some(train) = world.trains.get(&id) else {
+    let Some(train) = world.train(id) else {
         return;
     };
     let Ok(home) = siding_of(yard, from) else {
@@ -963,14 +1005,13 @@ fn put_back(world: &mut World, yard: &YardFile, id: TrainId, from: SidingId, wag
     let mut moved = id;
     if !is_whole {
         let Some(rake) = world
-            .trains
-            .get_mut(&id)
+            .train_mut(id)
             .and_then(|train| train.take_vehicles(wagons))
         else {
             return;
         };
         let mut number = FIRST_CUT_TRAIN_NUMBER;
-        while world.trains.contains_key(&TrainId(number)) {
+        while world.train(TrainId(number)).is_some() {
             number += 1;
         }
         moved = TrainId(number);

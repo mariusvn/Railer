@@ -288,7 +288,7 @@ pub static COMMANDS: &[Command] = &[
         method: "GET",
         path: "/company",
         query_parameters: &[],
-        description: "The company of the career being played (null in free driving), the companies that are saved, what the shop sells (refusal: why an item cannot be bought now), the trains that the company owns (refusal: why the player cannot board one) and transition, while the screen is black for a jump.",
+        description: "The company of the career being played (null in free driving), the companies that are saved, what the shop sells (refusal: why an item cannot be bought now), the trains that the company owns (refusal: why the player cannot board one) transition, while the screen is black for a jump, and area, the part of the network that is loaded around the player: its squares, next_squares while another one is being read, length_kilometres of its track, and sleeping_trains, those that stand out of it.",
         example_arguments: "",
         handler: describe_company,
     },
@@ -1496,6 +1496,7 @@ fn company_reply(state: &mut GameState) -> CommandOutput {
                 "train": owned.train.0,
                 "description": owned.description,
                 "place": owned.place,
+                "metres": owned.metres,
                 "refusal": owned.refusal,
                 "is_driven": owned.is_driven,
             })
@@ -1509,6 +1510,7 @@ fn company_reply(state: &mut GameState) -> CommandOutput {
         "companies": companies,
         "shop": shop,
         "owned_trains": owned_trains,
+        "area": state.area_figures(),
         "transition": transition,
     }))
 }

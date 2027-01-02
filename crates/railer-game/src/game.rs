@@ -1,6 +1,7 @@
 //! The state of the game, and everything that can be asked of it: by the interface, by a key or by
 //! the control API, always through the same functions.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
@@ -23,13 +24,14 @@ use serde::{Deserialize, Serialize};
 
 use winit::keyboard::KeyCode;
 
+use crate::area::LoadedArea;
 use crate::cab::Cab;
 use crate::cars::{CarModels, EditedGround, RouteGround};
 use crate::company::Jump;
 pub use crate::company::{LauncherPage, OwnedTrain, ShopOffer, Transition};
 use crate::debug::DebugCommand;
 use crate::driving::{CabFade, LeverMemory, PendingCabChange};
-use crate::loading::{LateTrack, Loading, LoadingError, report_slow_step};
+use crate::loading::{LateModels, Loading, LoadingError, report_slow_step};
 use crate::on_foot::FootAction;
 use crate::people::{ModelState, People};
 use crate::photo::{PhotoMode, PhotoValues};
@@ -46,6 +48,7 @@ use railer_play::road_traffic::{CarParks, CarView3d, RoadNetwork};
 use railer_play::saves::{
     self, Fingerprints, Header, SaveSummary, SaveWriter, SavedTrip, list_saves,
 };
+use railer_play::scenery_objects::ObjectShapes;
 use railer_play::settings::UserSettings;
 use railer_play::signal_scenery::{SignalScenery, SignalledTrack, show_light};
 use railer_play::simulation::{PlacedVehicle, Simulation, TrainRequest};
@@ -186,13 +189,17 @@ pub struct LoadedRoute {
     pub track_points: Vec<DVec3>,
     pub terrain: Terrain,
     pub objects: Vec<ModelInstance>,
+    /// The models read for the objects and the furniture.
+    pub shapes: ObjectShapes,
     pub furniture: PlatformFurniture,
     /// Where passengers stand and walk.
     pub platform_grounds: Arc<[PlatformGround]>,
+    /// Those that are drawn.
+    pub(crate) platforms: BTreeSet<PlatformId>,
     /// Missing during a test drive: the editor then shows the surroundings, and has their grass.
     pub streaming: Option<Streaming>,
     /// Arrives during the first seconds of the trip.
-    pub late_track: Option<LateTrack>,
+    pub late_models: Option<LateModels>,
 }
 
 /// Those opened with F1, F2, F3 and F5.
@@ -244,6 +251,8 @@ pub struct GameState {
     pub shown_contract: Option<usize>,
     pub simulation: Simulation,
     pub loaded_route: Option<LoadedRoute>,
+    /// Of a company on a route that is cut: only a part of it is loaded.
+    pub(crate) area: Option<LoadedArea>,
     pub loading: Option<Loading>,
     /// Missing on the launcher, and for a train placed through the control API.
     pub current_trip: Option<CurrentTrip>,
@@ -283,16 +292,7 @@ pub struct GameState {
 
 impl GameState {
     pub fn new(settings: UserSettings, input: InputState) -> anyhow::Result<Self> {
-        let no_track = Track::new(&TrackFile {
-            version: 1,
-            segments: Vec::new(),
-            nodes: Vec::new(),
-            speed_limits: Vec::new(),
-            platforms: Vec::new(),
-            structures: Vec::new(),
-            signals: Vec::new(),
-            signs: Vec::new(),
-        })?;
+        let no_track = Track::new(&TrackFile::empty())?;
         let mut state = Self {
             screen: Screen::Launcher,
             screen_behind_menu: Screen::Launcher,
@@ -319,6 +319,7 @@ impl GameState {
             shown_contract: None,
             simulation: Simulation::new(no_track),
             loaded_route: None,
+            area: None,
             loading: None,
             current_trip: None,
             editor: None,
@@ -459,6 +460,7 @@ impl GameState {
             self.follow_driving_screen();
         }
         renderer.cpu_timings.record(CpuStep::Simulation);
+        self.follow_area(renderer);
         self.update_editor(renderer);
         self.place_signals(renderer);
         self.place_level_crossings();
@@ -711,7 +713,7 @@ impl GameState {
     }
 
     /// Again after each change of the track.
-    fn place_signals(&mut self, renderer: &mut Renderer) {
+    pub(crate) fn place_signals(&mut self, renderer: &mut Renderer) {
         let signalled = if let Some(editor) = &self.editor {
             SignalledTrack::Edited(&editor.content().track)
         } else if self.loaded_route.is_some() && self.has_train_or_world() {
@@ -899,9 +901,9 @@ impl GameState {
     pub fn load_whole_view(&mut self, renderer: &mut Renderer) {
         if self.screen != Screen::Loading
             && let Some(route) = &mut self.loaded_route
-            && let Some(track) = route.late_track.take()
+            && let Some(models) = route.late_models.take()
         {
-            while track.receive(renderer) {
+            while models.receive(renderer) {
                 thread::sleep(Duration::from_millis(1));
             }
         }
@@ -933,10 +935,10 @@ impl GameState {
             // A loading screen may have been left before its end.
             streaming.stop_hurrying();
         }
-        if let Some(track) = &route.late_track
-            && !track.receive(renderer)
+        if let Some(models) = &route.late_models
+            && !models.receive(renderer)
         {
-            route.late_track = None;
+            route.late_models = None;
         }
         let viewer = Viewer {
             camera: self.scene.camera.position,
@@ -1509,9 +1511,9 @@ impl GameState {
         if is_ready {
             loading.log_times();
             if let Some(route) = &mut self.loaded_route
-                && route.late_track.is_none()
+                && route.late_models.is_none()
             {
-                route.late_track = Some(loading.into_late_track());
+                route.late_models = Some(loading.into_late_models());
             }
             return false;
         }
@@ -1615,7 +1617,7 @@ impl GameState {
             .filter(|_| self.editor.is_none() && self.screen != Screen::Loading)
             .context("there is no trip to save")?;
         let simulation = self.simulation.save_state()?;
-        let track = &self.simulation.world.track;
+        let track = &self.simulation.world.network;
         // Missing for a company on its map.
         let train_position = self.simulation.player_train().map(|train| {
             train
@@ -1623,6 +1625,8 @@ impl GameState {
                 .pose_at(track, train.front_distance())
                 .position
         });
+        let mut fingerprints = trip.fingerprints.clone();
+        fingerprints.follow(&self.simulation.world);
         let header = Header {
             saved_at: SystemTime::now(),
             line: trip.route.name.clone(),
@@ -1632,7 +1636,7 @@ impl GameState {
                 .map_or_else(String::new, |position| nearest_station(track, position)),
             clock_seconds: self.simulation.world.clock_seconds(),
             is_automatic,
-            fingerprints: trip.fingerprints.clone(),
+            fingerprints,
         };
         let saved = SavedTrip {
             request: trip.request.clone(),

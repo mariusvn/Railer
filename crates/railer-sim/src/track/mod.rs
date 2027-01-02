@@ -43,6 +43,8 @@ pub struct Track {
     signs: Vec<Sign>,
     switches: Vec<Node>,
     diverging_ends: HashSet<SegmentEnd>,
+    /// Where the track goes on, out of what was loaded.
+    open_ends: HashSet<SegmentEnd>,
     /// Only the segments whose signals tell it.
     usual_directions: HashMap<SegmentId, Direction>,
 }
@@ -51,6 +53,23 @@ impl Track {
     /// Expects a validated file, as returned by `format::read_file`. Refuses segments that do not
     /// meet where the nodes connect them.
     pub fn new(file: &TrackFile) -> anyhow::Result<Self> {
+        Self::build(file, usual_directions(&file.signals), true)
+    }
+
+    /// Without its signals, which give the usual directions, nor its gradients: the segments are not
+    /// checked to meet in height.
+    pub(crate) fn simplified(
+        file: &TrackFile,
+        usual_directions: HashMap<SegmentId, Direction>,
+    ) -> anyhow::Result<Self> {
+        Self::build(file, usual_directions, false)
+    }
+
+    fn build(
+        file: &TrackFile,
+        usual_directions: HashMap<SegmentId, Direction>,
+        are_joints_checked: bool,
+    ) -> anyhow::Result<Self> {
         let mut track = Self {
             segments: file
                 .segments
@@ -87,7 +106,8 @@ impl Track {
                     _ => None,
                 })
                 .collect(),
-            usual_directions: usual_directions(&file.signals),
+            open_ends: file.open_ends.iter().copied().collect(),
+            usual_directions,
         };
         for node in &file.nodes {
             for end in node.kind.segment_ends() {
@@ -107,9 +127,11 @@ impl Track {
                 } => vec![(stem, through), (stem, diverging)],
             };
             for (first, second) in pairs {
-                track
-                    .check_ends_meet(first, second)
-                    .with_context(|| format!("node {}: {first:?} and {second:?}", node.id.0))?;
+                if are_joints_checked {
+                    track
+                        .check_ends_meet(first, second)
+                        .with_context(|| format!("node {}: {first:?} and {second:?}", node.id.0))?;
+                }
                 track.connections.entry(first).or_default().push(second);
                 track.connections.entry(second).or_default().push(first);
             }
@@ -161,6 +183,11 @@ impl Track {
         self.connections.get(&end).map_or(&[], Vec::as_slice)
     }
 
+    /// Whether the track goes on from there, out of what was loaded.
+    pub(crate) fn is_open(&self, end: SegmentEnd) -> bool {
+        self.open_ends.contains(&end)
+    }
+
     fn check_ends_meet(&self, first: SegmentEnd, second: SegmentEnd) -> anyhow::Result<()> {
         let leaving = self.pose_leaving_by(first)?;
         let entering = self.pose_leaving_by(second)?.reversed();
@@ -192,7 +219,7 @@ impl Track {
 
 /// The direction most signals of a segment are meant for.
 // shortcut: every route is French, until the file of a route names its country.
-fn usual_directions(signals: &[Signal]) -> HashMap<SegmentId, Direction> {
+pub(crate) fn usual_directions(signals: &[Signal]) -> HashMap<SegmentId, Direction> {
     let mut leads: HashMap<SegmentId, i32> = HashMap::new();
     // French trains run on the left, so a signal on the right is for the other direction.
     for signal in signals {

@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use railer_sim::ai_driver::{AiDriver, DriverState};
 use railer_sim::format::read_file;
+use railer_sim::format::route_files::read_track;
 use railer_sim::format::track::PlatformId;
 use railer_sim::format::vehicle::{VehicleEnd, VehicleFile};
 use railer_sim::track::Track;
@@ -69,7 +70,7 @@ fn set_speed(train: &mut Train, speed: f64) {
 
 /// Standing at platforms drawn at random, without a trip.
 fn world_with_trains(train_count: usize, random: &mut Random) -> World {
-    let track_file = read_file(&content("routes/avignon_narbonne/track.ron")).unwrap();
+    let track_file = read_track(&content("routes/avignon_narbonne")).unwrap();
     let rules = read_file(&content("signalling/france.ron")).unwrap();
     let vehicle: VehicleFile = read_file(&content("vehicles/z27500/vehicle.ron")).unwrap();
     let mut world = World::with_signalling(Track::new(&track_file).unwrap(), rules);

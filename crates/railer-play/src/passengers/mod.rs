@@ -218,6 +218,38 @@ impl Passengers {
         };
     }
 
+    /// For another part of the same network: the platforms that both have keep their people.
+    pub fn change_grounds(&mut self, grounds: Arc<[PlatformGround]>) {
+        let numbers: Vec<Option<usize>> = self
+            .grounds
+            .iter()
+            .map(|old| {
+                grounds.iter().position(|new| {
+                    new.platform == old.platform && new.places.len() == old.places.len()
+                })
+            })
+            .collect();
+        self.platforms = std::mem::take(&mut self.platforms)
+            .into_iter()
+            .filter_map(|(number, platform)| Some((numbers[number]?, platform)))
+            .collect();
+        self.people
+            .retain(|_, person| match person.goal.platform_mut() {
+                Some(platform) => match numbers[*platform] {
+                    Some(number) => {
+                        *platform = number;
+                        true
+                    }
+                    None => false,
+                },
+                None => true,
+            });
+        for train in self.trains.values_mut() {
+            train.change_platform(&numbers);
+        }
+        self.grounds = grounds;
+    }
+
     /// Everyone goes, and others come.
     pub fn set_density(&mut self, density: f64) {
         self.density = density;

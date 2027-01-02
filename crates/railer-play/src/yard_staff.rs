@@ -106,12 +106,18 @@ impl Beat {
     }
 }
 
-/// On the side of each track with the most room, in one piece.
-fn lay_beats(track: &Track, yard: &YardFile) -> Vec<Beat> {
-    if yard.sidings.is_empty() {
-        return Vec::new();
+/// Where the workers of a yard walk. Any thread can find it.
+pub struct YardBeats(Vec<Beat>);
+
+impl YardBeats {
+    /// `chords` are those of the whole track.
+    pub fn new(track: &Track, chords: &TrackChords, yard: Option<&YardFile>) -> Self {
+        Self(yard.map_or_else(Vec::new, |yard| lay_beats(track, chords, yard)))
     }
-    let chords = TrackChords::new(track);
+}
+
+/// On the side of each track with the most room, in one piece.
+fn lay_beats(track: &Track, chords: &TrackChords, yard: &YardFile) -> Vec<Beat> {
     let mut beats = Vec::new();
     for siding in yard.sidings.iter().filter(|siding| !siding.is_kept_clear) {
         let Some(segment) = track.segment(siding.segment) else {
@@ -174,11 +180,27 @@ impl YardStaff {
 
     /// For a new trip. Nothing without a yard.
     pub fn restart(&mut self, track: &Track, yard: Option<&YardFile>) {
+        let yard = yard.filter(|yard| !yard.sidings.is_empty());
         *self = Self {
-            beats: yard.map_or_else(Vec::new, |yard| lay_beats(track, yard)),
+            beats: yard.map_or_else(Vec::new, |yard| {
+                lay_beats(track, &TrackChords::new(track), yard)
+            }),
             models: std::mem::take(&mut self.models),
             ..Self::default()
         };
+    }
+
+    /// For another part of the same network: whoever walks along a track that both have goes on.
+    pub fn change_beats(&mut self, YardBeats(beats): YardBeats) {
+        self.workers = std::mem::take(&mut self.workers)
+            .into_iter()
+            .filter_map(|(number, worker)| {
+                let seed = self.beats[number].seed;
+                let number = beats.iter().position(|beat| beat.seed == seed)?;
+                Some((number, worker))
+            })
+            .collect();
+        self.beats = beats;
     }
 
     /// Where each one is.
@@ -428,7 +450,7 @@ mod tests {
     use std::path::Path as FilePath;
 
     use railer_sim::format::read_file;
-    use railer_sim::format::track::TrackFile;
+    use railer_sim::format::route_files::read_track;
 
     use super::*;
 
@@ -487,11 +509,11 @@ mod tests {
     fn nobody_walks_on_the_tracks_of_a_yard() {
         let content = FilePath::new(env!("CARGO_MANIFEST_DIR")).join("../../content/routes");
         for route in ["test_yard", "avignon_narbonne"] {
-            let track: TrackFile = read_file(&content.join(route).join("track.ron")).unwrap();
+            let track = read_track(&content.join(route)).unwrap();
             let yard: YardFile = read_file(&content.join(route).join("yard.ron")).unwrap();
             let track = Track::new(&track).unwrap();
             let chords = TrackChords::new(&track);
-            let beats = lay_beats(&track, &yard);
+            let beats = lay_beats(&track, &chords, &yard);
             assert!(
                 beats.len() * 2 > yard.sidings.len(),
                 "{route}: {}",

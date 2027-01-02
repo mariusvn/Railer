@@ -10,7 +10,7 @@ use crate::format::signalling::{AspectIndex, SignallingFile};
 use crate::format::track::{NodeId, SignId, SignalId};
 use crate::level_crossing::{LevelCrossing, SavedCrossing};
 use crate::modules::MODULES;
-use crate::signals::{Signalling, SwitchPosition};
+use crate::signals::{Signalling, SwitchPosition, SwitchState};
 use crate::track::Track;
 use crate::traffic::Traffic;
 use crate::train::{Handling, Train, TrainId, is_same_place};
@@ -72,6 +72,9 @@ pub enum Event {
 pub struct World {
     /// Shared with the thread that plans.
     pub track: Arc<Track>,
+    /// Everything there is, simplified, when `track` is only the area around the player: see
+    /// `area.rs`. Otherwise the same.
+    pub network: Arc<Track>,
     pub trains: BTreeMap<TrainId, Train>,
     /// What each train follows, if anything.
     pub trips: BTreeMap<TrainId, Trip>,
@@ -84,6 +87,10 @@ pub struct World {
     pub signalling: Signalling,
     /// Added from outside: they come from the scenery.
     pub level_crossings: Vec<LevelCrossing>,
+    /// Those that stand out of the area, exactly as they were when it left them. See `area.rs`.
+    pub sleeping_trains: BTreeMap<TrainId, Train>,
+    /// The switches out of the area that are not set as they were at first.
+    pub(crate) far_switches: BTreeMap<NodeId, SwitchState>,
     /// Of a save, until `restore_level_crossings`.
     pub(crate) saved_crossings: Vec<SavedCrossing>,
     /// Friction between wheels and rails at rest, as a share of the weight. Set from outside, before
@@ -107,21 +114,26 @@ pub struct World {
 
 impl World {
     /// Signals show nothing, and no switch moves.
-    pub fn new(track: Track) -> Self {
+    pub fn new(track: impl Into<Arc<Track>>) -> Self {
+        let track = track.into();
         let signalling = Signalling::new(&track, None);
         Self::with(track, signalling)
     }
 
-    pub fn with_signalling(track: Track, rules: SignallingFile) -> Self {
+    pub fn with_signalling(track: impl Into<Arc<Track>>, rules: SignallingFile) -> Self {
+        let track = track.into();
         let signalling = Signalling::new(&track, Some(rules));
         Self::with(track, signalling)
     }
 
-    fn with(track: Track, signalling: Signalling) -> Self {
+    fn with(track: Arc<Track>, signalling: Signalling) -> Self {
         Self {
-            track: Arc::new(track),
+            network: Arc::clone(&track),
+            track,
             signalling,
             level_crossings: Vec::new(),
+            sleeping_trains: BTreeMap::new(),
+            far_switches: BTreeMap::new(),
             saved_crossings: Vec::new(),
             trains: BTreeMap::new(),
             trips: BTreeMap::new(),
@@ -181,9 +193,12 @@ impl World {
         self.signalling.is_by_hand()
     }
 
-    /// To the other position. Refused under a vehicle. The error is for the player.
+    /// To the other position, however far it is. Refused under a vehicle. The error is for the player.
     pub fn throw_switch(&mut self, node: NodeId) -> anyhow::Result<SwitchPosition> {
         ensure!(self.is_by_hand(), "the switches are not set by hand");
+        if self.signalling.switch_position(node).is_none() && self.has_area() {
+            return self.throw_far_switch(node);
+        }
         let is_occupied = self.trains.values().any(|train| {
             self.signalling.is_on_switch(
                 node,
@@ -261,6 +276,7 @@ impl World {
 
     pub fn remove_train(&mut self, id: TrainId) {
         self.trains.remove(&id);
+        self.sleeping_trains.remove(&id);
         self.trips.remove(&id);
         self.ai_drivers.remove(&id);
         self.traffic.expected_arrivals.remove(&id);

@@ -270,6 +270,11 @@ impl ParkedCars {
         *self = Self::default();
     }
 
+    /// From other car parks. Those that are drawn stay until then.
+    pub fn choose_again(&mut self) {
+        self.chosen_from = None;
+    }
+
     /// Chooses again once the camera has moved. `weights` are those of the models, `day_share` is 0 by
     /// night.
     pub fn update(

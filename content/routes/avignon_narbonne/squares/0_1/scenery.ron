@@ -1,0 +1,23 @@
+(
+    version: 1,
+    earthworks: (
+        slope_degrees: 34.0,
+        shoulder: 1.2,
+        ballast: 0.35,
+    ),
+    objects: [],
+    buildings: [],
+    imported_buildings: (
+        count: 362,
+        fingerprint: 11636236565806946646,
+    ),
+    deleted_features: [],
+    vegetation: [],
+    imported_vegetation: (
+        count: 19,
+        fingerprint: 8901169391302098644,
+    ),
+    catenary: [],
+    terrain_layers: [],
+    terrain_groups: [],
+)

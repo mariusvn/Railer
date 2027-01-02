@@ -8,6 +8,7 @@
     utc_offset_hours: 1.0,
     has_summer_time: true,
     line_voltage_volts: 1500.0,
+    square_side: 32000,
     sources: [
         (
             name: "SNCF Réseau, track curves, copy of September 2018 (123 MB)",
