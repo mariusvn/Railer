@@ -274,3 +274,29 @@ fn children_wave_once_at_each_train() {
     assert_eq!(greetings, 2);
     assert!(!is_waving);
 }
+
+/// Two persons who leave by the same door at the same time and at nearly the same pace.
+#[test]
+fn nobody_walks_inside_another() {
+    let mut both = [4, 5].map(|id| {
+        let goal = Goal::Leave { platform: 0 };
+        let start = DVec3::X * 0.1 * id as f64;
+        let mut person = Passenger::new(id, 0, false, Frame::World, start, goal, 0.0);
+        let end = Waypoint::new(Frame::World, DVec3::Z * 60.0);
+        person.way.push_back(end);
+        person
+    });
+    for tick in 0..200 {
+        let others = both.each_ref().map(Passenger::seen);
+        for person in &mut both {
+            person.advance(&Neighbourhood {
+                seconds: f64::from(tick) * TICK_SECONDS,
+                others: &others,
+                ground: None,
+                moving_trains: &[],
+            });
+        }
+        let gap = both[0].positions[1].distance(both[1].positions[1]);
+        assert!(tick < 30 || gap > 0.4, "{tick}: {gap}");
+    }
+}

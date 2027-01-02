@@ -33,6 +33,8 @@ const CORNER_REACH: f64 = 0.4;
 const END_REACH: f64 = 0.03;
 /// Metres ahead where someone else is walked around.
 const AVOIDED_RANGE: f64 = 1.1;
+/// Metres between two persons who touch.
+const BODY_WIDTH: f64 = 0.45;
 /// Seconds to go from a gesture to the next one, standing or walking, then to sit or get up.
 const BLEND_SECONDS: f64 = 0.4;
 const SITTING_BLEND_SECONDS: f64 = 1.0;
@@ -569,25 +571,22 @@ impl Passenger {
         let side = dvec3(direction.z, 0.0, -direction.x);
         others
             .iter()
-            .filter(|other| {
-                other.id != self.id
-                    && other.frame == self.frame
-                    && self.companion != Some(other.id)
-                    && !other.is_sitting
-            })
+            .filter(|other| other.id != self.id && other.frame == self.frame && !other.is_sitting)
             .filter_map(|other| {
                 let offset = other.position - self.positions[1];
                 let ahead = offset.dot(direction);
                 let aside = offset.dot(side);
-                let is_in_the_way = ahead > 0.05
+                let is_ahead = ahead > 0.05
                     && ahead < AVOIDED_RANGE.min(distance)
                     && aside.abs() < 0.5
-                    && offset.y.abs() < 1.0;
+                    && self.companion != Some(other.id);
+                let is_touching = ahead.hypot(aside) < BODY_WIDTH;
+                let is_in_the_way = (is_ahead || is_touching) && offset.y.abs() < 1.0;
                 is_in_the_way.then_some((ahead, aside, other))
             })
             .min_by(|(first, ..), (second, ..)| first.total_cmp(second))
             .map(|(ahead, aside, other)| {
-                let strength = 1.1 * (1.0 - ahead / AVOIDED_RANGE);
+                let strength = 1.1 * (1.0 - ahead.max(0.0) / AVOIDED_RANGE);
                 // Both must not choose the same side.
                 let away = if aside.abs() > 0.05 {
                     -aside.signum()
@@ -596,7 +595,10 @@ impl Passenger {
                 } else {
                     -1.0
                 };
-                let slowdown = if other.is_walking && ahead < 0.6 {
+                let slowdown = if ahead < 0.05 {
+                    // Side by side at the same pace, they would stay one in the other.
+                    if self.id > other.id { 0.6 } else { 1.0 }
+                } else if other.is_walking && ahead < 0.6 {
                     0.45
                 } else {
                     0.85
