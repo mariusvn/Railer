@@ -275,28 +275,34 @@ fn children_wave_once_at_each_train() {
     assert!(!is_waving);
 }
 
-/// Two persons who leave by the same door at the same time and at nearly the same pace.
+/// They may brush past each other, but not walk together as one.
 #[test]
 fn nobody_walks_inside_another() {
-    let mut both = [4, 5].map(|id| {
-        let goal = Goal::Leave { platform: 0 };
-        let start = DVec3::X * 0.1 * id as f64;
-        let mut person = Passenger::new(id, 0, false, Frame::World, start, goal, 0.0);
-        let end = Waypoint::new(Frame::World, DVec3::Z * 60.0);
-        person.way.push_back(end);
-        person
-    });
-    for tick in 0..200 {
-        let others = both.each_ref().map(Passenger::seen);
-        for person in &mut both {
-            person.advance(&Neighbourhood {
-                seconds: f64::from(tick) * TICK_SECONDS,
-                others: &others,
-                ground: None,
-                moving_trains: &[],
-            });
+    let mut stage = Stage::new();
+    stage.passengers.density = 3.0;
+    // Half seconds that two persons have spent in the same place.
+    let mut touching: BTreeMap<(u64, u64), u32> = BTreeMap::new();
+    for _ in 0..4 {
+        for (is_open, seconds) in [(false, 15), (true, 40), (false, 20)] {
+            stage.move_doors(is_open);
+            for _ in 0..seconds * 2 {
+                stage.run(0.5, |_| {});
+                let people = stage.passengers.people.values();
+                let outside: Vec<&Passenger> =
+                    people.filter(|one| one.frame == Frame::World).collect();
+                for (index, one) in outside.iter().enumerate() {
+                    for other in &outside[index + 1..] {
+                        let pair = (one.id, other.id);
+                        if one.positions[1].distance(other.positions[1]) > 0.35 {
+                            touching.remove(&pair);
+                            continue;
+                        }
+                        let count = touching.entry(pair).or_default();
+                        *count += 1;
+                        assert!(*count < 7, "{:?} and {:?}", one.goal, other.goal);
+                    }
+                }
+            }
         }
-        let gap = both[0].positions[1].distance(both[1].positions[1]);
-        assert!(tick < 30 || gap > 0.4, "{tick}: {gap}");
     }
 }
