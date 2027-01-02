@@ -61,14 +61,14 @@ NODES = {
     "z7300_roof": {**{f"roof_{car}": partial(roof.roof, car=car) for car in CARS}, **{f"underframe_{car}": partial(underframe.underframe, car=car) for car in CARS}},
     "z7300_bogie": {"bogie_m": bogies.bogie, "bogie_r": partial(bogies.bogie, is_motor=False), "wheelset": bogies.wheelset, "wheelset_discs": partial(bogies.wheelset, has_discs=True)},
     "z7300_fittings": {
-        "windscreen": nose.glass, "lenses": nose.lenses, "cab_panes": cab_wall.panes, "cab_inside": cab_view.cab_inside, "crew_room": saloon.crew_room,
+        "windscreen": nose.glass, "lenses": nose.lenses, "cab_panes": cab_wall.panes, "cab_inside": cab_view.cab_inside,
         "wiper_left": partial(nose.wiper, way=1), "wiper_right": partial(nose.wiper, way=-1), "pantograph_base": roof.pantograph_base,
         **{f"pantograph_{name}": build for name, build in PARTS.items()},
         **{f"saloon_{car}": partial(saloon.saloon, car=car) for car in CARS},
         **{f"glass_{car}": partial(saloon.side_glass, car=car) for car in CARS},
         **{f"pane_{car}_{name}_{end}": partial(saloon.door_glass, car=car, which=which, way=way) for car in CARS for way, name in NAMES.items() for which, end in enumerate(("front", "rear"))},
     },
-}  # fmt: skip
+} | saloon.NODES  # fmt: skip
 
 
 def with_level(build):

@@ -39,3 +39,37 @@ APPEARANCES |= {
 # The curtains are red: the surface of this finish is a fabric.
 APPEARANCES["interior_blind"] = ("#9C1B22", 0.0, 0.95)
 OPACITIES |= {"z2_glass": 0.3}
+# Inside, compared with the photos of the Z 9512 at Modane. Baked in the units of saloon_layout.py.
+APPEARANCES |= {
+    "z2i_wall": ("#D9D6CC", 0.0, 0.42),
+    "z2i_carpet": ("#85827D", 0.0, 0.95),
+    "z2i_heater": ("#C2B9A7", 0.0, 0.5),
+    "z2i_header": ("#BDB6A6", 0.0, 0.5),
+    "z2i_ceiling": ("#CBC3B2", 0.0, 0.75),
+    "z2i_joint": ("#8F9294", 0.4, 0.45),
+    "z2i_slats": ("#D2D1CA", 0.1, 0.5),
+    "z2i_aluminium": ("#B5B9BD", 0.5, 0.42),
+    "z2i_steel": ("#B7B5AF", 0.9, 0.36),
+    "z2i_shell": ("#DAD6CA", 0.0, 0.34),
+    "z2i_flap": ("#8F3A26", 0.0, 0.46),
+    "z2i_navy": ("#262468", 0.0, 0.36),
+    "z2i_violet": ("#6966A4", 0.0, 0.95),
+    "z2i_yellow": ("#D2B078", 0.0, 0.95),
+    "z2i_napkin": ("#E4E4E2", 0.0, 0.95),
+    "z2i_curtain": ("#9C161C", 0.0, 0.92),
+    "z2i_table": ("#B4B7BC", 0.0, 0.34),
+    "z2i_studs": ("#A79E8E", 0.0, 0.5),
+    "z2i_lino": ("#7D7A77", 0.0, 0.55),
+    "z2i_tread": ("#8B8B88", 0.7, 0.45),
+    "z2i_rubber": ("#1B1B1C", 0.0, 0.75),
+    "z2i_dark": ("#26262A", 0.0, 0.85),
+    "z2i_seam": ("#6E6A62", 0.0, 0.85),
+    "z2i_plate": ("#AFB1B1", 0.5, 0.48),
+    "z2i_door": ("#8D949B", 0.0, 0.45),
+    "z2i_poster": ("#C9C5B4", 0.0, 0.4),
+    "z2i_map": ("#9FB07A", 0.0, 0.5),
+    "z2i_blue": ("#232C57", 0.0, 0.4),
+    "z2i_red": ("#B3221F", 0.0, 0.4),
+    "z2i_warning": ("#DBA417", 0.0, 0.4),
+    "z2i_green": ("#1D6B47", 0.0, 0.4),
+}

@@ -19,11 +19,13 @@ import numpy as np  # noqa: E402
 from painting_tools import noise, ramp  # noqa: E402
 from weathering import around, box, columns, common, runs_below  # noqa: E402
 
+from assets.cad.z7300 import saloon_layout  # noqa: E402
 from assets.cad.z7300.dimensions import (  # noqa: E402
     BIG_WINDOWS, CAR_LENGTH, DOORS, GRILLE, NARROW, NARROW_WINDOWS, NOSE, PIVOTS, SMALL_RADIUS, WHEEL_RADIUS, WHEELBASE, WINDOW, front, place as place_,
 )  # fmt: skip
 
 UNITS = {"z7300_side_m": (4096, 0.016), "z7300_side_r": (4096, 0.016), "z7300_ends": (4096, 0.016), "z7300_roof": (4096, 0.016), "z7300_bogie": (4096, 0.02)}
+UNITS |= saloon_layout.UNITS
 # Metres from the middle of the train to the origin of each car. The trailer looks to the rear.
 CAR_PLACE = (CAR_LENGTH - NOSE) / 1000
 WIPER = (0.609, (place_(front(3545)) + 42) / 1000, 3.545)
@@ -44,9 +46,10 @@ def nodes():
         at = turned if is_turned else tuple
         body = f"car_{car}"
         sides = [f"{car}_side_{side}_{part}" for side in ("left", "right") for part in range(4)]
-        result[body] = node(*sides, "gangway", f"roof_{car}", f"underframe_{car}", f"glass_{car}", *(["crew_room", "pantograph_base"] if car == "m" else []), is_turned=is_turned, place=(0, CAR_PLACE if is_turned else -CAR_PLACE, 0))
+        result[body] = node(*sides, "gangway", f"roof_{car}", f"underframe_{car}", f"glass_{car}", *(["pantograph_base"] if car == "m" else []), is_turned=is_turned, place=(0, CAR_PLACE if is_turned else -CAR_PLACE, 0))
         result[f"nose_{car}"] = node("nose", "front_gear", f"{car}_plate", f"{car}_cab_wall_left", f"{car}_cab_wall_right", "windscreen", "lenses", "cab_panes", "cab_inside", parent=body, is_turned=is_turned)
         result[f"saloon_{car}"] = node(f"saloon_{car}", parent=body, is_turned=is_turned)
+        result[f"saloon_{car}"]["parts"] += [[part, half_turn != is_turned, at(where)] for part, half_turn, where in saloon_layout.PARTS[car]]
         for side, way in (("left", 1), ("right", -1)):
             result[f"wiper_{car}_{side}"] = node(f"wiper_{side}", parent=f"nose_{car}", is_turned=is_turned, place=at((way * WIPER[0], *WIPER[1:])))
             for which, end in enumerate(("front", "rear")):
@@ -179,7 +182,7 @@ def looks(painting):
             ("Brake dust", "#5A4534", 0.95, 0.0, 0.5, "clouds"), ("Film of dirt", "#2C251F", 0.85, 0.0, 0.5, "film"), ("Dust on the ledges", "#7A6750", 0.97, 0.0, 0.62, "splash"),
             ("Dirt in the hollows", "#120E0B", 0.92, 0.0, 0.94, "hollows"), ("Bare metal", "#7B746B", 0.42, 0.8, 0.4, "bare"), ("Rust", "#6B3A20", 0.92, 0.0, 0.6, "rust"), ("Grease", "#100D0A", 0.3, 0.0, 0.8, "grease"),
         ], gear_dirt),
-    }  # fmt: skip
+    } | saloon_layout.looks(painting)  # fmt: skip
 
 
 def plain_names(path):
