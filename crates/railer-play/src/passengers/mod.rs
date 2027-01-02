@@ -379,7 +379,11 @@ impl Passengers {
             return;
         }
         let wanted = wanted_waiting(ground, around.world.clock_seconds(), self.density);
-        let present = platform.taken.iter().flatten().count();
+        // Those who stand beside a train count too: it may stay there with its doors closed.
+        let queues = self.people.values().filter(
+            |person| matches!(person.goal, Goal::Queue { platform, .. } if platform == index),
+        );
+        let present = platform.taken.iter().flatten().count() + queues.count();
         platform.arrival_count += 1;
         let pause = FILLING_SECONDS / wanted.max(1) as f64;
         let question = [ground.seed(), about::ARRIVAL, platform.arrival_count];
