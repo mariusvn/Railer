@@ -10,7 +10,7 @@ place of `living-line`). Enough to go on after an interruption.
 | Conversion of the persons | Done: `assets/people/build_people.py`, 22 persons, 29 gestures |
 | Skeletal animation in the renderer | Done: `people.rs`, `renderer/people_drawer.rs`, `shaders/people.wgsl`. Seen in the game on a platform |
 | Crowd on the platforms | Done: `railer-play/src/passengers/`. Seen by day and at dusk |
-| Boarding, alighting, seats | Done for the Z 27500: `saloons` in its `vehicle.ron`. Seen with its doors open |
+| Boarding, alighting, seats | Done for the Z 27500, and on the polish branch for the Corail B11tu and A10tu, the Z 7300 and the Z 56300: `saloons` in their `vehicle.ron`. Seen with its doors open |
 | Conversion of the cars | Done: `assets/cars/build_cars.py`, 4 vehicles |
 | Road traffic, level crossings | Done: `railer-play/src/road_traffic/`. Seen on `test_crossing`, with a closed crossing |
 | Polish | On the branch `claude/zen-bohr-ay32cv-polish`: benches, telephones, pairs, late ones, own paces, clothes of other colours. Seen in the game, except a late one who runs |
@@ -58,7 +58,9 @@ To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the model
   cars on the road bridges, and roads wrongly left empty.
 - Nobody waits and no car drives during a test drive of the editor.
 - Passengers have no umbrella in the hand that pulls a suitcase, and luggage is out of sight inside the trains.
-- Trains other than the Z 27500 have no `saloons` yet: people wait beside them.
+- The `saloons` of the Corail coaches, the Z 7300 and the Z 56300 come from their CAD scripts, and were checked on
+  unpainted models made from these scripts, since their real models are not in this environment. Look at them once on the
+  PC. The couchettes have none: nobody can sit under their berths. In the Z 56300, people do not go from one car to the next.
 - Turning on the spot has no animation of its own.
 
 ## Problems met

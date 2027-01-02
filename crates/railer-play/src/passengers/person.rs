@@ -45,6 +45,8 @@ const TALK_SECONDS: f64 = 5.5;
 const COMPANION_RANGE: f64 = 9.0;
 
 /// Of the persons, who wear the clothes of their model.
+/// Metres down for each metre ahead, on the steps of a train.
+const STEP_SLOPE: f64 = 0.9;
 const USUAL_OUTFIT_SHARE: f64 = 0.3;
 /// Of the adults with a rucksack, then with a suitcase.
 const LUGGAGE_SHARES: [f64; 2] = [0.24, 0.13];
@@ -405,7 +407,14 @@ impl Passenger {
         // Nobody walks sideways.
         pace *= (1.0 - turn.abs() / 1.6).clamp(0.15, 1.0);
         let step = (pace * TICK_SECONDS).min(distance);
-        let rise = to_target.y * step / distance;
+        let steady_rise = to_target.y * step / distance;
+        let rise = if self.frame == Frame::World {
+            // Down from a high floor: the steps are at the door, and not all along the platform.
+            let steep = (step * STEP_SLOPE).min(to_target.y.abs());
+            to_target.y.signum() * steep.max(steady_rise.abs())
+        } else {
+            steady_rise
+        };
         self.positions[1] += direction * step + DVec3::Y * rise;
         self.walked[1] += step;
         self.change_gesture(self.walk(), seconds);

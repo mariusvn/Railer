@@ -98,4 +98,38 @@
         (end: Front, node: "lamps_front", headlight_material: "headlight", tail_light_material: "tail_light"),
         (end: Rear, node: "lamps_rear", headlight_material: "headlight", tail_light_material: "tail_light"),
     ],
+    saloons: [
+        // Where the passengers go: the sizes of assets/cad/corail/inside.py. Saves do not depend on this list.
+        (
+            body: 0,
+            doors: [
+                (along: 11.11, half_width: 0.38, threshold: 1.27),
+                (along: -11.11, half_width: 0.38, threshold: 1.27),
+            ],
+            aisle: [
+                (along: 11.11, across: 0, floor: 1.235),
+                (along: -11.11, across: 0, floor: 1.235),
+            ],
+            seat_rows: [
+                (faces: Rear, along: 8.71, floor: 1.235, across: [1.05, 0.53, -1.04]),
+                (faces: Rear, along: 7.725, floor: 1.235, across: [1.05, 0.53, -1.04]),
+                (faces: Rear, along: 6.74, floor: 1.235, across: [1.05, 0.53, -1.04]),
+                (faces: Rear, along: 5.755, floor: 1.235, across: [1.05, 0.53, -1.04]),
+                (faces: Rear, along: 4.77, floor: 1.235, across: [1.05, 0.53, -1.04]),
+                (faces: Rear, along: 3.785, floor: 1.235, across: [1.05, 0.53, -1.04]),
+                (faces: Rear, along: 2.8, floor: 1.235, across: [1.05, 0.53, -1.04]),
+                (faces: Rear, along: 1.815, floor: 1.235, across: [1.05, 0.53, -1.04]),
+                (faces: Rear, along: 0.83, floor: 1.235, across: [1.05, 0.53, -1.04]),
+                (faces: Front, along: -0.83, floor: 1.235, across: [1.05, 0.53, -1.04]),
+                (faces: Front, along: -1.815, floor: 1.235, across: [1.05, 0.53, -1.04]),
+                (faces: Front, along: -2.8, floor: 1.235, across: [1.05, 0.53, -1.04]),
+                (faces: Front, along: -3.785, floor: 1.235, across: [1.05, 0.53, -1.04]),
+                (faces: Front, along: -4.77, floor: 1.235, across: [1.05, 0.53, -1.04]),
+                (faces: Front, along: -5.755, floor: 1.235, across: [1.05, 0.53, -1.04]),
+                (faces: Front, along: -6.74, floor: 1.235, across: [1.05, 0.53, -1.04]),
+                (faces: Front, along: -7.725, floor: 1.235, across: [1.05, 0.53, -1.04]),
+                (faces: Front, along: -8.71, floor: 1.235, across: [1.05, 0.53, -1.04]),
+            ],
+        ),
+    ],
 )

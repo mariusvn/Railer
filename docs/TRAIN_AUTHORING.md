@@ -138,6 +138,7 @@ saloons: [
 - Metres, in the axes of the body: `along` from its middle towards the front, `across` from its axis towards the left, heights from the top of the rails.
 - `threshold` goes from the axis to the closed doors, `aisle` from the front to the rear, with its steps and its ramps.
 - `along` of a row is that of the hips, about 15 cm in front of the back of the seats. `cushion_height` is 0.44 m above the floor of the row unless given.
+- A door less than 1 m wide lets one person through at a time, a wider one two. A saloon without any door keeps its passengers for the whole trip: a car that is only reached from its neighbours. Two floors are two saloons of the same body.
 - Passengers go in when the doors of the side of the platform are open. They never hold the train.
 - Keep the list last in the file, with its `saloons: [` and `],` at the first level: changing it does not make the saves of the players unusable.
 

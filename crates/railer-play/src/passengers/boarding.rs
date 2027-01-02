@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use glam::{DVec2, DVec3, dvec2};
 use railer_sim::format::track::Side;
-use railer_sim::format::vehicle::{Saloon, SeatRow, VehicleEnd};
+use railer_sim::format::vehicle::{Saloon, SaloonDoor, SeatRow, VehicleEnd};
 use railer_sim::track::TrackPose;
 use railer_sim::train::{DoorState, Train, TrainId, VehicleShape};
 
@@ -80,6 +80,7 @@ struct DoorStop {
     key: DoorKey,
     /// On the platform, in its axes.
     place: DVec2,
+    is_narrow: bool,
     /// Seconds at which the next one can go through, for each lane.
     lanes: [f64; 2],
 }
@@ -458,8 +459,10 @@ impl Passengers {
             .iter()
             .filter(|(_, door_side, _)| *door_side == side)
             .filter_map(|(key, _, position)| {
+                let saloon = &train.vehicles[key.vehicle].saloons[key.saloon];
                 Some(DoorStop {
                     key: *key,
+                    is_narrow: is_narrow(&saloon.doors[key.door]),
                     place: door_place(ground, *position)?,
                     lanes: [0.0; 2],
                 })
@@ -650,10 +653,10 @@ impl Passengers {
             && let Some(stop) = &train.stop
         {
             let door = &saloon.doors[key.door];
-            let lane = lane_of(id);
             let across = side_sign(stop.side) * (door.threshold - INNER_DEPTH);
             let floor = aisle_place(saloon, door.along).y;
-            let position = inside(door.along + lane_side(lane) * LANE_OFFSET, across, floor);
+            let along = door.along + lane_offset(id, is_narrow(door));
+            let position = inside(along, across, floor);
             way.push_back(Waypoint::new(frame, position).through(key));
             start = door.along;
         }
@@ -733,7 +736,7 @@ impl Passengers {
         let ground = &self.grounds[stop.platform];
         let saloon = train.saloon(key.vehicle, key.saloon);
         let door = &saloon.doors[key.door];
-        let lane = lane_side(lane_of(id)) * LANE_OFFSET;
+        let lane = lane_offset(id, door_stop.is_narrow);
         let frame = person.frame;
         let floor = aisle_place(saloon, door.along).y;
         let inner = inside(
@@ -978,7 +981,7 @@ impl Passengers {
         let Some(door) = stop.doors.iter().find(|door| door.key == key) else {
             return;
         };
-        let lane = lane_side(lane_of(id)) * LANE_OFFSET;
+        let lane = lane_offset(id, door.is_narrow);
         let position =
             self.grounds[stop.platform].position(dvec2(door.place.x + lane, OUTER_DEPTH));
         if let Some(person) = self.people.get_mut(&id) {
@@ -1001,12 +1004,13 @@ impl Passengers {
             return;
         };
         for door in &mut stop.doors {
+            let is_narrow = door.is_narrow;
             for (lane, free_from) in door.lanes.iter_mut().enumerate() {
                 if seconds < *free_from {
                     continue;
                 }
                 let waits_here = |person: &Passenger| {
-                    lane_of(person.id) == lane
+                    lane_of(person.id, is_narrow) == lane
                         && person
                             .way
                             .front()
@@ -1154,12 +1158,26 @@ fn queue_place(
     best.unwrap_or(dvec2(door.x + side * QUEUE_ALONG[0], QUEUE_ACROSS[0]))
 }
 
-fn lane_of(id: u64) -> usize {
-    pick(&[about::EXIT, id, 1], 2)
+/// Only one person at a time goes through.
+fn is_narrow(door: &SaloonDoor) -> bool {
+    door.half_width < LANE_OFFSET + 0.2
 }
 
-fn lane_side(lane: usize) -> f64 {
-    if lane == 0 { 1.0 } else { -1.0 }
+fn lane_of(id: u64, is_narrow: bool) -> usize {
+    if is_narrow {
+        0
+    } else {
+        pick(&[about::EXIT, id, 1], 2)
+    }
+}
+
+/// From the middle of the door, towards the front.
+fn lane_offset(id: u64, is_narrow: bool) -> f64 {
+    match (is_narrow, lane_of(id, is_narrow)) {
+        (true, _) => 0.0,
+        (false, 0) => LANE_OFFSET,
+        (false, _) => -LANE_OFFSET,
+    }
 }
 
 const _: () = assert!(LANE_SECONDS[0] > TICK_SECONDS);

@@ -1,6 +1,11 @@
 // Persons: their mesh follows their bones. Comes after geometry.wgsl. Must match `PersonRecord` in
 // people_drawer.rs and `SkinnedVertex` in people.rs.
 
+// As in people.rs.
+const HEAD: u32 = 5u;
+const LEFT_HAND: u32 = 9u;
+const RIGHT_HAND: u32 = 13u;
+
 struct PersonRecord {
     // Each column holds one row. To axes parallel to the world, from `cell`.
     transform: mat3x4<f32>,
@@ -96,7 +101,11 @@ fn vertex_person(vertex: PersonVertex) -> MeshFragment {
     fragment.surface_position = vertex.position;
     fragment.surface_normal = vertex.normal;
     let waist_height = person_records[vertex.person].base_color.x;
-    fragment.surface = vec3<u32>(person_records[vertex.person].surface, bitcast<u32>(waist_height), 0u);
+    // Nobody wears gloves or a mask, whatever the colours of the texture look like.
+    let is_bare = (vertex.bones == vec4<u32>(LEFT_HAND)) | (vertex.bones == vec4<u32>(RIGHT_HAND))
+        | (vertex.bones == vec4<u32>(HEAD));
+    let bare = dot(vertex.weights, select(vec4<f32>(0.0), vec4<f32>(1.0), is_bare));
+    fragment.surface = vec3<u32>(person_records[vertex.person].surface, bitcast<u32>(waist_height), bitcast<u32>(bare));
     return fragment;
 }
 
@@ -126,7 +135,8 @@ fn fragment_person(
     }
     var output = mesh_output(fragment, front_facing);
     let uv = fragment.texture_coordinates;
-    let cloth = sample_painted(details_index, uv, dpdx(uv), dpdy(uv)).w;
+    let cloth = sample_painted(details_index, uv, dpdx(uv), dpdy(uv)).w
+        * (1.0 - smoothstep(0.5, 0.8, bitcast<f32>(input.surface.z)));
     let color_index = fragment.texture_index & TEXTURE_PLACE_MASK;
     if sample_base_color(color_index, uv).a < 0.5 {
         discard;
@@ -139,8 +149,7 @@ fn fragment_person(
         let lower = turned_hue(output.base_color.rgb, outfit.z) * outfit.w;
         // Shoes keep their colour.
         let is_shoe = 1.0 - smoothstep(0.11, 0.14, fragment.surface_position.y);
-        let trousers = mix(lower, output.base_color.rgb, is_shoe);
-        let dressed = mix(trousers, upper, is_upper);
+        let dressed = mix(mix(lower, upper, is_upper), output.base_color.rgb, is_shoe);
         output.base_color = vec4<f32>(
             mix(output.base_color.rgb, min(dressed, vec3<f32>(0.85)), cloth),
             output.base_color.a,

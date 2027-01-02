@@ -98,4 +98,42 @@
         (end: Front, node: "lamps_front", headlight_material: "headlight", tail_light_material: "tail_light"),
         (end: Rear, node: "lamps_rear", headlight_material: "headlight", tail_light_material: "tail_light"),
     ],
+    saloons: [
+        // Where the passengers go: the sizes of assets/cad/corail/inside.py. Saves do not depend on this list.
+        (
+            body: 0,
+            doors: [
+                (along: 11.11, half_width: 0.38, threshold: 1.27),
+                (along: -11.11, half_width: 0.38, threshold: 1.27),
+            ],
+            aisle: [
+                (along: 11.11, across: 0, floor: 1.235),
+                (along: -11.11, across: 0, floor: 1.235),
+            ],
+            seat_rows: [
+                (faces: Rear, along: 9.44, floor: 1.235, across: [1.057, 0.552, -0.552, -1.057]),
+                (faces: Rear, along: 8.56, floor: 1.235, across: [1.057, 0.552, -0.552, -1.057]),
+                (faces: Rear, along: 7.68, floor: 1.235, across: [1.057, 0.552, -0.552, -1.057]),
+                (faces: Rear, along: 6.8, floor: 1.235, across: [1.057, 0.552, -0.552, -1.057]),
+                (faces: Rear, along: 5.92, floor: 1.235, across: [1.057, 0.552, -0.552, -1.057]),
+                (faces: Rear, along: 5.04, floor: 1.235, across: [1.057, 0.552, -0.552, -1.057]),
+                (faces: Rear, along: 4.16, floor: 1.235, across: [1.057, 0.552, -0.552, -1.057]),
+                (faces: Rear, along: 3.28, floor: 1.235, across: [1.057, 0.552, -0.552, -1.057]),
+                (faces: Rear, along: 2.4, floor: 1.235, across: [1.057, 0.552, -0.552, -1.057]),
+                (faces: Rear, along: 1.52, floor: 1.235, across: [1.057, 0.552, -0.552, -1.057]),
+                (faces: Rear, along: 0.64, floor: 1.235, across: [1.057, 0.552, -0.552, -1.057]),
+                (faces: Front, along: -0.64, floor: 1.235, across: [1.057, 0.552, -0.552, -1.057]),
+                (faces: Front, along: -1.52, floor: 1.235, across: [1.057, 0.552, -0.552, -1.057]),
+                (faces: Front, along: -2.4, floor: 1.235, across: [1.057, 0.552, -0.552, -1.057]),
+                (faces: Front, along: -3.28, floor: 1.235, across: [1.057, 0.552, -0.552, -1.057]),
+                (faces: Front, along: -4.16, floor: 1.235, across: [1.057, 0.552, -0.552, -1.057]),
+                (faces: Front, along: -5.04, floor: 1.235, across: [1.057, 0.552, -0.552, -1.057]),
+                (faces: Front, along: -5.92, floor: 1.235, across: [1.057, 0.552, -0.552, -1.057]),
+                (faces: Front, along: -6.8, floor: 1.235, across: [1.057, 0.552, -0.552, -1.057]),
+                (faces: Front, along: -7.68, floor: 1.235, across: [1.057, 0.552, -0.552, -1.057]),
+                (faces: Front, along: -8.56, floor: 1.235, across: [1.057, 0.552, -0.552, -1.057]),
+                (faces: Front, along: -9.44, floor: 1.235, across: [1.057, 0.552, -0.552, -1.057]),
+            ],
+        ),
+    ],
 )

@@ -89,7 +89,7 @@ pub struct VehicleFile {
 pub struct Saloon {
     /// In `shape.bodies`, counted from 0.
     pub body: usize,
-    /// There is one on each side.
+    /// There is one on each side. Nobody leaves a saloon without any.
     pub doors: Vec<SaloonDoor>,
     /// The way that passengers walk, from the front to the rear.
     pub aisle: Vec<AislePoint>,
@@ -432,7 +432,6 @@ impl CabWindows {
 impl Saloon {
     fn validate(&self, body_count: usize) -> anyhow::Result<()> {
         ensure!(self.body < body_count, "body: there are {body_count}");
-        ensure!(!self.doors.is_empty(), "doors: expected at least one");
         for door in &self.doors {
             ensure!(door.along.is_finite(), "doors: along: expected a number");
             ensure_positive("doors: half_width", door.half_width)?;

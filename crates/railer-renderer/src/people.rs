@@ -571,7 +571,7 @@ fn add_phone(skeleton: &Skeleton, vertices: &mut Vec<SkinnedVertex>, indices: &m
         for side in [-1.0, 1.0] {
             let mut normal = Vec3::ZERO;
             normal[axis] = side;
-            let (across, along) = (normal.yzx(), normal.zxy());
+            let (across, along) = (normal.zxy() * side, normal.yzx());
             let first = vertices.len() as u32;
             for (u, v) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
                 let corner = (normal + across * u + along * v) * PHONE_SIZE * 0.5;

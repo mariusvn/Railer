@@ -70,7 +70,8 @@ impl LuggageBuilder<'_> {
             for side in [-1.0, 1.0] {
                 let mut outwards = Vec3::ZERO;
                 outwards[axis] = side;
-                let (across, along) = (outwards.yzx(), outwards.zxy());
+                // In this order, a face is seen from outside on both sides of the box.
+                let (across, along) = (outwards.zxy() * side, outwards.yzx());
                 let first = self.vertices.len() as u32;
                 for row in 0..=FACE_STEPS {
                     for column in 0..=FACE_STEPS {
@@ -111,7 +112,7 @@ impl LuggageBuilder<'_> {
         for step in 0..places.len() as u32 - 1 {
             let corner = first + step * 2;
             self.indices
-                .extend([0, 1, 3, 0, 3, 2].map(|offset| corner + offset));
+                .extend([0, 3, 1, 0, 2, 3].map(|offset| corner + offset));
         }
     }
 
@@ -267,6 +268,26 @@ pub(super) fn suitcase_place(hand: Vec3, pulled: f32) -> Mat4 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The renderer turns the normals of the faces that are seen from behind.
+    #[test]
+    fn every_face_is_turned_outwards() {
+        let (mut vertices, mut indices) = (Vec::new(), Vec::new());
+        let mut builder = LuggageBuilder {
+            vertices: &mut vertices,
+            indices: &mut indices,
+            bone: 0,
+        };
+        builder.suitcase();
+        builder.umbrella();
+        builder.band(&[(Vec3::ZERO, Vec3::NEG_Z), (Vec3::Y, Vec3::NEG_Z)], 0.1);
+        for triangle in indices.chunks_exact(3) {
+            let corners = [0, 1, 2].map(|corner| vertices[triangle[corner] as usize]);
+            let [a, b, c] = corners.map(|corner| Vec3::from(corner.position));
+            let normal: Vec3 = corners.iter().map(|corner| Vec3::from(corner.normal)).sum();
+            assert!((b - a).cross(c - a).dot(normal) >= -1e-9, "{a} {b} {c}");
+        }
+    }
 
     #[test]
     fn a_pulled_suitcase_has_its_wheels_on_the_ground_and_its_handle_in_the_hand() {
