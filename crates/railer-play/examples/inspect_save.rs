@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
@@ -94,7 +95,7 @@ fn main() -> anyhow::Result<()> {
     let services = read_file(&route.join("services.ron")).ok();
     simulation.resume(
         saved.simulation,
-        track,
+        Arc::new(track),
         day,
         yard,
         services,

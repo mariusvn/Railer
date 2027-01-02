@@ -26,7 +26,7 @@ use crate::company::Jump;
 pub use crate::company::{LauncherPage, OwnedTrain, ShopOffer, Transition};
 use crate::debug::DebugCommand;
 use crate::driving::{CabFade, LeverMemory, PendingCabChange};
-use crate::loading::{LateTrack, Loading, LoadingError, report_slow_step};
+use crate::loading::{LateModels, Loading, LoadingError, report_slow_step};
 use crate::on_foot::FootAction;
 use crate::photo::{PhotoMode, PhotoValues};
 use railer_editor::Editor;
@@ -184,7 +184,7 @@ pub struct LoadedRoute {
     /// Missing during a test drive: the editor then shows the surroundings, and has their grass.
     pub streaming: Option<Streaming>,
     /// Arrives during the first seconds of the trip.
-    pub late_track: Option<LateTrack>,
+    pub late_models: Option<LateModels>,
 }
 
 /// Those opened with F1, F2, F3 and F5.
@@ -816,9 +816,9 @@ impl GameState {
     pub fn load_whole_view(&mut self, renderer: &mut Renderer) {
         if self.screen != Screen::Loading
             && let Some(route) = &mut self.loaded_route
-            && let Some(track) = route.late_track.take()
+            && let Some(models) = route.late_models.take()
         {
-            while track.receive(renderer) {
+            while models.receive(renderer) {
                 thread::sleep(Duration::from_millis(1));
             }
         }
@@ -850,10 +850,10 @@ impl GameState {
             // A loading screen may have been left before its end.
             streaming.stop_hurrying();
         }
-        if let Some(track) = &route.late_track
-            && !track.receive(renderer)
+        if let Some(models) = &route.late_models
+            && !models.receive(renderer)
         {
-            route.late_track = None;
+            route.late_models = None;
         }
         let viewer = Viewer {
             camera: self.scene.camera.position,
@@ -1426,9 +1426,9 @@ impl GameState {
         if is_ready {
             loading.log_times();
             if let Some(route) = &mut self.loaded_route
-                && route.late_track.is_none()
+                && route.late_models.is_none()
             {
-                route.late_track = Some(loading.into_late_track());
+                route.late_models = Some(loading.into_late_models());
             }
             return false;
         }

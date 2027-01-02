@@ -42,8 +42,8 @@ Why and how: [plan](PLAN.md#network). In this order, the career before the free 
 | Step | State |
 |---|---|
 | N1. Route files cut into squares | Done. `cargo run -p railer-editor --example cut_route -- <route>` cuts a route. The editor still opens all of it, and only writes the files that changed |
-| N2. Track, platforms, signals, objects and buildings follow the player | Next |
-| N3. Simulation on a moving area. Saves and companies made before are lost | To do |
+| N2. Blocks of track follow the camera, as the ground and the buildings do | Done. Same images, and 1.15 GB of graphics memory instead of 1.64 on the line to Port-Bou, without its content packs. To be confirmed by the user with them |
+| N3. Simulation on a moving area, and with it the platforms, the signals and the objects. Saves and companies made before are lost | Next |
 | N4. Career: sleeping trains, contracts, saves, map of the network, with a mockup first | To do |
 | N5. Free drive: the squares of the trip stay loaded, other trains enter and leave at the edge | To do |
 | N6. Editor and content packs by region | To do |

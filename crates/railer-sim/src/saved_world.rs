@@ -2,6 +2,7 @@
 //! the track and the signalling rules it was made with, which the fingerprints tell.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
@@ -72,7 +73,7 @@ impl World {
     /// On the same track, with the same rules. Level crossings come from the scenery: add them, then
     /// call `restore_level_crossings`. Problems that did not prevent it go to `warnings`.
     pub fn from_saved(
-        track: Track,
+        track: impl Into<Arc<Track>>,
         rules: Option<SignallingFile>,
         saved: SavedWorld,
         restore_train: &mut TrainRestorer,

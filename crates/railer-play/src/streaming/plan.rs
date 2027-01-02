@@ -17,7 +17,7 @@ const POINT_SPACING: f64 = 100.0;
 /// Metres that a camera away from the path can move before it needs other tiles.
 const CAMERA_MARGIN: f64 = 1000.0;
 /// Metres from the camera. Farther, the distant tiles cost more memory than they show.
-const DISTANT_LOAD_RADIUS: f64 = 40_000.0;
+pub const DISTANT_LOAD_RADIUS: f64 = 40_000.0;
 /// Beyond the load radius, so that a tile is not loaded and forgotten in turn.
 const DISTANT_FORGET_RADIUS: f64 = 45_000.0;
 

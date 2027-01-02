@@ -13,6 +13,7 @@ use railer_sim::track::Track;
 
 use super::cache::RouteCache;
 use super::plan::horizontal;
+use super::workers::Job;
 use crate::scenery_objects::{LoadedObject, object_instance};
 use railer_renderer::{PlantUploader, PlantedTile, TileUploader, UploadBudget, UploadedTile};
 use railer_scenery::building_mesh::{self, TRACK_POINT_SPACING};
@@ -62,6 +63,14 @@ pub struct TileRequest {
     /// The version that stays in memory for the whole route.
     pub needs_distant: bool,
     pub needs_details: bool,
+}
+
+impl Job for TileRequest {
+    type Key = TileCoordinates;
+
+    fn key(&self) -> TileCoordinates {
+        self.tile
+    }
 }
 
 pub struct TileVersion {

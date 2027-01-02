@@ -11,7 +11,7 @@ use railer_sim::track::{Track, TrackPose};
 pub struct Survey {
     pub file: Arc<TrackFile>,
     /// Without connections: only the shape of each segment counts.
-    pub track: Track,
+    pub track: Arc<Track>,
 }
 
 impl AsRef<Track> for Survey {
@@ -56,7 +56,7 @@ impl Survey {
         })?;
         Ok(Self {
             file: Arc::clone(file),
-            track,
+            track: Arc::new(track),
         })
     }
 

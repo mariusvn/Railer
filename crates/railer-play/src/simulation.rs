@@ -777,7 +777,7 @@ impl Simulation {
     pub fn resume(
         &mut self,
         saved: SavedSimulation,
-        track: Track,
+        track: Arc<Track>,
         day: Option<DayTraffic>,
         yard: Option<YardFile>,
         services: Option<ServicesFile>,

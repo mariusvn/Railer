@@ -2,6 +2,7 @@
 //! place to another behind a black screen.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
@@ -217,7 +218,7 @@ impl GameState {
 
     /// The route of a company is loaded and its save could not be used, or it has none.
     pub(crate) fn start_company_world(&mut self, content: &TripContent) {
-        let mut world = World::new(content.track.clone());
+        let mut world = World::new(Arc::clone(&content.track));
         world.line_voltage_volts = content.route.line_voltage_volts;
         world.start_seconds = content.start_time;
         self.simulation.world = world;
@@ -553,7 +554,7 @@ impl GameState {
                     .and_then(|route| route.streaming.as_ref());
                 // The first frame only asks for it.
                 let is_there = *has_streamed
-                    && streaming.is_none_or(|streaming| streaming.hurried_tile_count() == 0);
+                    && streaming.is_none_or(|streaming| streaming.hurried_count() == 0);
                 *has_streamed = true;
                 if is_there || since.elapsed() >= LONGEST_GROUND_WAIT {
                     // From black, back to the view.

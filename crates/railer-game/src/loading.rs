@@ -30,11 +30,9 @@ use crate::trip_preparation::{
 const TRACK_POINT_SPACING: f64 = 5.0;
 /// Of a frame of the loading screen, for what the preparation gives.
 const TIME_PER_FRAME: Duration = Duration::from_millis(6);
-/// Of a frame of the trip, for the track that is still far away.
-const LATE_TRACK_TIME_PER_FRAME: Duration = Duration::from_millis(1);
+/// Of a frame of the trip, for the models that are still far away.
+const LATE_TIME_PER_FRAME: Duration = Duration::from_millis(1);
 const SLOW_STEP: Duration = Duration::from_millis(12);
-/// Of the progress of the track: the rest is the ground around the start.
-const TRACK_SHARE: f64 = 0.3;
 
 const ROUTE_ERROR: &str = "The route could not be loaded";
 const TRAIN_ERROR: &str = "The train could not be loaded";
@@ -70,7 +68,7 @@ pub struct Loading {
     content: Option<Arc<TripContent>>,
     /// Given to the game with the trip, or when the player leaves while it is complete.
     route: Option<LoadedRoute>,
-    track: ArrivingTrack,
+    has_platforms: bool,
     has_signals: bool,
     has_traffic: bool,
     day_traffic: Option<Box<DayTraffic>>,
@@ -79,15 +77,8 @@ pub struct Loading {
     /// Whether the cab was read, with or without success.
     has_cab: bool,
     /// To know how far the loading is.
-    most_missing_tiles: usize,
-    missing_tiles: usize,
-}
-
-struct ArrivingTrack {
-    /// Missing until they are counted.
-    near_count: Option<usize>,
-    received_near_count: usize,
-    has_platforms: bool,
+    most_missing_count: usize,
+    missing_count: usize,
 }
 
 pub struct LoadingStep {
@@ -191,18 +182,14 @@ impl Loading {
             preparation: Preparation::start(request.clone(), content, known, renderer),
             content: None,
             route,
-            track: ArrivingTrack {
-                near_count: is_route_loaded.then_some(0),
-                received_near_count: 0,
-                has_platforms: is_route_loaded,
-            },
+            has_platforms: is_route_loaded,
             has_signals: false,
             has_traffic: false,
             day_traffic: None,
             are_models_shown: false,
             has_cab: false,
-            most_missing_tiles: 1,
-            missing_tiles: 1,
+            most_missing_count: 1,
+            missing_count: 1,
             request,
             resumed,
             resumed_place,
@@ -220,9 +207,10 @@ impl Loading {
 
     /// When the player leaves before the end: a route that was already loaded stays so.
     pub fn into_complete_route(self) -> Option<LoadedRoute> {
-        let is_complete = self.is_track_ready();
-        let mut route = self.route.filter(|_| is_complete)?;
-        route.late_track.get_or_insert(LateTrack(self.preparation));
+        let mut route = self.route.filter(|_| self.has_platforms)?;
+        route
+            .late_models
+            .get_or_insert(LateModels(self.preparation));
         Some(route)
     }
 
@@ -260,7 +248,7 @@ impl Loading {
         self.show_progress(is_ground_ready);
         let is_ready = is_ground_ready
             && self.train_step.state == LoadingStepState::Loaded
-            && self.is_track_ready()
+            && self.has_platforms
             && self.has_signals
             && self.has_traffic
             && self.are_models_shown;
@@ -279,14 +267,6 @@ impl Loading {
         }
     }
 
-    fn is_track_ready(&self) -> bool {
-        self.track.has_platforms
-            && self
-                .track
-                .near_count
-                .is_some_and(|count| self.track.received_near_count >= count)
-    }
-
     fn receive(
         &mut self,
         state: &mut GameState,
@@ -299,7 +279,7 @@ impl Loading {
                 Ok(Prepared::Failed(error)) => return Err(error),
                 Ok(result) => {
                     let name = result.name();
-                    if !matches!(result, Prepared::TrackPart { .. } | Prepared::Platform(_)) {
+                    if !matches!(result, Prepared::Platform(_)) {
                         log::debug!("{name} after {:.2} s", self.start.elapsed().as_secs_f64());
                     }
                     let start = Instant::now();
@@ -310,7 +290,7 @@ impl Loading {
                 Err(TryRecvError::Disconnected) => {
                     let is_complete = self.content.is_some()
                         && self.route.is_some()
-                        && self.is_track_ready()
+                        && self.has_platforms
                         && self.has_signals
                         && self.has_traffic
                         && self.has_cab;
@@ -380,25 +360,11 @@ impl Loading {
                     .iter()
                     .filter(|files| state.simulation.has_model(files))
                     .count();
+                renderer.reserve_buildings(content.scenery.buildings.len());
                 self.content = Some(content);
             }
-            Prepared::TrackPlan {
-                near_count,
-                building_count,
-            } => {
-                self.track.near_count = Some(near_count);
-                renderer.reserve_buildings(building_count);
-            }
-            Prepared::TrackPart {
-                part,
-                meshes,
-                is_near,
-            } => {
-                renderer.add_track_part(part, meshes);
-                self.track.received_near_count += usize::from(is_near);
-            }
             Prepared::Platform(mesh) => renderer.add_static_mesh(StaticMeshGroup::Track, mesh),
-            Prepared::PlatformsDone => self.track.has_platforms = true,
+            Prepared::PlatformsDone => self.has_platforms = true,
             Prepared::Route(route) => {
                 let PreparedRoute {
                     streaming,
@@ -412,7 +378,7 @@ impl Loading {
                     objects: Vec::new(),
                     furniture,
                     streaming: Some(streaming),
-                    late_track: None,
+                    late_models: None,
                 });
             }
             Prepared::VehicleModel(index, model) => {
@@ -440,8 +406,8 @@ impl Loading {
         }
     }
 
-    /// The ground and the buildings around the place where the trip starts. The others load while the
-    /// train runs. Returns true once they are there.
+    /// The ground, the buildings and the track around the place where the trip starts. The others load
+    /// while the train runs. Returns true once they are there.
     fn load_ground(&mut self, renderer: &mut Renderer) -> bool {
         let (Some(content), Some(route)) = (&self.content, &mut self.route) else {
             return false;
@@ -456,21 +422,14 @@ impl Loading {
         };
         streaming.hurry_for_start(&places);
         streaming.update(&viewer, &mut route.terrain, renderer);
-        self.missing_tiles = streaming.hurried_tile_count();
-        self.most_missing_tiles = self.most_missing_tiles.max(self.missing_tiles);
-        self.missing_tiles == 0
+        self.missing_count = streaming.hurried_count();
+        self.most_missing_count = self.most_missing_count.max(self.missing_count);
+        self.missing_count == 0
     }
 
     fn show_progress(&mut self, is_ground_ready: bool) {
-        let track = &self.track;
-        let track_progress = match track.near_count {
-            Some(0) => 1.0,
-            Some(count) => track.received_near_count.min(count) as f64 / count as f64,
-            None => 0.0,
-        };
-        let ground_progress = 1.0 - self.missing_tiles as f64 / self.most_missing_tiles as f64;
-        let progress = TRACK_SHARE * track_progress + (1.0 - TRACK_SHARE) * ground_progress;
-        let is_track_ready = self.is_track_ready();
+        let progress = 1.0 - self.missing_count as f64 / self.most_missing_count as f64;
+        let is_track_ready = self.has_platforms;
         let step = &mut self.track_step;
         step.loaded_count = (step.total_count as f64 * progress) as usize;
         if is_ground_ready && is_track_ready {
@@ -526,8 +485,7 @@ impl Loading {
             .map(|vehicle| vehicle.file.shape.length)
             .sum();
         let trip = Trip::find(&content.track, &self.request.calls(), train_length)?;
-        // The track that is still far away may be built from the other one.
-        let mut world = World::new(content.track.clone());
+        let mut world = World::new(Arc::clone(&content.track));
         world.line_voltage_volts = content.route.line_voltage_volts;
         world.start_seconds = content.start_time;
         state.simulation.world = world;
@@ -566,7 +524,7 @@ impl Loading {
     ) -> anyhow::Result<()> {
         state.simulation.resume(
             saved.simulation,
-            content.track.clone(),
+            Arc::clone(&content.track),
             self.day_traffic.take().map(|day| *day),
             content.yard.clone(),
             content.traffic.clone(),
@@ -590,21 +548,21 @@ impl Loading {
         Ok(())
     }
 
-    /// Once the trip has started, for `LoadedRoute::late_track`. Nothing when the route was already
+    /// Once the trip has started, for `LoadedRoute::late_models`. Nothing when the route was already
     /// loaded: it may still have its own.
-    pub fn into_late_track(self) -> LateTrack {
-        LateTrack(self.preparation)
+    pub fn into_late_models(self) -> LateModels {
+        LateModels(self.preparation)
     }
 }
 
-/// The parts of the track that are far from the start, and the models that were not sent yet.
-pub struct LateTrack(Preparation);
+/// The models of what is far from the start, which were not sent yet.
+pub struct LateModels(Preparation);
 
-impl LateTrack {
+impl LateModels {
     /// Runs once per frame. Returns false once everything is there.
     pub fn receive(&self, renderer: &mut Renderer) -> bool {
         let start = Instant::now();
-        while start.elapsed() < LATE_TRACK_TIME_PER_FRAME {
+        while start.elapsed() < LATE_TIME_PER_FRAME {
             let result = self.0.next_result();
             // After the result: no model can come once the preparation is over. The first ones are there
             // when the player left before the trip started.
@@ -614,9 +572,6 @@ impl LateTrack {
                 renderer.show_model(model);
             }
             match result {
-                Ok(Prepared::TrackPart { part, meshes, .. }) => {
-                    renderer.add_track_part(part, meshes);
-                }
                 Ok(_) => {}
                 Err(_) if has_model => {}
                 Err(TryRecvError::Empty) => break,

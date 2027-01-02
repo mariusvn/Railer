@@ -230,7 +230,7 @@ impl GameState {
             objects: Vec::new(),
             furniture: PlatformFurniture::default(),
             streaming: None,
-            late_track: None,
+            late_models: None,
         });
         if let Some(editor) = &mut self.editor {
             editor.begin_test(camera);

@@ -3,13 +3,13 @@
 //! elsewhere.
 //!
 //! Tiles are swapped where both versions look the same: the details of the ground only show closer
-//! than `DISTANT_RANGE`, those of the plants than `LOW_PLANT_RANGE`, and they arrive long before. The track itself is not streamed.
-// shortcut: 30 MB of track for each 10 km of a double line. Stream its chunks like the buildings
-// for a route of more than 100 km.
+//! than `DISTANT_RANGE`, those of the plants than `LOW_PLANT_RANGE`, and they arrive long before. The
+//! track is streamed by blocks, as far as the ground.
 
 mod cache;
 mod plan;
 mod tile;
+mod track;
 mod workers;
 
 use std::cell::Cell;
@@ -29,7 +29,7 @@ use railer_scenery::sky_visibility::SkyGrid;
 
 use crate::scenery_objects::{LoadedObject, add_solids_near, place_objects};
 use cache::RouteCache;
-use plan::{horizontal, keeps_distant, needed_tiles, tiles_to_forget};
+use plan::{DISTANT_LOAD_RADIUS, horizontal, keeps_distant, needed_tiles, tiles_to_forget};
 use railer_renderer::scene::ModelInstance;
 use railer_renderer::{
     MeshBatch, PlantUploader, PlantedTile, Renderer, SKY_RANGE, StaticMeshGroup, TileUploader,
@@ -41,11 +41,13 @@ use railer_scenery::terrain::{
     DISTANT_RANGE, DisplayedTile, EarthworkSlopes, GroundTrack, Terrain, TerrainLayers,
     TerrainSource, TileCoordinates, terrain_directory,
 };
+use railer_scenery::track_mesh::TrackBlocks;
 use railer_scenery::vegetation::{GrassField, Obstacles, Planter};
 use tile::{
     TileRequest, TileSource, TileVersion, add_walls_near, list_tunnel_points, paved_outline,
 };
 pub use tile::{buildings_around, share_buildings};
+use track::TrackStream;
 use workers::Workers;
 
 /// Metres to go. Closer, a needed tile is loaded even over the budget.
@@ -56,11 +58,23 @@ const PLAN_INTERVAL: Duration = Duration::from_millis(100);
 const START_RANGES: Ranges = Ranges {
     details: 200.0,
     everything: 1200.0,
+    track: 4000.0,
+};
+/// The same after a jump of the camera, which may look far along the track.
+const JUMP_RANGES: Ranges = Ranges {
+    track: 12_000.0,
+    ..START_RANGES
 };
 /// Until the tiles are there up to this distance, more threads work.
 const SETTLED_RANGES: Ranges = Ranges {
     details: DISTANT_RANGE,
     everything: 4000.0,
+    track: 0.0,
+};
+/// For an image that must not show anything missing.
+const WHOLE_RANGES: Ranges = Ranges {
+    track: DISTANT_LOAD_RADIUS,
+    ..SETTLED_RANGES
 };
 /// Of a frame of the loading screen, which stays alive meanwhile.
 const HURRIED_TIME_PER_FRAME: Duration = Duration::from_millis(8);
@@ -75,6 +89,7 @@ struct Ranges {
     details: f64,
     /// Of at least the distant ones.
     everything: f64,
+    track: f64,
 }
 
 /// Everything within these ranges of at least one place is waited for.
@@ -86,11 +101,16 @@ struct Hurry {
 }
 
 impl Hurry {
-    fn distance_to(&self, tile: TileCoordinates) -> f64 {
+    /// Of the nearest place, from what `distance` gives for each one.
+    fn distance_to(&self, distance: impl Fn(DVec2) -> f64) -> f64 {
         self.places
             .iter()
-            .map(|place| tile.distance_to(*place))
+            .map(|place| distance(*place))
             .fold(f64::INFINITY, f64::min)
+    }
+
+    fn distance_to_tile(&self, tile: TileCoordinates) -> f64 {
+        self.distance_to(|place| tile.distance_to(place))
     }
 }
 
@@ -125,9 +145,22 @@ pub struct TileUploaders {
     plants: PlantUploader,
 }
 
+/// What the surroundings are made from.
+pub struct StreamedRoute<'a> {
+    pub name: &'a str,
+    pub file: &'a TrackFile,
+    pub track: &'a Track,
+    pub scenery: &'a SceneryFile,
+    pub objects: Vec<LoadedObject>,
+    /// Of its signals.
+    pub sight_lines: &'a [SightLine],
+    pub blocks: TrackBlocks,
+}
+
 pub struct Streaming {
     source: Arc<TileSource>,
-    workers: Workers,
+    workers: Workers<TileRequest, Vec<TileVersion>>,
+    track: TrackStream,
     tiles: BTreeMap<TileCoordinates, StreamedTile>,
     arriving: VecDeque<ArrivingVersion>,
     grass_field: GrassField,
@@ -151,6 +184,9 @@ pub struct StreamingFigures {
     pub late_tiles: usize,
     pub late_tiles_since_start: usize,
     pub failed_tiles: usize,
+    /// Of about 1 km each.
+    pub track_blocks: usize,
+    pub track_blocks_loaded: usize,
     pub sent_megabytes: f64,
     pub detailed_megabytes: f64,
     /// On the thread of the frames, since the last time it was read.
@@ -167,18 +203,19 @@ impl TileUploaders {
 }
 
 impl Streaming {
-    /// Slow for a long route. Any thread can do it. `sight_lines` are those of its signals.
-    pub fn new(
-        route: &str,
-        file: &TrackFile,
-        track: &Track,
-        scenery: &SceneryFile,
-        objects: Vec<LoadedObject>,
-        sight_lines: &[SightLine],
-        uploaders: TileUploaders,
-    ) -> anyhow::Result<Self> {
+    /// Slow for a long route. Any thread can do it.
+    pub fn new(route: StreamedRoute<'_>, uploaders: TileUploaders) -> anyhow::Result<Self> {
+        let StreamedRoute {
+            name,
+            file,
+            track,
+            scenery,
+            objects,
+            sight_lines,
+            blocks,
+        } = route;
         let ground_track = GroundTrack::new(file, track, EarthworkSlopes::default());
-        let mut terrain = TerrainSource::open(terrain_directory(route), &ground_track)?;
+        let mut terrain = TerrainSource::open(terrain_directory(name), &ground_track)?;
         terrain.pave_structures(objects.iter().filter_map(paved_outline));
         let tiles = terrain
             .tiles()
@@ -197,14 +234,18 @@ impl Streaming {
             buildings: share_buildings(&scenery.buildings),
             planter,
             objects,
-            cache: RouteCache::new(route),
+            cache: RouteCache::new(name),
             uploader: uploaders.ground,
             plant_uploader: uploaders.plants,
             budget: Arc::new(UploadBudget::new()),
         });
         Ok(Self {
-            workers: Workers::start(&source),
+            workers: {
+                let source = Arc::clone(&source);
+                Workers::start(move |request| source.prepare(request))
+            },
             source,
+            track: TrackStream::new(blocks),
             tiles,
             arriving: VecDeque::new(),
             grass_field: GrassField::default(),
@@ -231,6 +272,7 @@ impl Streaming {
             self.last_plan = None;
             self.source.budget.set_unlimited(true);
             self.workers.set_hurried(true);
+            self.track.set_hurried(true);
         }
     }
 
@@ -242,11 +284,11 @@ impl Streaming {
         }
     }
 
-    /// Tiles still to come before the end of the hurry.
-    pub fn hurried_tile_count(&self) -> usize {
-        self.hurry
-            .as_ref()
-            .map_or(0, |hurry| self.missing_count(hurry))
+    /// Tiles and blocks of track still to come before the end of the hurry.
+    pub fn hurried_count(&self) -> usize {
+        self.hurry.as_ref().map_or(0, |hurry| {
+            self.missing_count(hurry) + self.track.missing_count(hurry)
+        })
     }
 
     /// Runs once per frame. Returns true when the ground changed somewhere.
@@ -260,16 +302,21 @@ impl Streaming {
         self.source.budget.begin_frame();
         self.receive(renderer);
         let has_ground_changed = self.show_arriving(terrain, renderer);
+        let hurried_time = self.hurry.is_some().then_some(HURRIED_TIME_PER_FRAME);
+        self.track.show_arriving(hurried_time, renderer);
         let is_plan_old = self
             .last_plan
             .is_none_or(|last_plan| last_plan.elapsed() > PLAN_INTERVAL);
         if is_plan_old {
             self.last_plan = Some(start);
             let is_settled = self.is_settled(viewer.camera);
-            self.workers
-                .set_hurried(self.hurry.is_some() || !is_settled);
+            let is_hurried = self.hurry.is_some() || !is_settled;
+            self.workers.set_hurried(is_hurried);
+            self.track.set_hurried(is_hurried);
             self.has_settled |= is_settled;
             self.plan(viewer, terrain, renderer);
+            let camera = horizontal(viewer.camera);
+            self.track.plan(camera, self.hurry.as_ref(), renderer);
         }
         if self.hurry.is_some() {
             renderer.flush_uploads();
@@ -290,14 +337,10 @@ impl Streaming {
         terrain: &mut Terrain,
         renderer: &mut Renderer,
     ) -> bool {
-        let ranges = if is_whole {
-            SETTLED_RANGES
-        } else {
-            START_RANGES
-        };
+        let ranges = if is_whole { WHOLE_RANGES } else { JUMP_RANGES };
         self.hurry(&[viewer.camera], ranges);
-        let is_loading = self.hurried_tile_count() > 0;
-        while self.hurried_tile_count() > 0 {
+        let is_loading = self.hurried_count() > 0;
+        while self.hurried_count() > 0 {
             if !self.update(viewer, terrain, renderer) {
                 thread::sleep(Duration::from_millis(1));
             }
@@ -320,7 +363,7 @@ impl Streaming {
         self.tiles
             .iter()
             .filter(|(tile, state)| {
-                let distance = hurry.distance_to(**tile);
+                let distance = hurry.distance_to_tile(**tile);
                 !state.has_failed
                     && ((distance < hurry.ranges.everything && state.distant.is_none())
                         || (distance < hurry.ranges.details && state.details.is_none()))
@@ -399,6 +442,8 @@ impl Streaming {
             late_tiles: count(|tile| tile.is_late),
             late_tiles_since_start: self.late_tile_count,
             failed_tiles: count(|tile| tile.has_failed),
+            track_blocks: self.track.count(),
+            track_blocks_loaded: self.track.shown_count(),
             sent_megabytes: megabytes(self.source.budget.sent_bytes() + self.sent_mesh_bytes),
             detailed_megabytes: megabytes(self.detail_bytes()),
             longest_update_ms: self.longest_update.take().as_secs_f64() * 1000.0,
@@ -417,9 +462,8 @@ impl Streaming {
     }
 
     fn receive(&mut self, renderer: &mut Renderer) {
-        while let Some(prepared) = self.workers.take_ready() {
-            let tile = prepared.tile;
-            match prepared.versions {
+        while let Some((tile, versions)) = self.workers.take_ready() {
+            match versions {
                 Ok(versions) => {
                     for version in versions {
                         let batch = MeshBatch {
@@ -585,20 +629,20 @@ impl Streaming {
         // a hurry.
         let arriving_tiles: BTreeSet<TileCoordinates> =
             self.arriving.iter().map(|arriving| arriving.tile).collect();
-        let far_tiles: Vec<TileCoordinates> =
-            self.tiles
-                .iter()
-                .filter(|(tile, state)| {
-                    (state.distant.is_some() || state.details.is_some())
-                        && !keeps_distant(true, tile.distance_to(camera))
-                        && !needed.contains_key(*tile)
-                        && !arriving_tiles.contains(*tile)
-                        && !self.hurry.as_ref().is_some_and(|hurry| {
-                            hurry.distance_to(**tile) < hurry.ranges.everything
-                        })
-                })
-                .map(|(tile, _)| *tile)
-                .collect();
+        let far_tiles: Vec<TileCoordinates> = self
+            .tiles
+            .iter()
+            .filter(|(tile, state)| {
+                (state.distant.is_some() || state.details.is_some())
+                    && !keeps_distant(true, tile.distance_to(camera))
+                    && !needed.contains_key(*tile)
+                    && !arriving_tiles.contains(*tile)
+                    && !self.hurry.as_ref().is_some_and(|hurry| {
+                        hurry.distance_to_tile(**tile) < hurry.ranges.everything
+                    })
+            })
+            .map(|(tile, _)| *tile)
+            .collect();
         for tile in far_tiles {
             self.forget_tile(tile, terrain, renderer);
         }
@@ -621,7 +665,10 @@ impl Streaming {
             }
             state.is_late = is_late;
 
-            let hurried_distance = self.hurry.as_ref().map(|hurry| hurry.distance_to(*tile));
+            let hurried_distance = self
+                .hurry
+                .as_ref()
+                .map(|hurry| hurry.distance_to_tile(*tile));
             // Whatever the budget, the game waits for them.
             let needs_details = state.details.is_none()
                 && match (&self.hurry, hurried_distance) {

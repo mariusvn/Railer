@@ -8,7 +8,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
-use anyhow::Context;
+use anyhow::{Context, anyhow};
 use glam::{DVec2, DVec3};
 use railer_editor::{RouteFolders, finish_interrupted_save};
 use railer_play::catalogue::load_consist_vehicles;
@@ -21,18 +21,18 @@ use railer_play::simulation::{
     LoadedModel, LoadedVehicle, UNKNOWN_MAXIMUM_SPEED, VehicleFiles, ensure_content_name,
     load_track, maximum_speed, read_vehicle_model,
 };
-use railer_play::streaming::{Streaming, TileUploaders};
+use railer_play::streaming::{StreamedRoute, Streaming, TileUploaders};
 use railer_play::train_modules;
 use railer_play::trip_request::{TripRequest, parse_clock_time};
 use railer_play::yard_signs;
 use railer_renderer::scene::ModelId;
 use railer_renderer::{ModelData, ModelSink, ModelUploader, Renderer, UploadedModel};
-use railer_scenery::mesh::{PreparedMesh, TrackPart};
+use railer_scenery::mesh::PreparedMesh;
 use railer_scenery::platform_mesh::{TrackChords, build_platform_meshes};
 use railer_scenery::processor_cores::{give_way, map_in_parallel};
 use railer_scenery::signal_placement::{SightLine, place_signals};
 use railer_scenery::terrain::TerrainLayers;
-use railer_scenery::track_mesh::{TrackBlocks, TrackMeshes};
+use railer_scenery::track_mesh::TrackBlocks;
 use railer_sim::day_traffic::{ConsistSize, DayTraffic, SavedDay};
 use railer_sim::format::read_file;
 use railer_sim::format::route::RouteFile;
@@ -48,16 +48,15 @@ use railer_sim::train::{DrivenBy, Start, TrainId};
 use crate::cab::Cab;
 use crate::loading::track_points;
 
-/// Metres of track around the start without which the trip cannot begin. The rest arrives behind it.
-const START_TRACK_RANGE: f64 = 4000.0;
-/// The same for the models of the objects, such as the stations.
+/// Metres around the start within which the models of the objects, such as the stations, must be there.
+/// The others arrive behind it.
 const START_MODELS_RANGE: f64 = 3000.0;
 
 /// What a trip is made from, once its files are read.
 pub struct TripContent {
     pub route: RouteFile,
-    pub track_file: TrackFile,
-    pub track: Track,
+    pub track_file: Arc<TrackFile>,
+    pub track: Arc<Track>,
     /// Without what the terrain layers clear.
     pub scenery: SceneryFile,
     pub train_name: String,
@@ -108,17 +107,6 @@ pub enum Prepared {
     },
     /// Always before the next ones.
     Content(Arc<TripContent>),
-    /// How much of the track the start waits for, then all of it.
-    TrackPlan {
-        near_count: usize,
-        building_count: usize,
-    },
-    TrackPart {
-        part: TrackPart,
-        meshes: TrackMeshes,
-        /// The start waits for it.
-        is_near: bool,
-    },
     Platform(PreparedMesh),
     PlatformsDone,
     Route(Box<PreparedRoute>),
@@ -138,8 +126,6 @@ impl Prepared {
         match self {
             Self::RouteFiles { .. } => "track read",
             Self::Content(_) => "files read",
-            Self::TrackPlan { .. } => "track planned",
-            Self::TrackPart { .. } => "part of the track built",
             Self::Platform(_) => "part of a platform built",
             Self::PlatformsDone => "platforms built",
             Self::Route(_) => "route prepared",
@@ -338,12 +324,7 @@ fn prepare(
             return Ok(());
         }
         let chords = Arc::new(TrackChords::new(&content.track));
-        let track_sight_lines = sight_lines.clone();
         let content = &content;
-        scope.spawn(move || {
-            give_way();
-            prepare_track(content, track_sight_lines, results);
-        });
         let platform_chords = Arc::clone(&chords);
         scope.spawn(move || {
             give_way();
@@ -461,8 +442,8 @@ fn read_files(
     };
     Ok(TripContent {
         route,
-        track_file,
-        track,
+        track_file: Arc::new(track_file),
+        track: Arc::new(track),
         scenery,
         train_name,
         vehicles,
@@ -683,29 +664,6 @@ fn prepare_cab(
     .ok()
 }
 
-fn prepare_track(content: &TripContent, sight_lines: Vec<SightLine>, results: &Sender<Prepared>) {
-    let TripContent {
-        track_file,
-        track,
-        scenery,
-        ..
-    } = content;
-    let [origin, ..] = content.start_places;
-    let blocks = TrackBlocks::new(track_file, track, scenery, sight_lines, origin);
-    let _ = results.send(Prepared::TrackPlan {
-        near_count: blocks.count_within(START_TRACK_RANGE),
-        building_count: scenery.buildings.len(),
-    });
-    blocks.build(|part, distance, meshes| {
-        let result = Prepared::TrackPart {
-            part,
-            meshes,
-            is_near: distance < START_TRACK_RANGE,
-        };
-        results.send(result).is_ok()
-    });
-}
-
 fn prepare_route(
     request: &TripRequest,
     content: &TripContent,
@@ -741,6 +699,11 @@ fn prepare_route(
     shapes.load_objects(&all_objects, far_models);
     let objects = load_objects(scenery, &mut shapes, &mut models.clone());
     thread::scope(|scope| {
+        let blocks = scope.spawn(|| {
+            give_way();
+            let (file, track) = (Arc::clone(track_file), Arc::clone(track));
+            TrackBlocks::new(file, track, scenery, sight_lines.to_vec())
+        });
         let furniture = scope.spawn(|| {
             give_way();
             let mut shapes = shapes.clone();
@@ -755,15 +718,19 @@ fn prepare_route(
             furniture
         });
         let points = scope.spawn(|| track_points(track));
-        let streaming = Streaming::new(
-            &request.route,
-            track_file,
+        let blocks = blocks
+            .join()
+            .map_err(|_| anyhow!("the preparation of the track stopped"))?;
+        let route = StreamedRoute {
+            name: &request.route,
+            file: track_file,
             track,
             scenery,
             objects,
             sight_lines,
-            uploaders,
-        )?;
+            blocks,
+        };
+        let streaming = Streaming::new(route, uploaders)?;
         Ok(PreparedRoute {
             streaming,
             furniture: furniture.join().unwrap_or_default(),

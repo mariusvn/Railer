@@ -482,7 +482,7 @@ impl Prepared {
             .collect();
         let same_track =
             old.filter(|old| Arc::ptr_eq(&old.version.survey.file, &version.survey.file));
-        let builder = TrackBuilder::new(&survey.file, track, scenery);
+        let builder = TrackBuilder::new(Arc::clone(&survey.file), Arc::clone(track), scenery);
         let known_supports = same_track.filter(|old| old.level_crossings == level_crossings);
         let mut placement = None;
         let (chords, signal_feet) = match same_track {
@@ -597,7 +597,8 @@ impl Prepared {
         let track = &survey.track;
         match part {
             TrackPart::Segment { segment, block } => {
-                let builder = TrackBuilder::new(&survey.file, track, scenery);
+                let builder =
+                    TrackBuilder::new(Arc::clone(&survey.file), Arc::clone(track), scenery);
                 let meshes = self
                     .supports
                     .get(&segment)
@@ -829,18 +830,16 @@ mod tests {
         let survey = &before.survey;
         let sight_lines = place_signals(&survey.track).sight_lines;
         let blocks = TrackBlocks::new(
-            &survey.file,
-            &survey.track,
+            Arc::clone(&survey.file),
+            Arc::clone(&survey.track),
             &before.scenery,
             sight_lines,
-            DVec3::ZERO,
         );
-        assert_eq!(blocks.count(), 5);
-        blocks.build(|part, _, meshes| {
-            let built = first.build(part).0;
-            assert_eq!(fingerprint(&built), fingerprint(&meshes), "{part:?}");
-            true
-        });
+        assert_eq!(blocks.blocks().count(), 5);
+        for (part, _) in blocks.blocks() {
+            let (built, same) = (first.build(part).0, blocks.build(part));
+            assert_eq!(fingerprint(&built), fingerprint(&same), "{part:?}");
+        }
 
         let mut far = scenery.clone();
         let mut building = far.buildings[0].as_ref().clone();

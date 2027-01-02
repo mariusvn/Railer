@@ -107,19 +107,21 @@ pub struct World {
 
 impl World {
     /// Signals show nothing, and no switch moves.
-    pub fn new(track: Track) -> Self {
+    pub fn new(track: impl Into<Arc<Track>>) -> Self {
+        let track = track.into();
         let signalling = Signalling::new(&track, None);
         Self::with(track, signalling)
     }
 
-    pub fn with_signalling(track: Track, rules: SignallingFile) -> Self {
+    pub fn with_signalling(track: impl Into<Arc<Track>>, rules: SignallingFile) -> Self {
+        let track = track.into();
         let signalling = Signalling::new(&track, Some(rules));
         Self::with(track, signalling)
     }
 
-    fn with(track: Track, signalling: Signalling) -> Self {
+    fn with(track: Arc<Track>, signalling: Signalling) -> Self {
         Self {
-            track: Arc::new(track),
+            track,
             signalling,
             level_crossings: Vec::new(),
             saved_crossings: Vec::new(),

@@ -1,4 +1,4 @@
-//! The threads that prepare tiles, the most urgent ones first.
+//! The threads that prepare tiles or blocks of track, the most urgent ones first.
 
 use std::collections::BTreeSet;
 use std::panic::{self, AssertUnwindSafe};
@@ -7,47 +7,49 @@ use std::thread;
 
 use anyhow::anyhow;
 
-use super::tile::{TileRequest, TileSource, TileVersion};
 use railer_scenery::processor_cores::{give_way, loading_thread_count};
-use railer_scenery::terrain::{TileCoordinates, stay_on_one_core};
+use railer_scenery::terrain::stay_on_one_core;
 
 /// While driving. Each one prepares several tiles per second, and 400 km/h needs one every 3 seconds.
 const DRIVING_THREADS: usize = 3;
 
-pub struct PreparedTile {
-    pub tile: TileCoordinates,
-    pub versions: anyhow::Result<Vec<TileVersion>>,
+/// Something to prepare.
+pub trait Job: Copy + Send + 'static {
+    type Key: Copy + Ord + Send;
+
+    /// Two jobs with the same key are never done at the same time.
+    fn key(&self) -> Self::Key;
 }
 
-struct Queue {
+struct Queue<J: Job> {
     /// The most urgent one is the last.
-    requests: Vec<TileRequest>,
+    requests: Vec<J>,
     /// Until `take_ready` returns them.
-    in_progress: BTreeSet<TileCoordinates>,
+    in_progress: BTreeSet<J::Key>,
     active_count: usize,
     largest_active_count: usize,
     is_closed: bool,
 }
 
-struct SharedQueue {
-    queue: Mutex<Queue>,
+struct SharedQueue<J: Job> {
+    queue: Mutex<Queue<J>>,
     changed: Condvar,
 }
 
 /// Threads stop by themselves when this is dropped.
-pub struct Workers {
-    shared: Arc<SharedQueue>,
+pub struct Workers<J: Job, P> {
+    shared: Arc<SharedQueue<J>>,
     thread_count: usize,
-    prepared: mpsc::Receiver<PreparedTile>,
+    prepared: mpsc::Receiver<(J::Key, anyhow::Result<P>)>,
 }
 
-impl SharedQueue {
-    fn queue(&self) -> MutexGuard<'_, Queue> {
+impl<J: Job> SharedQueue<J> {
+    fn queue(&self) -> MutexGuard<'_, Queue<J>> {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Waits for something to do. Returns nothing once the queue is closed.
-    fn next(&self) -> Option<TileRequest> {
+    fn next(&self) -> Option<J> {
         let mut queue = self
             .changed
             .wait_while(self.queue(), |queue| {
@@ -61,7 +63,7 @@ impl SharedQueue {
         }
         let request = queue.requests.pop()?;
         queue.active_count += 1;
-        queue.in_progress.insert(request.tile);
+        queue.in_progress.insert(request.key());
         Some(request)
     }
 
@@ -71,8 +73,9 @@ impl SharedQueue {
     }
 }
 
-impl Workers {
-    pub fn start(source: &Arc<TileSource>) -> Self {
+impl<J: Job, P: Send + 'static> Workers<J, P> {
+    pub fn start(prepare: impl Fn(J) -> anyhow::Result<P> + Send + Sync + 'static) -> Self {
+        let prepare = Arc::new(prepare);
         let thread_count = loading_thread_count();
         let shared = Arc::new(SharedQueue {
             queue: Mutex::new(Queue {
@@ -86,22 +89,17 @@ impl Workers {
         });
         let (sender, prepared) = mpsc::channel();
         for _ in 0..thread_count {
-            let (shared, source, sender) =
-                (Arc::clone(&shared), Arc::clone(source), sender.clone());
+            let (shared, prepare, sender) =
+                (Arc::clone(&shared), Arc::clone(&prepare), sender.clone());
             thread::spawn(move || {
                 give_way();
                 stay_on_one_core();
                 while let Some(request) = shared.next() {
-                    // The game would wait forever for a tile whose thread is gone.
-                    let versions =
-                        panic::catch_unwind(AssertUnwindSafe(|| source.prepare(request)))
-                            .unwrap_or_else(|_| Err(anyhow!("its preparation stopped")));
+                    // The game would wait forever for something whose thread is gone.
+                    let prepared = panic::catch_unwind(AssertUnwindSafe(|| prepare(request)))
+                        .unwrap_or_else(|_| Err(anyhow!("its preparation stopped")));
                     shared.finish();
-                    let prepared = PreparedTile {
-                        tile: request.tile,
-                        versions,
-                    };
-                    if sender.send(prepared).is_err() {
+                    if sender.send((request.key(), prepared)).is_err() {
                         break;
                     }
                 }
@@ -129,10 +127,10 @@ impl Workers {
 
     /// Replaces the requests that no thread has started. Those in progress are left out. The first
     /// one is the most urgent.
-    pub fn request(&self, mut requests: Vec<TileRequest>) {
+    pub fn request(&self, mut requests: Vec<J>) {
         requests.reverse();
         let mut queue = self.shared.queue();
-        requests.retain(|request| !queue.in_progress.contains(&request.tile));
+        requests.retain(|request| !queue.in_progress.contains(&request.key()));
         queue.requests = requests;
         drop(queue);
         self.shared.changed.notify_all();
@@ -144,14 +142,14 @@ impl Workers {
         queue.requests.len() + queue.in_progress.len()
     }
 
-    pub fn take_ready(&self) -> Option<PreparedTile> {
-        let prepared = self.prepared.try_recv().ok()?;
-        self.shared.queue().in_progress.remove(&prepared.tile);
-        Some(prepared)
+    pub fn take_ready(&self) -> Option<(J::Key, anyhow::Result<P>)> {
+        let (key, prepared) = self.prepared.try_recv().ok()?;
+        self.shared.queue().in_progress.remove(&key);
+        Some((key, prepared))
     }
 }
 
-impl Drop for Workers {
+impl<J: Job, P> Drop for Workers<J, P> {
     fn drop(&mut self) {
         self.shared.queue().is_closed = true;
         self.shared.changed.notify_all();
