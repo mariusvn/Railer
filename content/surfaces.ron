@@ -414,6 +414,11 @@
         "cc6500_bogie_painted": (surface: "dusty_paint", size_metres: 0.6, relief: 1.1, color: 0.6),
         // Corail coaches
         "corail_saloon_body_painted": (surface: "old_paint", size_metres: 0.55, relief: 0.4, color: 0.3),
+        "interior_corail_saloon_cloth_painted": (surface: "seat_fabric", size_metres: 0.1, relief: 0.8, color: 0.3),
+        "interior_corail_saloon_hard_painted": (surface: "smooth_plastic", size_metres: 0.25, relief: 0.2, color: 0.1),
+        "interior_corail_saloon_floor_painted": (surface: "rubber", size_metres: 0.25, relief: 0.6, color: 0.5),
+        "interior_corail_couchette_cloth_painted": (surface: "leather", size_metres: 0.25, relief: 0.4, color: 0.2),
+        "interior_corail_couchette_hard_painted": (surface: "smooth_plastic", size_metres: 0.25, relief: 0.2, color: 0.1),
         "corail_couchette_body_painted": (surface: "old_paint", size_metres: 0.55, relief: 0.4, color: 0.3),
         "corail_ends_painted": (surface: "old_paint", size_metres: 0.5, relief: 0.8, color: 0.5),
         "corail_bogie_painted": (surface: "dusty_paint", size_metres: 0.6, relief: 1.1, color: 0.6),
