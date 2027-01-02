@@ -185,7 +185,7 @@ def back_to_start(values, name):
 
 
 def write_animations(path, files, longest_seconds):
-    """`root` holds how far the person walks: the other bones stay over the same place."""
+    """`root` holds how far the person walks. The hips go forward with it: the game takes this away."""
     glb = Glb(COPYRIGHT)
     document = glb.document
     document["animations"] = []

@@ -118,6 +118,42 @@ impl Stage {
             .collect()
     }
 
+    /// In the world.
+    fn place_of(&self, person: &Passenger) -> DVec3 {
+        let place = person.positions[1];
+        match person.frame {
+            Frame::World => place,
+            Frame::Body { vehicle, body, .. } => {
+                let pose = self.passengers.poses[&(TRAIN, vehicle)][body];
+                pose.position + pose.orientation * place
+            }
+        }
+    }
+
+    /// Nobody may be there beside a door.
+    fn is_in_side_of_train(&self, place: DVec3) -> bool {
+        let train = &self.passengers.trains[&TRAIN];
+        self.passengers.poses.iter().any(|((_, vehicle), bodies)| {
+            train.saloons_of(*vehicle).iter().any(|saloon| {
+                let pose = bodies[saloon.body];
+                let local = pose.orientation.inverse() * (place - pose.position);
+                let aisle = &saloon.aisle;
+                let is_beside = (aisle[aisle.len() - 1].along..aisle[0].along).contains(&local.z);
+                let threshold = saloon.doors[0].threshold;
+                let is_in_side = (threshold - 0.1..threshold + 0.25).contains(&local.x.abs());
+                if !is_beside || !is_in_side {
+                    return false;
+                }
+                let mut doors = saloon.doors.iter();
+                assert!(
+                    doors.any(|door| (door.along - local.z).abs() < door.half_width - 0.2),
+                    "in the side of the train at {local}"
+                );
+                true
+            })
+        })
+    }
+
     /// Nobody holds two seats or a seat that is not theirs.
     fn check_seats(&self) {
         // Before their first tick, they have not seen the train yet.
@@ -265,6 +301,7 @@ fn children_wave_once_at_each_train() {
             seconds,
             others: &[],
             ground: None,
+            pose: None,
             moving_trains: &[[front, front - DVec3::Z * 400.0]],
         });
         let waves = child.pose(seconds, 1.0).now.gesture == Gesture::Wave;
@@ -305,4 +342,53 @@ fn nobody_walks_inside_another() {
             }
         }
     }
+}
+
+/// What the eye sees on a platform while a train empties and fills: nobody jumps, trembles, stands in someone
+/// else or goes through the side of the train.
+#[test]
+fn a_crowd_walks_smoothly() {
+    let mut stage = Stage::new();
+    stage.passengers.density = 3.0;
+    let mut walked = 0.0;
+    let mut reversals = 0;
+    let mut overlaps = 0;
+    let mut in_doors = 0;
+    let mut last_turns: BTreeMap<u64, f64> = BTreeMap::new();
+    for _ in 0..3 {
+        for (is_open, seconds) in [(false, 20.0), (true, 45.0), (false, 15.0)] {
+            stage.move_doors(is_open);
+            stage.run(seconds, |stage| {
+                let mut places = Vec::new();
+                for person in stage.passengers.people.values() {
+                    let [before, now] = person.positions.map(plan);
+                    let step = now.distance(before);
+                    assert!(step < 0.36, "{step} m: {:?}", person.goal);
+                    if step > 0.03 {
+                        walked += step;
+                        let turn = turn_between(person.headings[0], person.headings[1]);
+                        let last = last_turns.insert(person.id, turn).unwrap_or_default();
+                        let is_reversal = turn.abs().min(last.abs()) > 0.06 && turn * last < 0.0;
+                        reversals += u32::from(is_reversal);
+                    }
+                    if person.is_sitting() {
+                        continue;
+                    }
+                    let place = stage.place_of(person);
+                    in_doors += u32::from(stage.is_in_side_of_train(place));
+                    places.push(plan(place));
+                }
+                for (index, place) in places.iter().enumerate() {
+                    let others = places[index + 1..].iter();
+                    overlaps += others.filter(|other| other.distance(*place) < 0.3).count();
+                }
+            });
+        }
+    }
+    assert!(walked > 2000.0 && in_doors > 50, "{walked} m, {in_doors}");
+    assert!(
+        f64::from(reversals) < walked / 20.0,
+        "{reversals} in {walked} m"
+    );
+    assert!(overlaps < 250, "{overlaps}");
 }

@@ -13,7 +13,10 @@ use railer_sim::track::TrackPose;
 use railer_sim::train::TrainId;
 
 use super::boarding::{DoorKey, SeatKey};
-use super::{PlatformGround, TICK_SECONDS, about, heading_of, nearest_of_train, turn_between};
+use super::steering::{Course, Space, Walk};
+use super::{
+    PlatformGround, TICK_SECONDS, about, heading_of, nearest_of_train, plan, turn_between,
+};
 use crate::dice::{between, pick, roll, share};
 
 /// Metres per second, for the slowest and the fastest walkers, and for who is late.
@@ -40,10 +43,29 @@ const EYES: f64 = 1.6;
 /// Metres to a corner of the way that count as there, and to its end.
 const CORNER_REACH: f64 = 0.4;
 const END_REACH: f64 = 0.03;
-/// Metres ahead where someone else is walked around.
-const AVOIDED_RANGE: f64 = 1.1;
-/// Metres between two persons who touch.
-const BODY_WIDTH: f64 = 0.45;
+/// Metres beyond a missed corner from which nobody goes back to it.
+const MISSED_CORNER_REACH: f64 = 1.5;
+/// Metres to the foot of a ramp where whoever leaves is gone.
+const LEAVING_REACH: f64 = 0.8;
+/// Share of the turn to the chosen direction that is made in a tick, and its most, in radians.
+const COURSE_SHARE: f64 = 0.5;
+const LARGEST_COURSE_TURN: f64 = 0.45;
+/// Metres to the end of the way where a walker goes straight to it.
+const LAST_STEPS: f64 = 0.45;
+/// Metres per second squared, to start and to stop.
+const SPEEDING_UP: f64 = 2.2;
+const SLOWING_DOWN: f64 = 6.0;
+/// Metres per second below which a walker stands, and above which they walk again.
+const STANDING_SPEEDS: [f64; 2] = [0.1, 0.3];
+/// Seconds that someone who cannot go on waits, on a platform then in a train, before they squeeze through,
+/// and seconds to do so.
+const PATIENCE: [f64; 2] = [1.6, 0.8];
+const SQUEEZING_SECONDS: f64 = 1.2;
+/// Seconds after which a place that someone stands near is near enough, or after which they look for another way.
+const LONG_WAIT: f64 = 1.0;
+const NEAR_ENOUGH: f64 = 0.7;
+/// Seconds after which whoever stands in the way is asked to step aside.
+const ASKING_WAIT: f64 = 0.4;
 /// Seconds to go from a gesture to the next one, standing or walking, then to sit or get up.
 const BLEND_SECONDS: f64 = 0.4;
 const SITTING_BLEND_SECONDS: f64 = 1.0;
@@ -55,7 +77,6 @@ const TALK_SECONDS: f64 = 5.5;
 /// Metres to a companion who is waited for.
 const COMPANION_RANGE: f64 = 9.0;
 
-/// Of the persons, who wear the clothes of their model.
 /// Metres down for each metre ahead, on the steps of a train.
 const STEP_SLOPE: f64 = 0.9;
 /// Metres from the nearest end of a train that moves at which a child greets it, and from which it greets the
@@ -63,6 +84,7 @@ const STEP_SLOPE: f64 = 0.9;
 const GREETED_TRAIN_RANGE: f64 = 45.0;
 const FORGOTTEN_TRAIN_RANGE: f64 = 120.0;
 pub(crate) const GREETING_SECONDS: f64 = 4.2;
+/// Of the persons, who wear the clothes of their model.
 const USUAL_OUTFIT_SHARE: f64 = 0.3;
 /// Of the adults with a rucksack, then with a suitcase.
 const LUGGAGE_SHARES: [f64; 2] = [0.24, 0.13];
@@ -109,6 +131,8 @@ pub struct Waypoint {
     pub pause: f64,
     /// A cushion.
     pub is_seat: bool,
+    /// On the other side of a door: straight to it.
+    pub is_crossing: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -156,16 +180,29 @@ pub struct Passenger {
     gesture_count: u64,
     /// To the left and up, in radians, at the last two ticks.
     looks: [[f64; 2]; 2],
+    /// The heading they walk along, which the body follows, in the axes of the frame.
+    course: f64,
+    /// Metres per second.
+    speed: f64,
+    /// Seconds without going on, the time that they go on taken away.
+    stuck: f64,
+    /// Who stands in the way, for long enough to be asked to step aside.
+    pub asked: Option<u64>,
 }
 
 /// What the others show of themselves.
 #[derive(Clone, Copy)]
 pub struct Seen {
     pub id: u64,
-    pub frame: Frame,
+    /// The world, or a body of a train that moves. Those in a train that stands are in the world.
+    pub space: Frame,
     pub position: DVec3,
+    /// Metres per second.
+    pub velocity: DVec3,
     pub is_walking: bool,
     pub is_sitting: bool,
+    /// The door that they wait for, and the metres left to it.
+    pub line: Option<(DoorKey, f64)>,
 }
 
 /// What is around a person during a tick.
@@ -174,6 +211,8 @@ pub struct Neighbourhood<'a> {
     /// Everyone who is not a passenger sitting in a train.
     pub others: &'a [Seen],
     pub ground: Option<&'a PlatformGround>,
+    /// Of the body of the train that stands, for who is in it.
+    pub pose: Option<&'a TrackPose>,
     /// Both ends of the trains that move.
     pub moving_trains: &'a [[DVec3; 2]],
 }
@@ -186,12 +225,14 @@ impl Waypoint {
             door: None,
             pause: 0.0,
             is_seat: false,
+            is_crossing: false,
         }
     }
 
     pub fn through(self, door: DoorKey) -> Self {
         Self {
             door: Some(door),
+            is_crossing: true,
             ..self
         }
     }
@@ -248,6 +289,10 @@ impl Passenger {
             greeting_end: None,
             gesture_count: 0,
             looks: [[0.0; 2]; 2],
+            course: 0.0,
+            speed: 0.0,
+            stuck: 0.0,
+            asked: None,
         }
     }
 
@@ -259,13 +304,51 @@ impl Passenger {
         self.gesture.is_seated()
     }
 
-    pub fn seen(&self) -> Seen {
+    /// `pose` is that of the body they are in, when its train stands.
+    pub fn seen(&self, pose: Option<&TrackPose>) -> Seen {
+        let velocity = (self.positions[1] - self.positions[0]) / TICK_SECONDS;
+        let (space, position, velocity) = match pose {
+            Some(pose) => (
+                Frame::World,
+                pose.position + pose.orientation * self.positions[1],
+                pose.orientation * velocity,
+            ),
+            None => (self.frame, self.positions[1], velocity),
+        };
         Seen {
             id: self.id,
-            frame: self.frame,
-            position: self.positions[1],
+            space,
+            position,
+            velocity,
             is_walking: !self.way.is_empty(),
             is_sitting: self.is_sitting(),
+            line: self.line(),
+        }
+    }
+
+    /// The door that stops them, and the metres of way left before it.
+    fn line(&self) -> Option<(DoorKey, f64)> {
+        let mut left = 0.0;
+        let mut here = self.positions[1];
+        for waypoint in &self.way {
+            if let Some(door) = waypoint.door {
+                return Some((door, left));
+            }
+            left += plan(here).distance(plan(waypoint.position));
+            here = waypoint.position;
+        }
+        None
+    }
+
+    /// From one side of a door of the train to the other.
+    fn is_in_door(&self) -> bool {
+        self.way.front().is_some_and(|target| target.is_crossing)
+    }
+
+    /// Out of the way of someone, without going anywhere else.
+    pub fn step_aside(&mut self, position: DVec3) {
+        if self.way.is_empty() {
+            self.way.push_back(Waypoint::new(Frame::World, position));
         }
     }
 
@@ -282,7 +365,6 @@ impl Passenger {
         self.next_gesture = seconds + between(&[about::GESTURE_LENGTH, self.id], 1.0, 25.0);
     }
 
-    /// Metres per second. Most walk at about the same one, and two persons together at that of the slowest.
     /// The train is there, and its door is still far.
     fn is_hurried(&self) -> bool {
         let end = self.way.back().map(|last| last.position);
@@ -290,6 +372,7 @@ impl Passenger {
             && end.is_some_and(|end| end.distance(self.positions[1]) > HURRY_DISTANCE)
     }
 
+    /// Metres per second. Most walk at about the same one, and two persons together at that of the slowest.
     fn pace(&self) -> f64 {
         if self.is_late {
             return RUNNING_PACE * between(&[about::PACE, self.party], 0.9, 1.1);
@@ -380,62 +463,145 @@ impl Passenger {
         self.headings[0] = self.headings[1];
         self.walked[0] = self.walked[1];
         self.looks[0] = self.looks[1];
+        self.asked = None;
         let seconds = around.seconds;
+        let space = if around.pose.is_some() {
+            Frame::World
+        } else {
+            self.frame
+        };
+        let here = self.seen(around.pose).position;
+        // In the axes shared with the others.
         let companion = self.companion.and_then(|id| {
             let other = around.others.iter().find(|other| other.id == id)?;
-            (other.frame == self.frame).then_some(*other)
+            (other.space == space).then_some(*other)
         });
         if self.way.is_empty() || seconds < self.start_time {
-            self.stay(companion, around);
+            self.halt();
+            // Side by side on a platform, or on their seats.
+            self.stay(companion.filter(|_| space == self.frame), around);
             return;
         }
         self.look_at(None);
         let target = self.way[0];
         // The door that it waits for.
         if target.door.is_some() || target.frame != self.frame {
+            self.halt();
             self.stand(seconds);
-            self.look_at(None);
             return;
         }
         if target.is_seat {
+            self.halt();
             self.sit_down(target, seconds);
             return;
         }
-        let position = self.positions[1];
-        let to_target = target.position - position;
+        let to_target = target.position - self.positions[1];
         let level = dvec3(to_target.x, 0.0, to_target.z);
         let distance = level.length();
-        let is_last = self.way.len() == 1;
         if distance < END_REACH {
             self.positions[1].y = target.position.y;
             self.arrive(target, seconds);
             return;
         }
-        let mut direction = level / distance;
-        let mut pace = self.pace() * (1.0 + 0.06 * (seconds * 0.9 + self.id as f64).sin());
-        if let Some(companion) = companion.filter(|other| other.is_walking) {
-            // Waits for the other one, or catches up.
-            let offset = companion.position - position;
-            if offset.length() < COMPANION_RANGE {
-                pace *= 1.0 + (offset.dot(direction) * 0.4).clamp(-0.45, 0.3);
-            }
+        let turn = around.pose.map_or(0.0, |pose| heading_of(pose.forward()));
+        let wanted = heading_of(level);
+        if self.speed == 0.0 && !self.gesture.is_walk() {
+            self.course = self.headings[1];
         }
-        if let Some((aside, slowdown)) = self.avoid(around.others, direction, distance) {
-            let steered = (direction + aside).normalize_or(direction);
-            let next = position + steered * 0.4;
-            let is_free = around.ground.is_none_or(|ground| {
-                let place = ground.locate(next);
-                ground.is_free(place) && place.y > 0.5
-            });
-            if is_free {
-                direction = steered;
-            }
-            pace *= slowdown;
+        let walk = Walk {
+            id: self.id,
+            here,
+            wanted: wanted + turn,
+            course: self.course + turn,
+            pace: self.liked_pace(companion, here, wanted + turn, seconds),
+            distance,
+            space: match around.ground {
+                Some(ground) if self.frame == Frame::World && !self.is_in_door() => {
+                    Space::Platform(ground)
+                }
+                _ => Space::Straight,
+            },
+            line: self.line(),
+            width_share: self.width_share(),
+        };
+        let chosen = walk.choose(space, around.others);
+        let has_arrived = self.follow(&walk, chosen, turn, (space, around.others));
+        self.count_wait(&walk, chosen, around);
+        if has_arrived || self.is_near_enough(target, distance, around.ground) {
+            self.arrive(target, seconds);
         }
-        let turn = self.turn_to(heading_of(direction));
+    }
+
+    fn halt(&mut self) {
+        self.speed = 0.0;
+        self.stuck = 0.0;
+    }
+
+    /// Without anybody in the way. Waits for the companion, or catches up.
+    fn liked_pace(&self, companion: Option<Seen>, here: DVec3, heading: f64, seconds: f64) -> f64 {
+        let pace = self.pace() * (1.0 + 0.06 * (seconds * 0.9 + self.id as f64).sin());
+        let Some(companion) = companion.filter(|other| other.is_walking) else {
+            return pace;
+        };
+        let offset = companion.position - here;
+        if offset.length() > COMPANION_RANGE {
+            return pace;
+        }
+        let ahead = offset.dot(dvec3(heading.sin(), 0.0, heading.cos()));
+        pace * (1.0 + (ahead * 0.4).clamp(-0.45, 0.3))
+    }
+
+    /// The seats leave no room to wait for each other.
+    fn patience(&self) -> f64 {
+        PATIENCE[usize::from(self.frame != Frame::World)]
+    }
+
+    fn width_share(&self) -> f64 {
+        (1.0 - (self.stuck - self.patience()) / SQUEEZING_SECONDS).clamp(0.0, 1.0)
+    }
+
+    /// One step along the chosen course. Returns whether the target is reached.
+    fn follow(
+        &mut self,
+        walk: &Walk<'_>,
+        chosen: Course,
+        turn: f64,
+        (space, others): (Frame, &[Seen]),
+    ) -> bool {
+        let target = self.way[0];
+        let wanted = walk.wanted - turn;
+        let is_exact = self.is_exact();
+        let distance = walk.distance;
+        // Nobody turns on the spot while they wait.
+        let heading = if chosen.speed > STANDING_SPEEDS[0] {
+            chosen.heading - turn
+        } else {
+            wanted
+        };
+        let is_close = is_exact && distance < LAST_STEPS && chosen.heading == walk.wanted;
+        if is_close || self.is_in_door() {
+            self.course = wanted;
+        } else {
+            let left = turn_between(self.course, heading);
+            self.course += (left * COURSE_SHARE).clamp(-LARGEST_COURSE_TURN, LARGEST_COURSE_TURN);
+        }
+        let left = self.ease_to(self.course);
         // Nobody walks sideways.
-        pace *= (1.0 - turn.abs() / 1.6).clamp(0.15, 1.0);
-        let step = (pace * TICK_SECONDS).min(distance);
+        let facing = (1.0 - left.abs() / 1.6).clamp(0.1, 1.0);
+        let astray = turn_between(self.course, heading).abs();
+        let mut speed = chosen.speed * facing * (1.0 - astray / 2.0).clamp(0.2, 1.0);
+        if is_exact && !target.is_crossing {
+            // Gently to the last place.
+            speed = speed.min(0.4 + 2.2 * distance);
+        }
+        self.speed +=
+            (speed - self.speed).clamp(-SLOWING_DOWN * TICK_SECONDS, SPEEDING_UP * TICK_SECONDS);
+        let free = walk.reach(self.course + turn, space, others);
+        let step = (self.speed * TICK_SECONDS).min(distance).min(free.max(0.0));
+        if step < self.speed * TICK_SECONDS * 0.5 {
+            self.speed = step / TICK_SECONDS;
+        }
+        let to_target = target.position - self.positions[1];
         let steady_rise = to_target.y * step / distance;
         let rise = if self.frame == Frame::World {
             // Down from a high floor: the steps are at the door, and not all along the platform.
@@ -444,18 +610,98 @@ impl Passenger {
         } else {
             steady_rise
         };
+        let direction = dvec3(self.course.sin(), 0.0, self.course.cos());
         self.positions[1] += direction * step + DVec3::Y * rise;
         self.walked[1] += step;
-        self.change_gesture(self.walk(), seconds);
-        self.next_gesture = seconds;
-        let is_exact =
-            is_last || target.pause > 0.0 || self.way.get(1).is_some_and(|next| next.is_seat);
-        if distance - step < if is_exact { END_REACH } else { CORNER_REACH } {
-            if is_exact {
-                self.positions[1] = target.position;
-            }
-            self.arrive(target, seconds);
+        let left = plan(self.positions[1]).distance(plan(target.position));
+        let reach = if is_exact {
+            END_REACH
+        } else if matches!(self.goal, Goal::Leave { .. }) && self.way.len() == 1 {
+            LEAVING_REACH
+        } else {
+            CORNER_REACH
+        };
+        if left < reach && is_exact {
+            self.positions[1] = target.position;
         }
+        left < reach
+    }
+
+    /// A door, a seat and the end are not cut short like a corner.
+    fn is_exact(&self) -> bool {
+        let target = &self.way[0];
+        let next = self.way.get(1);
+        target.pause > 0.0
+            || target.is_crossing
+            || next.is_some_and(|next| next.is_seat || next.is_crossing)
+            || next.is_none() && !matches!(self.goal, Goal::Leave { .. })
+    }
+
+    /// How long they have been stuck, and what they do about it.
+    fn count_wait(&mut self, walk: &Walk<'_>, chosen: Course, around: &Neighbourhood<'_>) {
+        let seconds = around.seconds;
+        let is_walking = self.gesture.is_walk();
+        // Not from one to the other at each step.
+        let has_settled = seconds - self.gesture_start > BLEND_SECONDS;
+        let limit = STANDING_SPEEDS[usize::from(!is_walking)];
+        if self.speed > limit || is_walking && !has_settled {
+            self.change_gesture(self.walk(), seconds);
+        } else if has_settled {
+            self.stand(seconds);
+        }
+        self.next_gesture = seconds;
+        if self.speed > 0.3 * walk.pace {
+            self.stuck = (self.stuck - TICK_SECONDS).max(0.0);
+            return;
+        }
+        if !chosen.is_in_line {
+            self.stuck += TICK_SECONDS;
+        }
+        if self.stuck > ASKING_WAIT {
+            self.asked = chosen.blocker;
+        }
+        // Pushed behind something: another way from here.
+        if self.stuck > LONG_WAIT
+            && chosen.is_wall_ahead
+            && let Space::Platform(ground) = walk.space
+        {
+            self.stuck = 0.0;
+            let from = ground.locate(self.positions[1]);
+            let to = ground.locate(self.way[0].position);
+            let mut corners = ground.find_way(from, to);
+            corners.pop();
+            for corner in corners.into_iter().rev() {
+                let corner = Waypoint::new(Frame::World, ground.position(corner));
+                self.way.push_front(corner);
+            }
+        }
+    }
+
+    /// Someone else stands there, or the corner is behind: the way goes on.
+    fn is_near_enough(
+        &self,
+        target: Waypoint,
+        distance: f64,
+        ground: Option<&PlatformGround>,
+    ) -> bool {
+        if self.frame != Frame::World || target.is_crossing {
+            return false;
+        }
+        let Some(next) = self.way.get(1) else {
+            return distance < NEAR_ENOUGH && self.stuck > LONG_WAIT;
+        };
+        if self.is_exact() || distance > MISSED_CORNER_REACH {
+            return false;
+        }
+        let here = plan(self.positions[1]);
+        let (corner, after) = (plan(target.position), plan(next.position));
+        (corner - here).dot(after - corner) < 0.0
+            && ground.is_some_and(|ground| {
+                ground.is_open(
+                    ground.locate(self.positions[1]),
+                    ground.locate(next.position),
+                )
+            })
     }
 
     fn arrive(&mut self, target: Waypoint, seconds: f64) {
@@ -598,6 +844,15 @@ impl Passenger {
         turn - done
     }
 
+    /// The body follows the feet, gently. Returns what is left to turn.
+    fn ease_to(&mut self, heading: f64) -> f64 {
+        let largest = TURNING_SPEED * TICK_SECONDS;
+        let turn = turn_between(self.headings[1], heading);
+        let done = (turn * 0.6).clamp(-largest, largest);
+        self.headings[1] += done;
+        turn - done
+    }
+
     /// Towards something, from the eyes, in the axes of the frame. Straight ahead without anything.
     fn look_at(&mut self, offset: Option<DVec3>) {
         let wanted = offset.map_or([0.0; 2], |offset| {
@@ -616,52 +871,6 @@ impl Passenger {
             // Gently at the end.
             *look += ((wanted - *look) * 0.35).clamp(-largest, largest);
         }
-    }
-
-    /// Where to step aside for the nearest one ahead, and how much to slow down.
-    fn avoid(&self, others: &[Seen], direction: DVec3, distance: f64) -> Option<(DVec3, f64)> {
-        let side = dvec3(direction.z, 0.0, -direction.x);
-        others
-            .iter()
-            .filter(|other| other.id != self.id && other.frame == self.frame && !other.is_sitting)
-            .filter_map(|other| {
-                let offset = other.position - self.positions[1];
-                let ahead = offset.dot(direction);
-                let aside = offset.dot(side);
-                let is_ahead = ahead > 0.05
-                    && ahead < AVOIDED_RANGE.min(distance)
-                    && aside.abs() < 0.5
-                    && self.companion != Some(other.id);
-                let is_touching = ahead.hypot(aside) < BODY_WIDTH;
-                let is_in_the_way = (is_ahead || is_touching) && offset.y.abs() < 1.0;
-                is_in_the_way.then_some((ahead, aside, other))
-            })
-            // Whoever is ahead first, then whoever touches from behind.
-            .min_by(|(first, ..), (second, ..)| {
-                let is_behind = |ahead: f64| ahead < 0.05;
-                let order = is_behind(*first).cmp(&is_behind(*second));
-                order.then(first.total_cmp(second))
-            })
-            .map(|(ahead, aside, other)| {
-                let strength = 1.1 * (1.0 - ahead.max(0.0) / AVOIDED_RANGE);
-                // Both must not choose the same side.
-                let away = if aside.abs() > 0.05 {
-                    -aside.signum()
-                } else if self.id > other.id {
-                    1.0
-                } else {
-                    -1.0
-                };
-                let slowdown = if ahead < 0.05 {
-                    // Side by side at the same pace, they would stay one in the other.
-                    if self.id > other.id { 0.6 } else { 1.0 }
-                } else if other.is_walking && ahead < 0.6 {
-                    0.45
-                } else {
-                    0.85
-                };
-                (side * away * strength, slowdown)
-            })
     }
 
     /// Two persons with the same model do not wear the same colours.
@@ -759,6 +968,7 @@ impl Passenger {
     /// Goes from the axes of the world to those of a body, or the other way. Does not move on the image.
     pub fn change_frame(&mut self, frame: Frame, pose: &TrackPose) {
         let turn = heading_of(pose.forward());
+        self.course += if frame == Frame::World { turn } else { -turn };
         for (position, heading) in self.positions.iter_mut().zip(&mut self.headings) {
             if frame == Frame::World {
                 *position = pose.position + pose.orientation * *position;

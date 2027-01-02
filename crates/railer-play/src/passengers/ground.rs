@@ -582,6 +582,11 @@ impl PlatformGround {
         way
     }
 
+    /// Whether someone can go straight from one place to the other.
+    pub fn is_open(&self, from: DVec2, to: DVec2) -> bool {
+        self.line_cost(from, to).is_some()
+    }
+
     /// Nothing when something is in the way.
     fn line_cost(&self, from: DVec2, to: DVec2) -> Option<f64> {
         let length = from.distance(to);

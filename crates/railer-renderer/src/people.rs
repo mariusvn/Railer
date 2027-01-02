@@ -739,6 +739,9 @@ impl Animation {
             turns.len() > 1 && hips.len() == turns.len() && seconds > 0.0,
             "it has too few steps"
         );
+        if walked_metres > 0.0 {
+            stay_in_place(&mut hips);
+        }
         Ok(Self {
             steps_per_second: (turns.len() - 1) as f64 / f64::from(seconds),
             turns,
@@ -746,6 +749,19 @@ impl Animation {
             walked_metres,
             leg_length,
         })
+    }
+}
+
+/// Whoever draws a person moves them: hips that go forward too would walk twice as fast, then jump back at
+/// each new start of the animation. What is left is how they sway.
+fn stay_in_place(hips: &mut [Vec3]) {
+    let (Some(first), Some(last)) = (hips.first(), hips.last()) else {
+        return;
+    };
+    let walked = (*last - *first) * Vec3::new(1.0, 0.0, 1.0);
+    let step_count = (hips.len() - 1).max(1) as f32;
+    for (index, place) in hips.iter_mut().enumerate() {
+        *place -= walked * (index as f32 / step_count);
     }
 }
 
@@ -778,4 +794,25 @@ fn read_animations(path: &Path) -> anyhow::Result<[Vec<Animation>; 2]> {
             .collect::<anyhow::Result<Vec<_>>>()
     };
     Ok([read("f")?, read("m")?])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hips_of_a_walk_stay_over_the_person() {
+        let mut hips: Vec<Vec3> = (0..=10_u8)
+            .map(|step| Vec3::new(0.0, 0.9, 0.15 * f32::from(step)))
+            .collect();
+        hips[5].x = 0.02;
+        stay_in_place(&mut hips);
+        for (index, place) in hips.iter().enumerate() {
+            let sway = if index == 5 { 0.02 } else { 0.0 };
+            assert!(
+                place.abs_diff_eq(Vec3::new(sway, 0.9, 0.0), 1e-5),
+                "{place}"
+            );
+        }
+    }
 }

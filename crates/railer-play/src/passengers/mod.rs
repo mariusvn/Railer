@@ -10,6 +10,7 @@
 mod boarding;
 mod ground;
 mod person;
+mod steering;
 #[cfg(test)]
 mod tests;
 
@@ -56,6 +57,8 @@ const SITTING_SHARE: f64 = 0.55;
 /// Metres around the viewer where a moving train is watched, by those who see it.
 const WATCHED_TRAIN_RANGE: f64 = 300.0;
 const CHILD_SHARE: f64 = 0.05;
+/// Metres from the edge of the platform that nobody crosses to make way.
+const STEPPING_ASIDE_EDGE: f64 = 0.75;
 
 /// What a question to the dice is about.
 mod about {
@@ -533,28 +536,96 @@ impl Passengers {
 
     fn move_people(&mut self, around: &Surroundings<'_>) {
         let seconds = self.seconds();
+        let (poses, trains) = (&self.poses, &self.trains);
+        // Of the trains that stand: inside and outside are then one place.
+        let pose_of = |frame: Frame| match frame {
+            Frame::World => None,
+            Frame::Body {
+                train,
+                vehicle,
+                body,
+            } => poses.get(&(train, vehicle))?.get(body),
+        };
         let others: Vec<Seen> = self
             .people
             .values()
             .filter(|person| person.frame == Frame::World || !person.is_sitting())
-            .map(Passenger::seen)
+            .map(|person| person.seen(pose_of(person.frame)))
             .collect();
         let moving_trains = moving_train_ends(around);
         let grounds = Arc::clone(&self.grounds);
         let mut gone = Vec::new();
+        let mut asked = Vec::new();
         for person in self.people.values_mut() {
+            let platform = person.platform().or_else(|| match person.goal {
+                // Still beside the train, or already out of it.
+                Goal::Ride(seat) | Goal::Alight { seat, .. } => {
+                    trains.get(&seat.train).and_then(CarriedTrain::platform)
+                }
+                _ => None,
+            });
+            let ground = platform.and_then(|platform| grounds.get(platform));
             person.advance(&Neighbourhood {
                 seconds,
                 others: &others,
-                ground: person.platform().and_then(|platform| grounds.get(platform)),
+                ground,
+                pose: pose_of(person.frame),
                 moving_trains: &moving_trains,
             });
+            asked.extend(person.asked.map(|other| (person.id, other)));
             if person.way.is_empty() && matches!(person.goal, Goal::Leave { .. }) {
                 gone.push(person.id);
             }
         }
+        for (walker, other) in asked {
+            self.ask_to_step_aside(walker, other, &others);
+        }
         for id in gone {
             self.remove_person(id);
+        }
+    }
+
+    /// For someone who cannot go on. Nothing when the other one walks, sits or has no room.
+    fn ask_to_step_aside(&mut self, walker: u64, other: u64, others: &[Seen]) {
+        let (Some(walker), Some(person)) = (self.people.get(&walker), self.people.get(&other))
+        else {
+            return;
+        };
+        let platform = person.platform().filter(|_| {
+            person.frame == Frame::World && person.way.is_empty() && !person.is_sitting()
+        });
+        let Some(ground) = platform.and_then(|platform| self.grounds.get(platform)) else {
+            return;
+        };
+        let (here, from) = (person.positions[1], walker.positions[1]);
+        let Some(target) = walker.way.front().filter(|_| walker.frame == Frame::World) else {
+            return;
+        };
+        let along = (plan(target.position) - plan(from)).normalize_or_zero();
+        let side = along.perp();
+        // Away from the line of the walker.
+        let offset = (plan(here) - plan(from)).dot(side);
+        let sides = if offset < 0.0 {
+            [-1.0, 1.0]
+        } else {
+            [1.0, -1.0]
+        };
+        let place = [0.6, 0.85]
+            .into_iter()
+            .flat_map(|reach| sides.map(|sign| side * sign * reach))
+            .map(|step| here + dvec3(step.x, 0.0, step.y))
+            .find(|place| {
+                let on_ground = ground.locate(*place);
+                let is_clear = others.iter().all(|seen| {
+                    seen.id == other
+                        || seen.space != Frame::World
+                        || plan(seen.position).distance(plan(*place)) > steering::BODY_WIDTH + 0.05
+                });
+                ground.is_free(on_ground) && on_ground.y > STEPPING_ASIDE_EDGE && is_clear
+            });
+        let place = place.map(|place| ground.position(ground.locate(place)));
+        if let (Some(place), Some(person)) = (place, self.people.get_mut(&other)) {
+            person.step_aside(place);
         }
     }
 
@@ -712,7 +783,16 @@ fn choose_exit(ground: &PlatformGround, chance: u64, from: Option<DVec2>, viewer
 
 /// Waypoints of this person on a platform, to a place of it.
 fn way_on(ground: &PlatformGround, person: &Passenger, to: DVec2) -> VecDeque<Waypoint> {
-    let from = ground.locate(person.positions[1]);
+    way_from(ground, person, ground.locate(person.positions[1]), to)
+}
+
+/// The same from another place.
+fn way_from(
+    ground: &PlatformGround,
+    person: &Passenger,
+    from: DVec2,
+    to: DVec2,
+) -> VecDeque<Waypoint> {
     // Two persons together walk side by side.
     let chance = roll(&[about::WAY, person.id, to.x.to_bits()]);
     let way = if person.is_late {

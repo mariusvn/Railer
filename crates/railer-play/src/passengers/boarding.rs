@@ -18,7 +18,7 @@ use super::ground::PlatformGround;
 use super::person::{Frame, Goal, Passenger, Waypoint};
 use super::{
     Passengers, Surroundings, TICK_SECONDS, TRAIN_RANGE, about, choose_exit, heading_of, inside,
-    plan, rush, way_on,
+    plan, rush, way_from, way_on,
 };
 use crate::dice::{between, pick, roll, share};
 
@@ -33,9 +33,15 @@ const LANE_SECONDS: [f64; 2] = [0.85, 1.9];
 const INNER_DEPTH: f64 = 0.55;
 const OUTER_DEPTH: f64 = 0.75;
 /// Metres from the middle of a door to those who wait beside it, along the platform then across.
-const QUEUE_ALONG: [f64; 2] = [0.95, 2.9];
+const QUEUE_ALONG: [f64; 2] = [1.3, 3.4];
 const QUEUE_ACROSS: [f64; 2] = [0.8, 2.3];
-const QUEUE_GAP: f64 = 0.6;
+const QUEUE_GAP: f64 = 0.68;
+/// Metres across where those who get off turn, beyond those who wait.
+const CORRIDOR_ACROSS: [f64; 2] = [2.5, 3.4];
+/// In each lane of a door, those who walk to it and those who wait at it.
+const LANE_ROOM: usize = 2;
+/// Metres around the other side of a door that must be free before the next one goes through.
+const LANDING_GAP: f64 = 0.5;
 /// Seconds before someone who waits goes to the train that stopped, then before someone gets up from their
 /// seat in it.
 const LONGEST_REACTION: f64 = 7.0;
@@ -45,6 +51,7 @@ const LATE_SHARE: f64 = 0.45;
 const LATE_SECONDS: [f64; 2] = [4.0, 16.0];
 /// Of those who get off, who stops for a moment on the platform, and for how many seconds.
 const PAUSE_SHARE: f64 = 0.28;
+const COMPANION_GAP: f64 = 0.75;
 const PAUSE_SECONDS: [f64; 2] = [3.0, 14.0];
 /// Of two neighbours in a full train, those who travel together.
 const COMPANION_SHARE: f64 = 0.45;
@@ -147,8 +154,18 @@ impl CarriedTrain {
         }
     }
 
+    #[cfg(test)]
+    pub fn saloons_of(&self, vehicle: usize) -> &[Saloon] {
+        &self.saloons[vehicle]
+    }
+
     pub fn seat_count(&self) -> usize {
         self.seats.len()
+    }
+
+    /// Where it stands.
+    pub fn platform(&self) -> Option<usize> {
+        self.stop.as_ref().map(|stop| stop.platform)
     }
 
     pub fn open_door_count(&self) -> usize {
@@ -605,21 +622,35 @@ impl Passengers {
     }
 
     fn send_away(&mut self, id: u64, platform: usize, viewer: DVec3) {
+        let here = self.people.get(&id).map(|person| person.positions[1]);
+        if let Some(here) = here.map(|here| self.grounds[platform].locate(here)) {
+            self.send_away_from(id, platform, here, viewer);
+        }
+    }
+
+    /// From a place of the platform that they are about to reach.
+    fn send_away_from(&mut self, id: u64, platform: usize, here: DVec2, viewer: DVec3) {
         let ground = &self.grounds[platform];
         let Some(person) = self.people.get_mut(&id) else {
             return;
         };
-        let here = ground.locate(person.positions[1]);
         let chance = roll(&[about::EXIT, person.party]);
         let mut exit = choose_exit(ground, chance, Some(here), viewer);
         exit.y += between(&[about::EXIT, id, 1], -0.25, 0.25) * ground.width(exit.x);
         person.goal = Goal::Leave { platform };
-        person.way = way_on(ground, person, exit);
+        person.way = way_from(ground, person, here, exit);
         // A call to take, a bag to close, a friend to find: not everyone leaves at once.
         if share(&[about::PAUSE, person.party]) < PAUSE_SHARE && person.way.len() > 1 {
             let first = person.way[0];
             let place = ground.locate(first.position);
-            let aside = dvec2(place.x, ground.width(place.x) - 0.6);
+            // Two persons together side by side.
+            let beside = if person.party == person.id {
+                0.0
+            } else {
+                COMPANION_GAP
+            };
+            let along = place.x + beside + between(&[about::PAUSE, person.party, 2], -1.5, 1.5);
+            let aside = dvec2(along, ground.width(along) - 0.6);
             let position = if ground.is_free(aside) {
                 ground.position(aside)
             } else {
@@ -757,7 +788,7 @@ impl Passengers {
             .map(|position| Waypoint::new(frame, position))
             .collect();
         // Straight on, or already towards their way.
-        let slant = between(&[about::WAY, id], -0.5, 0.5);
+        let slant = between(&[about::WAY, id], -0.15, 0.15);
         let outside = ground.position(dvec2(door_stop.place.x + lane + slant, OUTER_DEPTH));
         way.push_back(Waypoint::new(Frame::World, outside).through(key));
         person.goal = Goal::Alight { seat, door: key };
@@ -944,17 +975,15 @@ impl Passengers {
             if is_leaving(door) {
                 continue;
             }
-            // Two at a time are on their way to the door.
-            let already = self
-                .people
-                .values()
-                .filter(|person| {
-                    person
-                        .way
-                        .iter()
-                        .any(|waypoint| waypoint.door == Some(door.key))
-                })
-                .count();
+            let mut room = [LANE_ROOM; 2];
+            let coming = self.people.values().filter(|person| {
+                let mut way = person.way.iter();
+                way.any(|waypoint| waypoint.door == Some(door.key))
+            });
+            for person in coming {
+                let lane = &mut room[lane_of(person.id, door.is_narrow)];
+                *lane = lane.saturating_sub(1);
+            }
             let ready = self.people.values().filter(|person| {
                 matches!(person.goal, Goal::Queue { door: key, .. } if key == door.key)
                     && person.way.len() <= 1
@@ -966,8 +995,13 @@ impl Passengers {
                 })
                 .collect();
             ready.sort_by(|(first, _), (second, _)| first.total_cmp(second));
-            let room = 2_usize.saturating_sub(already);
-            boarders.extend(ready.into_iter().take(room).map(|(_, id)| (id, door.key)));
+            for (_, id) in ready {
+                let lane = &mut room[lane_of(id, door.is_narrow)];
+                if *lane > 0 {
+                    *lane -= 1;
+                    boarders.push((id, door.key));
+                }
+            }
         }
         for (person, door) in boarders {
             let Some(train) = self.trains.get_mut(&id) else {
@@ -1016,6 +1050,27 @@ impl Passengers {
         }
         let mut seats_left = Vec::new();
         let mut gone = Vec::new();
+        let pose_of = |frame: Frame| match frame {
+            Frame::Body {
+                train,
+                vehicle,
+                body,
+            } if train == id => self.poses.get(&(id, vehicle))?.get(body).copied(),
+            _ => None,
+        };
+        let on_foot: Vec<(u64, DVec2)> = self
+            .people
+            .values()
+            .filter(|person| !person.is_sitting())
+            .filter_map(|person| match person.frame {
+                Frame::World => Some((person.id, plan(person.positions[1]))),
+                frame => {
+                    let pose = pose_of(frame)?;
+                    let place = pose.position + pose.orientation * person.positions[1];
+                    Some((person.id, plan(place)))
+                }
+            })
+            .collect();
         let Some(stop) = &mut train.stop else {
             return;
         };
@@ -1054,18 +1109,26 @@ impl Passengers {
                 let Some(person) = next else {
                     continue;
                 };
-                let pose: Option<TrackPose> = match (person.frame, person.way[0].frame) {
-                    (Frame::World, Frame::Body { vehicle, body, .. })
-                    | (Frame::Body { vehicle, body, .. }, _) => self
-                        .poses
-                        .get(&(id, vehicle))
-                        .and_then(|bodies| bodies.get(body))
-                        .copied(),
-                    _ => None,
+                let landing = person.way[0];
+                let inside = match person.frame {
+                    Frame::World => landing.frame,
+                    frame => frame,
                 };
+                let pose: Option<TrackPose> = pose_of(inside);
                 let Some(pose) = pose else {
                     continue;
                 };
+                let landing = match landing.frame {
+                    Frame::World => landing.position,
+                    _ => pose.position + pose.orientation * landing.position,
+                };
+                // Nobody stops in a door because someone stands right behind it.
+                let is_taken = on_foot.iter().any(|(other, place)| {
+                    *other != person.id && place.distance(plan(landing)) < LANDING_GAP
+                });
+                if is_taken {
+                    continue;
+                }
                 let question = [about::DELAY, person.id, 1];
                 let free_from = seconds + between(&question, LANE_SECONDS[0], LANE_SECONDS[1]);
                 for &other in &same {
@@ -1088,15 +1151,31 @@ impl Passengers {
         }
     }
 
-    /// Straight out of the door, then along the platform.
+    /// Straight out of the door and between those who wait, then along the platform.
     fn leave_from_door(&mut self, id: u64, platform: usize, viewer: DVec3) {
         let first = self
             .people
             .get(&id)
             .and_then(|person| person.way.front().copied());
-        self.send_away(id, platform, viewer);
-        if let (Some(first), Some(person)) = (first, self.people.get_mut(&id)) {
-            person.way.push_front(first);
+        let Some(first) = first else {
+            return;
+        };
+        let ground = &self.grounds[platform];
+        let out = ground.locate(first.position);
+        let dice =
+            |axis: u64, reach: [f64; 2]| between(&[about::WAY, id, axis], reach[0], reach[1]);
+        let most = ground.width(out.x) - 0.6;
+        let turn = dvec2(
+            out.x + dice(1, [-0.3, 0.3]),
+            dice(2, CORRIDOR_ACROSS).min(most),
+        );
+        let has_corridor = turn.y > out.y + 0.5 && ground.is_open(out, turn);
+        let corner = has_corridor.then(|| Waypoint::new(Frame::World, ground.position(turn)));
+        self.send_away_from(id, platform, if has_corridor { turn } else { out }, viewer);
+        if let Some(person) = self.people.get_mut(&id) {
+            for waypoint in corner.into_iter().chain([first]) {
+                person.way.push_front(waypoint);
+            }
         }
     }
 
