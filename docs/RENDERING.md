@@ -99,6 +99,7 @@ Destruction, general 3D physics, crowds of thousands, hundreds of moving lights,
 - Detail focus: from the front of the train, levels of detail of models, plants and grass are chosen from a distance that is shorter ahead along the track, and longer to the sides and behind. It follows the track, not the head. In the other views, it is the real distance. The formula and why details only appear as the train comes closer are in `renderer/detail_focus.rs`.
 - Leaves are cut out in the depth pass, so lighting is only paid for once.
 - Crowns read as volumes: the colour holds the occlusion of the closest leaves, a shade by depth below the surface of the crown dims the light of the sky and what goes through the leaves, and the sky visibility grid darkens them from top to bottom. The depth comes from the shape of the leaves (`crown_shade`), the same for models and impostors, so nothing changes from one to the other. Leaves only keep 30 % of their shine: a whole crown that shines like one smooth surface is white against the sun.
+- Seasons: four numbers in the uniforms of the vegetation (`Meadow`) make the grass greener, shorter or without flowers, and turn the leaves of the planes and vines golden in autumn. In winter these leaves are left out in the shader, in their impostors and their shadows too: no other model is needed. Every other species of the line keeps its leaves. Summer changes nothing.
 - Wind shared by the whole scene, stronger when the train passes.
 
 ### Passengers and cars

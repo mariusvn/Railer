@@ -58,7 +58,7 @@ use railer_renderer::level_crossings::{crossing_id, flash_level, place_level_cro
 use railer_renderer::night::{Darkness, lit_object};
 use railer_renderer::photo_file::PhotoWriter;
 use railer_renderer::rain::{RailSurface, RainMemory, WetCab};
-use railer_renderer::scene::{Camera, DetailFocus, ModelInstance, Scene};
+use railer_renderer::scene::{Camera, DetailFocus, Meadow, ModelInstance, Scene};
 use railer_renderer::weather::WeatherConditions;
 use railer_renderer::{CpuStep, DepthOfField, MeteringArea, Renderer, direction_to_sun};
 use railer_scenery::terrain::Terrain;
@@ -338,6 +338,7 @@ impl GameState {
                 camera_cut_count: 0,
                 direction_to_sun: Vec3::new(0.5, 0.7, 0.4).normalize(),
                 weather: WeatherConditions::default(),
+                meadow: Meadow::default(),
                 camera_velocity: DVec3::ZERO,
                 wet_cab: None,
                 instances: Vec::new(),
@@ -563,6 +564,10 @@ impl GameState {
                 &trip.request.season.universal_time(local_time, &trip.route),
             );
         }
+        self.scene.meadow = match &self.current_trip {
+            Some(trip) => trip.request.season.meadow(),
+            None => Meadow::default(),
+        };
         if let Some(LoadedRoute {
             terrain,
             objects,

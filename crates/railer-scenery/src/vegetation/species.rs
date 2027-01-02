@@ -25,6 +25,8 @@ pub struct Species {
     pub flexibility: f32,
     /// Changes the colours of its textures.
     pub brightness: f32,
+    /// Golden in autumn, bare in winter.
+    pub is_deciduous: bool,
 }
 
 /// Metres. No low plant is seen from farther away.
@@ -44,6 +46,7 @@ impl Species {
             ranges: [70.0, 260.0, 5000.0],
             flexibility: 0.3,
             brightness: 1.0,
+            is_deciduous: false,
         }
     }
 
@@ -65,6 +68,7 @@ impl Species {
             ranges: [24.0, 110.0, visible_range],
             flexibility: 0.05,
             brightness: 1.0,
+            is_deciduous: false,
         }
     }
 }
@@ -78,7 +82,10 @@ pub static SPECIES: [Species; 11] = [
         brightness: 1.35,
         ..Species::tree("cypress", &[11.0, 9.0], 2.2)
     },
-    Species::tree("plane", &[15.0, 12.5], 5.8),
+    Species {
+        is_deciduous: true,
+        ..Species::tree("plane", &[15.0, 12.5], 5.8)
+    },
     Species {
         ranges: [50.0, 190.0, 2500.0],
         ..Species::tree("tamarisk", &[3.8, 3.0], 2.3)
@@ -96,6 +103,7 @@ pub static SPECIES: [Species; 11] = [
     Species {
         smallest_scale: 0.95,
         largest_scale: 1.05,
+        is_deciduous: true,
         ..Species::shrub("vine", &[1.55, 1.4], 1.0, 900.0)
     },
     Species {

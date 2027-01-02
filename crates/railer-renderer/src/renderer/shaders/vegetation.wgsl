@@ -19,6 +19,11 @@ const CROWN_DENSITY: f32 = 0.35;
 const DEEPEST_CROWN_SHADE: f32 = 0.5;
 // Each level of detail takes the place of the previous one over this last share of its range.
 const FADE_SHARE: f32 = 0.2;
+// Of the leaves in winter, near the camera, then of their images, where the rest stands for the twigs.
+const FALLEN_SHARE: f32 = 0.985;
+const FALLEN_IMAGE_SHARE: f32 = 0.7;
+// In the shadow of a plant, from its middle to its side.
+const FALLEN_SPOTS: f32 = 40.0;
 // Metres between a leaf and the shadow it casts on its own plant.
 const SHADOW_DEPTH_OFFSET: f32 = 0.35;
 
@@ -41,6 +46,11 @@ struct Variant {
     leaves_radius: f32,
     // Changes the colours of its textures.
     brightness: f32,
+    // 1 for a plant that loses its leaves.
+    deciduous: f32,
+    padding_1: f32,
+    padding_2: f32,
+    padding_3: f32,
 }
 
 // Shares its place with `frame`, which the shadow maps do not use.
@@ -109,6 +119,26 @@ fn tint_color(tint: f32) -> vec3<f32> {
     return vec3<f32>(1.0 + 0.16 * change, 1.0 + 0.1 * change, 1.0 - 0.05 * change);
 }
 
+// From 0 to 2, as in `vegetation.meadow`, for one plant: they do not all turn on the same day.
+fn leaf_fall(plant: Plant, variant: Variant) -> f32 {
+    let season = vegetation.meadow.w;
+    let own_day = 0.35 * (plant.tint - 0.5) * saturate(season) * saturate(2.0 - season);
+    return max(season + own_day, 0.0) * variant.deciduous;
+}
+
+// How much a colour is that of a leaf and not of the bark.
+fn leaf_share(color: vec3<f32>) -> f32 {
+    return saturate(5.0 * (color.g - max(color.r, color.b)) / max(color.g, 0.001));
+}
+
+fn season_color(color: vec3<f32>, tint: f32, fall: f32) -> vec3<f32> {
+    let light = dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let golden = light * mix(vec3<f32>(2.3, 1.35, 0.2), vec3<f32>(2.2, 1.05, 0.28), tint);
+    let dead = light * vec3<f32>(1.35, 0.95, 0.65);
+    let turned_color = mix(golden, dead, saturate(fall - 1.0));
+    return mix(color, turned_color, saturate(fall) * leaf_share(color));
+}
+
 // Movement of the trunk at a height given as a share of that of the plant.
 fn trunk_sway(plant: Plant, flexibility: f32, height_share: f32, push: vec2<f32>, time: f32) -> vec2<f32> {
     let phase = plant.tint * FULL_TURN;
@@ -169,6 +199,7 @@ struct PlantFragment {
     @location(6) @interpolate(flat) layer: u32,
     // Different on each piece, so that those behind fill the gaps of those in front.
     @location(7) @interpolate(flat) noise_shift: f32,
+    @location(8) @interpolate(flat) fall: f32,
 }
 
 fn place_plant_vertex(vertex: PlantVertex, index: u32, instance: vec4<u32>, is_light: bool) -> PlantFragment {
@@ -207,6 +238,7 @@ fn place_plant_vertex(vertex: PlantVertex, index: u32, instance: vec4<u32>, is_l
     fragment.kept = select(vec2<f32>(fades.x, 1.0), vec2<f32>(fades.y, fades.x), is_light);
     fragment.layer = variant.leaves_layer;
     fragment.noise_shift = fract(f32(index % 4096u) * 0.61803399 + plant.tint);
+    fragment.fall = leaf_fall(plant, variant);
     return fragment;
 }
 
@@ -251,11 +283,16 @@ fn fragment_plant(fragment: PlantFragment) -> GeometryOutput {
         discard;
     }
     let is_leaf = fragment.texture_coordinates.x > BARK_EDGE;
+    // Whole pieces of the foliage fall, and a few stay all winter.
+    if is_leaf && fragment.noise_shift < (fragment.fall - 1.0) * FALLEN_SHARE {
+        discard;
+    }
     // The normals are those of the crown, not of the flat pieces that hold the leaves. They must not
     // be turned towards the camera: half of the pieces would be lit from the wrong side.
     var output: GeometryOutput;
     output.base_color = vec4<f32>(
-        surface.rgb * fragment.occlusion_and_shade.x * tint_color(fragment.tint),
+        season_color(surface.rgb, fragment.tint, fragment.fall) * fragment.occlusion_and_shade.x
+            * tint_color(fragment.tint),
         select(0.0, LEAF_TRANSMISSION, is_leaf),
     );
     output.normal = encode_normal(normalize(fragment.normal));
@@ -366,8 +403,8 @@ struct ImpostorFragment {
     @location(9) @interpolate(flat) to_camera: vec3<f32>,
     // Corner of its images, their size, and their layer.
     @location(10) @interpolate(flat) images: vec4<f32>,
-    // Its tint, and the noise up to which it is drawn.
-    @location(11) @interpolate(flat) tint_and_kept: vec2<f32>,
+    // Its tint, the noise up to which it is drawn, and the fall of its leaves.
+    @location(11) @interpolate(flat) tint_and_kept: vec3<f32>,
     // From the middle of the leaves, in the size of the model. The axes do not matter: they only turn
     // around the trunk.
     @location(12) from_leaves_middle: vec3<f32>,
@@ -433,7 +470,8 @@ fn vertex_impostor(
     fragment.to_camera = to_camera * radius;
     fragment.images =
         vec4<f32>(variant.impostor_corner, variant.impostor_size, f32(variant.impostor_layer));
-    fragment.tint_and_kept = vec2<f32>(plant.tint, fades.y * fades.z);
+    fragment.tint_and_kept =
+        vec3<f32>(plant.tint, fades.y * fades.z, leaf_fall(plant, variant));
     fragment.from_leaves_middle = turned(corner, plant.turn) * variant.frame_radius
         + vec3<f32>(0.0, variant.center_height - variant.leaves_middle, 0.0);
     fragment.size_and_brightness = vec4<f32>(
@@ -511,6 +549,13 @@ fn fragment_impostor(fragment: ImpostorFragment) -> ImpostorOutput {
         discard;
     }
 
+    let fall = fragment.tint_and_kept.z;
+    let steady_color = color / opacity;
+    // Another noise than the one of the fades.
+    if fract(noise + 0.37) < (fall - 1.0) * FALLEN_IMAGE_SHARE * leaf_share(steady_color) {
+        discard;
+    }
+
     let towards_camera = fragment.to_camera * (height / opacity);
     let position = fragment.plane_position + towards_camera;
     let clip_position = frame.jittered_view_projection * vec4<f32>(position, 1.0);
@@ -521,7 +566,8 @@ fn fragment_impostor(fragment: ImpostorFragment) -> ImpostorOutput {
     var output: ImpostorOutput;
     let leaves_size = fragment.size_and_brightness;
     output.base_color = vec4<f32>(
-        color / opacity * tint_color(fragment.tint_and_kept.x) * leaves_size.w,
+        season_color(steady_color, fragment.tint_and_kept.x, fall)
+            * tint_color(fragment.tint_and_kept.x) * leaves_size.w,
         LEAF_TRANSMISSION,
     );
     output.normal = encode_normal(normalize(world_normal));
@@ -548,6 +594,7 @@ struct ImpostorShadowFragment {
     // Depth on the plane that faces the sun, then its change at the top of the images.
     @location(4) depth: f32,
     @location(5) @interpolate(flat) depth_of_radius: f32,
+    @location(6) @interpolate(flat) fall: f32,
 }
 
 // Every plant casts the shadow of its impostor, near ones included: its images are about as sharp as
@@ -604,6 +651,7 @@ fn vertex_impostor_shadow(
     let offset = min(SHADOW_DEPTH_OFFSET, radius * 0.25);
     fragment.depth = clip_position.z - offset * depth_per_metre;
     fragment.depth_of_radius = radius * depth_per_metre;
+    fragment.fall = leaf_fall(plant, variant);
     return fragment;
 }
 
@@ -623,16 +671,25 @@ fn fragment_impostor_shadow(fragment: ImpostorShadowFragment) -> @builtin(frag_d
     );
     let height = relief.a * 2.0 - 1.0;
     let place = fragment.place + fragment.slope * height;
-    let opacity = textureSampleGrad(
+    let surface = textureSampleGrad(
         impostor_color,
         plant_sampler,
         impostor_coordinates(place, fragment.view, fragment.images.xy, fragment.images.z),
         layer,
         gradient_x,
         gradient_y,
-    ).a;
-    if opacity < OPACITY_LIMIT {
+    );
+    if surface.a < OPACITY_LIMIT {
         discard;
+    }
+    if fragment.fall > 1.0 {
+        // Fixed to the plant, or the shadow would shimmer.
+        let spot = floor(fragment.place * FALLEN_SPOTS);
+        let noise = fract(sin(dot(spot, vec2<f32>(12.9898, 78.233))) * 43758.547);
+        let color = surface.rgb / surface.a;
+        if noise < (fragment.fall - 1.0) * FALLEN_SHARE * leaf_share(color) {
+            discard;
+        }
     }
     // Same limit as in shadows_depth.wgsl.
     return clamp(fragment.depth + height * fragment.depth_of_radius, 0.0, 1.0);

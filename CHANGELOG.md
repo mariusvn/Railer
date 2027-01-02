@@ -8,6 +8,7 @@ Companies and saves of 0.1.0 cannot be read.
 - Passengers wait on the platforms, get on and off the trains that open their doors, and sit in the Z 27500, the Z 7300, the Z 56300 and the Corail coaches. Some sit on the benches, telephone, talk in pairs or arrive at the last moment. They carry rucksacks, pull suitcases, and open umbrellas in the rain. Children wave at the trains. They never make a train wait.
 - Workers in yellow walk beside the tracks of the yards, and greet the trains that pass.
 - Cars drive on the roads beside the line, and stop at the level crossings. Others are parked on the car parks.
+- The season of a trip shows: green grass and flowers in spring, golden vineyards and planes in autumn, bare ones in winter.
 - Flowers in the meadows, grass of varied tones that shines in the gusts, and plane trees with a real bark.
 - Route editor: the new Yards function (F10) makes depots, workshops and goods yards. It traces yard tracks on an existing track, builds a whole yard with its switches in one click, and leaves trains on them.
 - The map shows the way of the train by the present switches, the names of the tracks, and the wagons in the colour of their contract.

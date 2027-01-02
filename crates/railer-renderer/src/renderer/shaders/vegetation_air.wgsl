@@ -40,6 +40,9 @@ struct VegetationUniforms {
     // Metres to which each level is dense, to which it is seen, from which it is seen, and segments of
     // its blades.
     grass_levels: array<vec4<f32>, GRASS_LEVEL_COUNT>,
+    // What the season does: how much drier the grass is, how tall, the share of its flowers, then the leaves
+    // of the plants that lose them, from 0, green, to 1, golden, and to 2, fallen.
+    meadow: vec4<f32>,
     // Gives the distances from which models and grass are chosen.
     detail_metric: DetailMetric,
 }

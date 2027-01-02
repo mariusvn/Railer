@@ -15,6 +15,7 @@ place of `living-line`). Enough to go on after an interruption.
 | Road traffic, level crossings | Done: `railer-play/src/road_traffic/`. Seen on `test_crossing`, with a closed crossing |
 | Polish | On the branch `claude/zen-bohr-ay32cv-polish`: benches, telephones, pairs, late ones, own paces, clothes of other colours. Seen in the game, except a late one who runs |
 | Luggage, umbrellas, parked cars, flowers, plane trees | Done on the polish branch, and seen in the game. The plants have to be built again for the bark: see `assets/plants/README.md` |
+| Seasons of the grass, the vines and the planes | Done on the polish branch, and seen in the four seasons on `test_route` |
 | Yard workers | Done on the polish branch: `railer-play/src/yard_staff.rs`. Seen on `test_yard`, walking and standing. Their greeting of a train is checked by a test, and its gesture was seen on models side by side. The same for the children who wave from the platforms |
 | Yards in the editor | Done on the polish branch: F10, `railer-editor/src/yards.rs`. Built, saved, then seen in a trip with its wagons and signs |
 
@@ -60,7 +61,7 @@ To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the model
 - On the real line, a simulation without images had trains of four kinds stop at each of its 105 platforms: people get
   on and off at all of them, and nobody gets stuck. It has never been seen: its roads, bridges and stations are not in this environment. To look at first:
   cars on the road bridges, and roads wrongly left empty.
-- No car drives during a test drive of the editor, which does not load the roads as a trip does. Passengers, yard
+- No car drives during a test drive of the editor, where the level crossings never close. Passengers, yard
   workers and standing wagons are there.
 - Passengers have no umbrella in the hand that pulls a suitcase, and luggage is out of sight inside the trains.
 - The `saloons` of the Corail coaches, the Z 7300 and the Z 56300 come from their CAD scripts, and were checked on

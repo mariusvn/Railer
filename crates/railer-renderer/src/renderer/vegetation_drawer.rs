@@ -94,6 +94,8 @@ struct VegetationUniforms {
     visibility_zoom: f32,
     vehicles: [VehicleWake; MOST_VEHICLES],
     grass_levels: [[f32; 4]; LEVEL_COUNT],
+    /// Dryness, height, share of the flowers and fall of the leaves, as in `Meadow`.
+    meadow: [f32; 4],
     detail_metric: DetailMetric,
 }
 
@@ -113,6 +115,9 @@ struct VariantUniforms {
     leaves_half_height: f32,
     leaves_radius: f32,
     brightness: f32,
+    /// 1 for a plant that loses its leaves, or else 0.
+    deciduous: f32,
+    padding: [f32; 3],
 }
 
 /// Where the leaves of a plant are, without its few longest branches. Metres, for a scale of 1.
@@ -504,6 +509,8 @@ impl VegetationDrawer {
                     leaves_half_height: (crown.top - crown.bottom) * 0.5,
                     leaves_radius: crown.radius,
                     brightness: species.brightness,
+                    deciduous: f32::from(u8::from(species.is_deciduous)),
+                    padding: [0.0; 3],
                 });
             }
         }
@@ -706,6 +713,8 @@ impl VegetationDrawer {
         let focus_strength = content.scene.detail_focus.strength;
         let mut uniforms = self.uniforms(camera.position, zoom, content.is_remembered);
         uniforms.detail_metric = *metric;
+        let meadow = content.scene.meadow;
+        uniforms.meadow = [meadow.dryness, meadow.height, meadow.flowers, meadow.leaves];
         uniforms.grass_levels = level_values(self.viewer_speed, focus_strength, &self.detail);
         queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
 
@@ -1335,15 +1344,16 @@ mod tests {
         assert_eq!(std::mem::offset_of!(VegetationUniforms, vehicles), 64);
         assert_eq!(size_of::<VehicleWake>(), 32);
         assert_eq!(std::mem::offset_of!(VariantUniforms, impostor_corner), 32);
-        assert_eq!(size_of::<VariantUniforms>(), 64);
+        assert_eq!(size_of::<VariantUniforms>(), 80);
         assert_eq!(size_of::<PlantInstance>(), 16);
         assert_eq!(
             std::mem::offset_of!(VegetationUniforms, camera_movement),
             48
         );
         assert_eq!(std::mem::offset_of!(VegetationUniforms, grass_levels), 320);
-        assert_eq!(std::mem::offset_of!(VegetationUniforms, detail_metric), 384);
-        assert_eq!(size_of::<VegetationUniforms>(), 432);
+        assert_eq!(std::mem::offset_of!(VegetationUniforms, meadow), 384);
+        assert_eq!(std::mem::offset_of!(VegetationUniforms, detail_metric), 400);
+        assert_eq!(size_of::<VegetationUniforms>(), 448);
         assert_eq!(size_of::<GrassInstance>(), 16);
         assert_eq!(size_of::<GrassBlade>(), 32);
     }

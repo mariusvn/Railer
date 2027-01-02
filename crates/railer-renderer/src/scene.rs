@@ -211,6 +211,30 @@ impl Default for DetailFocus {
     }
 }
 
+/// The grass and the leaves, which change with the season.
+#[derive(Clone, Copy, Debug)]
+pub struct Meadow {
+    /// Added to that of each tuft, from -1, all green, to 1, all dry.
+    pub dryness: f32,
+    /// 1 is usual.
+    pub height: f32,
+    /// From 0, none, to 1, all of them.
+    pub flowers: f32,
+    /// Of the plants that lose them: 0 when they are green, 1 when they are golden, 2 when they have fallen.
+    pub leaves: f32,
+}
+
+impl Default for Meadow {
+    fn default() -> Self {
+        Self {
+            dryness: 0.0,
+            height: 1.0,
+            flowers: 1.0,
+            leaves: 0.0,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Scene {
     pub camera: Camera,
@@ -219,6 +243,7 @@ pub struct Scene {
     /// Unit vector pointing from the ground to the sun.
     pub direction_to_sun: Vec3,
     pub weather: WeatherConditions,
+    pub meadow: Meadow,
     /// With the train it follows, in metres per second. The rain slants with it.
     pub camera_velocity: DVec3,
     /// Only in the cab view, for the drops on the windows and the light that comes through them.

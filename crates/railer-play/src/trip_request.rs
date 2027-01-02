@@ -10,6 +10,7 @@ use railer_train::Handling;
 use serde::{Deserialize, Serialize};
 
 use railer_renderer::UniversalTime;
+use railer_renderer::scene::Meadow;
 use railer_renderer::weather::{Weather, WeatherConditions};
 
 const SECONDS_PER_DAY: f64 = 86_400.0;
@@ -151,6 +152,23 @@ impl Season {
             Self::Summer => (7, 15),
             Self::Autumn => (10, 15),
             Self::Winter => (1, 15),
+        }
+    }
+
+    /// Near the Mediterranean, grass is green and in flower in spring, dry in summer, and green again once
+    /// the rains of autumn have come.
+    pub fn meadow(self) -> Meadow {
+        let [dryness, height, flowers, leaves] = match self {
+            Self::Spring => [-0.45, 0.95, 1.0, 0.0],
+            Self::Summer => [0.0, 1.0, 0.6, 0.0],
+            Self::Autumn => [-0.1, 0.85, 0.12, 0.8],
+            Self::Winter => [-0.25, 0.6, 0.0, 2.0],
+        };
+        Meadow {
+            dryness,
+            height,
+            flowers,
+            leaves,
         }
     }
 

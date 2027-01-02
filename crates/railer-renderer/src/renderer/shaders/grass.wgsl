@@ -148,9 +148,11 @@ fn vertex_grass(
     let root = turn * blade.root;
     let lean = turn * blade.lean;
 
-    let full_height = tuft.x * LARGEST_HEIGHT * blade.height;
+    let full_height = tuft.x * LARGEST_HEIGHT * blade.height * vegetation.meadow.y;
     let flower = instance.w >> 24u;
-    let has_flower = is_stem && flower > 0u;
+    // Each one has its own season.
+    let blooming = fract(f32(instance.z >> 26u) * 0.618 + tuft.y * 7.0 + blade.threshold * 3.0);
+    let has_flower = is_stem && flower > 0u && blooming < vegetation.meadow.z;
 
     // The ear of a stem, or its flower, is in its last part.
     var progress = f32(row) / f32(segments);
@@ -212,7 +214,7 @@ fn vertex_grass(
         + across * (side * width * 0.5 * saturate(grown * 4.0));
 
     let melting = smoothstep(MELTING_START, MELTING_END, detail_metres);
-    let hue = saturate(tuft.z + 0.3 * progress - 0.12 + (blade.threshold - 0.5) * 0.35);
+    let hue = saturate(tuft.z + vegetation.meadow.x + 0.3 * progress - 0.12 + (blade.threshold - 0.5) * 0.35);
     // Ears are the first to dry.
     var own_color = mix(GREEN_BLADE, DRY_BLADE, saturate(hue + 0.3 * blade.stem));
     // As bright as the ground around, then of the same colour.

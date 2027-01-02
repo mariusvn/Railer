@@ -242,7 +242,7 @@ impl GameState {
             streaming: None,
             late_track: None,
         });
-        // shortcut: no car drives during a test drive, since the editor does not load the roads by tiles.
+        // shortcut: no car drives during a test drive, where the level crossings never close.
         self.simulation.passengers.restart(platform_grounds);
         // The test may start in the middle of the yard.
         if let Some(train) = self.simulation.player_train() {
