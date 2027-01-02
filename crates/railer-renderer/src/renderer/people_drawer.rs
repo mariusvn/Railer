@@ -34,8 +34,8 @@ const DETAIL_LEVEL_MARGIN: f32 = 1.15;
 const SLOWER_POSE_SIZES: [f32; 3] = [200.0, 90.0, 40.0];
 /// Levels that the shadow maps skip, from the one seen by the camera.
 const SHADOW_LEVEL_SHIFT: usize = 1;
-/// Metres around the camera where someone out of the image casts a shadow in it, by a low sun.
-const UNSEEN_SHADOW_RANGE: f32 = 30.0;
+/// Metres around a person that hold their shadow too, by a low sun.
+const SHADOW_RADIUS: f32 = 15.0;
 /// Around the middle of a person who stands or sits, with an umbrella.
 const PERSON_RADIUS: f32 = 1.5;
 /// Pixels from the feet to the head below which nobody sees a telephone.
@@ -646,9 +646,14 @@ fn chosen_people<'a>(
         .filter_map(|person| {
             let offset = (person.position - camera).as_vec3();
             let distance = offset.length();
-            let has_shadow = !person.is_in_saloon && distance < UNSEEN_SHADOW_RANGE;
-            let is_drawn = distance < detail.visible_range
-                && (has_shadow || frustum.touches_sphere(offset + Vec3::Y, PERSON_RADIUS));
+            // In a train, nobody sees their shadow.
+            let radius = if person.is_in_saloon {
+                PERSON_RADIUS
+            } else {
+                SHADOW_RADIUS
+            };
+            let is_drawn =
+                distance < detail.visible_range && frustum.touches_sphere(offset + Vec3::Y, radius);
             is_drawn.then_some((distance, person))
         })
         .collect();

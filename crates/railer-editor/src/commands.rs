@@ -1037,7 +1037,13 @@ impl EditCommand {
                 let first = yard.sidings.len() - sidings.len();
                 let track = Arc::make_mut(&mut content.track);
                 yards::add_signals(track, &yard.sidings[first..], &before);
-                if let Some(exit) = yards::exit_of_yard(&before, track, yard, &plan) {
+                let objects = content.scenery.objects.iter();
+                let crossings: Vec<DVec2> = objects
+                    .filter(|object| object.model.ends_with("level_crossing"))
+                    .map(|object| DVec2::from(object.position))
+                    .collect();
+                let exit = yards::exit_of_yard(&before, track, yard, &plan, &crossings);
+                if let Some(exit) = exit {
                     yards::register_exit(yard, &site, &exit);
                 }
                 outcome

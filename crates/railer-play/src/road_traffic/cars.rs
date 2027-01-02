@@ -368,11 +368,17 @@ impl RoadTraffic {
             .filter(|(start, curve)| {
                 curve.junction.is_some() && start + curve.length() > rear_axle
             });
-        let angles = curves.map(|(_, curve)| {
-            let (first, last) = (curve.direction_at(0.0), curve.direction_at(curve.length()));
-            last.dot(-first.perp()).atan2(last.dot(first))
-        });
-        let angle = angles.into_iter().find(|angle| angle.abs() > LEAST_TURN)?;
+        // Of the next junction only: nobody flashes before the one where they go straight on.
+        let mut curves = curves.peekable();
+        let next = curves.peek()?.1.junction;
+        let angles = curves
+            .take_while(|(_, curve)| curve.junction == next)
+            .map(|(_, curve)| {
+                let (first, last) = (curve.direction_at(0.0), curve.direction_at(curve.length()));
+                last.dot(-first.perp()).atan2(last.dot(first))
+            });
+        let mut angles = angles;
+        let angle = angles.find(|angle| angle.abs() > LEAST_TURN)?;
         Some(if angle > 0.0 { Turn::Left } else { Turn::Right })
     }
 

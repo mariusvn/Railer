@@ -1060,3 +1060,50 @@ fn a_yard_is_not_laid_on_another_track() {
     assert!(refusal.contains("another track"), "{refusal}");
     build(Side::Left).unwrap();
 }
+
+/// Trains turn back farther when there is a platform just before the yard.
+#[test]
+fn the_exit_of_a_yard_is_clear_of_platforms() {
+    let folders = TemporaryFolders::new("exit");
+    let mut editor = saved_editor(&folders);
+    let points = vec![[500.0, 0.0], [500.0, 1500.0]];
+    editor
+        .apply(&request(vec![EditCommand::DrawTrack { points }]))
+        .unwrap();
+    let line = editor.content().track.segments.last().unwrap().id;
+    let build = |editor: &mut Editor| {
+        let yard = EditCommand::BuildYard {
+            segment: line,
+            distance: 600.0,
+            is_forward: true,
+            side: Side::Right,
+            track_count: 2,
+            length: 100.0,
+            is_open_at_both_ends: false,
+            usage: SidingUse::Depot,
+            site: Some("Sète".to_owned()),
+        };
+        editor.apply(&request(vec![yard])).unwrap();
+        let exit = editor.content().yard.sidings.last().unwrap().clone();
+        assert_eq!(
+            (exit.name.as_str(), exit.is_kept_clear),
+            ("Sète exit", true)
+        );
+        (exit.start_distance, exit.end_distance)
+    };
+    assert_eq!(build(&mut editor), (450.0, 590.0));
+    editor.undo().unwrap();
+
+    let command = EditCommand::AddPlatform {
+        segment: line,
+        start_distance: 400.0,
+        end_distance: 580.0,
+        side: Side::Left,
+        station: "Sète".to_owned(),
+        track: "1".to_owned(),
+        height: 0.55,
+    };
+    editor.apply(&request(vec![command])).unwrap();
+    let (start, end) = build(&mut editor);
+    assert!(end <= 400.0 && end - start > 130.0, "{start} {end}");
+}

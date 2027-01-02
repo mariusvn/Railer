@@ -143,13 +143,20 @@ pub fn read_cars(
                 let mut names = data.summary.materials.iter();
                 names.position(|known| known == name)
             };
+            let turn_signals = ["car_signal_left", "car_signal_right"].map(material);
+            if turn_signals.contains(&None) {
+                log::warn!(
+                    "{} never flashes: run assets/cars/build_cars.py again",
+                    path.display()
+                );
+            }
             Ok(CarModel {
                 body,
                 wheels,
                 headlights: material("car_headlight"),
                 tail_lights: material("car_tail_light"),
                 brake_lights: material("car_brake_light"),
-                turn_signals: ["car_signal_left", "car_signal_right"].map(material),
+                turn_signals,
                 model: add(data)?,
                 description,
             })

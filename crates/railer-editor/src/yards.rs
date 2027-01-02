@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use super::commands::remove_segment;
 use super::document::RouteContent;
 use super::signals::{Network, leaving_by};
-use super::survey::{Survey, plan};
+use super::survey::{self, Survey, plan};
 
 /// Between the middles of two tracks of a yard, and from the line to the first one, in metres.
 const SPACING: f64 = 5.0;
@@ -46,8 +46,14 @@ const LEAST_HEADROOM: f64 = 5.0;
 const CLEARANCE_STEP: f64 = 5.0;
 /// From a stop signal of the line to the first switch of a new yard, in metres.
 const SIGNAL_DISTANCE: f64 = 30.0;
-/// Metres from the first switch of a yard to both ends of the stretch where trains turn back.
-const EXIT_RANGE: [f64; 2] = [10.0, 150.0];
+/// Metres from the first switch of a yard to the stretch where trains turn back, and its length. It is looked
+/// for farther, by steps, when something is in the way.
+const EXIT_GAP: f64 = 10.0;
+const EXIT_LENGTH: f64 = 140.0;
+const EXIT_STEP: f64 = 20.0;
+const EXIT_STEPS: u32 = 50;
+/// Metres from the middle of a level crossing where a train may stand.
+const CROSSING_CLEARANCE: f64 = 15.0;
 /// For a locomotive and 4 wagons, in metres.
 const SHORTEST_EXIT: f64 = 85.0;
 const EXIT_NAME: &str = " exit";
@@ -174,6 +180,9 @@ pub(super) fn next_siding_id(yard: &YardFile) -> SidingId {
 
 /// `A` and `12` for the track `Nîmes A12` of the yard `Nîmes`.
 fn group_and_number<'a>(siding: &'a Siding, site: &str) -> Option<(&'a str, u32)> {
+    if is_exit(siding) {
+        return None;
+    }
     let place = siding.name.strip_prefix(site)?.strip_prefix(' ')?;
     let group = place.trim_end_matches(|one: char| one.is_ascii_digit());
     // `Nîmes Courbessac A1` is in another yard.
@@ -564,18 +573,19 @@ pub(super) fn build_yard(
 }
 
 /// Where trains that leave the yard turn back, on the line before the first switch: they only do it on a
-/// track of the list. Nothing when there is no room, or when such a track is there already.
+/// track of the list. Away from platforms and from `crossings`, as east and north. Nothing when
+/// there is no room, or when such a track is there already.
 pub(super) fn exit_of_yard(
     before: &TrackFile,
     after: &TrackFile,
     yard: &YardFile,
     plan: &YardPlan,
+    crossings: &[DVec2],
 ) -> Option<NewTrack> {
     let (known, track) = (Track::new(before).ok()?, Track::new(after).ok()?);
     let line = known.segment(plan.segment)?;
     let away = if plan.is_forward { -1.0 } else { 1.0 };
     let last = (line.length() - END_MARGIN).max(END_MARGIN);
-    let farthest = (plan.distance + away * EXIT_RANGE[1]).clamp(END_MARGIN, last);
     let chords = TrackChords::new(&track);
     // The switches cut the line: its pieces have other names.
     let locate = |distance: f64| {
@@ -586,17 +596,57 @@ pub(super) fn exit_of_yard(
             .min_by(|first, second| first.offset.abs().total_cmp(&second.offset.abs()));
         nearest.map(|one| (one.segment, one.distance))
     };
-    let (segment, near) = locate(plan.distance + away * EXIT_RANGE[0])?;
-    let (far_segment, far) = locate(farthest)?;
-    let (start, end) = (near.min(far), near.max(far));
-    let is_taken = yard.sidings.iter().any(|siding| {
+    let (segment, switch) = locate(plan.distance + away * EXIT_GAP)?;
+    let is_known = |siding: &Siding, start: f64, end: f64| {
         siding.segment == segment && siding.start_distance < end && start < siding.end_distance
-    });
-    (far_segment == segment && end - start >= SHORTEST_EXIT && !is_taken).then(|| NewTrack {
-        segment,
-        start_distance: rounded_distance(start),
-        end_distance: rounded_distance(end),
-    })
+    };
+    for step in 0..EXIT_STEPS {
+        let near = plan.distance + away * (EXIT_GAP + f64::from(step) * EXIT_STEP);
+        let far = (near + away * EXIT_LENGTH).clamp(END_MARGIN, last);
+        let (from, to) = (near.min(far), near.max(far));
+        if to - from < SHORTEST_EXIT || near < END_MARGIN || near > last {
+            return None;
+        }
+        let has_platform = before.platforms.iter().any(|platform| {
+            platform.segment == plan.segment
+                && platform.start_distance < to
+                && from < platform.end_distance
+        });
+        let count = ((to - from) / CLEARANCE_STEP).ceil() as usize;
+        let has_crossing = (0..=count).any(|index| {
+            let place = line.pose_at(from + (to - from) * index as f64 / count as f64);
+            let place = survey::plan(place.position);
+            crossings
+                .iter()
+                .any(|one| one.distance(place) < CROSSING_CLEARANCE)
+        });
+        if has_platform || has_crossing {
+            continue;
+        }
+        let (Some((near_segment, near)), Some((far_segment, far))) = (locate(near), locate(far))
+        else {
+            return None;
+        };
+        if (near_segment, far_segment) != (segment, segment) {
+            return None;
+        }
+        let (start, end) = (near.min(far), near.max(far));
+        // Of a yard nearby, or of this one before it was made again.
+        let (low, high) = (start.min(switch), end.max(switch));
+        if yard
+            .sidings
+            .iter()
+            .any(|siding| is_known(siding, low, high))
+        {
+            return None;
+        }
+        return Some(NewTrack {
+            segment,
+            start_distance: rounded_distance(start),
+            end_distance: rounded_distance(end),
+        });
+    }
+    None
 }
 
 pub(super) fn register_exit(yard: &mut YardFile, site: &str, exit: &NewTrack) {
@@ -621,7 +671,10 @@ pub(super) fn register_exit(yard: &mut YardFile, site: &str, exit: &NewTrack) {
 
 /// Where trains turn back, and not where a locomotive runs round its wagons.
 pub(super) fn is_exit(siding: &Siding) -> bool {
-    siding.is_kept_clear && siding.name.contains(EXIT_NAME)
+    let name = siding
+        .name
+        .trim_end_matches(|one: char| one.is_ascii_digit());
+    siding.is_kept_clear && name.ends_with(EXIT_NAME)
 }
 
 /// Of the line, on the side of the yard.
@@ -826,8 +879,13 @@ pub(super) fn add_signals(track: &mut TrackFile, sidings: &[Siding], before: &Tr
     // Those of the yard, and the ones that a signal beyond it no longer protects.
     let known = Network::new(before).unprotected_switches();
     let unprotected = Network::new(track).unprotected_switches();
-    let is_new = |(node, _): &(NodeId, SegmentEnd)| known.iter().all(|(other, _)| other != node);
-    for (_, end) in unprotected.into_iter().filter(is_new) {
+    let count_of = |list: &[(NodeId, SegmentEnd)], node: NodeId| {
+        list.iter().filter(|(other, _)| *other == node).count()
+    };
+    let is_new = |&&(node, end): &&(NodeId, SegmentEnd)| {
+        count_of(&unprotected, node) > count_of(&known, node) && !known.contains(&(node, end))
+    };
+    for &(_, end) in unprotected.iter().filter(is_new) {
         let (segment, direction) = leaving_by(end);
         let mut segments = track.segments.iter();
         let Some(length) = segments.find(|one| one.id == segment).map(Segment::length) else {
