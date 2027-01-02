@@ -49,7 +49,7 @@ APPEARANCES |= {
     "regio_pedestal": ("#85898C", 0.1, 0.55),
     "regio_table": ("#C9C7C2", 0.0, 0.4),
     "regio_wall": ("#E0DDD5", 0.0, 0.36),
-    "regio_ceiling": ("#E8E6DF", 0.0, 0.42),
+    "regio_ceiling": ("#E8E6DF", 0.0, 0.75),
     "regio_frame": ("#CFCDC7", 0.0, 0.45),
     "regio_skirting": ("#8A8D90", 0.1, 0.5),
     "regio_joint": ("#8E8B84", 0.0, 0.7),

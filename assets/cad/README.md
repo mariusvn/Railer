@@ -139,7 +139,7 @@ Without a directory, all of them write in `build/look/vehicles/bb63500/`. They n
 python assets/cad/corail/outside_build.py content-packs/vehicles/corail_b11tu
 ```
 
-Three coaches from five shared units: two bodies, the ends, the bogies and the small parts. Every painted unit but the bodies is the same in all of them. Doors, glass, lamps and saloons have no baked texture.
+Three coaches from five shared units: two bodies, the ends, the bogies and the small parts. Every painted unit but the bodies is the same in all of them. Doors, glass and lamps have no baked texture.
 
 ## BB 7200, CC 6500, Z 7300 and Z 56300
 
@@ -153,9 +153,22 @@ python assets/cad/bb7200/cab_painting.py content-packs/vehicles/bb7200
 
 The same three programs are in `cc6500/`, `z7300/` and `z56300/`. They work as those of the BB 63500. `cab_painting.py` always comes after `cab_build.py`: a new build moves pieces of the textures.
 
+- `--units UNIT [UNIT ...] --` builds and paints only these, with the fittings. Always use it for a part of a vehicle: without it every unit is unwrapped again, and its texture has to be painted again.
 - Hard paint: `nicked` in the table `WEAR` of a cab gives small bare chips on the edges instead of a soft wear, see the CC 6500.
 - Lamps that the game does not drive yet have an unlit finish: nothing would turn them off.
 - `LINKS` in `cab_parts.py` says what each part of the desk stands for, with the helpers of `shared/desk_links.py`. After a change there, without touching the model: `python assets/cad/<vehicle>/cab_parts.py content-packs/vehicles/<vehicle>/cab.ron`, then `python assets/cad/shared/check_desk.py <vehicle>`.
+
+## Saloons
+
+The rooms of the Corail coaches, the Z 7300 and the Z 56300 are units named `interior_<vehicle>_<kind>`: cloth, hard parts and floors, because each has its own fine grain in `content/surfaces.ron`. The engine lights at night the finishes whose name starts with `interior_`.
+
+```powershell
+python assets/cad/z7300/outside_build.py --scale 4 --units interior_z7300_cloth interior_z7300_hard interior_z7300_floor -- content-packs/vehicles/z7300
+```
+
+- A seat, a table, a bay of wall with its window and its rack are made once and placed many times: they share their texture, which stays sharp. The places are in `saloon_layout.py` (`compartments_layout.py` for the couchettes): a part is a node, whether it is turned by half a turn, and its place in metres.
+- `seats_ron()` of the layout of the Z 7300 and `python assets/cad/corail/saloon_layout.py` print the places of the seats, for the passengers.
+- `preview_model.py --lit` turns the lamps of the saloon on.
 
 ## Checking a model
 
