@@ -6,9 +6,10 @@ struct PersonRecord {
     transform: mat3x4<f32>,
     // In the previous image, from the same cell.
     previous_transform: mat3x4<f32>,
-    // Of a telephone. For a body, x is the height of its waist in metres.
+    // Of an object without texture. For a body, x is the height of its waist in metres.
     base_color: vec4<f32>,
-    // Of the clothes, above then below the waist: a turn of their hue in radians, and their brightness.
+    // Of the clothes, above then below the waist: a turn of their hue in radians, and their brightness. For
+    // an object, x is its roughness.
     outfit: vec4<f32>,
     cell: vec3<i32>,
     // As in `MeshVertex`.
@@ -82,8 +83,8 @@ fn vertex_person(vertex: PersonVertex) -> MeshFragment {
         person_records[vertex.person].texture_index != 0u,
     );
     let texture_index = person_records[vertex.person].texture_index;
-    // The painted details give the roughness of a body. A telephone has none, and shines.
-    let roughness = select(0.18, 1.0, texture_index != 0u);
+    // The painted details give the roughness of a body.
+    let roughness = select(person_records[vertex.person].outfit.x, 1.0, texture_index != 0u);
     fragment.material = vec4<f32>(
         0.0,
         roughness,
@@ -136,7 +137,10 @@ fn fragment_person(
         let is_upper = smoothstep(waist_height - 0.01, waist_height + 0.01, fragment.surface_position.y);
         let upper = turned_hue(output.base_color.rgb, outfit.x) * outfit.y;
         let lower = turned_hue(output.base_color.rgb, outfit.z) * outfit.w;
-        let dressed = mix(lower, upper, is_upper);
+        // Shoes keep their colour.
+        let is_shoe = 1.0 - smoothstep(0.11, 0.14, fragment.surface_position.y);
+        let trousers = mix(lower, output.base_color.rgb, is_shoe);
+        let dressed = mix(trousers, upper, is_upper);
         output.base_color = vec4<f32>(
             mix(output.base_color.rgb, min(dressed, vec3<f32>(0.85)), cloth),
             output.base_color.a,

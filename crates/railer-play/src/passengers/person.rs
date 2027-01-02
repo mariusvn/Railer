@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use std::f64::consts::PI;
 
 use glam::{DQuat, DVec3, dvec3};
+use railer_renderer::luggage::Luggage;
 use railer_renderer::people::{Gesture, GestureMoment, PersonPose};
 use railer_renderer::scene::USUAL_OUTFIT;
 use railer_sim::track::TrackPose;
@@ -45,6 +46,17 @@ const COMPANION_RANGE: f64 = 9.0;
 
 /// Of the persons, who wear the clothes of their model.
 const USUAL_OUTFIT_SHARE: f64 = 0.3;
+/// Of the adults with a rucksack, then with a suitcase.
+const LUGGAGE_SHARES: [f64; 2] = [0.24, 0.13];
+/// Linear: black, grey, navy, burgundy, green and sand.
+const LUGGAGE_COLORS: [[f32; 3]; 6] = [
+    [0.012, 0.012, 0.014],
+    [0.07, 0.07, 0.075],
+    [0.012, 0.025, 0.07],
+    [0.11, 0.01, 0.014],
+    [0.02, 0.05, 0.03],
+    [0.24, 0.17, 0.09],
+];
 
 /// What a place is measured from.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -557,6 +569,26 @@ impl Passenger {
             turn(3, 0.5),
             brightness(4),
         ]
+    }
+
+    pub fn luggage(&self) -> Luggage {
+        let draw = share(&[about::LUGGAGE, self.id]);
+        let [rucksacks, suitcases] = if self.is_child {
+            [0.45, 0.0]
+        } else {
+            LUGGAGE_SHARES
+        };
+        if draw < rucksacks {
+            Luggage::Rucksack
+        } else if draw < rucksacks + suitcases {
+            Luggage::Suitcase
+        } else {
+            Luggage::None
+        }
+    }
+
+    pub fn luggage_color(&self) -> [f32; 3] {
+        LUGGAGE_COLORS[pick(&[about::LUGGAGE, self.id, 1], LUGGAGE_COLORS.len())]
     }
 
     /// `tick_share` goes from 0 to 1 between the last two ticks.

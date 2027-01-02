@@ -10,12 +10,18 @@ use glam::{Mat4, Quat, Vec3, Vec3Swizzles};
 use gltf::animation::util::ReadOutputs;
 use serde::Deserialize;
 
+use crate::luggage::{Luggage, LuggageBuilder, LuggageMeshes, suitcase_place};
+
 const PEOPLE_FOLDER: &str = "content-packs/people";
 const LIST_VERSION: u32 = 1;
 
 /// The same ones for every person, in the same order. Must match `BONES` in assets/people/skinned_glb.py.
 pub const BONE_COUNT: usize = 22;
+const CHEST: usize = 3;
 const HEAD: usize = 5;
+const LEFT_UPPER_ARM: usize = 7;
+const LEFT_HAND: usize = 9;
+const RIGHT_UPPER_ARM: usize = 11;
 const RIGHT_HAND: usize = 13;
 const LEFT_THIGH: usize = 14;
 const LEFT_CALF: usize = 15;
@@ -29,6 +35,12 @@ const PHONE_SIZE: Vec3 = Vec3::new(0.072, 0.009, 0.148);
 
 /// Metres from a seat to the middle of the hips of an adult who sits on it.
 const SEATED_HIP_HEIGHT: f32 = 0.10;
+/// Of the arm that pulls a suitcase, in radians backwards.
+const PULLING_ARM_ANGLE: f32 = 0.3;
+const STANDING: GestureMoment = GestureMoment {
+    gesture: Gesture::Stand1,
+    progress: 0.0,
+};
 /// The bones of a standing person never go farther from the middle than this share of their height.
 const SPHERE_SHARE: f32 = 0.62;
 
@@ -228,6 +240,21 @@ impl PersonPose {
     pub fn holds_phone(&self) -> bool {
         self.now.gesture.holds_phone()
     }
+
+    /// A rucksack is off the back of someone who sits.
+    pub fn is_seated(&self) -> bool {
+        self.now.gesture.is_seated()
+    }
+
+    /// From 0 to 1 when they start to walk, and back.
+    fn walking_share(&self) -> f32 {
+        let share_of = |gesture: Gesture| f32::from(u8::from(gesture.is_walk()));
+        let now = share_of(self.now.gesture);
+        let (before, left) = self.before.map_or((now, 0.0), |(before, left)| {
+            (share_of(before.gesture), left)
+        });
+        now + (before - now) * left.clamp(0.0, 1.0)
+    }
 }
 
 /// Vertex of a person, in the pose that its file was made in. Must match shaders/people.wgsl.
@@ -251,6 +278,7 @@ pub struct PersonModel {
     pub detail_levels: Vec<Range<u32>>,
     /// The telephone in the right hand, only drawn with some gestures.
     pub phone: Range<u32>,
+    pub luggage: LuggageMeshes,
     pub height: f32,
     skeleton: Skeleton,
     /// Metres to add to the height of each gesture, in the order of `Gesture::ALL`, for the feet to touch
@@ -318,8 +346,13 @@ impl PeopleModels {
         Ok(Self { models, animations })
     }
 
-    /// From the axes of the file to those of the person, for each bone.
-    pub fn pose(&self, model: usize, pose: &PersonPose) -> [Mat4; BONE_COUNT] {
+    /// From the axes of the file to those of the person, for each bone, and where the suitcase is.
+    pub fn pose(
+        &self,
+        model: usize,
+        pose: &PersonPose,
+        luggage: Luggage,
+    ) -> ([Mat4; BONE_COUNT], Mat4) {
         let person = &self.models[model];
         let skeleton = &person.skeleton;
         let (mut turns, mut hips) = self.sample(person, pose.now);
@@ -332,15 +365,37 @@ impl PeopleModels {
             }
             hips = hips.lerp(old_hips, share);
         }
-        let places = skeleton.places(&turns, hips);
+        let pulled = if luggage == Luggage::Suitcase {
+            pose.walking_share()
+        } else {
+            0.0
+        };
+        if pulled > 0.0 {
+            // The arm that pulls does not swing: it hangs, a little behind.
+            let (still, _) = self.sample(person, STANDING);
+            for bone in RIGHT_UPPER_ARM..=RIGHT_HAND {
+                turns[bone] = turns[bone].lerp(still[bone], pulled);
+            }
+        }
+        let mut places = skeleton.places(&turns, hips);
+        if pulled > 0.0 {
+            let (shoulder, _) = places[RIGHT_UPPER_ARM];
+            let back = Quat::from_rotation_x(PULLING_ARM_ANGLE * pulled);
+            for (place, turn) in &mut places[RIGHT_UPPER_ARM..=RIGHT_HAND] {
+                *place = shoulder + back * (*place - shoulder);
+                *turn = back * *turn;
+            }
+        }
+        let suitcase = suitcase_place(places[RIGHT_HAND].0, pulled);
         let [yaw, pitch] = pose.look;
-        std::array::from_fn(|bone| {
+        let bones = std::array::from_fn(|bone| {
             let (place, mut turn) = places[bone];
             if bone == HEAD {
                 turn = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-pitch) * turn;
             }
             Mat4::from_rotation_translation(turn, place) * skeleton.inverse_binds[bone]
-        })
+        });
+        (bones, suitcase)
     }
 
     fn sample(&self, person: &PersonModel, moment: GestureMoment) -> ([Quat; BONE_COUNT], Vec3) {
@@ -424,6 +479,25 @@ impl PersonModel {
             .iter()
             .map(|vertex| vertex.position[1])
             .fold(0.0, f32::max);
+        let finest = detail_levels[0].clone();
+        let body = detail_vertices(
+            &vertices,
+            &indices[finest.start as usize..finest.end as usize],
+        );
+        let mut builder = LuggageBuilder {
+            vertices: &mut vertices,
+            indices: &mut indices,
+            bone: CHEST,
+        };
+        let start = builder.indices.len() as u32;
+        builder.rucksack(&body, skeleton.bind_heights[CHEST], height);
+        let middle = builder.indices.len() as u32;
+        builder.bone = 0;
+        builder.suitcase();
+        let luggage = LuggageMeshes {
+            rucksack: start..middle,
+            suitcase: middle..builder.indices.len() as u32,
+        };
         let lifts = std::array::from_fn(|index| {
             skeleton.lift(&animations[index], Gesture::ALL[index].is_seated())
         });
@@ -433,11 +507,29 @@ impl PersonModel {
             indices,
             detail_levels,
             phone,
+            luggage,
             height,
             skeleton,
             lifts,
         })
     }
+}
+
+/// Those of one detail level that follow the trunk: arms hide the back.
+fn detail_vertices(vertices: &[SkinnedVertex], indices: &[u32]) -> Vec<SkinnedVertex> {
+    let mut used: Vec<u32> = indices.to_vec();
+    used.sort_unstable();
+    used.dedup();
+    used.into_iter()
+        .map(|index| vertices[index as usize])
+        .filter(|vertex| {
+            let is_of_arm = |bone: u8| {
+                (LEFT_UPPER_ARM..=LEFT_HAND).contains(&usize::from(bone))
+                    || (RIGHT_UPPER_ARM..=RIGHT_HAND).contains(&usize::from(bone))
+            };
+            !is_of_arm(vertex.bones[0]) && usize::from(vertex.bones[0]) != HEAD
+        })
+        .collect()
 }
 
 /// A thin box that follows the right hand.

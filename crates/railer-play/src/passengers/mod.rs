@@ -18,6 +18,7 @@ use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
 use glam::{DVec2, DVec3, dvec2, dvec3};
+use railer_renderer::luggage::Luggage;
 use railer_renderer::people::PersonDescription;
 use railer_renderer::scene::PersonInstance;
 use railer_sim::track::TrackPose;
@@ -78,6 +79,7 @@ mod about {
     pub const PAUSE: u64 = 18;
     pub const LATE: u64 = 19;
     pub const OUTFIT: u64 = 20;
+    pub const LUGGAGE: u64 = 21;
 }
 
 /// Around the viewer.
@@ -391,7 +393,13 @@ impl Passengers {
             (0..taken.len()).partition(|place| ground.places[*place].seat.is_some());
         let seats: Vec<usize> = seats.into_iter().filter(is_free).collect();
         let standing: Vec<usize> = standing.into_iter().filter(is_free).take(8).collect();
-        if share(&question) < SITTING_SHARE
+        // What is carried stays at hand.
+        let has_luggage = self
+            .people
+            .get(&id)
+            .is_some_and(|person| person.luggage() != Luggage::None);
+        if !has_luggage
+            && share(&question) < SITTING_SHARE
             && let Some(seat) = choose(seats, 1)
         {
             return Some(seat);
@@ -586,6 +594,8 @@ impl Passengers {
                 scale: person.scale as f32,
                 pose: person.pose(seconds, share),
                 outfit: person.outfit(),
+                luggage: person.luggage(),
+                luggage_color: person.luggage_color(),
                 lamp_illuminance,
                 is_in_saloon: pose.is_some(),
             });

@@ -248,7 +248,7 @@ impl ParkedCars {
             TAKEN_SHARES[0] + (TAKEN_SHARES[1] - TAKEN_SHARES[0]) * day_share.clamp(0.0, 1.0);
         let mut bays: Vec<(f64, &Bay)> = car_parks
             .near(dvec2(camera.x, camera.z), RANGE)
-            .filter(|(_, bay)| share(&[bay.seed, 2]) < taken_share * density)
+            .filter(|(_, bay)| share(&[bay.seed, 2]) < taken_share * density.min(1.3))
             .collect();
         bays.sort_by(|(first, first_bay), (second, second_bay)| {
             first

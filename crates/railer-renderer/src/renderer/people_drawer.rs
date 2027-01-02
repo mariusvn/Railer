@@ -21,6 +21,7 @@ use super::painted_textures::PaintedTextures;
 use super::quality::PeopleDetail;
 use super::scene_drawer::FrameContent;
 use super::static_mesh::Frustum;
+use crate::luggage::{Luggage, LuggageMeshes};
 use crate::people::{BONE_COUNT, PeopleModels, PersonPose, SkinnedVertex};
 use crate::scene::{PersonInstance, Scene};
 
@@ -36,6 +37,12 @@ const SHADOW_LEVEL_SHIFT: usize = 1;
 /// Pixels from the feet to the head below which nobody sees a telephone.
 const PHONE_SIZE_LIMIT: f32 = 90.0;
 const PHONE_COLOR: [f32; 4] = [0.012, 0.012, 0.014, 1.0];
+/// Of what has no texture.
+const PHONE_ROUGHNESS: f32 = 0.18;
+const RUCKSACK_ROUGHNESS: f32 = 0.85;
+const SUITCASE_ROUGHNESS: f32 = 0.38;
+/// The same for what they carry.
+const LUGGAGE_SIZE_LIMIT: f32 = 24.0;
 /// Metres in one frame. Beyond, a person was placed somewhere else.
 const LARGEST_MOVEMENT: f64 = 30.0;
 /// Of those drawn, so that the buffers rarely grow.
@@ -131,6 +138,7 @@ struct PersonMesh {
     first_vertex: i32,
     detail_levels: Vec<Range<u32>>,
     phone: Range<u32>,
+    luggage: LuggageMeshes,
 }
 
 /// Someone in the last image shown in the window.
@@ -140,6 +148,7 @@ struct KnownPerson {
     placement: Placement,
     pose: PersonPose,
     bones: Box<Bones>,
+    suitcase: Rows,
     detail_level: usize,
 }
 
@@ -164,6 +173,8 @@ struct DrawnPerson {
 enum Part {
     Body { detail_level: usize },
     Phone,
+    Rucksack,
+    Suitcase,
 }
 
 struct Buffers {
@@ -281,6 +292,10 @@ impl PeopleDrawer {
                 first_vertex: vertices.len() as i32,
                 detail_levels: model.detail_levels.iter().map(shifted).collect(),
                 phone: shifted(&model.phone),
+                luggage: LuggageMeshes {
+                    rucksack: shifted(&model.luggage.rucksack),
+                    suitcase: shifted(&model.luggage.suitcase),
+                },
             });
             vertices.extend(&model.vertices);
             indices.extend(&model.indices);
@@ -366,9 +381,13 @@ impl PeopleDrawer {
                     || (content.is_remembered
                         && !is_pose_due(size_in_pixels, person.instance_id, self.frame_number))
             });
-            let new_bones = match known.filter(|_| is_pose_kept) {
-                Some(known) => known.bones.clone(),
-                None => Box::new(people.models.pose(person.model, &person.pose).map(rows_of)),
+            let (new_bones, suitcase) = match known.filter(|_| is_pose_kept) {
+                Some(known) => (known.bones.clone(), known.suitcase),
+                None => {
+                    let models = &people.models;
+                    let (bones, suitcase) = models.pose(person.model, &person.pose, person.luggage);
+                    (Box::new(bones.map(rows_of)), rows_of(suitcase))
+                }
             };
 
             let origin = GridPosition::new(person.position).cell.as_dvec3();
@@ -406,12 +425,50 @@ impl PeopleDrawer {
             if person.pose.holds_phone() && size_in_pixels > PHONE_SIZE_LIMIT {
                 let phone = PersonRecord {
                     base_color: PHONE_COLOR,
+                    outfit: [PHONE_ROUGHNESS; 4],
                     texture: 0,
                     surface: record.surface & IS_IN_SALOON,
                     ..record
                 };
                 let part = Part::Phone;
                 records.push((phone, DrawnPerson { part, ..drawn }));
+            }
+            // A suitcase goes on the rack of the train, and a rucksack on the knees.
+            let is_luggage_seen = !person.pose.is_seated() && size_in_pixels > LUGGAGE_SIZE_LIMIT;
+            let [red, green, blue] = person.luggage_color;
+            let object = PersonRecord {
+                base_color: [red, green, blue, 1.0],
+                texture: 0,
+                surface: record.surface & IS_IN_SALOON,
+                ..record
+            };
+            match person.luggage {
+                Luggage::Rucksack if is_luggage_seen => {
+                    let object = PersonRecord {
+                        outfit: [RUCKSACK_ROUGHNESS; 4],
+                        ..object
+                    };
+                    let part = Part::Rucksack;
+                    records.push((object, DrawnPerson { part, ..drawn }));
+                }
+                Luggage::Suitcase if is_luggage_seen => {
+                    let first_bone = (bones.len() * BONE_COUNT) as u32;
+                    bones.push([suitcase; BONE_COUNT]);
+                    let mut previous_first_bone = first_bone;
+                    if let Some(known) = known.filter(|_| !is_pose_kept) {
+                        previous_first_bone = (bones.len() * BONE_COUNT) as u32;
+                        bones.push([known.suitcase; BONE_COUNT]);
+                    }
+                    let object = PersonRecord {
+                        outfit: [SUITCASE_ROUGHNESS; 4],
+                        first_bone,
+                        previous_first_bone,
+                        ..object
+                    };
+                    let part = Part::Suitcase;
+                    records.push((object, DrawnPerson { part, ..drawn }));
+                }
+                _ => {}
             }
             known_now.insert(
                 person.instance_id,
@@ -424,6 +481,7 @@ impl PeopleDrawer {
                         person.pose
                     },
                     bones: new_bones,
+                    suitcase,
                     detail_level,
                 },
             );
@@ -502,6 +560,8 @@ impl PeopleDrawer {
                 let indices = match part {
                     Part::Body { detail_level } => &mesh.detail_levels[detail_level],
                     Part::Phone => &mesh.phone,
+                    Part::Rucksack => &mesh.luggage.rucksack,
+                    Part::Suitcase => &mesh.luggage.suitcase,
                 };
                 render_pass.draw_indexed(indices.clone(), mesh.first_vertex, persons);
             }
@@ -518,7 +578,7 @@ impl PeopleDrawer {
                     }
                 }
                 (Part::Phone, Some(_)) => continue,
-                (part, None) => part,
+                (part, _) => part,
             };
             match &mut run {
                 Some((model, known_part, persons))
