@@ -47,6 +47,7 @@ mod sky_visibility;
 mod start_image;
 mod static_mesh;
 mod structure_model;
+mod surface_gate;
 mod temporal;
 mod terrain_drawer;
 mod texture_pool;
@@ -434,8 +435,7 @@ impl Renderer {
     }
 
     fn configure_surface(&self) {
-        self.surface
-            .configure(&self.device, &self.surface_configuration);
+        surface_gate::configure_surface(&self.surface, &self.device, &self.surface_configuration);
     }
 
     /// Replaces the model already loaded under this identifier, if any.

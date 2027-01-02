@@ -7,6 +7,7 @@ use std::thread;
 use std::time::Duration;
 
 use super::range_allocator::RangeAllocator;
+use super::surface_gate::submit_aside;
 use railer_scenery::mesh::Vertex;
 use railer_scenery::processor_cores::give_way;
 
@@ -135,7 +136,7 @@ impl GeometryStore {
                 // A first use: otherwise, the graphics card would only prepare the memory later.
                 encoder.clear_buffer(&block.vertex_buffer, 0, None);
                 encoder.clear_buffer(&block.index_buffer, 0, None);
-                queue.submit([encoder.finish()]);
+                submit_aside(&queue, Some(encoder.finish()));
                 if sender.send(block).is_err() {
                     break;
                 }

@@ -9,6 +9,7 @@ use super::fullscreen_pass::{FullscreenPass, create_bind_group};
 use super::model_surfaces::SurfaceTextures;
 use super::painted_textures::PaintedTextures;
 use super::pipelines::{BindGroupLayouts, Pipelines};
+use super::surface_gate::submit_aside;
 
 pub const TEXTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 /// Of the view the interface draws on: it encodes sRGB by itself.
@@ -253,7 +254,7 @@ impl MaterialUploader {
         );
         let textures = painted.upload(&self.device, &self.queue)?;
         // Frees the upload memory.
-        self.queue.submit([]);
+        submit_aside(&self.queue, None);
         Ok(textures)
     }
 
@@ -277,7 +278,7 @@ impl MaterialUploader {
                 label: Some("mipmaps"),
             });
         self.encode_mipmaps(&mut encoder, &texture);
-        self.queue.submit([encoder.finish()]);
+        submit_aside(&self.queue, Some(encoder.finish()));
         Ok(texture)
     }
 
