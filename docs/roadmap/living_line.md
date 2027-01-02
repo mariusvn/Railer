@@ -57,8 +57,8 @@ To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the model
 ## Not done, or not checked
 
 - On the real line, a simulation without images had trains of four kinds stop at each of its 105 platforms: people get
-  on and off at all of them, and nobody gets stuck. Agde and Montpellier Saint-Roch were seen with their
-  passengers, on a flat ground: the roads, bridges, models of stations and photos of the line are not in this environment. To look at first:
+  on and off at all of them, and nobody gets stuck. Eight of its stations were seen with their
+  passengers, by day and by night, on a flat ground, and two hours of dense traffic ran without an error or more memory: the roads, bridges, models of stations and photos of the line are not in this environment. To look at first:
   cars on the road bridges, and roads wrongly left empty.
 - Passengers have no umbrella in the hand that pulls a suitcase, and luggage is out of sight inside the trains.
 - The `saloons` of the Corail coaches, the Z 7300 and the Z 56300 come from their CAD scripts, and were checked on
