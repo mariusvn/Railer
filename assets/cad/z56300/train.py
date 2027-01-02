@@ -73,12 +73,9 @@ NODES = {
         "double_long_glass": lambda level: cars.glass(level, cars.double_side(LONG)).moved(y=-LONG / 2),
         "double_short_glass": lambda level: cars.glass(level, cars.double_side(SHORT)).moved(y=-SHORT / 2),
         "single_glass": lambda level: cars.glass(level, cars.SINGLE).moved(y=-5010),
-        "saloon_end_single": centred(saloon.end_single, 1),
-        "saloon_end_double": centred(saloon.end_double, 6),
-        "saloon_double_long": partial(saloon.double, length=LONG),
-        "saloon_double_short": partial(saloon.double, length=SHORT),
-        "saloon_single": saloon.single,
+        **saloon.FITTINGS,
     },
+    **saloon.NODES,
 }
 
 

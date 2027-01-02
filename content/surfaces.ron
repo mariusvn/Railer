@@ -391,6 +391,9 @@
         "z56300_double_painted": (surface: "painted_metal", size_metres: 0.35, relief: 0.4, color: 0.2),
         "z56300_single_painted": (surface: "painted_metal", size_metres: 0.35, relief: 0.4, color: 0.2),
         "z56300_running_painted": (surface: "dusty_paint", size_metres: 0.6, relief: 1.0, color: 0.5),
+        "interior_z56300_cloth_painted": (surface: "seat_fabric", size_metres: 0.1, relief: 0.8, color: 0.4),
+        "interior_z56300_hard_painted": (surface: "smooth_plastic", size_metres: 0.25, relief: 0.2, color: 0.1),
+        "interior_z56300_floor_painted": (surface: "floor_vinyl", size_metres: 0.3, relief: 0.8, color: 0.4),
         // Cab and outside of the CC 6500
         "desk_black": (surface: "smooth_plastic", size_metres: 0.25, relief: 0.35, color: 0.1),
         "panel_black": (surface: "smooth_plastic", size_metres: 0.25, relief: 0.35, color: 0.1),
