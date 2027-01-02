@@ -511,18 +511,31 @@ impl Passenger {
             return false;
         }
         let here = self.positions[1];
-        let trains = around.moving_trains.iter();
-        let gap = trains
-            .map(|ends| nearest_of_train(here, *ends).distance(here))
-            .fold(f64::INFINITY, f64::min);
+        let nearest = around
+            .moving_trains
+            .iter()
+            .map(|ends| nearest_of_train(here, *ends))
+            .min_by(|first, second| first.distance(here).total_cmp(&second.distance(here)));
+        let gap = nearest.map_or(f64::INFINITY, |place| place.distance(here));
         if gap > FORGOTTEN_TRAIN_RANGE {
             self.greeting_end = None;
-        } else if gap < GREETED_TRAIN_RANGE && self.greeting_end.is_none() {
-            self.greeting_end = Some(around.seconds + GREETING_SECONDS);
+        } else if gap < GREETED_TRAIN_RANGE
+            && self.greeting_end.is_none()
+            && let Some(place) = nearest
+        {
+            // Turned to the train first.
+            self.final_heading = heading_of(place - here);
+            let turn = turn_between(self.headings[1], self.final_heading).abs();
+            self.greeting_end = Some(around.seconds + turn / STEPPING_SPEED + GREETING_SECONDS);
+            self.next_gesture = around.seconds;
+            return true;
+        }
+        let is_greeting = self.greeting_end.is_some_and(|end| around.seconds < end);
+        if is_greeting {
             self.change_gesture(Gesture::Wave, around.seconds);
             self.next_gesture = around.seconds;
         }
-        self.greeting_end.is_some_and(|end| around.seconds < end)
+        is_greeting
     }
 
     fn eye_height(&self) -> f64 {

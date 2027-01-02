@@ -16,7 +16,7 @@ place of `living-line`). Enough to go on after an interruption.
 | Polish | On the branch `claude/zen-bohr-ay32cv-polish`: benches, telephones, pairs, late ones, own paces, clothes of other colours. Seen in the game, except a late one who runs |
 | Luggage, umbrellas, parked cars, flowers, plane trees | Done on the polish branch, and seen in the game. The plants have to be built again for the bark: see `assets/plants/README.md` |
 | Seasons of the grass, the vines and the planes | Done on the polish branch, and seen in the four seasons on `test_route` |
-| Yard workers | Done on the polish branch: `railer-play/src/yard_staff.rs`. Seen on `test_yard`, walking and standing. Seen too while they greet a train. Children who wave from the platforms are only checked by a test |
+| Yard workers | Done on the polish branch: `railer-play/src/yard_staff.rs`. Seen on `test_yard`, walking and standing. Seen too while they greet a train, like a child on a platform |
 | Yards in the editor | Done on the polish branch: F10, `railer-editor/src/yards.rs`. Built, saved, then seen in a trip with its wagons and signs |
 
 To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the models, then `/people`, `/cars` and
