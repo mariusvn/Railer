@@ -22,6 +22,11 @@ const RUNNING_PACE: f64 = 3.1;
 const SITTING_PACE: f64 = 0.8;
 /// Radians per second.
 const TURNING_SPEED: f64 = 4.0;
+/// The same for someone who stands, with small steps, and the metres of walk for each radian.
+const STEPPING_SPEED: f64 = 2.4;
+const STEPPING_RADIUS: f64 = 0.3;
+/// Radians that a person turns without moving the feet.
+const LARGEST_STILL_TURN: f64 = 0.35;
 const HEAD_SPEED: f64 = 2.2;
 /// Radians that a head turns, to the side then up.
 const HEAD_REACH: [f64; 2] = [1.05, 0.4];
@@ -449,7 +454,9 @@ impl Passenger {
     }
 
     fn stay(&mut self, companion: Option<Seen>, around: &Neighbourhood<'_>) {
-        self.turn_to(self.final_heading);
+        if self.turns_on_the_spot(around.seconds) {
+            return;
+        }
         let near = companion.filter(|other| {
             !other.is_walking && other.position.distance(self.positions[1]) < TALKING_RANGE
         });
@@ -478,6 +485,24 @@ impl Passenger {
             other.position + DVec3::Y * height
         });
         self.look_at(train.or(face).map(|target| target - eyes));
+    }
+
+    /// Small steps, as long as the direction is far from the wanted one.
+    fn turns_on_the_spot(&mut self, seconds: f64) -> bool {
+        let left = turn_between(self.headings[1], self.final_heading);
+        let is_turning = left.abs() > LARGEST_STILL_TURN
+            || (self.gesture == Gesture::WalkSlow && left.abs() > 0.05);
+        if self.is_sitting() || !is_turning {
+            self.turn_to(self.final_heading);
+            return false;
+        }
+        let step = (STEPPING_SPEED * TICK_SECONDS).min(left.abs());
+        self.headings[1] += step * left.signum();
+        self.walked[1] += step * STEPPING_RADIUS;
+        self.look_at(None);
+        self.change_gesture(Gesture::WalkSlow, seconds);
+        self.next_gesture = seconds;
+        true
     }
 
     /// Children greet the trains that come and go, once each.
