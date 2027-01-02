@@ -338,7 +338,19 @@ fn merge_close_junctions(
         let (Some(before), Some(after)) = (before, after) else {
             continue;
         };
-        if segments[lane].length() > SHORTEST_WAITING_LANE {
+        // Nor on either side of the rails: two cars that come from both sides would each have a junction
+        // and wait for the other one.
+        let length = segments[lane].length();
+        let zones = &segments[lane].zones;
+        let first_stop = zones.iter().map(|zone| zone.stop).reduce(f64::min);
+        let last_end = zones.iter().map(|zone| zone.end).reduce(f64::max);
+        let is_short = match (first_stop, last_end) {
+            (Some(stop), Some(end)) => {
+                stop < SHORTEST_WAITING_LANE && length - end < SHORTEST_WAITING_LANE
+            }
+            _ => length <= SHORTEST_WAITING_LANE,
+        };
+        if !is_short {
             continue;
         }
         let (kept, merged) = (before.min(after), before.max(after));

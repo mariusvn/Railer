@@ -69,6 +69,11 @@ To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the model
 
 ## Problems met
 
+- Made-up towns of 150 roads, over one hour each, showed two jams for ever that `test_crossing` is too simple to
+  show: junctions too close to both sides of a level crossing, now crossed in one go with it, and dead ends near the
+  viewer, where cars stopped one behind the other. No car goes there any more when it has another way.
+- The same towns showed a car stopped on the rails, whose junction beyond had been given to one that waited for too
+  long, and roads that ran dry after a few minutes when the viewer did not move. Both are fixed.
 - Without a graphics card, `/wait` takes more than two minutes during a test drive of the editor, whose 511 tiles load
   a few per image: take the screenshots without it.
 - Without a graphics card nothing was measured. The target is less than 0.5 ms in all, to check on the PC.

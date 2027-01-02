@@ -53,6 +53,12 @@ const ROOM_SLACK: f64 = 1.0;
 const MERGED_ZONE_GAP: f64 = 16.0;
 /// Steps after which a car that waits at a junction goes through any way.
 const PATIENCE_STEPS: u64 = 200;
+/// Lanes and curves that follow one another without any choice.
+const LONGEST_LANE_CHAIN: usize = 100;
+/// Metres between the middles of two cars that pass beside each other in a junction.
+const PASSING_DISTANCE: f64 = 2.4;
+/// Cars around the viewer, as a share of the usual number, above which no other one enters.
+const MOST_CROWDED: f64 = 1.3;
 /// Metres of path known ahead of each car.
 const PATH_AHEAD: f64 = 200.0;
 
@@ -211,12 +217,14 @@ pub struct RoadTraffic {
     viewer: Option<DVec2>,
     is_chunk_active: Vec<bool>,
     active_chunks: Vec<usize>,
-    /// Where new cars come from.
-    entry_lanes: Vec<usize>,
-    /// Of each segment: a car enters when it reaches 1.
+    /// Where new cars come from: the chunks at the edge of the range, and those where a road starts.
+    entry_chunks: Vec<usize>,
+    /// Of each chunk: a car enters when it reaches 1.
     entry_credit: Vec<f64>,
-    /// The car that has each junction.
-    holders: Vec<Option<u64>>,
+    /// The cars that have each junction: their ways do not cross.
+    holders: Vec<Vec<u64>>,
+    /// Cars that should be in range.
+    usual_count: f64,
     /// Of each segment.
     occupancy: Vec<Vec<Occupant>>,
     occupied: Vec<usize>,
@@ -236,6 +244,13 @@ impl Car {
     }
 }
 
+/// Once: a car may have a junction twice, when its way comes back there.
+fn give_back(holders: &mut Vec<u64>, car: u64) {
+    if let Some(place) = holders.iter().position(|holder| *holder == car) {
+        holders.remove(place);
+    }
+}
+
 fn can_stop(speed: f64, distance: f64) -> bool {
     distance >= 0.0 && speed * speed <= 2.0 * HARDEST_CROSSING_STOP * distance + 0.01
 }
@@ -247,12 +262,13 @@ fn claim_distance(speed: f64, margin: f64) -> f64 {
 
 impl RoadTraffic {
     pub fn new(network: Arc<RoadNetwork>, kinds: Vec<CarKind>, seed: u64) -> Self {
-        let entry_credit = (0..network.segments.len())
-            .map(|segment| share(&[seed, 1, segment as u64]))
+        let entry_credit = (0..network.chunks.len())
+            .map(|chunk| share(&[seed, 1, chunk as u64]))
             .collect();
         Self {
             is_chunk_active: vec![false; network.chunks.len()],
-            holders: vec![None; network.junctions.len()],
+            holders: vec![Vec::new(); network.junctions.len()],
+            usual_count: 0.0,
             occupancy: vec![Vec::new(); network.segments.len()],
             network,
             kinds,
@@ -262,7 +278,7 @@ impl RoadTraffic {
             step_count: 0,
             viewer: None,
             active_chunks: Vec::new(),
-            entry_lanes: Vec::new(),
+            entry_chunks: Vec::new(),
             entry_credit,
             occupied: Vec::new(),
         }
@@ -285,7 +301,7 @@ impl RoadTraffic {
         self.viewer = Some(conditions.viewer);
         if has_jumped {
             self.cars.clear();
-            self.holders.fill(None);
+            self.holders.iter_mut().for_each(Vec::clear);
             self.is_chunk_active.fill(false);
             self.active_chunks.clear();
         }
@@ -294,7 +310,7 @@ impl RoadTraffic {
             self.refresh(conditions, has_jumped);
         }
         self.let_cars_enter(conditions);
-        self.extend_paths();
+        self.extend_paths(conditions.viewer);
         self.grant_junctions(conditions);
         self.move_cars(conditions);
         self.remove_cars(conditions.viewer);
@@ -356,6 +372,24 @@ impl RoadTraffic {
             let end = segment.position_at(segment.length());
             (piece.start + segment.length(), end)
         })
+    }
+
+    /// The only way from there ends in sight of the viewer: a car would stop at the end and stay there,
+    /// then others behind it.
+    fn leads_to_near_end(&self, mut segment: usize, viewer: DVec2) -> bool {
+        // Bounded: a ring road has no end.
+        for _ in 0..LONGEST_LANE_CHAIN {
+            let current = &self.network.segments[segment];
+            match current.next[..] {
+                [] => {
+                    let end = current.position_at(current.length());
+                    return end.distance(viewer) <= KEEP_RANGE + 10.0;
+                }
+                [only] => segment = only,
+                _ => return false,
+            }
+        }
+        false
     }
 
     /// Bumpers of a car, rear then front, along its path.
@@ -425,20 +459,21 @@ impl RoadTraffic {
 
         let network = &self.network;
         let is_active = &self.is_chunk_active;
-        self.entry_lanes = self
-            .active_chunks
-            .iter()
-            .filter_map(|chunk| {
-                let lane = network.chunks[*chunk].lane;
-                let segment = &network.segments[lane];
-                let is_first = segment.chunks.start == *chunk;
-                let is_fed = segment
-                    .feeders
-                    .iter()
-                    .any(|feeder| is_active[network.segments[*feeder].chunks.end - 1]);
-                (is_first && !is_fed).then_some(lane)
-            })
-            .collect();
+        let is_entry = |chunk: &usize| {
+            let segment = &network.segments[network.chunks[*chunk].lane];
+            if segment.chunks.start != *chunk {
+                return !is_active[*chunk - 1];
+            }
+            let mut feeders = segment.feeders.iter();
+            !feeders.any(|feeder| is_active[network.segments[*feeder].chunks.end - 1])
+        };
+        let chunks = self.active_chunks.iter().copied();
+        self.entry_chunks = chunks.filter(is_entry).collect();
+        let usual = self.active_chunks.iter().map(|&number| {
+            let chunk = self.network.chunks[number];
+            self.cars_per_kilometre(chunk.lane, conditions) * (chunk.end - chunk.start) / 1000.0
+        });
+        self.usual_count = usual.sum();
     }
 
     fn cars_per_kilometre(&self, lane: usize, conditions: &Conditions<'_>) -> f64 {
@@ -455,6 +490,9 @@ impl RoadTraffic {
         let mut places: Vec<(f64, usize, f64)> = Vec::new();
         for &number in chunks {
             let chunk = self.network.chunks[number];
+            if self.leads_to_near_end(chunk.lane, conditions.viewer) {
+                continue;
+            }
             let length = chunk.end - chunk.start;
             let expected = self.cars_per_kilometre(chunk.lane, conditions) * length / 1000.0;
             let key = [self.seed, 2, number as u64, self.step_count];
@@ -481,20 +519,27 @@ impl RoadTraffic {
     }
 
     fn let_cars_enter(&mut self, conditions: &Conditions<'_>) {
-        let entry_lanes = std::mem::take(&mut self.entry_lanes);
-        for &lane in &entry_lanes {
-            let segment = &self.network.segments[lane];
-            let rate = self.cars_per_kilometre(lane, conditions) * segment.limit / 1000.0;
-            let is_far = segment.position_at(0.0).distance(conditions.viewer) > ENTRY_RANGE;
-            self.entry_credit[lane] += rate * CAR_STEP_SECONDS;
-            if self.entry_credit[lane] >= 1.0 {
-                self.entry_credit[lane] -= 1.0;
-                if is_far && self.cars.len() < conditions.most_cars {
-                    self.try_spawn(lane, None, 15.0);
+        let most_cars = (self.usual_count * MOST_CROWDED).ceil() as usize;
+        let most_cars = most_cars.min(conditions.most_cars);
+        let entry_chunks = std::mem::take(&mut self.entry_chunks);
+        for &number in &entry_chunks {
+            let chunk = self.network.chunks[number];
+            let segment = &self.network.segments[chunk.lane];
+            let rate = self.cars_per_kilometre(chunk.lane, conditions) * segment.limit / 1000.0;
+            let position = segment.position_at(chunk.start);
+            let is_far = position.distance(conditions.viewer) > ENTRY_RANGE;
+            self.entry_credit[number] += rate * CAR_STEP_SECONDS;
+            if self.entry_credit[number] >= 1.0 {
+                self.entry_credit[number] -= 1.0;
+                let is_useless = self.leads_to_near_end(chunk.lane, conditions.viewer);
+                if is_far && !is_useless && self.cars.len() < most_cars {
+                    // The middle of a chunk at the edge is within range, unlike its start.
+                    let place = (chunk.start > 0.0).then_some((chunk.start + chunk.end) / 2.0);
+                    self.try_spawn(chunk.lane, place, 15.0);
                 }
             }
         }
-        self.entry_lanes = entry_lanes;
+        self.entry_chunks = entry_chunks;
     }
 
     fn pick_kind(&self, id: u64) -> Option<usize> {
@@ -578,23 +623,32 @@ impl RoadTraffic {
 
     /// Chooses the way of each car, far enough ahead. The cars are registered again, on their new
     /// segments too.
-    fn extend_paths(&mut self) {
+    fn extend_paths(&mut self, viewer: DVec2) {
+        let mut cars = std::mem::take(&mut self.cars);
         let network = &self.network;
-        for car in &mut self.cars {
+        for car in &mut cars {
             while let Some(last) = car.path.back().copied() {
                 let segment = &network.segments[last.segment];
                 let end = last.start + segment.length();
                 if end - car.travelled > PATH_AHEAD || segment.next.is_empty() {
                     break;
                 }
-                let pick = roll(&[self.seed, 6, car.id, car.choices]) % segment.next.len() as u64;
+                let ways = segment.next.iter().copied();
+                let mut ways: Vec<usize> = ways
+                    .filter(|&way| !self.leads_to_near_end(way, viewer))
+                    .collect();
+                if ways.is_empty() {
+                    ways.clone_from(&segment.next);
+                }
+                let pick = roll(&[self.seed, 6, car.id, car.choices]) % ways.len() as u64;
                 car.choices += 1;
                 car.path.push_back(Piece {
-                    segment: segment.next[pick as usize],
+                    segment: ways[pick as usize],
                     start: end,
                 });
             }
         }
+        self.cars = cars;
         self.register_cars();
     }
 
@@ -741,7 +795,8 @@ impl RoadTraffic {
             .find(|zone| zone.stop >= entry && zone.stop - exit < room_length);
         let has_room = match after {
             Some(zone) => {
-                !is_lit(zone) && self.has_room(index, &sight, zone.end, Some((entry, exit)))
+                let end = zone.end.max(exit);
+                !is_lit(zone) && self.has_room(index, &sight, end, Some((entry, exit)))
             }
             None => self.has_room(index, &sight, exit, Some((entry, exit))),
         };
@@ -760,6 +815,50 @@ impl RoadTraffic {
             exit,
             has_room,
         })
+    }
+
+    /// The lanes and the curves of a path between two places.
+    fn ways_between(&self, car: &Car, entry: f64, exit: f64) -> Vec<usize> {
+        let pieces = car.path.iter();
+        pieces
+            .filter(|piece| is_within(piece.start, (entry, exit)))
+            .map(|piece| piece.segment)
+            .collect()
+    }
+
+    /// Whether two cars can go along these at the same time. One that follows the other looks at it.
+    fn can_pass(&self, first: usize, second: usize) -> bool {
+        if first == second {
+            return true;
+        }
+        let places = |segment: usize| {
+            let segment = &self.network.segments[segment];
+            let count = segment.length().ceil().max(1.0) as usize;
+            (0..=count).map(move |index| {
+                segment.position_at(segment.length() * index as f64 / count as f64)
+            })
+        };
+        places(first).all(|place| {
+            places(second).all(|other| place.distance_squared(other) >= PASSING_DISTANCE.powi(2))
+        })
+    }
+
+    /// Whether the way of a car crosses none of those of the cars that have the junction.
+    fn is_way_free(&self, request: &JunctionRequest) -> bool {
+        let ways = self.ways_between(&self.cars[request.car], request.entry, request.exit);
+        let holders = self.holders[request.junction].iter();
+        holders
+            .filter_map(|id| self.cars.iter().find(|car| car.id == *id))
+            .all(|holder| {
+                let mut holds = holder.holds.iter();
+                holds.all(|hold| {
+                    hold.junction != request.junction
+                        || self
+                            .ways_between(holder, hold.entry, hold.exit)
+                            .iter()
+                            .all(|&other| ways.iter().all(|&way| self.can_pass(way, other)))
+                })
+            })
     }
 
     fn grant_junctions(&mut self, conditions: &Conditions<'_>) {
@@ -782,31 +881,42 @@ impl RoadTraffic {
         });
         for group in requests.chunk_by(|first, second| first.junction == second.junction) {
             let junction = group[0].junction;
-            let holder =
-                self.holders[junction].and_then(|id| self.cars.iter().position(|car| car.id == id));
             let is_empty = self.network.junctions[junction]
                 .iter()
                 .all(|curve| self.occupancy[*curve].is_empty());
-            let is_blocked = holder.is_none_or(|index| self.cars[index].speed < 0.5);
-            let impatient = group
+            let holders = &self.holders[junction];
+            let is_blocked = (self.cars.iter())
+                .filter(|car| holders.contains(&car.id))
+                .all(|car| {
+                    // One that goes over rails counts on its room beyond them.
+                    let (rear, _) = self.extent(car);
+                    car.speed < 0.5 && car.claimed_end.is_none_or(|end| end <= rear)
+                });
+            let is_impatient =
+                |request: &&JunctionRequest| self.step_count - request.since > PATIENCE_STEPS;
+            let forced = group
                 .iter()
-                .find(|request| self.step_count - request.since > PATIENCE_STEPS)
+                .find(is_impatient)
                 .filter(|_| is_empty && is_blocked);
-            let winner = impatient.or_else(|| {
-                holder
-                    .is_none()
-                    .then(|| group.iter().find(|request| request.has_room))
-                    .flatten()
-            });
-            let Some(winner) = winner else {
+            // Nobody else goes before the one that has waited too long, or it would wait for ever beside
+            // a busy road.
+            let next = || {
+                let mut ready = group.iter().filter(|request| request.has_room);
+                match ready.clone().find(is_impatient) {
+                    Some(first) => self.is_way_free(first).then_some(first),
+                    None => ready.find(|request| self.is_way_free(request)),
+                }
+            };
+            let Some(winner) = forced.or_else(next) else {
                 continue;
             };
-            if let Some(index) = holder {
-                self.cars[index]
-                    .holds
-                    .retain(|hold| hold.junction != junction);
+            if forced.is_some() {
+                let former = std::mem::take(&mut self.holders[junction]);
+                for car in self.cars.iter_mut().filter(|car| former.contains(&car.id)) {
+                    car.holds.retain(|hold| hold.junction != junction);
+                }
             }
-            self.holders[junction] = Some(winner.id);
+            self.holders[junction].push(winner.id);
             let car = &mut self.cars[winner.car];
             car.waiting_since = None;
             car.holds.push(Hold {
@@ -877,6 +987,9 @@ impl RoadTraffic {
             is_in_sight.then_some(place)
         });
 
+        // At the end of a road, for as long as the viewer looks at it.
+        let is_parked = dead_end_line.is_some_and(|line| line - front < 2.0);
+
         let desired = self.desired_speed(car);
         let free = (ACCELERATION * (1.0 - (speed / desired).powi(4))).max(-COMFORTABLE_BRAKING);
         let follow = |gap: f64, leader_speed: f64| {
@@ -918,7 +1031,7 @@ impl RoadTraffic {
         Motion {
             travelled: car.travelled + advance,
             speed: new_speed,
-            is_braking: new_speed < 0.1
+            is_braking: (new_speed < 0.1 && !is_parked)
                 || speed - new_speed > BRAKE_LIGHT_BRAKING * CAR_STEP_SECONDS,
             claimed_end,
             crossing,
@@ -948,7 +1061,7 @@ impl RoadTraffic {
                     .stops_at
                     .is_some_and(|line| line < hold.entry && front <= hold.entry);
                 if is_left || is_given_back {
-                    holders[hold.junction] = None;
+                    give_back(&mut holders[hold.junction], car.id);
                 }
                 !is_left && !is_given_back
             });
@@ -977,7 +1090,7 @@ impl RoadTraffic {
             let is_removed = removed.next().unwrap_or(false);
             if is_removed {
                 for hold in &car.holds {
-                    holders[hold.junction] = None;
+                    give_back(&mut holders[hold.junction], car.id);
                 }
             }
             !is_removed
@@ -1151,5 +1264,82 @@ mod tests {
             let (_, is_eastwards) = along(&car);
             assert_eq!(car.front_axle.y > 0.0, is_eastwards);
         }
+    }
+
+    /// Roads along both sides of the rails, too close for a car to wait between them and a junction, and a
+    /// dead end in front of the viewer.
+    #[test]
+    fn traffic_never_jams_beside_the_track() {
+        let road = |points: [[f64; 2]; 2]| Road {
+            shape: points.map(DVec2::from).to_vec(),
+            surface: GroundSurface::Asphalt,
+            width: 6.0,
+            lane_count: 2,
+            is_main: false,
+        };
+        let roads = [
+            road([[-17.0, -500.0], [-17.0, 0.0]]),
+            road([[-17.0, 0.0], [-17.0, 500.0]]),
+            road([[17.0, -500.0], [17.0, 0.0]]),
+            road([[17.0, 0.0], [17.0, 100.0]]),
+            road([[17.0, 100.0], [17.0, 500.0]]),
+            road([[-17.0, 0.0], [17.0, 0.0]]),
+            road([[17.0, 100.0], [70.0, 100.0]]),
+        ];
+        let crossing = CrossingPlace {
+            id: 7,
+            position: DVec2::ZERO,
+            direction: DVec2::X,
+            half_length: HALF_ZONE,
+            half_width: 3.0,
+        };
+        let network = RoadNetwork::new(&roads, &[crossing], &[DVec2::ZERO], ACTIVE_RANGE);
+        let mut traffic = RoadTraffic::new(Arc::new(network), vec![KIND], 42);
+        // Where each car stands, and since which step.
+        let mut stops: BTreeMap<u64, (DVec2, u32)> = BTreeMap::new();
+        for number in 0..12_000 {
+            let lights = move |_: u32| number % 1800 < 500;
+            traffic.step(&Conditions {
+                viewer: DVec2::ZERO,
+                clock_seconds: 8.0 * 3600.0,
+                density: 5.0,
+                most_cars: 80,
+                are_lights_on: &lights,
+            });
+            for car in traffic.cars(1.0) {
+                let stop = stops.entry(car.id).or_insert((car.front_axle, number));
+                if stop.0.distance(car.front_axle) > 0.5 {
+                    *stop = (car.front_axle, number);
+                }
+                assert!(number - stop.1 < 4000, "step {number}: {car:?}");
+            }
+        }
+        assert!(stops.len() > 50, "only {} cars", stops.len());
+    }
+
+    /// A road longer than the range still brings cars to someone who stays there.
+    #[test]
+    fn a_long_road_never_runs_dry() {
+        let road = Road {
+            shape: vec![DVec2::new(-3000.0, 0.0), DVec2::new(3000.0, 0.0)],
+            surface: GroundSurface::Asphalt,
+            width: 6.0,
+            lane_count: 2,
+            is_main: true,
+        };
+        let track = [DVec2::new(0.0, 50.0)];
+        let network = RoadNetwork::new(&[road], &[], &track, 3000.0);
+        let mut traffic = RoadTraffic::new(Arc::new(network), vec![KIND], 42);
+        let mut counts = Vec::new();
+        for _ in 0..9000 {
+            step(&mut traffic, false);
+            counts.push(traffic.cars.len());
+        }
+        let usual = counts[0] as f64;
+        let later = counts[3000..].iter().sum::<usize>() as f64 / 6000.0;
+        assert!(
+            (0.6..1.5).contains(&(later / usual)),
+            "{usual} then {later}"
+        );
     }
 }
