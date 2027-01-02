@@ -69,9 +69,10 @@ They look at the world and never change it: no train waits for them, they have n
 - **Nobody moves like the next one**: each person has their own pace, time to react and way to wait. Some sit on the benches and in the shelters and stand up when the train comes in, some telephone, pairs talk together and board together, and a few only arrive at the last moment. Those who leave spread over the whole platform. The same model comes back in other colours.
 - **Roads** (`road_traffic/`): the imported roads within 350 m of the track, from 4.5 m wide. Those that would meet the rails without a bridge or a level crossing have no traffic.
 - **Cars** drive on the right, keep their distance with the Intelligent Driver Model, slow down in bends, and pass junctions one at a time. At a level crossing they stop as soon as the lights are on, and only go over when there is room beyond.
+- **Parked cars** (`road_traffic/parked.rs`): the imported car parks have no bays, so rows are laid along their longest side wherever a whole bay fits. Two bays out of three are taken by day, one out of three by night, the same ones for a whole trip.
 - Content that is missing leaves the platforms or the roads empty.
 
-`test_crossing` has two level crossings and its roads in `roads.ron`, the text version of `paving.bin`.
+`test_crossing` has two level crossings, its roads and a car park in `roads.ron`, the text version of `paving.bin`.
 
 ## Where it is
 

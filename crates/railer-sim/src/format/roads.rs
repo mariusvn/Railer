@@ -11,6 +11,17 @@ use super::{ContentFile, ensure_finite, from_ron};
 pub struct RoadsFile {
     pub version: u32,
     pub roads: Vec<RoadEntry>,
+    /// Car parks and yards.
+    #[serde(default)]
+    pub areas: Vec<PavedAreaEntry>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PavedAreaEntry {
+    /// The corners, `[east, north]` in route coordinates. The first one is not repeated.
+    pub points: Vec<[f64; 2]>,
+    pub surface: RoadSurface,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -66,6 +77,17 @@ impl ContentFile for RoadsFile {
         for (index, road) in self.roads.iter().enumerate() {
             road.validate()
                 .with_context(|| format!("road number {}", index + 1))?;
+        }
+        for (index, area) in self.areas.iter().enumerate() {
+            let name = || format!("area number {}", index + 1);
+            ensure!(
+                area.points.len() >= 3,
+                "{}: points: expected at least three",
+                name()
+            );
+            for value in area.points.iter().flatten() {
+                ensure_finite("points", *value).with_context(name)?;
+            }
         }
         Ok(())
     }

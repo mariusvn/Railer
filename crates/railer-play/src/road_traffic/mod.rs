@@ -4,6 +4,8 @@
 //! Everything is deterministic: the same seed and the same steps give the same cars. Nothing is drawn
 //! here.
 //!
+//! Others stand on the car parks, see `parked.rs`.
+//!
 //! Left out: overtaking, several lanes in one direction, traffic lights, roundabouts and road signs,
 //! and any reaction to the train away from level crossings. Narrow, one lane and gravel roads carry no
 //! traffic. A junction lets one car through at a time.
@@ -11,6 +13,7 @@
 mod cars;
 mod drawn;
 mod network;
+mod parked;
 mod surface;
 
 pub use cars::{
@@ -18,6 +21,7 @@ pub use cars::{
 };
 pub use drawn::{CarModel, CarView3d, RoadCars, read_cars};
 pub use network::{CrossingPlace, RoadNetwork};
+pub use parked::CarParks;
 pub use surface::{RoadGround, RoadHeights, crossing_places, roads_clear_of_track};
 
 /// Share of the traffic of the busiest hour at each hour of the day.

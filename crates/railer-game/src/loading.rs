@@ -511,7 +511,9 @@ impl Loading {
             .passengers
             .restart(Arc::clone(&route.platform_grounds));
         let roads = route.streaming.as_ref().map(Streaming::road_network);
-        state.simulation.road_cars.set_network(roads.cloned());
+        let car_parks = route.streaming.as_ref().map(Streaming::car_parks);
+        let road_cars = &mut state.simulation.road_cars;
+        road_cars.set_network(roads.cloned(), car_parks.cloned());
         state.loaded_route = Some(route);
         state.shop.clone_from(&content.shop);
         state.current_trip = Some(CurrentTrip {

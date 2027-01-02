@@ -29,7 +29,7 @@ use serde::Serialize;
 pub use plan::{Viewer, Way};
 use railer_scenery::sky_visibility::SkyGrid;
 
-use crate::road_traffic::{RoadNetwork, crossing_places, roads_clear_of_track};
+use crate::road_traffic::{CarParks, RoadNetwork, crossing_places, roads_clear_of_track};
 use crate::scenery_objects::{LoadedObject, add_solids_near, place_objects};
 use cache::RouteCache;
 use plan::{horizontal, keeps_distant, needed_tiles, tiles_to_forget};
@@ -136,6 +136,7 @@ pub struct Streaming {
     source: Arc<TileSource>,
     /// Where the cars drive.
     road_network: Arc<RoadNetwork>,
+    car_parks: Arc<CarParks>,
     workers: Workers,
     tiles: BTreeMap<TileCoordinates, StreamedTile>,
     arriving: VecDeque<ArrivingVersion>,
@@ -207,6 +208,8 @@ impl Streaming {
             .map(|point| horizontal(*point))
             .collect();
         let road_network = RoadNetwork::new(&roads, &crossings, &points, ROAD_REACH);
+        let all_roads: Vec<_> = terrain.roads().collect();
+        let car_parks = CarParks::new(terrain.paved_areas(), &all_roads, &points, ROAD_REACH);
         let tiles = terrain
             .tiles()
             .map(|tile| (tile, StreamedTile::default()))
@@ -231,6 +234,7 @@ impl Streaming {
         });
         Ok(Self {
             road_network: Arc::new(road_network),
+            car_parks: Arc::new(car_parks),
             workers: Workers::start(&source),
             source,
             tiles,
@@ -412,6 +416,10 @@ impl Streaming {
 
     pub fn road_network(&self) -> &Arc<RoadNetwork> {
         &self.road_network
+    }
+
+    pub fn car_parks(&self) -> &Arc<CarParks> {
+        &self.car_parks
     }
 
     pub fn ground_track(&self) -> &GroundTrack {

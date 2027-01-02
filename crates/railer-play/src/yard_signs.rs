@@ -14,8 +14,8 @@ use crate::sign_painter::{STATION_COLORS, SignPainter};
 use crate::simulation::{PlacedVehicle, Simulation};
 
 /// Apart from the instances of trains, objects and furniture.
-const SIGN_INSTANCES: u64 = 0xFFFD << 48;
-const NUMBER_INSTANCES: u64 = 0xFFFC << 48;
+const SIGN_INSTANCES: u64 = 0xFFFA << 48;
+const NUMBER_INSTANCES: u64 = 0xFFF9 << 48;
 
 /// Metres from the axis of the track to the post.
 const POST_OFFSET: f64 = 2.2;

@@ -5,7 +5,9 @@ from dataclasses import dataclass, field
 import numpy as np
 
 BARK_TILE_METRES = 2.0
-BARK_LEFT, BARK_RIGHT = 0.004, 0.246
+# Of the texture. The bark goes on for 32 pixels on each side, for its smaller levels to stay clear of the
+# leaves. Must match `BARK_MARGIN` in leaf_textures.py.
+BARK_LEFT, BARK_RIGHT = 32 / 1024, 224 / 1024
 UP = np.array([0.0, 0.0, 1.0])
 
 
@@ -234,8 +236,13 @@ def add_bark(mesh, skeleton, height, thinnest, sides, random, skipped=1, flare=1
         tangents = normalized(np.gradient(points, axis=0))
         axis = np.array([1.0, 0, 0]) if abs(tangents[0, 0]) < 0.8 else np.array([0, 1.0, 0])
         distances = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))])
-        angles = np.linspace(0, 2 * np.pi, side_count + 1)
+        # The strip starts again at the same angle that it ends: two points there, so that it never leaves its
+        # part of the texture.
         repeats = max(1, round(2 * np.pi * radii.max() / 0.9))
+        sides_per_strip = max(3, round(side_count / repeats)) if repeats > 1 else side_count
+        around = np.tile(np.linspace(0, 1, sides_per_strip + 1), repeats)
+        strips = np.repeat(np.arange(repeats), sides_per_strip + 1)
+        angles = (strips + around) / repeats * 2 * np.pi
         phase = random.uniform()
         rings, normals, coordinates = [], [], []
         for ring, (point, tangent, radius) in enumerate(zip(points, tangents, radii)):
@@ -247,19 +254,18 @@ def add_bark(mesh, skeleton, height, thinnest, sides, random, skipped=1, flare=1
             circle = np.outer(np.cos(angles), side) + np.outer(np.sin(angles), other)
             rings.append(point + circle * radius)
             normals.append(circle)
-            # The strip is mirrored rather than repeated, so that it never leaves its part of the texture.
-            around = np.abs((angles / (2 * np.pi) * repeats) % 2 - 1) if repeats > 1 else angles / (2 * np.pi)
             coordinates.append(
                 np.stack(
                     [
                         BARK_LEFT + around * (BARK_RIGHT - BARK_LEFT),
-                        np.full(side_count + 1, distances[ring] / BARK_TILE_METRES + phase),
+                        np.full(len(angles), distances[ring] / BARK_TILE_METRES + phase),
                     ],
                     1,
                 )
             )
-        ring_length = side_count + 1
-        corners = (np.arange(len(chain) - 1)[:, None] * ring_length + np.arange(side_count)).ravel()
+        ring_length = len(angles)
+        starts = np.flatnonzero(around < 1)
+        corners = (np.arange(len(chain) - 1)[:, None] * ring_length + starts).ravel()
         triangles = np.concatenate(
             [
                 np.stack([corners, corners + 1, corners + ring_length], 1),

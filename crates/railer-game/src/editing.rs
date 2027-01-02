@@ -225,7 +225,7 @@ impl GameState {
         self.simulation
             .start_trip_at(test.trip, test.front_distance, &test.vehicles)?;
         self.simulation.passengers.restart(Arc::new([]));
-        self.simulation.road_cars.set_network(None);
+        self.simulation.road_cars.set_network(None, None);
         self.loaded_route = Some(LoadedRoute {
             folder,
             track_points: points,

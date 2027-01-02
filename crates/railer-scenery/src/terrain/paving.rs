@@ -166,10 +166,20 @@ impl From<&RoadsFile> for PavedSource {
                 is_main: road.is_main,
             })
             .collect();
-        Self {
-            roads,
-            areas: Vec::new(),
-        }
+        let areas = file
+            .areas
+            .iter()
+            .map(|area| PavedArea {
+                surface: area.surface.into(),
+                rings: vec![
+                    area.points
+                        .iter()
+                        .map(|&[east, north]| DVec2::new(east, -north))
+                        .collect(),
+                ],
+            })
+            .collect();
+        Self { roads, areas }
     }
 }
 
@@ -183,6 +193,11 @@ impl Paving {
     /// Those of every source.
     pub fn roads(&self) -> impl Iterator<Item = &Road> {
         self.sources.values().flat_map(|source| &source.roads)
+    }
+
+    /// Those of every source.
+    pub fn areas(&self) -> impl Iterator<Item = &PavedArea> {
+        self.sources.values().flat_map(|source| &source.areas)
     }
 
     /// Those of every source.

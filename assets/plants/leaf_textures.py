@@ -14,6 +14,8 @@ from rendering import add_mesh_object, create_flat_material, render_flat, reset_
 
 SIDE = 1024
 BARK_WIDTH = 256
+# Pixels on each side of the bark that repeat those of the other side.
+BARK_MARGIN = 32
 MARGIN = 0.02
 
 
@@ -345,14 +347,26 @@ def plates(shape, cells, random):
 
 def bark_image(description, random):
     """Linear colours of the strip, which covers 0.9 m by 2 m."""
-    shape = (SIDE, BARK_WIDTH)
+    shape = (SIDE, BARK_WIDTH - 2 * BARK_MARGIN)
     colors = [linear(*color) for color in description["colors"]]
     grain = sum(periodic_noise(shape, (8 * 2**k, 16 * 2**k), random) / 1.5**k for k in range(4)) / 2.4
     if description["kind"] == "patches":
-        smooth = periodic_noise(shape, (14, 7), random) + 0.6 * periodic_noise(shape, (30, 15), random)
-        other = periodic_noise(shape, (18, 8), random) + 0.5 * periodic_noise(shape, (44, 20), random)
-        image = np.where((smooth > 0.1)[..., None], colors[0], colors[1])
-        image = np.where((other > 0.55)[..., None], colors[2], image)
+        # Flakes that fell one after the other, each one showing a younger and paler bark with a ragged edge.
+        ragged = 0.35 * periodic_noise(shape, (90, 46), random) + 0.2 * periodic_noise(shape, (210, 110), random)
+        image = np.broadcast_to(colors[1], (*shape, 3)).copy()
+        for cells, limit, color, strength in [
+            ((26, 9), 0.15, colors[0], 0.55),
+            ((20, 7), 0.35, colors[0], 1.0),
+            ((34, 12), 0.5, colors[2], 0.75),
+            ((60, 22), 0.55, (colors[0] + colors[1]) / 2, 0.8),
+            ((70, 26), 0.62, colors[2], 0.6),
+        ]:
+            height = periodic_noise(shape, cells, random) + 0.5 * periodic_noise(shape, tuple(2 * c for c in cells), random)
+            above = height + ragged - limit
+            tone = color * (1 + 0.12 * periodic_noise(shape, (40, 20), random)[..., None])
+            image += (tone - image) * (strength * np.clip(above * 9, 0, 1))[..., None]
+            # The thickness of what is left around.
+            image *= 1 - 0.3 * np.exp(-((above / 0.05) ** 2))[..., None]
         return image * (1 + 0.16 * grain[..., None])
     if description["kind"] == "plates":
         edge, value = plates(shape, description["cells"], random)
@@ -422,7 +436,8 @@ def build_texture(path: Path, options, random):
     alpha = rendered[..., 3]
     colors = rendered[..., :3] / np.maximum(alpha[..., None], 1e-4)
     texture = np.ones((SIDE, SIDE, 4))
-    texture[:, :BARK_WIDTH, :3] = np.clip(bark_image(options["bark"], random), 0, 1)
+    strip = np.clip(bark_image(options["bark"], random), 0, 1)
+    texture[:, :BARK_WIDTH, :3] = np.take(strip, np.arange(BARK_WIDTH) - BARK_MARGIN, axis=1, mode="wrap")
     texture[:, BARK_WIDTH:, 3] = alpha
     leaves = np.zeros((SIDE, SIDE, 3))
     leaf_alpha = np.zeros((SIDE, SIDE))

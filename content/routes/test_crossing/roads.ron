@@ -16,4 +16,9 @@
         // Dead end.
         (points: [(45.0, 300.0), (90.0, 300.0), (130.0, 310.0), (170.0, 335.0)], width: 5.0, lane_count: 2, surface: OldAsphalt),
     ],
+    areas: [
+        // A car park beside the southern road, and its way in.
+        (points: [(52.0, 190.0), (118.0, 190.0), (118.0, 156.0), (52.0, 156.0)], surface: OldAsphalt),
+        (points: [(47.0, 176.0), (53.0, 176.0), (53.0, 170.0), (47.0, 170.0)], surface: OldAsphalt),
+    ],
 )

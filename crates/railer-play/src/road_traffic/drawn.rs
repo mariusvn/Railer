@@ -12,6 +12,8 @@ use railer_sim::level_crossing::LevelCrossing;
 use railer_sim::world::World;
 use serde::{Deserialize, Serialize};
 
+use super::density_at;
+use super::parked::{CarParks, ParkedCars};
 use super::{CarKind, CarView, Conditions, RoadGround, RoadHeights, RoadNetwork, RoadTraffic};
 use crate::dice::roll;
 
@@ -21,9 +23,14 @@ const SEED: u64 = 0x6361_7273;
 const STEPS_PER_TICK: u32 = 10;
 
 /// Apart from the instances of trains, of placed objects and of furniture.
-const CAR_INSTANCES: u64 = 0xFFFD << 48;
+const CAR_INSTANCES: u64 = 0xFFFB << 48;
+const PARKED_INSTANCES: u64 = 0xFFF8 << 48;
 /// Metres from the camera where the wheels are no longer drawn on their own.
 const WHEEL_RANGE: f64 = 220.0;
+/// The same for those that are parked, which hide each other.
+const PARKED_WHEEL_RANGE: f64 = 90.0;
+/// Metres. Lorries do not fit in the bays.
+const LONGEST_PARKED: f64 = 5.5;
 
 /// Luminances in cd/m2.
 const BRAKE_LIGHT: f32 = 9_000.0;
@@ -160,6 +167,10 @@ pub struct RoadCars {
     network: Option<Arc<RoadNetwork>>,
     traffic: Option<RoadTraffic>,
     heights: RoadHeights,
+    car_parks: Arc<CarParks>,
+    parked: ParkedCars,
+    /// Of the trip, from 0 by night to 1: nobody comes or leaves during it.
+    day_share: f64,
     /// 1 is usual, 0 empties the roads.
     pub density: f64,
     /// From the quality level.
@@ -176,6 +187,9 @@ impl Default for RoadCars {
             network: None,
             traffic: None,
             heights: RoadHeights::default(),
+            car_parks: Arc::default(),
+            parked: ParkedCars::default(),
+            day_share: 1.0,
             density: 1.0,
             most_cars: 80,
             step_count: 0,
@@ -205,7 +219,12 @@ impl RoadCars {
     }
 
     /// For a new trip, or without roads for none.
-    pub fn set_network(&mut self, network: Option<Arc<RoadNetwork>>) {
+    pub fn set_network(
+        &mut self,
+        network: Option<Arc<RoadNetwork>>,
+        car_parks: Option<Arc<CarParks>>,
+    ) {
+        self.car_parks = car_parks.unwrap_or_default();
         self.network = network.filter(|network| !network.is_empty());
         self.heights = RoadHeights::default();
         self.restart();
@@ -219,6 +238,7 @@ impl RoadCars {
     fn restart(&mut self) {
         self.step_count = 0;
         self.is_new = true;
+        self.parked.clear();
         self.traffic = self
             .network
             .as_ref()
@@ -246,7 +266,11 @@ impl RoadCars {
     }
 
     fn tick(&mut self, world: &World) {
+        if self.is_new {
+            self.day_share = density_at(world.clock_seconds());
+        }
         let Some(traffic) = &mut self.traffic else {
+            self.is_new = false;
             return;
         };
         self.is_new = false;
@@ -272,6 +296,23 @@ impl RoadCars {
 
     /// Once for each image, before `add_to_scene`.
     pub fn find_heights(&mut self, camera: DVec3, ground: &impl RoadGround) {
+        if !self.models.is_empty() && !self.is_new {
+            let weights: Vec<u32> = self
+                .models
+                .iter()
+                .map(|model| {
+                    let fits = model.kind().length < LONGEST_PARKED;
+                    if fits { model.description.weight } else { 0 }
+                })
+                .collect();
+            self.parked.update(
+                &self.car_parks,
+                camera,
+                (&weights, self.most_cars),
+                (self.density, self.day_share),
+                ground,
+            );
+        }
         let Some(traffic) = &self.traffic else {
             return;
         };
@@ -298,7 +339,46 @@ impl RoadCars {
         ))
     }
 
+    fn add_parked(&self, view: &mut CarView3d<'_>) {
+        for car in &self.parked.cars {
+            let model = &self.models[car.kind];
+            let description = &model.description;
+            // From the middle of the car to the origin of its model.
+            let middle = f64::midpoint(description.front_bumper, description.rear_bumper);
+            let position = car.middle - car.orientation * DVec3::Z * middle;
+            let orientation = car.orientation.as_quat();
+            let instance = |part: u64, node, position, light| ModelInstance {
+                instance_id: PARKED_INSTANCES | (car.id << 8) | part,
+                model: model.model,
+                node: Some(node),
+                position,
+                orientation,
+                scale: Vec3::ONE,
+                light,
+            };
+            let paint = InstanceLight {
+                tint: Some(model.tint(car.id)),
+                ..InstanceLight::default()
+            };
+            view.instances
+                .push(instance(0, model.body, position, paint));
+            if position.distance(view.camera) < PARKED_WHEEL_RANGE {
+                for (index, (node, place)) in model.wheels.iter().enumerate() {
+                    let position = position + car.orientation * place.as_dvec3();
+                    let light = InstanceLight::default();
+                    view.instances
+                        .push(instance(index as u64 + 1, *node, position, light));
+                }
+            }
+        }
+    }
+
+    pub fn parked_count(&self) -> usize {
+        self.parked.cars.len()
+    }
+
     pub fn add_to_scene(&self, view: &mut CarView3d<'_>) {
+        self.add_parked(view);
         let Some(traffic) = &self.traffic else {
             return;
         };

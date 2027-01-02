@@ -112,6 +112,11 @@ impl TerrainSource {
         self.paving.roads()
     }
 
+    /// Every paved area of every source, those around the placed stations aside.
+    pub fn paved_areas(&self) -> impl Iterator<Item = &PavedArea> {
+        self.paving.areas()
+    }
+
     /// Whether the tiles depend on where the track is.
     pub fn is_flat(&self) -> bool {
         self.is_flat
