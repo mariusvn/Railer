@@ -716,16 +716,7 @@ impl NewRoute {
                 square_side: None,
                 sources: Vec::new(),
             }),
-            track: Arc::new(TrackFile {
-                version: TrackFile::VERSION,
-                segments: Vec::new(),
-                nodes: Vec::new(),
-                speed_limits: Vec::new(),
-                platforms: Vec::new(),
-                structures: Vec::new(),
-                signals: Vec::new(),
-                signs: Vec::new(),
-            }),
+            track: Arc::new(TrackFile::empty()),
             scenery: Arc::new(SceneryFile::empty()),
         }
     }

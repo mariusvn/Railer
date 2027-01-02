@@ -76,6 +76,7 @@ One file per save, written through a temporary one: header, clock, trains, insid
 | Career: paths by the switches | `hand_path.rs`, `modules/hand_paths.rs` |
 | Depot: free places, trains left and boarded | `depot.rs` |
 | Company | `company.rs` in `railer-play` and `railer-game` |
+| Part of a network that is simulated, trains that sleep out of it | `area.rs`, squares in `format/squares.rs` |
 | Saves | `saved_world.rs`, `train/saved.rs`, and `saves.rs` in `railer-play` |
 
 A day of traffic, without the game:

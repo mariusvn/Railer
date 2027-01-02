@@ -216,7 +216,7 @@ Decided with the user on 2027-01-02: **the game will hold a network, not one lin
 - **A long route is cut into squares of 32 km**, `square_side` in `route.ron`. A short one stays whole. What a square holds only depends on where it is, and lists are in the order of the ids: see `squares.rs`.
 - **Nothing is cut at the edge of a square.** A segment is in the one where it starts, even if it goes 27 km further. The list of the squares tells how far the content of each really goes.
 - **The area changes without a pause**: the next one is made on another thread, and replaces the present one between two steps, known in advance, so that the same situation still gives the same result.
-- **What is far away sleeps.** Standing trains are kept as in a save, and come back when the player does. Switches stay as they were left.
+- **What is far away sleeps.** Standing trains are put aside as they are, and come back when the player does: see `area.rs`. Switches stay as they were left.
 - **One projection**, that of the present line. At the other end of France, lengths are wrong by 0.5 % at most, and nothing has to be imported again.
 
 ## Rolling stock

@@ -32,7 +32,7 @@ use railer_renderer::rain::{RailSurface, RainMemory};
 use railer_renderer::weather::WeatherConditions;
 
 const MAGIC: &[u8] = b"railer save\n";
-const VERSION: u32 = 9;
+const VERSION: u32 = 10;
 const EXTENSION: &str = "save";
 const MOST_AUTOMATIC_SAVES: usize = 3;
 const SIGNALLING_RULES: &str = "content/signalling/france.ron";

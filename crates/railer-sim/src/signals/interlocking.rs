@@ -1,7 +1,7 @@
 //! Asks for the routes of the trains, moves and locks the switches, and chooses the aspects.
 
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -24,17 +24,41 @@ use crate::world::{Event, STANDSTILL_SPEED, STEP_SECONDS};
 /// Kilometres per hour, above which a track is not one of a yard.
 const MAIN_TRACK_SPEED: f64 = 40.0;
 
-/// What a save holds of the interlocking. The ways and the blocks come again from it.
+/// What a save holds of the interlocking, or an area hands over to the next one: by id, so that it
+/// fits another part of the same network. The ways and the blocks come again from it.
 #[derive(Deserialize, Serialize)]
 pub struct SavedInterlocking {
-    shown_aspects: Vec<usize>,
-    switches: Vec<SwitchState>,
+    /// In `SignallingFile::aspects`.
+    shown_aspects: BTreeMap<SignalId, usize>,
+    switches: BTreeMap<NodeId, SwitchState>,
     trains: BTreeMap<TrainId, SavedFollowedTrain>,
-    is_run_past: Vec<bool>,
+    run_past: BTreeSet<SignalId>,
     dispatcher: Option<SavedDispatcher>,
     is_order_changed: bool,
-    #[serde(default)]
     is_by_hand: bool,
+}
+
+impl SavedInterlocking {
+    /// The others are followed again from their place, once they are back.
+    pub fn keep_trains(&mut self, is_kept: impl Fn(TrainId) -> bool) {
+        self.trains.retain(|&id, _| is_kept(id));
+    }
+
+    /// Without changing those it has.
+    pub fn add_switches(&mut self, others: &BTreeMap<NodeId, SwitchState>) {
+        for (&node, &state) in others {
+            self.switches.entry(node).or_insert(state);
+        }
+    }
+
+    /// Those that are not on this track, and no longer as they were at first.
+    pub fn switches_out_of(&self, track: &Track) -> BTreeMap<NodeId, SwitchState> {
+        let known: BTreeSet<NodeId> = track.switches().iter().map(|node| node.id).collect();
+        let far = self.switches.iter().filter(|&(node, state)| {
+            !known.contains(node) && state.position != SwitchPosition::Through
+        });
+        far.map(|(&node, &state)| (node, state)).collect()
+    }
 }
 
 pub struct Interlocking {
@@ -91,6 +115,8 @@ struct Way {
     next_signal: Option<usize>,
     /// It ends at a switch set for the other branch.
     is_cut: bool,
+    /// It goes on out of the area.
+    is_open: bool,
     /// Those whose position chose the way.
     met_switches: Vec<usize>,
     /// Those that end it, or that it goes past because they are run past.
@@ -106,6 +132,8 @@ struct BlockWay {
     diverging_speed: Option<f64>,
     next_signal: Option<usize>,
     is_cut: bool,
+    /// It goes on out of the area.
+    is_open: bool,
     met_switches: Vec<usize>,
     met_signals: Vec<usize>,
 }
@@ -187,43 +215,62 @@ impl Interlocking {
     }
 
     pub fn save(&self) -> SavedInterlocking {
+        let ids = || self.signals.iter().map(|signal| signal.id);
         SavedInterlocking {
-            shown_aspects: self.shown_aspects.iter().map(|aspect| aspect.0).collect(),
-            switches: self.switches.clone(),
+            shown_aspects: ids()
+                .zip(self.shown_aspects.iter().map(|aspect| aspect.0))
+                .collect(),
+            switches: self.switches().collect(),
             trains: self
                 .trains
                 .iter()
                 .map(|(&id, train)| (id, train.save()))
                 .collect(),
-            is_run_past: self.is_run_past.clone(),
+            run_past: ids()
+                .zip(&self.is_run_past)
+                .filter(|(_, is_run_past)| **is_run_past)
+                .map(|(id, _)| id)
+                .collect(),
             dispatcher: self.dispatcher.as_ref().map(Dispatcher::save),
             is_order_changed: self.is_order_changed,
             is_by_hand: self.is_by_hand,
         }
     }
 
-    /// On an interlocking just made from the same track and rules.
+    /// On an interlocking just made with the same rules, from the same track or another part of the same
+    /// network. Trains must be on it. What it does not say stays as on a new one.
     pub fn restore(
         &mut self,
         track: &Track,
         places: &TracksidePlaces<usize>,
         saved: SavedInterlocking,
     ) -> anyhow::Result<()> {
+        let aspect_count = self.rules.aspects.len();
         ensure!(
-            saved.shown_aspects.len() == self.signals.len()
-                && saved.is_run_past.len() == self.signals.len()
-                && saved.switches.len() == self.switches.len()
-                && saved
-                    .shown_aspects
-                    .iter()
-                    .all(|&aspect| aspect < self.rules.aspects.len()),
-            "the saved signals are not those of this track and these rules"
+            saved
+                .shown_aspects
+                .values()
+                .all(|&aspect| aspect < aspect_count),
+            "the saved signals are not those of these rules"
         );
-        self.shown_aspects = saved.shown_aspects.into_iter().map(AspectIndex).collect();
-        self.switches = saved.switches;
-        self.is_run_past = saved.is_run_past;
-        self.is_order_changed = saved.is_order_changed;
+        for (switch, state) in self.sections.switches.iter().zip(&mut self.switches) {
+            if let Some(known) = saved.switches.get(&switch.node) {
+                *state = *known;
+            }
+        }
+        // By hand, the ways pass the switches met from a branch: none can be kept from the other mode.
+        let are_ways_outdated = self.is_by_hand != saved.is_by_hand;
         self.is_by_hand = saved.is_by_hand;
+        let previous_run_past = std::mem::replace(
+            &mut self.is_run_past,
+            if saved.is_by_hand {
+                run_past_by_hand(track)
+            } else {
+                let ids = self.signals.iter().map(|signal| signal.id);
+                ids.map(|id| saved.run_past.contains(&id)).collect()
+            },
+        );
+        self.is_order_changed = saved.is_order_changed;
         self.trains = saved
             .trains
             .into_iter()
@@ -236,8 +283,22 @@ impl Interlocking {
             .dispatcher
             .map(|dispatcher| self.restore_dispatcher(places, dispatcher))
             .transpose()?;
-        self.way_positions = self.switch_positions();
-        self.ways = self.all_ways(track, places);
+        if are_ways_outdated {
+            self.way_positions = self.switch_positions();
+            self.ways = self.all_ways(track, places);
+        } else {
+            self.update_ways(track, places, &previous_run_past);
+        }
+        // Of the signals that were not there. The rest stays as it was until the next change.
+        let (switches, is_run_past) = (self.switches.clone(), self.is_run_past.clone());
+        self.choose_aspects(track, places);
+        self.switches = switches;
+        self.is_run_past = is_run_past;
+        for (signal, shown) in self.signals.iter().zip(&mut self.shown_aspects) {
+            if let Some(&known) = saved.shown_aspects.get(&signal.id) {
+                *shown = AspectIndex(known);
+            }
+        }
         // Empty, the blocks count as changed: the aspects are chosen again at the next change.
         self.blocks = Vec::new();
         Ok(())
@@ -315,24 +376,7 @@ impl Interlocking {
             train.routes.clear();
         }
         // A shunting signal on a main track must not slow the trains that run past it.
-        self.is_run_past = track
-            .signals()
-            .iter()
-            .map(|signal| {
-                signal.kind == SignalKind::Shunting
-                    && track
-                        .speed_limits()
-                        .iter()
-                        .filter(|limit| {
-                            limit.segment == signal.segment
-                                && limit.start_distance <= signal.distance
-                                && signal.distance <= limit.end_distance
-                        })
-                        .map(|limit| limit.kilometres_per_hour)
-                        .min_by(f64::total_cmp)
-                        .is_some_and(|limit| limit > MAIN_TRACK_SPEED)
-            })
-            .collect();
+        self.is_run_past = run_past_by_hand(track);
         self.ways = self.all_ways(track, places);
         self.blocks = Vec::new();
         self.choose_aspects(track, places);
@@ -948,6 +992,7 @@ impl Interlocking {
             stretches: Vec::new(),
             next_signal: None,
             is_cut: false,
+            is_open: false,
             met_switches: Vec::new(),
             met_signals: Vec::new(),
         };
@@ -993,6 +1038,7 @@ impl Interlocking {
             way.met_switches.extend(met_switch.get());
             let Some(next_segment) = next_segment else {
                 way.is_cut = !track.connected_ends(exit).is_empty();
+                way.is_open = track.is_open(exit);
                 break;
             };
             directed_segment = next_segment;
@@ -1043,6 +1089,7 @@ impl Interlocking {
             diverging_speed,
             next_signal: way.next_signal,
             is_cut: way.is_cut,
+            is_open: way.is_open,
             met_switches: way.met_switches,
             met_signals: way.met_signals,
         }
@@ -1062,7 +1109,7 @@ impl Interlocking {
             stopping_distance: way.stopping_distance,
             diverging_speed: way.diverging_speed,
             next_signal: way.next_signal,
-            track_ends: self.is_by_hand && way.next_signal.is_none() && !way.is_cut,
+            track_ends: self.is_by_hand && way.next_signal.is_none() && !way.is_cut && !way.is_open,
         };
         let mut is_held_for_it = false;
         let mut is_held_against_it = false;
@@ -1146,6 +1193,28 @@ impl Interlocking {
             // Never happens with rules that were validated.
             .unwrap_or(AspectIndex(0))
     }
+}
+
+/// The shunting signals on main tracks: they say nothing to the trains there.
+fn run_past_by_hand(track: &Track) -> Vec<bool> {
+    track
+        .signals()
+        .iter()
+        .map(|signal| {
+            signal.kind == SignalKind::Shunting
+                && track
+                    .speed_limits()
+                    .iter()
+                    .filter(|limit| {
+                        limit.segment == signal.segment
+                            && limit.start_distance <= signal.distance
+                            && signal.distance <= limit.end_distance
+                    })
+                    .map(|limit| limit.kilometres_per_hour)
+                    .min_by(f64::total_cmp)
+                    .is_some_and(|limit| limit > MAIN_TRACK_SPEED)
+        })
+        .collect()
 }
 
 /// The side a signal stands on tells it. A signal above the track looks at the nearest ones, ahead then

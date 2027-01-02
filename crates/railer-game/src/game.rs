@@ -264,16 +264,7 @@ pub struct GameState {
 
 impl GameState {
     pub fn new(settings: UserSettings, input: InputState) -> anyhow::Result<Self> {
-        let no_track = Track::new(&TrackFile {
-            version: 1,
-            segments: Vec::new(),
-            nodes: Vec::new(),
-            speed_limits: Vec::new(),
-            platforms: Vec::new(),
-            structures: Vec::new(),
-            signals: Vec::new(),
-            signs: Vec::new(),
-        })?;
+        let no_track = Track::new(&TrackFile::empty())?;
         let mut state = Self {
             screen: Screen::Launcher,
             screen_behind_menu: Screen::Launcher,

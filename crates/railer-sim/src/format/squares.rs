@@ -7,7 +7,7 @@
 //! What is in which square only depends on where it is. Lists are in the order of the ids, so that the
 //! same content always gives the same files, and the same track whatever was read first.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -120,6 +120,35 @@ impl Extent {
     }
 }
 
+/// Metres from a place within which the area has everything. The next one is asked as soon as it does
+/// not, long before a train can see or hold what is missing: 10 km ahead of it at most.
+pub const AREA_REACH: f64 = 60_000.0;
+/// Beyond, a square leaves the area. Further than `AREA_REACH`, so that none comes and goes.
+pub const AREA_FORGET_REACH: f64 = 80_000.0;
+
+impl SquareIndexFile {
+    /// The squares of the area around these places, east and north, when `present` are there.
+    pub fn around(&self, places: &[[f64; 2]], present: &BTreeSet<SquareId>) -> BTreeSet<SquareId> {
+        self.squares
+            .iter()
+            .filter(|square| {
+                let reach = if present.contains(&square.id) {
+                    AREA_FORGET_REACH
+                } else {
+                    AREA_REACH
+                };
+                let extents = [square.track, square.scenery];
+                extents.iter().flatten().any(|extent| {
+                    places
+                        .iter()
+                        .any(|place| extent.distance_to(*place) < reach)
+                })
+            })
+            .map(|square| square.id)
+            .collect()
+    }
+}
+
 impl ContentFile for SquareIndexFile {
     const VERSION: u32 = 1;
 
@@ -191,7 +220,8 @@ pub fn split_track(file: &TrackFile, side: u32) -> BTreeMap<SquareId, TrackFile>
     parts
 }
 
-/// The opposite of `split_track`, for all the squares of a route.
+/// The opposite of `split_track`, for all the squares of a route or some of them. The track is then open
+/// where it goes on in the others.
 pub fn join_tracks(parts: impl IntoIterator<Item = TrackFile>) -> TrackFile {
     let mut whole = TrackFile::empty();
     for part in parts {
@@ -205,6 +235,7 @@ pub fn join_tracks(parts: impl IntoIterator<Item = TrackFile>) -> TrackFile {
             structures,
             signals,
             signs,
+            open_ends: _,
         } = part;
         whole.segments.extend(segments);
         whole.nodes.extend(nodes);
@@ -217,6 +248,20 @@ pub fn join_tracks(parts: impl IntoIterator<Item = TrackFile>) -> TrackFile {
     put_in_order(&mut whole);
     // Those between two squares are in both. Two that differ stay, and are refused as a whole.
     whole.nodes.dedup();
+    let segments: HashSet<SegmentId> = whole.segments.iter().map(|segment| segment.id).collect();
+    let is_there = |end: &SegmentEnd| {
+        let (SegmentEnd::Start(segment) | SegmentEnd::End(segment)) = end;
+        segments.contains(segment)
+    };
+    let open_ends = &mut whole.open_ends;
+    whole.nodes.retain(|node| {
+        let ends = node.kind.segment_ends();
+        let is_whole = ends.iter().all(is_there);
+        if !is_whole {
+            open_ends.extend(ends.into_iter().filter(is_there));
+        }
+        is_whole
+    });
     whole
 }
 
@@ -400,6 +445,20 @@ mod tests {
         joined.validate().unwrap();
         assert_eq!(joined.structures, file.structures);
         assert_eq!(track_fingerprint(&joined), track_fingerprint(&file));
+        assert!(joined.open_ends.is_empty());
+    }
+
+    #[test]
+    fn a_part_of_a_track_is_open_where_it_goes_on() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/routes/test_yard/track.ron");
+        let file: TrackFile = read_file(&path).unwrap();
+        let (_, first) = split_track(&file, 1000).pop_first().unwrap();
+        let part = join_tracks([first]);
+        part.validate().unwrap();
+        assert!(!part.open_ends.is_empty());
+        let track = crate::track::Track::new(&part).unwrap();
+        assert!(part.open_ends.iter().all(|&end| track.is_open(end)));
     }
 
     #[test]

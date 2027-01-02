@@ -9,10 +9,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::ai_driver::AiDriver;
 use crate::format::signalling::SignallingFile;
-use crate::format::track::TrackFile;
+use crate::format::track::{NodeId, TrackFile};
 use crate::level_crossing::SavedCrossing;
 use crate::modules::contact::Contacts;
-use crate::signals::SavedInterlocking;
+use crate::signals::{SavedInterlocking, SwitchState};
 use crate::track::Track;
 use crate::traffic::SavedTraffic;
 use crate::train::{SavedTrain, Train, TrainId};
@@ -23,6 +23,8 @@ use crate::world::World;
 #[derive(Deserialize, Serialize)]
 pub struct SavedWorld {
     trains: BTreeMap<TrainId, SavedTrain>,
+    sleeping_trains: BTreeMap<TrainId, SavedTrain>,
+    far_switches: BTreeMap<NodeId, SwitchState>,
     trips: BTreeMap<TrainId, Trip>,
     ai_drivers: BTreeMap<TrainId, AiDriver>,
     traffic: SavedTraffic,
@@ -51,6 +53,12 @@ impl World {
                 .iter()
                 .map(|(&id, train)| (id, train.save()))
                 .collect(),
+            sleeping_trains: self
+                .sleeping_trains
+                .iter()
+                .map(|(&id, train)| (id, train.save()))
+                .collect(),
+            far_switches: self.far_switches.clone(),
             trips: self.trips.clone(),
             ai_drivers: self.ai_drivers.clone(),
             traffic: self.save_traffic(),
@@ -83,11 +91,22 @@ impl World {
             Some(rules) => World::with_signalling(track, rules),
             None => World::new(track),
         };
-        for (id, train) in saved.trains {
+        let mut restore = |(id, train): (TrainId, SavedTrain)| {
             let train =
                 restore_train(id, train, warnings).with_context(|| format!("train {}", id.0))?;
-            world.trains.insert(id, train);
-        }
+            anyhow::Ok((id, train))
+        };
+        world.trains = saved
+            .trains
+            .into_iter()
+            .map(&mut restore)
+            .collect::<anyhow::Result<_>>()?;
+        world.sleeping_trains = saved
+            .sleeping_trains
+            .into_iter()
+            .map(&mut restore)
+            .collect::<anyhow::Result<_>>()?;
+        world.far_switches = saved.far_switches;
         world.trips = saved.trips;
         world.ai_drivers = saved.ai_drivers;
         world.start_seconds = saved.start_seconds;
@@ -127,6 +146,7 @@ pub fn track_fingerprint(file: &TrackFile) -> u64 {
         structures: _,
         signals,
         signs,
+        open_ends: _,
     } = file;
     fingerprint(&(segments, nodes, speed_limits, platforms, signals, signs))
 }

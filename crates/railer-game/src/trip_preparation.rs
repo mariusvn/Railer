@@ -598,7 +598,7 @@ fn read_route(
         return Ok((route, track_file, track, SceneryFile::empty()));
     }
     let read = route_files::read_from(directory, &folders.pack);
-    let (scenery, warning) = route_files::parse_scenery(&route, &read)
+    let (scenery, warning) = route_files::parse_scenery(&route, &read, None)
         .with_context(|| format!("route {}", directory.display()))?;
     if let Some(warning) = warning {
         log::warn!("{}: {warning}", directory.display());

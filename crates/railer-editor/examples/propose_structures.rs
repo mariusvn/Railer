@@ -33,8 +33,8 @@ fn main() -> anyhow::Result<()> {
     let pack = RouteFolders::new(route).pack;
     let read = route_files::read_from(&directory, &pack);
     let route_file = route_files::parse_route(&read)?;
-    let file = Arc::new(route_files::parse_track(&route_file, &read)?);
-    let (scenery, _) = route_files::parse_scenery(&route_file, &read)?;
+    let file = Arc::new(route_files::parse_track(&route_file, &read, None)?);
+    let (scenery, _) = route_files::parse_scenery(&route_file, &read, None)?;
     let folder = TerrainFolder {
         path: terrain_directory(route),
     };

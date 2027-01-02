@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, HashSet};
 
 use glam::DVec2;
-use railer_sim::format::ContentFile;
 use railer_sim::format::track::{
     CantPoint, LayoutElement, Node, NodeId, NodeKind, Platform, ProfileElement, Segment,
     SegmentEnd, SegmentId, Sign, Signal, SpeedLimit, StartPose, StructureKind, StructureSection,
@@ -260,7 +259,6 @@ impl Assembly<'_> {
         report.warnings = warnings;
         Laying {
             track: TrackFile {
-                version: TrackFile::VERSION,
                 segments,
                 nodes,
                 speed_limits,
@@ -268,6 +266,7 @@ impl Assembly<'_> {
                 structures,
                 signals,
                 signs,
+                ..TrackFile::empty()
             },
             report,
         }

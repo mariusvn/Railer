@@ -43,6 +43,8 @@ pub struct Track {
     signs: Vec<Sign>,
     switches: Vec<Node>,
     diverging_ends: HashSet<SegmentEnd>,
+    /// Where the track goes on, out of what was loaded.
+    open_ends: HashSet<SegmentEnd>,
     /// Only the segments whose signals tell it.
     usual_directions: HashMap<SegmentId, Direction>,
 }
@@ -87,6 +89,7 @@ impl Track {
                     _ => None,
                 })
                 .collect(),
+            open_ends: file.open_ends.iter().copied().collect(),
             usual_directions: usual_directions(&file.signals),
         };
         for node in &file.nodes {
@@ -159,6 +162,11 @@ impl Track {
 
     pub(crate) fn connected_ends(&self, end: SegmentEnd) -> &[SegmentEnd] {
         self.connections.get(&end).map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether the track goes on from there, out of what was loaded.
+    pub(crate) fn is_open(&self, end: SegmentEnd) -> bool {
+        self.open_ends.contains(&end)
     }
 
     fn check_ends_meet(&self, first: SegmentEnd, second: SegmentEnd) -> anyhow::Result<()> {

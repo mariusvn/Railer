@@ -1,5 +1,6 @@
 //! Reads the track and the scenery of a route, whole or cut into squares: see [`super::squares`].
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -43,11 +44,14 @@ pub fn read_bytes(path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
     }
 }
 
+/// Which squares to read: all of them, or only these. A route that is not cut is always read whole.
+pub type Squares<'a> = Option<&'a BTreeSet<SquareId>>;
+
 /// The whole track of a route, from its folder.
 pub fn read_track(route: &Path) -> anyhow::Result<TrackFile> {
     let read = read_from(route, route);
     parse_route(&read)
-        .and_then(|file| parse_track(&file, &read))
+        .and_then(|file| parse_track(&file, &read, None))
         .with_context(|| format!("route {}", route.display()))
 }
 
@@ -55,13 +59,18 @@ pub fn parse_route(read: &FileReader) -> anyhow::Result<RouteFile> {
     parse_required(read, ROUTE_FILE)
 }
 
-pub fn parse_track(route: &RouteFile, read: &FileReader) -> anyhow::Result<TrackFile> {
+/// Open where it goes on in squares that are left out.
+pub fn parse_track(
+    route: &RouteFile,
+    read: &FileReader,
+    squares: Squares,
+) -> anyhow::Result<TrackFile> {
     if route.square_side.is_none() {
         return parse_required(read, TRACK_FILE);
     }
     let mut parts = Vec::new();
     for square in parse_index(read)?.squares {
-        if square.track.is_some() {
+        if square.track.is_some() && is_wanted(square.id, squares) {
             let SquareTrackFile(part) = parse_required(read, &square.id.file(TRACK_FILE))?;
             parts.push(part);
         }
@@ -75,6 +84,7 @@ pub fn parse_track(route: &RouteFile, read: &FileReader) -> anyhow::Result<Track
 pub fn parse_scenery(
     route: &RouteFile,
     read: &FileReader,
+    squares: Squares,
 ) -> anyhow::Result<(SceneryFile, Option<String>)> {
     let mut scenery: SceneryFile =
         parse_optional(read, SCENERY_FILE)?.unwrap_or_else(SceneryFile::empty);
@@ -83,7 +93,7 @@ pub fn parse_scenery(
     if is_cut {
         let mut parts = Vec::new();
         for square in parse_index(read)?.squares {
-            if square.scenery.is_some() {
+            if square.scenery.is_some() && is_wanted(square.id, squares) {
                 let part = parse_square_scenery(square.id, &scenery, read, &mut warnings)?;
                 parts.push((square.id, part));
             }
@@ -104,6 +114,10 @@ pub fn parse_scenery(
         warnings.push(format!("{error:#}"));
     }
     Ok((scenery, (!warnings.is_empty()).then(|| warnings.join("; "))))
+}
+
+fn is_wanted(square: SquareId, squares: Squares) -> bool {
+    squares.is_none_or(|wanted| wanted.contains(&square))
 }
 
 /// `shared` is the scenery that belongs to no square.

@@ -54,6 +54,9 @@ pub struct TrackFile {
     pub signals: Vec<Signal>,
     #[serde(default)]
     pub signs: Vec<Sign>,
+    /// Where the track goes on in squares that were not read. In no node. Never written.
+    #[serde(skip)]
+    pub open_ends: Vec<SegmentEnd>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -452,6 +455,7 @@ impl TrackFile {
             structures: Vec::new(),
             signals: Vec::new(),
             signs: Vec::new(),
+            open_ends: Vec::new(),
         }
     }
 }
@@ -496,6 +500,7 @@ impl ContentFile for TrackFile {
                 );
             }
         }
+        connected_ends.extend(&self.open_ends);
         for segment in &self.segments {
             for end in [SegmentEnd::Start(segment.id), SegmentEnd::End(segment.id)] {
                 ensure!(

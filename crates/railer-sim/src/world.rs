@@ -10,7 +10,7 @@ use crate::format::signalling::{AspectIndex, SignallingFile};
 use crate::format::track::{NodeId, SignId, SignalId};
 use crate::level_crossing::{LevelCrossing, SavedCrossing};
 use crate::modules::MODULES;
-use crate::signals::{Signalling, SwitchPosition};
+use crate::signals::{Signalling, SwitchPosition, SwitchState};
 use crate::track::Track;
 use crate::traffic::Traffic;
 use crate::train::{Handling, Train, TrainId, is_same_place};
@@ -84,6 +84,10 @@ pub struct World {
     pub signalling: Signalling,
     /// Added from outside: they come from the scenery.
     pub level_crossings: Vec<LevelCrossing>,
+    /// Those that stand out of the area, exactly as they were when it left them. See `area.rs`.
+    pub sleeping_trains: BTreeMap<TrainId, Train>,
+    /// The switches out of the area that are not set as they were at first.
+    pub(crate) far_switches: BTreeMap<NodeId, SwitchState>,
     /// Of a save, until `restore_level_crossings`.
     pub(crate) saved_crossings: Vec<SavedCrossing>,
     /// Friction between wheels and rails at rest, as a share of the weight. Set from outside, before
@@ -124,6 +128,8 @@ impl World {
             track,
             signalling,
             level_crossings: Vec::new(),
+            sleeping_trains: BTreeMap::new(),
+            far_switches: BTreeMap::new(),
             saved_crossings: Vec::new(),
             trains: BTreeMap::new(),
             trips: BTreeMap::new(),

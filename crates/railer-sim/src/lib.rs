@@ -1,6 +1,7 @@
 //! Track, trains, brakes and signals. No GPU, audio or window dependency.
 
 pub mod ai_driver;
+pub mod area;
 pub mod contracts;
 pub mod day_traffic;
 mod depot;

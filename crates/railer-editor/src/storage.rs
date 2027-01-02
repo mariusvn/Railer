@@ -219,8 +219,8 @@ fn parse_files(
 ) -> anyhow::Result<(RouteContent, Workspace, Option<String>)> {
     let parse_content = || {
         let route = parse_route(read)?;
-        let track = parse_track(&route, read)?;
-        let (scenery, warning) = parse_scenery(&route, read)?;
+        let track = parse_track(&route, read, None)?;
+        let (scenery, warning) = parse_scenery(&route, read, None)?;
         scenery
             .validate()
             .and_then(|()| scenery.validate_on(&track))
