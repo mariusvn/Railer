@@ -4,6 +4,7 @@ struct PersonRecord {
     transform: mat3x4<f32>,
     previous_transform: mat3x4<f32>,
     base_color: vec4<f32>,
+    outfit: vec4<f32>,
     cell: vec3<i32>,
     texture_index: u32,
     first_bone: u32,

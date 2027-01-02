@@ -46,6 +46,9 @@ pub struct PersonDescription {
     pub name: String,
     pub animations: BodyKind,
     pub is_child: bool,
+    /// Metres from the ground to where the top of the clothes ends. 0 when they have a single colour.
+    #[serde(default)]
+    pub waist_height: f32,
 }
 
 #[derive(Deserialize)]

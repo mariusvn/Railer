@@ -24,7 +24,7 @@ Do not run `pack` while the editor or a script is writing in `content-packs/`: t
 
 ## Passengers and cars
 
-Their models come from other projects, so they are made from the originals instead of being kept: about five minutes, with Blender 5.3 and the network. Without them, the platforms and the roads stay empty, and one line of the log says so.
+Their models come from other projects, so they are made from the originals instead of being kept: about five minutes, with Blender 5.3 and the network. Without them, the platforms and the roads stay empty, and one line of the log says so. A second run keeps the textures that exist: delete the `person.painted` files to make them again.
 
 ```
 uv run --with numpy --with pillow assets/people/build_people.py

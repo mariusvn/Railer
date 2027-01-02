@@ -6,7 +6,10 @@ struct PersonRecord {
     transform: mat3x4<f32>,
     // In the previous image, from the same cell.
     previous_transform: mat3x4<f32>,
+    // Of a telephone. For a body, x is the height of its waist in metres.
     base_color: vec4<f32>,
+    // Of the clothes, above then below the waist: a turn of their hue in radians, and their brightness.
+    outfit: vec4<f32>,
     cell: vec3<i32>,
     // As in `MeshVertex`.
     texture_index: u32,
@@ -72,7 +75,12 @@ fn vertex_person(vertex: PersonVertex) -> MeshFragment {
     fragment.previous_position =
         (frame.previous_view_projection * vec4<f32>(previous_position, 1.0)).xyw;
     fragment.width_in_pixels = 1.0;
-    fragment.base_color = person_records[vertex.person].base_color;
+    // The colour of a painted body is in its texture: its outfit takes the place.
+    fragment.base_color = select(
+        person_records[vertex.person].base_color,
+        person_records[vertex.person].outfit,
+        person_records[vertex.person].texture_index != 0u,
+    );
     let texture_index = person_records[vertex.person].texture_index;
     // The painted details give the roughness of a body. A telephone has none, and shines.
     let roughness = select(0.18, 1.0, texture_index != 0u);
@@ -86,20 +94,53 @@ fn vertex_person(vertex: PersonVertex) -> MeshFragment {
     fragment.is_model = 1u;
     fragment.surface_position = vertex.position;
     fragment.surface_normal = vertex.normal;
-    fragment.surface = vec3<u32>(person_records[vertex.person].surface, 0u, 0u);
+    let waist_height = person_records[vertex.person].base_color.x;
+    fragment.surface = vec3<u32>(person_records[vertex.person].surface, bitcast<u32>(waist_height), 0u);
     return fragment;
 }
 
-// The hair is cut out of its texture, where the other materials keep their occlusion.
+// Keeps the brightness of a colour and turns its hue around the greys (Rodrigues).
+fn turned_hue(color: vec3<f32>, angle: f32) -> vec3<f32> {
+    let grey = vec3<f32>(0.57735);
+    let turned = color * cos(angle)
+        + cross(grey, color) * sin(angle)
+        + grey * dot(grey, color) * (1.0 - cos(angle));
+    let wanted = dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let reached = max(dot(max(turned, vec3<f32>(0.0)), vec3<f32>(0.2126, 0.7152, 0.0722)), 1e-4);
+    return max(turned, vec3<f32>(0.0)) * (wanted / reached);
+}
+
+// The hair is cut out of its texture, where the other materials keep their occlusion. The painted details
+// tell where the clothes are, in place of what is metallic.
 @fragment
 fn fragment_person(
-    fragment: MeshFragment,
+    input: MeshFragment,
     @builtin(front_facing) front_facing: bool,
 ) -> GeometryOutput {
-    let output = mesh_output(fragment, front_facing);
+    var fragment = input;
+    let details_index = fragment.texture_index >> TEXTURE_PLACE_BITS;
+    let outfit = input.base_color;
+    if details_index != 0u {
+        fragment.base_color = vec4<f32>(1.0);
+    }
+    var output = mesh_output(fragment, front_facing);
+    let uv = fragment.texture_coordinates;
+    let cloth = sample_painted(details_index, uv, dpdx(uv), dpdy(uv)).w;
     let color_index = fragment.texture_index & TEXTURE_PLACE_MASK;
-    if sample_base_color(color_index, fragment.texture_coordinates).a < 0.5 {
+    if sample_base_color(color_index, uv).a < 0.5 {
         discard;
+    }
+    if details_index != 0u {
+        // In the pose of the file, a person stands.
+        let waist_height = bitcast<f32>(fragment.surface.y);
+        let is_upper = smoothstep(waist_height - 0.01, waist_height + 0.01, fragment.surface_position.y);
+        let upper = turned_hue(output.base_color.rgb, outfit.x) * outfit.y;
+        let lower = turned_hue(output.base_color.rgb, outfit.z) * outfit.w;
+        let dressed = mix(lower, upper, is_upper);
+        output.base_color = vec4<f32>(
+            mix(output.base_color.rgb, min(dressed, vec3<f32>(0.85)), cloth),
+            output.base_color.a,
+        );
     }
     return output;
 }

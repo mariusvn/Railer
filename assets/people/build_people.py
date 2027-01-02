@@ -27,7 +27,7 @@ sys.path[:0] = [str(ASSETS / folder) for folder in ("materials", "people", "shar
 
 import bc7
 import pack_painted
-from skinned_glb import write_animations, write_person
+from skinned_glb import bone_names, write_animations, write_person
 from sources import Source, run_blender
 
 # The files never change under this commit.
@@ -108,6 +108,8 @@ ATLAS_SIZE = 1024
 ATLAS = {"body": (0, 0, 1024, 640), "head": (0, 640, 640, 384), "opacity": (640, 640, 384, 384)}
 # Texels between two parts, so that the smaller levels do not mix them.
 ATLAS_MARGIN = 4
+SKIN = (200, 160, 140)
+ARMS = ("Clavicle", "UpperArm", "Forearm", "Hand", "Finger")
 
 
 def avatar_folder(group, name):
@@ -133,7 +135,8 @@ def build_texture(folder, prefix, output, preview):
     color = np.zeros((ATLAS_SIZE, ATLAS_SIZE, 3), np.uint8)
     normal = np.full_like(color, 128)
     normal[..., 2] = 255
-    # Opacity, roughness and metallic.
+    # Opacity, roughness, then how much each texel is cloth: nothing here is metallic, and the game reads the
+    # third channel to give other colours to the clothes.
     surface = np.zeros_like(color)
     surface[..., 0] = 255
     for kind, (left, top, width, height) in ATLAS.items():
@@ -155,6 +158,8 @@ def build_texture(folder, prefix, output, preview):
         else:
             normal[place] = part(f"{kind}_normal", "RGB", (128, 128, 255))
             shine = part(f"{kind}_specular", "L", 20).astype(np.float32) / 255.0
+            if kind == "body":
+                surface[place + (2,)] = cloth_share(base[..., :3], read_texture(folder, prefix, "head_color", "RGB", SKIN))
             largest_roughness = 0.9 if kind == "body" else 0.68
             surface[place + (1,)] = np.round(np.clip(largest_roughness - 0.5 * shine, 0.3, 1.0) * 255.0)
 
@@ -165,6 +170,51 @@ def build_texture(folder, prefix, output, preview):
     output.write_bytes(header + b"".join(blocks))
     if preview:
         pack_painted.write_preview(output, preview / output.parent.name)
+
+
+def cloth_share(colors, head):
+    """From 0 on the skin, whose colour is that of the middle of the face, to 255."""
+    width, height = head.size
+    face = np.asarray(head.crop((int(width * 0.43), int(height * 0.25), int(width * 0.57), int(height * 0.5))), np.float32)
+    skin = np.median(face.reshape(-1, 3), axis=0)
+    colors = colors.astype(np.float32)
+
+    def chroma(values):
+        return values / np.maximum(values.sum(-1, keepdims=True), 30.0)
+
+    brightness = colors.sum(-1) / skin.sum()
+    distance = np.linalg.norm(chroma(colors) - chroma(skin), axis=-1)
+    likeness = np.clip(1.6 - distance / 0.035, 0.0, 1.0)
+    likeness *= np.clip((brightness - 0.3) / 0.15, 0.0, 1.0) * np.clip((1.9 - brightness) / 0.2, 0.0, 1.0)
+    return np.round(255.0 * (1.0 - likeness)).astype(np.uint8)
+
+
+def waist_height(avatar, kinds, colors):
+    """Metres from the ground to where the top of the clothes meets the trousers or the skirt, which is where
+    the colour changes most. 0 for those who wear the same colour everywhere."""
+    arms = np.array([any(part in name for part in ARMS) for name in bone_names(avatar)])
+    arm_shares = (avatar["weights_0"] * arms[avatar["joints_0"]]).sum(1)
+    corners = avatar["corners_0"]
+    vertices = avatar["corner_vertices_0"][corners]
+    is_body = np.array([kind == "body" for kind in kinds])[avatar["triangle_materials_0"]]
+    chosen = is_body & (arm_shares[vertices].max(1) < 0.3)
+    points = np.random.default_rng(1).dirichlet((1, 1, 1), 40)
+    heights = (avatar["positions_0"][vertices[chosen], 1] @ points.T).ravel()
+    u, v = np.einsum("pc,tca->atp", points, avatar["uvs_0"][corners[chosen]]).reshape(2, -1)
+    rows, columns = colors.shape[:2]
+    found = colors[((1.0 - v) * rows).astype(int) % rows, (u * columns).astype(int) % columns] / 255.0
+
+    # One colour per centimetre.
+    slices = (heights * 100.0).astype(int)
+    usual = np.array([np.median(found[slices == index], 0) if (slices == index).any() else np.zeros(3) for index in range(slices.max() + 1)])
+    size = avatar["positions_0"][:, 1].max() * 100.0
+    changes = {
+        index: np.abs(np.median(usual[index : index + 7], 0) - np.median(usual[index - 7 : index], 0)).sum()
+        + 0.5 * np.abs(usual[index + 1] - usual[index - 2]).sum()
+        for index in range(int(0.38 * size), int(0.57 * size))
+    }
+    waist = max(changes, key=changes.get)
+    return waist / 100.0 if changes[waist] > 0.5 else 0.0
 
 
 def keep_coverage(levels):
@@ -235,7 +285,8 @@ def main():
 
     OUTPUT.mkdir(parents=True, exist_ok=True)
     write_animations(OUTPUT / "animations.glb", animations, LONGEST_ANIMATION_SECONDS)
-    for group, name, kind, _, extracted in avatars:
+    entries = []
+    for group, name, kind, is_child, extracted in avatars:
         folder = OUTPUT / name.lower()
         folder.mkdir(exist_ok=True)
         with np.load(extracted) as file:
@@ -249,13 +300,15 @@ def main():
         texture = folder / "person.painted"
         if arguments.only or arguments.preview or not texture.is_file():
             build_texture(avatar_folder(group, name), prefix, texture, arguments.preview)
+        colors = read_texture(avatar_folder(group, name), prefix, "body_color", "RGB", SKIN)
+        waist = waist_height(avatar, kinds, np.asarray(colors))
+        entries.append(
+            f'        (name: "{name.lower()}", animations: {kind}, is_child: {str(is_child).lower()}, waist_height: {waist:.2f}),'
+        )
         print(f"{name.lower()}: {' / '.join(map(str, sizes))} triangles", flush=True)
 
-    entries = [
-        f'        (name: "{name.lower()}", animations: {kind}, is_child: {str(is_child).lower()}),'
-        for _, name, kind, is_child in PEOPLE
-        if (OUTPUT / name.lower() / "model.glb").is_file()
-    ]
+    if arguments.only:
+        return
     text = "// Made by assets/people/build_people.py.\n(\n    version: 1,\n    people: [\n" + "\n".join(entries) + "\n    ],\n)\n"
     (OUTPUT / "people.ron").write_text(text, encoding="utf-8", newline="\n")
     print(f"{len(entries)} persons in {OUTPUT}")

@@ -68,6 +68,7 @@ struct PersonRecord {
     transform: Rows,
     previous_transform: Rows,
     base_color: [f32; 4],
+    outfit: [f32; 4],
     cell: [i32; 3],
     texture: u32,
     first_bone: u32,
@@ -386,7 +387,8 @@ impl PeopleDrawer {
                 previous_transform: known
                     .map_or(placement, |known| known.placement)
                     .rows_from(origin),
-                base_color: [1.0; 4],
+                base_color: [model.description.waist_height, 1.0, 1.0, 1.0],
+                outfit: person.outfit,
                 cell: origin.as_ivec3().to_array(),
                 texture,
                 first_bone: first_bone as u32,

@@ -77,6 +77,7 @@ mod about {
     pub const WAY: u64 = 17;
     pub const PAUSE: u64 = 18;
     pub const LATE: u64 = 19;
+    pub const OUTFIT: u64 = 20;
 }
 
 /// Around the viewer.
@@ -584,6 +585,7 @@ impl Passengers {
                 orientation: orientation.as_quat(),
                 scale: person.scale as f32,
                 pose: person.pose(seconds, share),
+                outfit: person.outfit(),
                 lamp_illuminance,
                 is_in_saloon: pose.is_some(),
             });

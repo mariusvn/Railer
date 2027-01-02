@@ -61,6 +61,7 @@ impl Stage {
                     name: format!("person_{index}"),
                     animations: BodyKind::Female,
                     is_child: index == 5,
+                    waist_height: 0.9,
                 })
                 .collect(),
         );

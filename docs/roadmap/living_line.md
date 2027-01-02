@@ -7,13 +7,13 @@ place of `living-line`). Enough to go on after an interruption.
 
 | Part | State |
 |---|---|
-| Conversion of the persons | Done: `assets/people/build_people.py`, 22 persons, 26 animations |
+| Conversion of the persons | Done: `assets/people/build_people.py`, 22 persons, 29 gestures |
 | Skeletal animation in the renderer | Done: `people.rs`, `renderer/people_drawer.rs`, `shaders/people.wgsl`. Seen in the game on a platform |
 | Crowd on the platforms | Done: `railer-play/src/passengers/`. Seen by day and at dusk |
 | Boarding, alighting, seats | Done for the Z 27500: `saloons` in its `vehicle.ron`. Seen with its doors open |
 | Conversion of the cars | Done: `assets/cars/build_cars.py`, 4 vehicles |
 | Road traffic, level crossings | Done: `railer-play/src/road_traffic/`. Seen on `test_crossing`, with a closed crossing |
-| Polish | On the branch `claude/zen-bohr-ay32cv-polish`: benches, less regular movements |
+| Polish | On the branch `claude/zen-bohr-ay32cv-polish`: benches, telephones, pairs, late ones, own paces, clothes of other colours. Seen in the game, except a late one who runs |
 
 To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the models, then `/people`, `/cars` and
 `test_crossing` in the control API.
@@ -37,6 +37,8 @@ To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the model
   forward and `/time` need nothing more. They are made again around the viewer, never saved.
 - The hash of a vehicle in the saves skips `saloons`, so the saves made before are still read. A test checks it.
 - Parents of the thighs: the pelvis and not the spine as in Rocketbox, which would stretch the legs.
+- The waist, where the colours of the clothes change, is where the colour of the texture changes most at the
+  height of the hips. Persons in a dress or a suit have none and keep one colour change for all.
 - Doors: one place on each side for two persons at once, 1.1 s between two of them in a lane.
 - In a company, people ride only during a passenger contract.
 - Roads that meet the rails without a known bridge or level crossing have no traffic, so that no car ever goes

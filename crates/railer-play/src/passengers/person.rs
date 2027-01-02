@@ -7,6 +7,7 @@ use std::f64::consts::PI;
 
 use glam::{DQuat, DVec3, dvec3};
 use railer_renderer::people::{Gesture, GestureMoment, PersonPose};
+use railer_renderer::scene::USUAL_OUTFIT;
 use railer_sim::track::TrackPose;
 use railer_sim::train::TrainId;
 
@@ -41,6 +42,9 @@ const TALKING_RANGE: f64 = 2.2;
 const TALK_SECONDS: f64 = 5.5;
 /// Metres to a companion who is waited for.
 const COMPANION_RANGE: f64 = 9.0;
+
+/// Of the persons, who wear the clothes of their model.
+const USUAL_OUTFIT_SHARE: f64 = 0.3;
 
 /// What a place is measured from.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -536,6 +540,23 @@ impl Passenger {
                 };
                 (side * away * strength, slowdown)
             })
+    }
+
+    /// Two persons with the same model do not wear the same colours.
+    pub fn outfit(&self) -> [f32; 4] {
+        let dice = |axis: u64| share(&[about::OUTFIT, self.id, axis]);
+        if dice(0) < USUAL_OUTFIT_SHARE {
+            return USUAL_OUTFIT;
+        }
+        // Trousers and skirts change less: blue, grey or brown, but rarely pink.
+        let turn = |axis: u64, reach: f64| ((dice(axis) * 2.0 - 1.0) * reach) as f32;
+        let brightness = |axis: u64| (0.6 * 2.6_f64.powf(dice(axis))) as f32;
+        [
+            turn(1, std::f64::consts::PI),
+            brightness(2),
+            turn(3, 0.5),
+            brightness(4),
+        ]
     }
 
     /// `tick_share` goes from 0 to 1 between the last two ticks.

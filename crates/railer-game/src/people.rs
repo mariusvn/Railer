@@ -7,7 +7,7 @@ use std::thread;
 use glam::{DVec3, Quat};
 use railer_play::passengers::Passengers;
 use railer_renderer::people::{Gesture, GestureMoment, PersonPose};
-use railer_renderer::scene::PersonInstance;
+use railer_renderer::scene::{PersonInstance, USUAL_OUTFIT};
 use railer_renderer::{Renderer, UploadedPeople};
 use railer_scenery::processor_cores::give_way;
 use serde::{Deserialize, Serialize};
@@ -132,6 +132,7 @@ impl People {
                     before: None,
                     look: [0.0; 2],
                 },
+                outfit: USUAL_OUTFIT,
                 lamp_illuminance: 0.0,
                 is_in_saloon: false,
             }

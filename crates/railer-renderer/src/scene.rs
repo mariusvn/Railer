@@ -107,11 +107,16 @@ pub struct PersonInstance {
     pub orientation: Quat,
     pub scale: f32,
     pub pose: PersonPose,
+    /// Of the clothes, above then below the waist: a turn of their hue in radians, and a factor on their
+    /// brightness. `USUAL_OUTFIT` keeps those of the model.
+    pub outfit: [f32; 4],
     /// Lux received from everywhere, in addition to the sun and the sky.
     pub lamp_illuminance: f32,
     /// Behind the windows of a car.
     pub is_in_saloon: bool,
 }
+
+pub const USUAL_OUTFIT: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
 
 /// How an instance shines, when it is not as its model file says.
 #[derive(Clone, Debug, Default, PartialEq)]
