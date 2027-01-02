@@ -536,7 +536,14 @@ impl PlatformGround {
                 let straight = start.lerp(target, along.min(0.97));
                 let room = (self.width(straight.x) - WAITING_BACK - WALKING_FRONT).max(0.0);
                 let wander = between(&[question[0], question[1], question[2], 1], -0.3, 0.3);
-                let across = WALKING_FRONT + (liked * room + wander).clamp(0.0, room);
+                // Both ways beside each other, each one on their right, more or less.
+                let side = if (target.x > start.x) == self.is_right_at_back() {
+                    0.45
+                } else {
+                    0.0
+                };
+                let across =
+                    WALKING_FRONT + ((side + 0.55 * liked) * room + wander).clamp(0.0, room);
                 let place = dvec2(straight.x, across);
                 let is_open = self.is_free(place)
                     && self.line_cost(here, place).is_some()
@@ -550,6 +557,13 @@ impl PlatformGround {
             here = target;
         }
         way
+    }
+
+    /// For someone who walks towards the end: where their right is.
+    fn is_right_at_back(&self) -> bool {
+        let ahead = self.position(dvec2(self.last, 0.0)) - self.position(dvec2(self.first, 0.0));
+        let right = ahead.cross(DVec3::Y);
+        right.dot(self.section(f64::midpoint(self.first, self.last)).outward) > 0.0
     }
 
     /// Skips the cells that a straight line can replace without costing more.

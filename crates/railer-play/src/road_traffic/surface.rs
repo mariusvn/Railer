@@ -7,6 +7,7 @@ use glam::{DVec2, DVec3, Vec3, dvec2};
 use railer_renderer::level_crossings::crossing_id;
 use railer_scenery::platform_mesh::TrackChords;
 use railer_scenery::terrain::Road;
+use railer_scenery::vegetation::{bounds, contains};
 use railer_sim::format::structure::{Carried, Structure};
 use railer_sim::format::track::{SegmentId, StructureKind, StructureSection};
 use railer_sim::track::Track;
@@ -112,10 +113,10 @@ fn road_bridges(objects: &[LoadedObject]) -> Vec<(DVec2, f64)> {
 }
 
 /// Leaves out the roads that meet the rails without a bridge or a level crossing: a car would drive through
-/// trains. `structures` are those of the track.
+/// trains. Those on a platform are left out too. `structures` are those of the track.
 pub fn roads_clear_of_track<'a>(
     roads: impl Iterator<Item = &'a Road>,
-    track: &Track,
+    (track, platforms): (&Track, &[Vec<DVec2>]),
     chords: &TrackChords,
     structures: &[StructureSection],
     crossings: &[CrossingPlace],
@@ -132,8 +133,26 @@ pub fn roads_clear_of_track<'a>(
             .iter()
             .any(|(middle, reach)| middle.distance(place) < *reach)
     };
+    let platforms: Vec<(DVec2, DVec2, &Vec<DVec2>)> = platforms
+        .iter()
+        .map(|outline| {
+            let (low, high) = bounds(outline);
+            (low, high, outline)
+        })
+        .collect();
     roads
         .filter(|road| {
+            let (low, high) = bounds(&road.shape);
+            let near_platforms: Vec<&Vec<DVec2>> = platforms
+                .iter()
+                .filter(|(first, last, _)| last.cmpge(low).all() && first.cmple(high).all())
+                .map(|(_, _, outline)| *outline)
+                .collect();
+            let is_on_platform = |place| {
+                near_platforms
+                    .iter()
+                    .any(|outline| contains(outline, place))
+            };
             let mut next = 0.0;
             road.shape.windows(2).all(|ends| {
                 let length = ends[0].distance(ends[1]);
@@ -144,7 +163,7 @@ pub fn roads_clear_of_track<'a>(
                     let is_blocked = beside.iter().any(|beside| {
                         beside.offset.abs() < ON_TRACK
                             && !is_apart(structures, beside.segment, beside.distance)
-                    });
+                    }) || is_on_platform(place);
                     if is_blocked && !is_allowed(place) {
                         return false;
                     }
@@ -368,9 +387,10 @@ mod tests {
             half_length: 6.0,
             half_width: 3.0,
         };
-        let kept = roads_clear_of_track(roads.iter(), &track, &chords, &[], &[crossing], &[]);
+        let kept =
+            roads_clear_of_track(roads.iter(), (&track, &[]), &chords, &[], &[crossing], &[]);
         assert_eq!(kept, [across, roads[2].clone()]);
-        let none = roads_clear_of_track(roads.iter(), &track, &chords, &[], &[], &[]);
+        let none = roads_clear_of_track(roads.iter(), (&track, &[]), &chords, &[], &[], &[]);
         assert_eq!(none, [roads[2].clone()]);
     }
 }

@@ -23,6 +23,12 @@ const SMALLEST_CAR_PARK: f64 = 180.0;
 /// Metres from the edge of a road to a parked car, and from the axis of a track.
 const ROAD_CLEARANCE: f64 = 0.8;
 const TRACK_CLEARANCE: f64 = 4.0;
+/// Metres from the axis of a track to the side of a platform, which is often paved like a car park: no car
+/// park comes so near.
+const PLATFORM_SIDE: f64 = 4.0;
+/// Metres between two looks along the side of an area, and how many of them make a platform.
+const SIDE_STEP: f64 = 3.0;
+const PLATFORM_LOOKS: usize = 3;
 /// Metres on each side of a cell.
 const CELL_SIZE: f64 = 100.0;
 /// Metres from the camera to which they are drawn.
@@ -40,6 +46,28 @@ pub struct Bay {
     /// Towards the nose of the car.
     pub direction: DVec2,
     seed: u64,
+}
+
+/// Where no car parks.
+pub struct Railway<'a> {
+    /// Whether a track has its axis this near to a place.
+    pub is_track_near: &'a dyn Fn(DVec2, f64) -> bool,
+    /// Outlines.
+    pub platforms: &'a [Vec<DVec2>],
+}
+
+impl Railway<'_> {
+    /// From the outline of an area.
+    fn is_platform(&self, outline: &[DVec2]) -> bool {
+        edges(outline)
+            .flat_map(|(from, to)| {
+                let count = (from.distance(to) / SIDE_STEP).ceil().max(1.0) as usize;
+                (0..count).map(move |step| from.lerp(to, step as f64 / count as f64))
+            })
+            .filter(|place| (self.is_track_near)(*place, PLATFORM_SIDE))
+            .nth(PLATFORM_LOOKS - 1)
+            .is_some()
+    }
 }
 
 /// Every bay near the track of a route, by cell.
@@ -63,6 +91,7 @@ impl CarParks {
     pub fn new<'a>(
         areas: impl Iterator<Item = &'a PavedArea>,
         roads: &[&Road],
+        railway: &Railway<'_>,
         track_points: &[DVec2],
         reach: f64,
     ) -> Self {
@@ -92,11 +121,12 @@ impl CarParks {
             if outline.len() < 3
                 || surface_of(outline) < SMALLEST_CAR_PARK
                 || track_distance(outline[0]) > reach
+                || railway.is_platform(outline)
             {
                 continue;
             }
-            for bay in lay_bays(&area.rings, roads) {
-                if track_distance(bay.middle) > TRACK_CLEARANCE {
+            for bay in lay_bays(&area.rings, roads, railway.platforms) {
+                if !(railway.is_track_near)(bay.middle, TRACK_CLEARANCE) {
                     car_parks
                         .cells
                         .entry(cell_of(bay.middle))
@@ -123,7 +153,7 @@ impl CarParks {
     }
 }
 
-fn lay_bays(rings: &[Vec<DVec2>], roads: &[&Road]) -> Vec<Bay> {
+fn lay_bays(rings: &[Vec<DVec2>], roads: &[&Road], platforms: &[Vec<DVec2>]) -> Vec<Bay> {
     let outline = &rings[0];
     let longest = edges(outline)
         .map(|(from, to)| to - from)
@@ -147,9 +177,19 @@ fn lay_bays(rings: &[Vec<DVec2>], roads: &[&Road]) -> Vec<Bay> {
             road_high.cmpge(area_low - margin).all() && road_low.cmple(area_high + margin).all()
         })
         .collect();
+    let near_platforms: Vec<&Vec<DVec2>> = platforms
+        .iter()
+        .filter(|platform| {
+            let (low, high) = bounds(platform);
+            high.cmpge(area_low).all() && low.cmple(area_high).all()
+        })
+        .collect();
     let is_free = |corners: &[DVec2; 5]| {
         corners.iter().all(|corner| {
             contains(outline, *corner)
+                && !near_platforms
+                    .iter()
+                    .any(|platform| contains(platform, *corner))
                 && !rings[1..].iter().any(|hole| contains(hole, *corner))
                 && !near_roads.iter().any(|road| {
                     road.shape.windows(2).any(|ends| {
@@ -332,12 +372,16 @@ mod tests {
             ]],
         };
         let track = [DVec2::new(0.0, -500.0)];
-        let car_parks = CarParks::new([area.clone()].iter(), &[], &track, 300.0);
+        let railway = Railway {
+            is_track_near: &|place, reach| track[0].distance(place) < reach,
+            platforms: &[],
+        };
+        let car_parks = CarParks::new([area.clone()].iter(), &[], &railway, &track, 300.0);
         // Two lanes with a row on each side.
         assert!((88..=96).contains(&car_parks.bay_count()));
         let far = [DVec2::new(5000.0, 0.0)];
         assert_eq!(
-            CarParks::new([area.clone()].iter(), &[], &far, 300.0).bay_count(),
+            CarParks::new([area.clone()].iter(), &[], &railway, &far, 300.0).bay_count(),
             0
         );
 
@@ -353,5 +397,37 @@ mod tests {
                 assert!(other.middle.distance(car.middle) > 2.0);
             }
         }
+    }
+
+    #[test]
+    fn nobody_parks_on_a_platform() {
+        let rectangle = |low: [f64; 2], high: [f64; 2]| {
+            let ([west, north], [east, south]) = (low, high);
+            [[west, north], [east, north], [east, south], [west, south]]
+                .map(DVec2::from)
+                .to_vec()
+        };
+        let area = |outline| PavedArea {
+            surface: GroundSurface::OldAsphalt,
+            rings: vec![outline],
+        };
+        // A track from north to south at the east of a platform, with a car park behind it.
+        let is_track_near = |place: DVec2, reach: f64| place.x.abs() < reach;
+        let track: Vec<DVec2> = (0..30)
+            .map(|step| dvec2(0.0, 10.0 * f64::from(step)))
+            .collect();
+        let count = |outline, platforms: &[Vec<DVec2>]| {
+            let railway = Railway {
+                is_track_near: &is_track_near,
+                platforms,
+            };
+            CarParks::new([area(outline)].iter(), &[], &railway, &track, 300.0).bay_count()
+        };
+        let platform = rectangle([-9.7, 0.0], [-1.7, 200.0]);
+        assert_eq!(count(platform.clone(), &[]), 0);
+        let car_park = rectangle([-26.0, 20.0], [-5.0, 120.0]);
+        let all = count(car_park.clone(), &[]);
+        let free = count(car_park, &[platform]);
+        assert!(free > 20 && free < all, "{free} of {all}");
     }
 }

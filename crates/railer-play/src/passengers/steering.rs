@@ -191,15 +191,19 @@ impl Walk<'_> {
                     return None;
                 }
                 let is_before_in_line = order == Some(true);
+                let velocity = dvec2(other.velocity.x, other.velocity.z);
+                // Two persons who meet turn their shoulders.
+                let meets = velocity.dot(direction_of(self.wanted)) < -0.3;
+                let width = if meets { TIGHT_BODY_WIDTH } else { width };
                 let share = if is_before_in_line {
                     1.0
                 } else {
-                    self.width_share
+                    self.width_share.min(other.width_share)
                 };
                 Some(Neighbour {
                     id: other.id,
                     offset: level,
-                    velocity: dvec2(other.velocity.x, other.velocity.z),
+                    velocity,
                     reach: width * share,
                     is_before_in_line,
                     is_first: other.id < self.id,
@@ -299,6 +303,7 @@ mod tests {
             is_walking: true,
             is_sitting: false,
             line: None,
+            width_share: 1.0,
         };
         let walk = Walk {
             id: 1,

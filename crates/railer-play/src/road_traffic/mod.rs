@@ -6,15 +6,16 @@
 //!
 //! Others stand on the car parks, see `parked.rs`.
 //!
+//! Narrow streets have one way, chosen here: the data does not tell it.
+//!
 //! Left out: overtaking, several lanes in one direction, traffic lights, roundabouts and road signs,
-//! and any reaction to the train away from level crossings. Narrow, one lane and gravel roads carry no
-//! traffic.
+//! and any reaction to the train away from level crossings. Gravel roads and paths carry no traffic.
 
-use glam::DVec2;
+use glam::{DVec2, DVec3, dvec2};
 use railer_scenery::building_mesh;
-use railer_scenery::platform_mesh::TrackChords;
+use railer_scenery::platform_mesh::{TrackChords, extent_with_ramps, section_at};
 use railer_scenery::terrain::TerrainSource;
-use railer_sim::format::track::TrackFile;
+use railer_sim::format::track::{Platform, TrackFile};
 use railer_sim::track::Track;
 
 use crate::scenery_objects::LoadedObject;
@@ -31,9 +32,13 @@ pub use cars::{
 pub use drawn::{CarModel, CarView3d, RoadCars, read_cars};
 pub use network::{CrossingPlace, RoadNetwork};
 pub use parked::CarParks;
+use parked::Railway;
 pub use surface::{RoadGround, RoadHeights};
 use surface::{crossing_places, roads_clear_of_track};
 
+/// Metres between two corners of the outline of a platform, and around it.
+const PLATFORM_STEP: f64 = 8.0;
+const PLATFORM_MARGIN: f64 = 0.8;
 /// Metres from the track to the roads where cars drive.
 const ROAD_REACH: f64 = 350.0;
 
@@ -45,10 +50,12 @@ pub fn survey_roads(
     objects: &[LoadedObject],
 ) -> (RoadNetwork, CarParks) {
     let crossings = crossing_places(objects);
+    let chords = TrackChords::new(track);
+    let platforms = platform_outlines(track, &chords);
     let roads = roads_clear_of_track(
         terrain.roads(),
-        track,
-        &TrackChords::new(track),
+        (track, &platforms),
+        &chords,
         &file.structures,
         &crossings,
         objects,
@@ -58,10 +65,40 @@ pub fn survey_roads(
         .map(|point| DVec2::new(point.x, point.z))
         .collect();
     let all_roads: Vec<_> = terrain.roads().collect();
+    let railway = Railway {
+        is_track_near: &|place, reach| {
+            let place = DVec3::new(place.x, 0.0, place.y);
+            let beside = chords.tracks_beside(track, place, reach);
+            beside.iter().any(|beside| beside.offset.abs() < reach)
+        },
+        platforms: &platforms,
+    };
+    let areas = terrain.paved_areas();
     (
         RoadNetwork::new(&roads, &crossings, &points, ROAD_REACH),
-        CarParks::new(terrain.paved_areas(), &all_roads, &points, ROAD_REACH),
+        CarParks::new(areas, &all_roads, &railway, &points, ROAD_REACH),
     )
+}
+
+/// x and z in the world, with a little room around.
+fn platform_outlines(track: &Track, chords: &TrackChords) -> Vec<Vec<DVec2>> {
+    let outline = |platform: &Platform| {
+        let segment = track.segment(platform.segment)?;
+        let [start, end] = extent_with_ramps(platform, segment);
+        let count = ((end - start) / PLATFORM_STEP).ceil().max(1.0) as usize;
+        let sides = (0..=count).map(|step| {
+            let distance = start + (end - start) * step as f64 / count as f64;
+            let section = section_at(track, chords, platform, segment, distance);
+            [-PLATFORM_MARGIN, section.width + PLATFORM_MARGIN].map(|across| {
+                let place = section.edge + section.outward * across;
+                dvec2(place.x, place.z)
+            })
+        });
+        let (front, back): (Vec<DVec2>, Vec<DVec2>) =
+            sides.map(|[front, back]| (front, back)).unzip();
+        Some(front.into_iter().chain(back.into_iter().rev()).collect())
+    };
+    track.platforms().iter().filter_map(outline).collect()
 }
 
 /// Share of the traffic of the busiest hour at each hour of the day.

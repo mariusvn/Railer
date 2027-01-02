@@ -392,3 +392,47 @@ fn a_crowd_walks_smoothly() {
     );
     assert!(overlaps < 250, "{overlaps}");
 }
+
+/// Those who leave meet those who come, on a narrow platform: they pass beside each other.
+#[test]
+fn two_crowds_pass_through_each_other() {
+    let mut stage = Stage::new();
+    stage.passengers.set_density(0.0);
+    stage.run(1.0, |_| {});
+    let grounds = Arc::clone(&stage.passengers.grounds);
+    let ground = &grounds[0];
+    let exits = ground.exits();
+    let across = ground.width(ground.start + 50.0);
+    for index in 0..120_u32 {
+        let comes = index % 2 == 0;
+        let (rank, file) = (f64::from(index / 6), f64::from(index / 2 % 3));
+        let along = if comes {
+            40.0 - 0.8 * rank
+        } else {
+            60.0 + 0.8 * rank
+        };
+        let place = dvec2(ground.start + along, 1.1 + file * (across - 1.6) / 2.0);
+        let goal = Goal::Leave { platform: 0 };
+        let passengers = &mut stage.passengers;
+        let id = passengers.add_person(Frame::World, ground.position(place), goal);
+        let person = passengers.people.get_mut(&id).unwrap();
+        person.way = way_on(ground, person, exits[usize::from(comes)]);
+    }
+    let passed = |stage: &Stage| {
+        let people = stage.passengers.people.values();
+        let waits = people
+            .filter(|person| !person.way.is_empty())
+            .filter(|person| {
+                let along = ground.locate(person.positions[1]).x - ground.start;
+                let comes = person.id % 2 == 0;
+                if comes { along < 65.0 } else { along > 35.0 }
+            });
+        waits.count() == 0
+    };
+    let mut seconds = 0;
+    while !passed(&stage) {
+        stage.run(1.0, |_| {});
+        seconds += 1;
+        assert!(seconds < 60, "they are still there");
+    }
+}

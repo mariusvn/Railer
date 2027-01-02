@@ -61,6 +61,8 @@ const STANDING_SPEEDS: [f64; 2] = [0.1, 0.3];
 /// and seconds to do so.
 const PATIENCE: [f64; 2] = [1.6, 0.8];
 const SQUEEZING_SECONDS: f64 = 1.2;
+/// Seconds forgotten in each second of walk.
+const RELIEF: f64 = 0.35;
 /// Seconds after which a place that someone stands near is near enough, or after which they look for another way.
 const LONG_WAIT: f64 = 1.0;
 const NEAR_ENOUGH: f64 = 0.7;
@@ -203,6 +205,8 @@ pub struct Seen {
     pub is_sitting: bool,
     /// The door that they wait for, and the metres left to it.
     pub line: Option<(DoorKey, f64)>,
+    /// As in `Walk`.
+    pub width_share: f64,
 }
 
 /// What is around a person during a tick.
@@ -323,6 +327,7 @@ impl Passenger {
             is_walking: !self.way.is_empty(),
             is_sitting: self.is_sitting(),
             line: self.line(),
+            width_share: self.width_share(),
         }
     }
 
@@ -651,7 +656,8 @@ impl Passenger {
         }
         self.next_gesture = seconds;
         if self.speed > 0.3 * walk.pace {
-            self.stuck = (self.stuck - TICK_SECONDS).max(0.0);
+            // Not at once: a dense crowd would stop them again at each step.
+            self.stuck = (self.stuck - RELIEF * TICK_SECONDS).max(0.0);
             return;
         }
         if !chosen.is_in_line {

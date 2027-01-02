@@ -33,7 +33,7 @@ const LANE_SECONDS: [f64; 2] = [0.85, 1.9];
 const INNER_DEPTH: f64 = 0.55;
 const OUTER_DEPTH: f64 = 0.75;
 /// Metres from the middle of a door to those who wait beside it, along the platform then across.
-const QUEUE_ALONG: [f64; 2] = [1.3, 3.4];
+const QUEUE_ALONG: [f64; 2] = [1.3, 4.2];
 const QUEUE_ACROSS: [f64; 2] = [0.8, 2.3];
 const QUEUE_GAP: f64 = 0.68;
 /// Metres across where those who get off turn, beyond those who wait.
@@ -1235,10 +1235,10 @@ fn queue_place(
     taken: &[DVec2],
 ) -> DVec2 {
     let side = if from.x < door.x { -1.0 } else { 1.0 };
-    let candidates = (0..14_u64).map(|attempt| {
+    let candidates = (0..28_u64).map(|attempt| {
         let dice = |axis: u64| share(&[about::PLACE, id, attempt, axis]);
         // The first ones try to be near the door.
-        let reach = (dice(0) * (0.3 + attempt as f64 / 10.0)).min(1.0);
+        let reach = (dice(0) * (0.3 + attempt as f64 / 20.0)).min(1.0);
         let along = QUEUE_ALONG[0] + (QUEUE_ALONG[1] - QUEUE_ALONG[0]) * reach;
         let across = between(
             &[about::PLACE, id, attempt, 1],

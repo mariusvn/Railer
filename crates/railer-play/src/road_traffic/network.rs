@@ -8,11 +8,22 @@ use railer_scenery::terrain::{GroundSurface, Road};
 
 use super::cars::RoadPlace;
 
-/// Metres. Narrower roads carry no traffic.
-const NARROWEST_ROAD: f64 = 4.5;
+/// Metres. Narrower roads carry no traffic: these are paths and cycle tracks.
+const NARROWEST_ROAD: f64 = 2.8;
+/// Metres. On narrower roads two cars do not pass each other, and on a wider one they do, even when it is
+/// said to have a single lane.
+const NARROWEST_TWO_WAY_ROAD: f64 = 4.5;
+const SURE_TWO_WAY_WIDTH: f64 = 5.0;
+/// Of `reach`: a road that ends farther from the track goes on out of sight.
+const OUTER_SHARE: f64 = 0.6;
 /// Metres per second.
 const MAIN_ROAD_SPEED: f64 = 70.0 / 3.6;
 const OTHER_ROAD_SPEED: f64 = 45.0 / 3.6;
+const ONE_WAY_SPEED: f64 = 30.0 / 3.6;
+/// Cars per kilometre and direction at the busiest hour.
+const MAIN_ROAD_CARS: f64 = 9.0;
+const OTHER_ROAD_CARS: f64 = 4.0;
+const ONE_WAY_CARS: f64 = 2.5;
 const SLOWEST_BEND_SPEED: f64 = 3.0;
 /// Metres per second squared.
 const LATERAL_ACCELERATION: f64 = 2.0;
@@ -26,6 +37,10 @@ const CORNER_TANGENT: f64 = 6.0;
 const CORNER_STEPS: usize = 8;
 /// Metres cut from a lane where it meets others, for the curve that joins them.
 const JUNCTION_TRIM: f64 = 6.0;
+/// The same where roads meet at a sharp angle, at most: until two cars can pass between them.
+const LONGEST_TRIM: f64 = 32.0;
+const TRIM_STEP: f64 = 2.0;
+const PASSING_WIDTH: f64 = 2.5;
 const CONNECTOR_STEPS: usize = 10;
 /// Metres. Shorter pieces are dropped.
 const SHORTEST_PIECE: f64 = 0.05;
@@ -77,6 +92,8 @@ pub(super) struct Segment {
     /// For a lane too short for a car to wait on it: the junction that it is a part of.
     pub link: Option<usize>,
     pub is_main: bool,
+    /// Cars per kilometre at the busiest hour. None on a curve, nor the wrong way of a street.
+    pub busiest: f64,
     /// Of the road, in metres per second, before the bends.
     pub limit: f64,
     /// Empty for a curve.
@@ -124,6 +141,7 @@ impl Segment {
             zones: Vec::new(),
             junction: None,
             is_main,
+            busiest: 0.0,
             limit,
             chunks: 0..0,
         };
@@ -220,10 +238,10 @@ impl RoadNetwork {
         track_points: &[DVec2],
         reach: f64,
     ) -> Self {
-        let kept = roads_near(roads, track_points, reach);
+        let kept = choose_ways(roads_near(roads, track_points, reach), track_points, reach);
         // The roads that start or end at each place, with true for their end.
         let mut nodes: BTreeMap<(i64, i64), Vec<(usize, bool)>> = BTreeMap::new();
-        for (index, (_, shape)) in kept.iter().enumerate() {
+        for (index, KeptRoad { shape, .. }) in kept.iter().enumerate() {
             nodes.entry(key(shape[0])).or_default().push((index, false));
             let last = shape[shape.len() - 1];
             nodes.entry(key(last)).or_default().push((index, true));
@@ -236,28 +254,47 @@ impl RoadNetwork {
 
         // Lane `2 * road` goes along the road, lane `2 * road + 1` comes back.
         let mut segments = Vec::with_capacity(kept.len() * 2);
-        for (road, shape) in &kept {
+        for KeptRoad { road, shape, ways } in &kept {
             let centre = round_corners(shape);
             let reversed: Vec<DVec2> = centre.iter().rev().copied().collect();
-            let is_joined = |end: DVec2| nodes.get(&key(end)).is_some_and(|roads| roads.len() > 1);
-            for centre in [centre, reversed] {
-                let joins = [centre[0], centre[centre.len() - 1]].map(is_joined);
-                segments.push(lane(road, &centre, joins, crossings, &crossing_cells));
+            let number = segments.len() / 2;
+            let [start, end] = [false, true].map(|is_end| {
+                let place = if is_end { shape.len() - 1 } else { 0 };
+                let roads = nodes.get(&key(shape[place])).map_or(&[][..], Vec::as_slice);
+                junction_trim(&kept, (number, is_end), roads)
+            });
+            for (centre, trims) in [(centre, [start, end]), (reversed, [end, start])] {
+                segments.push(lane(
+                    (road, *ways == Ways::Both),
+                    &centre,
+                    trims,
+                    crossings,
+                    &crossing_cells,
+                ));
             }
         }
 
         let mut junctions: Vec<Vec<usize>> = Vec::new();
+        // The junction at the start of each lane.
+        let mut starts: Vec<Option<usize>> = vec![None; kept.len() * 2];
+        let mut is_open: Vec<bool> = (0..kept.len() * 2)
+            .map(|lane| kept[lane / 2].ways.allows(lane))
+            .collect();
         for ends in nodes.values().filter(|ends| ends.len() > 1) {
             let junction = (ends.len() > 2).then_some(junctions.len());
             let mut curves = Vec::new();
             for &(road, is_end) in ends {
                 let incoming = 2 * road + usize::from(!is_end);
+                if !is_open[incoming] {
+                    continue;
+                }
                 for &(other, is_other_end) in ends {
                     let outgoing = 2 * other + usize::from(is_other_end);
                     // No U turn.
-                    if outgoing == incoming ^ 1 {
+                    if outgoing == incoming ^ 1 || !is_open[outgoing] {
                         continue;
                     }
+                    starts[outgoing] = junction;
                     let mut curve = connector(&segments[incoming], &segments[outgoing]);
                     curve.junction = junction;
                     curve.next = vec![outgoing];
@@ -274,11 +311,18 @@ impl RoadNetwork {
             }
         }
 
-        merge_close_junctions(&mut segments, &mut junctions, kept.len() * 2);
+        let track = Grid::new(track_points, reach.max(50.0));
+        close_dead_ends(&mut segments, &mut is_open, |end| {
+            !track.is_near(end, OUTER_SHARE * reach)
+        });
+        merge_close_junctions(&mut segments, &mut junctions, &starts);
 
         let mut chunks = Vec::new();
         let mut chunk_cells: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
         for (number, segment) in segments.iter_mut().take(kept.len() * 2).enumerate() {
+            if !is_open[number] {
+                continue;
+            }
             let count = (segment.length() / CHUNK_LENGTH).ceil().max(1.0) as usize;
             let length = segment.length() / count as f64;
             let first = chunks.len();
@@ -323,18 +367,50 @@ impl RoadNetwork {
     }
 }
 
+/// Nobody turns back at the end of a road: a car would stop there for ever, then others behind it. So no car
+/// goes where every way ends near the track. Those that end far from it go on out of sight.
+fn close_dead_ends(
+    segments: &mut [Segment],
+    is_open: &mut [bool],
+    is_outside: impl Fn(DVec2) -> bool,
+) {
+    let mut ended: Vec<usize> = (0..is_open.len())
+        .filter(|&lane| is_open[lane] && segments[lane].next.is_empty())
+        .filter(|&lane| !is_outside(segments[lane].points[segments[lane].points.len() - 1]))
+        .collect();
+    while let Some(lane) = ended.pop() {
+        is_open[lane] = false;
+        for feeder in std::mem::take(&mut segments[lane].feeders) {
+            let mut next = std::mem::take(&mut segments[feeder].next);
+            next.retain(|&curve| segments[curve].next[0] != lane);
+            if next.is_empty() && is_open[feeder] {
+                ended.push(feeder);
+            }
+            segments[feeder].next = next;
+        }
+    }
+}
+
 /// Junctions so close that no car can stand between them are crossed in one go. Two cars could otherwise
 /// each have one of them and wait for the other.
 fn merge_close_junctions(
     segments: &mut [Segment],
     junctions: &mut [Vec<usize>],
-    lane_count: usize,
+    starts: &[Option<usize>],
 ) {
-    for lane in 0..lane_count {
+    // Of each junction, the one that it became a part of.
+    let mut moved_to: Vec<Option<usize>> = vec![None; junctions.len()];
+    for (lane, start) in starts.iter().enumerate() {
         let junction_of = |curves: &[usize]| curves.iter().find_map(|&one| segments[one].junction);
         let after = junction_of(&segments[lane].next);
-        // The lane that comes back leaves by the same junction.
-        let before = junction_of(&segments[lane ^ 1].next);
+        // One of its curves may have been given to another junction since.
+        let before = start.map(|start| {
+            let mut merged = start;
+            while let Some(next) = moved_to[merged] {
+                merged = next;
+            }
+            merged
+        });
         let (Some(before), Some(after)) = (before, after) else {
             continue;
         };
@@ -358,6 +434,7 @@ fn merge_close_junctions(
         }
         let (kept, merged) = (before.min(after), before.max(after));
         if kept != merged {
+            moved_to[merged] = Some(kept);
             let moved = std::mem::take(&mut junctions[merged]);
             for &member in &moved {
                 let segment = &mut segments[member];
@@ -420,6 +497,159 @@ fn without_repeats(points: impl IntoIterator<Item = DVec2>) -> Vec<DVec2> {
     kept
 }
 
+/// Where cars go on a road.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Ways {
+    Both,
+    /// From the start of its shape to the end.
+    Along,
+    Back,
+}
+
+impl Ways {
+    /// Lanes are numbered by two: along the road, then back.
+    fn allows(self, lane: usize) -> bool {
+        match self {
+            Self::Both => true,
+            Self::Along => lane.is_multiple_of(2),
+            Self::Back => !lane.is_multiple_of(2),
+        }
+    }
+}
+
+struct KeptRoad<'a> {
+    road: &'a Road,
+    shape: Vec<DVec2>,
+    ways: Ways,
+}
+
+/// The data does not say which way a street goes. Each narrow one gets a way such that cars can always go on:
+/// in a loop of streets, one can follow all those found first then come back by the others (Robbins, 1939).
+/// Those without any loop are left out, since no car could come back from them.
+fn choose_ways<'a>(
+    roads: Vec<(&'a Road, Vec<DVec2>)>,
+    track_points: &[DVec2],
+    reach: f64,
+) -> Vec<KeptRoad<'a>> {
+    const OUTSIDE: usize = 0;
+    let mut numbers: BTreeMap<(i64, i64), usize> = BTreeMap::new();
+    let mut places = vec![DVec2::ZERO];
+    let mut ends: Vec<[usize; 2]> = roads
+        .iter()
+        .map(|(_, shape)| {
+            [shape[0], shape[shape.len() - 1]].map(|place| {
+                *numbers.entry(key(place)).or_insert_with(|| {
+                    places.push(place);
+                    places.len() - 1
+                })
+            })
+        })
+        .collect();
+    let mut degrees = vec![0; places.len()];
+    for node in ends.iter().flatten() {
+        degrees[*node] += 1;
+    }
+    let track = Grid::new(track_points, reach.max(50.0));
+    // Far from the track, the roads of the whole country join those that end.
+    for node in 1..places.len() {
+        if degrees[node] == 1 && !track.is_near(places[node], OUTER_SHARE * reach) {
+            ends.push([node, OUTSIDE]);
+        }
+    }
+    let mut roads_of: Vec<Vec<usize>> = vec![Vec::new(); places.len()];
+    for (road, [from, to]) in ends.iter().enumerate() {
+        roads_of[*from].push(road);
+        roads_of[*to].push(road);
+    }
+
+    // Depth first. `lowest` is the first node that the ones found after a node lead back to.
+    let mut orders = vec![0_usize; places.len()];
+    let mut lowest = vec![0_usize; places.len()];
+    let mut chosen: Vec<Option<Ways>> = vec![None; ends.len()];
+    let mut is_alone = vec![false; ends.len()];
+    let mut count = 0;
+    for first in 0..places.len() {
+        if orders[first] > 0 {
+            continue;
+        }
+        count += 1;
+        (orders[first], lowest[first]) = (count, count);
+        // The node, the road that led there, and how many of its roads were seen.
+        let mut stack: Vec<(usize, Option<usize>, usize)> = vec![(first, None, 0)];
+        while let Some((node, arrival, seen)) = stack.last_mut() {
+            let (node, arrival) = (*node, *arrival);
+            let Some(&road) = roads_of[node].get(*seen) else {
+                stack.pop();
+                if let (Some(road), Some((before, ..))) = (arrival, stack.last()) {
+                    lowest[*before] = lowest[*before].min(lowest[node]);
+                    is_alone[road] = lowest[node] > orders[*before];
+                }
+                continue;
+            };
+            *seen += 1;
+            if chosen[road].is_some() {
+                continue;
+            }
+            let [from, to] = ends[road];
+            let (way, next) = if from == node {
+                (Ways::Along, to)
+            } else {
+                (Ways::Back, from)
+            };
+            chosen[road] = Some(way);
+            if orders[next] == 0 {
+                count += 1;
+                (orders[next], lowest[next]) = (count, count);
+                stack.push((next, Some(road), 0));
+            } else {
+                lowest[node] = lowest[node].min(orders[next]);
+            }
+        }
+    }
+    roads
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, (road, shape))| {
+            let ways = if is_two_way(road) {
+                Ways::Both
+            } else {
+                chosen[index].filter(|_| !is_alone[index])?
+            };
+            Some(KeptRoad { road, shape, ways })
+        })
+        .collect()
+}
+
+fn is_two_way(road: &Road) -> bool {
+    road.width >= SURE_TWO_WAY_WIDTH || road.lane_count > 1 && road.width >= NARROWEST_TWO_WAY_ROAD
+}
+
+/// To find the points near a place.
+struct Grid {
+    size: f64,
+    cells: BTreeMap<(i32, i32), Vec<DVec2>>,
+}
+
+impl Grid {
+    fn new(points: &[DVec2], size: f64) -> Self {
+        let mut cells: BTreeMap<(i32, i32), Vec<DVec2>> = BTreeMap::new();
+        for point in points {
+            cells.entry(cell(*point, size)).or_default().push(*point);
+        }
+        Self { size, cells }
+    }
+
+    /// `reach` is not more than the size of a cell.
+    fn is_near(&self, place: DVec2, reach: f64) -> bool {
+        let (east, south) = cell(place, self.size);
+        (east - 1..=east + 1)
+            .flat_map(|east| (south - 1..=south + 1).map(move |south| (east, south)))
+            .filter_map(|cell| self.cells.get(&cell))
+            .flatten()
+            .any(|point| point.distance(place) <= reach)
+    }
+}
+
 /// The roads that can carry traffic and come near the track, each with its shape.
 fn roads_near<'a>(
     roads: &'a [Road],
@@ -450,11 +680,7 @@ fn roads_near<'a>(
     };
     roads
         .iter()
-        .filter(|road| {
-            road.width >= NARROWEST_ROAD
-                && road.lane_count > 1
-                && road.surface != GroundSurface::Gravel
-        })
+        .filter(|road| road.width >= NARROWEST_ROAD && road.surface != GroundSurface::Gravel)
         .map(|road| (road, without_repeats(road.shape.iter().copied())))
         .filter(|(_, shape)| {
             shape.len() > 1 && shape.windows(2).any(|pair| is_near(pair[0], pair[1]))
@@ -521,29 +747,65 @@ fn cut(line: &Segment, start: f64, end: f64) -> Vec<DVec2> {
     without_repeats(points)
 }
 
-/// `joins` tells whether other roads continue from the start and from the end of the lane.
+/// Metres to cut from an end of a road, among those that meet there.
+fn junction_trim(kept: &[KeptRoad<'_>], own: (usize, bool), roads: &[(usize, bool)]) -> f64 {
+    let from_end = |(road, is_end): (usize, bool), distance: f64| {
+        let shape = &kept[road].shape;
+        let mut left = distance;
+        let mut place = shape[if is_end { shape.len() - 1 } else { 0 }];
+        for index in 1..shape.len() {
+            let next = shape[if is_end {
+                shape.len() - 1 - index
+            } else {
+                index
+            }];
+            let length = place.distance(next);
+            if length >= left {
+                return place.lerp(next, left / length);
+            }
+            left -= length;
+            place = next;
+        }
+        place
+    };
+    let half_width = |road: usize| match kept[road].ways {
+        Ways::Both => kept[road].road.width / 4.0,
+        Ways::Along | Ways::Back => 0.0,
+    };
+    let others = roads.iter().filter(|other| **other != own);
+    others
+        .map(|&other| {
+            let needed = half_width(own.0) + half_width(other.0) + PASSING_WIDTH;
+            let mut trim = JUNCTION_TRIM;
+            while trim < LONGEST_TRIM
+                && from_end(own, trim).distance(from_end(other, trim)) < needed
+            {
+                trim += TRIM_STEP;
+            }
+            trim
+        })
+        .fold(0.0, f64::max)
+}
+
+/// `trims` are the metres to cut from the start and from the end, where other roads continue.
 fn lane(
-    road: &Road,
+    (road, is_two_way): (&Road, bool),
     centre: &[DVec2],
-    joins: [bool; 2],
+    trims: [f64; 2],
     crossings: &[CrossingPlace],
     crossing_cells: &BTreeMap<(i32, i32), Vec<usize>>,
 ) -> Segment {
-    let limit = if road.is_main {
-        MAIN_ROAD_SPEED
-    } else {
-        OTHER_ROAD_SPEED
+    let (limit, busiest) = match (road.is_main, is_two_way) {
+        (true, true) => (MAIN_ROAD_SPEED, MAIN_ROAD_CARS),
+        (false, true) => (OTHER_ROAD_SPEED, OTHER_ROAD_CARS),
+        (true, false) => (OTHER_ROAD_SPEED, MAIN_ROAD_CARS),
+        (false, false) => (ONE_WAY_SPEED, ONE_WAY_CARS),
     };
-    let points = resample(&offset_to_right(centre, road.width / 4.0));
+    let offset = if is_two_way { road.width / 4.0 } else { 0.0 };
+    let points = resample(&offset_to_right(centre, offset));
     let whole = Segment::new(points, limit, road.is_main);
     let length = whole.length();
-    let [start_trim, end_trim] = joins.map(|is_joined| {
-        if is_joined {
-            JUNCTION_TRIM.min(0.4 * length)
-        } else {
-            0.0
-        }
-    });
+    let [start_trim, end_trim] = trims.map(|trim| trim.min(0.4 * length));
 
     let mut near: BTreeSet<usize> = BTreeSet::new();
     for point in &whole.points {
@@ -576,6 +838,7 @@ fn lane(
         whole
     };
     lane.zones = zones;
+    lane.busiest = busiest;
     lane
 }
 
@@ -600,4 +863,70 @@ fn connector(from: &Segment, to: &Segment) -> Segment {
         vec![start, start + from.direction_at(from.length()) * 0.1]
     };
     Segment::new(points, from.limit.min(to.limit), from.is_main && to.is_main)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn street(points: &[[f64; 2]], width: f64, lane_count: u8) -> Road {
+        Road {
+            shape: points.iter().copied().map(DVec2::from).collect(),
+            surface: GroundSurface::OldAsphalt,
+            width,
+            lane_count,
+            is_main: false,
+        }
+    }
+
+    /// Blocks of 60 m between narrow streets, one wider street to get there, and a dead end.
+    #[test]
+    fn cars_can_always_go_on_in_narrow_streets() {
+        let corner = |east: u8, south: u8| [60.0 * f64::from(east), 60.0 * f64::from(south)];
+        let mut roads = Vec::new();
+        for east in 0..4 {
+            for south in 0..4 {
+                if east < 3 {
+                    roads.push(street(
+                        &[corner(east, south), corner(east + 1, south)],
+                        3.0,
+                        1,
+                    ));
+                }
+                if south < 3 {
+                    roads.push(street(
+                        &[corner(east, south + 1), corner(east, south)],
+                        3.0,
+                        1,
+                    ));
+                }
+            }
+        }
+        roads.push(street(&[[0.0, 0.0], [-500.0, 0.0]], 5.0, 2));
+        roads.push(street(&[corner(3, 3), [240.0, 200.0]], 3.0, 1));
+        let network = RoadNetwork::new(&roads, &[], &[DVec2::new(90.0, 90.0)], 350.0);
+        let lanes: BTreeSet<usize> = network.chunks.iter().map(|chunk| chunk.lane).collect();
+        // Each street has one way, the wide one has two, and the dead end none.
+        assert_eq!(lanes.len(), 24 + 2);
+        for &start in &lanes {
+            let mut reached = BTreeSet::from([start]);
+            let mut waiting = vec![start];
+            while let Some(lane) = waiting.pop() {
+                for &curve in &network.segments[lane].next {
+                    let next = network.segments[curve].next[0];
+                    assert!(lanes.contains(&next));
+                    if reached.insert(next) {
+                        waiting.push(next);
+                    }
+                }
+            }
+            // From anywhere but the way out, every street can be reached.
+            let is_way_out = network.segments[start].next.is_empty();
+            assert!(
+                is_way_out || reached.len() > 24,
+                "{start}: {}",
+                reached.len()
+            );
+        }
+    }
 }

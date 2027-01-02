@@ -26,10 +26,6 @@ const JUMP_DISTANCE: f64 = 100.0;
 /// Between two updates of what is in range.
 const REFRESH_STEPS: u64 = 10;
 
-/// Cars per kilometre and direction at the busiest hour.
-const MAIN_ROAD_CARS: f64 = 7.0;
-const OTHER_ROAD_CARS: f64 = 2.0;
-
 /// Of the Intelligent Driver Model (Treiber, 2000), in seconds, metres and metres per second squared.
 const HEADWAY: f64 = 1.5;
 const COMFORTABLE_BRAKING: f64 = 2.0;
@@ -54,6 +50,12 @@ const ROOM_SLACK: f64 = 1.0;
 const MERGED_ZONE_GAP: f64 = 16.0;
 /// Steps after which a car that waits at a junction goes through any way.
 const PATIENCE_STEPS: u64 = 200;
+/// The same when there is no room beyond the junction.
+const DESPERATE_STEPS: u64 = 700;
+/// The same before it gives up, and metres from the viewer where it can.
+const HOPELESS: [(u64, f64); 2] = [(450, 150.0), (1500, 60.0)];
+/// Lanes that a driver does not take again so soon.
+const REMEMBERED_LANES: usize = 24;
 /// Lanes and curves that follow one another without any choice.
 const LONGEST_LANE_CHAIN: usize = 100;
 /// Metres between the middles of two cars that pass beside each other in a junction.
@@ -159,6 +161,8 @@ struct Car {
     path: VecDeque<Piece>,
     /// How many times the car chose its way.
     choices: u64,
+    /// The last lanes of its way.
+    recent: VecDeque<usize>,
     /// The end of the zone where the car has its room.
     claimed_end: Option<f64>,
     holds: Vec<Hold>,
@@ -516,12 +520,9 @@ impl RoadTraffic {
     }
 
     fn cars_per_kilometre(&self, lane: usize, conditions: &Conditions<'_>) -> f64 {
-        let busiest = if self.network.segments[lane].is_main {
-            MAIN_ROAD_CARS
-        } else {
-            OTHER_ROAD_CARS
-        };
-        busiest * density_at(conditions.clock_seconds) * conditions.density
+        self.network.segments[lane].busiest
+            * density_at(conditions.clock_seconds)
+            * conditions.density
     }
 
     fn fill(&mut self, chunks: &[usize], conditions: &Conditions<'_>, has_jumped: bool) {
@@ -650,6 +651,7 @@ impl RoadTraffic {
                 start: 0.0,
             }]),
             choices: 0,
+            recent: VecDeque::new(),
             claimed_end: None,
             holds: Vec::new(),
             waiting_since: None,
@@ -679,10 +681,33 @@ impl RoadTraffic {
                 if ways.is_empty() {
                     ways.clone_from(&segment.next);
                 }
-                let pick = roll(&[self.seed, 6, car.id, car.choices]) % ways.len() as u64;
+                // Drivers go somewhere: not round the same block, and rather by the larger roads.
+                let lane_after = |way: usize| network.segments[way].next.first().copied();
+                let known =
+                    |way: &usize| lane_after(*way).is_some_and(|to| car.recent.contains(&to));
+                if !ways.iter().all(known) {
+                    ways.retain(|way| !known(way));
+                }
+                let weight = |way: usize| {
+                    let to = lane_after(way).unwrap_or(way);
+                    network.segments[to].busiest.max(0.1)
+                };
+                let total: f64 = ways.iter().map(|&way| weight(way)).sum();
+                let mut pick = share(&[self.seed, 6, car.id, car.choices]) * total;
+                let chosen = ways.iter().position(|&way| {
+                    pick -= weight(way);
+                    pick < 0.0
+                });
+                let chosen = ways[chosen.unwrap_or(ways.len() - 1)];
                 car.choices += 1;
+                if network.segments[chosen].busiest > 0.0 {
+                    car.recent.push_back(chosen);
+                    if car.recent.len() > REMEMBERED_LANES {
+                        car.recent.pop_front();
+                    }
+                }
                 car.path.push_back(Piece {
-                    segment: ways[pick as usize],
+                    segment: chosen,
                     start: end,
                 });
             }
@@ -856,47 +881,51 @@ impl RoadTraffic {
         })
     }
 
-    /// The lanes and the curves of a path between two places.
-    fn ways_between(&self, car: &Car, entry: f64, exit: f64) -> Vec<usize> {
-        let pieces = car.path.iter();
-        pieces
-            .filter(|piece| is_within(piece.start, (entry, exit)))
-            .map(|piece| piece.segment)
+    /// Every metre of the travel of a car between two places of it.
+    fn way_between(&self, car: &Car, entry: f64, exit: f64) -> Vec<DVec2> {
+        let count = (exit - entry).ceil().max(1.0) as usize;
+        (0..=count)
+            .map(|index| {
+                let travelled = entry + (exit - entry) * index as f64 / count as f64;
+                self.place(car, travelled).1
+            })
             .collect()
     }
 
-    /// Whether two cars can go along these at the same time. One that follows the other looks at it.
-    fn can_pass(&self, first: usize, second: usize) -> bool {
-        if first == second {
-            return true;
-        }
-        let places = |segment: usize| {
-            let segment = &self.network.segments[segment];
-            let count = segment.length().ceil().max(1.0) as usize;
-            (0..=count).map(move |index| {
-                segment.position_at(segment.length() * index as f64 / count as f64)
-            })
-        };
-        places(first).all(|place| {
-            places(second).all(|other| place.distance_squared(other) >= PASSING_DISTANCE.powi(2))
-        })
+    fn first_curve(car: &Car, entry: f64) -> Option<usize> {
+        let mut pieces = car.path.iter();
+        let piece = pieces.find(|piece| (piece.start - entry).abs() < 0.01)?;
+        Some(piece.segment)
     }
 
-    /// Whether the way of a car crosses none of those of the cars that have the junction.
+    /// Whether the way of a car is clear of what the cars that have the junction still have to go along,
+    /// with their rear. One that follows another one on the same curve looks at it.
     fn is_way_free(&self, request: &JunctionRequest) -> bool {
-        let ways = self.ways_between(&self.cars[request.car], request.entry, request.exit);
+        let car = &self.cars[request.car];
+        let way = self.way_between(car, request.entry, request.exit);
+        let first_curve = Self::first_curve(car, request.entry);
         let holders = self.holders[request.junction].iter();
         holders
             .filter_map(|id| self.cars.iter().find(|car| car.id == *id))
             .all(|holder| {
-                let mut holds = holder.holds.iter();
-                holds.all(|hold| {
-                    hold.junction != request.junction
-                        || self
-                            .ways_between(holder, hold.entry, hold.exit)
-                            .iter()
-                            .all(|&other| ways.iter().all(|&way| self.can_pass(way, other)))
-                })
+                let (rear, _) = self.extent(holder);
+                let holds = holder.holds.iter();
+                holds
+                    .filter(|hold| hold.junction == request.junction && hold.exit > rear)
+                    .all(|hold| {
+                        let is_same = hold.exit - hold.entry == request.exit - request.entry
+                            && first_curve.is_some()
+                            && first_curve == Self::first_curve(holder, hold.entry);
+                        is_same
+                            || self
+                                .way_between(holder, rear.max(hold.entry), hold.exit)
+                                .iter()
+                                .all(|place| {
+                                    way.iter().all(|other| {
+                                        place.distance_squared(*other) >= PASSING_DISTANCE.powi(2)
+                                    })
+                                })
+                    })
             })
     }
 
@@ -933,9 +962,14 @@ impl RoadTraffic {
                 });
             let is_impatient =
                 |request: &&JunctionRequest| self.step_count - request.since > PATIENCE_STEPS;
+            // Without room it would stop in the junction: only when a whole ring of streets is full.
+            let is_desperate = |request: &&JunctionRequest| {
+                request.has_room && is_impatient(request)
+                    || self.step_count - request.since > DESPERATE_STEPS
+            };
             let forced = group
                 .iter()
-                .find(is_impatient)
+                .find(is_desperate)
                 .filter(|_| is_empty && is_blocked);
             // Nobody else goes before the one that has waited too long, or it would wait for ever beside
             // a busy road.
@@ -1111,6 +1145,7 @@ impl RoadTraffic {
         }
     }
 
+    /// Also those that wait for ever in a ring of full streets, when nobody looks at them closely.
     fn remove_cars(&mut self, viewer: DVec2) {
         let removed: Vec<bool> = self
             .cars
@@ -1120,7 +1155,11 @@ impl RoadTraffic {
                 let is_gone = self.dead_end(car).is_some_and(|(end, place)| {
                     self.extent(car).1 >= end - 1.5 && place.distance(viewer) > KEEP_RANGE + 10.0
                 });
-                is_gone || position.distance(viewer) > ACTIVE_RANGE
+                let waited = car.waiting_since.map_or(0, |since| self.step_count - since);
+                let is_hopeless = HOPELESS
+                    .iter()
+                    .any(|(steps, range)| waited > *steps && position.distance(viewer) > *range);
+                is_gone || is_hopeless || position.distance(viewer) > ACTIVE_RANGE
             })
             .collect();
         let mut removed = removed.into_iter();
@@ -1404,7 +1443,7 @@ mod tests {
             surface: GroundSurface::Asphalt,
             width: 6.0,
             lane_count: 2,
-            is_main: true,
+            is_main: false,
         };
         let track = [DVec2::new(0.0, 50.0)];
         let network = RoadNetwork::new(&[road], &[], &track, 3000.0);

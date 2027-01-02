@@ -46,7 +46,8 @@ To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the model
 - Doors: one place on each side for two persons at once, 1.1 s between two of them in a lane.
 - In a company, people ride only during a passenger contract.
 - Roads that meet the rails without a known bridge or level crossing have no traffic, so that no car ever goes
-  through a train. Roads with one lane, of gravel or below 4.5 m neither.
+  through a train. Gravel roads and paths neither, nor the dead ends near the track.
+- Narrow streets have one way each, chosen by a depth first search (Robbins): the import does not keep the real one.
 - The windows of the cars are opaque: cheaper, and it hides that they drive on the left in Japan.
 
 - Yard workers keep to one side of a siding, 2.15 m from its axis, and never cross a track. They stop while a train
@@ -66,7 +67,17 @@ To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the model
   PC. The couchettes have none: nobody can sit under their berths. In the Z 56300, people do not go from one car to the next.
 - Who turns on the spot takes the steps of a slow walk, for want of an animation of its own.
 
+- The real streets of ten towns (IGN, fetched for a test, not kept in the project) ran half an hour each around eleven
+  stations, without any lasting jam. The two carriageways of a large road still count as two roads with both ways.
+
 ## Problems met
+
+- First test on the PC: people walked twice as fast then jumped back, since the hips of each walk also went forward
+  in the file. Screenshots do not show this: compare several images a tenth of a second apart.
+- They also trembled, since each one chose a side again at each step to avoid the others, and piled up behind the doors
+  of the trains. `passengers/steering.rs` replaces this: one choice among a fan of directions, kept from one step to the
+  next, lines at the doors, and those who stand in the way step aside.
+- Cars were parked on platforms, and towns had empty streets: 85 % of those around Montpellier have a single lane of 3 m.
 
 - Made-up towns of 150 roads, over one hour each, showed two jams for ever that `test_crossing` is too simple to
   show: junctions too close to both sides of a level crossing, now crossed in one go with it, and dead ends near the
