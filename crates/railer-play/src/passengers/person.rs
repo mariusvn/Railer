@@ -19,6 +19,10 @@ use crate::dice::{between, pick, roll, share};
 /// Metres per second, for the slowest and the fastest walkers, and for who is late.
 const PACES: [f64; 2] = [0.95, 1.7];
 const RUNNING_PACE: f64 = 3.1;
+/// Of those who still have to walk this many metres to the door of a train that stands there.
+const HURRY: f64 = 1.4;
+const HURRY_DISTANCE: f64 = 12.0;
+const FASTEST_WALK: f64 = 2.1;
 const SITTING_PACE: f64 = 0.8;
 /// Radians per second.
 const TURNING_SPEED: f64 = 4.0;
@@ -279,6 +283,13 @@ impl Passenger {
     }
 
     /// Metres per second. Most walk at about the same one, and two persons together at that of the slowest.
+    /// The train is there, and its door is still far.
+    fn is_hurried(&self) -> bool {
+        let end = self.way.back().map(|last| last.position);
+        matches!(self.goal, Goal::Queue { .. })
+            && end.is_some_and(|end| end.distance(self.positions[1]) > HURRY_DISTANCE)
+    }
+
     fn pace(&self) -> f64 {
         if self.is_late {
             return RUNNING_PACE * between(&[about::PACE, self.party], 0.9, 1.1);
@@ -287,7 +298,10 @@ impl Passenger {
             share(&[about::PACE, self.party]),
             share(&[about::PACE, self.party, 1]),
         );
-        let pace = PACES[0] + (PACES[1] - PACES[0]) * middle;
+        let mut pace = PACES[0] + (PACES[1] - PACES[0]) * middle;
+        if self.is_hurried() {
+            pace = (pace * HURRY).min(FASTEST_WALK);
+        }
         if self.companion.is_some() || self.is_child {
             pace * 0.88
         } else {
