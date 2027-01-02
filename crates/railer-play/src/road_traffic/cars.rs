@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use glam::DVec2;
+use serde::Serialize;
 
 use super::density_at;
 use super::network::{CHUNK_CELL, RoadNetwork, cell};
@@ -59,6 +60,9 @@ const LONGEST_LANE_CHAIN: usize = 100;
 const PASSING_DISTANCE: f64 = 2.4;
 /// Cars around the viewer, as a share of the usual number, above which no other one enters.
 const MOST_CROWDED: f64 = 1.3;
+/// Metres before a junction at which a car tells its turn, and radians of the smallest one.
+const SIGNAL_RANGE: f64 = 45.0;
+const LEAST_TURN: f64 = 0.5;
 /// Metres of path known ahead of each car.
 const PATH_AHEAD: f64 = 200.0;
 
@@ -95,6 +99,14 @@ pub struct RoadPlace {
     pub distance: f64,
 }
 
+/// The way a car is about to turn, as its lights say.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Turn {
+    Left,
+    Right,
+}
+
 /// A car as it is drawn. Positions are x and z in the world.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CarView {
@@ -112,6 +124,8 @@ pub struct CarView {
     /// Metres per second.
     pub speed: f64,
     pub is_braking: bool,
+    /// At the next junction, when it is near.
+    pub turn: Option<Turn>,
     /// The level crossing that the car is on.
     pub crossing: Option<u32>,
 }
@@ -338,9 +352,28 @@ impl RoadTraffic {
                 steering: tangent.dot(left).atan2(tangent.dot(axis)),
                 speed: car.speed,
                 is_braking: car.is_braking,
+                turn: self.turn_ahead(car),
                 crossing: car.crossing,
             }
         })
+    }
+
+    /// From some way before a junction until the car is through it.
+    fn turn_ahead(&self, car: &Car) -> Option<Turn> {
+        let rear_axle = car.travelled - self.kinds[car.kind].wheelbase;
+        let pieces = car.path.iter();
+        let curves = pieces
+            .take_while(|piece| piece.start - car.travelled < SIGNAL_RANGE)
+            .map(|piece| (piece.start, &self.network.segments[piece.segment]))
+            .filter(|(start, curve)| {
+                curve.junction.is_some() && start + curve.length() > rear_axle
+            });
+        let angles = curves.map(|(_, curve)| {
+            let (first, last) = (curve.direction_at(0.0), curve.direction_at(curve.length()));
+            last.dot(-first.perp()).atan2(last.dot(first))
+        });
+        let angle = angles.into_iter().find(|angle| angle.abs() > LEAST_TURN)?;
+        Some(if angle > 0.0 { Turn::Left } else { Turn::Right })
     }
 
     /// Position and direction at a place of the travel of a car.
@@ -1315,6 +1348,46 @@ mod tests {
             }
         }
         assert!(stops.len() > 50, "only {} cars", stops.len());
+    }
+
+    /// Before the junction, and for the side where the wheels turn then.
+    #[test]
+    fn cars_tell_where_they_turn() {
+        let road = |points: [[f64; 2]; 2]| Road {
+            shape: points.map(DVec2::from).to_vec(),
+            surface: GroundSurface::Asphalt,
+            width: 6.0,
+            lane_count: 2,
+            is_main: false,
+        };
+        let roads = [
+            road([[-500.0, 0.0], [0.0, 0.0]]),
+            road([[0.0, 0.0], [500.0, 0.0]]),
+            road([[0.0, 0.0], [0.0, 500.0]]),
+        ];
+        let network = RoadNetwork::new(&roads, &[], &[DVec2::ZERO], ACTIVE_RANGE);
+        let mut traffic = RoadTraffic::new(Arc::new(network), vec![KIND], 42);
+        let mut told: BTreeMap<u64, Turn> = BTreeMap::new();
+        let mut counts = [0, 0];
+        for _ in 0..3000 {
+            step(&mut traffic, false);
+            for car in traffic.cars(1.0) {
+                if car.steering.abs() > 0.1 {
+                    let side = if car.steering > 0.0 {
+                        Turn::Left
+                    } else {
+                        Turn::Right
+                    };
+                    assert_eq!(told.get(&car.id), Some(&side), "{car:?}");
+                    counts[usize::from(side == Turn::Right)] += 1;
+                }
+                match car.turn {
+                    Some(turn) => told.insert(car.id, turn),
+                    None => told.remove(&car.id),
+                };
+            }
+        }
+        assert!(counts.iter().all(|count| *count > 20), "{counts:?}");
     }
 
     /// A road longer than the range still brings cars to someone who stays there.

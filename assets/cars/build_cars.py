@@ -102,7 +102,8 @@ PLAIN_MATERIALS = {
     "car_reverse_light": {"color": (0.5, 0.5, 0.5), "roughness": 0.15, "metallic": 0.0},
     "car_tail_light": {"color": (0.22, 0.006, 0.006), "roughness": 0.18, "metallic": 0.0},
     "car_brake_light": {"color": (0.28, 0.008, 0.008), "roughness": 0.18, "metallic": 0.0},
-    "car_signal": {"color": (0.45, 0.16, 0.02), "roughness": 0.2, "metallic": 0.0},
+    "car_signal_left": {"color": (0.45, 0.16, 0.02), "roughness": 0.2, "metallic": 0.0},
+    "car_signal_right": {"color": (0.45, 0.16, 0.02), "roughness": 0.2, "metallic": 0.0},
     "car_plate": {"color": (0.78, 0.78, 0.76), "roughness": 0.45, "metallic": 0.0},
     "car_plate_band": {"color": (0.01, 0.05, 0.32), "roughness": 0.45, "metallic": 0.0},
 }
@@ -115,7 +116,7 @@ def material_of(name):
     words = name.lower().replace("_", "")
     for word, material in (
         ("window", "car_window"), ("stop", "car_brake_light"), ("brake", "car_brake_light"), ("head", "car_headlight"),
-        ("turn", "car_signal"), ("reverse", "car_reverse_light"), ("rear", "car_tail_light"),
+        ("turn", "car_signal_left"), ("reverse", "car_reverse_light"), ("rear", "car_tail_light"),
     ):  # fmt: skip
         if word in words:
             return material
@@ -198,7 +199,11 @@ def split_materials(car_arrays, part, level, tinted_texels):
     samples = np.concatenate([middle, *(middle + (uvs - middle) * reach for reach in (0.45, 0.85))], 1)
     places = np.clip(np.stack([1.0 - samples[..., 1], samples[..., 0]]) * TEXTURE_SIZE, 0, TEXTURE_SIZE - 1).astype(int)
     shows_paint = tinted_texels[places[0], places[1]].max(1) > 0.5
-    return np.where((materials == 0) & shows_paint, 1, materials)
+    materials = np.where((materials == 0) & shows_paint, 1, materials)
+    # X goes to the left of the car.
+    is_right = car_arrays[f"{part}_positions_{level}"].reshape(-1, 3, 3).mean(1)[:, 0] < 0.0
+    left, right = MATERIALS.index("car_signal_left"), MATERIALS.index("car_signal_right")
+    return np.where((materials == left) & is_right, right, materials)
 
 
 def plates(positions, heights):

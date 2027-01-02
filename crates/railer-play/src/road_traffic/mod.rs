@@ -26,7 +26,7 @@ mod parked;
 mod surface;
 
 pub use cars::{
-    ACTIVE_RANGE, CAR_STEP_SECONDS, CarKind, CarView, Conditions, RoadPlace, RoadTraffic,
+    ACTIVE_RANGE, CAR_STEP_SECONDS, CarKind, CarView, Conditions, RoadPlace, RoadTraffic, Turn,
 };
 pub use drawn::{CarModel, CarView3d, RoadCars, read_cars};
 pub use network::{CrossingPlace, RoadNetwork};

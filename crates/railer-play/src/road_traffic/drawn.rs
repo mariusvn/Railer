@@ -14,8 +14,10 @@ use serde::{Deserialize, Serialize};
 
 use super::density_at;
 use super::parked::{CarParks, ParkedCars};
-use super::{CarKind, CarView, Conditions, RoadGround, RoadHeights, RoadNetwork, RoadTraffic};
-use crate::dice::roll;
+use super::{
+    CarKind, CarView, Conditions, RoadGround, RoadHeights, RoadNetwork, RoadTraffic, Turn,
+};
+use crate::dice::{roll, share};
 
 const CARS_FOLDER: &str = "content-packs/cars";
 const LIST_VERSION: u32 = 1;
@@ -36,6 +38,9 @@ const LONGEST_PARKED: f64 = 5.5;
 const BRAKE_LIGHT: f32 = 9_000.0;
 const NIGHT_BRAKE_LIGHT: f32 = 900.0;
 const TAIL_LIGHT: f32 = 90.0;
+const TURN_SIGNAL: f32 = 9_000.0;
+const NIGHT_TURN_SIGNAL: f32 = 1_200.0;
+const FLASHES_PER_SECOND: f64 = 1.5;
 const HEADLIGHT: f32 = 6_000.0;
 /// Of the day running lights.
 const DAY_LIGHT: f32 = 14_000.0;
@@ -93,6 +98,8 @@ pub struct CarModel {
     headlights: Option<usize>,
     tail_lights: Option<usize>,
     brake_lights: Option<usize>,
+    /// On the left, then on the right.
+    turn_signals: [Option<usize>; 2],
 }
 
 /// Reads the list and the models. `add` gives each one to the renderer.
@@ -142,6 +149,7 @@ pub fn read_cars(
                 headlights: material("car_headlight"),
                 tail_lights: material("car_tail_light"),
                 brake_lights: material("car_brake_light"),
+                turn_signals: ["car_signal_left", "car_signal_right"].map(material),
                 model: add(data)?,
                 description,
             })
@@ -156,6 +164,8 @@ pub struct CarView3d<'a> {
     pub night_share: f32,
     /// Between the last two steps of the simulation.
     pub progress: f64,
+    /// Of the clock of the lights that flash.
+    pub seconds: f64,
     pub instances: &'a mut Vec<ModelInstance>,
     pub lamps: &'a mut Vec<Lamp>,
     pub signal_lights: &'a mut Vec<SignalLight>,
@@ -207,6 +217,8 @@ pub struct CarReport {
     pub heading_degrees: f64,
     pub kilometres_per_hour: f64,
     pub is_braking: bool,
+    /// Where its lights say that it turns.
+    pub turn: Option<Turn>,
     /// The level crossing that it is on.
     pub crossing: Option<u32>,
 }
@@ -391,7 +403,7 @@ impl RoadCars {
             let model = &self.models[car.kind];
             let distance = position.distance(view.camera);
             let orientation32 = orientation.as_quat();
-            let light = model.light(&car, has_lights);
+            let light = model.light(&car, has_lights, view.seconds);
             let instance = |part: u64, node, position, orientation| ModelInstance {
                 instance_id: CAR_INSTANCES | (car.id << 8) | part,
                 model: model.model,
@@ -499,6 +511,7 @@ impl RoadCars {
                     heading_degrees: along.x.atan2(-along.y).to_degrees().rem_euclid(360.0),
                     kilometres_per_hour: car.speed * 3.6,
                     is_braking: car.is_braking,
+                    turn: car.turn,
                     crossing: car.crossing,
                 };
                 let distance = DVec2::new(place.x, place.z).distance(car.front_axle);
@@ -522,14 +535,26 @@ impl CarModel {
         }
     }
 
-    fn light(&self, car: &CarView, has_lights: bool) -> InstanceLight {
+    fn light(&self, car: &CarView, has_lights: bool, seconds: f64) -> InstanceLight {
         let luminance = |by_night: f32, by_day: f32| if has_lights { by_night } else { by_day };
         let brake = if car.is_braking {
             luminance(NIGHT_BRAKE_LIGHT, BRAKE_LIGHT)
         } else {
             luminance(TAIL_LIGHT, 0.0)
         };
+        // Not all together.
+        let flash = (seconds * FLASHES_PER_SECOND + share(&[SEED, car.id])).rem_euclid(1.0);
+        let [left, right] = [Turn::Left, Turn::Right].map(|side| {
+            let is_on = car.turn == Some(side) && flash < 0.5;
+            if is_on {
+                luminance(NIGHT_TURN_SIGNAL, TURN_SIGNAL)
+            } else {
+                0.0
+            }
+        });
         let lamps = [
+            (self.turn_signals[0], left),
+            (self.turn_signals[1], right),
             (self.headlights, luminance(HEADLIGHT, DAY_LIGHT)),
             (self.tail_lights, luminance(TAIL_LIGHT, 0.0)),
             (self.brake_lights, brake),

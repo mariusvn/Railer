@@ -691,6 +691,7 @@ impl GameState {
             camera: camera_position,
             night_share: darkness.lamps,
             progress: step_progress,
+            seconds: self.simulation.displayed_seconds(),
             instances,
             lamps,
             signal_lights,

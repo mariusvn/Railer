@@ -70,7 +70,7 @@ They look at the world and never change it: no train waits for them, they have n
 - **Children** standing on a platform wave at each train that comes in or leaves near them.
 - **Yard workers** (`yard_staff.rs`): four sidings out of ten have one by day, one out of ten by night. They walk along their siding, stop to look around, and stand still to raise an arm when a train passes.
 - **Roads** (`road_traffic/`): the imported roads within 350 m of the track, from 4.5 m wide. Those that would meet the rails without a bridge or a level crossing have no traffic.
-- **Cars** drive on the right, keep their distance with the Intelligent Driver Model, slow down in bends, and pass a junction together only when their ways do not cross. They avoid the dead ends in sight of the viewer, and keep coming to someone who stays at the same place. At a level crossing they stop as soon as the lights are on, and only go over when there is room beyond.
+- **Cars** drive on the right, keep their distance with the Intelligent Driver Model, slow down in bends, flash before they turn, and pass a junction together only when their ways do not cross. They avoid the dead ends in sight of the viewer, and keep coming to someone who stays at the same place. At a level crossing they stop as soon as the lights are on, and only go over when there is room beyond.
 - **Parked cars** (`road_traffic/parked.rs`): the imported car parks have no bays, so rows are laid along their longest side wherever a whole bay fits. Two bays out of three are taken by day, one out of three by night, the same ones for a whole trip.
 - Content that is missing leaves the platforms or the roads empty.
 

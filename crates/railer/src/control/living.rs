@@ -33,7 +33,7 @@ pub static LIVING_COMMANDS: &[Command] = &[
         method: "GET",
         path: "/cars",
         query_parameters: &[],
-        description: "Cars on the roads around the viewer: models (not_asked, loading, shown or missing, when content-packs/cars is not there), density, most_cars (from the quality level), count, parked (on the car parks, as many at most), and cars, the nearest to the camera first, at most 40: id, kind, position (the height is null before the ground is loaded), heading_degrees (clockwise from the north), kilometres_per_hour, is_braking, crossing (id of the level crossing that it is on).",
+        description: "Cars on the roads around the viewer: models (not_asked, loading, shown or missing, when content-packs/cars is not there), density, most_cars (from the quality level), count, parked (on the car parks, as many at most), and cars, the nearest to the camera first, at most 40: id, kind, position (the height is null before the ground is loaded), heading_degrees (clockwise from the north), kilometres_per_hour, is_braking, turn (left, right or null, as its lights say), crossing (id of the level crossing that it is on).",
         example_arguments: "",
         handler: describe_cars,
     },
