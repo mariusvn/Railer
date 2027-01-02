@@ -28,6 +28,7 @@ use crate::debug::DebugCommand;
 use crate::driving::{CabFade, LeverMemory, PendingCabChange};
 use crate::loading::{LateTrack, Loading, LoadingError, report_slow_step};
 use crate::on_foot::FootAction;
+use crate::people::{People, PeopleState};
 use crate::photo::{PhotoMode, PhotoValues};
 use railer_editor::Editor;
 use railer_editor::view::{EditorAction, TOP_FIELD_OF_VIEW};
@@ -247,6 +248,7 @@ pub struct GameState {
     pub photo_writer: PhotoWriter,
     pub signal_scenery: SignalScenery,
     wagon_numbers: WagonNumbers,
+    pub people: People,
     /// The trip whose track has its level crossings.
     crossings_trip: Option<u32>,
     /// Kept when it is over, for its results.
@@ -313,6 +315,7 @@ impl GameState {
             photo_writer: PhotoWriter::new(),
             signal_scenery: SignalScenery::default(),
             wagon_numbers: WagonNumbers::default(),
+            people: People::default(),
             crossings_trip: None,
             fast_run: None,
             streamed_cut_count: 0,
@@ -330,6 +333,7 @@ impl GameState {
                 camera_velocity: DVec3::ZERO,
                 wet_cab: None,
                 instances: Vec::new(),
+                people: Vec::new(),
                 lamps: Vec::new(),
                 signal_lights: Vec::new(),
                 night_share: 0.0,
@@ -364,6 +368,9 @@ impl GameState {
     /// What is shown now does not change any more by itself, whatever the screen.
     pub fn is_everything_loaded(&self) -> bool {
         if self.screen == Screen::Loading || self.jump.is_some() {
+            return false;
+        }
+        if self.people.state() == PeopleState::Loading {
             return false;
         }
         if let Some(editor) = &self.editor {
@@ -434,6 +441,9 @@ impl GameState {
         self.place_signals(renderer);
         self.place_level_crossings();
         self.advance_fast_run(frame_time, renderer);
+        if self.has_train_or_world() {
+            self.people.load(renderer);
+        }
         let placed_vehicles = self.update_view(elapsed);
         self.wagon_numbers.load_missing(renderer);
         renderer.choose_profile(
@@ -544,10 +554,14 @@ impl GameState {
         let camera_position = self.scene.camera.position;
         let Scene {
             instances,
+            people,
             lamps,
             signal_lights,
             ..
         } = &mut self.scene;
+        people.clear();
+        let seconds = self.simulation.displayed_seconds();
+        self.people.add_line_up(seconds, people);
         instances.clear();
         lamps.clear();
         signal_lights.clear();

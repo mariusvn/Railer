@@ -18,6 +18,7 @@ MAXIMUM_ARCHIVE_SIZE = 2 * 1024**3
 ASSET_FOLDER_OF_PACK = {
     "materials": "materials",
     "plants": "plants",
+    "people": "people",
     "sounds": "sounds",
     "structures": "cad",
     "vehicles": "cad",

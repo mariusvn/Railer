@@ -77,6 +77,7 @@ pub struct QualityLevel {
     /// Towards the sun.
     pub cloud_sun_steps: u32,
     pub vegetation: VegetationDetail,
+    pub people: PeopleDetail,
     /// In the views from the front of the train.
     pub focus: FocusShape,
     /// Of the detailed tiles, on the graphics card, in bytes.
@@ -96,6 +97,18 @@ pub struct VegetationDetail {
     pub grass_density: f32,
     /// Part of the grass density that is left with a focus, which puts more grass in view.
     pub focused_grass_density: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PeopleDetail {
+    /// Persons drawn at once, the nearest ones.
+    pub most_drawn: usize,
+    /// Metres from the camera.
+    pub visible_range: f32,
+    /// Cascades of the shadow maps, from the nearest, that show them.
+    pub shadow_cascades: usize,
+    /// Size on the screen at which each reduced level of detail is used, compared with High.
+    pub detail_share: f32,
 }
 
 /// Detailed trees go to 135 m ahead and, at High, 44 m to the sides instead of 70 m all around, and
@@ -131,6 +144,12 @@ pub static QUALITY_LEVELS: [QualityLevel; 4] = [
             grass_density: 0.5,
             focused_grass_density: 0.7,
         },
+        people: PeopleDetail {
+            most_drawn: 50,
+            visible_range: 110.0,
+            shadow_cascades: 1,
+            detail_share: 0.6,
+        },
         focus: USUAL_FOCUS,
         detail_memory_budget: 320 << 20,
     },
@@ -155,6 +174,12 @@ pub static QUALITY_LEVELS: [QualityLevel; 4] = [
             grass_density: 0.75,
             focused_grass_density: 0.7,
         },
+        people: PeopleDetail {
+            most_drawn: 90,
+            visible_range: 170.0,
+            shadow_cascades: 2,
+            detail_share: 0.8,
+        },
         focus: USUAL_FOCUS,
         detail_memory_budget: 640 << 20,
     },
@@ -178,6 +203,12 @@ pub static QUALITY_LEVELS: [QualityLevel; 4] = [
             grass_range: 1.0,
             grass_density: 1.0,
             focused_grass_density: 0.7,
+        },
+        people: PeopleDetail {
+            most_drawn: 150,
+            visible_range: 250.0,
+            shadow_cascades: 2,
+            detail_share: 1.0,
         },
         focus: FocusShape {
             sides: 2.0,
@@ -205,6 +236,12 @@ pub static QUALITY_LEVELS: [QualityLevel; 4] = [
             grass_range: 1.25,
             grass_density: 1.5,
             focused_grass_density: 0.75,
+        },
+        people: PeopleDetail {
+            most_drawn: 240,
+            visible_range: 350.0,
+            shadow_cascades: 3,
+            detail_share: 1.4,
         },
         focus: FocusShape {
             sides: 1.7,

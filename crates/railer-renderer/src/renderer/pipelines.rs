@@ -19,6 +19,7 @@ use super::lamps::Lamps;
 use super::local_exposure::{LocalExposure, LocalExposurePipelines};
 use super::material_textures::{TEXTURE_ARRAY_FEATURES, TEXTURE_ARRAY_LENGTH, TEXTURE_FORMAT};
 use super::motion_blur::MotionBlur;
+use super::people_drawer::{PERSON_VERTEX_BUFFERS, PeopleDrawer, PeoplePipelines};
 use super::passes::{
     AMBIENT_OCCLUSION_FORMAT, BASE_COLOR_FORMAT, COLOR_FORMAT, DEPTH_FORMAT, MATERIAL_FORMAT,
     MOTION_FORMAT, NORMAL_FORMAT,
@@ -27,7 +28,7 @@ use super::quality::QualityLevel;
 use super::rain::Rain;
 use super::reflections::ReflectionPipelines;
 use super::shaders::ShaderSources;
-use super::shadows::{ShadowPipelines, Shadows};
+use super::shadows::{ShadowPipelines, Shadows, create_depth_pipeline};
 use super::signal_lights::SignalLights;
 use super::sky_visibility::SkyVisibility;
 use super::terrain_drawer::{TerrainDrawer, TerrainPipelines};
@@ -36,6 +37,14 @@ use super::volumetric_fog::{FogPipelines, VolumetricFog};
 
 /// Visibility of the sky, and distance along the camera axis.
 pub const HORIZON_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
+
+/// Written by the geometry pass.
+const GEOMETRY_FORMATS: [wgpu::TextureFormat; 4] = [
+    BASE_COLOR_FORMAT,
+    NORMAL_FORMAT,
+    MATERIAL_FORMAT,
+    MOTION_FORMAT,
+];
 
 const COLOR_IMAGE: wgpu::BindingType =
     image_type(wgpu::TextureSampleType::Float { filterable: true });
@@ -268,6 +277,7 @@ pub struct LightPasses {
     pub signal_lights: SignalLights,
     pub terrain: TerrainDrawer,
     pub vegetation: VegetationDrawer,
+    pub people: PeopleDrawer,
 }
 
 impl LightPasses {
@@ -298,6 +308,7 @@ impl LightPasses {
             signal_lights: SignalLights::new(device),
             terrain: TerrainDrawer::new(device, queue),
             vegetation: VegetationDrawer::new(device, level.vegetation),
+            people: PeopleDrawer::new(device, level.people),
         }
     }
 
@@ -313,6 +324,7 @@ impl LightPasses {
         self.shadows = Shadows::new(device, level.shadow_map_size, level.shadow_cascade_count);
         self.fog = VolumetricFog::new(device, level.fog_grid_size);
         self.vegetation.detail = level.vegetation;
+        self.people.detail = level.people;
     }
 }
 
@@ -385,6 +397,7 @@ pub struct Pipelines {
     pub clamp_tone_mapping: wgpu::RenderPipeline,
     pub terrain: TerrainPipelines,
     pub vegetation: VegetationPipelines,
+    pub people: PeoplePipelines,
 }
 
 impl Pipelines {
@@ -412,6 +425,7 @@ impl Pipelines {
             signal_lights: _,
             terrain,
             vegetation,
+            people,
             sky_visibility: _,
             cab_light: _,
             lamps: _,
@@ -1012,6 +1026,35 @@ impl Pipelines {
                     ]),
                 )
             });
+            let people_pipelines = compile_apart(scope, device, || {
+                create_people_pipelines(
+                    device,
+                    &create_sparse_layout(
+                        "people",
+                        &[
+                            Some(&layouts.frame),
+                            Some(people.layout()),
+                            None,
+                            Some(&layouts.material),
+                        ],
+                    ),
+                    &create_layout(
+                        "shadows of the people",
+                        &[shadows.projection_layout(), people.layout()],
+                    ),
+                    &create_module(&[
+                        texture_file,
+                        "common.wgsl",
+                        "geometry_buffer.wgsl",
+                        "mesh.wgsl",
+                        "model_surfaces.wgsl",
+                        "mesh_material.wgsl",
+                        "geometry.wgsl",
+                        "people.wgsl",
+                    ]),
+                    &create_module(&["shadows_depth.wgsl", "people_shadows.wgsl"]),
+                )
+            });
             let clamp_tone_mapping = compile_apart(scope, device, || {
                 create_fullscreen(
                     &tone_mapping_files,
@@ -1049,6 +1092,7 @@ impl Pipelines {
                 agx_tone_mapping: finish(agx_tone_mapping)?,
                 terrain: finish(terrain_pipelines)?,
                 vegetation: finish(vegetation_pipelines)?,
+                people: finish(people_pipelines)?,
                 clamp_tone_mapping: finish(clamp_tone_mapping)?,
             })
         })
@@ -1088,13 +1132,7 @@ fn create_geometry_pipelines(
     mesh_module: &wgpu::ShaderModule,
     ground_module: &wgpu::ShaderModule,
 ) -> GeometryPipelines {
-    let targets = [
-        BASE_COLOR_FORMAT,
-        NORMAL_FORMAT,
-        MATERIAL_FORMAT,
-        MOTION_FORMAT,
-    ]
-    .map(|format| Some(wgpu::ColorTargetState::from(format)));
+    let targets = GEOMETRY_FORMATS.map(|format| Some(wgpu::ColorTargetState::from(format)));
     let create_mesh = |fragment_entry_point, cull_mode| {
         create_render_pipeline(
             device,
@@ -1126,6 +1164,39 @@ fn create_geometry_pipelines(
                 writes_depth: Some(true),
                 targets: &targets,
             },
+        ),
+    }
+}
+
+fn create_people_pipelines(
+    device: &wgpu::Device,
+    geometry_layout: &wgpu::PipelineLayout,
+    shadow_layout: &wgpu::PipelineLayout,
+    geometry_module: &wgpu::ShaderModule,
+    shadow_module: &wgpu::ShaderModule,
+) -> PeoplePipelines {
+    PeoplePipelines {
+        geometry: create_render_pipeline(
+            device,
+            &PipelineOptions {
+                module: geometry_module,
+                layout: geometry_layout,
+                vertex_entry_point: "vertex_person",
+                fragment_entry_point: "fragment_person",
+                vertex_buffers: &PERSON_VERTEX_BUFFERS,
+                // Hair and skirts are open surfaces.
+                cull_mode: None,
+                writes_depth: Some(true),
+                targets: &GEOMETRY_FORMATS.map(|format| Some(format.into())),
+            },
+        ),
+        shadow: create_depth_pipeline(
+            device,
+            "shadows of the people",
+            shadow_layout,
+            shadow_module,
+            "vertex_person_shadow",
+            &PERSON_VERTEX_BUFFERS,
         ),
     }
 }

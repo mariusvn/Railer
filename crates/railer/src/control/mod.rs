@@ -4,6 +4,7 @@ mod batch;
 pub mod commands;
 pub mod editor;
 pub mod editor_view;
+pub mod living;
 
 use std::io::{Cursor, Read};
 use std::net::Ipv4Addr;

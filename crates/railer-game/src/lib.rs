@@ -9,5 +9,6 @@ mod editing;
 pub mod game;
 pub mod loading;
 pub mod on_foot;
+pub mod people;
 pub mod photo;
 mod trip_preparation;

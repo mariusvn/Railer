@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use crate::level_crossings::CrossingRig;
 use crate::night::NightLamps;
+use crate::people::PersonPose;
 use crate::rain::WetCab;
 use crate::weather::WeatherConditions;
 use crate::{DepthOfField, MeteringArea};
@@ -92,6 +93,24 @@ pub struct ModelInstance {
     pub orientation: Quat,
     pub scale: Vec3,
     pub light: InstanceLight,
+}
+
+/// A person. The models are those of `PeopleModels`, by their place in the list.
+#[derive(Clone, Copy, Debug)]
+pub struct PersonInstance {
+    /// Unique among the persons, and the same from one frame to the next, like that of a model.
+    pub instance_id: u64,
+    pub model: usize,
+    /// On the ground between the feet, or on the seat.
+    pub position: DVec3,
+    /// From the axes of the person: X to their left, Y up, Z forward.
+    pub orientation: Quat,
+    pub scale: f32,
+    pub pose: PersonPose,
+    /// Lux received from everywhere, in addition to the sun and the sky.
+    pub lamp_illuminance: f32,
+    /// Behind the windows of a car.
+    pub is_in_saloon: bool,
 }
 
 /// How an instance shines, when it is not as its model file says.
@@ -194,6 +213,7 @@ pub struct Scene {
     /// Only in the cab view, for the drops on the windows and the light that comes through them.
     pub wet_cab: Option<WetCab>,
     pub instances: Vec<ModelInstance>,
+    pub people: Vec<PersonInstance>,
     pub lamps: Vec<Lamp>,
     pub signal_lights: Vec<SignalLight>,
     /// How lit the windows are, from 0 by day to 1.

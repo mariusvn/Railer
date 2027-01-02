@@ -89,6 +89,8 @@ impl ShaderSources {
                 "mipmap.wgsl",
                 "model_surfaces.wgsl",
                 "motion_blur.wgsl",
+                "people.wgsl",
+                "people_shadows.wgsl",
                 "rain_common.wgsl",
                 "reflections.wgsl",
                 "reflections_apply.wgsl",

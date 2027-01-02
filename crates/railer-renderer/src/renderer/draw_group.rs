@@ -61,13 +61,9 @@ impl DrawRecord {
         material: &Material,
         lamp_illuminance: f32,
     ) -> Self {
-        let rows = |matrix: Mat4| {
-            let [x, y, z, _] = matrix.transpose().to_cols_array_2d();
-            [x, y, z]
-        };
         Self {
-            transform: rows(transform),
-            previous_transform: rows(previous_transform),
+            transform: rows_of(transform),
+            previous_transform: rows_of(previous_transform),
             base_color: material.base_color,
             metallic: material.metallic,
             roughness: material.roughness,
@@ -85,6 +81,12 @@ impl DrawRecord {
         (IVec3::from(self.cell) - camera.cell).as_vec3()
             + (Vec3::from(self.sphere_center) - camera.offset)
     }
+}
+
+/// As the shaders read a transform: without its last row.
+pub fn rows_of(matrix: Mat4) -> [[f32; 4]; 3] {
+    let [x, y, z, _] = matrix.transpose().to_cols_array_2d();
+    [x, y, z]
 }
 
 const fn record_attribute(

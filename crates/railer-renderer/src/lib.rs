@@ -2,6 +2,7 @@
 
 pub mod level_crossings;
 pub mod night;
+pub mod people;
 pub mod photo_file;
 pub mod rain;
 mod renderer;

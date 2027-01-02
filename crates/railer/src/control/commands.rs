@@ -30,6 +30,7 @@ use crate::app::RunningGame;
 use crate::control::batch::BATCH_COMMANDS;
 use crate::control::editor::EDITOR_COMMANDS;
 use crate::control::editor_view::EDITOR_VIEW_COMMANDS;
+use crate::control::living::LIVING_COMMANDS;
 use railer_game::cab::PartKind;
 use railer_game::debug::DebugCommand;
 use railer_game::driving::ControlChange;
@@ -635,6 +636,7 @@ pub fn all_commands() -> impl Iterator<Item = &'static Command> {
         .chain(BATCH_COMMANDS)
         .chain(EDITOR_COMMANDS)
         .chain(EDITOR_VIEW_COMMANDS)
+        .chain(LIVING_COMMANDS)
 }
 
 fn list_commands(input: &CommandInput, _game: &mut RunningGame) -> CommandResult {

@@ -13,6 +13,7 @@ use glam::{DVec3, IVec3, Mat3, Mat4, Vec2, Vec3, Vec4};
 use super::culling::{CullView, CullingPipelines};
 use super::draw_group::DEPTH_ONLY_VERTEX_BUFFERS;
 use super::frame_uniforms::GridPosition;
+use super::people_drawer::{PeopleDrawer, PeoplePipelines};
 use super::scene_drawer::SceneDrawer;
 use super::static_mesh::Frustum;
 use super::terrain_drawer::{TerrainDrawer, TerrainPipelines};
@@ -294,30 +295,14 @@ impl Shadows {
             &[Some(frame_layout), Some(&self.contact_layout)],
         );
         ShadowPipelines {
-            depth: device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("shadow cascade"),
-                layout: Some(&depth_layout),
-                vertex: wgpu::VertexState {
-                    module: depth_module,
-                    entry_point: Some("vertex_shadow"),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    buffers: &DEPTH_ONLY_VERTEX_BUFFERS,
-                },
-                // Nothing is culled: a thin or open object must block the light from both sides.
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: SHADOW_FORMAT,
-                    depth_write_enabled: Some(true),
-                    depth_compare: Some(wgpu::CompareFunction::Greater),
-                    stencil: wgpu::StencilState::default(),
-                    // The receiving shader corrects the depth itself, from the slope of the surface.
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-                multisample: wgpu::MultisampleState::default(),
-                fragment: None,
-                multiview_mask: None,
-                cache: None,
-            }),
+            depth: create_depth_pipeline(
+                device,
+                "shadow cascade",
+                &depth_layout,
+                depth_module,
+                "vertex_shadow",
+                &DEPTH_ONLY_VERTEX_BUFFERS,
+            ),
             contact: device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("contact shadows"),
                 layout: Some(&contact_layout),
@@ -362,6 +347,8 @@ impl Shadows {
         terrain_pipelines: &TerrainPipelines,
         vegetation: &VegetationDrawer,
         vegetation_pipelines: &VegetationPipelines,
+        people: &PeopleDrawer,
+        people_pipelines: &PeoplePipelines,
         view: &ShadowView<'_>,
         timer: Option<PassTimer<'_>>,
     ) {
@@ -460,6 +447,7 @@ impl Shadows {
             scene_drawer.draw_depth_only(&mut render_pass, culled_view.index());
             terrain.draw_depth_only(&mut render_pass, terrain_pipelines, volume);
             vegetation.draw_depth_only(&mut render_pass, vegetation_pipelines, *index, volume);
+            people.draw_depth_only(&mut render_pass, people_pipelines, *index, volume);
         }
     }
 
@@ -509,6 +497,41 @@ impl Shadows {
         render_pass.set_bind_group(1, &bind_group, &[]);
         render_pass.draw(0..3, 0..1);
     }
+}
+
+/// Draws in the cascades, whose projection is in group 0.
+pub fn create_depth_pipeline(
+    device: &wgpu::Device,
+    label: &str,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    entry_point: &str,
+    vertex_buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some(entry_point),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: vertex_buffers,
+        },
+        // Nothing is culled: a thin or open object must block the light from both sides.
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: SHADOW_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Greater),
+            stencil: wgpu::StencilState::default(),
+            // The receiving shader corrects the depth itself, from the slope of the surface.
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: None,
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 fn fragment_entry(binding: u32, ty: wgpu::BindingType) -> wgpu::BindGroupLayoutEntry {

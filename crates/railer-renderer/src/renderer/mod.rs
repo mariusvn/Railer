@@ -31,6 +31,7 @@ mod model_uploader;
 mod motion_blur;
 mod painted_textures;
 mod passes;
+mod people_drawer;
 mod pipelines;
 mod profile;
 mod profile_transition;
@@ -66,6 +67,7 @@ use glam::{DVec3, Vec2, Vec3};
 use railer_sim::format::track::NodeId;
 use winit::window::Window;
 
+use crate::people::PeopleModels;
 use crate::scene::{DetailFocus, ModelId, Scene};
 use ambient_occlusion::AmbientOcclusionPass;
 use atmosphere::AtmosphereParameters;
@@ -95,10 +97,11 @@ pub use model_uploader::{ModelSink, ModelUploader, UploadedModel};
 use motion_blur::{MotionBlurPass, shutter_seconds, shutter_share};
 use passes::{COLOR_FORMAT, FrameImage, FrameImages, PASS_COUNT};
 pub use passes::{GPU_BUDGET_MILLISECONDS, PASSES, Pass, PassDescription, WhenOff};
+pub use people_drawer::{PeopleUploader, UploadedPeople};
 use pipelines::{BindGroupLayouts, LightPasses, Pipelines};
 pub use profile::{ActiveProfile, PROFILE_VALUES, list_profiles};
 use profile::{DEFAULT_PROFILE, RenderingProfile};
-pub use quality::{QUALITY_LEVELS, Quality, UPSCALING_MODES, Upscaling};
+pub use quality::{PeopleDetail, QUALITY_LEVELS, Quality, UPSCALING_MODES, Upscaling};
 use railer_scenery::mesh::{PreparedMesh, TrackPart};
 use railer_scenery::sky_visibility::SkyGrid;
 use railer_scenery::terrain::{LoadedTile, Terrain, TileCoordinates};
@@ -497,6 +500,25 @@ impl Renderer {
 
     pub fn models(&self) -> impl Iterator<Item = &ModelSummary> {
         self.scene_drawer.models()
+    }
+
+    /// For the thread that reads the persons.
+    pub fn people_uploader(&self) -> PeopleUploader {
+        PeopleUploader(self.material_uploader())
+    }
+
+    pub fn show_people(&mut self, people: UploadedPeople) {
+        self.light_passes.people.show(
+            &self.device,
+            &self.queue,
+            self.scene_drawer.textures_mut(),
+            people,
+        );
+    }
+
+    /// Nothing before they are there.
+    pub fn people(&self) -> Option<&PeopleModels> {
+        self.light_passes.people.models()
     }
 
     pub fn clear_terrain(&mut self) {
@@ -1338,6 +1360,12 @@ impl Renderer {
         self.light_passes
             .vegetation
             .prepare_frame(&self.device, &self.queue, &content);
+        self.light_passes.people.prepare_frame(
+            &self.device,
+            &self.queue,
+            self.scene_drawer.textures(),
+            &content,
+        );
         if is_window {
             self.cpu_timings.record(CpuStep::Preparation);
         }
@@ -1429,6 +1457,8 @@ impl Renderer {
                     &self.pipelines.terrain,
                     &self.light_passes.vegetation,
                     &self.pipelines.vegetation,
+                    &self.light_passes.people,
+                    &self.pipelines.people,
                     &ShadowView {
                         camera: &scene.camera,
                         direction_to_sun: scene.direction_to_sun,
@@ -1483,6 +1513,11 @@ impl Renderer {
                     render_pass.set_bind_group(0, &self.frame_bind_group, &[]);
                     self.scene_drawer
                         .draw_geometry(&mut render_pass, &self.pipelines.geometry);
+                    self.light_passes.people.draw_geometry(
+                        &mut render_pass,
+                        &self.pipelines.people,
+                        self.scene_drawer.textures(),
+                    );
                     self.light_passes
                         .terrain
                         .draw_geometry(&mut render_pass, &self.pipelines.terrain);

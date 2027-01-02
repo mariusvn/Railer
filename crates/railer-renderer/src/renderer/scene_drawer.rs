@@ -414,6 +414,15 @@ impl SceneDrawer {
         }
     }
 
+    /// For the drawers whose materials are like those of the models.
+    pub fn textures(&self) -> &MaterialTextures {
+        &self.library.textures
+    }
+
+    pub fn textures_mut(&mut self) -> &mut MaterialTextures {
+        &mut self.library.textures
+    }
+
     /// Its place is given to `add_static_mesh`.
     pub fn add_texture(&mut self, view: wgpu::TextureView) -> u32 {
         self.library.textures.add_view(view)
