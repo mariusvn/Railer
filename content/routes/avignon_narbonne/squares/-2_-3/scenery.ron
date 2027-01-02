@@ -1,0 +1,34 @@
+(
+    version: 1,
+    earthworks: (
+        slope_degrees: 34.0,
+        shoulder: 1.2,
+        ballast: 0.35,
+    ),
+    objects: [
+        (
+            id: 583036,
+            model: "generated/583036_level_crossing",
+            position: (-61770.364, -64177.065),
+            height: Absolute(
+                metres: 3.396,
+            ),
+            heading_degrees: 282.295,
+            is_always_shown: false,
+            structure: LevelCrossing(
+                road_width: 4.0,
+                road_ends: ((-0.033706027412694156, -12.789086496076411), (0.2372447467433287, 10.06178603387616)),
+                tracks: [(forward: -3.895, height: -0.0, skew_degrees: 0.414, slope: -0.0), (forward: 0.0, height: 0.0, skew_degrees: 0.415, slope: 0.0)],
+                hut: (6.0, -9.352),
+            ),
+        ),
+    ],
+    buildings: [],
+    imported_buildings: None,
+    deleted_features: [],
+    vegetation: [],
+    imported_vegetation: None,
+    catenary: [],
+    terrain_layers: [],
+    terrain_groups: [],
+)

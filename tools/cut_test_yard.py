@@ -20,11 +20,31 @@ EAST_HALT = [(227, 2050, 2250), (238, 550, 750)]
 
 def read_sections(text):
     """The entries of each list, as they are written in the file."""
-    sections = {}
+    sections = {name: [] for name in re.findall(r"^    (\w+): \[\],$", text, re.M)}
     for name, body in re.findall(r"^    (\w+): \[\n(.*?)^    \],$", text, re.S | re.M):
         sections[name] = re.findall(r"^        \(\n.*?^        \),\n", body, re.S | re.M)
-    assert list(sections) == SECTIONS, list(sections)
+    assert sorted(sections) == sorted(SECTIONS), list(sections)
     return sections
+
+
+def own_id(entry):
+    return int(re.search(r"\bid: (\d+)", entry)[1])
+
+
+def segment_of(entry):
+    return int(re.search(r"\bsegment: (\d+)", entry)[1])
+
+
+def read_source():
+    """Joins the squares of the source, as the game does. A node may be in several of them."""
+    whole = {name: [] for name in SECTIONS}
+    for path in sorted(SOURCE.glob("squares/*/track.ron")):
+        for name, entries in read_sections(path.read_text(encoding="utf-8")).items():
+            whole[name] += entries
+    whole["nodes"] = list(dict.fromkeys(whole["nodes"]))
+    for name, entries in whole.items():
+        entries.sort(key=segment_of if name in ("speed_limits", "structures") else own_id)
+    return whole
 
 
 def ends_of(node):
@@ -58,11 +78,12 @@ def write_route_file():
     credits = [credit for credit in credits if any(name in credit for name in TRACK_SOURCES)]
     text = text[: text.index("    sources: [")] + "    sources: [\n" + "".join(credits) + "    ],\n)\n"
     text = re.sub(r'name: "[^"]*"', 'name: "Test yard"', text, count=1)
+    text = re.sub(r"^    square_side: .*\n", "", text, flags=re.M)
     (TARGET / "route.ron").write_text(text, encoding="utf-8", newline="\n")
 
 
 def main():
-    sections = read_sections((SOURCE / "track.ron").read_text(encoding="utf-8"))
+    sections = read_source()
     kept, waiting = set(), [FIRST_SEGMENT]
     while waiting:
         segment = waiting.pop()
@@ -74,9 +95,6 @@ def main():
             if segment in numbers:
                 waiting += numbers
 
-    def own_id(entry):
-        return int(re.search(r"\bid: (\d+)", entry)[1])
-
     segments = [entry for entry in sections["segments"] if own_id(entry) in kept]
     first = next(entry for entry in segments if own_id(entry) == FIRST_SEGMENT)
     # The ground of a route without terrain is flat, at 0.
@@ -87,7 +105,7 @@ def main():
     ]
     result = {"segments": segments, "nodes": cut_nodes(sections["nodes"], kept), "structures": []}
     for name in ("speed_limits", "platforms", "signals", "signs"):
-        result[name] = [e for e in sections[name] if int(re.search(r"\bsegment: (\d+)", e)[1]) in kept]
+        result[name] = [entry for entry in sections[name] if segment_of(entry) in kept]
     platform_id = max(map(own_id, sections["platforms"])) + 1
     for index, (segment, start, end) in enumerate(EAST_HALT):
         result["platforms"].append(

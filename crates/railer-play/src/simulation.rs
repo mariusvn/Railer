@@ -11,6 +11,7 @@ use railer_sim::contracts::{ContractBook, ContractId, ContractOffer};
 use railer_sim::day_traffic::{DayTraffic, TrainMaker};
 use railer_sim::economy::Supply;
 use railer_sim::format::read_file;
+use railer_sim::format::route_files::read_track;
 use railer_sim::format::services::ServicesFile;
 use railer_sim::format::signalling::SignallingFile;
 use railer_sim::format::track::{
@@ -2720,9 +2721,9 @@ pub fn read_vehicle_model(
 }
 
 pub fn load_track(route_directory: &Path) -> anyhow::Result<(TrackFile, Track)> {
-    let path = route_directory.join("track.ron");
-    let file: TrackFile = read_file(&path)?;
-    let track = Track::new(&file).with_context(|| format!("invalid file {}", path.display()))?;
+    let file = read_track(route_directory)?;
+    let track = Track::new(&file)
+        .with_context(|| format!("invalid track in {}", route_directory.display()))?;
     Ok((file, track))
 }
 

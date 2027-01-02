@@ -3,11 +3,13 @@
 pub mod consist;
 pub mod imported_scenery;
 pub mod route;
+pub mod route_files;
 pub mod scenery;
 pub mod services;
 pub mod shared_list;
 pub mod shop;
 pub mod signalling;
+pub mod squares;
 pub mod structure;
 pub mod terrain_layers;
 pub mod track;

@@ -1429,6 +1429,7 @@ fn import_buildings(
     )
     .into();
     scenery.imported_buildings = None;
+    forget_missing(scenery, 0);
     Ok(())
 }
 
@@ -1494,7 +1495,16 @@ fn import_vegetation(
     )
     .into();
     scenery.imported_vegetation = None;
+    forget_missing(scenery, 1);
     Ok(())
+}
+
+/// `kind` is the place of its file in `imported_scenery::PACK_FILES`.
+fn forget_missing(scenery: &mut SceneryFile, kind: usize) {
+    scenery.missing_imports.retain(|_, missing| {
+        missing[kind] = None;
+        *missing != [None; 2]
+    });
 }
 
 /// The elements of a kind after an import. Each imported one has a source, and no id yet. `name` is

@@ -1,0 +1,211 @@
+(
+    version: 1,
+    squares: [
+        (
+            id: (
+                east: -3,
+                north: -4,
+            ),
+            track: None,
+            scenery: (
+                west: -64725,
+                south: -98081,
+                east: -64178,
+                north: -97121,
+            ),
+        ),
+        (
+            id: (
+                east: -3,
+                north: -3,
+            ),
+            track: (
+                west: -72681,
+                south: -104925,
+                east: -53595,
+                north: -58267,
+            ),
+            scenery: (
+                west: -72336,
+                south: -95823,
+                east: -64431,
+                north: -66735,
+            ),
+        ),
+        (
+            id: (
+                east: -2,
+                north: -4,
+            ),
+            track: (
+                west: -70775,
+                south: -115061,
+                east: -47889,
+                north: -86718,
+            ),
+            scenery: (
+                west: -63831,
+                south: -106720,
+                east: -51891,
+                north: -98356,
+            ),
+        ),
+        (
+            id: (
+                east: -2,
+                north: -3,
+            ),
+            track: None,
+            scenery: (
+                west: -61771,
+                south: -64178,
+                east: -61770,
+                north: -64177,
+            ),
+        ),
+        (
+            id: (
+                east: -2,
+                north: -2,
+            ),
+            track: (
+                west: -67938,
+                south: -68753,
+                east: -57310,
+                north: -31217,
+            ),
+            scenery: (
+                west: -61478,
+                south: -62879,
+                east: -57821,
+                north: -32401,
+            ),
+        ),
+        (
+            id: (
+                east: -2,
+                north: -1,
+            ),
+            track: (
+                west: -62421,
+                south: -40509,
+                east: -26654,
+                north: -13524,
+            ),
+            scenery: (
+                west: -61745,
+                south: -31713,
+                east: -43071,
+                north: -13023,
+            ),
+        ),
+        (
+            id: (
+                east: -1,
+                north: -1,
+            ),
+            track: (
+                west: -40938,
+                south: -16585,
+                east: -965,
+                north: -4251,
+            ),
+            scenery: (
+                west: -26432,
+                south: -15986,
+                east: -24,
+                north: -3094,
+            ),
+        ),
+        (
+            id: (
+                east: 0,
+                north: -1,
+            ),
+            track: (
+                west: -1038,
+                south: -4289,
+                east: 694,
+                north: -1927,
+            ),
+            scenery: (
+                west: 4,
+                south: -3440,
+                east: 1241,
+                north: -230,
+            ),
+        ),
+        (
+            id: (
+                east: 0,
+                north: 0,
+            ),
+            track: (
+                west: 673,
+                south: -2023,
+                east: 38496,
+                north: 31364,
+            ),
+            scenery: (
+                west: 1472,
+                south: 199,
+                east: 30726,
+                north: 24733,
+            ),
+        ),
+        (
+            id: (
+                east: 1,
+                north: 0,
+            ),
+            track: (
+                west: 31402,
+                south: 24762,
+                east: 45976,
+                north: 38889,
+            ),
+            scenery: (
+                west: 32684,
+                south: 27159,
+                east: 37773,
+                north: 31204,
+            ),
+        ),
+        (
+            id: (
+                east: 1,
+                north: 1,
+            ),
+            track: (
+                west: 40185,
+                south: 31937,
+                east: 69863,
+                north: 43324,
+            ),
+            scenery: (
+                west: 44539,
+                south: 36647,
+                east: 63935,
+                north: 43320,
+            ),
+        ),
+        (
+            id: (
+                east: 2,
+                north: 1,
+            ),
+            track: (
+                west: 61519,
+                south: 36777,
+                east: 85861,
+                north: 54565,
+            ),
+            scenery: (
+                west: 65394,
+                south: 37521,
+                east: 85837,
+                north: 54523,
+            ),
+        ),
+    ],
+)

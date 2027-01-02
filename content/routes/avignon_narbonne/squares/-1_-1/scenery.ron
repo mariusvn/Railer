@@ -1,0 +1,338 @@
+(
+    version: 1,
+    earthworks: (
+        slope_degrees: 34.0,
+        shoulder: 1.2,
+        ballast: 0.35,
+    ),
+    objects: [
+        (
+            id: 34920,
+            model: "structures/sete_station",
+            position: (-4326.12, -5259.66),
+            height: Absolute(
+                metres: 3.63,
+            ),
+            heading_degrees: 164.9,
+            is_always_shown: false,
+        ),
+        (
+            id: 34921,
+            model: "structures/sete_train_shed",
+            position: (-4331.79, -5238.62),
+            height: Absolute(
+                metres: 3.63,
+            ),
+            heading_degrees: 164.9,
+            is_always_shown: false,
+        ),
+        (
+            id: 34922,
+            model: "structures/sete_footbridge",
+            position: (-4389.05, -5233.9),
+            height: Absolute(
+                metres: 3.64,
+            ),
+            heading_degrees: 164.9,
+            is_always_shown: false,
+        ),
+        (
+            id: 34923,
+            model: "structures/foch_bridge",
+            position: (-4675.21, -5305.33),
+            height: Absolute(
+                metres: 3.6,
+            ),
+            heading_degrees: 168.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37088,
+            model: "structures/d600_road_bridge",
+            position: (-2044.35, -4612.38),
+            height: Absolute(
+                metres: 4.06,
+            ),
+            heading_degrees: 344.9,
+            is_always_shown: false,
+        ),
+        (
+            id: 37089,
+            model: "structures/d2_road_bridge",
+            position: (-4615.29, -5295.52),
+            height: Absolute(
+                metres: 3.66,
+            ),
+            heading_degrees: 348.8,
+            is_always_shown: false,
+        ),
+        (
+            id: 37098,
+            model: "structures/peyrade_canal_rail_bridge",
+            position: (-2167.92, -4645.75),
+            height: Absolute(
+                metres: 4.34,
+            ),
+            heading_degrees: 344.9,
+            is_always_shown: false,
+        ),
+        (
+            id: 37100,
+            model: "structures/sadi_carnot_bridge",
+            position: (-4642.95, -5355.59),
+            height: Absolute(
+                metres: 0.0,
+            ),
+            heading_degrees: 148.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 37103,
+            model: "structures/waste_to_energy_plant",
+            position: (-2486.34, -4599.26),
+            height: Absolute(
+                metres: 2.3,
+            ),
+            heading_degrees: 166.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 37104,
+            model: "structures/grain_silo",
+            position: (-2245.09, -5616.09),
+            height: Absolute(
+                metres: 2.1,
+            ),
+            heading_degrees: 56.1,
+            is_always_shown: false,
+        ),
+        (
+            id: 37105,
+            model: "structures/port_crane",
+            position: (-2307.43, -5655.48),
+            height: Absolute(
+                metres: 1.9,
+            ),
+            heading_degrees: 236.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37106,
+            model: "structures/port_crane",
+            position: (-2323.57, -5670.32),
+            height: Absolute(
+                metres: 1.9,
+            ),
+            heading_degrees: 242.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37107,
+            model: "structures/port_crane",
+            position: (-2353.71, -5687.03),
+            height: Absolute(
+                metres: 1.9,
+            ),
+            heading_degrees: 210.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37119,
+            model: "structures/open_82m_oil_tank",
+            position: (-84.3, -3542.56),
+            height: Absolute(
+                metres: 1.5,
+            ),
+            heading_degrees: 59.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37122,
+            model: "structures/open_70m_oil_tank",
+            position: (-112.67, -3177.1),
+            height: Absolute(
+                metres: 1.5,
+            ),
+            heading_degrees: 200.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37123,
+            model: "structures/open_82m_oil_tank",
+            position: (-38.53, -3306.35),
+            height: Absolute(
+                metres: 1.5,
+            ),
+            heading_degrees: 247.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37124,
+            model: "structures/open_82m_oil_tank",
+            position: (-161.16, -3420.38),
+            height: Absolute(
+                metres: 1.5,
+            ),
+            heading_degrees: 294.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37125,
+            model: "structures/open_70m_oil_tank",
+            position: (-311.92, -3365.57),
+            height: Absolute(
+                metres: 1.5,
+            ),
+            heading_degrees: 341.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37132,
+            model: "structures/open_70m_oil_tank",
+            position: (-24.72, -3094.17),
+            height: Absolute(
+                metres: 1.5,
+            ),
+            heading_degrees: 310.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 37133,
+            model: "structures/dome_71m_oil_tank",
+            position: (-219.56, -3281.44),
+            height: Absolute(
+                metres: 1.5,
+            ),
+            heading_degrees: 357.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 398872,
+            model: "structures/herault_rail_bridge",
+            position: (-22480.44, -15701.12),
+            height: Absolute(
+                metres: 6.53,
+            ),
+            heading_degrees: 170.2,
+            is_always_shown: false,
+        ),
+        (
+            id: 398937,
+            model: "structures/marseillan_plage_station",
+            position: (-17395.47, -15742.62),
+            height: Absolute(
+                metres: 3.58,
+            ),
+            heading_degrees: 327.3,
+            is_always_shown: false,
+        ),
+        (
+            id: 398938,
+            model: "structures/agde_station",
+            position: (-23022.88, -15816.17),
+            height: Absolute(
+                metres: 5.56,
+            ),
+            heading_degrees: 350.3,
+            is_always_shown: false,
+        ),
+        (
+            id: 398939,
+            model: "structures/vias_station",
+            position: (-26335.4, -15985.39),
+            height: Absolute(
+                metres: 8.38,
+            ),
+            heading_degrees: 2.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 398957,
+            model: "structures/saint_clair_summit",
+            position: (-5299.05, -6412.51),
+            height: Absolute(
+                metres: 175.5,
+            ),
+            heading_degrees: 236.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 399051,
+            model: "structures/saint_aunes_shelter",
+            position: (-17406.33, -15744.92),
+            height: Absolute(
+                metres: 3.58,
+            ),
+            heading_degrees: 326.2,
+            is_always_shown: false,
+        ),
+        (
+            id: 399052,
+            model: "structures/saint_aunes_shelter",
+            position: (-17414.53, -15736.48),
+            height: Absolute(
+                metres: 3.68,
+            ),
+            heading_degrees: 146.2,
+            is_always_shown: false,
+        ),
+        (
+            id: 399053,
+            model: "structures/saint_aunes_shelter",
+            position: (-26431.65, -15971.84),
+            height: Absolute(
+                metres: 8.45,
+            ),
+            heading_degrees: 4.7,
+            is_always_shown: false,
+        ),
+        (
+            id: 399061,
+            model: "structures/pn64_level_crossing",
+            position: (-7380.48, -6366.56),
+            height: Absolute(
+                metres: 4.61,
+            ),
+            heading_degrees: 117.2,
+            is_always_shown: false,
+        ),
+        (
+            id: 399063,
+            model: "structures/pn64_level_crossing",
+            position: (-7739.69, -7065.37),
+            height: Absolute(
+                metres: 2.74,
+            ),
+            heading_degrees: 117.2,
+            is_always_shown: false,
+        ),
+        (
+            id: 399066,
+            model: "structures/pn64_level_crossing",
+            position: (-14158.94, -13179.74),
+            height: Absolute(
+                metres: 2.48,
+            ),
+            heading_degrees: 133.7,
+            is_always_shown: false,
+        ),
+        (
+            id: 399067,
+            model: "structures/pn64_level_crossing",
+            position: (-9635.01, -9139.47),
+            height: Absolute(
+                metres: 2.33,
+            ),
+            heading_degrees: 139.6,
+            is_always_shown: false,
+        ),
+    ],
+    buildings: [],
+    imported_buildings: None,
+    deleted_features: [],
+    vegetation: [],
+    imported_vegetation: None,
+    catenary: [],
+    terrain_layers: [],
+    terrain_groups: [],
+)

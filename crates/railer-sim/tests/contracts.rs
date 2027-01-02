@@ -5,6 +5,7 @@ use std::path::{Path as FilePath, PathBuf};
 use railer_sim::contracts::{ContractBook, ContractId, ContractKind, usual_tracks};
 use railer_sim::economy;
 use railer_sim::format::read_file;
+use railer_sim::format::route_files::read_track;
 use railer_sim::format::track::{SegmentId, TrackFile};
 use railer_sim::format::vehicle::{VehicleFile, WagonLoad};
 use railer_sim::format::yard::{Siding, YardFile};
@@ -62,7 +63,7 @@ impl Game {
     }
 
     fn coupled_with(goods: Option<Goods>, stays_in_the_yard: bool) -> Self {
-        let track_file: TrackFile = read_file(&content("routes/test_yard/track.ron")).unwrap();
+        let track_file: TrackFile = read_track(&content("routes/test_yard")).unwrap();
         let mut world = World::new(Track::new(&track_file).unwrap());
         let mut yard: YardFile = read_file(&content("routes/test_yard/yard.ron")).unwrap();
         if !stays_in_the_yard {
@@ -194,7 +195,7 @@ fn each_cause_damages_the_load_and_pay_keeps_a_tenth() {
     assert!((game.condition() - 0.80).abs() < 1e-9);
 
     // Too fast in a curve: charged once for the whole curve.
-    let track_file: TrackFile = read_file(&content("routes/test_yard/track.ron")).unwrap();
+    let track_file: TrackFile = read_track(&content("routes/test_yard")).unwrap();
     let (segment, middle, curvature) = track_file
         .segments
         .iter()
@@ -292,7 +293,7 @@ fn goods_have_one_weakness_and_change_where_they_arrive() {
 
 #[test]
 fn a_loaded_wagon_brakes_harder() {
-    let track_file: TrackFile = read_file(&content("routes/test_yard/track.ron")).unwrap();
+    let track_file: TrackFile = read_track(&content("routes/test_yard")).unwrap();
     let mut world = World::new(Track::new(&track_file).unwrap());
     let empty = vehicle("eaos_wagon");
     let mut loaded = empty.clone();
@@ -316,7 +317,7 @@ fn a_loaded_wagon_brakes_harder() {
 /// Who respects the limits never damages anything in a curve.
 #[test]
 fn no_curve_of_the_line_damages_at_its_speed_limit() {
-    let track_file: TrackFile = read_file(&content("routes/avignon_narbonne/track.ron")).unwrap();
+    let track_file: TrackFile = read_track(&content("routes/avignon_narbonne")).unwrap();
     let track = Track::new(&track_file).unwrap();
     let mut too_sharp = Vec::new();
     for limit in &track_file.speed_limits {
@@ -339,7 +340,7 @@ fn no_curve_of_the_line_damages_at_its_speed_limit() {
 
 #[test]
 fn a_passenger_contract_tells_the_usual_tracks() {
-    let track_file: TrackFile = read_file(&content("routes/avignon_narbonne/track.ron")).unwrap();
+    let track_file: TrackFile = read_track(&content("routes/avignon_narbonne")).unwrap();
     let track = Track::new(&track_file).unwrap();
     let mut stations: Vec<String> = ["Montpellier Saint-Roch", "Baillargues", "Lunel", "Nîmes"]
         .map(str::to_owned)

@@ -2,13 +2,14 @@
 //!
 //! Positions are `[east, north]` in route coordinates. Outlines do not repeat their first point.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::{Context, ensure};
 use serde::{Deserialize, Serialize};
 
 use super::shared_list::SharedList;
+use super::squares::SquareId;
 use super::structure::{GENERATED_FOLDER, Structure};
 use super::terrain_layers::{TerrainGroup, TerrainLayer, validate_groups};
 use super::track::{SegmentId, TrackFile};
@@ -52,6 +53,10 @@ pub struct SceneryFile {
     pub terrain_layers: Vec<Arc<TerrainLayer>>,
     #[serde(default)]
     pub terrain_groups: Vec<TerrainGroup>,
+    /// What could not be read of the content packs of the squares, in the order of
+    /// `imported_scenery::PACK_FILES`. Each square keeps it in its own file.
+    #[serde(skip)]
+    pub missing_imports: BTreeMap<SquareId, [Option<ImportedFile>; 2]>,
 }
 
 /// A file of the content pack that goes with a scenery.

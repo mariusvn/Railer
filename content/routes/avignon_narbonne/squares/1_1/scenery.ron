@@ -1,0 +1,788 @@
+(
+    version: 1,
+    earthworks: (
+        slope_degrees: 34.0,
+        shoulder: 1.2,
+        ballast: 0.35,
+    ),
+    objects: [
+        (
+            id: 398891,
+            model: "structures/pont_du_gard_high_speed_bridge",
+            position: (60945.46, 39930.92),
+            height: Absolute(
+                metres: 60.41,
+            ),
+            heading_degrees: 35.6,
+            is_always_shown: false,
+        ),
+        (
+            id: 398952,
+            model: "structures/milhaud_station",
+            position: (44539.4, 36647.6),
+            height: Absolute(
+                metres: 32.23,
+            ),
+            heading_degrees: 316.2,
+            is_always_shown: false,
+        ),
+        (
+            id: 398953,
+            model: "structures/saint_cesaire_station",
+            position: (46483.2, 39450.6),
+            height: Absolute(
+                metres: 38.91,
+            ),
+            heading_degrees: 142.6,
+            is_always_shown: false,
+        ),
+        (
+            id: 398963,
+            model: "structures/jonquieres_station",
+            position: (62976.6, 37730.92),
+            height: Absolute(
+                metres: 60.1,
+            ),
+            heading_degrees: 49.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 398964,
+            model: "structures/jonquieres_goods_shed",
+            position: (62991.31, 37741.87),
+            height: Absolute(
+                metres: 60.1,
+            ),
+            heading_degrees: 227.6,
+            is_always_shown: false,
+        ),
+        (
+            id: 398967,
+            model: "structures/pont_du_gard_station",
+            position: (60909.89, 39940.56),
+            height: Absolute(
+                metres: 60.96,
+            ),
+            heading_degrees: 35.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 398968,
+            model: "structures/pont_du_gard_footbridge",
+            position: (60913.96, 39937.72),
+            height: Absolute(
+                metres: 60.96,
+            ),
+            heading_degrees: 35.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 399005,
+            model: "structures/nimes_station_front",
+            position: (49562.6, 41567.7),
+            height: Absolute(
+                metres: 46.18,
+            ),
+            heading_degrees: 310.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 399006,
+            model: "structures/nimes_train_shed",
+            position: (49562.6, 41567.7),
+            height: Absolute(
+                metres: 46.18,
+            ),
+            heading_degrees: 310.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 399007,
+            model: "structures/nimes_canopy_nimes_end",
+            position: (49562.6, 41567.7),
+            height: Absolute(
+                metres: 46.18,
+            ),
+            heading_degrees: 310.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 399008,
+            model: "structures/nimes_canopy_montpellier_end",
+            position: (49562.6, 41567.7),
+            height: Absolute(
+                metres: 46.18,
+            ),
+            heading_degrees: 310.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 399009,
+            model: "structures/nimes_island_building_nimes_end",
+            position: (49562.6, 41567.7),
+            height: Absolute(
+                metres: 46.18,
+            ),
+            heading_degrees: 310.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 399010,
+            model: "structures/nimes_island_building_montpellier_end",
+            position: (49562.6, 41567.7),
+            height: Absolute(
+                metres: 46.18,
+            ),
+            heading_degrees: 310.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 399011,
+            model: "structures/nimes_station_viaduct_town",
+            position: (49508.1, 41522.97),
+            height: Absolute(
+                metres: 46.18,
+            ),
+            heading_degrees: 310.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 399012,
+            model: "structures/nimes_station_viaduct_town",
+            position: (49482.06, 41491.94),
+            height: Absolute(
+                metres: 46.18,
+            ),
+            heading_degrees: 310.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 399013,
+            model: "structures/nimes_station_viaduct_town",
+            position: (49456.03, 41460.92),
+            height: Absolute(
+                metres: 46.14,
+            ),
+            heading_degrees: 310.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 399014,
+            model: "structures/nimes_station_viaduct_town",
+            position: (49430.0, 41429.89),
+            height: Absolute(
+                metres: 46.1,
+            ),
+            heading_degrees: 310.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 399015,
+            model: "structures/nimes_station_viaduct_town",
+            position: (49403.96, 41398.87),
+            height: Absolute(
+                metres: 46.12,
+            ),
+            heading_degrees: 310.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 399016,
+            model: "structures/nimes_station_viaduct_town",
+            position: (49599.76, 41632.21),
+            height: Absolute(
+                metres: 46.19,
+            ),
+            heading_degrees: 310.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 399017,
+            model: "structures/nimes_station_viaduct_town",
+            position: (49625.79, 41663.23),
+            height: Absolute(
+                metres: 46.21,
+            ),
+            heading_degrees: 310.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 399018,
+            model: "structures/nimes_station_viaduct_town",
+            position: (49651.82, 41694.26),
+            height: Absolute(
+                metres: 46.25,
+            ),
+            heading_degrees: 310.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 399019,
+            model: "structures/nimes_station_viaduct_town",
+            position: (49677.86, 41725.28),
+            height: Absolute(
+                metres: 46.29,
+            ),
+            heading_degrees: 310.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 399020,
+            model: "structures/nimes_station_viaduct_square",
+            position: (49625.75, 41586.18),
+            height: Absolute(
+                metres: 46.19,
+            ),
+            heading_degrees: 130.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 399021,
+            model: "structures/nimes_station_viaduct_square",
+            position: (49599.72, 41555.15),
+            height: Absolute(
+                metres: 46.18,
+            ),
+            heading_degrees: 130.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 399022,
+            model: "structures/nimes_station_viaduct_square",
+            position: (49573.69, 41524.13),
+            height: Absolute(
+                metres: 46.17,
+            ),
+            heading_degrees: 130.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 399023,
+            model: "structures/nimes_station_viaduct_square",
+            position: (49547.65, 41493.1),
+            height: Absolute(
+                metres: 46.18,
+            ),
+            heading_degrees: 130.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 399056,
+            model: "structures/pn64_level_crossing",
+            position: (58682.26, 40955.84),
+            height: Absolute(
+                metres: 55.42,
+            ),
+            heading_degrees: 21.7,
+            is_always_shown: false,
+        ),
+        (
+            id: 399059,
+            model: "structures/pn64_level_crossing",
+            position: (63057.44, 37649.79),
+            height: Absolute(
+                metres: 59.94,
+            ),
+            heading_degrees: 49.2,
+            is_always_shown: false,
+        ),
+        (
+            id: 399060,
+            model: "structures/pn64_level_crossing",
+            position: (56111.15, 41977.29),
+            height: Absolute(
+                metres: 46.73,
+            ),
+            heading_degrees: 21.7,
+            is_always_shown: false,
+        ),
+        (
+            id: 399070,
+            model: "structures/nimes_viaduct_closed",
+            position: (49348.19, 41330.06),
+            height: Absolute(
+                metres: 45.87,
+            ),
+            heading_degrees: 313.6,
+            is_always_shown: false,
+        ),
+        (
+            id: 399071,
+            model: "structures/nimes_viaduct_closed",
+            position: (49310.9, 41293.89),
+            height: Absolute(
+                metres: 45.77,
+            ),
+            heading_degrees: 317.8,
+            is_always_shown: false,
+        ),
+        (
+            id: 399072,
+            model: "structures/nimes_viaduct_open",
+            position: (49280.88, 41267.59),
+            height: Absolute(
+                metres: 45.69,
+            ),
+            heading_degrees: 319.6,
+            is_always_shown: false,
+        ),
+        (
+            id: 399073,
+            model: "structures/nimes_viaduct_closed",
+            position: (49250.45, 41242.21),
+            height: Absolute(
+                metres: 45.63,
+            ),
+            heading_degrees: 320.5,
+            is_always_shown: false,
+        ),
+        (
+            id: 399074,
+            model: "structures/nimes_viaduct_closed",
+            position: (49219.57, 41216.8),
+            height: Absolute(
+                metres: 45.6,
+            ),
+            heading_degrees: 320.6,
+            is_always_shown: false,
+        ),
+        (
+            id: 399075,
+            model: "structures/nimes_viaduct_open",
+            position: (49188.68, 41191.38),
+            height: Absolute(
+                metres: 45.57,
+            ),
+            heading_degrees: 320.6,
+            is_always_shown: false,
+        ),
+        (
+            id: 399076,
+            model: "structures/nimes_viaduct_closed",
+            position: (49157.79, 41165.97),
+            height: Absolute(
+                metres: 45.52,
+            ),
+            heading_degrees: 320.6,
+            is_always_shown: false,
+        ),
+        (
+            id: 399077,
+            model: "structures/nimes_viaduct_closed",
+            position: (49123.82, 41138.01),
+            height: Absolute(
+                metres: 45.43,
+            ),
+            heading_degrees: 320.6,
+            is_always_shown: false,
+        ),
+        (
+            id: 399078,
+            model: "structures/nimes_viaduct_open",
+            position: (49092.93, 41112.59),
+            height: Absolute(
+                metres: 45.34,
+            ),
+            heading_degrees: 320.6,
+            is_always_shown: false,
+        ),
+        (
+            id: 399079,
+            model: "structures/nimes_viaduct_closed",
+            position: (49062.04, 41087.18),
+            height: Absolute(
+                metres: 45.26,
+            ),
+            heading_degrees: 320.6,
+            is_always_shown: false,
+        ),
+        (
+            id: 399080,
+            model: "structures/nimes_viaduct_closed",
+            position: (49743.58, 41786.38),
+            height: Absolute(
+                metres: 46.52,
+            ),
+            heading_degrees: 310.2,
+            is_always_shown: false,
+        ),
+        (
+            id: 399081,
+            model: "structures/nimes_viaduct_open",
+            position: (49769.4, 41816.92),
+            height: Absolute(
+                metres: 46.64,
+            ),
+            heading_degrees: 310.2,
+            is_always_shown: false,
+        ),
+        (
+            id: 399082,
+            model: "structures/nimes_viaduct_closed",
+            position: (49797.81, 41850.53),
+            height: Absolute(
+                metres: 46.8,
+            ),
+            heading_degrees: 310.2,
+            is_always_shown: false,
+        ),
+        (
+            id: 399083,
+            model: "structures/nimes_viaduct_closed",
+            position: (49823.63, 41881.07),
+            height: Absolute(
+                metres: 46.95,
+            ),
+            heading_degrees: 310.2,
+            is_always_shown: false,
+        ),
+        (
+            id: 399084,
+            model: "structures/nimes_viaduct_open",
+            position: (49849.46, 41911.62),
+            height: Absolute(
+                metres: 47.11,
+            ),
+            heading_degrees: 310.2,
+            is_always_shown: false,
+        ),
+        (
+            id: 399085,
+            model: "structures/nimes_viaduct_closed",
+            position: (49875.28, 41942.16),
+            height: Absolute(
+                metres: 47.28,
+            ),
+            heading_degrees: 310.2,
+            is_always_shown: false,
+        ),
+        (
+            id: 399086,
+            model: "structures/nimes_viaduct_closed",
+            position: (49901.11, 41972.71),
+            height: Absolute(
+                metres: 47.46,
+            ),
+            heading_degrees: 310.2,
+            is_always_shown: false,
+        ),
+        (
+            id: 399087,
+            model: "structures/nimes_viaduct_open",
+            position: (49926.93, 42003.26),
+            height: Absolute(
+                metres: 47.65,
+            ),
+            heading_degrees: 310.2,
+            is_always_shown: false,
+        ),
+        (
+            id: 399088,
+            model: "structures/nimes_viaduct_closed",
+            position: (49952.55, 42033.98),
+            height: Absolute(
+                metres: 47.81,
+            ),
+            heading_degrees: 309.3,
+            is_always_shown: false,
+        ),
+        (
+            id: 399089,
+            model: "structures/nimes_viaduct_closed",
+            position: (49977.36, 42065.35),
+            height: Absolute(
+                metres: 47.97,
+            ),
+            heading_degrees: 307.2,
+            is_always_shown: false,
+        ),
+        (
+            id: 399090,
+            model: "structures/nimes_viaduct_open",
+            position: (50008.98, 42109.46),
+            height: Absolute(
+                metres: 48.17,
+            ),
+            heading_degrees: 304.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 399091,
+            model: "structures/nimes_viaduct_closed",
+            position: (50018.51, 42123.83),
+            height: Absolute(
+                metres: 48.23,
+            ),
+            heading_degrees: 303.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 399092,
+            model: "structures/nimes_viaduct_closed",
+            position: (50045.68, 42168.16),
+            height: Absolute(
+                metres: 48.37,
+            ),
+            heading_degrees: 300.0,
+            is_always_shown: false,
+        ),
+        (
+            id: 399093,
+            model: "structures/nimes_viaduct_open",
+            position: (50064.95, 42203.2),
+            height: Absolute(
+                metres: 48.46,
+            ),
+            heading_degrees: 297.6,
+            is_always_shown: false,
+        ),
+        (
+            id: 399094,
+            model: "structures/nimes_viaduct_closed",
+            position: (50082.77, 42239.01),
+            height: Absolute(
+                metres: 48.54,
+            ),
+            heading_degrees: 295.3,
+            is_always_shown: false,
+        ),
+        (
+            id: 399095,
+            model: "structures/kp_25_98_rail_bridge",
+            position: (50190.36, 42527.27),
+            height: Absolute(
+                metres: 50.21,
+            ),
+            heading_degrees: 293.3,
+            is_always_shown: false,
+        ),
+        (
+            id: 399096,
+            model: "structures/kp_24_77_rail_bridge",
+            position: (51161.11, 43183.62),
+            height: Absolute(
+                metres: 51.74,
+            ),
+            heading_degrees: 344.4,
+            is_always_shown: false,
+        ),
+        (
+            id: 399097,
+            model: "structures/kp_24_46_rail_bridge",
+            position: (51450.94, 43256.33),
+            height: Absolute(
+                metres: 51.65,
+            ),
+            heading_degrees: 349.1,
+            is_always_shown: false,
+        ),
+        (
+            id: 399098,
+            model: "structures/kp_21_55_rail_bridge",
+            position: (54261.97, 42713.93),
+            height: Absolute(
+                metres: 44.47,
+            ),
+            heading_degrees: 21.7,
+            is_always_shown: false,
+        ),
+        (
+            id: 399099,
+            model: "structures/kp_21_27_rail_bridge",
+            position: (54521.87, 42610.67),
+            height: Absolute(
+                metres: 44.37,
+            ),
+            heading_degrees: 21.7,
+            is_always_shown: false,
+        ),
+        (
+            id: 399100,
+            model: "structures/kp_21_02_rail_bridge",
+            position: (54760.89, 42515.72),
+            height: Absolute(
+                metres: 44.28,
+            ),
+            heading_degrees: 21.7,
+            is_always_shown: false,
+        ),
+        (
+            id: 399101,
+            model: "structures/vistre_rail_bridge",
+            position: (55024.07, 42411.16),
+            height: Absolute(
+                metres: 44.18,
+            ),
+            heading_degrees: 21.7,
+            is_always_shown: false,
+        ),
+        (
+            id: 399102,
+            model: "structures/kp_20_28_rail_bridge",
+            position: (55443.77, 42244.42),
+            height: Absolute(
+                metres: 44.23,
+            ),
+            heading_degrees: 21.7,
+            is_always_shown: false,
+        ),
+        (
+            id: 399103,
+            model: "structures/kp_17_29_rail_bridge",
+            position: (58221.03, 41141.08),
+            height: Absolute(
+                metres: 54.29,
+            ),
+            heading_degrees: 21.7,
+            is_always_shown: false,
+        ),
+        (
+            id: 399104,
+            model: "structures/kp_16_44_rail_bridge",
+            position: (59011.95, 40826.87),
+            height: Absolute(
+                metres: 56.48,
+            ),
+            heading_degrees: 21.7,
+            is_always_shown: false,
+        ),
+        (
+            id: 399105,
+            model: "structures/kp_13_23_rail_bridge",
+            position: (61727.72, 39195.76),
+            height: Absolute(
+                metres: 60.47,
+            ),
+            heading_degrees: 49.2,
+            is_always_shown: false,
+        ),
+        (
+            id: 399106,
+            model: "structures/kp_12_47_rail_bridge",
+            position: (62224.94, 38618.95),
+            height: Absolute(
+                metres: 60.52,
+            ),
+            heading_degrees: 49.2,
+            is_always_shown: false,
+        ),
+        (
+            id: 399161,
+            model: "structures/nimes_yard_flyover",
+            position: (50455.08, 42891.07),
+            height: Absolute(
+                metres: 51.64,
+            ),
+            heading_degrees: 319.2,
+            is_always_shown: false,
+        ),
+        (
+            id: 399162,
+            model: "structures/justice_road_bridge",
+            position: (52130.97, 43319.63),
+            height: Absolute(
+                metres: 48.73,
+            ),
+            heading_degrees: 4.3,
+            is_always_shown: false,
+        ),
+        (
+            id: 399163,
+            model: "structures/a9_nimes_motorway_bridge",
+            position: (53608.97, 42969.88),
+            height: Absolute(
+                metres: 46.26,
+            ),
+            heading_degrees: 12.4,
+            is_always_shown: false,
+        ),
+        (
+            id: 399164,
+            model: "structures/mas_du_sorbier_road_bridge",
+            position: (53630.89, 42963.67),
+            height: Absolute(
+                metres: 46.19,
+            ),
+            heading_degrees: 18.8,
+            is_always_shown: false,
+        ),
+        (
+            id: 399165,
+            model: "structures/kp_20_82_road_bridge",
+            position: (54951.93, 42439.82),
+            height: Absolute(
+                metres: 44.21,
+            ),
+            heading_degrees: 21.7,
+            is_always_shown: false,
+        ),
+        (
+            id: 399166,
+            model: "structures/kp_17_68_road_bridge",
+            position: (57869.84, 41280.6),
+            height: Absolute(
+                metres: 52.78,
+            ),
+            heading_degrees: 21.7,
+            is_always_shown: false,
+        ),
+        (
+            id: 399167,
+            model: "structures/kp_17_64_road_bridge",
+            position: (57904.01, 41267.03),
+            height: Absolute(
+                metres: 52.9,
+            ),
+            heading_degrees: 21.7,
+            is_always_shown: false,
+        ),
+        (
+            id: 399168,
+            model: "structures/bellegarde_road_bridge",
+            position: (59811.14, 40509.36),
+            height: Absolute(
+                metres: 59.1,
+            ),
+            heading_degrees: 21.7,
+            is_always_shown: false,
+        ),
+        (
+            id: 399169,
+            model: "structures/saint_gervasy_rail_flyover",
+            position: (60531.92, 40190.85),
+            height: Absolute(
+                metres: 60.39,
+            ),
+            heading_degrees: 28.7,
+            is_always_shown: false,
+        ),
+        (
+            id: 399170,
+            model: "structures/pont_du_gard_access_road_bridge",
+            position: (60652.96, 40121.93),
+            height: Absolute(
+                metres: 60.39,
+            ),
+            heading_degrees: 30.6,
+            is_always_shown: false,
+        ),
+        (
+            id: 399171,
+            model: "structures/kp_9_99_road_bridge",
+            position: (63934.84, 36833.56),
+            height: Absolute(
+                metres: 60.01,
+            ),
+            heading_degrees: 19.8,
+            is_always_shown: false,
+        ),
+    ],
+    buildings: [],
+    imported_buildings: None,
+    deleted_features: [],
+    vegetation: [],
+    imported_vegetation: None,
+    catenary: [],
+    terrain_layers: [],
+    terrain_groups: [],
+)

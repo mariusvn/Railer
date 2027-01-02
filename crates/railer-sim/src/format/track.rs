@@ -441,6 +441,21 @@ fn ensure_section(
     Ok(())
 }
 
+impl TrackFile {
+    pub fn empty() -> Self {
+        Self {
+            version: Self::VERSION,
+            segments: Vec::new(),
+            nodes: Vec::new(),
+            speed_limits: Vec::new(),
+            platforms: Vec::new(),
+            structures: Vec::new(),
+            signals: Vec::new(),
+            signs: Vec::new(),
+        }
+    }
+}
+
 impl ContentFile for TrackFile {
     const VERSION: u32 = 1;
 

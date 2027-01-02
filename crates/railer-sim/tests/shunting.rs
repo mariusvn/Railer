@@ -5,6 +5,7 @@ use std::path::{Path as FilePath, PathBuf};
 use glam::DVec3;
 use railer_sim::ai_driver::AiDriver;
 use railer_sim::format::read_file;
+use railer_sim::format::route_files::read_track;
 use railer_sim::format::track::SegmentId;
 use railer_sim::format::vehicle::VehicleFile;
 use railer_sim::format::yard::{Siding, YardFile};
@@ -266,7 +267,7 @@ fn assert_stands_on(world: &World, id: TrainId, place: &ShuntingPlace) {
 fn a_locomotive_takes_wagons_out_of_the_depot_and_leaves_them() {
     let mut book = MissionBook::default();
     let route = "routes/test_yard";
-    let track_file = read_file(&content(&format!("{route}/track.ron"))).unwrap();
+    let track_file = read_track(&content(route)).unwrap();
     let rules = read_file(&content("signalling/france.ron")).unwrap();
     let mut world = World::with_signalling(Track::new(&track_file).unwrap(), rules);
     let yard: YardFile = read_file(&content(&format!("{route}/yard.ron"))).unwrap();
@@ -351,7 +352,7 @@ fn a_locomotive_takes_wagons_out_of_the_depot_and_leaves_them() {
 fn shunting_goes_before_a_train_due_later() {
     let mut book = MissionBook::default();
     let route = "routes/avignon_narbonne";
-    let track_file = read_file(&content(&format!("{route}/track.ron"))).unwrap();
+    let track_file = read_track(&content(route)).unwrap();
     let rules = read_file(&content("signalling/france.ron")).unwrap();
     let mut world = World::with_signalling(Track::new(&track_file).unwrap(), rules);
     let yard: YardFile = read_file(&content(&format!("{route}/yard.ron"))).unwrap();

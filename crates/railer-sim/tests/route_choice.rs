@@ -3,6 +3,7 @@
 use std::path::{Path as FilePath, PathBuf};
 
 use railer_sim::format::read_file;
+use railer_sim::format::route_files::read_track;
 use railer_sim::format::track::SegmentId;
 use railer_sim::format::vehicle::VehicleFile;
 use railer_sim::format::yard::{Siding, YardFile};
@@ -28,7 +29,7 @@ fn vehicle(name: &str) -> VehicleFile {
 }
 
 fn world_of(route: &str) -> (World, YardFile) {
-    let track = read_file(&content(&format!("routes/{route}/track.ron"))).unwrap();
+    let track = read_track(&content(&format!("routes/{route}"))).unwrap();
     let rules = read_file(&content("signalling/france.ron")).unwrap();
     let world = World::with_signalling(Track::new(&track).unwrap(), rules);
     let yard = read_file(&content(&format!("routes/{route}/yard.ron"))).unwrap();

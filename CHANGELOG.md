@@ -39,6 +39,7 @@ Companies and saves of 0.1.0 cannot be read.
 - BB 63500: the direct brake keys move its power lever, which works that brake beyond its zero, as on the real one.
 - Driving display: one bar for the traction and one for each brake, with the notches of the trains that have them, the chosen speed, the heat of the resistors and the speed of the diesel engine.
 - The yard of the Prés-d'Arènes, in Montpellier, is joined to the line.
+- A long route is cut into squares on the disk, the first step towards a network. The editor only writes the files that changed.
 
 ## 0.1.0 - 2026-12-31
 

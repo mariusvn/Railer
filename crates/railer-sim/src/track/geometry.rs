@@ -112,7 +112,7 @@ pub struct SegmentGeometry {
 }
 
 impl SegmentGeometry {
-    pub(super) fn new(segment: &Segment) -> Self {
+    pub(crate) fn new(segment: &Segment) -> Self {
         let mut position = DVec2::new(segment.start.east, segment.start.north);
         let mut heading = segment.start.heading_degrees.to_radians();
         let mut start_distance = 0.0;

@@ -197,9 +197,27 @@ Beside the career, it keeps what exists: traffic, timetables, dispatcher, automa
 - **Loading**: contracts where wagons are to be filled or emptied. Goods chosen by the site. **Licences**. A time for passengers.
 - **Yards**, real then invented, drawn by the user in the editor.
 - **Company**: maintenance, fuel, employees.
-- **Network**: several lines that meet. The track will have to be loaded by areas.
+- **Lines that meet**, once the [network](#network) is there to hold them.
 
 On request, beside the career: external mods and ECS (after 1.0), multiplayer, VR, replay, rack railways, ETCS, ray tracing, DLSS. An option that divides the resolution of the textures by two, only if the game ever needs more than 8 GB of graphics memory (5.5 GB measured on 2026-12-30).
+
+## Network
+
+Decided with the user on 2027-01-02: **the game will hold a network, not one line**. It only reads a large area around the player, never the other end of the country. Steps in [ROADMAP.md](ROADMAP.md#the-network).
+
+**The image stays the same as with everything loaded.** Nothing appears, disappears nor gets simpler because of it.
+
+| Level | What | Around the player |
+|---|---|---|
+| Atlas | Simplified lines, stations, yards, list of the squares | The whole network, always |
+| Simulated area | Track, switches, signals, trains | About 60 km: 11 minutes at 320 km/h |
+| Displayed area | Ground, track, objects, buildings, plants | 40 km, then forgotten at 45 km, as the ground |
+
+- **A long route is cut into squares of 32 km**, `square_side` in `route.ron`. A short one stays whole. What a square holds only depends on where it is, and lists are in the order of the ids: see `squares.rs`.
+- **Nothing is cut at the edge of a square.** A segment is in the one where it starts, even if it goes 27 km further. The list of the squares tells how far the content of each really goes.
+- **The area changes without a pause**: the next one is made on another thread, and replaces the present one between two steps, known in advance, so that the same situation still gives the same result.
+- **What is far away sleeps.** Standing trains are kept as in a save, and come back when the player does. Switches stay as they were left.
+- **One projection**, that of the present line. At the other end of France, lengths are wrong by 0.5 % at most, and nothing has to be imported again.
 
 ## Rolling stock
 
@@ -357,6 +375,8 @@ content/                              in git
   routes/<route>/scenery.ron          placed objects, buildings and vegetation areas the author changed
   routes/<route>/services.ron         services: trains, stations in order, frequency and busy hours
   routes/<route>/yard.ron             named tracks, those to run round, and the wagons that stand there
+  routes/<route>/squares.ron          of a long route: its squares, and how far each one goes
+  routes/<route>/squares/<square>/    its track.ron and its scenery.ron, cut. The scenery.ron of the route keeps what belongs to no place
   vehicles/<vehicle>/vehicle.ron      mass, resistance, traction, brakes, sounds, version for the AI
   consists/<consist>.ron              ordered list of vehicles
   packs.json                          expected archives: version, size, SHA-256
@@ -370,6 +390,7 @@ content-packs/                        outside git
   routes/<route>/buildings.bin        imported buildings the author did not change
   routes/<route>/vegetation.bin       imported vegetation areas the author did not change
   routes/<route>/paving.bin           imported roads, car parks and squares
+  routes/<route>/squares/<square>/    of a long route: its buildings.bin and its vegetation.bin, cut
   vehicles/<vehicle>/                 model.glb, cab.glb, liveries, sounds
   structures/<building>/model.glb     stations and main buildings
 ```

@@ -2,7 +2,7 @@
 //! and its ground:
 //! `cargo run -p railer-editor --example propose_structures -- <route> [under|over|crossing] [--write]`
 //!
-//! Prints what it found. With `--write`, adds it to the `scenery.ron` of the route: look at the
+//! Prints what it found. With `--write`, adds it to the scenery of the route: look at the
 //! difference, and delete what should not be there.
 
 use std::path::Path;
@@ -10,12 +10,11 @@ use std::sync::Arc;
 
 use anyhow::{Context, ensure};
 use railer_editor::survey::Survey;
-use railer_editor::to_ron;
+use railer_editor::{RouteFolders, rewrite};
 use railer_scenery::structures::fitting::{Fitter, is_taken, natural_ground};
 use railer_scenery::terrain::{TerrainFolder, terrain_directory};
-use railer_sim::format::read_file;
-use railer_sim::format::scenery::{SceneryFile, SceneryId};
-use railer_sim::format::track::TrackFile;
+use railer_sim::format::route_files;
+use railer_sim::format::scenery::SceneryId;
 
 fn main() -> anyhow::Result<()> {
     let mut arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -31,9 +30,11 @@ fn main() -> anyhow::Result<()> {
         other => anyhow::bail!("expected under, over or crossing, got {other}"),
     };
     let directory = Path::new("content/routes").join(route);
-    let file: Arc<TrackFile> = Arc::new(read_file(&directory.join("track.ron"))?);
-    let scenery_path = directory.join("scenery.ron");
-    let mut scenery: SceneryFile = read_file(&scenery_path)?;
+    let pack = RouteFolders::new(route).pack;
+    let read = route_files::read_from(&directory, &pack);
+    let route_file = route_files::parse_route(&read)?;
+    let file = Arc::new(route_files::parse_track(&route_file, &read)?);
+    let (scenery, _) = route_files::parse_scenery(&route_file, &read)?;
     let folder = TerrainFolder {
         path: terrain_directory(route),
     };
@@ -72,8 +73,11 @@ fn main() -> anyhow::Result<()> {
         count("_level_crossing")
     );
     if is_writing {
-        scenery.objects.extend(found.into_iter().map(Arc::new));
-        std::fs::write(&scenery_path, to_ron(&scenery)?)?;
+        rewrite(route, |content| {
+            let scenery = Arc::make_mut(&mut content.scenery);
+            scenery.objects.extend(found.into_iter().map(Arc::new));
+            Ok(())
+        })?;
     }
     Ok(())
 }

@@ -6,6 +6,7 @@ use std::path::{Path as FilePath, PathBuf};
 use railer_sim::ai_driver::AiDriver;
 use railer_sim::day_traffic::{ConsistSize, DayTraffic};
 use railer_sim::format::read_file;
+use railer_sim::format::route_files::read_track;
 use railer_sim::format::services::{ServicesFile, TrafficLevel};
 use railer_sim::format::signalling::SignallingFile;
 use railer_sim::format::track::{PlatformId, SegmentId};
@@ -112,7 +113,7 @@ impl Game {
 #[test]
 fn services_are_taken_one_after_the_other_in_the_same_world() {
     let route = "routes/test_yard";
-    let track_file = read_file(&content(&format!("{route}/track.ron"))).unwrap();
+    let track_file = read_track(&content(route)).unwrap();
     let services: ServicesFile = read_file(&content(&format!("{route}/services.ron"))).unwrap();
     let rules: SignallingFile = read_file(&content("signalling/france.ron")).unwrap();
     let z27500: VehicleFile = read_file(&content("vehicles/z27500/vehicle.ron")).unwrap();
@@ -268,7 +269,7 @@ fn a_train_due_at_the_platform_of_the_player_goes_to_another_one() {
 /// the second one.
 fn game_from(platforms: [u32; 2], start_hours: f64) -> (Game, VehicleFile) {
     let route = "routes/test_yard";
-    let track_file = read_file(&content(&format!("{route}/track.ron"))).unwrap();
+    let track_file = read_track(&content(route)).unwrap();
     let services: ServicesFile = read_file(&content(&format!("{route}/services.ron"))).unwrap();
     let rules: SignallingFile = read_file(&content("signalling/france.ron")).unwrap();
     let z27500: VehicleFile = read_file(&content("vehicles/z27500/vehicle.ron")).unwrap();

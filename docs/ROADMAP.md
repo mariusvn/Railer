@@ -35,6 +35,23 @@ Only tested in the simulation: wagons coupled past a signal, end of the track, s
 
 The next step, to be designed with the user after their drive.
 
+## The network
+
+Why and how: [plan](PLAN.md#network). In this order, the career before the free drive.
+
+| Step | State |
+|---|---|
+| N1. Route files cut into squares | Done. `cargo run -p railer-editor --example cut_route -- <route>` cuts a route. The editor still opens all of it, and only writes the files that changed |
+| N2. Track, platforms, signals, objects and buildings follow the player | Next |
+| N3. Simulation on a moving area. Saves and companies made before are lost | To do |
+| N4. Career: sleeping trains, contracts, saves, map of the network, with a mockup first | To do |
+| N5. Free drive: the squares of the trip stay loaded, other trains enter and leave at the edge | To do |
+| N6. Editor and content packs by region | To do |
+
+**On the computer of the user**, where the content packs are: run `cut_route` once on `avignon_narbonne`, which cuts its buildings and its vegetation. Until then they are read whole, as before.
+
+Not in these steps: the voltage is the same for a whole route. It has to be given by section before a line at 25 kV, which also gives tracks without wires.
+
 ## Beside the career
 
 Independent of it, and of one another.

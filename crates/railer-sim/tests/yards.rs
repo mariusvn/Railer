@@ -3,6 +3,7 @@
 use std::path::{Path as FilePath, PathBuf};
 
 use railer_sim::format::read_file;
+use railer_sim::format::route_files::read_track;
 use railer_sim::format::track::TrackFile;
 use railer_sim::format::vehicle::VehicleFile;
 use railer_sim::format::yard::{SidingId, YardFile};
@@ -23,7 +24,7 @@ fn vehicle(name: &str) -> VehicleFile {
 }
 
 fn read_route(route: &str) -> (TrackFile, YardFile) {
-    let track: TrackFile = read_file(&content(&format!("routes/{route}/track.ron"))).unwrap();
+    let track: TrackFile = read_track(&content(&format!("routes/{route}"))).unwrap();
     let yard: YardFile = read_file(&content(&format!("routes/{route}/yard.ron"))).unwrap();
     yard.validate_on(&track).unwrap();
     (track, yard)

@@ -2,7 +2,6 @@
 //! receives the results, a few milliseconds per frame, and the window never stops answering.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -35,9 +34,9 @@ use railer_scenery::signal_placement::{SightLine, place_signals};
 use railer_scenery::terrain::TerrainLayers;
 use railer_scenery::track_mesh::{TrackBlocks, TrackMeshes};
 use railer_sim::day_traffic::{ConsistSize, DayTraffic, SavedDay};
-use railer_sim::format::imported_scenery::{self, PACK_FILES};
 use railer_sim::format::read_file;
 use railer_sim::format::route::RouteFile;
+use railer_sim::format::route_files;
 use railer_sim::format::scenery::{PlacedObject, SceneryFile};
 use railer_sim::format::services::{ServicesFile, TrafficLevel};
 use railer_sim::format::shop::{ShopFile, ShopItem};
@@ -617,16 +616,11 @@ fn read_route(
     if known.is_route_loaded {
         return Ok((route, track_file, track, SceneryFile::empty()));
     }
-    let path = directory.join("scenery.ron");
-    let mut scenery: SceneryFile = if path.exists() {
-        read_file(&path)?
-    } else {
-        SceneryFile::empty()
-    };
-    let contents = PACK_FILES.map(|name| fs::read(folders.pack.join(name)).ok());
-    let contents = contents.each_ref().map(Option::as_deref);
-    if let Err(error) = imported_scenery::merge(&mut scenery, contents) {
-        log::warn!("{}: {error:#}", directory.display());
+    let read = route_files::read_from(directory, &folders.pack);
+    let (scenery, warning) = route_files::parse_scenery(&route, &read)
+        .with_context(|| format!("route {}", directory.display()))?;
+    if let Some(warning) = warning {
+        log::warn!("{}: {warning}", directory.display());
     }
     // What the terrain layers clear is left out of everything that follows.
     let shown = TerrainLayers::new(&scenery).shown_scenery(&scenery);
