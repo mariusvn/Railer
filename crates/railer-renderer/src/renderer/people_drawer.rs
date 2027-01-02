@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Quat, Vec3};
+use glam::{DVec3, Mat4, Quat, Vec3};
 
 use super::draw_group::rows_of;
 use super::frame_uniforms::GridPosition;
@@ -23,7 +23,7 @@ use super::scene_drawer::FrameContent;
 use super::static_mesh::Frustum;
 use crate::luggage::{Carried, Luggage, LuggageMeshes};
 use crate::people::{BONE_COUNT, PeopleModels, PersonPose, SkinnedVertex};
-use crate::scene::{PersonInstance, Scene};
+use crate::scene::PersonInstance;
 
 /// Pixels from the feet to the head below which each reduced level is used, at High.
 const DETAIL_LEVEL_SIZES: [f32; 3] = [520.0, 190.0, 65.0];
@@ -34,6 +34,10 @@ const DETAIL_LEVEL_MARGIN: f32 = 1.15;
 const SLOWER_POSE_SIZES: [f32; 3] = [200.0, 90.0, 40.0];
 /// Levels that the shadow maps skip, from the one seen by the camera.
 const SHADOW_LEVEL_SHIFT: usize = 1;
+/// Metres around the camera where someone out of the image casts a shadow in it, by a low sun.
+const UNSEEN_SHADOW_RANGE: f32 = 30.0;
+/// Around the middle of a person who stands or sits, with an umbrella.
+const PERSON_RADIUS: f32 = 1.5;
 /// Pixels from the feet to the head below which nobody sees a telephone.
 const PHONE_SIZE_LIMIT: f32 = 90.0;
 const PHONE_COLOR: [f32; 4] = [0.012, 0.012, 0.014, 1.0];
@@ -351,11 +355,11 @@ impl PeopleDrawer {
         };
         let scene = content.scene;
         let camera = &scene.camera;
-        self.camera_frustum = Some(Frustum::new(
+        let frustum = Frustum::new(
             camera.orientation(),
             camera.vertical_field_of_view,
             content.resolution.x / content.resolution.y,
-        ));
+        );
         self.frame_number += 1;
         let pixels_per_metre_at_one_metre =
             content.resolution.y / (2.0 * (camera.vertical_field_of_view * 0.5).tan());
@@ -363,7 +367,15 @@ impl PeopleDrawer {
         let mut records = Vec::new();
         let mut bones: Vec<Bones> = Vec::new();
         let mut known_now = HashMap::new();
-        for (distance, person) in chosen_people(scene, &self.detail, people.models.models.len()) {
+        let chosen = chosen_people(
+            &scene.people,
+            camera.position,
+            &frustum,
+            &self.detail,
+            people.models.models.len(),
+        );
+        self.camera_frustum = Some(frustum);
+        for (distance, person) in chosen {
             let model = &people.models.models[person.model];
             let size_in_pixels =
                 model.height * person.scale * pixels_per_metre_at_one_metre / distance.max(0.5);
@@ -619,21 +631,26 @@ impl PeopleDrawer {
     }
 }
 
-/// The nearest ones, with their distance to the camera.
+/// The nearest ones, with their distance to the camera. Those out of the image only count when their shadow
+/// may be in it: a full train behind the cab would otherwise empty the platform ahead.
 fn chosen_people<'a>(
-    scene: &'a Scene,
+    people: &'a [PersonInstance],
+    camera: DVec3,
+    frustum: &Frustum,
     detail: &PeopleDetail,
     model_count: usize,
 ) -> Vec<(f32, &'a PersonInstance)> {
-    let mut chosen: Vec<(f32, &PersonInstance)> = scene
-        .people
+    let mut chosen: Vec<(f32, &PersonInstance)> = people
         .iter()
         .filter(|person| person.model < model_count)
-        .map(|person| {
-            let distance = person.position.distance(scene.camera.position) as f32;
-            (distance, person)
+        .filter_map(|person| {
+            let offset = (person.position - camera).as_vec3();
+            let distance = offset.length();
+            let has_shadow = !person.is_in_saloon && distance < UNSEEN_SHADOW_RANGE;
+            let is_drawn = distance < detail.visible_range
+                && (has_shadow || frustum.touches_sphere(offset + Vec3::Y, PERSON_RADIUS));
+            is_drawn.then_some((distance, person))
         })
-        .filter(|(distance, _)| *distance < detail.visible_range)
         .collect();
     if chosen.len() > detail.most_drawn {
         chosen.select_nth_unstable_by(detail.most_drawn, |(first, _), (second, _)| {
@@ -666,4 +683,53 @@ fn is_pose_due(size_in_pixels: f32, instance_id: u64, frame_number: u64) -> bool
         .count();
     let period = 1_u64 << slower_steps;
     (frame_number + instance_id).is_multiple_of(period)
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::{Quat, dvec3};
+
+    use super::*;
+    use crate::luggage::Carried;
+    use crate::people::{Gesture, GestureMoment, PersonPose};
+    use crate::renderer::quality::QUALITY_LEVELS;
+    use crate::scene::USUAL_OUTFIT;
+
+    #[test]
+    fn a_full_train_behind_does_not_empty_the_platform_ahead() {
+        let person = |instance_id: u64, position, is_in_saloon| PersonInstance {
+            instance_id,
+            model: 0,
+            position,
+            orientation: Quat::IDENTITY,
+            scale: 1.0,
+            pose: PersonPose {
+                now: GestureMoment {
+                    gesture: Gesture::Stand1,
+                    progress: 0.0,
+                },
+                before: None,
+                look: [0.0; 2],
+            },
+            outfit: USUAL_OUTFIT,
+            carried: Carried::default(),
+            carried_colors: [[0.0; 3]; 2],
+            lamp_illuminance: 0.0,
+            is_in_saloon,
+        };
+        let seated = (0..400_u32).map(|index| {
+            let place = dvec3(0.5, 0.0, 5.0 + 0.3 * f64::from(index));
+            person(u64::from(index), place, true)
+        });
+        let waiting = (0..40_u32).map(|index| {
+            let place = dvec3(-4.0, 0.0, -60.0 - f64::from(index));
+            person(1000 + u64::from(index), place, false)
+        });
+        let people: Vec<PersonInstance> = seated.chain(waiting).collect();
+        let frustum = Frustum::new(Quat::IDENTITY, 1.0, 1.6);
+        for level in &QUALITY_LEVELS {
+            let chosen = chosen_people(&people, DVec3::Y * 2.0, &frustum, &level.people, 1);
+            assert_eq!(chosen.len(), 40, "{}", level.title);
+        }
+    }
 }
