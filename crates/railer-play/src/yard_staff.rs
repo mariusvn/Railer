@@ -31,8 +31,10 @@ const MOST_WORKERS: usize = 8;
 const PRESENCE: [f64; 2] = [0.1, 0.4];
 /// Hours between which it is day for them.
 const DAY: [f64; 2] = [5.5, 21.0];
-/// Metres from the axis of the track: clear of the vehicles, and of the masts between two tracks.
-const BESIDE: f64 = 2.15;
+/// Metres from the axis of the track, the best first: an arm away from the vehicles, and clear of the masts.
+const BESIDE: [f64; 3] = [2.5, 2.3, 2.15];
+/// Share of the longest way that one farther from the track must have.
+const LONG_ENOUGH: f64 = 0.7;
 /// Metres from the axis of any other track.
 const CLEARANCE: f64 = 2.1;
 /// Metres between two places along a track, and left at its ends.
@@ -120,7 +122,8 @@ fn lay_beats(track: &Track, yard: &YardFile) -> Vec<Beat> {
             (siding.end_distance - END_MARGIN).min(segment.length()),
         );
         let count = ((end - start) / STEP).max(0.0) as usize;
-        let sides = [BESIDE, -BESIDE].map(|offset| {
+        let offsets = BESIDE.iter().flat_map(|offset| [*offset, -offset]);
+        let ways = offsets.map(|offset| {
             let mut longest: Vec<DVec3> = Vec::new();
             let mut piece = Vec::new();
             for index in 0..=count {
@@ -145,12 +148,12 @@ fn lay_beats(track: &Track, yard: &YardFile) -> Vec<Beat> {
             }
             longest
         });
-        let [left, right] = sides;
-        let places = if left.len() >= right.len() {
-            left
-        } else {
-            right
-        };
+        let ways: Vec<Vec<DVec3>> = ways.collect();
+        let longest = ways.iter().map(Vec::len).max().unwrap_or(0) as f64;
+        let chosen = ways
+            .into_iter()
+            .find(|way| way.len() as f64 >= longest * LONG_ENOUGH);
+        let places = chosen.unwrap_or_default();
         if places.len() > 3 {
             let seed = roll(&[SEED, u64::from(siding.id.0)]);
             beats.push(Beat { seed, places });
