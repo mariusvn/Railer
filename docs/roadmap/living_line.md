@@ -62,8 +62,6 @@ To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the model
   on and off at all of them, and nobody gets stuck. Agde and Montpellier Saint-Roch were seen with their
   passengers, on a flat ground: the roads, bridges, models of stations and photos of the line are not in this environment. To look at first:
   cars on the road bridges, and roads wrongly left empty.
-- No car drives during a test drive of the editor, where the level crossings never close. Passengers, yard
-  workers and standing wagons are there.
 - Passengers have no umbrella in the hand that pulls a suitcase, and luggage is out of sight inside the trains.
 - The `saloons` of the Corail coaches, the Z 7300 and the Z 56300 come from their CAD scripts, and were checked on
   unpainted models made from these scripts, since their real models are not in this environment. Look at them once on the

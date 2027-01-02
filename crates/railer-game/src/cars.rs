@@ -4,6 +4,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 
 use glam::{DVec2, DVec3};
+use railer_editor::Editor;
 use railer_play::road_traffic::{CarModel, RoadCars, RoadGround, read_cars};
 use railer_play::streaming::Streaming;
 use railer_renderer::scene::ModelInstance;
@@ -86,6 +87,22 @@ pub struct RouteGround<'a> {
     pub streaming: &'a Streaming,
     pub terrain: &'a Terrain,
     pub objects: &'a [ModelInstance],
+}
+
+/// The same in a test drive of the editor.
+pub struct EditedGround<'a> {
+    pub editor: &'a Editor,
+    pub terrain: &'a Terrain,
+}
+
+impl RoadGround for EditedGround<'_> {
+    fn ground_height(&self, place: DVec2) -> Option<f64> {
+        self.terrain.ground_height(place.x, -place.y)
+    }
+
+    fn add_solids_near(&self, place: DVec3, reach: f64, solids: &mut Vec<[DVec3; 3]>) {
+        self.editor.add_solids_near(place, reach, solids);
+    }
 }
 
 impl RoadGround for RouteGround<'_> {

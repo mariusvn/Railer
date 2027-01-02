@@ -26,7 +26,7 @@ pub mod workspace;
 pub mod yards;
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -51,11 +51,15 @@ use layers::Layers;
 use problems::{Problem, ProblemFinder, ProblemKey};
 use railer_play::passengers::{PlatformGround, survey_platforms};
 use railer_play::platform_furniture::place_all_pieces;
-use railer_play::scenery_objects::{ObjectShapes, object_instance};
+use railer_play::road_traffic::{CarParks, RoadNetwork, survey_roads};
+use railer_play::scenery_objects::{
+    LoadedObject, ObjectShape, ObjectShapes, add_solids_near, object_instance,
+};
 use railer_play::simulation::ensure_content_name;
 use railer_renderer::Renderer;
 use railer_renderer::scene::{Camera, ModelInstance};
 use railer_scenery::platform_mesh::TrackChords;
+use railer_scenery::processor_cores::give_way;
 use railer_scenery::signal_placement::place_signals;
 use railer_scenery::terrain::{Terrain, terrain_directory};
 use railer_scenery::vegetation::GrassField;
@@ -262,6 +266,52 @@ impl Editor {
             &feet,
             &pieces,
         )
+    }
+
+    /// Where cars drive during a test drive, found on another thread. Nothing before the ground is read.
+    pub fn survey_roads(&self) -> Option<mpsc::Receiver<(RoadNetwork, CarParks)>> {
+        let terrain = self.ground.source()?;
+        let file = Arc::clone(&self.content().track);
+        let objects: Vec<LoadedObject> = self
+            .shown_objects()
+            .map(|(object, shape)| LoadedObject {
+                object: Arc::clone(object),
+                shape: Arc::clone(shape),
+            })
+            .collect();
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            give_way();
+            if let Ok(track) = Track::new(&file) {
+                // The test may be over.
+                let _ = sender.send(survey_roads(&terrain, &file, &track, &objects));
+            }
+        });
+        Some(receiver)
+    }
+
+    fn shown_objects(&self) -> impl Iterator<Item = (&Arc<PlacedObject>, &Arc<ObjectShape>)> {
+        let objects = self.content().scenery.objects.iter();
+        objects
+            .filter(|object| self.layers.terrain_layers.shows_object(object))
+            .filter_map(|object| Some((object, self.shapes.get(&object.model)?)))
+    }
+
+    /// The triangles of the objects around a place, in the world.
+    pub fn add_solids_near(&self, place: DVec3, reach: f64, solids: &mut Vec<[DVec3; 3]>) {
+        let content = self.content();
+        for (object, shape) in self.shown_objects() {
+            let [east, north] = object.position;
+            let offset = DVec2::new(east - place.x, -north - place.z);
+            // Before its height, which takes longer.
+            if offset.length() > shape.radius + reach {
+                continue;
+            }
+            let instance = object_instance(object, shape, |position| {
+                elements::ground_height(content, &self.layers, position)
+            });
+            add_solids_near(shape, &instance, place, reach, solids);
+        }
     }
 
     /// Remembers where the camera goes back to. Another test may already be running: its view is kept.
@@ -650,7 +700,10 @@ impl Editor {
         if let Some(shown) = self.drawing.shown() {
             // Every frame, to receive the tiles that are ready.
             self.ground.update(
-                &terrain_directory(&self.folder),
+                [
+                    &terrain_directory(&self.folder),
+                    &self.folders.route.join("roads.ron"),
+                ],
                 &FollowedTrack {
                     survey: &shown.survey,
                     slope_degrees: shown.scenery.earthworks.slope_degrees,
@@ -707,16 +760,10 @@ impl Editor {
     /// The placed objects and the furniture of the platforms, to be drawn with the trains.
     pub fn object_instances(&self) -> impl Iterator<Item = ModelInstance> {
         let content = self.document.content();
-        let shown = content
-            .scenery
-            .objects
-            .iter()
-            .filter(move |object| self.layers.terrain_layers.shows_object(object));
-        let objects = shown.filter_map(move |object| {
-            let shape = self.shapes.get(&object.model)?;
-            Some(object_instance(object, shape, |position| {
+        let objects = self.shown_objects().map(move |(object, shape)| {
+            object_instance(object, shape, |position| {
                 elements::ground_height(content, &self.layers, position)
-            }))
+            })
         });
         objects.chain(self.drawing.furniture.instances.iter().cloned())
     }

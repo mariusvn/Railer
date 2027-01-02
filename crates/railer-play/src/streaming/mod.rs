@@ -29,7 +29,7 @@ use serde::Serialize;
 pub use plan::{Viewer, Way};
 use railer_scenery::sky_visibility::SkyGrid;
 
-use crate::road_traffic::{CarParks, RoadNetwork, crossing_places, roads_clear_of_track};
+use crate::road_traffic::{CarParks, RoadNetwork, survey_roads};
 use crate::scenery_objects::{LoadedObject, add_solids_near, place_objects};
 use cache::RouteCache;
 use plan::{horizontal, keeps_distant, needed_tiles, tiles_to_forget};
@@ -39,7 +39,6 @@ use railer_renderer::{
     UploadBudget, UploadedTile,
 };
 use railer_scenery::building_mesh;
-use railer_scenery::platform_mesh::TrackChords;
 use railer_scenery::signal_placement::SightLine;
 use railer_scenery::terrain::{
     DISTANT_RANGE, DisplayedTile, EarthworkSlopes, GroundTrack, Terrain, TerrainLayers,
@@ -129,9 +128,6 @@ pub struct TileUploaders {
     plants: PlantUploader,
 }
 
-/// Metres from the track to the roads where cars drive.
-const ROAD_REACH: f64 = 350.0;
-
 pub struct Streaming {
     source: Arc<TileSource>,
     /// Where the cars drive.
@@ -194,22 +190,7 @@ impl Streaming {
         if roads_file.is_file() {
             terrain.add_roads(&read_file(&roads_file)?);
         }
-        let crossings = crossing_places(&objects);
-        let roads = roads_clear_of_track(
-            terrain.roads(),
-            track,
-            &TrackChords::new(track),
-            &file.structures,
-            &crossings,
-            &objects,
-        );
-        let points: Vec<DVec2> = building_mesh::track_points(track)
-            .iter()
-            .map(|point| horizontal(*point))
-            .collect();
-        let road_network = RoadNetwork::new(&roads, &crossings, &points, ROAD_REACH);
-        let all_roads: Vec<_> = terrain.roads().collect();
-        let car_parks = CarParks::new(terrain.paved_areas(), &all_roads, &points, ROAD_REACH);
+        let (road_network, car_parks) = survey_roads(&terrain, file, track, &objects);
         let tiles = terrain
             .tiles()
             .map(|tile| (tile, StreamedTile::default()))

@@ -2,12 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{self, AssertUnwindSafe};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 
 use anyhow::anyhow;
 use glam::DVec2;
+use railer_sim::format::roads::RoadsFile;
 
 use super::{GroundTrack, LoadedTile, TILE_SIZE, TerrainLayers, TerrainSource, TileCoordinates};
 use crate::processor_cores::{give_way, loading_thread_count};
@@ -87,9 +88,23 @@ struct Missing {
     received: u64,
 }
 
+fn open_source(
+    directory: &Path,
+    track: &GroundTrack,
+    roads: Option<&RoadsFile>,
+) -> anyhow::Result<TerrainSource> {
+    let mut source = TerrainSource::open(directory.to_owned(), track)?;
+    if let Some(roads) = roads {
+        source.add_roads(roads);
+    }
+    Ok(source)
+}
+
 /// Its threads stop by themselves once it is dropped.
 pub struct TerrainLoader {
     directory: PathBuf,
+    /// Those written by hand.
+    roads: Option<RoadsFile>,
     shared: Arc<SharedOrders>,
     loaded: mpsc::Receiver<Loaded>,
     /// Tiles asked for whose up to date version has not come yet.
@@ -109,8 +124,9 @@ impl TerrainLoader {
         directory: PathBuf,
         track: Arc<GroundTrack>,
         layers: Arc<TerrainLayers>,
+        roads: Option<RoadsFile>,
     ) -> anyhow::Result<Self> {
-        let source = Arc::new(TerrainSource::open(directory.clone(), &track)?);
+        let source = Arc::new(open_source(&directory, &track, roads.as_ref())?);
         let shared = Arc::new(SharedOrders {
             orders: Mutex::new(Orders {
                 waiting: Vec::new(),
@@ -155,10 +171,16 @@ impl TerrainLoader {
         }
         Ok(Self {
             directory,
+            roads,
             shared,
             loaded,
             missing: BTreeMap::new(),
         })
+    }
+
+    /// Of the last ground asked for.
+    pub fn source(&self) -> Arc<TerrainSource> {
+        Arc::clone(&self.shared.lock().ground.source)
     }
 
     /// Every tile of the terrain of the route.
@@ -179,7 +201,7 @@ impl TerrainLoader {
         let source = Arc::clone(&self.shared.lock().ground.source);
         // Reading the list of tiles again takes too long during a drag.
         let source = if source.is_flat() && !changed.is_empty() {
-            let source = Arc::new(TerrainSource::open(self.directory.clone(), &track)?);
+            let source = Arc::new(open_source(&self.directory, &track, self.roads.as_ref())?);
             let existing: BTreeSet<TileCoordinates> = source.tiles().collect();
             changed.retain(|tile| existing.contains(tile));
             self.keep_only(&existing);
@@ -289,7 +311,7 @@ mod tests {
         let layers = Arc::new(TerrainLayers::default());
         let directory = PathBuf::from("no_terrain_here");
         let mut loader =
-            TerrainLoader::new(directory, Arc::clone(&track), Arc::clone(&layers)).unwrap();
+            TerrainLoader::new(directory, Arc::clone(&track), Arc::clone(&layers), None).unwrap();
         assert!(!loader.is_loading());
 
         let mut asked = loader.tiles();

@@ -2,6 +2,7 @@
 
 use std::iter;
 use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 
 use anyhow::{Context, ensure};
 use glam::DVec3;
@@ -198,6 +199,12 @@ impl GameState {
 
     /// Runs once per frame.
     pub fn update_editor(&mut self, renderer: &mut Renderer) {
+        if let Some(Ok((network, car_parks))) = self.test_roads.as_ref().map(Receiver::try_recv) {
+            self.test_roads = None;
+            let (network, car_parks) = (Arc::new(network), Arc::new(car_parks));
+            let road_cars = &mut self.simulation.road_cars;
+            road_cars.set_network(Some(network), Some(car_parks));
+        }
         if let Some(editor) = &mut self.editor {
             editor.update();
             self.draw_editor(false, renderer);
@@ -242,7 +249,6 @@ impl GameState {
             streaming: None,
             late_track: None,
         });
-        // shortcut: no car drives during a test drive, where the level crossings never close.
         self.simulation.passengers.restart(platform_grounds);
         // The test may start in the middle of the yard.
         if let Some(train) = self.simulation.player_train() {
@@ -262,6 +268,7 @@ impl GameState {
         self.simulation.restart_yard_staff();
         if let Some(editor) = &mut self.editor {
             editor.begin_test(camera);
+            self.test_roads = editor.survey_roads();
         }
         self.draw_editor(true, renderer);
         self.cameras.select(View::Cab);
@@ -295,6 +302,7 @@ impl GameState {
         // The editor shows the same world, without anybody in it.
         self.simulation.passengers.restart(Arc::new([]));
         self.simulation.road_cars.set_network(None, None);
+        self.test_roads = None;
         self.current_trip = None;
         self.cab_fade = None;
         self.loaded_route = None;

@@ -14,6 +14,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 
 use glam::{DVec2, DVec3};
+use railer_sim::format::read_file;
 use railer_sim::format::scenery::SceneryFile;
 
 use super::saved_ground::SavedGround;
@@ -22,7 +23,7 @@ use planting::{GroundToPlant, NewGround, PlantingOrder, PlantingThreads};
 use railer_renderer::Renderer;
 use railer_scenery::processor_cores::give_way;
 use railer_scenery::terrain::{
-    GroundTrack, TILE_SIZE, Terrain, TerrainLayers, TerrainLoader, TileCoordinates,
+    GroundTrack, TILE_SIZE, Terrain, TerrainLayers, TerrainLoader, TerrainSource, TileCoordinates,
 };
 use railer_scenery::vegetation::GrassField;
 use route::{PreparedRoute, RouteChange, RouteVersion};
@@ -112,7 +113,7 @@ impl EditorGround {
     /// `directory` is that of the natural terrain, which an import writes.
     pub fn update(
         &mut self,
-        directory: &Path,
+        [directory, roads_file]: [&Path; 2],
         followed: &FollowedTrack<'_>,
         is_importing: bool,
         viewer: &GroundViewer,
@@ -131,7 +132,7 @@ impl EditorGround {
             GROUND_RANGE
         };
         self.follow(followed, viewer.focus);
-        self.start_loading(directory, renderer);
+        self.start_loading(directory, roads_file, renderer);
         self.choose_tiles(viewer.focus, range, renderer);
         self.show_finished(renderer);
         self.plant_outdated(position);
@@ -212,7 +213,7 @@ impl EditorGround {
     }
 
     /// Another thread lists the thousands of tiles and reads the roads of the route.
-    fn start_loading(&mut self, directory: &Path, renderer: &Renderer) {
+    fn start_loading(&mut self, directory: &Path, roads_file: &Path, renderer: &Renderer) {
         let Some(route) = &self.route else { return };
         if self.loader.is_some() {
             return;
@@ -228,10 +229,16 @@ impl EditorGround {
                 has_failed: false,
             });
             let directory = directory.to_owned();
+            let roads_file = roads_file.to_owned();
             thread::spawn(move || {
                 give_way();
+                let roads = roads_file.is_file().then(|| read_file(&roads_file));
+                let roads = roads.and_then(|roads| {
+                    let problem = |error: &anyhow::Error| log::error!("{error:#}");
+                    roads.inspect_err(problem).ok()
+                });
                 // The editor may be closed.
-                let _ = sender.send(TerrainLoader::new(directory, track, layers));
+                let _ = sender.send(TerrainLoader::new(directory, track, layers, roads));
             });
             return;
         };
@@ -441,6 +448,11 @@ impl EditorGround {
     /// The one that the tiles follow.
     pub fn ground_track(&self) -> Option<&Arc<GroundTrack>> {
         self.route.as_ref().map(|route| &route.ground_track)
+    }
+
+    /// The roads and the tiles of the route, once they are read.
+    pub fn source(&self) -> Option<Arc<TerrainSource>> {
+        self.loader.as_ref().map(TerrainLoader::source)
     }
 
     pub fn grass(&self) -> Option<(&Terrain, &GrassField)> {

@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -23,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use winit::keyboard::KeyCode;
 
 use crate::cab::Cab;
-use crate::cars::{CarModels, RouteGround};
+use crate::cars::{CarModels, EditedGround, RouteGround};
 use crate::company::Jump;
 pub use crate::company::{LauncherPage, OwnedTrain, ShopOffer, Transition};
 use crate::debug::DebugCommand;
@@ -41,7 +42,7 @@ use railer_play::fast_run::{FastRun, FastRunRequest};
 use railer_play::input::InputState;
 use railer_play::passengers::PlatformGround;
 use railer_play::platform_furniture::PlatformFurniture;
-use railer_play::road_traffic::CarView3d;
+use railer_play::road_traffic::{CarParks, CarView3d, RoadNetwork};
 use railer_play::saves::{
     self, Fingerprints, Header, SaveSummary, SaveWriter, SavedTrip, list_saves,
 };
@@ -254,6 +255,8 @@ pub struct GameState {
     pub photo_writer: PhotoWriter,
     pub signal_scenery: SignalScenery,
     wagon_numbers: WagonNumbers,
+    /// Of the route in the editor, once a test drive has started and until they are found.
+    pub(crate) test_roads: Option<Receiver<(RoadNetwork, CarParks)>>,
     pub people: People,
     pub car_models: CarModels,
     /// The trip whose track has its level crossings.
@@ -322,6 +325,7 @@ impl GameState {
             photo_writer: PhotoWriter::new(),
             signal_scenery: SignalScenery::default(),
             wagon_numbers: WagonNumbers::default(),
+            test_roads: None,
             people: People::default(),
             car_models: CarModels::default(),
             crossings_trip: None,
@@ -579,6 +583,12 @@ impl GameState {
                 terrain,
                 objects,
             };
+            let camera = self.scene.camera.position;
+            self.simulation.road_cars.find_heights(camera, &ground);
+        } else if let Some(editor) = &self.editor
+            && let Some((terrain, _)) = editor.grass()
+        {
+            let ground = EditedGround { editor, terrain };
             let camera = self.scene.camera.position;
             self.simulation.road_cars.find_heights(camera, &ground);
         }

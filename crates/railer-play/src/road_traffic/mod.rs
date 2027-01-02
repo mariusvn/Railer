@@ -8,7 +8,16 @@
 //!
 //! Left out: overtaking, several lanes in one direction, traffic lights, roundabouts and road signs,
 //! and any reaction to the train away from level crossings. Narrow, one lane and gravel roads carry no
-//! traffic. A junction lets one car through at a time.
+//! traffic.
+
+use glam::DVec2;
+use railer_scenery::building_mesh;
+use railer_scenery::platform_mesh::TrackChords;
+use railer_scenery::terrain::TerrainSource;
+use railer_sim::format::track::TrackFile;
+use railer_sim::track::Track;
+
+use crate::scenery_objects::LoadedObject;
 
 mod cars;
 mod drawn;
@@ -22,7 +31,38 @@ pub use cars::{
 pub use drawn::{CarModel, CarView3d, RoadCars, read_cars};
 pub use network::{CrossingPlace, RoadNetwork};
 pub use parked::CarParks;
-pub use surface::{RoadGround, RoadHeights, crossing_places, roads_clear_of_track};
+pub use surface::{RoadGround, RoadHeights};
+use surface::{crossing_places, roads_clear_of_track};
+
+/// Metres from the track to the roads where cars drive.
+const ROAD_REACH: f64 = 350.0;
+
+/// Where cars drive and stand. Slow for a long route.
+pub fn survey_roads(
+    terrain: &TerrainSource,
+    file: &TrackFile,
+    track: &Track,
+    objects: &[LoadedObject],
+) -> (RoadNetwork, CarParks) {
+    let crossings = crossing_places(objects);
+    let roads = roads_clear_of_track(
+        terrain.roads(),
+        track,
+        &TrackChords::new(track),
+        &file.structures,
+        &crossings,
+        objects,
+    );
+    let points: Vec<DVec2> = building_mesh::track_points(track)
+        .iter()
+        .map(|point| DVec2::new(point.x, point.z))
+        .collect();
+    let all_roads: Vec<_> = terrain.roads().collect();
+    (
+        RoadNetwork::new(&roads, &crossings, &points, ROAD_REACH),
+        CarParks::new(terrain.paved_areas(), &all_roads, &points, ROAD_REACH),
+    )
+}
 
 /// Share of the traffic of the busiest hour at each hour of the day.
 const DENSITY_BY_HOUR: [(f64, f64); 13] = [
