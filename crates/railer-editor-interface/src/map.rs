@@ -33,6 +33,7 @@ use railer_editor::structures::{
 };
 use railer_editor::survey::{is_inside, plan, world};
 use railer_editor::view::{Mode, Tool, ViewFrame};
+use railer_editor::yards::{SidingUse, YardPlan};
 
 const ZOOM_PER_STEP: f64 = 1.18;
 const POINTS_PER_STEP: f32 = 50.0;
@@ -334,7 +335,7 @@ impl MapState {
                 terrain_map::pointed_ground(run.editor, frame, origin)
                     .map_or(MapDrag::Pan, |start| MapDrag::Area { start, end: start })
             }
-            Tool::Platform | Tool::Catenary => run
+            Tool::Platform | Tool::Catenary | Tool::Siding => run
                 .overlay
                 .track_at(frame, origin, TRACK_RADIUS)
                 .map_or(MapDrag::Pan, |place| MapDrag::Stretch {
@@ -503,6 +504,15 @@ impl MapState {
                 masts: MASTS[self.options.masts].0,
             });
         }
+        if run.view.tool == Tool::Siding {
+            return run.apply(EditCommand::AddSiding {
+                segment,
+                start_distance,
+                end_distance,
+                usage: SidingUse::ALL[self.options.siding_use],
+                site: None,
+            });
+        }
         // The next track of the nearest station: only the author knows the real names.
         let middle = f64::midpoint(start_distance, end_distance);
         let position = run
@@ -556,6 +566,13 @@ impl MapState {
                     others.sort_by_key(|hit| !is_layer(hit));
                 } else {
                     others.retain(|hit| !is_layer(hit));
+                }
+                // So are the tracks of the yards.
+                let is_siding = |hit: &Hit| matches!(hit.element, ElementId::Siding(_));
+                if run.view.mode == Mode::Yards {
+                    others.sort_by_key(|hit| !is_siding(hit));
+                } else {
+                    others.retain(|hit| !is_siding(hit));
                 }
                 // Signals and signs are taken where they are drawn.
                 hits.extend(others.into_iter().filter(|hit| {
@@ -642,7 +659,17 @@ impl MapState {
                     terrain_map::add_point(&mut self.drawing, ground);
                 }
             }
-            Tool::Platform | Tool::Catenary | Tool::TerrainRectangle | Tool::TerrainEllipse => {}
+            Tool::Yard => {
+                if let Some(place) = track_place() {
+                    let command = self.yard_at(&place);
+                    run.apply(command);
+                }
+            }
+            Tool::Platform
+            | Tool::Catenary
+            | Tool::Siding
+            | Tool::TerrainRectangle
+            | Tool::TerrainEllipse => {}
         }
     }
 
@@ -724,6 +751,40 @@ impl MapState {
         })
     }
 
+    /// What a click with the yard tool builds.
+    pub fn yard_plan(&self, place: &TrackPlace) -> YardPlan {
+        let options = &self.options;
+        YardPlan {
+            segment: place.segment,
+            distance: place.distance,
+            is_forward: options.is_yard_forward,
+            // Seen by the trains that enter the yard.
+            side: if options.is_yard_forward {
+                place.side
+            } else {
+                place.side.opposite()
+            },
+            track_count: options.yard_track_count,
+            length: options.yard_length,
+            is_open_at_both_ends: options.is_yard_open_at_both_ends,
+        }
+    }
+
+    fn yard_at(&self, place: &TrackPlace) -> EditCommand {
+        let plan = self.yard_plan(place);
+        EditCommand::BuildYard {
+            segment: plan.segment,
+            distance: plan.distance,
+            is_forward: plan.is_forward,
+            side: plan.side,
+            track_count: plan.track_count,
+            length: plan.length,
+            is_open_at_both_ends: plan.is_open_at_both_ends,
+            usage: SidingUse::ALL[self.options.siding_use],
+            site: None,
+        }
+    }
+
     fn switch_at(&self, place: &TrackPlace) -> EditCommand {
         let is_forward = self.options.is_switch_forward;
         // The side is that of the trains which can choose.
@@ -797,6 +858,7 @@ impl MapState {
         let turned = |heading: f64| (heading + TURN_STEP_DEGREES).rem_euclid(360.0);
         match run.view.tool {
             Tool::Switch => self.options.is_switch_forward = !self.options.is_switch_forward,
+            Tool::Yard => self.options.is_yard_forward = !self.options.is_yard_forward,
             Tool::Signal | Tool::Sign => {
                 self.options.is_mark_increasing = !self.options.is_mark_increasing;
             }

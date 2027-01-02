@@ -26,6 +26,9 @@ const TEXT_HEIGHT: f32 = 20.0;
 const PERCENT_WIDTH: f32 = 42.0;
 const CHECK_HEIGHT: f32 = 24.0;
 const SWATCH_SIZE: f32 = 18.0;
+const SMALL_SWATCH_SIZE: f32 = 10.0;
+/// From the right edge of a row to its note, before the value.
+const NOTE_RIGHT: f32 = 66.0;
 const ROW_SPACING: f32 = 4.0;
 /// From the right edge of a table to that of its column of values.
 const TABLE_VALUE_RIGHT: f32 = 76.0;
@@ -549,6 +552,48 @@ impl Fields<'_> {
         }
         show_text_within(self.ui, row, place, DARK.text);
         let text_rect = row.with_min_x(row.left() + LINK_LEFT);
+        show_text_within(self.ui, text_rect, text, DARK.text);
+        response.clicked()
+    }
+
+    /// What a colour stands for, with a note and a value on the right. Can be clicked.
+    pub fn show_coloured_row(
+        &mut self,
+        colour: Color32,
+        text: &str,
+        note: &str,
+        value: &str,
+    ) -> bool {
+        let size = vec2(self.ui.available_width(), TEXT_HEIGHT + 4.0);
+        let (row, response) = self.ui.allocate_exact_size(size, Sense::click());
+        if response.hovered() {
+            self.ui
+                .painter()
+                .rect_filled(row, CornerRadius::ZERO, DARK.hover);
+        }
+        let middle = row.left_center() + vec2(SMALL_SWATCH_SIZE / 2.0, 0.0);
+        let swatch = Rect::from_center_size(middle, Vec2::splat(SMALL_SWATCH_SIZE));
+        self.ui
+            .painter()
+            .rect_filled(swatch, CornerRadius::ZERO, colour);
+        let value_rect = show_text(
+            self.ui,
+            row.right_center(),
+            Align2::RIGHT_CENTER,
+            value,
+            DARK.text,
+        );
+        let note_left = row.right() - NOTE_RIGHT - text_width(self.ui, note);
+        show_text(
+            self.ui,
+            pos2(note_left.min(value_rect.left()), row.center().y),
+            Align2::LEFT_CENTER,
+            note,
+            DARK.muted,
+        );
+        let text_rect = row
+            .with_min_x(swatch.right() + SMALL_SWATCH_SIZE)
+            .with_max_x(note_left - KEY_SPACING);
         show_text_within(self.ui, text_rect, text, DARK.text);
         response.clicked()
     }

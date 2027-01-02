@@ -10,6 +10,7 @@ use railer_sim::format::track::{
     SegmentId, Sign, SignId, SignKind, Signal, SignalId, SignalKind, SignalMount, TrackFile,
     TravelDirection,
 };
+use railer_sim::format::yard::YardFile;
 use railer_sim::format::{parse, read_file};
 
 use super::Editor;
@@ -72,6 +73,7 @@ pub(crate) fn sample_content(name: &str) -> RouteContent {
         }),
         track: Arc::new(track),
         scenery: Arc::new(scenery),
+        yard: Arc::new(YardFile::empty()),
     }
 }
 

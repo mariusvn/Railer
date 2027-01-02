@@ -381,6 +381,7 @@ pub enum Mode {
     Profile,
     Terrain,
     Scenery,
+    Yards,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -407,6 +408,10 @@ pub enum Tool {
     TerrainPath,
     /// What is computed from a few sizes, in the scenery.
     Structure,
+    /// A stretch of an existing track.
+    Siding,
+    /// Several new tracks, with their switches.
+    Yard,
 }
 
 impl Mode {
@@ -443,6 +448,7 @@ impl Mode {
                 Tool::Vegetation,
                 Tool::Catenary,
             ],
+            Self::Yards => &[Tool::Select, Tool::Siding, Tool::Yard],
         }
     }
 }

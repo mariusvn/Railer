@@ -13,6 +13,7 @@ use std::time::SystemTime;
 use anyhow::{Context, ensure};
 use railer_sim::format::imported_scenery::{self, BUILDINGS_FILE, PACK_FILES, VEGETATION_FILE};
 use railer_sim::format::scenery::SceneryFile;
+use railer_sim::format::yard::YardFile;
 use railer_sim::format::{ContentFile, parse};
 use ron::extensions::Extensions;
 use ron::ser::PrettyConfig;
@@ -25,12 +26,16 @@ const ROUTE_FILE: &str = "route.ron";
 const TRACK_FILE: &str = "track.ron";
 const SCENERY_FILE: &str = "scenery.ron";
 const WORKSPACE_FILE: &str = "editor.ron";
-const FILE_COUNT: usize = 6;
+const YARD_FILE: &str = "yard.ron";
+/// In `FILE_NAMES`.
+const YARD_INDEX: usize = 4;
+const FILE_COUNT: usize = 7;
 const FILE_NAMES: [&str; FILE_COUNT] = [
     ROUTE_FILE,
     TRACK_FILE,
     SCENERY_FILE,
     WORKSPACE_FILE,
+    YARD_FILE,
     BUILDINGS_FILE,
     VEGETATION_FILE,
 ];
@@ -96,9 +101,19 @@ impl RouteFiles {
             Some(to_ron(&*content.track)?),
             Some(to_ron(&scenery)?),
             Some(to_ron(workspace)?),
+            Some(to_ron(&*content.yard)?),
             buildings,
             vegetation,
         ]))
+    }
+
+    /// A route without any yard does not get a file for them, unless it had one.
+    pub fn leave_out_empty_yard(&mut self, folders: &RouteFolders) -> anyhow::Result<()> {
+        let yard = &mut self.0[YARD_INDEX];
+        if *yard == Some(to_ron(&YardFile::empty())?) && !folders.path(YARD_FILE).exists() {
+            *yard = None;
+        }
+        Ok(())
     }
 
     fn iter(&self) -> impl Iterator<Item = (&'static str, &[u8])> {
@@ -122,7 +137,7 @@ pub fn to_ron<T: Serialize>(value: &T) -> anyhow::Result<Vec<u8>> {
     Ok(text.into_bytes())
 }
 
-/// Scenery, editor state and imported elements can be missing.
+/// Scenery, editor state, yards and imported elements can be missing.
 pub fn load(folders: &RouteFolders) -> anyhow::Result<LoadedFiles> {
     finish_interrupted_save(folders)?;
     let files = read_files(|name| folders.path(name))?;
@@ -138,7 +153,7 @@ pub fn load(folders: &RouteFolders) -> anyhow::Result<LoadedFiles> {
 
 fn parse_files(
     folder: &Path,
-    [route, track, scenery, workspace, pack @ ..]: &[Option<Vec<u8>>; FILE_COUNT],
+    [route, track, scenery, workspace, yard, pack @ ..]: &[Option<Vec<u8>>; FILE_COUNT],
     known_files: KnownFiles,
 ) -> anyhow::Result<LoadedFiles> {
     let invalid = |name: &str| format!("invalid file {}", folder.join(name).display());
@@ -165,12 +180,20 @@ fn parse_files(
                 .with_context(|| invalid(TRACK_FILE))?,
         ),
         scenery: Arc::new(scenery_file),
+        yard: Arc::new(match yard {
+            Some(bytes) => parse_file(bytes).with_context(|| invalid(YARD_FILE))?,
+            None => YardFile::empty(),
+        }),
     };
     content
         .scenery
         .validate()
         .and_then(|()| content.scenery.validate_on(&content.track))
         .with_context(|| invalid(SCENERY_FILE))?;
+    content
+        .yard
+        .validate_on(&content.track)
+        .with_context(|| invalid(YARD_FILE))?;
     let workspace = match workspace {
         Some(bytes) => parse_file(bytes).with_context(|| invalid(WORKSPACE_FILE))?,
         None => Workspace::default(),
@@ -361,7 +384,11 @@ pub fn autosave_time(folders: &RouteFolders) -> Option<SystemTime> {
 }
 
 pub fn load_autosave(folders: &RouteFolders) -> anyhow::Result<LoadedFiles> {
-    let files = read_files(|name| folders.autosave.join(name))?;
+    let mut files = read_files(|name| folders.autosave.join(name))?;
+    // Those of the first versions knew nothing of the yards.
+    if files[YARD_INDEX].is_none() {
+        files[YARD_INDEX] = fs::read(folders.path(YARD_FILE)).ok();
+    }
     parse_files(&folders.autosave, &files, KnownFiles::none())
 }
 

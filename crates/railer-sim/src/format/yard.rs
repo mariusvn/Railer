@@ -102,6 +102,14 @@ impl StandingTrainEntry {
 }
 
 impl YardFile {
+    pub fn empty() -> Self {
+        Self {
+            version: Self::VERSION,
+            sidings: Vec::new(),
+            standing_trains: Vec::new(),
+        }
+    }
+
     /// Checks the sidings against the segments of the track they are on.
     pub fn validate_on(&self, track: &TrackFile) -> anyhow::Result<()> {
         for siding in &self.sidings {

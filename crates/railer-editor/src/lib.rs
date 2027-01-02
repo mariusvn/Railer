@@ -23,6 +23,7 @@ pub mod test_support;
 mod tests;
 pub mod view;
 pub mod workspace;
+pub mod yards;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -35,6 +36,7 @@ use railer_sim::format::ContentFile;
 use railer_sim::format::route::{Projection, RouteFile, default_line_voltage_volts};
 use railer_sim::format::scenery::{PlacedObject, SceneryFile};
 use railer_sim::format::track::TrackFile;
+use railer_sim::format::yard::YardFile;
 use serde::Deserialize;
 
 use buildings::EditorBuildings;
@@ -425,7 +427,8 @@ impl Editor {
             "work of an earlier session was not saved: recover it or drop it first"
         );
         self.autosave.wait();
-        let files = RouteFiles::new(self.document.content(), &self.workspace)?;
+        let mut files = RouteFiles::new(self.document.content(), &self.workspace)?;
+        files.leave_out_empty_yard(&self.folders)?;
         storage::save(&self.folders, &files, &mut self.known_files, overwrite)?;
         self.document.mark_saved();
         self.is_import_saved = true;
@@ -725,6 +728,7 @@ impl NewRoute {
                 signs: Vec::new(),
             }),
             scenery: Arc::new(SceneryFile::empty()),
+            yard: Arc::new(YardFile::empty()),
         }
     }
 }

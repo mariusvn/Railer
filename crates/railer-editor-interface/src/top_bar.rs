@@ -11,11 +11,12 @@ use railer_editor::view::{EditorAction, EditorWindow, Mode};
 use railer_widgets::style::{DARK, heading_font};
 use railer_widgets::widgets::{FIELD_HEIGHT, show_text, show_text_in, text_width};
 
-pub const MODES: [(Mode, &str, &str); 4] = [
+pub const MODES: [(Mode, &str, &str); 5] = [
     (Mode::Track, "Track", "F5"),
     (Mode::Profile, "Profile", "F6"),
     (Mode::Terrain, "Terrain", "F7"),
     (Mode::Scenery, "Scenery", "F8"),
+    (Mode::Yards, "Yards", "F10"),
 ];
 const CHEVRON_WIDTH: f32 = 10.0;
 

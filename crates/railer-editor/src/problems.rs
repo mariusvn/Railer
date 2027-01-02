@@ -19,6 +19,7 @@ use super::layers::Layers;
 use super::signals::{Network, destination_name, leaving_by, signal_name};
 use super::structures::{StructureAxes, WIRE_CLEARANCE, road_height, set_road_height};
 use super::survey::{Survey, area_of, clip, distance_to_outline, nearest_on_line, plan, world};
+use super::yards::{SidingUse, sites, train_length};
 
 /// What `railer_sim::track::Track` accepts between two connected segments.
 const JOINT_POSITION_TOLERANCE: f64 = 0.001;
@@ -199,6 +200,7 @@ pub fn find_problems(
     }
     finder.check_gradients();
     finder.check_signals();
+    finder.check_yards();
     finder.check_models(model_boxes);
     finder.check_structures();
     let mut problems = finder.problems;
@@ -391,6 +393,80 @@ impl Finder<'_> {
                 );
                 let element = ElementId::Signal(second.id);
                 self.add(Severity::Warning, pose.position, element, text, None);
+            }
+        }
+    }
+
+    /// Trains that cannot stand where they are asked to, and what a yard is missing to be used.
+    fn check_yards(&mut self) {
+        let yard = Arc::clone(&self.content.yard);
+        let mut found = Vec::new();
+        for (index, siding) in yard.sidings.iter().enumerate() {
+            let overlapped = yard.sidings[..index].iter().find(|other| {
+                other.segment == siding.segment
+                    && other.start_distance < siding.end_distance
+                    && siding.start_distance < other.end_distance
+            });
+            if let Some(other) = overlapped {
+                let text = format!("{} and {} overlap", other.name, siding.name);
+                found.push((Severity::Error, siding, siding.start_distance, text));
+            }
+
+            let mut taken: Vec<(f64, f64)> = Vec::new();
+            for entry in &yard.standing_trains {
+                if entry.siding != siding.id {
+                    continue;
+                }
+                let (start, name) = (entry.distance, &entry.train);
+                let text = match train_length(name) {
+                    None => format!("The files of the train {name} cannot be read"),
+                    Some(length) => {
+                        let end = start + length;
+                        let is_over = taken.iter().any(|other| start < other.1 && other.0 < end);
+                        taken.push((start, end));
+                        if is_over {
+                            format!("Two trains stand at the same place on {}", siding.name)
+                        } else if end > siding.length() {
+                            format!(
+                                "{name} is {:.0} m too long for its place on {}",
+                                end - siding.length(),
+                                siding.name
+                            )
+                        } else {
+                            continue;
+                        }
+                    }
+                };
+                found.push((Severity::Error, siding, siding.start_distance + start, text));
+            }
+        }
+        for (site, sidings) in sites(&yard) {
+            let first_of = |usage: SidingUse| {
+                let mut sidings = sidings.iter();
+                sidings.find(|siding| SidingUse::of(siding) == usage)
+            };
+            if let Some(siding) = first_of(SidingUse::Wagons)
+                && first_of(SidingUse::KeptClear).is_none()
+            {
+                let text = format!(
+                    "{site} has tracks for wagons but none kept clear, where a locomotive runs round them"
+                );
+                found.push((Severity::Warning, siding, siding.start_distance, text));
+            }
+        }
+        let has_depot = yard
+            .sidings
+            .iter()
+            .any(|siding| SidingUse::of(siding) == SidingUse::Depot);
+        if let Some(siding) = yard.sidings.first().filter(|_| !has_depot) {
+            let text = "No track is a depot: the trains of the player have nowhere to stand";
+            let text = text.to_owned();
+            found.push((Severity::Warning, siding, siding.start_distance, text));
+        }
+        for (severity, siding, distance, text) in found {
+            if let Some(pose) = self.survey.pose(siding.segment, distance) {
+                let element = ElementId::Siding(siding.id);
+                self.add(severity, pose.position, element, text, None);
             }
         }
     }

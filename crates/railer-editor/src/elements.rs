@@ -7,6 +7,7 @@ use railer_sim::format::terrain_layers::{PathPoint, TerrainGroupId, TerrainShape
 use railer_sim::format::track::{
     NodeId, NodeKind, Platform, PlatformId, SegmentId, Side, SignId, SignalId, StartPose, TrackFile,
 };
+use railer_sim::format::yard::SidingId;
 use serde::{Deserialize, Serialize};
 
 use super::document::RouteContent;
@@ -58,6 +59,8 @@ pub enum ElementId {
     },
     Node(NodeId),
     Platform(PlatformId),
+    /// A track of a yard.
+    Siding(SidingId),
     Signal(SignalId),
     Sign(SignId),
     /// A bridge or a tunnel, counted from 0 in the file.
@@ -82,7 +85,7 @@ fn priority(element: &ElementId, scenery: &SceneryFile) -> u8 {
         | ElementId::LayoutElement { .. }
         | ElementId::ProfileElement { .. }
         | ElementId::Structure(_) => 3,
-        ElementId::Platform(_) => 4,
+        ElementId::Platform(_) | ElementId::Siding(_) => 4,
         ElementId::Scenery(id) if scenery.buildings.iter().any(|building| building.id == *id) => 5,
         ElementId::Scenery(id) => {
             let mut layers = scenery.terrain_layers.iter();
@@ -99,7 +102,12 @@ fn priority(element: &ElementId, scenery: &SceneryFile) -> u8 {
 
 impl ElementId {
     pub fn exists(&self, content: &RouteContent, layers: &Layers) -> bool {
-        let RouteContent { track, scenery, .. } = content;
+        let RouteContent {
+            track,
+            scenery,
+            yard,
+            ..
+        } = content;
         let segment = |id: &SegmentId| track.segments.iter().find(|segment| segment.id == *id);
         match self {
             Self::Segment(id) => segment(id).is_some(),
@@ -114,6 +122,7 @@ impl ElementId {
             }
             Self::Node(id) => track.nodes.iter().any(|node| node.id == *id),
             Self::Platform(id) => track.platforms.iter().any(|platform| platform.id == *id),
+            Self::Siding(id) => yard.sidings.iter().any(|siding| siding.id == *id),
             Self::Signal(id) => track.signals.iter().any(|signal| signal.id == *id),
             Self::Sign(id) => track.signs.iter().any(|sign| sign.id == *id),
             Self::Structure(index) => *index < track.structures.len(),
@@ -348,6 +357,17 @@ impl Picker<'_> {
                     });
                 }
                 boundary = end;
+            }
+            for siding in &self.content.yard.sidings {
+                if siding.segment == segment.id
+                    && (siding.start_distance..=siding.end_distance).contains(&distance)
+                {
+                    hits.push(Hit {
+                        element: ElementId::Siding(siding.id),
+                        position,
+                        offset,
+                    });
+                }
             }
             for (index, structure) in self.content.track.structures.iter().enumerate() {
                 if structure.segment == segment.id

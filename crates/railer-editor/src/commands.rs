@@ -29,6 +29,7 @@ use railer_sim::format::track::{
     Sign, SignId, SignKind, Signal, SignalId, SignalKind, SignalMount, SpeedLimit, StructureKind,
     StructureSection, TrackFile, TravelDirection,
 };
+use railer_sim::format::yard::{Siding, SidingId, StandingTrainEntry};
 use railer_sim::track::Track;
 use serde::{Deserialize, Serialize};
 
@@ -37,6 +38,7 @@ use super::elements::ElementId;
 use super::layers::Layers;
 use super::survey::{Survey, plan};
 use super::terrain_layers;
+use super::yards::{self, SidingUse, YardPlan, next_name, next_siding_id, site_near};
 
 /// Shorter pieces of a speed limit or of a bridge are left out when another one replaces it.
 const SHORTEST_SECTION: f64 = 0.01;
@@ -54,8 +56,9 @@ const DENSE_VEGETATION_DISTANCE: f64 = 1000.0;
 const DISTANT_PLANT_SHARE: f64 = 0.35;
 /// Between two places from which this distance is measured, in metres.
 const TRACK_STEP: f64 = 100.0;
-/// Starts the station of the platforms that carry the catenary. See `edit_track`.
-const CARRIER: &str = "\u{1}catenary ";
+/// Start the station of the platforms that carry the catenary and the sidings. See `edit_track`.
+const CATENARY_CARRIER: &str = "\u{1}catenary ";
+const SIDING_CARRIER: &str = "\u{1}siding ";
 
 /// Distances are in metres from the start of the segment. A field left out of a `change_...`
 /// command keeps its value.
@@ -310,6 +313,75 @@ pub enum EditCommand {
         masts: Option<MastKind>,
     },
 
+    /// A track of a depot or of a yard, where vehicles may stand.
+    AddSiding {
+        segment: SegmentId,
+        start_distance: f64,
+        end_distance: f64,
+        #[serde(default)]
+        usage: SidingUse,
+        /// Name of the yard, where the track gets the next number. That of the nearest yard or station
+        /// when missing.
+        #[serde(default)]
+        site: Option<String>,
+    },
+    ChangeSiding {
+        siding: SidingId,
+        #[serde(default)]
+        start_distance: Option<f64>,
+        #[serde(default)]
+        end_distance: Option<f64>,
+        #[serde(default)]
+        usage: Option<SidingUse>,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// Lays several parallel tracks that leave a straight one, with their switches, and makes sidings of
+    /// them.
+    BuildYard {
+        segment: SegmentId,
+        /// Of the first switch.
+        distance: f64,
+        /// Whether the yard goes towards the end of the segment.
+        is_forward: bool,
+        /// Seen from the first switch, towards the yard.
+        side: Side,
+        track_count: usize,
+        /// Of the shortest track, where vehicles can stand.
+        length: f64,
+        #[serde(default)]
+        is_open_at_both_ends: bool,
+        #[serde(default)]
+        usage: SidingUse,
+        /// As for `AddSiding`.
+        #[serde(default)]
+        site: Option<String>,
+    },
+    /// Left there at the start of each session. `distance` is from the start of the siding, and the first
+    /// free place when missing.
+    AddStandingTrain {
+        /// A file of `content/consists`.
+        train: String,
+        siding: SidingId,
+        #[serde(default)]
+        distance: Option<f64>,
+        #[serde(default)]
+        is_backward: bool,
+    },
+    /// Counted from 0 in the file.
+    ChangeStandingTrain {
+        index: usize,
+        #[serde(default)]
+        train: Option<String>,
+        #[serde(default)]
+        distance: Option<f64>,
+        #[serde(default)]
+        is_forward: Option<bool>,
+    },
+    DeleteStandingTrain {
+        index: usize,
+    },
+
     /// On top of the list, or of its group. Path points without a height are put on the ground.
     AddTerrainLayer {
         name: String,
@@ -358,7 +430,7 @@ pub enum EditCommand {
     },
 
     /// Segments (with what stands on them), switches (the diverging track is disconnected),
-    /// platforms, signals, signs, structures, scenery and terrain groups with their layers.
+    /// platforms, sidings, signals, signs, structures, scenery and terrain groups with their layers.
     Delete {
         elements: Vec<ElementId>,
     },
@@ -455,6 +527,12 @@ impl EditCommand {
             Self::ChangeVegetation { .. } => "Vegetation changed",
             Self::AddCatenary { .. } => "Catenary added",
             Self::ChangeCatenary { .. } => "Catenary changed",
+            Self::AddSiding { .. } => "Yard track added",
+            Self::ChangeSiding { .. } => "Yard track changed",
+            Self::BuildYard { .. } => "Yard built",
+            Self::AddStandingTrain { .. } => "Train added",
+            Self::ChangeStandingTrain { .. } => "Train changed",
+            Self::DeleteStandingTrain { .. } => "Train removed",
             Self::AddTerrainLayer { .. } => "Terrain layer added",
             Self::ChangeTerrainLayer { .. } => "Terrain layer changed",
             Self::MoveTerrainLayers { .. } => "Terrain layers moved",
@@ -846,9 +924,169 @@ impl EditCommand {
                 }
             }
             Self::Delete { elements } => delete(content, elements)?,
+            Self::AddSiding { .. }
+            | Self::ChangeSiding { .. }
+            | Self::BuildYard { .. }
+            | Self::AddStandingTrain { .. }
+            | Self::ChangeStandingTrain { .. }
+            | Self::DeleteStandingTrain { .. } => self.apply_to_yard(content, outcome)?,
             _ => self.apply_to_scenery(content, layers, outcome)?,
         }
         terrain_layers::drop_empty_groups(&mut content.scenery);
+        Ok(())
+    }
+
+    fn apply_to_yard(
+        &self,
+        content: &mut RouteContent,
+        outcome: &mut EditOutcome,
+    ) -> anyhow::Result<()> {
+        // An empty name would hide the track from the lists.
+        let given = |site: &Option<String>| {
+            let site = site.as_deref().map(str::trim);
+            site.filter(|site| !site.is_empty()).map(str::to_owned)
+        };
+        match self {
+            Self::AddSiding {
+                segment,
+                start_distance,
+                end_distance,
+                usage,
+                site,
+            } => {
+                let middle = f64::midpoint(*start_distance, *end_distance);
+                let site = match given(site) {
+                    Some(site) => site,
+                    None => site_near(content, *segment, middle)?,
+                };
+                let yard = Arc::make_mut(&mut content.yard);
+                let id = next_siding_id(yard);
+                let mut siding = Siding {
+                    id,
+                    name: next_name(yard, &site),
+                    segment: *segment,
+                    start_distance: *start_distance,
+                    end_distance: *end_distance,
+                    is_depot: false,
+                    is_kept_clear: false,
+                };
+                usage.apply(&mut siding);
+                yard.sidings.push(siding);
+                outcome.created.push(ElementId::Siding(id));
+            }
+            Self::ChangeSiding {
+                siding: id,
+                start_distance,
+                end_distance,
+                usage,
+                name,
+            } => {
+                let yard = Arc::make_mut(&mut content.yard);
+                let siding = yard.sidings.iter_mut().find(|siding| siding.id == *id);
+                let siding = siding.with_context(|| format!("siding {} does not exist", id.0))?;
+                let old_start = siding.start_distance;
+                replace(&mut siding.start_distance, start_distance);
+                replace(&mut siding.end_distance, end_distance);
+                if let Some(usage) = usage {
+                    usage.apply(siding);
+                }
+                if let Some(name) = name {
+                    name.trim().clone_into(&mut siding.name);
+                }
+                // The trains stay where they are.
+                let (moved, length) = (old_start - siding.start_distance, siding.length());
+                let trains = yard.standing_trains.iter_mut();
+                for entry in trains.filter(|entry| entry.siding == *id) {
+                    entry.distance = rounded((entry.distance + moved).clamp(0.0, length.max(0.0)));
+                }
+            }
+            Self::BuildYard {
+                segment,
+                distance,
+                is_forward,
+                side,
+                track_count,
+                length,
+                is_open_at_both_ends,
+                usage,
+                site,
+            } => {
+                let site = match given(site) {
+                    Some(site) => site,
+                    None => site_near(content, *segment, *distance)?,
+                };
+                let plan = YardPlan {
+                    segment: *segment,
+                    distance: *distance,
+                    is_forward: *is_forward,
+                    side: *side,
+                    track_count: *track_count,
+                    length: *length,
+                    is_open_at_both_ends: *is_open_at_both_ends,
+                };
+                let mut tracks = Vec::new();
+                edit_track(content, |known_track| {
+                    let track;
+                    (track, tracks) = yards::build_yard(known_track, &plan)?;
+                    Ok(track)
+                })?;
+                let yard = Arc::make_mut(&mut content.yard);
+                let sidings =
+                    yards::register_yard(yard, &site, *usage, *is_open_at_both_ends, &tracks);
+                outcome
+                    .created
+                    .extend(sidings.into_iter().map(ElementId::Siding));
+            }
+            Self::AddStandingTrain {
+                train,
+                siding: id,
+                distance,
+                is_backward,
+            } => {
+                let yard = Arc::make_mut(&mut content.yard);
+                let siding = yard.sidings.iter().find(|siding| siding.id == *id);
+                let siding = siding.with_context(|| format!("siding {} does not exist", id.0))?;
+                let distance = match distance {
+                    Some(distance) => *distance,
+                    None => {
+                        let length = yards::train_length(train)
+                            .with_context(|| format!("train: {train:?} cannot be read"))?;
+                        yards::free_place(yard, siding, length).with_context(|| {
+                            format!("{} has no room for {length:.0} m", siding.name)
+                        })?
+                    }
+                };
+                yard.standing_trains.push(StandingTrainEntry {
+                    train: train.clone(),
+                    siding: *id,
+                    distance: rounded(distance),
+                    is_forward: !is_backward,
+                });
+            }
+            Self::ChangeStandingTrain {
+                index,
+                train,
+                distance,
+                is_forward,
+            } => {
+                let entry = Arc::make_mut(&mut content.yard)
+                    .standing_trains
+                    .get_mut(*index)
+                    .with_context(|| format!("standing train {index} does not exist"))?;
+                replace(&mut entry.train, train);
+                replace(&mut entry.distance, distance);
+                replace(&mut entry.is_forward, is_forward);
+            }
+            Self::DeleteStandingTrain { index } => {
+                let trains = &mut Arc::make_mut(&mut content.yard).standing_trains;
+                ensure!(
+                    *index < trains.len(),
+                    "standing train {index} does not exist"
+                );
+                trains.remove(*index);
+            }
+            _ => unreachable!("`apply` handles the other changes"),
+        }
         Ok(())
     }
 
@@ -1104,34 +1342,68 @@ fn next_platform_id(track: &TrackFile) -> PlatformId {
     PlatformId(last.unwrap_or(0) + 1)
 }
 
-/// Runs a change of `railer_import::laying` without leaving the catenary behind. It is attached to
-/// segments too, but kept in the scenery: it travels as platforms, which these functions cut, turn
-/// around and move with the track.
+/// Runs a change of `railer_import::laying` without leaving the catenary and the sidings behind. They are
+/// attached to segments too, but kept in other files: they travel as platforms, which these functions
+/// cut, turn around and move with the track.
 fn edit_track(
     content: &mut RouteContent,
     edit: impl FnOnce(&TrackFile) -> anyhow::Result<TrackFile>,
 ) -> anyhow::Result<()> {
-    if content.scenery.catenary.is_empty() {
+    if content.scenery.catenary.is_empty() && content.yard.sidings.is_empty() {
         content.track = Arc::new(edit(&content.track)?);
         return Ok(());
     }
     let mut track = content.track.as_ref().clone();
     let first_carrier = next_platform_id(&track).0;
-    let carriers = (first_carrier..)
-        .zip(&content.scenery.catenary)
-        .map(|(id, range)| Platform {
+    let catenary = content.scenery.catenary.iter().map(|range| {
+        let station = format!("{CATENARY_CARRIER}{}", range.id.0);
+        (
+            station,
+            range.segment,
+            range.start_distance,
+            range.end_distance,
+        )
+    });
+    let sidings = content.yard.sidings.iter().map(|siding| {
+        let station = format!("{SIDING_CARRIER}{}", siding.id.0);
+        (
+            station,
+            siding.segment,
+            siding.start_distance,
+            siding.end_distance,
+        )
+    });
+    let carriers = (first_carrier..).zip(catenary.chain(sidings)).map(
+        |(id, (station, segment, start_distance, end_distance))| Platform {
             id: PlatformId(id),
-            station: format!("{CARRIER}{}", range.id.0),
+            station,
             track: "1".to_owned(),
-            segment: range.segment,
-            start_distance: range.start_distance,
-            end_distance: range.end_distance,
+            segment,
+            start_distance,
+            end_distance,
             side: Side::Left,
             height: 0.0,
             is_furnished: false,
-        });
+        },
+    );
     track.platforms.extend(carriers);
     let mut track = edit(&track)?;
+
+    let mut siding_pieces = Vec::new();
+    track.platforms.retain(|platform| {
+        let Some(id) = carried_id(platform, SIDING_CARRIER) else {
+            return true;
+        };
+        siding_pieces.push((SidingId(id), platform.clone()));
+        false
+    });
+    if !content.yard.sidings.is_empty() {
+        yards::follow_track(Arc::make_mut(&mut content.yard), &siding_pieces);
+    }
+    if content.scenery.catenary.is_empty() {
+        content.track = Arc::new(track);
+        return Ok(());
+    }
 
     let scenery = Arc::make_mut(&mut content.scenery);
     let masts: HashMap<SceneryId, MastKind> = scenery
@@ -1143,12 +1415,7 @@ fn edit_track(
     let mut used_ids = HashSet::new();
     scenery.catenary.clear();
     track.platforms.retain(|platform| {
-        let Some(id) = platform
-            .station
-            .strip_prefix(CARRIER)
-            .and_then(|number| number.parse().ok())
-            .map(SceneryId)
-        else {
+        let Some(id) = carried_id(platform, CATENARY_CARRIER).map(SceneryId) else {
             return true;
         };
         // A cut makes two of one.
@@ -1171,6 +1438,10 @@ fn edit_track(
     merge_catenary(&mut scenery.catenary);
     content.track = Arc::new(track);
     Ok(())
+}
+
+fn carried_id(platform: &Platform, carrier: &str) -> Option<u32> {
+    platform.station.strip_prefix(carrier)?.parse().ok()
 }
 
 /// Two stretches of the same catenary that meet become one, as when a cut is undone by joining.
@@ -1281,6 +1552,13 @@ fn delete(content: &mut RouteContent, elements: &[ElementId]) -> anyhow::Result<
                     .with_context(|| format!("sign {} does not exist", id.0))?;
                 signs.remove(index);
             }
+            ElementId::Siding(id) => {
+                let yard = Arc::make_mut(&mut content.yard);
+                let index = yard.sidings.iter().position(|siding| siding.id == *id);
+                let index = index.with_context(|| format!("siding {} does not exist", id.0))?;
+                yard.sidings.remove(index);
+                yard.standing_trains.retain(|entry| entry.siding != *id);
+            }
             ElementId::Structure(_) | ElementId::TerrainGroup(_) => {}
             ElementId::Scenery(id) => delete_scenery(Arc::make_mut(&mut content.scenery), *id)?,
             ElementId::LayoutElement { .. }
@@ -1300,8 +1578,8 @@ fn delete(content: &mut RouteContent, elements: &[ElementId]) -> anyhow::Result<
     Ok(())
 }
 
-fn delete_segment(content: &mut RouteContent, id: SegmentId) -> anyhow::Result<()> {
-    let track = Arc::make_mut(&mut content.track);
+/// With everything that stands on it in the same file.
+pub(super) fn remove_segment(track: &mut TrackFile, id: SegmentId) -> anyhow::Result<()> {
     let index = track
         .segments
         .iter()
@@ -1315,6 +1593,20 @@ fn delete_segment(content: &mut RouteContent, id: SegmentId) -> anyhow::Result<(
     track.structures.retain(|structure| structure.segment != id);
     track.signals.retain(|signal| signal.segment != id);
     track.signs.retain(|sign| sign.segment != id);
+    Ok(())
+}
+
+fn delete_segment(content: &mut RouteContent, id: SegmentId) -> anyhow::Result<()> {
+    remove_segment(Arc::make_mut(&mut content.track), id)?;
+    let is_gone = |siding: &Siding| siding.segment == id;
+    if content.yard.sidings.iter().any(is_gone) {
+        let yard = Arc::make_mut(&mut content.yard);
+        let gone = yard.sidings.iter().filter(|siding| is_gone(siding));
+        let gone: Vec<SidingId> = gone.map(|siding| siding.id).collect();
+        yard.sidings.retain(|siding| !is_gone(siding));
+        let trains = &mut yard.standing_trains;
+        trains.retain(|entry| !gone.contains(&entry.siding));
+    }
     if content
         .scenery
         .catenary
@@ -1644,8 +1936,10 @@ fn lay_from_sources(
             .notes
             .extend(laying.report.warnings.into_iter().map(|warning| Note {
                 position: Some(warning.position.to_array()),
-                text: if warning.message.contains(CARRIER) {
+                text: if warning.message.contains(CATENARY_CARRIER) {
                     "catenary: its track is not there any more, place it again".to_owned()
+                } else if warning.message.contains(SIDING_CARRIER) {
+                    "yard track: its track is not there any more, place it again".to_owned()
                 } else {
                     warning.message
                 },

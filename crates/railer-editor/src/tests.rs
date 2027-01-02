@@ -9,13 +9,17 @@ use railer_sim::format::scenery::{GeneratedBuilding, ObjectHeight, SceneryId, Ve
 use railer_sim::format::signalling::SignallingFile;
 use railer_sim::format::terrain_layers::{TerrainBox, TerrainGroupId, TerrainShape};
 use railer_sim::format::track::{
-    NodeId, SegmentId, SignKind, SignalId, SignalKind, SignalMount, StructureKind, TravelDirection,
+    NodeId, SegmentId, Side, SignKind, SignalId, SignalKind, SignalMount, StructureKind,
+    TravelDirection,
 };
+
+use railer_sim::format::yard::SidingId;
 
 use super::layers::{Layer, LayerData};
 use super::saved_ground::SavedGround;
 use super::signals::{Block, BlockEnd};
 use super::test_support::{TemporaryFolders, sample_content};
+use super::yards::SidingUse;
 use super::*;
 use railer_scenery::terrain::{NaturalTile, TileCoordinates};
 
@@ -42,7 +46,8 @@ fn request(commands: Vec<EditCommand>) -> ApplyRequest {
 fn text(editor: &Editor) -> String {
     let content = editor.content();
     format!(
-        "{}\n{}\n{}",
+        "{}\n{}\n{}\n{}",
+        serde_json::to_string(&*content.yard).unwrap(),
         serde_json::to_string(&*content.route).unwrap(),
         serde_json::to_string(&*content.track).unwrap(),
         serde_json::to_string(&*content.scenery).unwrap()
@@ -863,4 +868,115 @@ fn terrain_layers_are_grouped_moved_copied_and_deleted() {
 
     while editor.undo().is_ok() {}
     assert_eq!(text(&editor), before);
+}
+
+/// The ends of the sidings and the middle of the trains that stand on them, in the world.
+fn yard_places(editor: &Editor) -> Vec<DVec3> {
+    let yard = &editor.content().yard;
+    let pose = |segment, distance| editor.survey.pose(segment, distance).unwrap().position;
+    let ends = yard.sidings.iter().flat_map(|siding| {
+        [siding.start_distance, siding.end_distance].map(|end| pose(siding.segment, end))
+    });
+    let trains = yard.standing_trains.iter().map(|entry| {
+        let mut sidings = yard.sidings.iter();
+        let siding = sidings.find(|one| one.id == entry.siding).unwrap();
+        pose(siding.segment, siding.start_distance + entry.distance)
+    });
+    ends.chain(trains).collect()
+}
+
+#[test]
+fn a_yard_is_built_and_follows_its_track() {
+    let folders = TemporaryFolders::new("yard");
+    let mut editor = saved_editor(&folders);
+    editor
+        .apply(&request(vec![EditCommand::DrawTrack {
+            points: vec![[500.0, 0.0], [500.0, 1500.0]],
+        }]))
+        .unwrap();
+    let line = editor.content().track.segments.last().unwrap();
+    let (line, line_length) = (line.id, line.length());
+    let empty = text(&editor);
+    for (is_forward, is_open_at_both_ends) in
+        [(true, true), (false, true), (true, false), (false, false)]
+    {
+        let outcome = editor
+            .apply(&request(vec![EditCommand::BuildYard {
+                segment: line,
+                distance: if is_forward {
+                    100.0
+                } else {
+                    line_length - 100.0
+                },
+                is_forward,
+                side: Side::Right,
+                track_count: 4,
+                length: 150.0,
+                is_open_at_both_ends,
+                usage: SidingUse::Wagons,
+                site: Some("Nîmes".to_owned()),
+            }]))
+            .unwrap();
+        assert_eq!(outcome.created.len(), 4);
+        let content = editor.content();
+        let sidings = &content.yard.sidings;
+        assert_eq!(sidings[3].name, "Nîmes A4");
+        assert_eq!(sidings[0].is_kept_clear, is_open_at_both_ends);
+        assert!(
+            (sidings[3].length() - 150.0).abs() < 1.0,
+            "{}",
+            sidings[3].length()
+        );
+        let side = if is_forward { 1.0 } else { -1.0 };
+        for (index, siding) in sidings.iter().enumerate() {
+            for distance in [siding.start_distance, siding.end_distance] {
+                let place = editor
+                    .survey
+                    .pose(siding.segment, distance)
+                    .unwrap()
+                    .position;
+                let beside = (place.x - 500.0) * side;
+                assert!((beside - 5.0 * (index + 1) as f64).abs() < 0.01, "{beside}");
+            }
+        }
+        let has_gap = (editor.find_problems().iter()).any(|one| one.text.contains("connected"));
+        assert!(!has_gap);
+        editor.undo().unwrap();
+        assert_eq!(text(&editor), empty);
+    }
+
+    let siding = EditCommand::AddSiding {
+        segment: line,
+        start_distance: 200.0,
+        end_distance: 600.0,
+        usage: SidingUse::Depot,
+        site: None,
+    };
+    let train = EditCommand::AddStandingTrain {
+        train: "missing".to_owned(),
+        siding: SidingId(1),
+        distance: Some(300.0),
+        is_backward: false,
+    };
+    editor.apply(&request(vec![siding, train])).unwrap();
+    let before = yard_places(&editor);
+    editor
+        .apply(&request(vec![EditCommand::CutSegment {
+            segment: line,
+            distance: 450.0,
+        }]))
+        .unwrap();
+    let yard = Arc::clone(&editor.content().yard);
+    assert_eq!(yard.sidings.len(), 2);
+    assert_ne!(yard.sidings[0].name, yard.sidings[1].name);
+    assert_eq!(yard.standing_trains[0].siding, yard.sidings[1].id);
+    let after = yard_places(&editor);
+    for (old, new) in [(0, 0), (1, 3), (2, 4)] {
+        assert!(before[old].distance(after[new]) < 0.02);
+    }
+
+    editor.save(false).unwrap();
+    let saved = text(&editor);
+    drop(editor);
+    assert_eq!(text(&open(&folders)), saved);
 }

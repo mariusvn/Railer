@@ -31,6 +31,7 @@ mod test_drive;
 mod tool_row;
 mod top_bar;
 mod track_properties;
+mod yard_properties;
 
 use egui::{
     Align2, Color32, Context, CornerRadius, Key, Modifiers, Popup, Rect, Sense, Stroke, StrokeKind,
@@ -71,6 +72,9 @@ use test_drive::TestChoice;
 pub use test_drive::show_test_bar;
 use tool_row::{describe_tool, show_tool_row};
 use top_bar::{MODES, show_top_bar};
+
+/// In the order of `MODES`. F9 starts the test drive.
+const MODE_KEYS: [Key; MODES.len()] = [Key::F5, Key::F6, Key::F7, Key::F8, Key::F10];
 
 pub const BAR_HEIGHT: f32 = 37.0;
 pub const BAR_PADDING: f32 = 10.0;
@@ -190,6 +194,7 @@ impl EditorRun<'_> {
             && selection.iter().all(|element| match element {
                 ElementId::Segment(_)
                 | ElementId::Platform(_)
+                | ElementId::Siding(_)
                 | ElementId::Signal(_)
                 | ElementId::Sign(_)
                 | ElementId::Structure(_)
@@ -633,7 +638,7 @@ impl EditorInterface {
             *is_open ^= is_pressed(key);
         }
         let is_blank = run.editor.is_blank();
-        for (key, (mode, ..)) in [Key::F5, Key::F6, Key::F7, Key::F8].into_iter().zip(MODES) {
+        for (key, (mode, ..)) in MODE_KEYS.into_iter().zip(MODES) {
             if is_pressed(key) && !is_blank {
                 run.view.choose_mode(mode);
             }

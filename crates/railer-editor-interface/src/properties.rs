@@ -16,6 +16,7 @@ use super::track_properties::{
     show_gradient, show_layout_element, show_node, show_platform, show_segment, show_structure,
     show_track_section,
 };
+use super::yard_properties::{show_siding, show_use_of_all, show_yards};
 use railer_editor::commands::EditCommand;
 use railer_editor::elements::ElementId;
 use railer_editor::overlay::{kilometre_text, thousands};
@@ -42,11 +43,13 @@ pub fn show_properties(
         .rect_filled(panel, CornerRadius::ZERO, DARK.window);
     let selection = run.editor.selection().to_vec();
     let shows_earthworks = selection.is_empty() && run.view.mode == Mode::Terrain;
+    let shows_yards = selection.is_empty() && run.view.mode == Mode::Yards;
     let terrain_title = terrain_properties::panel_title(run.editor);
     let panel_title = terrain_title
         .clone()
         .unwrap_or_else(|| match selection.as_slice() {
             _ if shows_earthworks => "Terrain under the track".to_owned(),
+            _ if shows_yards => "Yards".to_owned(),
             [] => "Route".to_owned(),
             [element] => title(run.editor, element),
             elements => format!("{} elements selected", elements.len()),
@@ -67,6 +70,7 @@ pub fn show_properties(
                 let mut fields = Fields { ui, edit };
                 match selection.as_slice() {
                     _ if shows_earthworks => show_earthworks(&mut fields, run),
+                    _ if shows_yards => show_yards(&mut fields, run),
                     [] => show_route(&mut fields, run),
                     [element] => {
                         show_problem(&mut fields, run);
@@ -97,6 +101,7 @@ fn show_element(
         }
         ElementId::Node(id) => show_node(fields, run, id),
         ElementId::Platform(id) => show_platform(fields, run, id, test),
+        ElementId::Siding(id) => show_siding(fields, run, id),
         ElementId::Signal(id) => show_signal(fields, run, id),
         ElementId::Sign(id) => show_sign(fields, run, id),
         ElementId::Structure(index) => show_structure(fields, run, index),
@@ -209,6 +214,7 @@ fn show_several(fields: &mut Fields<'_>, run: &mut EditorRun<'_>, elements: &[El
     show_bridges(fields, run, &objects);
     fields.show_rule();
     fields.show_heading("For all");
+    show_use_of_all(fields, run, elements);
 
     let ranges: Vec<_> = elements
         .iter()

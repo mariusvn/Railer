@@ -50,7 +50,7 @@ fn show_range(fields: &mut Fields<'_>, line: &SegmentLine, start: f64, end: f64)
 }
 
 /// The fields of the two ends of a stretch. Returns its new ends when one was typed.
-fn show_ends(
+pub fn show_ends(
     fields: &mut Fields<'_>,
     line: &SegmentLine,
     (start, end): (f64, f64),
@@ -81,7 +81,7 @@ fn show_ends(
     is_changed.then_some(if is_reversed { (ends.1, ends.0) } else { ends })
 }
 
-fn length_text(length: f64) -> String {
+pub fn length_text(length: f64) -> String {
     format!("{} m", thousands(length, 0))
 }
 

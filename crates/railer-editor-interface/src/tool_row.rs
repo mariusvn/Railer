@@ -9,7 +9,7 @@ use railer_scenery::structures::fitting::FittedKind;
 use railer_sim::format::scenery::MastKind;
 use railer_sim::format::track::{Side, SignKind, SignalKind, SignalMount};
 
-use super::colours::{LOWERED, RAISED};
+use super::colours::{LOWERED, RAISED, siding_colour};
 use super::fields::{
     FieldEdit, KeyButtonLook, key_button_width, show_key_button, show_number_field,
 };
@@ -18,6 +18,7 @@ use super::{BAR_PADDING, BUTTON_SPACING, EditorRun, GROUP_SPACING, show_bar};
 use railer_editor::commands::EditCommand;
 use railer_editor::structures::kind_title;
 use railer_editor::view::{Mode, Tool};
+use railer_editor::yards::{MOST_TRACKS, SidingUse};
 use railer_play::simulation::{ensure_content_name, model_path};
 use railer_widgets::style::DARK;
 use railer_widgets::widgets::{
@@ -94,6 +95,13 @@ pub fn describe_tool(tool: Tool) -> ToolDescription {
         Tool::TerrainEllipse => ("Ellipse", Key::E, "E", "Drag from the middle."),
         Tool::TerrainPolygon => ("Polygon", Key::G, "G", "Click the corners. Enter ends."),
         Tool::TerrainPath => ("Path", Key::P, "P", "Click along the path. Enter ends."),
+        Tool::Siding => ("Yard track", Key::T, "T", "Drag along a track."),
+        Tool::Yard => (
+            "Yard",
+            Key::Y,
+            "Y",
+            "Click a straight track where the yard starts. R turns it.",
+        ),
     };
     ToolDescription {
         title,
@@ -235,6 +243,15 @@ pub struct ToolOptions {
     pub area_start: usize,
     /// In `PATH_STARTS`.
     pub path_start: usize,
+    /// Of the next track of a yard, in `SidingUse::ALL`.
+    pub siding_use: usize,
+    /// Of the next whole yard.
+    pub yard_track_count: usize,
+    /// Of its shortest track, in metres.
+    pub yard_length: f64,
+    pub is_yard_open_at_both_ends: bool,
+    /// Towards the end of the segment.
+    pub is_yard_forward: bool,
 }
 
 impl ToolOptions {
@@ -264,6 +281,11 @@ impl ToolOptions {
             masts: 0,
             area_start: 0,
             path_start: 0,
+            siding_use: 0,
+            yard_track_count: 4,
+            yard_length: 150.0,
+            is_yard_open_at_both_ends: true,
+            is_yard_forward: true,
         }
     }
 }
@@ -456,6 +478,11 @@ fn show_mode_actions(row: &mut Row<'_>, run: &mut EditorRun<'_>) {
                 row.show_legend("Lowered", LOWERED);
             }
         }
+        Mode::Yards => {
+            for usage in SidingUse::ALL {
+                row.show_legend(usage.title(), siding_colour(usage));
+            }
+        }
         Mode::Profile => {}
     }
     row.end_group();
@@ -559,6 +586,23 @@ fn show_options(
         }
         Tool::TerrainPath => {
             choose(row, "Start with", &PATH_STARTS, &mut options.path_start);
+        }
+        Tool::Siding => {
+            let titles = SidingUse::ALL.map(SidingUse::title);
+            choose(row, "Used for", &titles, &mut options.siding_use);
+        }
+        Tool::Yard => {
+            let value = options.yard_track_count.to_string();
+            if let Some(count) = row.show_number("Tracks", &value, "", true, edit) {
+                options.yard_track_count = (count.round() as usize).clamp(1, MOST_TRACKS);
+            }
+            let value = format!("{:.0}", options.yard_length);
+            if let Some(length) = row.show_number("Shortest", &value, "m", true, edit) {
+                options.yard_length = length.abs();
+            }
+            let titles = SidingUse::ALL.map(SidingUse::title);
+            choose(row, "Used for", &titles, &mut options.siding_use);
+            row.show_check(&mut options.is_yard_open_at_both_ends, "Open at both ends");
         }
         Tool::Select | Tool::Cut | Tool::GradientPoint | Tool::Bridge | Tool::Tunnel => {}
     }

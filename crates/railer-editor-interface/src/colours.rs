@@ -4,6 +4,7 @@ use egui::Color32;
 use railer_sim::format::terrain_layers::GroundMaterial;
 
 use railer_editor::overlay::SourceLook;
+use railer_editor::yards::SidingUse;
 
 /// Around everything drawn over the image, to stand out on any ground.
 pub const INK: Color32 = Color32::from_rgb(0x15, 0x19, 0x1a);
@@ -19,6 +20,8 @@ pub const VEGETATION: Color32 = Color32::from_rgb(0x59, 0x68, 0x4a);
 pub const GIZMO: Color32 = Color32::from_rgb(0x8b, 0xd4, 0x50);
 pub const RAISED: Color32 = Color32::from_rgb(0xe8, 0xad, 0x45);
 pub const LOWERED: Color32 = Color32::from_rgb(0x4f, 0x8f, 0xd0);
+/// Vehicles that stand on a track of a yard.
+pub const STANDING_TRAIN: Color32 = Color32::from_rgb(0x8b, 0x5e, 0x3c);
 /// Where a route without any data has nothing to show.
 pub const BLANK_LAND: Color32 = Color32::from_rgb(0x5e, 0x63, 0x58);
 
@@ -36,6 +39,14 @@ pub fn material_colour(material: GroundMaterial) -> [u8; 3] {
         GroundMaterial::OldAsphalt => [126, 123, 117],
         GroundMaterial::ConcreteSlabs => [164, 159, 149],
         GroundMaterial::PavingStones => [150, 143, 132],
+    }
+}
+
+pub fn siding_colour(usage: SidingUse) -> Color32 {
+    match usage {
+        SidingUse::Wagons => Color32::from_rgb(0xe8, 0xad, 0x45),
+        SidingUse::Depot => Color32::from_rgb(0x6f, 0xa8, 0xdc),
+        SidingUse::KeptClear => Color32::from_rgb(0xb9, 0xbd, 0xb8),
     }
 }
 

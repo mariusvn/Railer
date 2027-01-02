@@ -7,6 +7,7 @@ Companies and saves of 0.1.0 cannot be read.
 - The career is now done by hand: the player sets each switch on the map, while the train runs too, and the train goes where they lead. No other train, no timetable, no waiting. Free drive keeps the traffic and the automatic ways.
 - Passengers wait on the platforms, get on and off the trains that open their doors, and sit in the Z 27500. They never make a train wait.
 - Cars drive on the roads beside the line, and stop at the level crossings.
+- Route editor: the new Yards function (F10) makes depots, workshops and goods yards. It traces yard tracks on an existing track, builds a whole yard with its switches in one click, and leaves trains on them.
 - The map shows the way of the train by the present switches, the names of the tracks, and the wagons in the colour of their contract.
 - Contracts name their wagons and their track, and are handed in on the map. Passenger ones have no timetable.
 - The load is damaged by hard and emergency braking, shocks, and curves taken too fast. It sets the pay, never under 10 %.

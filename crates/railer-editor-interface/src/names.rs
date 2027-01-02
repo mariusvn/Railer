@@ -9,6 +9,8 @@ use railer_sim::format::track::{
 };
 
 use super::tool_row::{PLANT_MIXES, model_title, sign_kind_title};
+use railer_sim::format::yard::{Siding, SidingId};
+
 use railer_editor::Editor;
 use railer_editor::elements::ElementId;
 use railer_editor::overlay::thousands;
@@ -63,6 +65,11 @@ pub fn find_sign(editor: &Editor, id: SignId) -> Option<&Sign> {
     track.signs.iter().find(|sign| sign.id == id)
 }
 
+pub fn find_siding(editor: &Editor, id: SidingId) -> Option<&Siding> {
+    let yard = &editor.content().yard;
+    yard.sidings.iter().find(|siding| siding.id == id)
+}
+
 /// Such as `Frontignan, V2`.
 pub fn platform_name(platform: &Platform) -> String {
     format!("{}, {}", platform.station, platform.track)
@@ -115,6 +122,8 @@ pub fn title(editor: &Editor, element: &ElementId) -> String {
             .map_or_else(String::new, |platform| {
                 format!("Platform, {}", platform_name(platform))
             }),
+        ElementId::Siding(id) => find_siding(editor, *id)
+            .map_or_else(String::new, |siding| format!("Yard track, {}", siding.name)),
         ElementId::Signal(id) => match find_signal(editor, *id) {
             Some(signal) if !signal.name.is_empty() => format!("Signal {}", signal.name),
             _ => format!("Signal {}", id.0),
@@ -193,6 +202,9 @@ pub fn label(editor: &Editor, element: &ElementId) -> String {
             .iter()
             .find(|platform| platform.id == *id)
             .map_or_else(String::new, platform_name),
+        ElementId::Siding(id) => {
+            find_siding(editor, *id).map_or_else(String::new, |siding| siding.name.clone())
+        }
         ElementId::Signal(id) => find_signal(editor, *id).map_or_else(String::new, signal_name),
         ElementId::Sign(id) => find_sign(editor, *id)
             .map_or_else(String::new, |sign| sign_kind_title(&sign.kind).to_owned()),

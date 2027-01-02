@@ -819,12 +819,12 @@ impl Passengers {
         };
         let key = door.key;
         let taken: Vec<DVec2> = queues(key)
-            .filter_map(|other| {
+            .map(|other| {
                 let last = other
                     .way
                     .back()
                     .map_or(other.positions[1], |last| last.position);
-                Some(ground.locate(last))
+                ground.locate(last)
             })
             .collect();
         let spot = queue_place(ground, door.place, id, here, &taken);

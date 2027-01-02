@@ -1194,6 +1194,14 @@ impl Overlay {
                 let (_, found) = self.platforms.iter().find(|(known, _)| known == id)?;
                 Some(outline(found))
             }
+            ElementId::Siding(id) => {
+                let mut sidings = content.yard.sidings.iter();
+                let siding = sidings.find(|siding| siding.id == *id)?;
+                Some(on_track(
+                    siding.segment,
+                    (siding.start_distance, siding.end_distance),
+                ))
+            }
             ElementId::Signal(_) | ElementId::Sign(_) => {
                 Some(ElementShape::Point(self.mark(element)?.place.position))
             }

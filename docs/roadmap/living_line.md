@@ -14,6 +14,7 @@ place of `living-line`). Enough to go on after an interruption.
 | Conversion of the cars | Done: `assets/cars/build_cars.py`, 4 vehicles |
 | Road traffic, level crossings | Done: `railer-play/src/road_traffic/`. Seen on `test_crossing`, with a closed crossing |
 | Polish | On the branch `claude/zen-bohr-ay32cv-polish`: benches, telephones, pairs, late ones, own paces, clothes of other colours. Seen in the game, except a late one who runs |
+| Yards in the editor | Done on the polish branch: F10, `railer-editor/src/yards.rs`. Built, saved, then seen in a trip with its wagons and signs |
 
 To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the models, then `/people`, `/cars` and
 `test_crossing` in the control API.
@@ -45,7 +46,12 @@ To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the model
   through a train. Roads with one lane, of gravel or below 4.5 m neither.
 - The windows of the cars are opaque: cheaper, and it hides that they drive on the left in Japan.
 
+- Yards: the run-round is the first track beside the line, and the turnout is always the tightest one. A whole
+  yard is only laid beside a straight track, since parallels of a curve would need other radii.
+
 ## Not done, or not checked
+
+- The editor does not check that every yard track leads to all the others, which contracts need.
 
 - Never seen on the real line: its roads, bridges and stations are not in this environment. To look at first:
   cars on the road bridges, and roads wrongly left empty.

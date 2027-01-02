@@ -18,7 +18,7 @@ use railer_sim::format::track::{
 use super::EditorRun;
 use super::colours::{
     BLANK_LAND, BRIDGE, BUILDING, INK, LOWERED, PLATFORM, PLATFORM_EDGE, RAIL, RAISED, SELECTED,
-    VEGETATION, source_colour,
+    STANDING_TRAIN, VEGETATION, siding_colour, source_colour,
 };
 use super::layers_panel::{attribution_text, layer_colour};
 use super::line_mesh::{Dashes, LineMesh};
@@ -33,6 +33,7 @@ use super::profile::MARK_STEP;
 use super::profile_view::ProfileState;
 use super::terrain_map::{self, TerrainPainting};
 use super::tool_row::{MOUNTS, SIGNAL_KINDS, sign_kind};
+use super::yard_properties::count_text;
 use railer_editor::commands::EditCommand;
 use railer_editor::elements::{ElementId, SCENERY_LAYER, SIGNS_LAYER, TRACK_LAYER};
 use railer_editor::layers::LayerData;
@@ -46,8 +47,9 @@ use railer_editor::problems::{Problem, Severity};
 use railer_editor::signals::BlockEnd;
 use railer_editor::structures::{StructureAxes, StructureHandle, joints, outlines};
 use railer_editor::survey::{plan, world};
-use railer_editor::view::{Bounds, Mode, Tool, ViewFrame};
+use railer_editor::view::{Bounds, Mode, Tool, ViewFrame, sentence};
 use railer_editor::workspace::LayerDisplay;
+use railer_editor::yards::{SidingUse, YardShape, train_length};
 use railer_renderer::{ContourLines, MapLineLayer, MapLines};
 use railer_widgets::style::{DARK, text_font};
 use railer_widgets::widgets::{show_text, text_width};
@@ -79,6 +81,9 @@ const STRUCTURE_FRAME: f64 = 4.0;
 const STRUCTURE_EDGE: f64 = 2.6;
 const BALLAST_HALF_WIDTH: f64 = 2.55;
 const CATENARY_HEIGHT: f64 = 5.5;
+/// Of the colour of a yard track, around its rails, in points.
+const SIDING_WIDTH: f32 = 11.0;
+const SIDING_OPACITY: f32 = 0.8;
 const SOURCE_DASHES: Dashes = Dashes {
     length: 7.0,
     gap: 5.0,
@@ -206,10 +211,12 @@ pub fn paint_map(
         kept.mesh = Arc::new(std::mem::replace(&mut painting.mesh, new_mesh()).finish());
         kept.key = Some(key);
     }
+    painting.add_sidings(ui);
     painting.add_switches();
     painting.add_source_labels(ui);
     painting.add_marks(ui);
     painting.add_selection(ui);
+    painting.add_standing_trains();
     let terrain_ground = kept.terrain.ground(run, frame, pixels_per_point);
     let handles = kept
         .terrain
@@ -512,6 +519,64 @@ impl Map<'_> {
             let places = line.samples.iter().map(|sample| sample.position);
             self.mesh
                 .outlined_path(self.frame, places, (1.8, 4.0), (rail, ink));
+        }
+    }
+
+    /// The tracks of the yards in the colour of their use, and what stands on them.
+    fn add_sidings(&mut self, ui: &Ui) {
+        let run = self.run;
+        if run.view.mode != Mode::Yards {
+            return;
+        }
+        let yard = &run.editor.content().yard;
+        let selection = run.editor.selection();
+        for siding in &yard.sidings {
+            let Some(line) = run.overlay.line(siding.segment) else {
+                continue;
+            };
+            if !line.bounds.touches(&self.visible) {
+                continue;
+            }
+            let places = |start: f64, end: f64| -> Vec<DVec3> {
+                line.part(start, end).map(|one| one.position).collect()
+            };
+            let (start, end) = (siding.start_distance, siding.end_distance);
+            let is_selected = selection.contains(&ElementId::Siding(siding.id));
+            if !is_selected {
+                let colour = siding_colour(SidingUse::of(siding)).gamma_multiply(SIDING_OPACITY);
+                self.mesh
+                    .path(self.frame, places(start, end), SIDING_WIDTH, colour);
+                self.mesh
+                    .outlined_path(self.frame, places(start, end), (1.8, 4.0), (RAIL, INK));
+                let middle = line.at(f64::midpoint(start, end));
+                let (kind, name) = (LabelKind::Station, siding.name.clone());
+                self.add_label(ui, middle.position, middle.right, name, kind, 4.0);
+            }
+        }
+    }
+
+    /// Over the selection, which covers the track.
+    fn add_standing_trains(&mut self) {
+        let run = self.run;
+        if run.view.mode != Mode::Yards {
+            return;
+        }
+        let yard = &run.editor.content().yard;
+        for entry in &yard.standing_trains {
+            let mut sidings = yard.sidings.iter();
+            let Some(siding) = sidings.find(|siding| siding.id == entry.siding) else {
+                continue;
+            };
+            let start = siding.start_distance + entry.distance;
+            let end = start + train_length(&entry.train).unwrap_or(0.0);
+            if let Some(line) = run.overlay.line(siding.segment)
+                && line.bounds.touches(&self.visible)
+            {
+                let part = line.part(start, end.min(line.length()));
+                let places: Vec<DVec3> = part.map(|one| one.position).collect();
+                self.mesh
+                    .outlined_path(self.frame, places, (5.0, 7.5), (STANDING_TRAIN, INK));
+            }
         }
     }
 
@@ -1097,6 +1162,11 @@ impl Map<'_> {
         {
             self.add_track_preview(map, &place);
         }
+        if let Some(pointer) = pointer.filter(|_| run.view.tool == Tool::Yard)
+            && let Some(place) = run.overlay.track_at(self.frame, pointer, TRACK_RADIUS)
+        {
+            self.add_yard_preview(ui, map, &place);
+        }
         if matches!(run.view.tool, Tool::Signal | Tool::Sign) {
             self.add_mark_preview(ui, map, pointer);
         }
@@ -1166,6 +1236,42 @@ impl Map<'_> {
         let (position, side) = (mark.place.position, mark.towards_free_side());
         let kind = LabelKind::Selected;
         self.add_label(ui, position, side, text, kind, MARK_LABEL_DISTANCE);
+    }
+
+    fn add_yard_preview(&mut self, ui: &Ui, map: &MapState, place: &TrackPlace) {
+        let run = self.run;
+        let plan = map.yard_plan(place);
+        let shape = YardShape::new(plan.track_count, plan.length, plan.is_open_at_both_ends);
+        let (Ok(shape), Some(line)) = (shape, run.overlay.line(place.segment)) else {
+            return;
+        };
+        let sample = line.at(place.distance);
+        let direction = if plan.is_forward { 1.0 } else { -1.0 };
+        let side = if place.side == Side::Right { 1.0 } else { -1.0 };
+        let forward = DVec2::new(-sample.right.y, sample.right.x) * direction;
+        let right = sample.right * side;
+        for line in shape.lines() {
+            let places = line.into_iter().map(|[along, beside]| {
+                let offset = forward * along + right * beside;
+                sample.position + DVec3::new(offset.x, 0.0, -offset.y)
+            });
+            self.mesh
+                .outlined_path(self.frame, places, (2.0, 4.0), (SELECTED, INK));
+        }
+        if let Some(place) = self.frame.project(place.position) {
+            self.dots.push((place, 5.0, SELECTED));
+        }
+        let (text, kind) = match plan.check(&run.editor.content().track) {
+            Ok(()) => {
+                let lengths = shape.stretches().map(|(start, end)| end - start);
+                let longest = lengths.fold(0.0, f64::max);
+                let tracks = count_text(plan.track_count, "track");
+                let text = format!("{tracks}, {:.0} to {longest:.0} m", plan.length);
+                (text, LabelKind::Selected)
+            }
+            Err(error) => (sentence(&error.to_string()), LabelKind::Warning),
+        };
+        self.add_label(ui, sample.position, -right, text, kind, LABEL_DISTANCE);
     }
 
     fn add_track_preview(&mut self, map: &MapState, place: &TrackPlace) {
@@ -1240,6 +1346,17 @@ fn proposed_structure(run: &EditorRun<'_>) -> Option<(SegmentId, (f64, f64))> {
 
 /// A few words for the map, where the list has a sentence.
 fn short_text(problem: &Problem) -> String {
+    if matches!(problem.element, ElementId::Siding(_)) {
+        let names = [
+            ("overlap", "Overlap"),
+            ("too long", "Train too long"),
+            ("same place", "Same place"),
+            ("cannot be read", "Train missing"),
+            ("none kept clear", "No track kept clear"),
+        ];
+        let found = names.iter().find(|(part, _)| problem.text.contains(part));
+        return found.map_or("No depot", |(_, name)| name).to_owned();
+    }
     if let Some((speed, _)) = problem.text.split_once(" km/h announced") {
         return format!("{speed} starts nowhere");
     }

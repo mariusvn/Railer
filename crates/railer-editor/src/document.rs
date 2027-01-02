@@ -7,8 +7,9 @@ use railer_sim::format::ContentFile;
 use railer_sim::format::route::RouteFile;
 use railer_sim::format::scenery::SceneryFile;
 use railer_sim::format::track::TrackFile;
+use railer_sim::format::yard::YardFile;
 
-/// The three files of a route. Cloning shares them: a change only copies the file it touches, and
+/// The four files of a route. Cloning shares them: a change only copies the file it touches, and
 /// in the scenery only the elements it touches.
 // shortcut: a change of the track copies every segment, about 3 kB each. Share them like the
 // elements of the scenery once a route has thousands of segments.
@@ -17,6 +18,8 @@ pub struct RouteContent {
     pub route: Arc<RouteFile>,
     pub track: Arc<TrackFile>,
     pub scenery: Arc<SceneryFile>,
+    /// Without any siding when the route has no such file.
+    pub yard: Arc<YardFile>,
 }
 
 impl RouteContent {
@@ -24,7 +27,13 @@ impl RouteContent {
         self.route.validate().context("route")?;
         self.track.validate().context("track")?;
         self.scenery.validate().context("scenery")?;
-        self.scenery.validate_on(&self.track).context("scenery")
+        self.scenery.validate_on(&self.track).context("scenery")?;
+        self.validate_yard()
+    }
+
+    fn validate_yard(&self) -> anyhow::Result<()> {
+        self.yard.validate().context("yard")?;
+        self.yard.validate_on(&self.track).context("yard")
     }
 
     /// The same, for a change of a valid content: a hundred thousand buildings that stayed the same
@@ -37,7 +46,8 @@ impl RouteContent {
                 .validate_change_of(&valid.scenery)
                 .context("scenery")?;
         }
-        self.scenery.validate_on(&self.track).context("scenery")
+        self.scenery.validate_on(&self.track).context("scenery")?;
+        self.validate_yard()
     }
 
     pub fn is_empty(&self) -> bool {
