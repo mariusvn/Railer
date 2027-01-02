@@ -1,5 +1,7 @@
 //! Drives on the route as it is in the editor, saved or not.
 
+use std::collections::BTreeMap;
+
 use anyhow::{Context, ensure};
 use railer_sim::format::track::{PlatformId, SegmentId};
 use railer_sim::track::{Direction, Path, Track, TrackPosition};
@@ -52,6 +54,8 @@ pub struct TestDrive {
     pub trip: Trip,
     pub front_distance: f64,
     pub vehicles: Vec<LoadedVehicle>,
+    /// Those of the yard, by the name of their file. One that cannot be read is left out.
+    pub standing_consists: BTreeMap<String, Vec<LoadedVehicle>>,
 }
 
 impl TestDrive {
@@ -63,11 +67,24 @@ impl TestDrive {
             .map(|vehicle| vehicle.file.shape.length)
             .sum();
         let (trip, front_distance) = find_trip(&track, request, train_length)?;
+        let mut standing_consists = BTreeMap::new();
+        for entry in &content.yard.standing_trains {
+            if standing_consists.contains_key(&entry.train) {
+                continue;
+            }
+            match load_consist_vehicles(&entry.train) {
+                Ok((_, vehicles)) => {
+                    standing_consists.insert(entry.train.clone(), vehicles);
+                }
+                Err(error) => log::error!("no standing train {:?}: {error:#}", entry.train),
+            }
+        }
         Ok(Self {
             track,
             trip,
             front_distance,
             vehicles,
+            standing_consists,
         })
     }
 }

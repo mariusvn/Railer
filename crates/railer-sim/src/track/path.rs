@@ -416,7 +416,7 @@ impl Path {
     }
 
     /// Segments met from one distance to a later one, each with the distance of its entrance.
-    pub(crate) fn segments_between(
+    pub fn segments_between(
         &self,
         from_distance: f64,
         to_distance: f64,

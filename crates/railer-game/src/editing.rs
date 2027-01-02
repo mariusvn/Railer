@@ -17,6 +17,8 @@ use railer_play::trip_request::{DEFAULT_START_TIME, parse_clock_time};
 use railer_renderer::scene::Camera;
 use railer_renderer::{Renderer, StaticMeshGroup};
 use railer_scenery::terrain::Terrain;
+use railer_sim::format::track::SegmentId;
+use railer_sim::format::yard::YardFile;
 use railer_sim::world::World;
 
 use crate::driving::LeverMemory;
@@ -216,11 +218,12 @@ impl GameState {
     ) -> anyhow::Result<()> {
         let editor = self.editor.as_mut().context("no route is being edited")?;
         let test = TestDrive::prepare(editor.content(), request)?;
-        for vehicle in &test.vehicles {
+        let standing_vehicles = test.standing_consists.values().flatten();
+        for vehicle in test.vehicles.iter().chain(standing_vehicles) {
             self.simulation.load_model(&vehicle.files, renderer);
         }
         let platform_grounds: Arc<[PlatformGround]> = editor.survey_platforms(&test.track).into();
-        let yard = Arc::clone(&editor.content().yard);
+        let mut yard = YardFile::clone(&editor.content().yard);
         let folder = editor.folder.clone();
         let points = track_points(&test.track);
         let camera = self.scene.camera;
@@ -241,8 +244,22 @@ impl GameState {
         });
         // shortcut: no car drives during a test drive, since the editor does not load the roads by tiles.
         self.simulation.passengers.restart(platform_grounds);
-        let track = &self.simulation.world.track;
-        self.simulation.yard_staff.restart(track, Some(&yard));
+        // The test may start in the middle of the yard.
+        if let Some(train) = self.simulation.player_train() {
+            let front = train.front_distance();
+            let taken = train.body_path();
+            let taken = taken.segments_between(front - train.length(), front);
+            let taken: Vec<SegmentId> = taken.map(|(step, _)| step.segment).collect();
+            let sidings = &yard.sidings;
+            yard.standing_trains.retain(|entry| {
+                let mut sidings = sidings.iter();
+                let siding = sidings.find(|siding| siding.id == entry.siding);
+                siding.is_some_and(|siding| !taken.contains(&siding.segment))
+            });
+        }
+        self.simulation
+            .place_standing_trains(&yard, &test.standing_consists);
+        self.simulation.restart_yard_staff();
         if let Some(editor) = &mut self.editor {
             editor.begin_test(camera);
         }

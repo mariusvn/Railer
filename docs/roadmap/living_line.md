@@ -59,8 +59,8 @@ To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the model
 
 - Never seen on the real line: its roads, bridges and stations are not in this environment. To look at first:
   cars on the road bridges, and roads wrongly left empty.
-- No car drives during a test drive of the editor, which does not load the roads as a trip does. Passengers and yard
-  workers are there, but not the standing wagons.
+- No car drives during a test drive of the editor, which does not load the roads as a trip does. Passengers, yard
+  workers and standing wagons are there.
 - Passengers have no umbrella in the hand that pulls a suitcase, and luggage is out of sight inside the trains.
 - The `saloons` of the Corail coaches, the Z 7300 and the Z 56300 come from their CAD scripts, and were checked on
   unpainted models made from these scripts, since their real models are not in this environment. Look at them once on the
@@ -69,5 +69,6 @@ To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the model
 
 ## Problems met
 
-- `/wait` never replies during a test drive of the editor. It was so before this work: take the screenshots without it.
+- Without a graphics card, `/wait` takes more than two minutes during a test drive of the editor, whose 511 tiles load
+  a few per image: take the screenshots without it.
 - Without a graphics card nothing was measured. The target is less than 0.5 ms in all, to check on the PC.
