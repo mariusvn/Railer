@@ -13,7 +13,7 @@ use railer_sim::format::scenery::SceneryFile;
 use railer_sim::format::track::{Platform, PlatformId};
 use railer_sim::track::Track;
 
-use crate::dice::{roll, share};
+use crate::dice::{between, roll, share};
 use crate::platform_furniture::{
     BuildingAreas, PlacedPiece, Triangle, enters_box, list_obstacles, signal_box,
 };
@@ -32,6 +32,10 @@ const WAITING_FRONT: f64 = LINE_END + 0.3;
 const WAITING_BACK: f64 = 0.35;
 /// Metres between those who wait.
 const LEAST_GAP: f64 = 0.75;
+/// Metres across where people walk, from the edge.
+const WALKING_FRONT: f64 = LINE_END + 0.15;
+/// Metres between two changes of mind of someone who walks.
+const CASUAL_STEP: f64 = 5.0;
 const MOST_PLACES: usize = 70;
 /// How much longer a way seems when it goes over the line, and beside something.
 const EDGE_COST: u32 = 5;
@@ -44,6 +48,22 @@ struct GroundSection {
     edge: DVec3,
     outward: DVec3,
     width: f64,
+}
+
+/// Where someone waits, standing or on a bench.
+#[derive(Clone, Copy, Debug)]
+pub struct WaitingPlace {
+    /// On the platform, in front of the seat if there is one.
+    pub stand: DVec2,
+    pub seat: Option<Seat>,
+}
+
+/// In the world.
+#[derive(Clone, Copy, Debug)]
+pub struct Seat {
+    pub position: DVec3,
+    /// Radians around Y.
+    pub heading: f64,
 }
 
 pub struct PlatformGround {
@@ -61,8 +81,8 @@ pub struct PlatformGround {
     /// Of a step into each cell, from 1.
     costs: Vec<u32>,
     rows: usize,
-    /// Those where someone can wait, in the order they are taken.
-    pub places: Vec<DVec2>,
+    /// Those where someone can wait.
+    pub places: Vec<WaitingPlace>,
     /// Platforms of its station.
     pub station_platform_count: usize,
 }
@@ -158,6 +178,7 @@ impl PlatformGround {
         ground.costs = (0..rows * columns)
             .map(|cell| ground.find_cost([cell / rows, cell % rows]))
             .collect();
+        ground.add_seats(pieces);
         ground.choose_places();
         Some(ground)
     }
@@ -226,7 +247,7 @@ impl PlatformGround {
     /// The feet of the ramps, where the platform can be left on foot.
     pub fn exits(&self) -> [DVec2; 2] {
         [self.first + 0.3, self.last - 0.3]
-            .map(|along| dvec2(along, self.section(along).width * 0.55))
+            .map(|along| dvec2(along, self.section(along).width * 0.5))
     }
 
     fn columns(&self) -> usize {
@@ -318,6 +339,23 @@ impl PlatformGround {
         }
     }
 
+    /// Those of the benches that can be reached.
+    fn add_seats(&mut self, pieces: &[PlacedPiece]) {
+        for seat in pieces.iter().flat_map(PlacedPiece::seats) {
+            let front = DVec3::new(seat.heading.sin(), 0.0, seat.heading.cos());
+            let stand = self.locate(seat.position + front * seat.reach);
+            if self.is_free(stand) {
+                self.places.push(WaitingPlace {
+                    stand,
+                    seat: Some(Seat {
+                        position: seat.position,
+                        heading: seat.heading,
+                    }),
+                });
+            }
+        }
+    }
+
     /// Scattered, more of them around the middle of the platform.
     fn choose_places(&mut self) {
         let seed = u64::from(self.platform.0);
@@ -338,16 +376,13 @@ impl PlatformGround {
             })
             .collect();
         candidates.sort_by(|(first, _), (second, _)| first.total_cmp(second));
-        for (_, place) in candidates {
+        for (_, stand) in candidates {
             if self.places.len() == MOST_PLACES {
                 break;
             }
-            if self
-                .places
-                .iter()
-                .all(|other| other.distance(place) > LEAST_GAP)
-            {
-                self.places.push(place);
+            let is_apart = |other: &WaitingPlace| other.stand.distance(stand) > LEAST_GAP;
+            if self.places.iter().all(is_apart) {
+                self.places.push(WaitingPlace { stand, seat: None });
             }
         }
     }
@@ -474,6 +509,38 @@ impl PlatformGround {
         }
         cells.reverse();
         self.straightened(from, &cells, to)
+    }
+
+    /// The same, as a person would: on a line of their own rather than on the shortest one, like nobody
+    /// else. `chance` is that of the person.
+    pub fn find_casual_way(&self, from: DVec2, to: DVec2, chance: u64) -> Vec<DVec2> {
+        let mut way = Vec::new();
+        let mut here = from;
+        let liked = share(&[chance, 1]);
+        for (corner, target) in self.find_way(from, to).into_iter().enumerate() {
+            let length = here.distance(target);
+            let count = (length / CASUAL_STEP).floor() as usize;
+            let start = here;
+            for index in 1..=count {
+                let question = [chance, corner as u64, index as u64];
+                let along = (index as f64 - 0.5 + 0.4 * share(&question)) / count as f64;
+                let straight = start.lerp(target, along.min(0.97));
+                let room = (self.width(straight.x) - WAITING_BACK - WALKING_FRONT).max(0.0);
+                let wander = between(&[question[0], question[1], question[2], 1], -0.3, 0.3);
+                let across = WALKING_FRONT + (liked * room + wander).clamp(0.0, room);
+                let place = dvec2(straight.x, across);
+                let is_open = self.is_free(place)
+                    && self.line_cost(here, place).is_some()
+                    && self.line_cost(place, target).is_some();
+                if is_open {
+                    way.push(place);
+                    here = place;
+                }
+            }
+            way.push(target);
+            here = target;
+        }
+        way
     }
 
     /// Skips the cells that a straight line can replace without costing more.

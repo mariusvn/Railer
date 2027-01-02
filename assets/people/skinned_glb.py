@@ -164,9 +164,13 @@ def closed_fingers(names, parents, bind, hand_pose_file):
     return moves
 
 
+def is_walk(name):
+    return "walk" in name or "run" in name
+
+
 def back_to_start(values, name):
     """The last steps turn into the first one, so that the animation can start again without a jump."""
-    if name.endswith("walk"):
+    if is_walk(name):
         return values
     values = values.copy()
     first = values[0]
@@ -191,6 +195,11 @@ def write_animations(path, files, longest_seconds):
             names = bone_names(file)
             places = without_scale(file["places"][:, [names.index(PREFIX + bone) for bone in BONES]])
             moves, rate = file["moves"].astype("<f4"), float(file["frames_per_second"])
+        # Some files keep apart the whole movement of the body, and not only how far it walks.
+        carried = moves - moves[0]
+        if is_walk(name):
+            carried = carried * (0.0, 1.0, 0.0)
+        places[..., :3, 3] += carried[:, None]
         # The nearest pose to the first one ends a long animation, so that it can start again.
         last = len(places) - 1
         if last / rate > longest_seconds:

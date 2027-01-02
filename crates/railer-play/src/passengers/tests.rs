@@ -210,7 +210,14 @@ fn the_same_situation_gives_the_same_people() {
             .passengers
             .people
             .values()
-            .map(|person| (person.id, person.model, person.positions[1], person.gesture))
+            .map(|person| {
+                (
+                    person.id,
+                    person.model,
+                    person.positions,
+                    person.pose(0.0, 1.0),
+                )
+            })
             .collect::<Vec<_>>()
     };
     assert_eq!(describe(), describe());
@@ -222,9 +229,10 @@ fn nobody_waits_near_the_edge_nor_in_furniture() {
     for ground in stage.passengers.grounds.iter() {
         assert!(ground.places.len() > 10);
         for place in &ground.places {
-            assert!(ground.is_free(*place) && place.y > 1.3, "{place}");
-            let back = ground.locate(ground.position(*place));
-            assert!(back.distance(*place) < 0.05, "{back} {place}");
+            let stand = place.stand;
+            assert!(ground.is_free(stand) && stand.y > 1.2, "{stand}");
+            let back = ground.locate(ground.position(stand));
+            assert!(back.distance(stand) < 0.05, "{back} {stand}");
         }
     }
 }

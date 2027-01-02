@@ -66,20 +66,36 @@ PEOPLE = [
 # What the game calls each one, then its name in Rocketbox without `f_` or `m_`.
 ANIMATIONS = {
     "walk": "walk_neutral",
+    "walk_slow": "walk_slow_01",
+    "walk_stroll": "walk_stroll_01",
+    "walk_cool": "walk_cool_01",
+    "walk_fast": "walk_fast_01",
+    "run": "run_neutral",
     "stand_1": "idle_neutral_01",
     "stand_2": "idle_neutral_02",
     "stand_3": "idle_neutral_05",
     "wait_1": "idle_waiting_01",
+    "wait_2": "idle_waiting_02",
     "look_around_1": "idle_look_around_01",
     "look_around_2": "idle_look_around_02",
+    "touch_face": "idle_touch_face_01",
+    "stretch": "idle_stretch_arms_01",
     "phone": "cell_phone_textmessage",
+    "call": "cell_phone_talk_01",
+    "talk_1": "gestic_talk_neutral_01",
+    "talk_2": "gestic_talk_relaxed_01",
+    "listen_1": "gestic_listen_neutral_01",
+    "listen_2": "gestic_listen_accept_01",
+    "laugh": "gestic_laugh_low",
     "sit_1": "sit_chair_idle_neutral_01",
     "sit_2": "sit_chair_idle_neutral_02",
     "sit_3": "sit_chair_idle_relaxed_01",
     "sit_look_around": "sit_chair_idle_look_around",
     "sit_wait": "sit_chair_idle_waiting_01",
+    "sit_touch_face": "sit_chair_idle_touch_face",
+    "sit_think": "sit_chair_gestic_thoughtful",
 }
-ANIMATION_FOLDERS = ("all_animations_max_motextr_static", "all_animations_max_motextr_xy")
+ANIMATION_FOLDERS = tuple(f"all_animations_max_motextr_{kind}" for kind in ("static", "xy", "xyz"))
 # 15 steps per second are enough: the game blends from one to the next.
 FRAME_STEP = 2
 LONGEST_ANIMATION_SECONDS = 20.0

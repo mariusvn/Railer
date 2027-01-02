@@ -116,7 +116,7 @@ impl People {
         let left = (orientation * glam::Vec3::X).as_dvec3();
         people.extend((0..self.model_count).map(|model| {
             let gesture = Gesture::ALL[line_up.gesture.unwrap_or(model) % Gesture::ALL.len()];
-            let progress = if gesture == Gesture::Walk {
+            let progress = if gesture.is_walk() {
                 seconds * LINE_UP_WALKING_SPEED
             } else {
                 seconds + model as f64 * TAU
@@ -130,6 +130,7 @@ impl People {
                 pose: PersonPose {
                     now: GestureMoment { gesture, progress },
                     before: None,
+                    look: [0.0; 2],
                 },
                 lamp_illuminance: 0.0,
                 is_in_saloon: false,

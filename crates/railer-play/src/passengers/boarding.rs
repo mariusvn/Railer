@@ -4,7 +4,7 @@
 //! those who leave go first, then the others get on while there are seats. When the doors close, whoever has
 //! not begun to go through stays on their side. The train never waits.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::f64::consts::PI;
 use std::sync::Arc;
 
@@ -15,9 +15,10 @@ use railer_sim::track::TrackPose;
 use railer_sim::train::{DoorState, Train, TrainId, VehicleShape};
 
 use super::ground::PlatformGround;
+use super::person::{Frame, Goal, Passenger, Waypoint};
 use super::{
-    Frame, Goal, Passengers, Surroundings, TICK_SECONDS, TRAIN_RANGE, Waypoint, about, choose_exit,
-    heading_of, inside, plan, rush, way_on,
+    Passengers, Surroundings, TICK_SECONDS, TRAIN_RANGE, about, choose_exit, heading_of, inside,
+    plan, rush, way_on,
 };
 use crate::dice::{between, pick, roll, share};
 
@@ -27,14 +28,26 @@ const LARGEST_STEP: f64 = 0.8;
 /// Two persons side by side go through a door.
 const LANE_OFFSET: f64 = 0.33;
 /// Seconds between two persons in a lane.
-const LANE_SECONDS: f64 = 1.1;
+const LANE_SECONDS: [f64; 2] = [0.85, 1.9];
 /// Metres from the closed doors to those who stand inside, and on the platform.
 const INNER_DEPTH: f64 = 0.55;
 const OUTER_DEPTH: f64 = 0.75;
-/// Metres from the middle of a door to the first of those who wait beside it, then between two of them.
-const QUEUE_START: f64 = 1.15;
-const QUEUE_GAP: f64 = 0.65;
-const QUEUE_ACROSS: [f64; 2] = [0.95, 1.55];
+/// Metres from the middle of a door to those who wait beside it, along the platform then across.
+const QUEUE_ALONG: [f64; 2] = [0.95, 2.9];
+const QUEUE_ACROSS: [f64; 2] = [0.8, 2.3];
+const QUEUE_GAP: f64 = 0.6;
+/// Seconds before someone who waits goes to the train that stopped, then before someone gets up from their
+/// seat in it.
+const LONGEST_REACTION: f64 = 7.0;
+const LONGEST_GETTING_UP: f64 = 9.0;
+/// Of the stops in a busy hour, those with someone who comes running, and when, in seconds.
+const LATE_SHARE: f64 = 0.45;
+const LATE_SECONDS: [f64; 2] = [4.0, 16.0];
+/// Of those who get off, who stops for a moment on the platform, and for how many seconds.
+const PAUSE_SHARE: f64 = 0.28;
+const PAUSE_SECONDS: [f64; 2] = [3.0, 14.0];
+/// Of two neighbours in a full train, those who travel together.
+const COMPANION_SHARE: f64 = 0.45;
 /// Metres of way that one person in front of a door is worth.
 const QUEUE_COST: f64 = 2.5;
 /// Metres from the hips of someone seated to where they stand up in the aisle.
@@ -75,9 +88,13 @@ struct TrainStop {
     platform: usize,
     side: Side,
     doors: Vec<DoorStop>,
-    are_alighters_chosen: bool,
     /// The train goes no farther.
     is_last: bool,
+    /// Seconds of the life of the passengers.
+    start: f64,
+    have_doors_opened: bool,
+    /// When someone comes running, if anybody does.
+    late_arrival: Option<f64>,
 }
 
 pub struct CarriedTrain {
@@ -143,7 +160,7 @@ impl CarriedTrain {
     }
 
     /// In the saloon of this door, rather near it.
-    fn choose_seat(&self, door: DoorKey, id: u64) -> Option<SeatKey> {
+    fn choose_seat(&self, door: DoorKey, id: u64, companion: Option<u64>) -> Option<SeatKey> {
         let saloon = self.saloon(door.vehicle, door.saloon);
         let door_along = saloon.doors[door.door].along;
         self.seats
@@ -154,15 +171,18 @@ impl CarriedTrain {
             .map(|(key, _)| {
                 let way = (saloon.seat_rows[key.row].along - door_along).abs();
                 // Nobody sits beside a stranger when there is another seat.
-                let has_neighbour = self.seats.iter().any(|(other, taken)| {
+                let neighbours = self.seats.iter().filter(|(other, taken)| {
                     taken.is_some()
                         && (other.vehicle, other.saloon, other.row)
                             == (key.vehicle, key.saloon, key.row)
                         && other.seat.abs_diff(key.seat) == 1
                 });
+                let liking = neighbours.fold(0.0, |liking, (_, taken)| {
+                    liking + if *taken == companion { 20.0 } else { -4.0 }
+                });
                 let question = [about::SEAT, id, key.row as u64, key.seat as u64];
                 let dislike = way + between(&question, 0.0, 5.0);
-                (dislike + if has_neighbour { 4.0 } else { 0.0 }, *key)
+                (dislike - liking, *key)
             })
             .min_by(|(first, _), (second, _)| first.total_cmp(second))
             .map(|(_, key)| key)
@@ -313,14 +333,29 @@ impl Passengers {
                 body: saloon.body,
             };
             let person = self.add_person(frame, position, Goal::Ride(seat));
+            let seconds = self.seconds();
             if let Some(passenger) = self.people.get_mut(&person) {
-                passenger.headings = [heading; 2];
-                passenger.final_heading = heading;
-                passenger.rest(0.0);
-                passenger.former = None;
+                passenger.settle(heading, true, seconds);
             }
-            if let Some(train) = self.trains.get_mut(&id) {
-                train.set_seat(seat, Some(person));
+            let Some(train) = self.trains.get_mut(&id) else {
+                return;
+            };
+            train.set_seat(seat, Some(person));
+            let beside = train.seats.iter().find_map(|(other, taken)| {
+                let is_beside = (other.vehicle, other.saloon, other.row)
+                    == (seat.vehicle, seat.saloon, seat.row)
+                    && other.seat + 1 == seat.seat;
+                taken.filter(|_| is_beside)
+            });
+            let is_alone = |id: &u64| {
+                self.people
+                    .get(id)
+                    .is_some_and(|other| other.companion.is_none())
+            };
+            if let Some(beside) = beside.filter(is_alone)
+                && share(&[about::PARTY, u64::from(id.0), index as u64]) < COMPANION_SHARE
+            {
+                self.join(beside, person);
             }
         }
     }
@@ -342,15 +377,17 @@ impl Passengers {
             if let (Some(stop), Some(carried)) = (stop, self.trains.get_mut(&id)) {
                 carried.stop = Some(stop);
                 carried.stop_count += 1;
+                self.choose_alighters(id);
             }
         }
         let Some(carried) = self.trains.get_mut(&id) else {
             return;
         };
-        let Some(stop) = &carried.stop else {
+        let Some(stop) = &mut carried.stop else {
             return;
         };
         carried.are_doors_open = train.door_state(stop.side) == Some(DoorState::Open);
+        stop.have_doors_opened |= carried.are_doors_open;
         for (index, vehicle) in train.vehicles.iter().enumerate() {
             let placement = vehicle.shape.place(
                 &around.world.track,
@@ -414,12 +451,26 @@ impl Passengers {
         let is_last = world.trips.get(&id).is_some_and(|trip| {
             !trip.stops.is_empty() && trip.stops_ahead(train.front_distance()).is_empty()
         });
+        let question = [
+            about::LATE,
+            ground.seed(),
+            u64::from(id.0),
+            self.trains[&id].stop_count,
+        ];
+        let is_someone_late = share(&question) < LATE_SHARE * rush(world.clock_seconds());
+        let delay = between(
+            &[question[1], question[2], question[3]],
+            LATE_SECONDS[0],
+            LATE_SECONDS[1],
+        );
         Some(TrainStop {
             platform,
             side,
             doors,
-            are_alighters_chosen: false,
             is_last,
+            start: self.seconds(),
+            have_doors_opened: false,
+            late_arrival: is_someone_late.then_some(delay),
         })
     }
 
@@ -433,20 +484,20 @@ impl Passengers {
             .map(|(id, _)| *id)
             .collect();
         for id in stopped {
-            self.choose_alighters(id);
             self.call_to_doors(id);
+            self.bring_late_one(id, around);
             self.send_aboard(id);
             self.open_lanes(id, around);
         }
     }
 
-    fn is_door_open(&self, door: DoorKey) -> bool {
+    /// Whether those who wait for a door can still hope: it is open, or has not opened yet.
+    fn is_door_promising(&self, door: DoorKey) -> bool {
         self.trains.get(&door.train).is_some_and(|train| {
-            train.are_doors_open
-                && train
-                    .stop
-                    .as_ref()
-                    .is_some_and(|stop| stop.doors.iter().any(|known| known.key == door))
+            train.stop.as_ref().is_some_and(|stop| {
+                (train.are_doors_open || !stop.have_doors_opened)
+                    && stop.doors.iter().any(|known| known.key == door)
+            })
         })
     }
 
@@ -469,12 +520,12 @@ impl Passengers {
                     }
                 }
                 Goal::Ride(seat) => {
-                    if awaited.is_some_and(|door| !self.is_door_open(door)) {
+                    if awaited.is_some_and(|door| !self.is_door_promising(door)) {
                         outside.push((person.id, Some(seat)));
                     }
                 }
                 Goal::Alight { seat, .. } => {
-                    if awaited.is_some_and(|door| !self.is_door_open(door)) {
+                    if awaited.is_some_and(|door| !self.is_door_promising(door)) {
                         aboard.push((person.id, seat));
                     }
                 }
@@ -508,7 +559,7 @@ impl Passengers {
         });
         let grounds = Arc::clone(&self.grounds);
         let place = nearest.and_then(|platform| {
-            let place = self.choose_place(platform, &grounds[platform])?;
+            let place = self.choose_place(platform, &grounds[platform], id)?;
             Some((platform, place))
         });
         match (place, nearest) {
@@ -516,6 +567,7 @@ impl Passengers {
                 self.take_place(platform, place, id);
                 if let Some(person) = self.people.get_mut(&id) {
                     person.goal = Goal::Wait { platform, place };
+                    person.is_late = false;
                 }
                 self.walk_to_place(id, &grounds[platform], place);
             }
@@ -528,12 +580,31 @@ impl Passengers {
 
     fn send_away(&mut self, id: u64, platform: usize, viewer: DVec3) {
         let ground = &self.grounds[platform];
-        if let Some(person) = self.people.get_mut(&id) {
-            let position = person.positions[1];
-            let chance = roll(&[about::EXIT, id]);
-            let exit = choose_exit(ground, chance, Some(ground.locate(position)), viewer);
-            person.goal = Goal::Leave { platform };
-            person.way = way_on(ground, position, exit);
+        let Some(person) = self.people.get_mut(&id) else {
+            return;
+        };
+        let here = ground.locate(person.positions[1]);
+        let chance = roll(&[about::EXIT, person.party]);
+        let mut exit = choose_exit(ground, chance, Some(here), viewer);
+        exit.y += between(&[about::EXIT, id, 1], -0.25, 0.25) * ground.width(exit.x);
+        person.goal = Goal::Leave { platform };
+        person.way = way_on(ground, person, exit);
+        // A call to take, a bag to close, a friend to find: not everyone leaves at once.
+        if share(&[about::PAUSE, person.party]) < PAUSE_SHARE && person.way.len() > 1 {
+            let first = person.way[0];
+            let place = ground.locate(first.position);
+            let aside = dvec2(place.x, ground.width(place.x) - 0.6);
+            let position = if ground.is_free(aside) {
+                ground.position(aside)
+            } else {
+                first.position
+            };
+            let question = [about::PAUSE, person.party, 1];
+            person.way[0] = Waypoint {
+                position,
+                pause: between(&question, PAUSE_SECONDS[0], PAUSE_SECONDS[1]),
+                ..first
+            };
         }
     }
 
@@ -543,6 +614,12 @@ impl Passengers {
         else {
             return;
         };
+        // Had not got up yet.
+        if door.is_none() && person.is_sitting() {
+            person.goal = Goal::Ride(seat);
+            person.way.clear();
+            return;
+        }
         let saloon = train.saloon(seat.vehicle, seat.saloon);
         let frame = Frame::Body {
             train: seat.train,
@@ -559,41 +636,31 @@ impl Passengers {
             let lane = lane_of(id);
             let across = side_sign(stop.side) * (door.threshold - INNER_DEPTH);
             let floor = aisle_place(saloon, door.along).y;
-            way.push_back(Waypoint {
-                frame,
-                position: inside(door.along + lane_side(lane) * LANE_OFFSET, across, floor),
-                door: Some(key),
-            });
+            let position = inside(door.along + lane_side(lane) * LANE_OFFSET, across, floor);
+            way.push_back(Waypoint::new(frame, position).through(key));
             start = door.along;
         }
         let row = row_of(saloon, seat);
         way.extend(
             aisle_way(saloon, start, standing_along(row))
                 .into_iter()
-                .chain([seat_position])
-                .map(|position| Waypoint {
-                    frame,
-                    position,
-                    door: None,
-                }),
+                .map(|position| Waypoint::new(frame, position))
+                .chain([Waypoint::new(frame, seat_position).on_seat()]),
         );
         person.goal = Goal::Ride(seat);
         person.final_heading = heading;
         person.way = way;
     }
 
-    /// Once for each stop, as soon as the doors are open.
+    /// Once for each stop, as soon as the train stands: they get up one after the other, some before the
+    /// doors open and some after.
     fn choose_alighters(&mut self, id: TrainId) {
-        let Some(train) = self.trains.get_mut(&id) else {
+        let Some(train) = self.trains.get(&id) else {
             return;
         };
-        let (stop_count, are_doors_open) = (train.stop_count, train.are_doors_open);
-        let Some(stop) = &mut train.stop else {
+        let Some(stop) = &train.stop else {
             return;
         };
-        if !are_doors_open || std::mem::replace(&mut stop.are_alighters_chosen, true) {
-            return;
-        }
         let station = self.grounds[stop.platform].station_platform_count as f64;
         let share_leaving = if stop.is_last {
             1.0
@@ -603,10 +670,10 @@ impl Passengers {
         let side = stop.side;
         let mut leaving = Vec::new();
         for (seat, person) in &train.seats {
-            let Some(person) = *person else {
+            let Some(person) = person.and_then(|person| self.people.get(&person)) else {
                 continue;
             };
-            let question = [about::ALIGHTING, person, stop_count];
+            let question = [about::ALIGHTING, person.party, train.stop_count];
             if share(&question) >= share_leaving {
                 continue;
             }
@@ -618,10 +685,16 @@ impl Passengers {
                 };
                 distance(first).total_cmp(&distance(second))
             });
-            leaving.extend(door.map(|door| (person, *seat, door)));
+            // Two thirds are quick, the others put their things away first.
+            let delay = share(&[about::DELAY, person.party, train.stop_count]).powi(2);
+            let start = self.seconds() + delay * LONGEST_GETTING_UP;
+            leaving.extend(door.map(|door| (person.id, *seat, door, start)));
         }
-        for (person, seat, door) in leaving {
+        for (person, seat, door, start) in leaving {
             self.send_to_door(person, seat, door, side);
+            if let Some(person) = self.people.get_mut(&person) {
+                person.start_time = start;
+            }
         }
     }
 
@@ -655,93 +728,157 @@ impl Passengers {
         let mut way: VecDeque<Waypoint> = aisle_way(saloon, standing_along(row), door.along)
             .into_iter()
             .chain([inner])
-            .map(|position| Waypoint {
-                frame,
-                position,
-                door: None,
-            })
+            .map(|position| Waypoint::new(frame, position))
             .collect();
-        way.push_back(Waypoint {
-            frame: Frame::World,
-            position: ground.position(dvec2(door_stop.place.x + lane, OUTER_DEPTH)),
-            door: Some(key),
-        });
+        // Straight on, or already towards their way.
+        let slant = between(&[about::WAY, id], -0.5, 0.5);
+        let outside = ground.position(dvec2(door_stop.place.x + lane + slant, OUTER_DEPTH));
+        way.push_back(Waypoint::new(Frame::World, outside).through(key));
         person.goal = Goal::Alight { seat, door: key };
         person.way = way;
     }
 
-    /// Those who wait go to the nearest door, while the train has seats.
+    /// Those who wait go to the nearest door, while the train has seats. Each one in their own time.
     fn call_to_doors(&mut self, id: TrainId) {
         let Some(stop) = self.trains[&id].stop.as_ref().filter(|stop| !stop.is_last) else {
             return;
         };
         let platform = stop.platform;
-        let mut free_seats: BTreeMap<(usize, usize), isize> = BTreeMap::new();
-        for (seat, person) in &self.trains[&id].seats {
-            if person.is_none() {
-                *free_seats.entry((seat.vehicle, seat.saloon)).or_default() += 1;
-            }
-        }
-        let mut queues: BTreeMap<DoorKey, usize> = BTreeMap::new();
-        for person in self.people.values() {
-            if let Goal::Queue { door, .. } = person.goal {
-                *queues.entry(door).or_default() += 1;
-                if door.train == id {
-                    *free_seats.entry((door.vehicle, door.saloon)).or_default() -= 1;
-                }
-            }
-        }
-        let doors: Vec<(DoorKey, DVec2)> = stop
-            .doors
-            .iter()
-            .map(|door| (door.key, door.place))
-            .collect();
-        let waiting: Vec<(u64, DVec3)> = self
+        let waited = self.seconds() - stop.start;
+        let waiting: Vec<u64> = self
             .people
             .values()
             .filter(|person| {
-                matches!(person.goal, Goal::Wait { platform: here, .. } if here == platform)
+                let is_here =
+                    matches!(person.goal, Goal::Wait { platform: here, .. } if here == platform);
+                let wants = share(&[about::LINE, person.party, u64::from(id.0)]);
+                let reaction = share(&[about::DELAY, person.party, u64::from(id.0)]);
+                is_here && wants < BOARDING_SHARE && reaction * LONGEST_REACTION < waited
             })
-            .filter(|person| {
-                share(&[about::LINE, person.id, u64::from(id.0)]) < BOARDING_SHARE
-            })
-            .map(|person| (person.id, person.positions[1]))
+            .map(|person| person.id)
             .collect();
+        for person in waiting {
+            self.call_to_door(person, id);
+        }
+    }
+
+    /// Nothing happens when the train is full.
+    fn call_to_door(&mut self, id: u64, train: TrainId) {
+        let grounds = Arc::clone(&self.grounds);
+        let Some(carried) = self.trains.get(&train) else {
+            return;
+        };
+        let (Some(stop), Some(person)) = (&carried.stop, self.people.get(&id)) else {
+            return;
+        };
+        let ground = &grounds[stop.platform];
+        let here = ground.locate(person.positions[1]);
+        let queues = |key: DoorKey| {
+            self.people
+                .values()
+                .filter(move |other| matches!(other.goal, Goal::Queue { door, .. } if door == key))
+        };
+        let companion_door =
+            person
+                .companion
+                .and_then(|other| match self.people.get(&other)?.goal {
+                    Goal::Queue { door, .. } => Some(door),
+                    _ => None,
+                });
+        let has_room = |key: &DoorKey| {
+            let is_same =
+                |vehicle: usize, saloon: usize| (vehicle, saloon) == (key.vehicle, key.saloon);
+            let free = carried
+                .seats
+                .iter()
+                .filter(|(seat, taken)| taken.is_none() && is_same(seat.vehicle, seat.saloon))
+                .count();
+            let waiting: usize = stop
+                .doors
+                .iter()
+                .filter(|door| is_same(door.key.vehicle, door.key.saloon))
+                .map(|door| queues(door.key).count())
+                .sum();
+            waiting < free
+        };
+        let chosen =
+            stop.doors
+                .iter()
+                .filter(|door| has_room(&door.key))
+                .min_by(|first, second| {
+                    let cost = |door: &DoorStop| {
+                        if companion_door == Some(door.key) {
+                            return 0.0;
+                        }
+                        (door.place.x - here.x).abs() + queues(door.key).count() as f64 * QUEUE_COST
+                    };
+                    cost(first).total_cmp(&cost(second))
+                });
+        let Some(door) = chosen else {
+            return;
+        };
+        let key = door.key;
+        let taken: Vec<DVec2> = queues(key)
+            .filter_map(|other| {
+                let last = other
+                    .way
+                    .back()
+                    .map_or(other.positions[1], |last| last.position);
+                Some(ground.locate(last))
+            })
+            .collect();
+        let spot = queue_place(ground, door.place, id, here, &taken);
+        let towards = ground.position(door.place) - ground.position(spot);
+        let (platform, goal) = (stop.platform, person.goal);
+        self.free_place(goal);
+        if let Some(person) = self.people.get_mut(&id) {
+            let was_sitting = person.is_sitting();
+            person.goal = Goal::Queue {
+                platform,
+                door: key,
+            };
+            person.way = way_on(ground, person, spot);
+            if was_sitting && let Goal::Wait { place, .. } = goal {
+                let stand = ground.position(ground.places[place].stand);
+                person.way.push_front(Waypoint::new(Frame::World, stand));
+            }
+            person.final_heading = heading_of(towards) + between(&[about::HEADING, id], -0.5, 0.5);
+        }
+    }
+
+    /// Someone who runs for the train, and may miss it.
+    fn bring_late_one(&mut self, id: TrainId, around: &Surroundings<'_>) {
+        let seconds = self.seconds();
+        let Some(stop) = self
+            .trains
+            .get_mut(&id)
+            .and_then(|train| train.stop.as_mut())
+        else {
+            return;
+        };
+        let is_time = stop
+            .late_arrival
+            .is_some_and(|delay| seconds > stop.start + delay);
+        if !is_time || stop.is_last {
+            return;
+        }
+        stop.late_arrival = None;
+        let platform = stop.platform;
         let grounds = Arc::clone(&self.grounds);
         let ground = &grounds[platform];
-        for (person, position) in waiting {
-            let here = ground.locate(position);
-            let chosen = doors
-                .iter()
-                .filter(|(key, _)| free_seats.get(&(key.vehicle, key.saloon)) > Some(&0))
-                .min_by(|(first, first_place), (second, second_place)| {
-                    let cost = |key: &DoorKey, place: DVec2| {
-                        let queue = queues.get(key).copied().unwrap_or(0);
-                        (place.x - here.x).abs() + queue as f64 * QUEUE_COST
-                    };
-                    cost(first, *first_place).total_cmp(&cost(second, *second_place))
-                });
-            let Some(&(key, place)) = chosen else {
-                break;
-            };
-            *free_seats.entry((key.vehicle, key.saloon)).or_default() -= 1;
-            let queue = queues.entry(key).or_default();
-            let spot = queue_place(ground, place, *queue);
-            *queue += 1;
-            let towards = ground.position(place) - ground.position(spot);
-            let goal = self.people.get(&person).map(|person| person.goal);
-            if let Some(goal) = goal {
-                self.free_place(goal);
-            }
-            if let Some(passenger) = self.people.get_mut(&person) {
-                passenger.goal = Goal::Queue {
-                    platform,
-                    door: key,
-                };
-                passenger.way = way_on(ground, position, spot);
-                passenger.final_heading = heading_of(towards);
-            }
+        let Some(place) = self.choose_place(platform, ground, self.next_id) else {
+            return;
+        };
+        let chance = roll(&[about::LATE, self.next_id]);
+        let exit = choose_exit(ground, chance, None, around.viewer);
+        let goal = Goal::Wait { platform, place };
+        let person = self.add_person(Frame::World, ground.position(exit), goal);
+        self.take_place(platform, place, person);
+        if let Some(person) = self.people.get_mut(&person) {
+            person.is_late = true;
         }
+        self.walk_to_place(person, ground, place);
+        self.call_to_door(person, id);
     }
 
     /// From beside an open door, once those who leave are out.
@@ -791,7 +928,8 @@ impl Passengers {
             let Some(train) = self.trains.get_mut(&id) else {
                 return;
             };
-            match train.choose_seat(door, person) {
+            let companion = self.people.get(&person).and_then(|person| person.companion);
+            match train.choose_seat(door, person, companion) {
                 Some(seat) => {
                     train.set_seat(seat, Some(person));
                     self.send_to_seat(person, seat, Some(door));
@@ -818,11 +956,7 @@ impl Passengers {
         let position =
             self.grounds[stop.platform].position(dvec2(door.place.x + lane, OUTER_DEPTH));
         if let Some(person) = self.people.get_mut(&id) {
-            person.way.push_front(Waypoint {
-                frame: Frame::World,
-                position,
-                door: None,
-            });
+            person.way.push_front(Waypoint::new(Frame::World, position));
         }
     }
 
@@ -845,13 +979,19 @@ impl Passengers {
                 if seconds < *free_from {
                     continue;
                 }
-                let next = self.people.values_mut().find(|person| {
+                let waits_here = |person: &Passenger| {
                     lane_of(person.id) == lane
                         && person
                             .way
                             .front()
                             .is_some_and(|waypoint| waypoint.door == Some(door.key))
-                });
+                };
+                // The first to have come.
+                let next = self
+                    .people
+                    .values_mut()
+                    .filter(|person| waits_here(person))
+                    .min_by(|first, second| first.start_time.total_cmp(&second.start_time));
                 let Some(person) = next else {
                     continue;
                 };
@@ -867,7 +1007,8 @@ impl Passengers {
                 let Some(pose) = pose else {
                     continue;
                 };
-                *free_from = seconds + LANE_SECONDS;
+                let question = [about::DELAY, person.id, 1];
+                *free_from = seconds + between(&question, LANE_SECONDS[0], LANE_SECONDS[1]);
                 person.change_frame(person.way[0].frame, &pose);
                 person.way[0].door = None;
                 if let Goal::Alight { seat, .. } = person.goal {
@@ -944,21 +1085,47 @@ fn door_place(ground: &PlatformGround, position: DVec3) -> Option<DVec2> {
     is_beside.then_some(dvec2(place.x, 0.0))
 }
 
-/// Beside the door, on both sides in turn.
-fn queue_place(ground: &PlatformGround, door: DVec2, rank: usize) -> DVec2 {
-    let side = if rank.is_multiple_of(2) { 1.0 } else { -1.0 };
-    let pair = rank / 2;
-    let row = pair % QUEUE_ACROSS.len();
-    let step = (pair / QUEUE_ACROSS.len()) as f64;
-    let wanted = dvec2(
-        door.x + side * (QUEUE_START + step * QUEUE_GAP + row as f64 * 0.3),
-        QUEUE_ACROSS[row],
-    );
-    let jitter = between(&[about::PLACE, ground.seed(), rank as u64], -0.12, 0.12);
-    dvec2(
-        (wanted.x + jitter).clamp(ground.start, ground.end),
-        wanted.y.min(ground.width(door.x) - 0.3),
-    )
+/// Somewhere beside the door, rather on the side they come from, and not on the toes of the others.
+fn queue_place(
+    ground: &PlatformGround,
+    door: DVec2,
+    id: u64,
+    from: DVec2,
+    taken: &[DVec2],
+) -> DVec2 {
+    let side = if from.x < door.x { -1.0 } else { 1.0 };
+    let candidates = (0..14_u64).map(|attempt| {
+        let dice = |axis: u64| share(&[about::PLACE, id, attempt, axis]);
+        // The first ones try to be near the door.
+        let reach = (dice(0) * (0.3 + attempt as f64 / 10.0)).min(1.0);
+        let along = QUEUE_ALONG[0] + (QUEUE_ALONG[1] - QUEUE_ALONG[0]) * reach;
+        let across = between(
+            &[about::PLACE, id, attempt, 1],
+            QUEUE_ACROSS[0],
+            QUEUE_ACROSS[1],
+        );
+        let side = if dice(2) < 0.75 { side } else { -side };
+        dvec2(
+            (door.x + side * along).clamp(ground.start, ground.end),
+            across.min(ground.width(door.x) - 0.3),
+        )
+    });
+    let gap = |place: DVec2| {
+        taken
+            .iter()
+            .map(|other| other.distance(place))
+            .fold(f64::INFINITY, f64::min)
+    };
+    let mut best = None;
+    for place in candidates.filter(|place| ground.is_free(*place)) {
+        if gap(place) > QUEUE_GAP {
+            return place;
+        }
+        if best.is_none_or(|best| gap(place) > gap(best)) {
+            best = Some(place);
+        }
+    }
+    best.unwrap_or(dvec2(door.x + side * QUEUE_ALONG[0], QUEUE_ACROSS[0]))
 }
 
 fn lane_of(id: u64) -> usize {
@@ -969,4 +1136,4 @@ fn lane_side(lane: usize) -> f64 {
     if lane == 0 { 1.0 } else { -1.0 }
 }
 
-const _: () = assert!(LANE_SECONDS > TICK_SECONDS);
+const _: () = assert!(LANE_SECONDS[0] > TICK_SECONDS);

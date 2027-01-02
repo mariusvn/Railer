@@ -33,6 +33,9 @@ const DETAIL_LEVEL_MARGIN: f32 = 1.15;
 const SLOWER_POSE_SIZES: [f32; 3] = [200.0, 90.0, 40.0];
 /// Levels that the shadow maps skip, from the one seen by the camera.
 const SHADOW_LEVEL_SHIFT: usize = 1;
+/// Pixels from the feet to the head below which nobody sees a telephone.
+const PHONE_SIZE_LIMIT: f32 = 90.0;
+const PHONE_COLOR: [f32; 4] = [0.012, 0.012, 0.014, 1.0];
 /// Metres in one frame. Beyond, a person was placed somewhere else.
 const LARGEST_MOVEMENT: f64 = 30.0;
 /// Of those drawn, so that the buffers rarely grow.
@@ -64,6 +67,7 @@ pub const PERSON_VERTEX_BUFFERS: [Option<wgpu::VertexBufferLayout<'static>>; 1] 
 struct PersonRecord {
     transform: Rows,
     previous_transform: Rows,
+    base_color: [f32; 4],
     cell: [i32; 3],
     texture: u32,
     first_bone: u32,
@@ -116,10 +120,16 @@ impl UploadedPeople {
 struct ShownPeople {
     models: PeopleModels,
     places: Vec<TexturePlaces>,
-    /// Of each model, in the shared buffers: the first vertex, then the indices of each level.
-    meshes: Vec<(i32, Vec<Range<u32>>)>,
+    /// Of each model, in the shared buffers.
+    meshes: Vec<PersonMesh>,
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
+}
+
+struct PersonMesh {
+    first_vertex: i32,
+    detail_levels: Vec<Range<u32>>,
+    phone: Range<u32>,
 }
 
 /// Someone in the last image shown in the window.
@@ -140,12 +150,19 @@ struct Placement {
 }
 
 /// The persons in the order of the records.
+#[derive(Clone, Copy)]
 struct DrawnPerson {
     model: usize,
-    detail_level: usize,
+    part: Part,
     /// From the camera.
     sphere_center: Vec3,
     sphere_radius: f32,
+}
+
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum Part {
+    Body { detail_level: usize },
+    Phone,
 }
 
 struct Buffers {
@@ -258,12 +275,12 @@ impl PeopleDrawer {
         let mut meshes = Vec::new();
         for model in &uploaded.models.models {
             let first_index = indices.len() as u32;
-            let levels = model
-                .detail_levels
-                .iter()
-                .map(|level| first_index + level.start..first_index + level.end)
-                .collect();
-            meshes.push((vertices.len() as i32, levels));
+            let shifted = |range: &Range<u32>| first_index + range.start..first_index + range.end;
+            meshes.push(PersonMesh {
+                first_vertex: vertices.len() as i32,
+                detail_levels: model.detail_levels.iter().map(shifted).collect(),
+                phone: shifted(&model.phone),
+            });
             vertices.extend(&model.vertices);
             indices.extend(&model.indices);
         }
@@ -364,26 +381,36 @@ impl PeopleDrawer {
             let [texture, occlusion] = textures.record(people.places[person.model]);
             let (sphere_center, sphere_radius) = model.sphere();
             let center = person.orientation * (sphere_center * person.scale);
-            records.push((
-                PersonRecord {
-                    transform: placement.rows_from(origin),
-                    previous_transform: known
-                        .map_or(placement, |known| known.placement)
-                        .rows_from(origin),
-                    cell: origin.as_ivec3().to_array(),
-                    texture,
-                    first_bone: first_bone as u32,
-                    previous_first_bone: previous_first_bone as u32,
-                    surface: occlusion | if person.is_in_saloon { IS_IN_SALOON } else { 0 },
-                    lamp_illuminance: person.lamp_illuminance,
-                },
-                DrawnPerson {
-                    model: person.model,
-                    detail_level,
-                    sphere_center: (person.position - camera.position).as_vec3() + center,
-                    sphere_radius: sphere_radius * person.scale,
-                },
-            ));
+            let record = PersonRecord {
+                transform: placement.rows_from(origin),
+                previous_transform: known
+                    .map_or(placement, |known| known.placement)
+                    .rows_from(origin),
+                base_color: [1.0; 4],
+                cell: origin.as_ivec3().to_array(),
+                texture,
+                first_bone: first_bone as u32,
+                previous_first_bone: previous_first_bone as u32,
+                surface: occlusion | if person.is_in_saloon { IS_IN_SALOON } else { 0 },
+                lamp_illuminance: person.lamp_illuminance,
+            };
+            let drawn = DrawnPerson {
+                model: person.model,
+                part: Part::Body { detail_level },
+                sphere_center: (person.position - camera.position).as_vec3() + center,
+                sphere_radius: sphere_radius * person.scale,
+            };
+            records.push((record, drawn));
+            if person.pose.holds_phone() && size_in_pixels > PHONE_SIZE_LIMIT {
+                let phone = PersonRecord {
+                    base_color: PHONE_COLOR,
+                    texture: 0,
+                    surface: record.surface & IS_IN_SALOON,
+                    ..record
+                };
+                let part = Part::Phone;
+                records.push((phone, DrawnPerson { part, ..drawn }));
+            }
             known_now.insert(
                 person.instance_id,
                 KnownPerson {
@@ -405,7 +432,7 @@ impl PeopleDrawer {
         if records.is_empty() {
             return;
         }
-        records.sort_by_key(|(_, person)| (person.model, person.detail_level));
+        records.sort_by_key(|(_, person)| (person.model, person.part));
         let (records, drawn): (Vec<PersonRecord>, Vec<DrawnPerson>) = records.into_iter().unzip();
         if records.len() > self.buffers.capacity {
             let capacity = records.len().next_power_of_two();
@@ -432,7 +459,7 @@ impl PeopleDrawer {
         render_pass.set_pipeline(&pipelines.geometry);
         // Persons need every texture to be bound at once, like all that is painted.
         render_pass.set_bind_group(3, textures.bind_group(0), &[]);
-        self.draw(render_pass, people, frustum, 0);
+        self.draw(render_pass, people, frustum, None);
     }
 
     /// The caller sets the projection of the cascade in group 0.
@@ -450,40 +477,54 @@ impl PeopleDrawer {
             return;
         }
         render_pass.set_pipeline(&pipelines.shadow);
-        self.draw(render_pass, people, volume, SHADOW_LEVEL_SHIFT + cascade);
+        let level_shift = SHADOW_LEVEL_SHIFT + cascade;
+        self.draw(render_pass, people, volume, Some(level_shift));
     }
 
-    /// One draw for each run of persons side by side in the records, with the same model and level.
+    /// One draw for each run of persons side by side in the records, with the same model and level. The
+    /// shadow maps give how many levels they skip.
     fn draw(
         &self,
         render_pass: &mut wgpu::RenderPass<'_>,
         people: &ShownPeople,
         volume: &Frustum,
-        level_shift: usize,
+        level_shift: Option<usize>,
     ) {
         render_pass.set_bind_group(1, &self.buffers.bind_group, &[]);
         render_pass.set_vertex_buffer(0, people.vertex_buffer.slice(..));
         render_pass.set_index_buffer(people.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-        let mut run: Option<(usize, usize, Range<u32>)> = None;
-        let mut draw_run = |run: Option<(usize, usize, Range<u32>)>| {
-            if let Some((model, level, persons)) = run {
-                let (first_vertex, levels) = &people.meshes[model];
-                render_pass.draw_indexed(levels[level].clone(), *first_vertex, persons);
+        let mut run: Option<(usize, Part, Range<u32>)> = None;
+        let mut draw_run = |run: Option<(usize, Part, Range<u32>)>| {
+            if let Some((model, part, persons)) = run {
+                let mesh = &people.meshes[model];
+                let indices = match part {
+                    Part::Body { detail_level } => &mesh.detail_levels[detail_level],
+                    Part::Phone => &mesh.phone,
+                };
+                render_pass.draw_indexed(indices.clone(), mesh.first_vertex, persons);
             }
         };
         for (index, person) in (0..).zip(&self.drawn) {
             if !volume.touches_sphere(person.sphere_center, person.sphere_radius) {
                 continue;
             }
-            let last_level = people.meshes[person.model].1.len() - 1;
-            let level = (person.detail_level + level_shift).min(last_level);
+            let part = match (person.part, level_shift) {
+                (Part::Body { detail_level }, Some(shift)) => {
+                    let last_level = people.meshes[person.model].detail_levels.len() - 1;
+                    Part::Body {
+                        detail_level: (detail_level + shift).min(last_level),
+                    }
+                }
+                (Part::Phone, Some(_)) => continue,
+                (part, None) => part,
+            };
             match &mut run {
-                Some((model, known_level, persons))
-                    if (*model, *known_level, persons.end) == (person.model, level, index) =>
+                Some((model, known_part, persons))
+                    if (*model, *known_part, persons.end) == (person.model, part, index) =>
                 {
                     persons.end += 1;
                 }
-                _ => draw_run(run.replace((person.model, level, index..index + 1))),
+                _ => draw_run(run.replace((person.model, part, index..index + 1))),
             }
         }
         draw_run(run);

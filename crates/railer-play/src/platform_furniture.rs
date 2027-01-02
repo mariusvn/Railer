@@ -124,6 +124,23 @@ pub struct PlatformFurniture {
 }
 
 impl Piece {
+    /// Sizes of assets/cad/vic_mireval_station/platform_furniture.py.
+    fn seats(self) -> Option<PieceSeats> {
+        match self {
+            Self::Bench => Some(PieceSeats {
+                across: &[-0.45, 0.45],
+                forward: 0.0,
+                height: 0.45,
+            }),
+            Self::Shelter => Some(PieceSeats {
+                across: &[-1.3, -0.65, 0.0, 0.65, 1.3],
+                forward: -0.62,
+                height: 0.45,
+            }),
+            _ => None,
+        }
+    }
+
     fn model(self) -> &'static str {
         match self {
             Self::Shelter => "structures/platform_furniture_glass_shelter",
@@ -245,7 +262,46 @@ impl PlatformFurniture {
     }
 }
 
+/// Where someone can sit, in the axes of a piece, whose Z axis looks at the track.
+struct PieceSeats {
+    /// Metres along the piece.
+    across: &'static [f64],
+    forward: f64,
+    height: f64,
+}
+
+/// On the platform: the cushion, then the radians around Y of who sits there.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FurnitureSeat {
+    pub position: DVec3,
+    pub heading: f64,
+    /// Metres from the cushion to where its user stands up, in front of the piece.
+    pub reach: f64,
+}
+
 impl PlacedPiece {
+    /// Those of the benches and of the shelters.
+    pub(crate) fn seats(&self) -> Vec<FurnitureSeat> {
+        let Some(seats) = self.piece.seats() else {
+            return Vec::new();
+        };
+        let front = DVec3::new(self.turn.sin(), 0.0, self.turn.cos());
+        let along = DVec3::new(front.z, 0.0, -front.x);
+        let reach = self.piece.size().front + 0.45 - seats.forward;
+        seats
+            .across
+            .iter()
+            .map(|across| FurnitureSeat {
+                position: self.position
+                    + along * *across
+                    + front * seats.forward
+                    + DVec3::Y * seats.height,
+                heading: self.turn,
+                reach,
+            })
+            .collect()
+    }
+
     /// Its middle on the platform, then metres on each side of it along the platform and across.
     pub(crate) fn footprint(&self) -> (DVec3, [f64; 2]) {
         let size = self.piece.size();

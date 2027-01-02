@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, ensure};
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat4, Quat, Vec3, Vec3Swizzles};
 use gltf::animation::util::ReadOutputs;
 use serde::Deserialize;
 
@@ -15,11 +15,17 @@ const LIST_VERSION: u32 = 1;
 
 /// The same ones for every person, in the same order. Must match `BONES` in assets/people/skinned_glb.py.
 pub const BONE_COUNT: usize = 22;
+const HEAD: usize = 5;
+const RIGHT_HAND: usize = 13;
 const LEFT_THIGH: usize = 14;
 const LEFT_CALF: usize = 15;
 const LEFT_FOOT: usize = 16;
 /// Feet and toes: what touches the ground.
 const GROUND_BONES: [usize; 4] = [16, 17, 20, 21];
+
+/// Of the telephone, in the axes of the hand: X towards the fingers, Y out of the palm, Z towards the thumb.
+const PHONE_MIDDLE: Vec3 = Vec3::new(0.088, 0.034, 0.03);
+const PHONE_SIZE: Vec3 = Vec3::new(0.072, 0.009, 0.148);
 
 /// Metres from a seat to the middle of the hips of an adult who sits on it.
 const SEATED_HIP_HEIGHT: f32 = 0.10;
@@ -53,74 +59,148 @@ struct PeopleFile {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Gesture {
     Walk,
+    WalkSlow,
+    WalkStroll,
+    WalkCool,
+    WalkFast,
+    Run,
     Stand1,
     Stand2,
     Stand3,
-    Wait,
+    Wait1,
+    Wait2,
     LookAround1,
     LookAround2,
+    TouchFace,
+    Stretch,
     Phone,
+    Call,
+    Talk1,
+    Talk2,
+    Listen1,
+    Listen2,
+    Laugh,
     Sit1,
     Sit2,
     Sit3,
     SitLookAround,
     SitWait,
+    SitTouchFace,
+    SitThink,
 }
 
 impl Gesture {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 29] = [
         Self::Walk,
+        Self::WalkSlow,
+        Self::WalkStroll,
+        Self::WalkCool,
+        Self::WalkFast,
+        Self::Run,
         Self::Stand1,
         Self::Stand2,
         Self::Stand3,
-        Self::Wait,
+        Self::Wait1,
+        Self::Wait2,
         Self::LookAround1,
         Self::LookAround2,
+        Self::TouchFace,
+        Self::Stretch,
         Self::Phone,
+        Self::Call,
+        Self::Talk1,
+        Self::Talk2,
+        Self::Listen1,
+        Self::Listen2,
+        Self::Laugh,
         Self::Sit1,
         Self::Sit2,
         Self::Sit3,
         Self::SitLookAround,
         Self::SitWait,
+        Self::SitTouchFace,
+        Self::SitThink,
     ];
-    /// Of those who wait on a platform, the most frequent first.
-    pub const STANDING: [Self; 7] = [
+    /// Of those who wait on their own, the most frequent first.
+    pub const STANDING: [Self; 10] = [
         Self::Stand1,
-        Self::Stand2,
         Self::Phone,
+        Self::Stand2,
         Self::Stand3,
-        Self::Wait,
+        Self::Wait1,
         Self::LookAround1,
+        Self::Call,
+        Self::Wait2,
         Self::LookAround2,
+        Self::TouchFace,
     ];
-    pub const SEATED: [Self; 5] = [
+    /// Of two persons together, each one in turn.
+    pub const TALKING: [Self; 3] = [Self::Talk1, Self::Talk2, Self::Laugh];
+    pub const LISTENING: [Self; 3] = [Self::Listen1, Self::Listen2, Self::Stand2];
+    pub const SEATED: [Self; 7] = [
         Self::Sit1,
         Self::Sit2,
         Self::Sit3,
         Self::SitWait,
         Self::SitLookAround,
+        Self::SitTouchFace,
+        Self::SitThink,
     ];
 
     fn file_name(self) -> &'static str {
         match self {
             Self::Walk => "walk",
+            Self::WalkSlow => "walk_slow",
+            Self::WalkStroll => "walk_stroll",
+            Self::WalkCool => "walk_cool",
+            Self::WalkFast => "walk_fast",
+            Self::Run => "run",
             Self::Stand1 => "stand_1",
             Self::Stand2 => "stand_2",
             Self::Stand3 => "stand_3",
-            Self::Wait => "wait_1",
+            Self::Wait1 => "wait_1",
+            Self::Wait2 => "wait_2",
             Self::LookAround1 => "look_around_1",
             Self::LookAround2 => "look_around_2",
+            Self::TouchFace => "touch_face",
+            Self::Stretch => "stretch",
             Self::Phone => "phone",
+            Self::Call => "call",
+            Self::Talk1 => "talk_1",
+            Self::Talk2 => "talk_2",
+            Self::Listen1 => "listen_1",
+            Self::Listen2 => "listen_2",
+            Self::Laugh => "laugh",
             Self::Sit1 => "sit_1",
             Self::Sit2 => "sit_2",
             Self::Sit3 => "sit_3",
             Self::SitLookAround => "sit_look_around",
             Self::SitWait => "sit_wait",
+            Self::SitTouchFace => "sit_touch_face",
+            Self::SitThink => "sit_think",
         }
     }
 
     pub fn is_seated(self) -> bool {
         Self::SEATED.contains(&self)
+    }
+
+    /// Goes forward.
+    pub fn is_walk(self) -> bool {
+        matches!(
+            self,
+            Self::Walk
+                | Self::WalkSlow
+                | Self::WalkStroll
+                | Self::WalkCool
+                | Self::WalkFast
+                | Self::Run
+        )
+    }
+
+    /// With a telephone in the right hand.
+    fn holds_phone(self) -> bool {
+        matches!(self, Self::Phone | Self::Call)
     }
 }
 
@@ -128,7 +208,7 @@ impl Gesture {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GestureMoment {
     pub gesture: Gesture,
-    /// Seconds since any fixed moment. For `Walk`, metres walked instead: the feet then never slide.
+    /// Seconds since any fixed moment. For a walk, metres walked instead: the feet then never slide.
     pub progress: f64,
 }
 
@@ -137,6 +217,14 @@ pub struct PersonPose {
     pub now: GestureMoment,
     /// The gesture that ends, and the share of it that is left, from 1 to 0.
     pub before: Option<(GestureMoment, f32)>,
+    /// How far the head turns from the gesture, in radians: to the left, then up.
+    pub look: [f32; 2],
+}
+
+impl PersonPose {
+    pub fn holds_phone(&self) -> bool {
+        self.now.gesture.holds_phone()
+    }
 }
 
 /// Vertex of a person, in the pose that its file was made in. Must match shaders/people.wgsl.
@@ -158,6 +246,8 @@ pub struct PersonModel {
     pub indices: Vec<u32>,
     /// Ranges of the indices: full detail first. Never empty.
     pub detail_levels: Vec<Range<u32>>,
+    /// The telephone in the right hand, only drawn with some gestures.
+    pub phone: Range<u32>,
     pub height: f32,
     skeleton: Skeleton,
     /// Metres to add to the height of each gesture, in the order of `Gesture::ALL`, for the feet to touch
@@ -240,8 +330,12 @@ impl PeopleModels {
             hips = hips.lerp(old_hips, share);
         }
         let places = skeleton.places(&turns, hips);
+        let [yaw, pitch] = pose.look;
         std::array::from_fn(|bone| {
-            let (place, turn) = places[bone];
+            let (place, mut turn) = places[bone];
+            if bone == HEAD {
+                turn = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-pitch) * turn;
+            }
             Mat4::from_rotation_translation(turn, place) * skeleton.inverse_binds[bone]
         })
     }
@@ -320,6 +414,9 @@ impl PersonModel {
             detail_levels.push(first_index..indices.len() as u32);
         }
         ensure!(!detail_levels.is_empty(), "the file contains no mesh");
+        let first_index = indices.len() as u32;
+        add_phone(&skeleton, &mut vertices, &mut indices);
+        let phone = first_index..indices.len() as u32;
         let height = vertices
             .iter()
             .map(|vertex| vertex.position[1])
@@ -332,10 +429,35 @@ impl PersonModel {
             vertices,
             indices,
             detail_levels,
+            phone,
             height,
             skeleton,
             lifts,
         })
+    }
+}
+
+/// A thin box that follows the right hand.
+fn add_phone(skeleton: &Skeleton, vertices: &mut Vec<SkinnedVertex>, indices: &mut Vec<u32>) {
+    let hand = skeleton.inverse_binds[RIGHT_HAND].inverse();
+    for axis in 0..3 {
+        for side in [-1.0, 1.0] {
+            let mut normal = Vec3::ZERO;
+            normal[axis] = side;
+            let (across, along) = (normal.yzx(), normal.zxy());
+            let first = vertices.len() as u32;
+            for (u, v) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                let corner = (normal + across * u + along * v) * PHONE_SIZE * 0.5;
+                vertices.push(SkinnedVertex {
+                    position: hand.transform_point3(PHONE_MIDDLE + corner).to_array(),
+                    normal: hand.transform_vector3(normal).to_array(),
+                    texture_coordinates: [0.0; 2],
+                    bones: [RIGHT_HAND as u8; 4],
+                    weights: [255, 0, 0, 0],
+                });
+            }
+            indices.extend([0, 1, 2, 0, 2, 3].map(|corner| first + corner));
+        }
     }
 }
 
@@ -415,7 +537,7 @@ impl Skeleton {
 impl Animation {
     fn step_at(&self, moment: GestureMoment, size_share: f32) -> f64 {
         let step_count = (self.turns.len() - 1) as f64;
-        let step = if moment.gesture == Gesture::Walk {
+        let step = if moment.gesture.is_walk() {
             let metres = self.walked_metres * f64::from(size_share);
             moment.progress / metres * step_count
         } else {
@@ -502,7 +624,7 @@ fn read_animations(path: &Path) -> anyhow::Result<[Vec<Animation>; 2]> {
                 let animation = Animation::read(&animation, &buffers, skeleton.leg_length)
                     .with_context(|| format!("invalid animation {name}"))?;
                 ensure!(
-                    *gesture != Gesture::Walk || animation.walked_metres > 0.1,
+                    !gesture.is_walk() || animation.walked_metres > 0.1,
                     "{name} does not go forward"
                 );
                 Ok(animation)

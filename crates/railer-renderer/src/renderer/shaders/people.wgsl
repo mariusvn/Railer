@@ -6,6 +6,7 @@ struct PersonRecord {
     transform: mat3x4<f32>,
     // In the previous image, from the same cell.
     previous_transform: mat3x4<f32>,
+    base_color: vec4<f32>,
     cell: vec3<i32>,
     // As in `MeshVertex`.
     texture_index: u32,
@@ -71,9 +72,17 @@ fn vertex_person(vertex: PersonVertex) -> MeshFragment {
     fragment.previous_position =
         (frame.previous_view_projection * vec4<f32>(previous_position, 1.0)).xyw;
     fragment.width_in_pixels = 1.0;
-    fragment.base_color = vec4<f32>(1.0);
-    fragment.material = vec4<f32>(1.0, 1.0, 0.0, person_records[vertex.person].lamp_illuminance);
-    fragment.texture_index = person_records[vertex.person].texture_index;
+    fragment.base_color = person_records[vertex.person].base_color;
+    let texture_index = person_records[vertex.person].texture_index;
+    // The painted details give the roughness of a body. A telephone has none, and shines.
+    let roughness = select(0.18, 1.0, texture_index != 0u);
+    fragment.material = vec4<f32>(
+        0.0,
+        roughness,
+        0.0,
+        person_records[vertex.person].lamp_illuminance,
+    );
+    fragment.texture_index = texture_index;
     fragment.is_model = 1u;
     fragment.surface_position = vertex.position;
     fragment.surface_normal = vertex.normal;

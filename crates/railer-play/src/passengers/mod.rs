@@ -9,6 +9,7 @@
 
 mod boarding;
 mod ground;
+mod person;
 #[cfg(test)]
 mod tests;
 
@@ -16,8 +17,8 @@ use std::collections::{BTreeMap, VecDeque};
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
-use glam::{DQuat, DVec2, DVec3, dvec2, dvec3};
-use railer_renderer::people::{Gesture, GestureMoment, PersonDescription, PersonPose};
+use glam::{DVec2, DVec3, dvec2, dvec3};
+use railer_renderer::people::PersonDescription;
 use railer_renderer::scene::PersonInstance;
 use railer_sim::track::TrackPose;
 use railer_sim::train::{Train, TrainId};
@@ -26,8 +27,9 @@ use serde::Serialize;
 
 use crate::dice::{between, pick, roll, share};
 use crate::simulation::PlacedVehicle;
-use boarding::{CarriedTrain, DoorKey, SeatKey};
-pub use ground::{PlatformGround, survey_platforms};
+use boarding::CarriedTrain;
+pub use ground::{PlatformGround, WaitingPlace, survey_platforms};
+use person::{Frame, Goal, Neighbourhood, Passenger, Seen, Waypoint};
 
 pub const TICK_SECONDS: f64 = 0.1;
 /// Steps of the simulation in one tick.
@@ -44,21 +46,14 @@ const NEAREST_ARRIVAL: f64 = 35.0;
 const FILLING_SECONDS: f64 = 420.0;
 const MOST_WAITING: f64 = 60.0;
 
-/// Metres per second.
-const PACES: [f64; 2] = [1.15, 1.5];
-const SITTING_PACE: f64 = 0.9;
-/// Radians per second.
-const TURNING_SPEED: f64 = 4.0;
-/// Metres to a corner of the way that count as there, and to its end.
-const CORNER_REACH: f64 = 0.35;
-const END_REACH: f64 = 0.03;
-/// Metres ahead where someone else is walked around.
-const AVOIDED_RANGE: f64 = 1.1;
-/// Seconds to go from a gesture to the next one, standing or walking, then to sit or get up.
-const BLEND_SECONDS: f64 = 0.35;
-const SITTING_BLEND_SECONDS: f64 = 0.9;
-/// Of a gesture of someone who waits.
-const GESTURE_SECONDS: [f64; 2] = [9.0, 28.0];
+/// Of those who come, how many are with someone.
+const PARTY_SHARE: f64 = 0.3;
+/// Of two persons together, metres between their places.
+const PARTY_GAP: f64 = 1.5;
+/// Of those who wait, how many would rather sit.
+const SITTING_SHARE: f64 = 0.55;
+/// Metres around the viewer where a moving train is watched, by those who see it.
+const WATCHED_TRAIN_RANGE: f64 = 300.0;
 const CHILD_SHARE: f64 = 0.05;
 
 /// What a question to the dice is about.
@@ -76,62 +71,12 @@ mod about {
     pub const LINE: u64 = 11;
     pub const PHASE: u64 = 12;
     pub const EXIT: u64 = 13;
-}
-
-/// What a place is measured from.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Frame {
-    World,
-    Body {
-        train: TrainId,
-        vehicle: usize,
-        body: usize,
-    },
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Waypoint {
-    frame: Frame,
-    position: DVec3,
-    /// To be passed only when this door lets people through.
-    door: Option<DoorKey>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Goal {
-    /// At a waiting place of a platform, both by their numbers.
-    Wait { platform: usize, place: usize },
-    /// Beside a door of a train, before getting on.
-    Queue { platform: usize, door: DoorKey },
-    /// On a seat.
-    Ride(SeatKey),
-    /// Off the train. The seat is kept until then, in case the door closes.
-    Alight { seat: SeatKey, door: DoorKey },
-    /// Out of the platform, and out of sight.
-    Leave { platform: usize },
-}
-
-struct Passenger {
-    id: u64,
-    model: usize,
-    scale: f64,
-    pace: f64,
-    frame: Frame,
-    /// At the last tick but one, then at the last one.
-    positions: [DVec3; 2],
-    /// Radians around Y, in the axes of the frame: 0 looks along Z.
-    headings: [f64; 2],
-    walked: [f64; 2],
-    way: VecDeque<Waypoint>,
-    goal: Goal,
-    /// Where to look once there.
-    final_heading: f64,
-    gesture: Gesture,
-    /// Seconds of the life of the passengers.
-    gesture_start: f64,
-    former: Option<(Gesture, f64)>,
-    next_gesture: f64,
-    gesture_count: u64,
+    pub const WALK: u64 = 14;
+    pub const PARTY: u64 = 15;
+    pub const DELAY: u64 = 16;
+    pub const WAY: u64 = 17;
+    pub const PAUSE: u64 = 18;
+    pub const LATE: u64 = 19;
 }
 
 /// Around the viewer.
@@ -305,7 +250,7 @@ impl Passengers {
         self.follow_platforms(around);
         self.follow_trains(around);
         self.choose_moves(around);
-        self.move_people();
+        self.move_people(around);
     }
 
     fn follow_platforms(&mut self, around: &Surroundings<'_>) {
@@ -335,21 +280,72 @@ impl Passengers {
                 arrival_count: 0,
             },
         );
-        for _ in 0..wanted_waiting(ground, clock_seconds, self.density) {
-            let Some(place) = self.choose_place(index, ground) else {
+        let wanted = wanted_waiting(ground, clock_seconds, self.density);
+        let mut count = 0;
+        while count < wanted {
+            let party = self.add_party(index, ground, wanted - count, |_| None);
+            if party.is_empty() {
                 break;
-            };
-            let position = ground.position(ground.places[place]);
-            let goal = Goal::Wait {
-                platform: index,
-                place,
-            };
-            let id = self.add_person(Frame::World, position, goal);
-            self.take_place(index, place, id);
-            let heading = self.waiting_heading(ground, place, id);
+            }
+            count += party.len();
+            let seconds = self.seconds();
+            for (id, place) in party {
+                let heading = self.waiting_heading(ground, place, id);
+                let is_seated = ground.places[place].seat.is_some();
+                if let Some(person) = self.people.get_mut(&id) {
+                    person.settle(heading, is_seated, seconds);
+                }
+            }
+        }
+    }
+
+    /// One person or two together, with their waiting places. They appear there, unless `start` gives
+    /// another place for the first and for the second one.
+    fn add_party(
+        &mut self,
+        index: usize,
+        ground: &PlatformGround,
+        most: usize,
+        start: impl Fn(usize) -> Option<DVec3>,
+    ) -> Vec<(u64, usize)> {
+        let Some(first_place) = self.choose_place(index, ground, self.next_id) else {
+            return Vec::new();
+        };
+        let mut places = vec![first_place];
+        let is_pair = share(&[about::PARTY, ground.seed(), self.next_id]) < PARTY_SHARE;
+        if is_pair && most > 1 {
+            places.extend(self.place_beside(index, ground, first_place));
+        }
+        let members: Vec<(u64, usize)> = places
+            .into_iter()
+            .enumerate()
+            .map(|(rank, place)| {
+                let waiting = &ground.places[place];
+                let position = start(rank).unwrap_or_else(|| match waiting.seat {
+                    Some(seat) => seat.position,
+                    None => ground.position(waiting.stand),
+                });
+                let goal = Goal::Wait {
+                    platform: index,
+                    place,
+                };
+                let id = self.add_person(Frame::World, position, goal);
+                self.take_place(index, place, id);
+                (id, place)
+            })
+            .collect();
+        if let [(first, _), (second, _)] = members[..] {
+            self.join(first, second);
+        }
+        members
+    }
+
+    /// From now on they travel together.
+    fn join(&mut self, first: u64, second: u64) {
+        for (id, other) in [(first, second), (second, first)] {
             if let Some(person) = self.people.get_mut(&id) {
-                person.headings = [heading; 2];
-                person.final_heading = heading;
+                person.companion = Some(other);
+                person.party = first;
             }
         }
     }
@@ -368,35 +364,56 @@ impl Passengers {
         platform.arrival_count += 1;
         let pause = FILLING_SECONDS / wanted.max(1) as f64;
         let question = [ground.seed(), about::ARRIVAL, platform.arrival_count];
-        platform.next_arrival = seconds + between(&question, 0.4, 1.6) * pause;
+        // Sometimes several in a row, sometimes nobody for a while.
+        platform.next_arrival = seconds + 2.0 * share(&question).powi(2) * 1.5 * pause;
         if present >= wanted {
             return;
         }
-        let Some(place) = self.choose_place(index, ground) else {
-            return;
-        };
         let exit = choose_exit(ground, roll(&question), None, around.viewer);
-        let goal = Goal::Wait {
-            platform: index,
-            place,
-        };
-        let id = self.add_person(Frame::World, ground.position(exit), goal);
-        self.take_place(index, place, id);
-        self.walk_to_place(id, ground, place);
+        let party = self.add_party(index, ground, wanted - present, |rank| {
+            Some(ground.position(exit + dvec2(0.0, 0.35 - 0.7 * rank as f64)))
+        });
+        for (id, place) in party {
+            self.walk_to_place(id, ground, place);
+        }
     }
 
-    /// Among the first free ones of the platform.
-    fn choose_place(&self, index: usize, ground: &PlatformGround) -> Option<usize> {
+    /// A free bench for those who like to sit, otherwise one of the first places.
+    fn choose_place(&self, index: usize, ground: &PlatformGround, id: u64) -> Option<usize> {
         let taken = &self.platforms.get(&index)?.taken;
-        let free: Vec<usize> = (0..taken.len())
-            .filter(|place| taken[*place].is_none())
-            .take(6)
-            .collect();
-        if free.is_empty() {
-            return None;
+        let question = [ground.seed(), about::PLACE, id];
+        let is_free = |place: &usize| taken[*place].is_none();
+        let choose = |free: Vec<usize>, chance: u64| {
+            (!free.is_empty()).then(|| free[pick(&[question[0], chance, id], free.len())])
+        };
+        let (seats, standing): (Vec<usize>, Vec<usize>) =
+            (0..taken.len()).partition(|place| ground.places[*place].seat.is_some());
+        let seats: Vec<usize> = seats.into_iter().filter(is_free).collect();
+        let standing: Vec<usize> = standing.into_iter().filter(is_free).take(8).collect();
+        if share(&question) < SITTING_SHARE
+            && let Some(seat) = choose(seats, 1)
+        {
+            return Some(seat);
         }
-        let question = [ground.seed(), about::PLACE, self.next_id];
-        Some(free[pick(&question, free.len())])
+        choose(standing, 2)
+    }
+
+    /// For the second one of a party: another seat of the bench, or a place to talk.
+    fn place_beside(&self, index: usize, ground: &PlatformGround, first: usize) -> Option<usize> {
+        let taken = &self.platforms.get(&index)?.taken;
+        let first_place = &ground.places[first];
+        (0..taken.len())
+            .filter(|place| *place != first && taken[*place].is_none())
+            .map(|place| {
+                let gap = ground.places[place].stand.distance(first_place.stand);
+                (gap, place)
+            })
+            .filter(|(gap, place)| {
+                let is_alike = ground.places[*place].seat.is_some() == first_place.seat.is_some();
+                *gap < PARTY_GAP && is_alike
+            })
+            .min_by(|(first, _), (second, _)| first.total_cmp(second))
+            .map(|(_, place)| place)
     }
 
     fn take_place(&mut self, platform: usize, place: usize, id: u64) {
@@ -413,21 +430,41 @@ impl Passengers {
         }
     }
 
-    /// Towards the track, more or less.
+    /// Of the bench, towards the companion, or towards the track, more or less.
     fn waiting_heading(&self, ground: &PlatformGround, place: usize, id: u64) -> f64 {
-        let track = heading_of(ground.towards_track(ground.places[place].x));
+        let waiting = &ground.places[place];
+        if let Some(seat) = waiting.seat {
+            return seat.heading;
+        }
         let question = [ground.seed(), about::HEADING, id];
+        let companion = self
+            .people
+            .get(&id)
+            .and_then(|person| self.people.get(&person.companion?));
+        if let Some(companion) = companion
+            && let Goal::Wait { place: other, .. } = companion.goal
+        {
+            let towards =
+                ground.position(ground.places[other].stand) - ground.position(waiting.stand);
+            return heading_of(towards) + between(&question, -0.5, 0.5);
+        }
+        let track = heading_of(ground.towards_track(waiting.stand.x));
         // Most look at the track, a few along the platform.
-        let spread = if share(&question) < 0.75 { 0.6 } else { 1.7 };
+        let spread = if share(&question) < 0.75 { 0.6 } else { 1.9 };
         track + between(&[question[0], question[1], id, 1], -spread, spread)
     }
 
     /// From where they are on the platform.
     fn walk_to_place(&mut self, id: u64, ground: &PlatformGround, place: usize) {
         let heading = self.waiting_heading(ground, place, id);
+        let waiting = &ground.places[place];
         if let Some(person) = self.people.get_mut(&id) {
             person.final_heading = heading;
-            person.way = way_on(ground, person.positions[1], ground.places[place]);
+            person.way = way_on(ground, person, waiting.stand);
+            if let Some(seat) = waiting.seat {
+                let cushion = Waypoint::new(Frame::World, seat.position);
+                person.way.push_back(cushion.on_seat());
+            }
         }
     }
 
@@ -436,26 +473,8 @@ impl Passengers {
         self.next_id += 1;
         let model = self.choose_model(id, goal);
         let is_child = self.descriptions[model].is_child;
-        let pace = between(&[about::PACE, id], PACES[0], PACES[1]);
         let seconds = self.seconds();
-        let person = Passenger {
-            id,
-            model,
-            scale: between(&[about::SIZE, id], 0.96, 1.04),
-            pace: if is_child { pace * 0.9 } else { pace },
-            frame,
-            positions: [position; 2],
-            headings: [0.0; 2],
-            walked: [0.0; 2],
-            way: VecDeque::new(),
-            goal,
-            final_heading: 0.0,
-            gesture: Gesture::Stand1,
-            gesture_start: seconds,
-            former: None,
-            next_gesture: 0.0,
-            gesture_count: 0,
-        };
+        let person = Passenger::new(id, model, is_child, frame, position, goal, seconds);
         self.people.insert(id, person);
         id
     }
@@ -485,29 +504,37 @@ impl Passengers {
         models[pick(&[about::MODEL, id, 1], models.len())]
     }
 
-    fn move_people(&mut self) {
+    fn move_people(&mut self, around: &Surroundings<'_>) {
         let seconds = self.seconds();
-        let others: Vec<(u64, Frame, DVec3, bool)> = self
+        let others: Vec<Seen> = self
             .people
             .values()
-            .filter(|person| !person.is_sitting())
-            .map(|person| {
-                let is_walking = !person.way.is_empty();
-                (person.id, person.frame, person.positions[1], is_walking)
-            })
+            .filter(|person| person.frame == Frame::World || !person.is_sitting())
+            .map(Passenger::seen)
             .collect();
+        let moving_trains = moving_train_ends(around);
+        let grounds = Arc::clone(&self.grounds);
         let mut gone = Vec::new();
         for person in self.people.values_mut() {
-            let ground = person
-                .platform()
-                .and_then(|platform| self.grounds.get(platform));
-            person.advance(&others, ground, seconds);
+            person.advance(&Neighbourhood {
+                seconds,
+                others: &others,
+                ground: person.platform().and_then(|platform| grounds.get(platform)),
+                moving_trains: &moving_trains,
+            });
             if person.way.is_empty() && matches!(person.goal, Goal::Leave { .. }) {
                 gone.push(person.id);
             }
         }
         for id in gone {
-            self.people.remove(&id);
+            self.remove_person(id);
+        }
+    }
+
+    fn remove_person(&mut self, id: u64) {
+        let companion = self.people.remove(&id).and_then(|person| person.companion);
+        if let Some(companion) = companion.and_then(|id| self.people.get_mut(&id)) {
+            companion.companion = None;
         }
     }
 
@@ -543,9 +570,7 @@ impl Passengers {
             };
             let [before, now] = person.positions;
             let mut position = before.lerp(now, share);
-            let heading =
-                person.headings[0] + turn_between(person.headings[0], person.headings[1]) * share;
-            let mut orientation = DQuat::from_rotation_y(heading);
+            let mut orientation = person.heading(share);
             let mut lamp_illuminance = 0.0;
             if let Some((pose, train, vehicle)) = pose {
                 position = pose.position + pose.orientation * position;
@@ -641,16 +666,42 @@ fn choose_exit(ground: &PlatformGround, chance: u64, from: Option<DVec2>, viewer
     }
 }
 
-/// Waypoints on a platform, from a place in the world.
-fn way_on(ground: &PlatformGround, from: DVec3, to: DVec2) -> VecDeque<Waypoint> {
-    ground
-        .find_way(ground.locate(from), to)
-        .into_iter()
-        .map(|place| Waypoint {
-            frame: Frame::World,
-            position: ground.position(place),
-            door: None,
+/// Waypoints of this person on a platform, to a place of it.
+fn way_on(ground: &PlatformGround, person: &Passenger, to: DVec2) -> VecDeque<Waypoint> {
+    let from = ground.locate(person.positions[1]);
+    // Two persons together walk side by side.
+    let chance = roll(&[about::WAY, person.id, to.x.to_bits()]);
+    let way = if person.is_late {
+        ground.find_way(from, to)
+    } else {
+        ground.find_casual_way(from, to, chance)
+    };
+    way.into_iter()
+        .map(|place| Waypoint::new(Frame::World, ground.position(place)))
+        .collect()
+}
+
+/// Above the rails, at both ends of each train that moves near the viewer.
+fn moving_train_ends(around: &Surroundings<'_>) -> Vec<DVec3> {
+    let world = around.world;
+    world
+        .trains
+        .values()
+        .filter(|train| train.speed().abs() > 0.5)
+        .flat_map(|train| {
+            let ends = [
+                train.vehicles.first().map(|vehicle| vehicle.front_distance),
+                train
+                    .vehicles
+                    .last()
+                    .map(|vehicle| vehicle.front_distance - vehicle.shape.length),
+            ];
+            ends.into_iter().flatten().map(|distance| {
+                let pose = train.body_path().pose_at(&world.track, distance);
+                pose.position
+            })
         })
+        .filter(|place| place.distance(around.viewer) < WATCHED_TRAIN_RANGE)
         .collect()
 }
 
@@ -662,228 +713,6 @@ fn is_same_group(first: Goal, second: Goal) -> bool {
         _ => None,
     };
     first.platform() == second.platform() && saloon(first) == saloon(second)
-}
-
-impl Goal {
-    fn platform(&self) -> Option<usize> {
-        match self {
-            Self::Wait { platform, .. }
-            | Self::Queue { platform, .. }
-            | Self::Leave { platform } => Some(*platform),
-            Self::Ride(_) | Self::Alight { .. } => None,
-        }
-    }
-}
-
-impl Passenger {
-    fn platform(&self) -> Option<usize> {
-        self.goal.platform()
-    }
-
-    fn is_sitting(&self) -> bool {
-        self.gesture.is_seated()
-    }
-
-    fn change_gesture(&mut self, gesture: Gesture, seconds: f64) {
-        if gesture != self.gesture {
-            self.former = Some((self.gesture, self.gesture_start));
-            self.gesture = gesture;
-            self.gesture_start = seconds;
-        }
-    }
-
-    /// Another way to stand or to sit, from time to time.
-    fn rest(&mut self, seconds: f64) {
-        if seconds < self.next_gesture {
-            return;
-        }
-        let question = [about::GESTURE, self.id, self.gesture_count];
-        let is_seated = matches!(self.goal, Goal::Ride(_));
-        let gestures: &[Gesture] = if is_seated {
-            &Gesture::SEATED
-        } else {
-            &Gesture::STANDING
-        };
-        // The first ones are chosen more often.
-        let chance = share(&question).powf(1.5);
-        let gesture = gestures[(chance * gestures.len() as f64) as usize];
-        self.change_gesture(gesture, seconds);
-        self.gesture_count += 1;
-        let length = [about::GESTURE_LENGTH, self.id, self.gesture_count];
-        self.next_gesture = seconds + between(&length, GESTURE_SECONDS[0], GESTURE_SECONDS[1]);
-    }
-
-    fn advance(
-        &mut self,
-        others: &[(u64, Frame, DVec3, bool)],
-        ground: Option<&PlatformGround>,
-        seconds: f64,
-    ) {
-        self.positions[0] = self.positions[1];
-        self.headings[0] = self.headings[1];
-        self.walked[0] = self.walked[1];
-        let Some(target) = self.way.front().copied() else {
-            self.turn_to(self.final_heading);
-            self.rest(seconds);
-            return;
-        };
-        // The door that it waits for.
-        if target.door.is_some() || target.frame != self.frame {
-            self.stand(seconds);
-            return;
-        }
-        let position = self.positions[1];
-        let to_target = target.position - position;
-        let level = dvec3(to_target.x, 0.0, to_target.z);
-        let distance = level.length();
-        let is_last = self.way.len() == 1;
-        let is_sitting_down = is_last && matches!(self.goal, Goal::Ride(_));
-        if is_sitting_down {
-            if !self.is_sitting() {
-                let chance = pick(&[about::GESTURE, self.id], 3);
-                self.change_gesture(Gesture::SEATED[chance], seconds);
-                self.next_gesture = seconds + GESTURE_SECONDS[0];
-            }
-            self.turn_to(self.final_heading);
-            let step = SITTING_PACE * TICK_SECONDS;
-            if to_target.length() <= step {
-                self.positions[1] = target.position;
-                self.way.pop_front();
-            } else {
-                self.positions[1] += to_target.normalize() * step;
-            }
-            return;
-        }
-        if distance < END_REACH {
-            self.positions[1].y = target.position.y;
-            self.way.pop_front();
-            return;
-        }
-        let mut direction = level / distance;
-        let mut pace = self.pace;
-        if let Some((around, slowdown)) = self.avoid(others, direction, distance) {
-            let steered = (direction + around).normalize_or(direction);
-            let next = position + steered * 0.4;
-            let is_free = ground.is_none_or(|ground| {
-                let place = ground.locate(next);
-                ground.is_free(place) && place.y > 0.5
-            });
-            if is_free {
-                direction = steered;
-            }
-            pace *= slowdown;
-        }
-        let turn = self.turn_to(heading_of(direction));
-        // Nobody walks sideways.
-        pace *= (1.0 - turn.abs() / 1.6).clamp(0.15, 1.0);
-        let step = (pace * TICK_SECONDS).min(distance);
-        let rise = to_target.y * step / distance;
-        self.positions[1] += direction * step + DVec3::Y * rise;
-        self.walked[1] += step;
-        self.change_gesture(Gesture::Walk, seconds);
-        self.next_gesture = seconds;
-        if distance - step < if is_last { END_REACH } else { CORNER_REACH } {
-            if is_last {
-                self.positions[1] = target.position;
-            }
-            self.way.pop_front();
-        }
-    }
-
-    fn stand(&mut self, seconds: f64) {
-        if self.gesture == Gesture::Walk || self.is_sitting() {
-            self.change_gesture(Gesture::Stand1, seconds);
-        }
-    }
-
-    /// Returns what is left to turn.
-    fn turn_to(&mut self, heading: f64) -> f64 {
-        let largest = TURNING_SPEED * TICK_SECONDS;
-        let turn = turn_between(self.headings[1], heading);
-        self.headings[1] += turn.clamp(-largest, largest);
-        turn - turn.clamp(-largest, largest)
-    }
-
-    /// Where to step aside for the nearest one ahead, and how much to slow down.
-    fn avoid(
-        &self,
-        others: &[(u64, Frame, DVec3, bool)],
-        direction: DVec3,
-        distance: f64,
-    ) -> Option<(DVec3, f64)> {
-        let side = dvec3(direction.z, 0.0, -direction.x);
-        others
-            .iter()
-            .filter(|(id, frame, _, _)| *id != self.id && *frame == self.frame)
-            .filter_map(|(id, _, position, is_walking)| {
-                let offset = *position - self.positions[1];
-                let ahead = offset.dot(direction);
-                let aside = offset.dot(side);
-                let is_in_the_way = ahead > 0.05
-                    && ahead < AVOIDED_RANGE.min(distance)
-                    && aside.abs() < 0.5
-                    && offset.y.abs() < 1.0;
-                is_in_the_way.then_some((ahead, aside, *id, *is_walking))
-            })
-            .min_by(|(first, ..), (second, ..)| first.total_cmp(second))
-            .map(|(ahead, aside, id, is_walking)| {
-                let strength = 1.1 * (1.0 - ahead / AVOIDED_RANGE);
-                // Both must not choose the same side.
-                let away = if aside.abs() > 0.05 {
-                    -aside.signum()
-                } else if self.id > id {
-                    1.0
-                } else {
-                    -1.0
-                };
-                let slowdown = if is_walking && ahead < 0.6 {
-                    0.45
-                } else {
-                    0.85
-                };
-                (side * away * strength, slowdown)
-            })
-    }
-
-    fn pose(&self, seconds: f64, share: f64) -> PersonPose {
-        let phase = between(&[about::PHASE, self.id], 0.0, 60.0);
-        let moment = |gesture: Gesture, start: f64| GestureMoment {
-            gesture,
-            progress: if gesture == Gesture::Walk {
-                self.walked[0] + (self.walked[1] - self.walked[0]) * share + phase
-            } else {
-                seconds - start + phase
-            },
-        };
-        let before = self.former.and_then(|(gesture, start)| {
-            let length = if gesture.is_seated() != self.gesture.is_seated() {
-                SITTING_BLEND_SECONDS
-            } else {
-                BLEND_SECONDS
-            };
-            let left = 1.0 - (seconds - self.gesture_start) / length;
-            (left > 0.0).then(|| (moment(gesture, start), left.min(1.0) as f32))
-        });
-        PersonPose {
-            now: moment(self.gesture, self.gesture_start),
-            before,
-        }
-    }
-
-    /// Goes from the axes of the world to those of a body, or the other way. Does not move on the image.
-    fn change_frame(&mut self, frame: Frame, pose: &TrackPose) {
-        let turn = heading_of(pose.forward());
-        for (position, heading) in self.positions.iter_mut().zip(&mut self.headings) {
-            if frame == Frame::World {
-                *position = pose.position + pose.orientation * *position;
-                *heading += turn;
-            } else {
-                *position = pose.orientation.inverse() * (*position - pose.position);
-                *heading -= turn;
-            }
-        }
-        self.frame = frame;
-    }
 }
 
 /// In the axes of a body.
