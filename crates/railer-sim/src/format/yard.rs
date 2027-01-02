@@ -120,14 +120,13 @@ impl YardFile {
     pub fn validate_on_file(&self, track: &TrackFile) -> anyhow::Result<()> {
         self.validate_lengths(|id| {
             let mut segments = track.segments.iter();
-            segments.find(|segment| segment.id == id).map(Segment::length)
+            segments
+                .find(|segment| segment.id == id)
+                .map(Segment::length)
         })
     }
 
-    fn validate_lengths(
-        &self,
-        length_of: impl Fn(SegmentId) -> Option<f64>,
-    ) -> anyhow::Result<()> {
+    fn validate_lengths(&self, length_of: impl Fn(SegmentId) -> Option<f64>) -> anyhow::Result<()> {
         for siding in &self.sidings {
             let segment_length = length_of(siding.segment).with_context(|| {
                 format!(
