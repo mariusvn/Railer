@@ -100,7 +100,12 @@ for material in bpy.data.materials:
         tree.links.new(surface, mixed.inputs[2])
     else:
         alarm.inputs[0].default_value = (1, 0, 1, 1)
-        tree.links.new(geometry.outputs["Backfacing"], mixed.inputs[0])
+        # Only where the camera sees it: hidden backs must not tint what is around them.
+        seen, path = tree.nodes.new("ShaderNodeMath"), tree.nodes.new("ShaderNodeLightPath")
+        seen.operation = "MULTIPLY"
+        tree.links.new(geometry.outputs["Backfacing"], seen.inputs[0])
+        tree.links.new(path.outputs["Is Camera Ray"], seen.inputs[1])
+        tree.links.new(seen.outputs[0], mixed.inputs[0])
         tree.links.new(surface, mixed.inputs[1])
         tree.links.new(alarm.outputs[0], mixed.inputs[2])
     tree.links.new(mixed.outputs[0], output.inputs["Surface"])
