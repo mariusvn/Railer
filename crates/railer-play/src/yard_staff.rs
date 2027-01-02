@@ -17,6 +17,7 @@ use railer_sim::track::Track;
 use railer_sim::world::World;
 
 use crate::dice::{between, pick, roll, share};
+use crate::passengers::nearest_of_train;
 
 const SEED: u64 = 0x7961_7264;
 /// Apart from the numbers of the passengers and of those lined up.
@@ -230,7 +231,7 @@ impl YardStaff {
             let here = beat.position(worker.along[1]);
             let nearest = moving
                 .iter()
-                .map(|(front, rear)| closest(here, *front, *rear))
+                .map(|(front, rear)| nearest_of_train(here, [*front, *rear]))
                 .min_by(|first, second| {
                     first
                         .distance_squared(here)
@@ -303,13 +304,6 @@ impl YardStaff {
             });
         }
     }
-}
-
-/// The nearest place of a straight train.
-fn closest(here: DVec3, front: DVec3, rear: DVec3) -> DVec3 {
-    let along = rear - front;
-    let share = ((here - front).dot(along) / along.length_squared().max(1.0)).clamp(0.0, 1.0);
-    front + along * share
 }
 
 fn turn_between(from: f64, to: f64) -> f64 {

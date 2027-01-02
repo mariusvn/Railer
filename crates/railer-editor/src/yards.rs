@@ -665,10 +665,12 @@ pub(super) fn add_signals(track: &mut TrackFile, sidings: &[Siding], last_node: 
         let Some(length) = segments.find(|one| one.id == segment).map(Segment::length) else {
             continue;
         };
-        if length > 2.0 * SIGNAL_DISTANCE {
+        // On a shorter one, the author is told to place it.
+        if length > SIGNAL_DISTANCE {
+            let before = SIGNAL_DISTANCE.min(length / 2.0);
             let distance = match direction {
-                TravelDirection::Forward => length - SIGNAL_DISTANCE,
-                TravelDirection::Backward => SIGNAL_DISTANCE,
+                TravelDirection::Forward => length - before,
+                TravelDirection::Backward => before,
             };
             let kind = SignalKind::ProtectedStop;
             add(track, kind, String::new(), segment, distance, direction);

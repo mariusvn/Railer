@@ -13,7 +13,7 @@ use railer_sim::track::TrackPose;
 use railer_sim::train::TrainId;
 
 use super::boarding::{DoorKey, SeatKey};
-use super::{PlatformGround, TICK_SECONDS, about, heading_of, turn_between};
+use super::{PlatformGround, TICK_SECONDS, about, heading_of, nearest_of_train, turn_between};
 use crate::dice::{between, pick, roll, share};
 
 /// Metres per second, for the slowest and the fastest walkers, and for who is late.
@@ -163,8 +163,8 @@ pub struct Neighbourhood<'a> {
     /// Everyone who is not a passenger sitting in a train.
     pub others: &'a [Seen],
     pub ground: Option<&'a PlatformGround>,
-    /// Ends of the trains that move.
-    pub moving_trains: &'a [DVec3],
+    /// Both ends of the trains that move.
+    pub moving_trains: &'a [[DVec3; 2]],
 }
 
 impl Waypoint {
@@ -463,6 +463,7 @@ impl Passenger {
         let train = around
             .moving_trains
             .iter()
+            .flatten()
             .filter(|_| self.frame == Frame::World && !is_busy && self.watches_trains())
             .min_by(|first, second| {
                 first
@@ -485,7 +486,7 @@ impl Passenger {
         let here = self.positions[1];
         let trains = around.moving_trains.iter();
         let gap = trains
-            .map(|end| end.distance(here))
+            .map(|ends| nearest_of_train(here, *ends).distance(here))
             .fold(f64::INFINITY, f64::min);
         if gap > FORGOTTEN_TRAIN_RANGE {
             self.greeting_end = None;

@@ -80,7 +80,12 @@ fn vertex_person(vertex: PersonVertex) -> MeshFragment {
     fragment.texture_coordinates = vertex.texture_coordinates;
     fragment.previous_position =
         (frame.previous_view_projection * vec4<f32>(previous_position, 1.0)).xyw;
-    fragment.width_in_pixels = 1.0;
+    // Nobody wears gloves or a mask, whatever the colours of the texture look like.
+    let is_bare = (vertex.bones == vec4<u32>(LEFT_HAND)) | (vertex.bones == vec4<u32>(RIGHT_HAND))
+        | (vertex.bones == vec4<u32>(HEAD));
+    let bare = dot(vertex.weights, select(vec4<f32>(0.0), vec4<f32>(1.0), is_bare));
+    // No person is a thin object: how bare the skin is takes the place, since the rest is not interpolated.
+    fragment.width_in_pixels = 2.0 + bare;
     // The colour of a painted body is in its texture: its outfit takes the place.
     fragment.base_color = select(
         person_records[vertex.person].base_color,
@@ -101,11 +106,7 @@ fn vertex_person(vertex: PersonVertex) -> MeshFragment {
     fragment.surface_position = vertex.position;
     fragment.surface_normal = vertex.normal;
     let waist_height = person_records[vertex.person].base_color.x;
-    // Nobody wears gloves or a mask, whatever the colours of the texture look like.
-    let is_bare = (vertex.bones == vec4<u32>(LEFT_HAND)) | (vertex.bones == vec4<u32>(RIGHT_HAND))
-        | (vertex.bones == vec4<u32>(HEAD));
-    let bare = dot(vertex.weights, select(vec4<f32>(0.0), vec4<f32>(1.0), is_bare));
-    fragment.surface = vec3<u32>(person_records[vertex.person].surface, bitcast<u32>(waist_height), bitcast<u32>(bare));
+    fragment.surface = vec3<u32>(person_records[vertex.person].surface, bitcast<u32>(waist_height), 0u);
     return fragment;
 }
 
@@ -136,7 +137,7 @@ fn fragment_person(
     var output = mesh_output(fragment, front_facing);
     let uv = fragment.texture_coordinates;
     let cloth = sample_painted(details_index, uv, dpdx(uv), dpdy(uv)).w
-        * (1.0 - smoothstep(0.5, 0.8, bitcast<f32>(input.surface.z)));
+        * (1.0 - smoothstep(0.5, 0.8, input.width_in_pixels - 2.0));
     let color_index = fragment.texture_index & TEXTURE_PLACE_MASK;
     if sample_base_color(color_index, uv).a < 0.5 {
         discard;

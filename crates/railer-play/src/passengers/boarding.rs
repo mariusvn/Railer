@@ -85,6 +85,12 @@ struct DoorStop {
     lanes: [f64; 2],
 }
 
+impl DoorStop {
+    fn is_same_opening(&self, other: &Self) -> bool {
+        self.key.vehicle == other.key.vehicle && (self.place.x - other.place.x).abs() < 0.3
+    }
+}
+
 struct TrainStop {
     platform: usize,
     side: Side,
@@ -779,7 +785,13 @@ impl Passengers {
             .collect();
         // When the train is full, everyone would look for a door again at each tick.
         let carried = &self.trains[&id];
-        let free = carried.seats.iter().filter(|(_, taken)| taken.is_none());
+        let has_door = |seat: &SeatKey| {
+            stop.doors
+                .iter()
+                .any(|door| (door.key.vehicle, door.key.saloon) == (seat.vehicle, seat.saloon))
+        };
+        let seats = carried.seats.iter();
+        let free = seats.filter(|(seat, taken)| taken.is_none() && has_door(seat));
         let queues = self.people.values();
         let queue = queues
             .filter(|person| matches!(person.goal, Goal::Queue { door, .. } if door.train == id));
@@ -915,17 +927,21 @@ impl Passengers {
         if !self.trains[&id].are_doors_open {
             return;
         }
-        let is_leaving = |door: DoorKey| {
-            self.people
-                .values()
-                .any(|person| matches!(person.goal, Goal::Alight { door: key, .. } if key == door))
-        };
         let Some(stop) = &self.trains[&id].stop else {
             return;
         };
+        let is_leaving = |door: &DoorStop| {
+            self.people.values().any(|person| match person.goal {
+                Goal::Alight { door: key, .. } => {
+                    let mut doors = stop.doors.iter();
+                    doors.any(|other| other.key == key && other.is_same_opening(door))
+                }
+                _ => false,
+            })
+        };
         let mut boarders = Vec::new();
         for door in &stop.doors {
-            if is_leaving(door.key) {
+            if is_leaving(door) {
                 continue;
             }
             // Two at a time are on their way to the door.
@@ -1003,10 +1019,18 @@ impl Passengers {
         let Some(stop) = &mut train.stop else {
             return;
         };
-        for door in &mut stop.doors {
-            let is_narrow = door.is_narrow;
-            for (lane, free_from) in door.lanes.iter_mut().enumerate() {
-                if seconds < *free_from {
+        for index in 0..stop.doors.len() {
+            let key = stop.doors[index].key;
+            let is_narrow = stop.doors[index].is_narrow;
+            // The two floors of a car have the same door.
+            let same: Vec<usize> = (0..stop.doors.len())
+                .filter(|&other| stop.doors[index].is_same_opening(&stop.doors[other]))
+                .collect();
+            for lane in 0..2 {
+                if same
+                    .iter()
+                    .any(|&other| seconds < stop.doors[other].lanes[lane])
+                {
                     continue;
                 }
                 let waits_here = |person: &Passenger| {
@@ -1014,7 +1038,7 @@ impl Passengers {
                         && person
                             .way
                             .front()
-                            .is_some_and(|waypoint| waypoint.door == Some(door.key))
+                            .is_some_and(|waypoint| waypoint.door == Some(key))
                 };
                 // The first to have come.
                 let next = self
@@ -1038,7 +1062,10 @@ impl Passengers {
                     continue;
                 };
                 let question = [about::DELAY, person.id, 1];
-                *free_from = seconds + between(&question, LANE_SECONDS[0], LANE_SECONDS[1]);
+                let free_from = seconds + between(&question, LANE_SECONDS[0], LANE_SECONDS[1]);
+                for &other in &same {
+                    stop.doors[other].lanes[lane] = free_from;
+                }
                 person.change_frame(person.way[0].frame, &pose);
                 person.way[0].door = None;
                 if let Goal::Alight { seat, .. } = person.goal {

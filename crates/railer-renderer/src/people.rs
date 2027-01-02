@@ -758,14 +758,15 @@ fn read_animations(path: &Path) -> anyhow::Result<[Vec<Animation>; 2]> {
             .iter()
             .map(|gesture| {
                 let name = format!("{prefix}_{}", gesture.file_name());
-                let animation = document
-                    .animations()
-                    .find(|animation| animation.name() == Some(&name))
-                    .with_context(|| {
-                        format!(
-                            "there is no animation {name}: run assets/people/build_people.py again"
-                        )
-                    })?;
+                let find = |name: &str| {
+                    let mut animations = document.animations();
+                    animations.find(|animation| animation.name() == Some(name))
+                };
+                // The persons made before this gesture existed only miss the gesture.
+                let former = (*gesture == Gesture::Wave).then(|| format!("{prefix}_stand_1"));
+                let animation = find(&name).or_else(|| find(&former?)).with_context(|| {
+                    format!("there is no animation {name}: run assets/people/build_people.py again")
+                })?;
                 let animation = Animation::read(&animation, &buffers, skeleton.leg_length)
                     .with_context(|| format!("invalid animation {name}"))?;
                 ensure!(

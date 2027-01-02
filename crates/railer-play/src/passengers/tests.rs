@@ -259,13 +259,13 @@ fn children_wave_once_at_each_train() {
     let mut is_waving = false;
     for tick in 0..1200 {
         let seconds = f64::from(tick) * TICK_SECONDS;
-        // Two trains, one minute apart, at 10 m/s.
-        let train = dvec3(0.0, 0.0, seconds.rem_euclid(60.0) * 10.0 - 300.0);
+        // Two trains of 400 m, one minute apart, at 20 m/s.
+        let front = dvec3(0.0, 0.0, seconds.rem_euclid(60.0) * 20.0 - 300.0);
         child.advance(&Neighbourhood {
             seconds,
             others: &[],
             ground: None,
-            moving_trains: &[train],
+            moving_trains: &[[front, front - DVec3::Z * 400.0]],
         });
         let waves = child.pose(seconds, 1.0).now.gesture == Gesture::Wave;
         greetings += u32::from(waves && !is_waving);

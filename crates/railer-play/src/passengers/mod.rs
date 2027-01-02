@@ -713,28 +713,30 @@ fn way_on(ground: &PlatformGround, person: &Passenger, to: DVec2) -> VecDeque<Wa
         .collect()
 }
 
-/// Above the rails, at both ends of each train that moves near the viewer.
-fn moving_train_ends(around: &Surroundings<'_>) -> Vec<DVec3> {
+/// Both ends, above the rails, of each train that moves near the viewer.
+fn moving_train_ends(around: &Surroundings<'_>) -> Vec<[DVec3; 2]> {
     let world = around.world;
-    world
-        .trains
-        .values()
+    let trains = world.trains.values();
+    trains
         .filter(|train| train.speed().abs() > 0.5)
-        .flat_map(|train| {
-            let ends = [
-                train.vehicles.first().map(|vehicle| vehicle.front_distance),
-                train
-                    .vehicles
-                    .last()
-                    .map(|vehicle| vehicle.front_distance - vehicle.shape.length),
-            ];
-            ends.into_iter().flatten().map(|distance| {
-                let pose = train.body_path().pose_at(&world.track, distance);
-                pose.position
-            })
+        .filter_map(|train| {
+            let last = train.vehicles.last()?;
+            let front = train.vehicles.first()?.front_distance;
+            let rear = last.front_distance - last.shape.length;
+            let path = train.body_path();
+            Some([front, rear].map(|distance| path.pose_at(&world.track, distance).position))
         })
-        .filter(|place| place.distance(around.viewer) < WATCHED_TRAIN_RANGE)
+        .filter(|ends| {
+            nearest_of_train(around.viewer, *ends).distance(around.viewer) < WATCHED_TRAIN_RANGE
+        })
         .collect()
+}
+
+/// As if the train were straight.
+pub(crate) fn nearest_of_train(here: DVec3, [front, rear]: [DVec3; 2]) -> DVec3 {
+    let along = rear - front;
+    let share = ((here - front).dot(along) / along.length_squared().max(1.0)).clamp(0.0, 1.0);
+    front + along * share
 }
 
 fn is_same_group(first: Goal, second: Goal) -> bool {
