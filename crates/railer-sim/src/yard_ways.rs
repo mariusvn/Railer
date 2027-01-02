@@ -14,14 +14,13 @@ const TRAIN: TrainId = TrainId(1);
 /// Kilometres per hour.
 const SPEED: f64 = 60.0;
 
-/// The pairs of sidings such that this train can never go from the first one to the second one, whatever its
-/// stops on others. One of each pair is always the first depot, or else the first siding. Those that are
-/// shorter than the train are left out.
+/// The sidings that this train can never reach from the first depot, or else from the first siding, or can
+/// never leave to go there, whatever its stops on others. Those shorter than the train are left out.
 pub fn sidings_out_of_reach(
     track: Track,
     yard: &YardFile,
     vehicles: &[&VehicleFile],
-) -> anyhow::Result<Vec<(SidingId, SidingId)>> {
+) -> anyhow::Result<Vec<SidingId>> {
     let length: f64 = vehicles.iter().map(|vehicle| vehicle.shape.length).sum();
     let sidings: Vec<&Siding> = yard
         .sidings
@@ -44,12 +43,10 @@ pub fn sidings_out_of_reach(
     }
     let backwards: Vec<_> = ways.iter().map(|&(from, to)| (to, from)).collect();
     let (after, before) = (reached_from(first, &ways), reached_from(first, &backwards));
-    let others = || sidings.iter().map(|siding| siding.id);
-    let missing = others().filter(|id| !after.contains(id));
-    let mut pairs: Vec<(SidingId, SidingId)> = missing.map(|id| (first, id)).collect();
-    let missing = others().filter(|id| !before.contains(id));
-    pairs.extend(missing.map(|id| (id, first)));
-    Ok(pairs)
+    let ids = sidings.iter().map(|siding| siding.id);
+    Ok(ids
+        .filter(|id| !after.contains(id) || !before.contains(id))
+        .collect())
 }
 
 fn reached_from(first: SidingId, ways: &[(SidingId, SidingId)]) -> BTreeSet<SidingId> {

@@ -9,7 +9,7 @@ use railer_sim::format::imported_scenery::rounded;
 use railer_sim::format::scenery::{GeneratedBuilding, ObjectHeight, PlacedObject};
 use railer_sim::format::structure::{Carried, Structure};
 use railer_sim::format::track::{Node, NodeKind, SegmentEnd, SegmentId, StructureKind};
-use railer_sim::format::yard::SidingId;
+use railer_sim::format::yard::Siding;
 use railer_sim::track::TrackPose;
 use serde::Serialize;
 
@@ -20,7 +20,7 @@ use super::layers::Layers;
 use super::signals::{Network, destination_name, leaving_by, signal_name};
 use super::structures::{StructureAxes, WIRE_CLEARANCE, road_height, set_road_height};
 use super::survey::{Survey, area_of, clip, distance_to_outline, nearest_on_line, plan, world};
-use super::yards::{SidingUse, sidings_apart, sites, train_length};
+use super::yards::{SidingUse, is_exit, sidings_apart, sites, train_length};
 
 /// What `railer_sim::track::Track` accepts between two connected segments.
 const JOINT_POSITION_TOLERANCE: f64 = 0.001;
@@ -466,7 +466,7 @@ impl Finder<'_> {
         for (site, sidings) in sites(&yard) {
             let first_of = |usage: SidingUse| {
                 let mut sidings = sidings.iter();
-                sidings.find(|siding| SidingUse::of(siding) == usage)
+                sidings.find(|siding| SidingUse::of(siding) == usage && !is_exit(siding))
             };
             if let Some(siding) = first_of(SidingUse::Wagons)
                 && first_of(SidingUse::KeptClear).is_none()
@@ -490,16 +490,16 @@ impl Finder<'_> {
             .iter()
             .any(|(severity, ..)| *severity == Severity::Error);
         if !has_error {
-            let of = |id: SidingId| yard.sidings.iter().find(|siding| siding.id == id);
-            for (from, to) in sidings_apart(&self.content.track, &yard) {
-                let (Some(from), Some(to)) = (of(from), of(to)) else {
+            let apart = sidings_apart(&self.content.track, &yard);
+            let is_apart = |siding: &Siding| apart.contains(&siding.id);
+            for (site, sidings) in sites(&yard) {
+                let Some(siding) = sidings.iter().find(|siding| is_apart(siding)) else {
                     continue;
                 };
                 let text = format!(
-                    "A locomotive and 4 wagons cannot go from {} to {}: no track is long enough to turn back",
-                    from.name, to.name
+                    "A locomotive and 4 wagons cannot go between {site} and the other tracks: add one kept clear on the line past the switches, where it turns back"
                 );
-                found.push((Severity::Warning, to, to.start_distance, text));
+                found.push((Severity::Warning, siding, siding.start_distance, text));
             }
         }
         let has_depot = yard

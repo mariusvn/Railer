@@ -2,7 +2,6 @@
 
 use std::iter;
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
 
 use anyhow::{Context, ensure};
 use glam::DVec3;
@@ -23,7 +22,7 @@ use railer_sim::format::yard::YardFile;
 use railer_sim::world::World;
 
 use crate::driving::LeverMemory;
-use crate::game::{GameState, LoadedRoute, Screen};
+use crate::game::{GameState, LoadedRoute, Screen, TestRoads};
 use crate::loading::track_points;
 
 /// Further than this, in points, the view jumps instead of moving.
@@ -199,11 +198,21 @@ impl GameState {
 
     /// Runs once per frame.
     pub fn update_editor(&mut self, renderer: &mut Renderer) {
-        if let Some(Ok((network, car_parks))) = self.test_roads.as_ref().map(Receiver::try_recv) {
-            self.test_roads = None;
-            let (network, car_parks) = (Arc::new(network), Arc::new(car_parks));
-            let road_cars = &mut self.simulation.road_cars;
-            road_cars.set_network(Some(network), Some(car_parks));
+        match &self.test_roads {
+            TestRoads::None => {}
+            // The ground of the editor may not be read yet.
+            TestRoads::Wanted => {
+                if let Some(roads) = self.editor.as_ref().and_then(Editor::survey_roads) {
+                    self.test_roads = TestRoads::Coming(roads);
+                }
+            }
+            TestRoads::Coming(roads) => {
+                if let Ok((network, car_parks)) = roads.try_recv() {
+                    self.test_roads = TestRoads::None;
+                    let road_cars = &mut self.simulation.road_cars;
+                    road_cars.set_network(Some(Arc::new(network)), Some(Arc::new(car_parks)));
+                }
+            }
         }
         if let Some(editor) = &mut self.editor {
             editor.update();
@@ -268,7 +277,7 @@ impl GameState {
         self.simulation.restart_yard_staff();
         if let Some(editor) = &mut self.editor {
             editor.begin_test(camera);
-            self.test_roads = editor.survey_roads();
+            self.test_roads = TestRoads::Wanted;
         }
         self.draw_editor(true, renderer);
         self.cameras.select(View::Cab);
@@ -302,7 +311,7 @@ impl GameState {
         // The editor shows the same world, without anybody in it.
         self.simulation.passengers.restart(Arc::new([]));
         self.simulation.road_cars.set_network(None, None);
-        self.test_roads = None;
+        self.test_roads = TestRoads::None;
         self.current_trip = None;
         self.cab_fade = None;
         self.loaded_route = None;

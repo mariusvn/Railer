@@ -210,6 +210,14 @@ pub struct Panels {
     pub traffic_map: bool,
 }
 
+/// The roads of the route in the editor, for a test drive.
+pub(crate) enum TestRoads {
+    /// No test drive, or already on the roads.
+    None,
+    Wanted,
+    Coming(Receiver<(RoadNetwork, CarParks)>),
+}
+
 /// Everything the control API and the interface can read or change.
 pub struct GameState {
     pub screen: Screen,
@@ -255,8 +263,7 @@ pub struct GameState {
     pub photo_writer: PhotoWriter,
     pub signal_scenery: SignalScenery,
     wagon_numbers: WagonNumbers,
-    /// Of the route in the editor, once a test drive has started and until they are found.
-    pub(crate) test_roads: Option<Receiver<(RoadNetwork, CarParks)>>,
+    pub(crate) test_roads: TestRoads,
     pub people: People,
     pub car_models: CarModels,
     /// The trip whose track has its level crossings.
@@ -325,7 +332,7 @@ impl GameState {
             photo_writer: PhotoWriter::new(),
             signal_scenery: SignalScenery::default(),
             wagon_numbers: WagonNumbers::default(),
-            test_roads: None,
+            test_roads: TestRoads::None,
             people: People::default(),
             car_models: CarModels::default(),
             crossings_trip: None,

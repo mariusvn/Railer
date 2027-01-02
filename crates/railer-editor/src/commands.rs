@@ -1024,9 +1024,8 @@ impl EditCommand {
                     length: *length,
                     is_open_at_both_ends: *is_open_at_both_ends,
                 };
-                let nodes = content.track.nodes.iter();
-                let last_node = nodes.map(|node| node.id.0).max().unwrap_or(0);
                 let mut tracks = Vec::new();
+                let before = Arc::clone(&content.track);
                 edit_track(content, |known_track| {
                     let track;
                     (track, tracks) = yards::build_yard(known_track, &plan)?;
@@ -1037,7 +1036,10 @@ impl EditCommand {
                     yards::register_yard(yard, &site, *usage, *is_open_at_both_ends, &tracks);
                 let first = yard.sidings.len() - sidings.len();
                 let track = Arc::make_mut(&mut content.track);
-                yards::add_signals(track, &yard.sidings[first..], last_node);
+                yards::add_signals(track, &yard.sidings[first..], &before);
+                if let Some(exit) = yards::exit_of_yard(&before, track, yard, &plan) {
+                    yards::register_exit(yard, &site, &exit);
+                }
                 outcome
                     .created
                     .extend(sidings.into_iter().map(ElementId::Siding));

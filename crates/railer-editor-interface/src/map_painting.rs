@@ -1354,7 +1354,7 @@ fn short_text(problem: &Problem) -> String {
             ("cannot be read", "Train missing"),
             ("none kept clear", "No track kept clear"),
             ("No track leads", "Not connected"),
-            ("no track is long enough", "Cannot be reached"),
+            ("cannot go between", "Cannot be reached"),
         ];
         let found = names.iter().find(|(part, _)| problem.text.contains(part));
         return found.map_or("No depot", |(_, name)| name).to_owned();

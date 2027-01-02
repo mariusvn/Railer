@@ -13,7 +13,9 @@ use railer_sim::format::track::{
     TravelDirection,
 };
 
+use railer_sim::format::vehicle::VehicleFile;
 use railer_sim::format::yard::{SidingId, StandingTrainEntry};
+use railer_sim::yard_ways::sidings_out_of_reach;
 
 use super::layers::{Layer, LayerData};
 use super::saved_ground::SavedGround;
@@ -52,6 +54,12 @@ fn text(editor: &Editor) -> String {
         serde_json::to_string(&*content.track).unwrap(),
         serde_json::to_string(&*content.scenery).unwrap()
     )
+}
+
+fn content_of_game(vehicles: &[&str]) -> Vec<VehicleFile> {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/vehicles");
+    let read = |name: &&str| read_file(&folder.join(name).join("vehicle.ron")).unwrap();
+    vehicles.iter().map(read).collect()
 }
 
 /// The same sequence at every run.
@@ -936,7 +944,9 @@ fn a_yard_is_built_and_follows_its_track() {
             sidings[3].length()
         );
         let side = if is_forward { 1.0 } else { -1.0 };
-        for (index, siding) in sidings.iter().enumerate() {
+        // The last one is the exit, on the line itself.
+        assert_eq!(sidings[4].name, "Nîmes exit");
+        for (index, siding) in sidings[..4].iter().enumerate() {
             for distance in [siding.start_distance, siding.end_distance] {
                 let place = editor
                     .survey
@@ -948,6 +958,12 @@ fn a_yard_is_built_and_follows_its_track() {
             }
         }
         assert_eq!(track_faults(&mut editor), known_faults);
+        // By turning back on the line, in the exit that comes with the yard.
+        let vehicles = content_of_game(&["bb63500", "eaos_wagon", "eaos_wagon"]);
+        let files: Vec<&VehicleFile> = vehicles.iter().collect();
+        let track = Track::new(&editor.content().track).unwrap();
+        let apart = sidings_out_of_reach(track, &editor.content().yard, &files).unwrap();
+        assert!(apart.is_empty(), "{apart:?}");
         editor.undo().unwrap();
         assert_eq!(text(&editor), empty);
     }

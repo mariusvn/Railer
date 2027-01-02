@@ -208,10 +208,15 @@ impl YardStaff {
 
     /// Before the first step of a trip, for a game that is paused.
     pub fn settle(&mut self, world: &World, is_elsewhere: bool) {
-        let is_needed = self.tick_count == 0 || is_elsewhere;
-        if is_needed && !self.beats.is_empty() && !self.models.is_empty() {
-            self.tick_count += 1;
+        if self.beats.is_empty() || self.models.is_empty() {
+            return;
+        }
+        if self.tick_count == 0 {
+            self.tick_count = 1;
             self.tick(world);
+        } else if is_elsewhere {
+            let viewer = world.traffic.viewer.unwrap_or_default();
+            self.choose_workers(viewer, world.clock_seconds());
         }
     }
 

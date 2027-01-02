@@ -10,8 +10,8 @@ use railer_play::catalogue::load_consist_vehicles;
 use railer_play::simulation::LoadedVehicle;
 use railer_scenery::platform_mesh::{BesideTrack, TrackChords};
 use railer_sim::format::track::{
-    LayoutElement, NodeKind, Platform, Segment, SegmentEnd, SegmentId, Side, Signal, SignalId,
-    SignalKind, SignalMount, TrackFile, TravelDirection,
+    LayoutElement, NodeId, NodeKind, Platform, Segment, SegmentEnd, SegmentId, Side, Signal,
+    SignalId, SignalKind, SignalMount, TrackFile, TravelDirection,
 };
 use railer_sim::format::vehicle::VehicleFile;
 use railer_sim::format::yard::{Siding, SidingId, YardFile};
@@ -46,6 +46,11 @@ const LEAST_HEADROOM: f64 = 5.0;
 const CLEARANCE_STEP: f64 = 5.0;
 /// From a stop signal of the line to the first switch of a new yard, in metres.
 const SIGNAL_DISTANCE: f64 = 30.0;
+/// Metres from the first switch of a yard to both ends of the stretch where trains turn back.
+const EXIT_RANGE: [f64; 2] = [10.0, 150.0];
+/// For a locomotive and 4 wagons, in metres.
+const SHORTEST_EXIT: f64 = 85.0;
+const EXIT_NAME: &str = " exit";
 /// A file of `content/consists`: a locomotive and 4 wagons.
 const USUAL_TRAIN: &str = "bb63500_4_wagons";
 const USUAL_SITE: &str = "Yard";
@@ -118,8 +123,8 @@ pub fn train_length(train: &str) -> Option<f64> {
     length
 }
 
-/// The sidings between which the usual train of a yard cannot go. Nothing when it cannot be told.
-pub(super) fn sidings_apart(track: &TrackFile, yard: &YardFile) -> Vec<(SidingId, SidingId)> {
+/// The sidings that the usual train of a yard cannot reach or leave. Nothing when it cannot be told.
+pub(super) fn sidings_apart(track: &TrackFile, yard: &YardFile) -> HashSet<SidingId> {
     static VEHICLES: LazyLock<Option<Vec<LoadedVehicle>>> = LazyLock::new(|| {
         load_consist_vehicles(USUAL_TRAIN)
             .inspect_err(|error| log::warn!("train {USUAL_TRAIN}: {error:#}"))
@@ -127,13 +132,14 @@ pub(super) fn sidings_apart(track: &TrackFile, yard: &YardFile) -> Vec<(SidingId
             .map(|(_, vehicles)| vehicles)
     });
     let (Some(vehicles), Ok(track)) = (&*VEHICLES, Track::new(track)) else {
-        return Vec::new();
+        return HashSet::new();
     };
     let files: Vec<&VehicleFile> = vehicles.iter().map(|vehicle| &vehicle.file).collect();
-    sidings_out_of_reach(track, yard, &files).unwrap_or_else(|error| {
+    let apart = sidings_out_of_reach(track, yard, &files).unwrap_or_else(|error| {
         log::warn!("the ways between the sidings are not checked: {error:#}");
         Vec::new()
-    })
+    });
+    apart.into_iter().collect()
 }
 
 /// Where a train of this length can stand on a siding, from its start, behind those already there.
@@ -557,6 +563,67 @@ pub(super) fn build_yard(
     Ok((track, tracks))
 }
 
+/// Where trains that leave the yard turn back, on the line before the first switch: they only do it on a
+/// track of the list. Nothing when there is no room, or when such a track is there already.
+pub(super) fn exit_of_yard(
+    before: &TrackFile,
+    after: &TrackFile,
+    yard: &YardFile,
+    plan: &YardPlan,
+) -> Option<NewTrack> {
+    let (known, track) = (Track::new(before).ok()?, Track::new(after).ok()?);
+    let line = known.segment(plan.segment)?;
+    let away = if plan.is_forward { -1.0 } else { 1.0 };
+    let last = (line.length() - END_MARGIN).max(END_MARGIN);
+    let farthest = (plan.distance + away * EXIT_RANGE[1]).clamp(END_MARGIN, last);
+    let chords = TrackChords::new(&track);
+    // The switches cut the line: its pieces have other names.
+    let locate = |distance: f64| {
+        let place = line.pose_at(distance).position;
+        let beside = chords.tracks_beside(&track, place, 0.5);
+        let nearest = beside
+            .into_iter()
+            .min_by(|first, second| first.offset.abs().total_cmp(&second.offset.abs()));
+        nearest.map(|one| (one.segment, one.distance))
+    };
+    let (segment, near) = locate(plan.distance + away * EXIT_RANGE[0])?;
+    let (far_segment, far) = locate(farthest)?;
+    let (start, end) = (near.min(far), near.max(far));
+    let is_taken = yard.sidings.iter().any(|siding| {
+        siding.segment == segment && siding.start_distance < end && start < siding.end_distance
+    });
+    (far_segment == segment && end - start >= SHORTEST_EXIT && !is_taken).then(|| NewTrack {
+        segment,
+        start_distance: rounded_distance(start),
+        end_distance: rounded_distance(end),
+    })
+}
+
+pub(super) fn register_exit(yard: &mut YardFile, site: &str, exit: &NewTrack) {
+    let is_known = |name: &str| yard.sidings.iter().any(|siding| siding.name == name);
+    let names = (1..).map(|number| match number {
+        1 => format!("{site}{EXIT_NAME}"),
+        _ => format!("{site}{EXIT_NAME}{number}"),
+    });
+    let Some(name) = { names }.find(|name| !is_known(name)) else {
+        return;
+    };
+    yard.sidings.push(Siding {
+        id: next_siding_id(yard),
+        name,
+        segment: exit.segment,
+        start_distance: exit.start_distance,
+        end_distance: exit.end_distance,
+        is_depot: false,
+        is_kept_clear: true,
+    });
+}
+
+/// Where trains turn back, and not where a locomotive runs round its wagons.
+pub(super) fn is_exit(siding: &Siding) -> bool {
+    siding.is_kept_clear && siding.name.contains(EXIT_NAME)
+}
+
 /// Of the line, on the side of the yard.
 fn ensure_no_platform(track: &TrackFile, plan: &YardPlan, length: f64) -> anyhow::Result<()> {
     let (side, start, end) = if plan.is_forward {
@@ -701,9 +768,9 @@ fn ensure_straight(track: &TrackFile, plan: &YardPlan, needed: f64) -> anyhow::R
 }
 
 /// On a route with signals: a shunting signal where each track joins the next switch, and a stop signal on
-/// the line before the yard, unless one is there already. `sidings` were just built, like the nodes after
-/// `last_node`.
-pub(super) fn add_signals(track: &mut TrackFile, sidings: &[Siding], last_node: u32) {
+/// the line before the yard, unless one is there already. `sidings` were just built, on the
+/// track that was `before`.
+pub(super) fn add_signals(track: &mut TrackFile, sidings: &[Siding], before: &TrackFile) {
     if track.signals.is_empty() {
         return;
     }
@@ -756,11 +823,11 @@ pub(super) fn add_signals(track: &mut TrackFile, sidings: &[Siding], last_node: 
             }
         }
     }
+    // Those of the yard, and the ones that a signal beyond it no longer protects.
+    let known = Network::new(before).unprotected_switches();
     let unprotected = Network::new(track).unprotected_switches();
-    for (_, end) in unprotected
-        .into_iter()
-        .filter(|(node, _)| node.0 > last_node)
-    {
+    let is_new = |(node, _): &(NodeId, SegmentEnd)| known.iter().all(|(other, _)| other != node);
+    for (_, end) in unprotected.into_iter().filter(is_new) {
         let (segment, direction) = leaving_by(end);
         let mut segments = track.segments.iter();
         let Some(length) = segments.find(|one| one.id == segment).map(Segment::length) else {
