@@ -243,8 +243,9 @@ impl Passengers {
     }
 
     /// Also at once, when there is nobody yet: a paused game must not start empty.
-    pub fn settle(&mut self, around: &Surroundings<'_>) {
-        if self.tick_count == 0 && self.has_models() {
+    /// `is_elsewhere` when the viewer went away during a pause.
+    pub fn settle(&mut self, around: &Surroundings<'_>, is_elsewhere: bool) {
+        if (self.tick_count == 0 || is_elsewhere) && self.has_models() {
             self.tick(around);
         }
     }

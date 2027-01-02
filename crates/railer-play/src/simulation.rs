@@ -57,6 +57,8 @@ use railer_renderer::weather::WeatherConditions;
 use railer_renderer::{ModelSink, ModelSummary, Renderer, read_model_file};
 
 /// After a long pause the simulation slows down rather than trying to catch up at once.
+/// Metres that the viewer may go during a pause before others come around.
+const SETTLED_RANGE: f64 = 100.0;
 const MAXIMUM_STEPS_PER_FRAME: u32 = 20;
 /// Simulated seconds per real second.
 const FAST_FORWARD_SPEED: f64 = 60.0;
@@ -231,6 +233,8 @@ pub struct Simulation {
     /// Around the viewer, on the platforms and in the trains.
     pub passengers: Passengers,
     pub yard_staff: YardStaff,
+    /// Where the viewer was when people and cars last came, and the seconds of the world.
+    settled_at: Option<(DVec3, f64)>,
     pub road_cars: RoadCars,
     /// Those that a company bought.
     pub owned_vehicles: Vec<VehicleId>,
@@ -299,6 +303,7 @@ impl Simulation {
             services: None,
             passengers: Passengers::default(),
             yard_staff: YardStaff::default(),
+            settled_at: None,
             road_cars: RoadCars::default(),
             owned_vehicles: Vec::new(),
             mission_run_count: 0,
@@ -2070,26 +2075,33 @@ impl Simulation {
         });
     }
 
-    /// Before the first step of a trip, for a game that is paused.
-    pub fn settle_passengers(&mut self) {
-        let is_service = self.has_passenger_service();
-        self.passengers.settle(&Surroundings {
-            world: &self.world,
-            viewer: self.world.traffic.viewer.unwrap_or_default(),
-            carries_passengers: &|_, train| is_service && train.has_driver(),
+    /// Brings people and cars around the viewer before the first step of a trip, and when the viewer goes
+    /// elsewhere during a pause. Once per image.
+    pub fn settle_surroundings(&mut self) {
+        let viewer = self.world.traffic.viewer.unwrap_or_default();
+        let seconds = self.world.elapsed_seconds();
+        let is_elsewhere = self.settled_at.is_some_and(|(place, known_seconds)| {
+            known_seconds == seconds && place.distance(viewer) > SETTLED_RANGE
         });
-        self.yard_staff.settle(&self.world);
+        let is_still = self.settled_at.is_some_and(|(_, known)| known == seconds);
+        if !is_still || is_elsewhere {
+            self.settled_at = Some((viewer, seconds));
+        }
+        let is_service = self.has_passenger_service();
+        let around = Surroundings {
+            world: &self.world,
+            viewer,
+            carries_passengers: &|_, train| is_service && train.has_driver(),
+        };
+        self.passengers.settle(&around, is_elsewhere);
+        self.yard_staff.settle(&self.world, is_elsewhere);
+        self.road_cars.settle(&self.world, is_elsewhere);
     }
 
     /// For the yard and the track of a new trip.
     pub fn restart_yard_staff(&mut self) {
         self.yard_staff
             .restart(&self.world.track, self.yard.as_ref());
-    }
-
-    /// The same for the cars.
-    pub fn settle_road_cars(&mut self) {
-        self.road_cars.settle(&self.world);
     }
 
     /// In a company, nobody rides without a contract.

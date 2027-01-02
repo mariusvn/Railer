@@ -259,8 +259,8 @@ impl RoadCars {
     }
 
     /// Before the first step of a trip, for a game that is paused.
-    pub fn settle(&mut self, world: &World) {
-        if self.is_new {
+    pub fn settle(&mut self, world: &World, is_elsewhere: bool) {
+        if self.is_new || is_elsewhere {
             self.tick(world);
         }
     }

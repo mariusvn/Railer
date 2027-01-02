@@ -454,11 +454,10 @@ impl GameState {
         self.advance_fast_run(frame_time, renderer);
         if self.has_train_or_world() {
             self.people.load(renderer, &mut self.simulation);
-            self.simulation.settle_passengers();
             self.car_models
                 .load(renderer, &mut self.simulation.road_cars);
             self.simulation.road_cars.most_cars = renderer.quality().level().people.most_cars;
-            self.simulation.settle_road_cars();
+            self.simulation.settle_surroundings();
         }
         let placed_vehicles = self.update_view(elapsed);
         self.wagon_numbers.load_missing(renderer);

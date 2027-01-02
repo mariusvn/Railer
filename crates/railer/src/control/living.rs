@@ -91,7 +91,7 @@ fn change_people(input: &CommandInput, game: &mut RunningGame) -> CommandResult 
     let density = parse_density(input)?;
     let simulation = &mut game.state.simulation;
     simulation.passengers.set_density(density);
-    simulation.settle_passengers();
+    simulation.settle_surroundings();
     game.state.update_view(Duration::ZERO);
     describe_people(input, game)
 }
@@ -114,7 +114,7 @@ fn describe_cars(_input: &CommandInput, game: &mut RunningGame) -> CommandResult
 fn change_cars(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
     let density = parse_density(input)?;
     game.state.simulation.road_cars.set_density(density);
-    game.state.simulation.settle_road_cars();
+    game.state.simulation.settle_surroundings();
     game.state.update_view(Duration::ZERO);
     describe_cars(input, game)
 }

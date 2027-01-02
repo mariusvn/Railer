@@ -16,7 +16,7 @@ place of `living-line`). Enough to go on after an interruption.
 | Polish | On the branch `claude/zen-bohr-ay32cv-polish`: benches, telephones, pairs, late ones, own paces, clothes of other colours. Seen in the game, except a late one who runs |
 | Luggage, umbrellas, parked cars, flowers, plane trees | Done on the polish branch, and seen in the game. The plants have to be built again for the bark: see `assets/plants/README.md` |
 | Seasons of the grass, the vines and the planes | Done on the polish branch, and seen in the four seasons on `test_route` |
-| Yard workers | Done on the polish branch: `railer-play/src/yard_staff.rs`. Seen on `test_yard`, walking and standing. Their greeting of a train is checked by a test, and its gesture was seen on models side by side. The same for the children who wave from the platforms |
+| Yard workers | Done on the polish branch: `railer-play/src/yard_staff.rs`. Seen on `test_yard`, walking and standing. Seen too while they greet a train. Children who wave from the platforms are only checked by a test |
 | Yards in the editor | Done on the polish branch: F10, `railer-editor/src/yards.rs`. Built, saved, then seen in a trip with its wagons and signs |
 
 To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the models, then `/people`, `/cars` and
@@ -59,7 +59,8 @@ To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the model
 - The editor tells when a yard track is not connected to the others, but not when a turn back is too short for a train.
 
 - On the real line, a simulation without images had trains of four kinds stop at each of its 105 platforms: people get
-  on and off at all of them, and nobody gets stuck. It has never been seen: its roads, bridges and stations are not in this environment. To look at first:
+  on and off at all of them, and nobody gets stuck. Agde and Montpellier Saint-Roch were seen with their
+  passengers, on a flat ground: the roads, bridges, models of stations and photos of the line are not in this environment. To look at first:
   cars on the road bridges, and roads wrongly left empty.
 - No car drives during a test drive of the editor, where the level crossings never close. Passengers, yard
   workers and standing wagons are there.
@@ -67,7 +68,7 @@ To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the model
 - The `saloons` of the Corail coaches, the Z 7300 and the Z 56300 come from their CAD scripts, and were checked on
   unpainted models made from these scripts, since their real models are not in this environment. Look at them once on the
   PC. The couchettes have none: nobody can sit under their berths. In the Z 56300, people do not go from one car to the next.
-- Turning on the spot has no animation of its own.
+- Who turns on the spot takes the steps of a slow walk, for want of an animation of its own.
 
 ## Problems met
 

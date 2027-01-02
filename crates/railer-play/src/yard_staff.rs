@@ -207,9 +207,10 @@ impl YardStaff {
     }
 
     /// Before the first step of a trip, for a game that is paused.
-    pub fn settle(&mut self, world: &World) {
-        if self.tick_count == 0 && !self.beats.is_empty() && !self.models.is_empty() {
-            self.tick_count = 1;
+    pub fn settle(&mut self, world: &World, is_elsewhere: bool) {
+        let is_needed = self.tick_count == 0 || is_elsewhere;
+        if is_needed && !self.beats.is_empty() && !self.models.is_empty() {
+            self.tick_count += 1;
             self.tick(world);
         }
     }
