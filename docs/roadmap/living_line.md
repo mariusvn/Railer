@@ -62,9 +62,10 @@ To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the model
   passengers, by day and by night, on a flat ground, and two hours of dense traffic ran without an error or more memory: the roads, bridges, models of stations and photos of the line are not in this environment. To look at first:
   cars on the road bridges, and roads wrongly left empty.
 - Passengers have no umbrella in the hand that pulls a suitcase, and luggage is out of sight inside the trains.
-- The `saloons` of the Corail coaches, the Z 7300 and the Z 56300 come from their CAD scripts, and were checked on
-  unpainted models made from these scripts, since their real models are not in this environment. Look at them once on the
-  PC. The couchettes have none: nobody can sit under their berths. In the Z 56300, people do not go from one car to the next.
+- The `saloons` of the Corail coaches, the Z 7300 and the Z 56300 come from the layouts of their CAD scripts. Look at
+  them once in the game. The couchettes have none: nobody can sit under their berths. In the Z 56300, people do not go
+  from one car to the next, and the aisle of the upper floor of the rear car goes down its stairs: those who sit in its
+  last two rows walk through the stairwell.
 - Who turns on the spot takes the steps of a slow walk, for want of an animation of its own.
 
 - The real streets of ten towns (IGN, fetched for a test, not kept in the project) ran half an hour each around eleven
