@@ -584,7 +584,12 @@ impl Passenger {
                 let is_in_the_way = (is_ahead || is_touching) && offset.y.abs() < 1.0;
                 is_in_the_way.then_some((ahead, aside, other))
             })
-            .min_by(|(first, ..), (second, ..)| first.total_cmp(second))
+            // Whoever is ahead first, then whoever touches from behind.
+            .min_by(|(first, ..), (second, ..)| {
+                let is_behind = |ahead: f64| ahead < 0.05;
+                let order = is_behind(*first).cmp(&is_behind(*second));
+                order.then(first.total_cmp(second))
+            })
             .map(|(ahead, aside, other)| {
                 let strength = 1.1 * (1.0 - ahead.max(0.0) / AVOIDED_RANGE);
                 // Both must not choose the same side.

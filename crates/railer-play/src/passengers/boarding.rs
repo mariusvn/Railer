@@ -1020,12 +1020,16 @@ impl Passengers {
             return;
         };
         for index in 0..stop.doors.len() {
-            let key = stop.doors[index].key;
             let is_narrow = stop.doors[index].is_narrow;
             // The two floors of a car have the same door.
             let same: Vec<usize> = (0..stop.doors.len())
                 .filter(|&other| stop.doors[index].is_same_opening(&stop.doors[other]))
                 .collect();
+            // Once for both, with the people of both floors.
+            if same[0] != index {
+                continue;
+            }
+            let keys: Vec<DoorKey> = same.iter().map(|&other| stop.doors[other].key).collect();
             for lane in 0..2 {
                 if same
                     .iter()
@@ -1038,7 +1042,8 @@ impl Passengers {
                         && person
                             .way
                             .front()
-                            .is_some_and(|waypoint| waypoint.door == Some(key))
+                            .and_then(|waypoint| waypoint.door)
+                            .is_some_and(|door| keys.contains(&door))
                 };
                 // The first to have come.
                 let next = self
