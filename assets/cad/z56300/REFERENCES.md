@@ -52,7 +52,7 @@ The elevation and the lengthwise section of the leaflet disagree on heights, by 
 - Both pantographs are modelled, on cars 3 and 5, and only that of car 3 goes up.
 - The signs engraved beside the controls are replaced by short French words, for the few that can be read. The others have none.
 - The speed is a needle on the screen, with the line of the speed control below the dial: the real screen draws both.
-- The seats are those of the photos of other regions, in dark red and red. The driver's seat is that of the Z 27500.
+- The saloons follow the photos of other regions, since none was found of an Occitanie set: see "Saloons". The driver's seat is that of the Z 27500.
 - The wiper keeps clear of the most curved part of the glass, so it stands up to 5 cm off the glass at its sides.
 - Wear: a recent train that goes through the washer. Little on the sides, dirt on the roof, in the joints, on the skirts and on the bogies. The set of the reference photos was new, so how dirty it is was chosen, not read.
 - The emergency button, the yellow button, the knob of the brake and the joystick of the horn stand 3 to 5 cm from where they were measured, so that they clear the edge of the desk and each other.
@@ -61,6 +61,21 @@ The elevation and the lengthwise section of the leaflet disagree on heights, by 
 ## Livery
 
 Silver grey sides, darker foot, red band that steps down under the upper windows and covers the sides of the nose, dark grey mask around the windscreen, navy doors on both end cars, red doors on cars 3 and 5.
+
+## Saloons
+
+Places from the plans and the section of the leaflet ("Régional", 2+2), moved onto the windows and the joints of our model. No photo of the inside of a Z 56300 was found: colours and shapes are those of the nearest sisters, above all the Z 56500 of Pays de la Loire (plum cloth with pale branches, red leather head rests).
+
+| Source | What it shows | Licence |
+|---|---|---|
+| Z 56500, set 511L: [upper room](https://commons.wikimedia.org/wiki/File:Int%C3%A9rieur_Classe_1_R%C3%A9gio2N_Pays_de_la_Loire_Z_56500_(octobre_2022).JPG), [towards the doors](https://commons.wikimedia.org/wiki/File:Int%C3%A9rieur_Classe_1_R%C3%A9gio2N_Pays_de_la_Loire_Z_56500_(2022)_1.JPG), [gangway and stairs](https://commons.wikimedia.org/wiki/File:Int%C3%A9rieur_Classe_1_R%C3%A9gio2N_Pays_de_la_Loire_Z_56500_(2022)_2.JPG) | **Main reference**: colours, seats, casing of the racks, ceiling, rails | CC BY-SA 4.0 |
+| Z 55500: lower floor, upper floor, gangway (links above), [near the doors](https://commons.wikimedia.org/wiki/File:Int%C3%A9rieur_d%27une_voiture_%C3%A0_proximit%C3%A9_d%27une_zone_avec_des_portes_d%27un_Z_55500_TER_Centre-Val-de-Loire.jpg) | Backs of the seats, luggage shelves, bellows, screens | CC BY-SA 4.0 |
+| Z 57000: [stairs of the doors](https://commons.wikimedia.org/wiki/File:Strapontin_et_escalier_de_Regio_2N_francilien.jpg), [the same](https://commons.wikimedia.org/wiki/File:Int%C3%A9rieur_Rame_Regio_2N_Gare_Paris_Montparnasse_-_Paris_XV_(FR75)_-_2023-02-18_-_1.jpg), [top of the stairs](https://commons.wikimedia.org/wiki/File:Z_57000_IdF,_%C3%A9tage,_disposition_des_si%C3%A8ges_%C3%A0_l%27extr%C3%A9mit%C3%A9_du_compartiment_et_position_de_l%27escalier_2.jpg) | Steps, handrails, folding seats | CC BY-SA 4.0 |
+| Z 56600: [vestibule](https://commons.wikimedia.org/wiki/File:Z_56600_Normandie_vestibule.jpg) | Folding seats against the screens | CC BY-SA 4.0 |
+
+Confirmed by the plans: two seats on each side of a 60 cm aisle, stairs on opposite sides at both ends of a car, those of car 6 at the joint (right) and at the doors (left), toilets on the left of car 1, folding seats.
+
+**Estimated**: every height of the racks and ceilings, the straight stairs (the real ones turn at the top), the room behind the cab, the tables between the rows face to face, the texts of the screens. **Left out**: the toilets of cars 3 and 5, since the outside has a window on both sides there; the benches of three seats at the end of the upper rooms. The lower window beside the stairs of car 6 is blind.
 
 ## Moving parts of the outside
 

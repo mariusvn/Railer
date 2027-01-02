@@ -1,233 +1,244 @@
-"""What shows through the windows and the open doors: saloons of the Vtu, compartments with their berths, platforms.
+"""Saloons of the Vtu: walls, windows, racks, ceiling, lamps and panes. Each piece stands many times in a coach.
 
-Only plain finishes, the same few for a whole coach. Seats and berths are low on triangles: they are seen from outside.
+The seats are in saloon_seats.py, the platforms in saloon_platform.py, the places of all in saloon_layout.py.
 """
 
-from ..bb26000.sheets import Sheet, rectangle, reveal, rounded
+from ..bb26000.sheets import Sheet, rectangle, reveal
 from ..shared.facets import FacetMesh
+from ..z27500.detail_shapes import rounded_outline, smooth_path, tube
+from . import saloon_platform, saloon_seats
 from .dimensions import *
+from .saloon_layout import CLOTH, FLOOR_UNIT, HARD, SALOON_END as SALOON_END_METRES, SCREENS
+from .saloon_platform import CEILING_LINE, METAL, SLOT, WALL_TOP, WALL_X
+from .saloon_seats import is_sculpted
 
-WALL_X, WALL_TOP = 1330, 3120
-# Partition between the saloon and the platform of the doors.
-SALOON_END = 9960
-FLOOR_TOP = FLOOR
-DARK_GLASS = "interior_display"
-
-
-def both(mesh, build):
-    """What `build` adds on the left, and its mirror image."""
-    left = FacetMesh()
-    build(left)
-    mesh.add(left).add(left.mirrored())
+# Bay of a window: half its length, its first and last points around its own middle.
+HALF_BAY, STRIP = 982, 70
+# From the lining to the glass: how far outside the pane, and x.
+SURROUND = [(22, WALL_X), (12, WALL_X + 3.5), (6, WALL_X + 11), (0, WALL_X + 64)]
 
 
-def lining(mesh, y0, y1, windows, level):
-    """Inner face of the left side, with its windows (y, width) and their sides as far as the glass."""
-    holes = [rectangle(y - width / 2 - 12, y + width / 2 + 12, WINDOW_BOTTOM - 12, WINDOW_TOP + 12) for y, width in windows]
-    Sheet("interior_wall", rectangle(y0, y1, FLOOR, WALL_TOP)).cut(*holes).build(mesh, lambda y, z: (WALL_X, y, z), reverse=True)
-    for hole in holes:
-        reveal(mesh, "interior_wall", hole, lambda y, z, depth: (WALL_X + 62 - depth, y, z), 62)
-        if level == 0:
-            # Around the glass, which has round corners.
-            Sheet("interior_wall", hole).cut(rounded(hole.buffer(-11, join_style="mitre"), 95, 2)).build(mesh, lambda y, z: (WALL_X + 62, y, z), reverse=True)
+def extruded(mesh, paint, line, y0, y1):
+    """Sheet of one section (x, z), seen from the right of its way for somebody who looks to the front."""
+    for (xa, za), (xb, zb) in zip(line, line[1:]):
+        mesh.polygon(paint, [(xa, y0, za), (xa, y1, za), (xb, y1, zb), (xb, y0, zb)])
 
 
-def ceiling(mesh, y0, y1, edge=(WALL_X, WALL_TOP), paint="interior_ceiling"):
-    line = [edge, (1130, 3400), (620, CEILING), (0, CEILING + 40)]
-    for (x0, z0), (x1, z1) in zip(line, line[1:]):
-        for s in SIDES:
-            points = [(s * x0, y0, z0), (s * x0, y1, z0), (s * x1, y1, z1), (s * x1, y0, z1)]
-            mesh.polygon(paint, points if s < 0 else points[::-1])
+def arc(centre, radius, first, last, steps):
+    return [(centre[0] + radius[0] * math.cos(t), centre[1] + radius[1] * math.sin(t)) for t in (math.radians(first + (last - first) * k / steps) for k in range(steps + 1))]
 
 
-def floor(mesh, y0, y1, paint, half=WALL_X):
-    mesh.polygon(paint, [(-half, y0, FLOOR), (half, y0, FLOOR), (half, y1, FLOOR), (-half, y1, FLOOR)])
+def rack_lines(steps):
+    """Sections of the rack: moulding against the wall, its mirror, the rail in front."""
+    moulding = [(WALL_X - 1, 3216), *arc((1036, 3184), (22, 22), 92, 238, steps), (1190, 3100), (1240, 3084), (WALL_X - 1, 3080)]
+    rail = arc((786, 3246), (28, 21), 0, 360, 2 * steps)
+    return moulding, [(1022, 3206), (800, 3254)], [(806, 3240), (1018, 3192)], rail
 
 
-def partition(mesh, y, towards, paint, gate=None, gate_paint=DARK_GLASS, edge=(WALL_X, WALL_TOP)):
-    """Wall across the coach, seen from the side `towards`. `gate` is half the width of its door."""
-    x, z = edge
-    sheet = Sheet(paint, [(-x, FLOOR), (x, FLOOR), (x, z), (1130, 3400), (620, CEILING), (0, CEILING + 40), (-620, CEILING), (-1130, 3400), (-x, z)])
-    if gate:
-        sheet.paint(gate_paint, rectangle(-gate, gate, FLOOR - 5, 3080))
-    sheet.build(mesh, lambda x, z: (x, y, z), reverse=towards > 0)
+def rack_shape():
+    """Hole that it needs in the glass screen."""
+    return Sheet("", [(740, 3215), (1180, 3088), (1400, 3060), (1400, 3232), (1030, 3225), (815, 3282), (740, 3275)]).outline
 
 
-def platforms(mesh, shell, level):
-    """Between the side doors of each end, closed towards the gangway."""
-    low, high = sorted((shell.recess[0] - (40 if shell is VTU else 0), shell.recess[1] + 30))
-    near = SALOON_END + 30 if shell is VTU else low
-    for s in SIDES:
-        y0, y1 = sorted((s * near, s * high))
-        # The lining of the side stops below the header of the door, and the floor at its sill.
-        edge = (HALF_WIDTH - DOOR_DEPTH - 75, 3085)
-        floor(mesh, y0, y1, "interior_floor_mat", edge[0])
-        ceiling(mesh, y0, y1, edge)
-        partition(mesh, s * near, s, "interior_wall", 420, edge=edge)
-        if shell is VU:
-            partition(mesh, s * (near - 20), -s, "interior_wall", 420)
-        partition(mesh, s * high, -s, "interior_wall", 400, "interior_maroon", edge)
-        if level == 2:
-            continue
-        a, b = sorted((shell.hinge, shell.lock))
-        door = rectangle(*sorted((s * (a - 6), s * (b + 6))), FLOOR - 40, DOOR_TOP + 6)
-
-        # Riser between the sill and the floor.
-        both(mesh, lambda left: left.polygon("interior_floor_mat", [(edge[0], y0, FLOOR - 15), (edge[0], y1, FLOOR - 15), (edge[0], y1, FLOOR), (edge[0], y0, FLOOR)]))
-        both(mesh, lambda left: Sheet("interior_wall", rectangle(y0, y1, FLOOR, edge[1])).cut(door).build(left, lambda y, z: (edge[0], y, z), reverse=True))
-        mesh.box("saloon_light", (-300, 300), sorted(((near + high) / 2 * s - 60, (near + high) / 2 * s + 60)), (CEILING - 20, CEILING + 8), without=("top",))
-
-
-# Seat seen from the side, facing +Y, its foot at y = 0: (y, z) above the floor.
-SEAT = [(-130, 330), (360, 345), (400, 400), (385, 460), (20, 420), (-130, 1010), (-200, 1130), (-270, 1120), (-250, 900), (-190, 330)]
-SEAT_ROUGH = [(-150, 340), (390, 350), (390, 450), (10, 420), (-170, 1130), (-270, 1120), (-190, 340)]
-
-
-def seat(mesh, x0, x1, y, towards, is_first, level):
-    """One or two places between x0 and x1."""
-    cloth, head = ("interior_seat", "interior_seat_first_headrest") if is_first else ("interior_seat_headrest", "interior_seat_headrest")
-    place = lambda a, b: (y + towards * a, FLOOR + b)
-    mesh.prism(cloth, "x", [place(a, b) for a, b in (SEAT if level == 0 else SEAT_ROUGH)], (x0 + 30, x1 - 30))
+def ceiling_and_rack(mesh, y0, y1, level):
+    fine = is_sculpted(level)
     if level:
+        points = (0, 2, 4, 6) if level == 1 else (0, 3, 6)
+        extruded(mesh, "corail_ceiling", [CEILING_LINE[k] for k in points], y0, y1)
+        extruded(mesh, "corail_fascia", [(WALL_X - 1, 3216), (760, 3262), (765, 3225), (WALL_X - 1, 3080)] if level == 1 else [(770, 3250), (WALL_X - 1, 3080)], y0, y1)
         return
-    # White shell behind it, and the headrests.
-    back = [(-262, 300), (-284, 1080), (-300, 1080), (-282, 300)]
-    mesh.prism("interior_seat_shell", "x", [place(a, b) for a, b in back], (x0 + 10, x1 - 10))
-    places = 1 if x1 - x0 < 700 else 2
-    step = (x1 - x0) / places
-    for k in range(places):
-        a = x0 + step * k
-        if is_first:
-            rest = [(-118, 900), (-172, 1136), (-214, 1136), (-180, 900)]
-            mesh.prism(head, "x", [place(p, q) for p, q in rest], (a + 90, a + step - 90))
-    for x in (x0 + 4, x1 - 54):
-        mesh.box("interior_seat_shell" if not is_first else "interior_seat_panel", (x, x + 50), sorted((y + towards * -190, y + towards * 230)), (FLOOR + 585, FLOOR + 640))
-    middle = (x0 + x1) / 2
-    mesh.box("interior_seat_panel", (middle - 130, middle + 130), sorted((y + towards * -60, y + towards * 200)), (FLOOR, FLOOR + 335), without=("top", "bottom"))
+    line = CEILING_LINE
+    if fine:
+        line = [point[:2] for point in smooth_path([(*point, 0) for point in line], 10)]
+    extruded(mesh, "corail_ceiling", line, y0, y1)
+    moulding, top, bottom, rail = rack_lines(20 if fine else 5)
+    extruded(mesh, "corail_fascia", moulding, y0, y1)
+    extruded(mesh, "corail_mirror", top, y0, y1)
+    extruded(mesh, "corail_mirror", bottom, y0, y1)
+    extruded(mesh, METAL, rail, y0, y1)
 
 
-def rows(first, pitch, count):
-    """Two groups of seats that face the middle of the coach: (y, way they look)."""
-    for s in SIDES:
-        for k in range(count):
-            yield s * (first + pitch * k), -s
+def bay(level):
+    """Half of the ceiling and the rack of the left side, over one window."""
+    mesh = FacetMesh()
+    ceiling_and_rack(mesh, -HALF_BAY, HALF_BAY, level)
+    if level:
+        return mesh
+    # Bracket between the moulding and the rail.
+    for y in (HALF_BAY - 30, HALF_BAY - 62):
+        tube(mesh, METAL, [(1034, y, 3212), (920, y, 3238), (806, y, 3262)], 6, 6, 1)
+    if not is_sculpted(level):
+        return mesh
+    # Joints of the ceiling, the hatch between them, the hooks.
+    below = lambda x, z: (x - 0.6, z - 1)
+    line = [below(*point[:2]) for point in smooth_path([(*point, 0) for point in CEILING_LINE], 10)]
+    extruded(mesh, SLOT, line, HALF_BAY - 2.5, HALF_BAY)
+    extruded(mesh, SLOT, line, -HALF_BAY, -HALF_BAY + 2.5)
+    near = [point for point in line if point[0] < 1160]
+    extruded(mesh, SLOT, near, 540, 543.5)
+    extruded(mesh, SLOT, near, -543.5, -540)
+    extruded(mesh, SLOT, [near[-1], (near[-1][0] + 3.5, near[-1][1] - 2.6)], -543.5, 543.5)
+    tube(mesh, METAL, [(1120, 760, 3481), (1100, 760, 3462), (1100, 800, 3462), (1120, 800, 3481)], 5, 8, 4)
+    # Half of the round frame of a lamp, and its grille.
+    for radius, lower in ((92, 3), (84, 8), (76, 8)):
+        ring = [(max(radius * math.sin(t), 0), radius * 1.15 * math.cos(t), 3590 - lower) for t in (math.pi * k / 24 for k in range(25))]
+        mesh.polygon("corail_fascia" if radius != 76 else SLOT, ring if radius != 76 else [(x, y, z - 0.8) for x, y, z in ring])
+    # Joints of the rack, reading lamps and round air nozzles along the window.
+    moulding = [(x - 0.8, z - 0.8) for x, z in rack_lines(20)[0][1:]]
+    for y in (-HALF_BAY, HALF_BAY - 2):
+        extruded(mesh, SLOT, moulding, y, y + 2)
+    for k in range(27):
+        y = -HALF_BAY + 36 + 73 * k
+        x, z = 1214, 3091
+        is_lamp = k % 9 in (3, 4, 5)
+        if is_lamp:
+            mesh.box("corail_shell_dark", (1194, 1236), (y - 37, y + 37), (3070, 3096), without=("top",))
+            continue
+        for radius, lower, paint in ((29, 3, "corail_fascia"), (22, 6, SLOT), (12, 9, "corail_fascia")):
+            mesh.polygon(paint, [(x + radius * 0.75 * math.cos(t), y + radius * math.sin(t), z - lower - radius * 0.2 * math.cos(t)) for t in (-math.tau * j / 20 for j in range(20))])
+    return mesh
 
 
-def racks(mesh, level):
-    """Luggage racks over the windows, with the lights under their edge."""
-
-    def rack(left):
-        a, b = -SALOON_END + 60, SALOON_END - 60
-        left.prism("interior_aluminium", "y", [(1325, 3080), (1080, 3100), (800, 3160), (790, 3195), (780, 3192), (792, 3152), (1078, 3090), (1325, 3070)], (a, b))
-        left.box("saloon_light", (1130, 1185), (a + 40, b - 40), (3058, 3092), without=("top", "front", "rear"))
-
-    both(mesh, rack)
-
-
-def curtains(mesh, shell, level):
-    """Gathered on both sides of each window."""
-
-    def pair(left):
-        for index, y in enumerate(shell.windows):
-            for s in SIDES:
-                edge = y + s * (shell.window_width / 2 + 60)
-                width = 230 + 60 * ((index * 7 + (s > 0) * 3) % 4) / 3
-                line = [(1285 + 22 * (-1) ** k, edge - s * width * k / 4) for k in range(5)]
-                for (x0, y0), (x1, y1) in zip(line, line[1:]):
-                    points = [(x0, y0, 2000), (x1, y1, 2000), (x1, y1, 3075), (x0, y0, 3075)][:: -s]
-                    left.polygon("interior_blind", points)
-                    left.polygon("interior_blind", [(x - 3, y_, z) for x, y_, z in points[::-1]])
-
-    both(mesh, pair)
+def lower_wall(mesh, paint, y0, y1, level):
+    """Skirting over the heating pipes."""
+    line = [(WALL_X, 1412), (1296, 1405), (1268, 1388), (1256, 1360), (1256, FLOOR)]
+    extruded(mesh, "corail_heater", line if level == 0 else [line[0], line[2], line[4]], y0, y1)
+    if is_sculpted(level):
+        for k in range(round((y1 - y0) / 14)):
+            y = y0 + 14 * k + 4
+            mesh.polygon(SLOT, [(1255.4, y, 1270), (1255.4, y, 1345), (1255.4, y + 5, 1345), (1255.4, y + 5, 1270)])
 
 
-def saloon(is_first):
+def side(paint):
+    """Lining of the left side with its window, around the middle of the glass."""
+
     def build(level):
-        mesh = FacetMesh()
-        a, b = -SALOON_END, SALOON_END
-        both(mesh, lambda left: lining(left, a, b, [(y, VTU.window_width) for y in VTU.windows], level))
-        floor(mesh, a, b, "interior_carpet" if is_first else "interior_floor_mat")
-        ceiling(mesh, a, b)
-        for s in SIDES:
-            partition(mesh, s * SALOON_END, -s, DARK_GLASS, 420, "interior_maroon")
-        platforms(mesh, VTU, level)
-        if level == 2:
-            for s in SIDES:
-                mesh.box("interior_seat" if is_first else "interior_seat_headrest", tuple(sorted((s * 340, s * 1300))), (a + 500, b - 500), (FLOOR + 330, FLOOR + 850), without=("bottom",))
+        mesh, fine, width, height = FacetMesh(), is_sculpted(level), VTU.window_width / 2, (WINDOW_BOTTOM, WINDOW_TOP)
+        def outline(out):
+            """At the glass it is the hole of the skin, whose corners have two facets in the game: see `window` in body.py."""
+            points = rounded_outline(-width - out, width + out, height[0] - out, height[1] + out, 95 + out, 10 if fine else 4)
+            if not fine and not out:
+                for k in range(0, len(points), 5):
+                    for odd in (k + 1, k + 3):
+                        points[odd] = tuple((a + b) / 2 for a, b in zip(points[odd - 1], points[odd + 1]))
+            return points
+
+        sheet = Sheet(paint, rectangle(-HALF_BAY, HALF_BAY, 1412, WALL_TOP))
+        if fine:
+            for y in (-HALF_BAY, HALF_BAY):
+                sheet.paint(SLOT, rectangle(y - 1.5, y + 1.5, 1412, WALL_TOP))
+            sheet.paint(SLOT, rectangle(-HALF_BAY, HALF_BAY, 1905, 1908))
+        hole = Sheet("", outline(22)).outline if level == 0 else rectangle(-width, width, *height)
+        sheet.cut(hole).build(mesh, lambda y, z: (WALL_X, y, z), reverse=True)
+        lower_wall(mesh, paint, -HALF_BAY, HALF_BAY, level)
+        if level:
+            reveal(mesh, "corail_window", hole, lambda y, z, depth: (WALL_X + 64 - depth, y, z), 64)
             return mesh
-        racks(mesh, level)
-        curtains(mesh, VTU, level)
-        if is_first:
-            for y, way in rows(960, 985, 9):
-                seat(mesh, 270, 1310, y, way, True, level)
-                seat(mesh, -1310, -770, y, way, True, level)
-        else:
-            for y, way in rows(770, 880, 11):
-                seat(mesh, 300, 1310, y, way, False, level)
-                seat(mesh, -1310, -300, y, way, False, level)
-        # Tables between the seats of the middle, which face each other.
-        for x0, x1 in ((420, 1310), (-1310, -790 if is_first else -420)):
-            mesh.box("interior_table", (x0, x1), (-250, 250), (FLOOR + 690, FLOOR + 718))
-            mesh.box("interior_seat_panel", ((x0 + x1) / 2 - 30, (x0 + x1) / 2 + 30), (-40, 40), (FLOOR, FLOOR + 690), without=("top", "bottom"))
+        rings = [(out, x, "corail_window") for out, x in SURROUND]
+        if fine:
+            # A raised aluminium frame, and the black rubber of the pane.
+            rings = [(22, WALL_X, METAL), (21, WALL_X - 3, METAL), (16, WALL_X - 3, METAL), (12, WALL_X + 1, METAL), (8.5, WALL_X + 5, METAL), (6.5, WALL_X + 11, "corail_window"), (1.4, WALL_X + 44, SLOT), (0.4, WALL_X + 47, SLOT), (0, WALL_X + 64, SLOT)]
+        points = [[(x, y, z) for y, z in outline(out)] for out, x, _ in rings]
+        for first, second, (_, _, name) in zip(points, points[1:], rings):
+            for k in range(len(first)):
+                j = (k + 1) % len(first)
+                mesh.patch(name, [first[j], first[k], second[k], second[j]])
+        if fine:
+            for y in (-HALF_BAY + 60, HALF_BAY - 60):
+                for z in (1960, 1470):
+                    mesh.turned(METAL, "x", (WALL_X, y, z), [(0, 0), (0, 7), (-2, 6), (-2, 0)], 12)
         return mesh
 
     return build
 
 
-# Compartment coach: the corridor runs along the right side.
-CORRIDOR = -560
-BAY = 1890
-BERTH_HEIGHTS = (420, 1010, 1640)
+def strip(paint):
+    """From the last bay to the end wall, behind the last curtain."""
 
-
-def compartments(level):
-    mesh, last = FacetMesh(), 11.0 * BAY / 2
-    end = VU.recess[0]
-    windows = [(y, VU.window_width) for y in VU.windows] + [(s * VU.small_windows[0], VU.small_width) for s in SIDES]
-    both(mesh, lambda left: lining(left, -end, end, windows, level))
-    floor(mesh, -end, end, "interior_floor_mat")
-    ceiling(mesh, -end, end)
-    platforms(mesh, VU, level)
-    # Wall of the corridor: both faces.
-    corridor = Sheet("interior_wall", rectangle(-last, last, FLOOR, 3580))
-    for k in range(11):
-        y = VU.windows[k]
-        corridor.paint("interior_maroon", rectangle(y - 330, y + 330, FLOOR - 5, 2080)).paint(DARK_GLASS, rectangle(y - 330, y + 330, 2080, 3080))
-    corridor.build(mesh, lambda y, z: (CORRIDOR, y, z), reverse=True)
-    Sheet("interior_wall", rectangle(-last, last, FLOOR, 3580)).build(mesh, lambda y, z: (CORRIDOR + 30, y, z))
-    for k in range(12):
-        y = (k - 5.5) * BAY
-        for face, way in ((y - 15, -1), (y + 15, 1)):
-            # The ends also close the toilets off.
-            reach = -WALL_X if k in (0, 11) else CORRIDOR + 30
-            points = [(reach, face, FLOOR), (WALL_X, face, FLOOR), (WALL_X, face, WALL_TOP), (1130, face, 3400), (620, face, CEILING), (reach, face, CEILING if reach > -700 else WALL_TOP)]
-            mesh.polygon("interior_wall", points if way < 0 else points[::-1])
-    if level == 2:
+    def build(level):
+        mesh = FacetMesh()
+        ceiling_and_rack(mesh, -STRIP, STRIP, level)
+        Sheet(paint, rectangle(-STRIP, STRIP, 1412, WALL_TOP)).build(mesh, lambda y, z: (WALL_X, y, z), reverse=True)
+        lower_wall(mesh, paint, -STRIP, STRIP, level)
         return mesh
-    for k in range(11):
-        y = VU.windows[k]
-        mesh.box("saloon_light", (250, 550), (y - 90, y + 90), (CEILING - 30, CEILING + 15), without=("top",))
-        mesh.box("saloon_light", (-1000, -860), (y - 60, y + 60), (3440, 3475), without=("top",))
-        if k == 0:
-            # Compartment of the attendant: a desk and a locker.
-            mesh.box("interior_table", (500, 1310), (y - 860, y - 300), (FLOOR + 720, FLOOR + 750))
-            mesh.box("interior_maroon", (-500, 200), (y + 380, y + 900), (FLOOR, FLOOR + 1900), without=("bottom",))
-            continue
+
+    return build
+
+
+def saloon_floor(half, is_carpet):
+    def build(level):
+        mesh = FacetMesh()
+        mesh.polygon("corail_carpet" if is_carpet else "corail_rubber", [(-WALL_X, -half, FLOOR), (WALL_X, -half, FLOOR), (WALL_X, half, FLOOR), (-WALL_X, half, FLOOR)])
+        if is_sculpted(level) and not is_carpet:
+            saloon_platform.studs(mesh, -WALL_X, WALL_X, -half, half)
+        elif is_sculpted(level) and half > 500:
+            # Seam between two widths of the carpet.
+            mesh.polygon("corail_seam", [(-WALL_X, half - 2, FLOOR + 1), (WALL_X, half - 2, FLOOR + 1), (WALL_X, half, FLOOR + 1), (-WALL_X, half, FLOOR + 1)])
+        return mesh
+
+    return build
+
+
+def saloon(is_first):
+    """What is not painted: lamps and panes."""
+
+    def build(level):
+        mesh, start, screen = FacetMesh(), SALOON_END_METRES * 1000, SCREENS["first" if is_first else "second"] * 1000
+        for y in VTU.windows:
+            for s in SIDES:
+                # Lamps under the racks, over the window.
+                for a, b in ((-900, -50), (50, 900)) if level == 0 else ((-900, 900),):
+                    mesh.box("saloon_light", (s * 1252, s * 1326), (y + a, y + b), (3050, 3087), without=("top", "left" if s > 0 else "right"))
+            if level == 0:
+                mesh.polygon("saloon_light", [(34 * math.cos(t), y + 52 * math.sin(t), 3588) for t in (-math.tau * k / 10 for k in range(10))])
+        if level == 2:
+            return mesh
         for s in SIDES:
-            for j, height in enumerate(BERTH_HEIGHTS):
-                outer, inner = y + s * (BAY / 2 - 18), y + s * (BAY / 2 - 18 - 620)
-                z = FLOOR + height
-                mesh.box("interior_seat_panel", (-510, 1320), sorted((outer, inner)), (z - 90, z))
-                if level == 0:
-                    # Sheet and pillow, not on every berth.
-                    if (k * 5 + j * 3 + (s > 0)) % 7 != 0:
-                        mesh.box("interior_seat_shell", (880, 1290), sorted((outer - s * 60, inner + s * 60)), (z + 1, z + 95), without=("bottom",))
-                        mesh.box("interior_blind", (-480, 860), sorted((outer - s * 20, inner + s * 20)), (z + 1, z + 45), without=("bottom",))
-        if level == 0 and k % 3 == 1:
-            # Blind half down.
-            x = WALL_X + 10
-            half = VU.window_width / 2 + 8
-            points = [(x, y - half, 2620), (x, y + half, 2620), (x, y + half, WINDOW_TOP + 8), (x, y - half, WINDOW_TOP + 8)]
-            mesh.polygon("interior_ceiling", points)
-            mesh.polygon("interior_ceiling", [(x - 6, a, b) for x, a, b in points[::-1]])
-    return mesh
+            middle = s * (start + 1000)
+            mesh.box("saloon_light", (-300, 300), (middle - 65, middle + 65), (3378, 3398), without=("top",))
+            middle = s * (start + 2050)
+            mesh.box("saloon_light", (-130, 130), (middle - 60, middle + 60), (3180, 3198), without=("top",))
+        if level == 0:
+            panes = FacetMesh()
+            saloon_platform.leaf_panes(panes)
+            panes = panes.moved(y=start)
+            mesh.add(panes).add(panes.half_turned())
+            saloon_platform.screen_panes(mesh, screen, rack_shape())
+        return mesh
+
+    return build
+
+
+# {painted unit: {node: what builds it}}, the units of saloon_layout.py.
+NODES = {
+    CLOTH: {
+        "saloon_curtain": saloon_seats.curtain,
+        "saloon_floor_carpet": saloon_floor(HALF_BAY, True),
+        "saloon_strip_floor_carpet": saloon_floor(STRIP, True),
+        "saloon_seat_first": saloon_seats.seat_first,
+    },
+    HARD: {
+        "saloon_bay": bay,
+        "saloon_wall_first": side("corail_wall_dark"),
+        "saloon_wall_second": side("corail_wall_white"),
+        "saloon_strip_first": strip("corail_wall_dark"),
+        "saloon_strip_second": strip("corail_wall_white"),
+        "saloon_end": saloon_platform.end,
+        "saloon_class_first": saloon_platform.class_plate("1"),
+        "saloon_class_second": saloon_platform.class_plate("2"),
+        "saloon_platform": saloon_platform.platform,
+        "saloon_end_wall_toilets": saloon_platform.end_wall(True),
+        "saloon_end_wall_plain": saloon_platform.end_wall(False),
+        "saloon_screen": saloon_platform.screen,
+        "saloon_luggage": saloon_platform.luggage,
+        "saloon_seats_second": saloon_seats.seats_second,
+        "saloon_seat_first_shell": saloon_seats.seat_first_shell,
+        "saloon_table_double": saloon_seats.table(430, WALL_X),
+        "saloon_table_single": saloon_seats.table(800, WALL_X),
+    },
+    FLOOR_UNIT: {
+        "saloon_floor_rubber": saloon_floor(HALF_BAY, False),
+        "saloon_strip_floor_rubber": saloon_floor(STRIP, False),
+        "saloon_platform_floor": saloon_platform.platform_floor,
+    },
+}

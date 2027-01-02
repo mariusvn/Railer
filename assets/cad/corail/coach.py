@@ -20,7 +20,7 @@ if not __package__:
 from . import materials  # noqa: F401, adds the finishes before a model is written
 from ..z27500.detail_shapes import coarse, lean
 from ..z27500.raw_model import RawModel
-from . import bogies, body, doors, ends, inscriptions, inside, underframe
+from . import bogies, body, compartments, doors, ends, inscriptions, inside, underframe
 from .dimensions import END, VTU, VU
 
 IS_SCULPTED = "--sculpted" in sys.argv
@@ -68,9 +68,10 @@ NODES = {
         **{f"glass_{name}_{end}": doors.glass(shell, end == "rear") for name, shell in (("vtu", VTU), ("vu", VU)) for end in ("front", "rear")},
         "inside_first": inside.saloon(True),
         "inside_second": inside.saloon(False),
-        "inside_couchette": inside.compartments,
+        "inside_couchette": compartments.compartments,
     },
 }
+NODES |= inside.NODES | compartments.NODES
 
 
 def with_level(build):

@@ -14,11 +14,14 @@ sys.path[:0] = [str(HERE), str(HERE.parent / "shared")]
 from vehicle_build import Vehicle, main  # noqa: E402
 
 import numpy as np  # noqa: E402
+import compartments_layout  # noqa: E402
 import dimensions as shells  # noqa: E402
+import saloon_layout  # noqa: E402
 from painting_tools import noise, ramp  # noqa: E402
 from weathering import box, columns, common, runs_below  # noqa: E402
 
 UNITS = {"corail_saloon_body": (4096, 0.016), "corail_couchette_body": (4096, 0.016), "corail_bogie": (4096, 0.016), "corail_ends": (4096, 0.016)}
+UNITS |= saloon_layout.UNITS | compartments_layout.UNITS
 WHEELBASE, WHEEL_RADIUS = 2.56, 0.46
 # Metres, as in dimensions.py and doors.py: outer face of the hinge, hinge and fold of the door, pivot.
 DOOR_X, FOLD_X = 1.2565, 0.045
@@ -44,13 +47,13 @@ def doors(shell, glass):
     return result
 
 
-def coach(shell, glass, saloon, inside, *parts):
+def coach(shell, glass, saloon, inside, placed, *parts):
     pivot = shell[2]
     return {
         "body": node(*parts, "end", ("end", True), "underframe"),
         "lamps_front": node("lenses", parent="body"),
         "lamps_rear": node(("lenses", True), parent="body"),
-        saloon: node(inside, parent="body"),
+        saloon: node(inside, *placed, parent="body"),
         **doors(shell, glass),
         "bogie_1": node("bogie", place=(0, -pivot, 0)),
         "bogie_2": node(("bogie", True), place=(0, pivot, 0)),
@@ -61,13 +64,13 @@ def coach(shell, glass, saloon, inside, *parts):
 def saloon_coach(name):
     sides = [(part, turned) for part in ("half", f"class_{name}", "glass_saloon") for turned in (False, True)]
     ends = [("end_plain", True), "end_toilets", (f"class_{name}_end", True), f"class_{name}_end", "glass_toilets", "grille"]
-    return coach(VTU, "vtu", f"saloon_{name}", f"inside_{name}", *sides, *ends)
+    return coach(VTU, "vtu", f"saloon_{name}", f"inside_{name}", saloon_layout.PARTS[name], *sides, *ends)
 
 
 MODELS = {
     "corail_b11tu": saloon_coach("second"),
     "corail_a10tu": saloon_coach("first"),
-    "corail_couchette": coach(VU, "vu", "saloon_couchettes", "inside_couchette", "side", ("side", True), "glass_compartments", ("glass_corridor", True)),
+    "corail_couchette": coach(VU, "vu", "saloon_couchettes", "inside_couchette", compartments_layout.PARTS, "side", ("side", True), "glass_compartments", ("glass_corridor", True)),
 }
 
 
@@ -165,7 +168,7 @@ def looks(painting):
             ("Brake dust", "#5F4936", 0.95, 0.0, 0.5, "clouds"), ("Film of dirt", "#2C251F", 0.85, 0.0, 0.42, "film"), ("Dust on the ledges", "#7A6750", 0.97, 0.0, 0.62, "splash"),
             ("Dirt in the hollows", "#120E0B", 0.92, 0.0, 0.92, "hollows"), ("Bare metal", "#7B746B", 0.42, 0.8, 0.35, "bare"), ("Rust", "#6B3A20", 0.92, 0.0, 0.5, "rust"), ("Grease", "#100D0A", 0.3, 0.0, 0.65, "grease"),
         ], gear_dirt),
-    }  # fmt: skip
+    } | saloon_layout.looks(painting) | compartments_layout.looks(painting)  # fmt: skip
 
 
 if __name__ == "__main__":

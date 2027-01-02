@@ -16,10 +16,12 @@ from vehicle_build import Vehicle, main  # noqa: E402
 
 import numpy as np  # noqa: E402
 import dimensions as size  # noqa: E402
+import saloon_layout  # noqa: E402
 from painting_tools import noise, ramp  # noqa: E402
 from weathering import columns, common  # noqa: E402
 
 UNITS = {"z56300_nose": (4096, 0.05), "z56300_ends": (4096, 0.016), "z56300_double": (4096, 0.016), "z56300_single": (4096, 0.016), "z56300_running": (4096, 0.02)}
+UNITS |= saloon_layout.UNITS
 FRONT = -size.TRAIN_LENGTH / 2
 # Places of the doors, in the axes of cars.py, and of the hinge of each pantograph from the middle of its car.
 END_DOORS, SINGLE_DOORS = {1: 10950, 6: 7225}, (3200, 6820)
@@ -58,14 +60,14 @@ def build_nodes():
             nodes[f"car_{car}"] = node((name, is_rear), (f"{name}_glass", is_rear), place=place)
             nodes[f"nose_{car}"] = node(("nose", is_rear), ("nose_glass", is_rear), ("nose_inside", is_rear), ("lenses", is_rear), parent=f"car_{car}", place=coupler)
             nodes[f"wiper_{car}"] = node(("wiper", is_rear), parent=f"nose_{car}", place=(0, (-1 if is_rear else 1) * WIPER[1], WIPER[2]))
-            nodes[f"saloon_{car}"] = node((f"saloon_{name}", is_rear), parent=f"car_{car}")
+            nodes[f"saloon_{car}"] = node(*saloon_layout.PARTS[car], parent=f"car_{car}")
             sign = -1 if is_rear else 1
             add_doors(nodes, f"{car}", coupler[1] + sign * END_DOORS[car], "navy")
             continue
         name = {2: "double_long", 4: "double_short"}.get(car, "single")
         both = lambda part: ((part, False), (part, True))
         nodes[f"car_{car}"] = node(*both(name), *both(f"{name}_glass"), place=place)
-        nodes[f"saloon_{car}"] = node(*both(f"saloon_{name}"), parent=f"car_{car}")
+        nodes[f"saloon_{car}"] = node(*saloon_layout.PARTS[car], parent=f"car_{car}")
         if car in PANTOGRAPHS:
             for index, door in enumerate(SINGLE_DOORS, 1):
                 add_doors(nodes, f"{car}_{index}", door - length / 2, "red")
@@ -144,7 +146,7 @@ def looks(painting):
             ("Brake dust", "#54433A", 0.95, 0.0, 0.45, "clouds"), ("Film of dirt", "#2C251F", 0.85, 0.0, 0.42, "film"), ("Dust on the ledges", "#75644F", 0.97, 0.0, 0.52, "splash"),
             ("Dirt in the hollows", "#15110D", 0.92, 0.0, 0.88, "hollows"), ("Bare metal", "#7B746B", 0.42, 0.8, 0.32, "bare"), ("Rust", "#6B3A20", 0.92, 0.0, 0.4, "rust"), ("Grease", "#16120E", 0.36, 0.0, 0.7, "grease"),
         ], gear_dirt),
-    }  # fmt: skip
+    } | saloon_layout.looks(painting)  # fmt: skip
 
 
 if __name__ == "__main__":

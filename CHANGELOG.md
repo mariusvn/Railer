@@ -25,6 +25,7 @@ Companies and saves of 0.1.0 cannot be read.
 - New wagons, each with its load in sight: Zacns, Zags, Faccns, Tagnpps, Sgnss, Shimmns, Snps and Samms. The Eaos is made again, with scrap or coal.
 - BB 63500 diesel locomotive, with its cab and its two driving posts.
 - Corail coaches: first class, second class and couchettes, with doors that open and lit saloons.
+- Real saloons in the Corail coaches, the Z 7300 and the Z 56300: padded seats, tables, racks, curtains, vestibules, stairs of the double-deck cars, compartments and corridor of the couchette coach.
 - BB 7200 and CC 6500 electric locomotives, and the Z 7300 railcar in the colours of Languedoc-Roussillon, each with its cab.
 - Z 56300 Régio 2N, double-deck trainset of six cars in the colours of Occitanie, with its cab.
 - Each new locomotive drives in its own way: diesel engine of the BB 63500, notches of the CC 6500 and Z 7300 with two gears on the CC 6500, set speed on the BB 7200, BB 26000, Z 27500 and Z 56300.

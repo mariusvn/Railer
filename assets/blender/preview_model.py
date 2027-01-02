@@ -11,6 +11,7 @@ blender --background --python assets/blender/preview_model.py -- --out PREFIX [o
 --hide NODE [...]   nodes of the first model left out, with all they carry, such as the end of the body around a cab.
 --size W H          1600 900 when not given.
 --lod 0|1|2         level of detail.
+--lit               the lamps of the saloon are on.
 Places are in metres, x to the left, y to the rear, z above the rails. Writes PREFIX_<view>.png.
 """
 
@@ -34,6 +35,7 @@ parser.add_argument("--hide", nargs="+", default=[])
 parser.add_argument("--size", type=int, nargs=2, default=(1600, 900))
 parser.add_argument("--lod", type=int, default=0)
 parser.add_argument("--file", action="append", default=[])
+parser.add_argument("--lit", action="store_true")
 options, files = parser.parse_known_args(sys.argv[sys.argv.index("--") + 1 :])
 files = [file for file in files if file.endswith(".glb")] + options.file
 # --hide and --only swallow the files that follow them.
@@ -76,6 +78,9 @@ for material in bpy.data.materials:
     output = next((node for node in tree.nodes if node.type == "OUTPUT_MATERIAL"), None)
     if not shader or not output or not output.inputs["Surface"].links:
         continue
+    if options.lit and material.name.startswith("saloon_light"):
+        shader.inputs["Emission Color"].default_value = (1, 0.9, 0.78, 1)
+        shader.inputs["Emission Strength"].default_value = 8
     paths = images_of(material.name.split(".")[0])
     if paths:
         colour, normal, others = (tree.nodes.new("ShaderNodeTexImage") for _ in paths)
@@ -95,7 +100,12 @@ for material in bpy.data.materials:
         tree.links.new(surface, mixed.inputs[2])
     else:
         alarm.inputs[0].default_value = (1, 0, 1, 1)
-        tree.links.new(geometry.outputs["Backfacing"], mixed.inputs[0])
+        # Only where the camera sees it: hidden backs must not tint what is around them.
+        seen, path = tree.nodes.new("ShaderNodeMath"), tree.nodes.new("ShaderNodeLightPath")
+        seen.operation = "MULTIPLY"
+        tree.links.new(geometry.outputs["Backfacing"], seen.inputs[0])
+        tree.links.new(path.outputs["Is Camera Ray"], seen.inputs[1])
+        tree.links.new(seen.outputs[0], mixed.inputs[0])
         tree.links.new(surface, mixed.inputs[1])
         tree.links.new(alarm.outputs[0], mixed.inputs[2])
     tree.links.new(mixed.outputs[0], output.inputs["Surface"])

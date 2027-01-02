@@ -20,6 +20,7 @@ sys.path[:0] = [str(WAGONS), str(SHARED)]
 
 import build  # noqa: E402
 from build import blender, nodes_of, run  # noqa: E402
+from one_at_a_time import held  # noqa: E402
 from painting_tools import stretched_share  # noqa: E402
 
 
@@ -31,7 +32,8 @@ class Vehicle:
     script: Path
     # Unit: (side of its texture in pixels, metres between the sculpted model and the one of the game).
     units: dict
-    # Node of the game: {"parent": name or None, "place": metres in the axes of the model, "parts": [[source node, is turned by half a turn]]}.
+    # Node of the game: {"parent": name or None, "place": metres in the axes of the model, "parts": [[source node, is turned by half a turn]]},
+    # with a place in metres after it for a part that is there several times.
     nodes: dict
     # Called once the painting module is there: returns its LOOKS for the units, (masks, layers).
     looks: callable
@@ -76,26 +78,31 @@ def main(vehicle):
     parser.add_argument("--scale", type=int, default=1, help="divides the size of the textures, for a quick look")
     parser.add_argument("--only-shapes", action="store_true")
     parser.add_argument("--only-paint", nargs="*", choices=list(vehicle.units))
+    parser.add_argument("--units", nargs="+", choices=list(vehicle.units), help="only these, with the fittings: the others keep their shapes and their textures")
     options = parser.parse_args()
     output = options.directory.resolve()
     models = vehicle.models or {output.name: vehicle.nodes}
     build.UNITS.update(vehicle.units)
     vehicle.work.mkdir(parents=True, exist_ok=True)
+    units = options.units or list(vehicle.units)
     with ThreadPoolExecutor(3) as steps:
         if options.only_paint is None:
-            list(steps.map(lambda name: shapes(vehicle, name), [*vehicle.units, *([vehicle.fittings] if vehicle.fittings else [])]))
-            for folder, nodes in models.items():
-                assemble(vehicle, nodes, output.parent / folder / "model.glb")
+            list(steps.map(lambda name: shapes(vehicle, name), units))
+            # Two programs can build units of the same vehicle.
+            with held(f"{vehicle.name}_model", 1):
+                if vehicle.fittings:
+                    shapes(vehicle, vehicle.fittings)
+                list(steps.map(lambda folder: assemble(vehicle, models[folder], output.parent / folder / "model.glb"), models))
         if options.only_shapes:
             return
         import painting
 
         painting.WORK = vehicle.work
         painting.LOOKS |= vehicle.looks(painting)
-        names = options.only_paint or list(vehicle.units)
+        names = options.only_paint or units
         list(steps.map(lambda name: painting.paint(name, options.scale), names))
     for folder, nodes in models.items():
-        used = {part for node in nodes.values() for part, _ in node["parts"]}
+        used = {part for node in nodes.values() for part, *_ in node["parts"]}
         for name in names:
             # A model only carries the textures of its own units.
             if used & set(nodes_of(PROJECT / f"build/cad/{name}.glb")):
