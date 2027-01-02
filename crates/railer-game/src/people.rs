@@ -86,7 +86,9 @@ impl People {
                     let descriptions: Vec<_> =
                         models.map(|model| model.description.clone()).collect();
                     simulation.yard_staff.set_models(&descriptions);
-                    simulation.passengers.set_models(descriptions);
+                    simulation
+                        .passengers
+                        .change(|people| people.set_models(descriptions));
                     renderer.show_people(people);
                     self.models = Models::Shown;
                 }

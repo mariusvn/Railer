@@ -53,7 +53,7 @@ use railer_play::passengers::{PlatformGround, survey_platforms};
 use railer_play::platform_furniture::place_all_pieces;
 use railer_play::road_traffic::{CarParks, RoadNetwork, survey_roads};
 use railer_play::scenery_objects::{
-    LoadedObject, ObjectShape, ObjectShapes, add_solids_near, object_instance,
+    LoadedObject, ObjectShape, ObjectShapes, RoadPiece, add_floors_along, object_instance,
 };
 use railer_play::simulation::ensure_content_name;
 use railer_renderer::Renderer;
@@ -297,20 +297,20 @@ impl Editor {
             .filter_map(|object| Some((object, self.shapes.get(&object.model)?)))
     }
 
-    /// The triangles of the objects around a place, in the world.
-    pub fn add_solids_near(&self, place: DVec3, reach: f64, solids: &mut Vec<[DVec3; 3]>) {
+    /// Adds the floors of the objects along a road, in the world.
+    pub fn add_floors_along(&self, road: &RoadPiece<'_>, floors: &mut Vec<[DVec3; 3]>) {
         let content = self.content();
         for (object, shape) in self.shown_objects() {
             let [east, north] = object.position;
-            let offset = DVec2::new(east - place.x, -north - place.z);
+            let offset = DVec2::new(east - road.middle.x, -north - road.middle.z);
             // Before its height, which takes longer.
-            if offset.length() > shape.radius + reach {
+            if offset.length() > shape.radius + road.reach {
                 continue;
             }
             let instance = object_instance(object, shape, |position| {
                 elements::ground_height(content, &self.layers, position)
             });
-            add_solids_near(shape, &instance, place, reach, solids);
+            add_floors_along(shape, &instance, road, floors);
         }
     }
 

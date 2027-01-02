@@ -16,7 +16,7 @@ import urllib.request
 
 def call(port, path, body=None):
     data = None if body is None else json.dumps(body).encode()
-    with urllib.request.urlopen(urllib.request.Request(f"http://localhost:{port}{path}", data=data), timeout=120) as reply:
+    with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data), timeout=120) as reply:
         return json.loads(reply.read())
 
 

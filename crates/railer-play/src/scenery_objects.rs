@@ -1,6 +1,6 @@
 //! Models placed along a route, such as stations.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, mpsc};
 
 use glam::{DVec2, DVec3, Quat, Vec3};
@@ -20,6 +20,11 @@ use railer_scenery::terrain::Terrain;
 
 /// Apart from the instances of trains.
 const OBJECT_INSTANCES: u64 = 0xFFFF << 48;
+/// Metres on each side of a cell of `FloorIndex`, and around a triangle, for the rounding of a place.
+const FLOOR_CELL: f32 = 3.0;
+const CELL_MARGIN: f32 = 0.02;
+/// Upwards part of the normal of a floor, a little less than what `walking` asks for.
+const FLOOR_NORMAL: f32 = 0.69;
 /// Name of the material of the lamps in the models.
 const LAMP_MATERIAL: &str = "lamp_glass";
 /// Of lamps that never see the day.
@@ -32,11 +37,51 @@ pub struct LoadedObject {
     pub shape: Arc<ObjectShape>,
 }
 
+/// The triangles that someone or something can stand on, by the cells that they touch seen from above, to
+/// find those below a place among the many of a station.
+struct FloorIndex(Vec<([i32; 2], u32)>);
+
+impl FloorIndex {
+    fn new(triangles: &[[Vec3; 3]]) -> Self {
+        let mut cells = Vec::new();
+        for (index, [first, second, third]) in triangles.iter().enumerate() {
+            let normal = (second - first).cross(third - first);
+            if normal.y.abs() < FLOOR_NORMAL * normal.length() {
+                continue;
+            }
+            let [west, north] = floor_cell(first.min(*second).min(*third) - CELL_MARGIN);
+            let [east, south] = floor_cell(first.max(*second).max(*third) + CELL_MARGIN);
+            for x in west..=east {
+                cells.extend((north..=south).map(|z| ([x, z], index as u32)));
+            }
+        }
+        cells.sort_unstable();
+        Self(cells)
+    }
+
+    /// In the order of the triangles.
+    fn below(&self, places: impl Iterator<Item = Vec3>) -> BTreeSet<u32> {
+        let cells: BTreeSet<[i32; 2]> = places.map(floor_cell).collect();
+        let found = cells.into_iter().flat_map(|cell| {
+            let start = self.0.partition_point(|(other, _)| *other < cell);
+            self.0[start..]
+                .iter()
+                .take_while(move |(other, _)| *other == cell)
+        });
+        found.map(|(_, triangle)| *triangle).collect()
+    }
+}
+
+fn floor_cell(place: Vec3) -> [i32; 2] {
+    [place.x, place.z].map(|along| (along / FLOOR_CELL).floor() as i32)
+}
+
 /// Shared by the objects that have the same model.
 pub struct ObjectShape {
     pub model: ModelId,
     /// Those that hide the sky, in the axes of the model. Without its smallest details.
     pub triangles: Vec<[Vec3; 3]>,
+    floors: FloorIndex,
     /// Metres from the origin of the model to its farthest corner, seen from above.
     pub radius: f64,
     pub minimum: [f32; 3],
@@ -208,6 +253,44 @@ pub fn object_instance(
     }
 }
 
+/// Where a piece of road goes.
+pub struct RoadPiece<'a> {
+    pub middle: DVec3,
+    /// Metres from the middle beyond which nothing matters.
+    pub reach: f64,
+    /// All along it, x and z in the world.
+    pub places: &'a [DVec2],
+}
+
+/// Adds the floors of an object that may be above or below the places of a road, in the world.
+pub fn add_floors_along(
+    shape: &ObjectShape,
+    instance: &ModelInstance,
+    road: &RoadPiece<'_>,
+    floors: &mut Vec<[DVec3; 3]>,
+) {
+    let offset = road.middle - instance.position;
+    if offset.x.hypot(offset.z) > shape.radius + road.reach {
+        return;
+    }
+    let to_local = instance.orientation.inverse();
+    // Objects only turn around the vertical axis.
+    let places = road.places.iter().map(|place| {
+        to_local * (DVec3::new(place.x, road.middle.y, place.y) - instance.position).as_vec3()
+    });
+    let height = (to_local * offset.as_vec3()).y;
+    let (low, high) = (height - road.reach as f32, height + road.reach as f32);
+    let triangles = shape.floors.below(places).into_iter();
+    let near = triangles
+        .map(|triangle| &shape.triangles[triangle as usize])
+        .filter(|[first, second, third]| {
+            first.y.min(second.y).min(third.y) <= high && first.y.max(second.y).max(third.y) >= low
+        });
+    floors.extend(near.map(|corners| {
+        corners.map(|corner| instance.position + (instance.orientation * corner).as_dvec3())
+    }));
+}
+
 /// Adds the triangles of an object within `reach` metres of a place, in the world.
 pub fn add_solids_near(
     shape: &ObjectShape,
@@ -259,8 +342,10 @@ fn shape_of(
         .into_iter()
         .reduce(|[x, z], [other_x, other_z]| [x.max(other_x), z.max(other_z)])
         .map_or(0.0, |[x, z]| x.hypot(z));
+    let triangles = opaque_triangles(&data);
     Ok(ObjectShape {
-        triangles: opaque_triangles(&data),
+        floors: FloorIndex::new(&triangles),
+        triangles,
         night_lamps: find_night_lamps(&data).map(Arc::new),
         level_crossing: CrossingRig::of(model, &data).map(Arc::new),
         radius,
@@ -351,4 +436,23 @@ pub fn place_objects(objects: &[LoadedObject], terrain: &Terrain) -> Vec<ModelIn
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn floors_are_found_from_every_place_above_them() {
+        let corner = |x: f32, z: f32| Vec3::new(x, 1.0, z);
+        let wall = [corner(0.0, 0.0), corner(9.0, 0.0), Vec3::new(9.0, 4.0, 0.0)];
+        let large = [corner(-20.0, -20.0), corner(20.0, -20.0), corner(0.0, 20.0)];
+        let small = [corner(5.9, 0.1), corner(6.1, 0.1), corner(6.0, 0.3)];
+        let floors = FloorIndex::new(&[wall, large, small]);
+        let below = |x, z| Vec::from_iter(floors.below([corner(x, z)].into_iter()));
+        assert_eq!(below(5.95, 0.15), [1, 2]);
+        assert_eq!(below(6.05, 0.15), [1, 2]);
+        assert_eq!(below(-5.0, -10.0), [1]);
+        assert!(below(40.0, 0.0).is_empty());
+    }
 }

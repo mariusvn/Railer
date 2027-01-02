@@ -346,6 +346,7 @@ fn park(bay: &Bay, weights: &[u32], ground: &impl RoadGround) -> Option<ParkedCa
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scenery_objects::RoadPiece;
 
     struct FlatGround;
 
@@ -354,7 +355,7 @@ mod tests {
             Some(2.0)
         }
 
-        fn add_solids_near(&self, _: DVec3, _: f64, _: &mut Vec<[DVec3; 3]>) {}
+        fn add_floors_along(&self, _: &RoadPiece<'_>, _: &mut Vec<[DVec3; 3]>) {}
     }
 
     #[test]

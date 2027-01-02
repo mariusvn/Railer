@@ -40,6 +40,7 @@ use railer_train::names::{controls as control_names, values};
 use railer_train::{ControlDeclaration, ControlKind, Handling};
 use serde::{Deserialize, Serialize};
 
+use crate::background::Background;
 use crate::catalogue::TRAINS_FOLDER;
 use crate::passengers::{Passengers, Surroundings};
 use crate::road_traffic::RoadCars;
@@ -232,7 +233,7 @@ pub struct Simulation {
     /// Of the route, for the passenger contracts of a company.
     services: Option<ServicesFile>,
     /// Around the viewer, on the platforms and in the trains.
-    pub passengers: Passengers,
+    pub passengers: Background<Passengers>,
     pub yard_staff: YardStaff,
     /// Where the viewer was when people, then cars last came, and the seconds of the world.
     settled_at: [Option<(DVec3, f64)>; 2],
@@ -302,7 +303,7 @@ impl Simulation {
             missions: MissionBook::default(),
             contracts: ContractBook::default(),
             services: None,
-            passengers: Passengers::default(),
+            passengers: Background::new(Passengers::default()),
             yard_staff: YardStaff::default(),
             settled_at: [None; 2],
             road_cars: RoadCars::default(),
@@ -2068,11 +2069,14 @@ impl Simulation {
     }
 
     fn step_passengers(&mut self) {
+        if !self.passengers.has_models() {
+            return;
+        }
         let is_service = self.has_passenger_service();
-        self.passengers.step(&Surroundings {
-            world: &self.world,
-            viewer: self.world.traffic.viewer.unwrap_or_default(),
-            carries_passengers: &|_, train| is_service && train.has_driver(),
+        let world = &self.world;
+        self.passengers.step(|| {
+            let viewer = world.traffic.viewer.unwrap_or_default();
+            Surroundings::of(world, viewer, |train| is_service && train.has_driver())
         });
     }
 
@@ -2093,13 +2097,13 @@ impl Simulation {
             }
             is_still && !is_near
         });
-        let is_service = self.has_passenger_service();
-        let around = Surroundings {
-            world: &self.world,
-            viewer,
-            carries_passengers: &|_, train| is_service && train.has_driver(),
-        };
-        self.passengers.settle(&around, people_changed);
+        if self.passengers.is_unsettled(people_changed) {
+            let is_service = self.has_passenger_service();
+            let around = Surroundings::of(&self.world, viewer, |train| {
+                is_service && train.has_driver()
+            });
+            self.passengers.change(|people| people.settle(&around));
+        }
         self.yard_staff.settle(&self.world, people_changed);
         self.road_cars.settle(&self.world, cars_changed);
     }
@@ -2637,7 +2641,7 @@ impl Simulation {
         };
         self.passengers.add_instances(
             placed_vehicles,
-            self.step_progress(),
+            self.passengers.share(self.step_progress()),
             saloon_light,
             rain_at,
             people,

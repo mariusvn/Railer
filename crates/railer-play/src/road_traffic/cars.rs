@@ -148,6 +148,7 @@ struct Hold {
     exit: f64,
 }
 
+#[derive(Clone)]
 struct Car {
     id: u64,
     kind: usize,
@@ -298,6 +299,27 @@ impl RoadTraffic {
             active_chunks: Vec::new(),
             entry_chunks: Vec::new(),
             entry_credit,
+            occupied: Vec::new(),
+        }
+    }
+
+    /// The same cars, which can only be looked at.
+    pub fn shown(&self) -> Self {
+        Self {
+            network: Arc::clone(&self.network),
+            kinds: self.kinds.clone(),
+            seed: self.seed,
+            cars: self.cars.clone(),
+            next_id: self.next_id,
+            step_count: self.step_count,
+            viewer: self.viewer,
+            is_chunk_active: Vec::new(),
+            active_chunks: Vec::new(),
+            entry_chunks: Vec::new(),
+            entry_credit: Vec::new(),
+            holders: Vec::new(),
+            usual_count: self.usual_count,
+            occupancy: Vec::new(),
             occupied: Vec::new(),
         }
     }

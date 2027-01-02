@@ -30,7 +30,9 @@ pub use plan::{Viewer, Way};
 use railer_scenery::sky_visibility::SkyGrid;
 
 use crate::road_traffic::{CarParks, RoadNetwork, survey_roads};
-use crate::scenery_objects::{LoadedObject, add_solids_near, place_objects};
+use crate::scenery_objects::{
+    LoadedObject, RoadPiece, add_floors_along, add_solids_near, place_objects,
+};
 use cache::RouteCache;
 use plan::{horizontal, keeps_distant, needed_tiles, tiles_to_forget};
 use railer_renderer::scene::ModelInstance;
@@ -363,6 +365,18 @@ impl Streaming {
             for building in self.source.buildings.get(&neighbour).into_iter().flatten() {
                 add_walls_near(building, terrain, place, reach, solids);
             }
+        }
+    }
+
+    /// Adds the floors of the objects along a road, in the world. No car drives on a building.
+    pub fn add_floors_along(
+        &self,
+        objects: &[ModelInstance],
+        road: &RoadPiece<'_>,
+        floors: &mut Vec<[DVec3; 3]>,
+    ) {
+        for (object, instance) in self.source.objects.iter().zip(objects) {
+            add_floors_along(&object.shape, instance, road, floors);
         }
     }
 

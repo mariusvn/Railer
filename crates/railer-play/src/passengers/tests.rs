@@ -5,7 +5,8 @@ use railer_sim::format::read_file;
 use railer_sim::format::track::{Side, TrackFile};
 use railer_sim::format::vehicle::VehicleFile;
 use railer_sim::track::{Direction, Path, Track, TrackPosition};
-use railer_sim::train::{DoorState, StartState, TrainStart};
+use railer_sim::train::{DoorState, StartState, Train, TrainStart};
+use railer_sim::world::World;
 use railer_train::names::controls;
 use railer_train::{DrivenBy, Handling};
 
@@ -80,11 +81,10 @@ impl Stage {
     fn run(&mut self, seconds: f64, mut check: impl FnMut(&Self)) {
         for step in 0..(seconds * 100.0) as u32 {
             self.world.step();
-            self.passengers.step(&Surroundings {
-                world: &self.world,
-                viewer: self.viewer,
-                carries_passengers: &|_, _| true,
-            });
+            if step % 10 == 9 {
+                let around = Surroundings::of(&self.world, self.viewer, |_| true);
+                self.passengers.tick(&around);
+            }
             if step % 10 == 0 {
                 check(self);
             }

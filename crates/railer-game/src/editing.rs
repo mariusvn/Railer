@@ -258,7 +258,9 @@ impl GameState {
             streaming: None,
             late_track: None,
         });
-        self.simulation.passengers.restart(platform_grounds);
+        self.simulation
+            .passengers
+            .change(|people| people.restart(platform_grounds));
         // The test may start in the middle of the yard.
         if let Some(train) = self.simulation.player_train() {
             let front = train.front_distance();
@@ -309,7 +311,9 @@ impl GameState {
         self.scene.camera.vertical_field_of_view = USUAL_FIELD_OF_VIEW;
         self.simulation.remove_all_trains();
         // The editor shows the same world, without anybody in it.
-        self.simulation.passengers.restart(Arc::new([]));
+        self.simulation
+            .passengers
+            .change(|people| people.restart(Arc::new([])));
         self.simulation.road_cars.set_network(None, None);
         self.test_roads = TestRoads::None;
         self.current_trip = None;

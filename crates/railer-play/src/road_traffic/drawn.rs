@@ -8,7 +8,6 @@ use anyhow::{Context, ensure};
 use glam::{DQuat, DVec2, DVec3, Quat, Vec3, dvec3};
 use railer_renderer::scene::{InstanceLight, Lamp, ModelId, ModelInstance, SignalLight};
 use railer_renderer::{ModelData, read_model_file};
-use railer_sim::level_crossing::LevelCrossing;
 use railer_sim::world::World;
 use serde::{Deserialize, Serialize};
 
@@ -17,12 +16,12 @@ use super::parked::{CarParks, ParkedCars};
 use super::{
     CarKind, CarView, Conditions, RoadGround, RoadHeights, RoadNetwork, RoadTraffic, Turn,
 };
+use crate::background::{Background, Life};
 use crate::dice::{roll, share};
 
 const CARS_FOLDER: &str = "content-packs/cars";
 const LIST_VERSION: u32 = 1;
 const SEED: u64 = 0x6361_7273;
-const STEPS_PER_TICK: u32 = 10;
 
 /// Apart from the instances of trains, of placed objects and of furniture.
 const CAR_INSTANCES: u64 = 0xFFFB << 48;
@@ -178,11 +177,56 @@ pub struct CarView3d<'a> {
     pub signal_lights: &'a mut Vec<SignalLight>,
 }
 
+/// What the cars see of the world.
+pub struct RoadSurroundings {
+    viewer: DVec2,
+    clock_seconds: f64,
+    density: f64,
+    most_cars: usize,
+    /// The level crossings whose lights are on.
+    closed_crossings: Vec<u32>,
+}
+
+impl RoadSurroundings {
+    fn of(world: &World, density: f64, most_cars: usize) -> Self {
+        let viewer = world.traffic.viewer.unwrap_or_default();
+        let crossings = world.level_crossings.iter();
+        Self {
+            viewer: DVec2::new(viewer.x, viewer.z),
+            clock_seconds: world.clock_seconds(),
+            density,
+            most_cars,
+            closed_crossings: crossings
+                .filter(|crossing| crossing.are_lights_on())
+                .map(|crossing| crossing.id)
+                .collect(),
+        }
+    }
+}
+
+impl Life for RoadTraffic {
+    type Surroundings = RoadSurroundings;
+
+    fn tick(&mut self, around: &RoadSurroundings) {
+        self.step(&Conditions {
+            viewer: around.viewer,
+            clock_seconds: around.clock_seconds,
+            density: around.density,
+            most_cars: around.most_cars,
+            are_lights_on: &|id| around.closed_crossings.contains(&id),
+        });
+    }
+
+    fn shown(&self) -> Self {
+        self.shown()
+    }
+}
+
 /// Nothing of it is saved.
 pub struct RoadCars {
     models: Vec<CarModel>,
     network: Option<Arc<RoadNetwork>>,
-    traffic: Option<RoadTraffic>,
+    traffic: Option<Background<RoadTraffic>>,
     heights: RoadHeights,
     car_parks: Arc<CarParks>,
     parked: ParkedCars,
@@ -192,7 +236,6 @@ pub struct RoadCars {
     pub density: f64,
     /// From the quality level.
     pub most_cars: usize,
-    step_count: u32,
     /// Nobody has come yet.
     is_new: bool,
 }
@@ -209,7 +252,6 @@ impl Default for RoadCars {
             day_share: 1.0,
             density: 1.0,
             most_cars: 80,
-            step_count: 0,
             is_new: true,
         }
     }
@@ -255,7 +297,6 @@ impl RoadCars {
     }
 
     fn restart(&mut self) {
-        self.step_count = 0;
         self.is_new = true;
         self.parked.clear();
         self.traffic = self
@@ -264,53 +305,31 @@ impl RoadCars {
             .filter(|_| !self.models.is_empty())
             .map(|network| {
                 let kinds = self.models.iter().map(CarModel::kind).collect();
-                RoadTraffic::new(Arc::clone(network), kinds, SEED)
+                Background::new(RoadTraffic::new(Arc::clone(network), kinds, SEED))
             });
     }
 
     /// After each step of the world.
     pub fn step(&mut self, world: &World) {
-        self.step_count += 1;
-        if self.step_count >= STEPS_PER_TICK {
-            self.step_count = 0;
-            self.tick(world);
+        self.settle(world, false);
+        let (density, most_cars) = (self.density, self.most_cars);
+        if let Some(traffic) = &mut self.traffic {
+            traffic.step(|| RoadSurroundings::of(world, density, most_cars));
         }
     }
 
     /// Before the first step of a trip, for a game that is paused.
     pub fn settle(&mut self, world: &World, is_elsewhere: bool) {
-        if self.is_new || is_elsewhere {
-            self.tick(world);
-        }
-    }
-
-    fn tick(&mut self, world: &World) {
         if self.is_new {
             self.day_share = density_at(world.clock_seconds());
-        }
-        let Some(traffic) = &mut self.traffic else {
-            self.is_new = false;
+        } else if !is_elsewhere {
             return;
-        };
+        }
         self.is_new = false;
-        let viewer = world.traffic.viewer.unwrap_or_default();
-        traffic.step(&Conditions {
-            viewer: DVec2::new(viewer.x, viewer.z),
-            clock_seconds: world.clock_seconds(),
-            density: self.density,
-            most_cars: self.most_cars,
-            are_lights_on: &|id| {
-                world
-                    .level_crossings
-                    .iter()
-                    .find(|crossing| crossing.id == id)
-                    .is_some_and(LevelCrossing::are_lights_on)
-            },
-        });
-    }
-
-    fn share(&self, progress: f64) -> f64 {
-        (f64::from(self.step_count) + progress) / f64::from(STEPS_PER_TICK)
+        let around = RoadSurroundings::of(world, self.density, self.most_cars);
+        if let Some(traffic) = &mut self.traffic {
+            traffic.change(|traffic| traffic.tick(&around));
+        }
     }
 
     /// Once for each image, before `add_to_scene`.
@@ -403,7 +422,7 @@ impl RoadCars {
         };
         let has_lights = view.night_share > LIGHTS_ON;
         let mut lit_cars = Vec::new();
-        for car in traffic.cars(self.share(view.progress)) {
+        for car in traffic.cars(traffic.share(view.progress)) {
             let Some((position, orientation)) = self.pose(&car) else {
                 continue;
             };

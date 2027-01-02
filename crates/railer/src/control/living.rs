@@ -90,7 +90,9 @@ fn parse_density(input: &CommandInput) -> Result<f64, ControlError> {
 fn change_people(input: &CommandInput, game: &mut RunningGame) -> CommandResult {
     let density = parse_density(input)?;
     let simulation = &mut game.state.simulation;
-    simulation.passengers.set_density(density);
+    simulation
+        .passengers
+        .change(|people| people.set_density(density));
     simulation.settle_surroundings();
     game.state.update_view(Duration::ZERO);
     describe_people(input, game)

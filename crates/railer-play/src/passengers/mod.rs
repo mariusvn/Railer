@@ -11,6 +11,7 @@ mod boarding;
 mod ground;
 mod person;
 mod steering;
+mod surroundings;
 #[cfg(test)]
 mod tests;
 
@@ -23,19 +24,18 @@ use railer_renderer::luggage::{Carried, Luggage};
 use railer_renderer::people::PersonDescription;
 use railer_renderer::scene::PersonInstance;
 use railer_sim::track::TrackPose;
-use railer_sim::train::{Train, TrainId};
-use railer_sim::world::World;
+use railer_sim::train::TrainId;
 use serde::Serialize;
 
+use crate::background::Life;
 use crate::dice::{between, pick, roll, share};
 use crate::simulation::PlacedVehicle;
 use boarding::CarriedTrain;
 pub use ground::{PlatformGround, WaitingPlace, survey_platforms};
 use person::{Frame, Goal, Neighbourhood, Passenger, Seen, Waypoint};
+pub use surroundings::Surroundings;
 
 pub const TICK_SECONDS: f64 = 0.1;
-/// Steps of the simulation in one tick.
-const STEPS_PER_TICK: u32 = 10;
 
 /// Metres from the viewer to the middle of a platform, beyond half of its length, where it fills and
 /// where it empties.
@@ -54,8 +54,6 @@ const PARTY_SHARE: f64 = 0.3;
 const PARTY_GAP: f64 = 1.5;
 /// Of those who wait, how many would rather sit.
 const SITTING_SHARE: f64 = 0.55;
-/// Metres around the viewer where a moving train is watched, by those who see it.
-const WATCHED_TRAIN_RANGE: f64 = 300.0;
 const CHILD_SHARE: f64 = 0.05;
 /// Metres from the edge of the platform that nobody crosses to make way.
 const STEPPING_ASIDE_EDGE: f64 = 0.75;
@@ -87,6 +85,7 @@ mod about {
 }
 
 /// Around the viewer.
+#[derive(Clone)]
 struct ActivePlatform {
     /// Who has each place of the ground.
     taken: Vec<Option<u64>>,
@@ -94,6 +93,7 @@ struct ActivePlatform {
     arrival_count: u64,
 }
 
+#[derive(Clone)]
 pub struct Passengers {
     grounds: Arc<[PlatformGround]>,
     descriptions: Vec<PersonDescription>,
@@ -101,7 +101,6 @@ pub struct Passengers {
     passenger_models: Vec<usize>,
     /// 1 is usual, 0 nobody.
     pub density: f64,
-    step_count: u32,
     tick_count: u64,
     next_id: u64,
     people: BTreeMap<u64, Passenger>,
@@ -109,14 +108,6 @@ pub struct Passengers {
     trains: BTreeMap<TrainId, CarriedTrain>,
     /// Bodies of the trains that stand at a platform, at this tick.
     poses: BTreeMap<(TrainId, usize), Vec<TrackPose>>,
-}
-
-/// What they see of the world.
-pub struct Surroundings<'a> {
-    pub world: &'a World,
-    pub viewer: DVec3,
-    /// Whether people ride in this train: not in one that only goes back to its depot.
-    pub carries_passengers: &'a dyn Fn(TrainId, &Train) -> bool,
 }
 
 #[derive(Serialize)]
@@ -149,7 +140,6 @@ impl Default for Passengers {
             descriptions: Vec::new(),
             passenger_models: Vec::new(),
             density: 1.0,
-            step_count: 0,
             tick_count: 0,
             next_id: 0,
             people: BTreeMap::new(),
@@ -235,25 +225,16 @@ impl Passengers {
         self.restart(grounds);
     }
 
-    /// After each step of the world.
-    pub fn step(&mut self, around: &Surroundings<'_>) {
-        self.step_count += 1;
-        if self.step_count < STEPS_PER_TICK {
-            return;
-        }
-        self.step_count = 0;
-        self.tick(around);
+    /// Whether `settle` is needed. `is_elsewhere` when the viewer went away during a pause.
+    pub fn is_unsettled(&self, is_elsewhere: bool) -> bool {
+        self.has_models() && self.density > 0.0 && (self.tick_count == 0 || is_elsewhere)
     }
 
-    /// Also at once, when there is nobody yet: a paused game must not start empty.
-    /// `is_elsewhere` when the viewer went away during a pause.
-    pub fn settle(&mut self, around: &Surroundings<'_>, is_elsewhere: bool) {
-        if !self.has_models() {
-            return;
-        }
+    /// Brings people at once: a paused game must not start empty.
+    pub fn settle(&mut self, around: &Surroundings) {
         if self.tick_count == 0 {
             self.tick(around);
-        } else if is_elsewhere && self.density > 0.0 {
+        } else {
             // Time stands still for those who are there.
             self.follow_platforms(around);
             self.follow_trains(around);
@@ -264,20 +245,9 @@ impl Passengers {
         self.tick_count as f64 * TICK_SECONDS
     }
 
-    fn tick(&mut self, around: &Surroundings<'_>) {
-        if !self.has_models() || self.density <= 0.0 && self.people.is_empty() {
-            return;
-        }
-        self.tick_count += 1;
-        self.follow_platforms(around);
-        self.follow_trains(around);
-        self.choose_moves(around);
-        self.move_people(around);
-    }
-
-    fn follow_platforms(&mut self, around: &Surroundings<'_>) {
+    fn follow_platforms(&mut self, around: &Surroundings) {
         let grounds = Arc::clone(&self.grounds);
-        let clock_seconds = around.world.clock_seconds();
+        let clock_seconds = around.clock_seconds;
         for (index, ground) in grounds.iter().enumerate() {
             let distance = ground.middle_position().distance(around.viewer) - ground.length() / 2.0;
             let is_active = self.platforms.contains_key(&index);
@@ -373,7 +343,7 @@ impl Passengers {
     }
 
     /// Someone comes from a ramp, when there is room for them.
-    fn welcome(&mut self, index: usize, ground: &PlatformGround, around: &Surroundings<'_>) {
+    fn welcome(&mut self, index: usize, ground: &PlatformGround, around: &Surroundings) {
         let seconds = self.seconds();
         let Some(platform) = self.platforms.get_mut(&index) else {
             return;
@@ -381,7 +351,7 @@ impl Passengers {
         if seconds < platform.next_arrival {
             return;
         }
-        let wanted = wanted_waiting(ground, around.world.clock_seconds(), self.density);
+        let wanted = wanted_waiting(ground, around.clock_seconds, self.density);
         // Those who stand beside a train count too: it may stay there with its doors closed.
         let queues = self.people.values().filter(
             |person| matches!(person.goal, Goal::Queue { platform, .. } if platform == index),
@@ -534,7 +504,7 @@ impl Passengers {
         models[pick(&[about::MODEL, id, 1], models.len())]
     }
 
-    fn move_people(&mut self, around: &Surroundings<'_>) {
+    fn move_people(&mut self, around: &Surroundings) {
         let seconds = self.seconds();
         let (poses, trains) = (&self.poses, &self.trains);
         // Of the trains that stand: inside and outside are then one place.
@@ -552,7 +522,10 @@ impl Passengers {
             .filter(|person| person.frame == Frame::World || !person.is_sitting())
             .map(|person| person.seen(pose_of(person.frame)))
             .collect();
-        let moving_trains = moving_train_ends(around);
+        let trains_around = around.trains.values();
+        let moving_trains: Vec<[DVec3; 2]> = trains_around
+            .filter_map(|train| train.moving_ends)
+            .collect();
         let grounds = Arc::clone(&self.grounds);
         let mut gone = Vec::new();
         let mut asked = Vec::new();
@@ -636,18 +609,17 @@ impl Passengers {
         }
     }
 
-    /// Those to draw. `placed_vehicles` are those of this image, and `progress` goes from 0 to 1 between the
-    /// last two steps of the simulation. `saloon_light` gives the lux inside a vehicle, at a place, and `rain_at` how
+    /// Those to draw. `placed_vehicles` are those of this image, and `share` goes from 0 to 1 between the
+    /// last two ticks. `saloon_light` gives the lux inside a vehicle, at a place, and `rain_at` how
     /// hard it rains there, from 0 to 1.
     pub fn add_instances(
         &self,
         placed_vehicles: &[PlacedVehicle],
-        progress: f64,
+        share: f64,
         saloon_light: impl Fn(TrainId, usize, DVec3) -> f32,
         rain_at: impl Fn(DVec3) -> f32,
         people: &mut Vec<PersonInstance>,
     ) {
-        let share = (f64::from(self.step_count) + progress) / f64::from(STEPS_PER_TICK);
         let seconds = self.seconds() - TICK_SECONDS * (1.0 - share);
         let bodies: BTreeMap<(TrainId, usize), &[TrackPose]> = placed_vehicles
             .iter()
@@ -763,6 +735,25 @@ impl Passengers {
     }
 }
 
+impl Life for Passengers {
+    type Surroundings = Surroundings;
+
+    fn tick(&mut self, around: &Surroundings) {
+        if !self.has_models() || self.density <= 0.0 && self.people.is_empty() {
+            return;
+        }
+        self.tick_count += 1;
+        self.follow_platforms(around);
+        self.follow_trains(around);
+        self.choose_moves(around);
+        self.move_people(around);
+    }
+
+    fn shown(&self) -> Self {
+        self.clone()
+    }
+}
+
 /// The nearest to `from`, or any. Not in front of the viewer if the other one is better.
 fn choose_exit(ground: &PlatformGround, chance: u64, from: Option<DVec2>, viewer: DVec3) -> DVec2 {
     let exits = ground.exits();
@@ -802,25 +793,6 @@ fn way_from(
     };
     way.into_iter()
         .map(|place| Waypoint::new(Frame::World, ground.position(place)))
-        .collect()
-}
-
-/// Both ends, above the rails, of each train that moves near the viewer.
-fn moving_train_ends(around: &Surroundings<'_>) -> Vec<[DVec3; 2]> {
-    let world = around.world;
-    let trains = world.trains.values();
-    trains
-        .filter(|train| train.speed().abs() > 0.5)
-        .filter_map(|train| {
-            let last = train.vehicles.last()?;
-            let front = train.vehicles.first()?.front_distance;
-            let rear = last.front_distance - last.shape.length;
-            let path = train.body_path();
-            Some([front, rear].map(|distance| path.pose_at(&world.track, distance).position))
-        })
-        .filter(|ends| {
-            nearest_of_train(around.viewer, *ends).distance(around.viewer) < WATCHED_TRAIN_RANGE
-        })
         .collect()
 }
 

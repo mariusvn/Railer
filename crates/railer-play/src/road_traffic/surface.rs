@@ -14,7 +14,7 @@ use railer_sim::track::Track;
 
 use super::cars::RoadPlace;
 use super::network::{CrossingPlace, RoadNetwork};
-use crate::scenery_objects::{LoadedObject, object_instance};
+use crate::scenery_objects::{LoadedObject, RoadPiece, object_instance};
 use crate::walking::floor_height;
 
 /// Metres from the axis of a track: closer, a road crosses it or runs on it.
@@ -194,8 +194,8 @@ fn is_apart(structures: &[StructureSection], segment: SegmentId, distance: f64) 
 pub trait RoadGround {
     /// Of the ground at x and z. Nothing before it is loaded.
     fn ground_height(&self, place: DVec2) -> Option<f64>;
-    /// Adds the triangles of the objects around a place.
-    fn add_solids_near(&self, place: DVec3, reach: f64, solids: &mut Vec<[DVec3; 3]>);
+    /// Adds the floors of the objects along a road.
+    fn add_floors_along(&self, road: &RoadPiece<'_>, floors: &mut Vec<[DVec3; 3]>);
 }
 
 struct HeightPiece {
@@ -317,12 +317,13 @@ impl RoadHeights {
             .collect();
         let middle = places[places.len() / 2];
         let middle_height = ground.ground_height(middle)?;
-        let mut solids = Vec::new();
-        ground.add_solids_near(
-            DVec3::new(middle.x, middle_height, middle.y),
-            STEP * STEPS_PER_PIECE as f64 * 0.6,
-            &mut solids,
-        );
+        let mut floors = Vec::new();
+        let road = RoadPiece {
+            middle: DVec3::new(middle.x, middle_height, middle.y),
+            reach: STEP * STEPS_PER_PIECE as f64 * 0.6,
+            places: &places,
+        };
+        ground.add_floors_along(&road, &mut floors);
         // The road goes on from the piece before, which may be on a bridge.
         let mut last = Self::key_before(network, (segment, piece))
             .and_then(|before| self.pieces.get(&before))
@@ -332,7 +333,7 @@ impl RoadHeights {
             let ground_height = ground.ground_height(*place)?;
             let limit = last.unwrap_or(ground_height) + LARGEST_RISE;
             let position = DVec3::new(place.x, ground_height, place.y);
-            let height = solids
+            let height = floors
                 .iter()
                 .filter_map(|triangle| floor_height(triangle, position))
                 .filter(|height| *height <= limit)

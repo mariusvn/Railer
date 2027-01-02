@@ -87,5 +87,11 @@ To try it, see [PACKAGING.md](../PACKAGING.md#passengers-and-cars) for the model
   long, and roads that ran dry after a few minutes when the viewer did not move. Both are fixed.
 - Without a graphics card, `/wait` takes more than two minutes during a test drive of the editor, whose 511 tiles load
   a few per image: take the screenshots without it.
-- Without a graphics card nothing was measured. The target is less than 0.5 ms in all, to check on the PC:
-  `cargo run --release -p railer -- --control`, stop at a busy platform, then `python tools/measure_life.py`.
+- First measures on the PC, on 2027-01-02: images of up to 230 ms while driving through Montpellier, and of 197 ms when
+  the doors open. Two causes. The height of each piece of road went through every triangle of the stations and walls
+  around: `FloorIndex` now gives those below the road. And `find_way` tried a straight line to every cell left, from
+  each corner: it now starts from the farthest one and gives up as soon as a line costs too much, for the same ways.
+  The worst image is then 27 ms at 300 km/h, and 14 ms when the doors open. Parked cars, yard workers, the filling of platforms and trains, and the steps of the
+  cars were never above 1.1 ms. What is left of `find_way`, up to 46 ms in a tick when many get off, is on the thread of the passengers.
+- To measure the cost on the graphics card: `cargo run --release -p railer -- --control`, stop at a busy platform, then
+  `python tools/measure_life.py`. Each image is measured by `/fast_run`.

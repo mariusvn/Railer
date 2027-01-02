@@ -151,6 +151,7 @@ pub enum Goal {
     Leave { platform: usize },
 }
 
+#[derive(Clone)]
 pub struct Passenger {
     pub id: u64,
     pub model: usize,

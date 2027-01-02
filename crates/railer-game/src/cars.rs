@@ -6,6 +6,7 @@ use std::thread;
 use glam::{DVec2, DVec3};
 use railer_editor::Editor;
 use railer_play::road_traffic::{CarModel, RoadCars, RoadGround, read_cars};
+use railer_play::scenery_objects::RoadPiece;
 use railer_play::streaming::Streaming;
 use railer_renderer::scene::ModelInstance;
 use railer_renderer::{Renderer, UploadedModel};
@@ -100,8 +101,8 @@ impl RoadGround for EditedGround<'_> {
         self.terrain.ground_height(place.x, -place.y)
     }
 
-    fn add_solids_near(&self, place: DVec3, reach: f64, solids: &mut Vec<[DVec3; 3]>) {
-        self.editor.add_solids_near(place, reach, solids);
+    fn add_floors_along(&self, road: &RoadPiece<'_>, floors: &mut Vec<[DVec3; 3]>) {
+        self.editor.add_floors_along(road, floors);
     }
 }
 
@@ -110,8 +111,7 @@ impl RoadGround for RouteGround<'_> {
         self.terrain.ground_height(place.x, -place.y)
     }
 
-    fn add_solids_near(&self, place: DVec3, reach: f64, solids: &mut Vec<[DVec3; 3]>) {
-        self.streaming
-            .add_solids_near(self.objects, self.terrain, place, reach, solids);
+    fn add_floors_along(&self, road: &RoadPiece<'_>, floors: &mut Vec<[DVec3; 3]>) {
+        self.streaming.add_floors_along(self.objects, road, floors);
     }
 }

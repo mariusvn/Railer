@@ -45,6 +45,17 @@ const EDGE_COST: u32 = 5;
 const TIGHT_COST: u32 = 2;
 const STRAIGHT_STEP: u32 = 10;
 const DIAGONAL_STEP: u32 = 14;
+/// From a cell to those around it, along then across the platform, with their lengths.
+const STEPS: [([isize; 2], u32); 8] = [
+    ([-1, -1], DIAGONAL_STEP),
+    ([-1, 0], STRAIGHT_STEP),
+    ([-1, 1], DIAGONAL_STEP),
+    ([0, -1], STRAIGHT_STEP),
+    ([0, 1], STRAIGHT_STEP),
+    ([1, -1], DIAGONAL_STEP),
+    ([1, 0], STRAIGHT_STEP),
+    ([1, 1], DIAGONAL_STEP),
+];
 
 #[derive(Clone, Copy)]
 struct GroundSection {
@@ -83,7 +94,10 @@ pub struct PlatformGround {
     is_blocked: Vec<bool>,
     /// Of a step into each cell, from 1.
     costs: Vec<u32>,
+    /// Around each cell, one bit for each step of `STEPS` that is open.
+    open_steps: Vec<u8>,
     rows: usize,
+    columns: usize,
     /// Those where someone can wait.
     pub places: Vec<WaitingPlace>,
     /// Platforms of its station.
@@ -155,7 +169,9 @@ impl PlatformGround {
             last,
             is_blocked: vec![false; rows * columns],
             costs: Vec::new(),
+            open_steps: Vec::new(),
             rows,
+            columns,
             places: Vec::new(),
             station_platform_count: track
                 .platforms()
@@ -178,6 +194,9 @@ impl PlatformGround {
             let (middle, half_sizes) = piece.footprint();
             ground.block_rectangle(ground.locate(middle), DVec2::from(half_sizes) + BODY_RADIUS);
         }
+        ground.open_steps = (0..rows * columns)
+            .map(|cell| ground.find_open_steps([cell / rows, cell % rows]))
+            .collect();
         ground.costs = (0..rows * columns)
             .map(|cell| ground.find_cost([cell / rows, cell % rows]))
             .collect();
@@ -253,15 +272,11 @@ impl PlatformGround {
             .map(|along| dvec2(along, self.section(along).width * 0.5))
     }
 
-    fn columns(&self) -> usize {
-        self.is_blocked.len() / self.rows
-    }
-
     fn cell(&self, place: DVec2) -> [usize; 2] {
-        let index =
-            |metres: f64, count: usize| ((metres / CELL).floor().max(0.0) as usize).min(count - 1);
+        // Below zero, this conversion gives zero.
+        let index = |metres: f64, count: usize| ((metres / CELL) as usize).min(count - 1);
         [
-            index(place.x - self.first, self.columns()),
+            index(place.x - self.first, self.columns),
             index(place.y, self.rows),
         ]
     }
@@ -415,7 +430,7 @@ impl PlatformGround {
 
     fn nearest_free(&self, place: DVec2) -> Option<[usize; 2]> {
         let [column, row] = self.cell(place);
-        let columns = self.columns();
+        let columns = self.columns;
         (0..columns.min(12))
             .flat_map(|reach| {
                 let low = column.saturating_sub(reach);
@@ -435,29 +450,38 @@ impl PlatformGround {
 
     /// Free, with the length of the step to each one.
     fn neighbours(&self, [column, row]: [usize; 2]) -> impl Iterator<Item = ([usize; 2], u32)> {
-        let (columns, rows) = (self.columns() as isize, self.rows as isize);
-        let at = move |across: isize, along: isize| {
-            let (column, row) = (column as isize + along, row as isize + across);
-            let is_inside = (0..columns).contains(&column) && (0..rows).contains(&row);
-            is_inside.then_some([column as usize, row as usize])
-        };
-        let is_free =
-            move |across, along| at(across, along).filter(|cell| !self.is_cell_blocked(*cell));
-        (-1..=1).flat_map(move |along: isize| {
-            (-1..=1).filter_map(move |across: isize| {
-                if along == 0 && across == 0 {
-                    return None;
-                }
-                let cell = is_free(across, along)?;
-                if along != 0 && across != 0 {
-                    // No corner is cut.
-                    is_free(across, 0)?;
-                    is_free(0, along)?;
-                    return Some((cell, DIAGONAL_STEP));
-                }
-                Some((cell, STRAIGHT_STEP))
+        let open_steps = self.open_steps[column * self.rows + row];
+        STEPS
+            .into_iter()
+            .enumerate()
+            .filter(move |(bit, _)| open_steps & (1 << bit) != 0)
+            .map(move |(_, ([along, across], length))| {
+                let cell = [
+                    column.wrapping_add_signed(along),
+                    row.wrapping_add_signed(across),
+                ];
+                (cell, length)
             })
-        })
+    }
+
+    fn find_open_steps(&self, [column, row]: [usize; 2]) -> u8 {
+        let is_free = |along: isize, across: isize| {
+            let cell = column
+                .checked_add_signed(along)
+                .zip(row.checked_add_signed(across))
+                .filter(|(column, row)| *column < self.columns && *row < self.rows);
+            cell.is_some_and(|(column, row)| !self.is_cell_blocked([column, row]))
+        };
+        STEPS
+            .iter()
+            .enumerate()
+            // No corner is cut.
+            .filter(|(_, ([along, across], _))| {
+                is_free(*along, *across)
+                    && is_free(*along, 0) | (*along == 0)
+                    && is_free(0, *across) | (*across == 0)
+            })
+            .fold(0, |open_steps, (bit, _)| open_steps | 1 << bit)
     }
 
     fn cost_of(&self, [column, row]: [usize; 2]) -> u32 {
@@ -483,38 +507,46 @@ impl PlatformGround {
             return vec![to];
         };
         let index = |[column, row]: [usize; 2]| column * self.rows + row;
+        let cell_at = |index: usize| [index / self.rows, index % self.rows];
         let estimate = |cell: [usize; 2]| {
             let (along, across) = (cell[0].abs_diff(goal[0]), cell[1].abs_diff(goal[1]));
             let diagonal = along.min(across) as u32;
             (along.max(across) as u32 - diagonal) * STRAIGHT_STEP + diagonal * DIAGONAL_STEP
         };
+        let (start, goal_index) = (index(start), index(goal));
         let mut costs = vec![u32::MAX; self.is_blocked.len()];
-        let mut previous = vec![usize::MAX; self.is_blocked.len()];
+        let mut previous = vec![u32::MAX; self.is_blocked.len()];
         let mut waiting = BinaryHeap::new();
-        costs[index(start)] = 0;
-        waiting.push(Reverse((estimate(start), start)));
-        while let Some(Reverse((_, cell))) = waiting.pop() {
-            if cell == goal {
+        costs[start] = 0;
+        waiting.push(Reverse((estimate(cell_at(start)), start as u32)));
+        while let Some(Reverse((estimated, here))) = waiting.pop() {
+            let here = here as usize;
+            if here == goal_index {
                 break;
             }
+            let cell = cell_at(here);
+            // A shorter way there was already followed.
+            if estimated > costs[here] + estimate(cell) {
+                continue;
+            }
             for (neighbour, step) in self.neighbours(cell) {
-                let cost = costs[index(cell)] + step * self.cost_of(neighbour);
-                if cost < costs[index(neighbour)] {
-                    costs[index(neighbour)] = cost;
-                    previous[index(neighbour)] = index(cell);
-                    waiting.push(Reverse((cost + estimate(neighbour), neighbour)));
+                let next = index(neighbour);
+                let cost = costs[here] + step * self.costs[next];
+                if cost < costs[next] {
+                    costs[next] = cost;
+                    previous[next] = here as u32;
+                    waiting.push(Reverse((cost + estimate(neighbour), next as u32)));
                 }
             }
         }
-        if costs[index(goal)] == u32::MAX {
+        if costs[goal_index] == u32::MAX {
             return vec![to];
         }
         let mut cells = vec![goal];
-        while let Some(&cell) = cells.last()
-            && cell != start
-        {
-            let before = previous[index(cell)];
-            cells.push([before / self.rows, before % self.rows]);
+        let mut here = goal_index;
+        while here != start {
+            here = previous[here] as usize;
+            cells.push(cell_at(here));
         }
         cells.reverse();
         self.straightened(from, &cells, to)
@@ -545,9 +577,8 @@ impl PlatformGround {
                 let across =
                     WALKING_FRONT + ((side + 0.55 * liked) * room + wander).clamp(0.0, room);
                 let place = dvec2(straight.x, across);
-                let is_open = self.is_free(place)
-                    && self.line_cost(here, place).is_some()
-                    && self.line_cost(place, target).is_some();
+                let is_open =
+                    self.is_free(place) && self.is_open(here, place) && self.is_open(place, target);
                 if is_open {
                     way.push(place);
                     here = place;
@@ -572,23 +603,29 @@ impl PlatformGround {
         let mut here = from;
         let mut next = 0;
         while next < cells.len() {
-            let mut farthest = next;
             let mut cost = 0.0;
             let mut before = here;
-            for (index, cell) in cells.iter().enumerate().skip(next) {
-                let place = self.middle(*cell);
-                cost += before.distance(place) * f64::from(self.cost_of(*cell));
-                before = place;
-                if self
-                    .line_cost(here, place)
-                    .is_some_and(|line_cost| line_cost <= cost * 1.05 + 0.2)
-                {
-                    farthest = index;
-                }
-            }
-            here = self.middle(cells[farthest]);
+            // Through the cells, to each one of those left.
+            let costs: Vec<f64> = cells[next..]
+                .iter()
+                .map(|cell| {
+                    let place = self.middle(*cell);
+                    cost += before.distance(place) * f64::from(self.cost_of(*cell));
+                    before = place;
+                    cost
+                })
+                .collect();
+            // The farthest one that a line reaches. What stopped a line most often stops the next one.
+            let mut first_step = 0;
+            let skipped = costs.iter().enumerate().rposition(|(index, cost)| {
+                let place = self.middle(cells[next + index]);
+                self.line_cost(here, place, cost * 1.05 + 0.2, &mut first_step)
+                    .is_some()
+            });
+            next += skipped.unwrap_or(0);
+            here = self.middle(cells[next]);
             way.push(here);
-            next = farthest + 1;
+            next += 1;
         }
         // The last one is the middle of the cell of the end.
         way.pop();
@@ -598,22 +635,38 @@ impl PlatformGround {
 
     /// Whether someone can go straight from one place to the other.
     pub fn is_open(&self, from: DVec2, to: DVec2) -> bool {
-        self.line_cost(from, to).is_some()
+        self.line_cost(from, to, f64::INFINITY, &mut 0).is_some()
     }
 
-    /// Nothing when something is in the way.
-    fn line_cost(&self, from: DVec2, to: DVec2) -> Option<f64> {
+    /// Nothing when something is in the way, or when it costs more than `most`. Looks at the line from
+    /// `first_step`, then at what comes before, and changes it to where the line is refused.
+    fn line_cost(&self, from: DVec2, to: DVec2, most: f64, first_step: &mut usize) -> Option<f64> {
         let length = from.distance(to);
         let steps = (length / (CELL * 0.5)).ceil().max(1.0) as usize;
-        let mut cost = 0.0;
-        for step in 0..=steps {
+        // No step costs less than 1, so a line that is too expensive is known before its end. The margin is
+        // for the rounding: the exact comparison is the last one.
+        let most_extra = most / length * (steps + 1) as f64 - (steps + 1) as f64 + 1.0;
+        let mut extra = 0;
+        let mut first_extra = None;
+        let start = (*first_step).min(steps);
+        for step in (start..=steps).chain(0..start) {
             let cell = self.cell(from.lerp(to, step as f64 / steps as f64));
             if self.is_cell_blocked(cell) {
+                *first_step = step.saturating_sub(2);
                 return None;
             }
-            cost += f64::from(self.cost_of(cell));
+            let more = self.cost_of(cell) - 1;
+            if more > 0 {
+                extra += more;
+                let first_extra = *first_extra.get_or_insert(step);
+                if f64::from(extra) > most_extra {
+                    *first_step = first_extra;
+                    return None;
+                }
+            }
         }
-        Some(cost * length / (steps + 1) as f64)
+        let cost = f64::from(extra + steps as u32 + 1) * length / (steps + 1) as f64;
+        (cost <= most).then_some(cost)
     }
 
     /// Whether someone fits there.

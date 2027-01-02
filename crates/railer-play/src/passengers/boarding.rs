@@ -12,10 +12,11 @@ use glam::{DVec2, DVec3, dvec2};
 use railer_sim::format::track::Side;
 use railer_sim::format::vehicle::{Saloon, SaloonDoor, SeatRow, VehicleEnd};
 use railer_sim::track::TrackPose;
-use railer_sim::train::{DoorState, Train, TrainId, VehicleShape};
+use railer_sim::train::TrainId;
 
 use super::ground::PlatformGround;
 use super::person::{Frame, Goal, Passenger, Waypoint};
+use super::surroundings::SeenTrain;
 use super::{
     Passengers, Surroundings, TICK_SECONDS, TRAIN_RANGE, about, choose_exit, heading_of, inside,
     plan, rush, way_from, way_on,
@@ -83,6 +84,7 @@ pub struct SeatKey {
 }
 
 /// A door of a train that stands at a platform.
+#[derive(Clone)]
 struct DoorStop {
     key: DoorKey,
     /// On the platform, in its axes.
@@ -98,6 +100,7 @@ impl DoorStop {
     }
 }
 
+#[derive(Clone)]
 struct TrainStop {
     platform: usize,
     side: Side,
@@ -111,6 +114,7 @@ struct TrainStop {
     late_arrival: Option<f64>,
 }
 
+#[derive(Clone)]
 pub struct CarriedTrain {
     /// Of each vehicle.
     saloons: Vec<Arc<[Saloon]>>,
@@ -122,12 +126,8 @@ pub struct CarriedTrain {
 }
 
 impl CarriedTrain {
-    fn new(id: TrainId, train: &Train) -> Self {
-        let saloons: Vec<Arc<[Saloon]>> = train
-            .vehicles
-            .iter()
-            .map(|vehicle| Arc::clone(&vehicle.saloons))
-            .collect();
+    fn new(id: TrainId, train: &SeenTrain) -> Self {
+        let saloons = train.saloons.clone();
         let mut seats = Vec::new();
         for (vehicle, saloons) in saloons.iter().enumerate() {
             for (saloon, content) in saloons.iter().enumerate() {
@@ -281,46 +281,31 @@ fn side_sign(side: Side) -> f64 {
     }
 }
 
-fn body_of(shape: &VehicleShape, saloon: &Saloon) -> usize {
-    saloon.body.min(shape.bodies.len() - 1)
-}
-
 impl Passengers {
     /// Fills the trains that come near, and finds where the doors of those that stand are.
-    pub(super) fn follow_trains(&mut self, around: &Surroundings<'_>) {
-        let world = around.world;
+    pub(super) fn follow_trains(&mut self, around: &Surroundings) {
         self.poses.clear();
         let known: Vec<TrainId> = self.trains.keys().copied().collect();
         for id in known {
-            let is_kept = world.trains.get(&id).is_some_and(|train| {
+            let is_kept = around.trains.get(&id).is_some_and(|train| {
                 let known = &self.trains[&id].saloons;
-                let is_same = known.len() == train.vehicles.len()
-                    && known
-                        .iter()
-                        .zip(&train.vehicles)
-                        .all(|(known, vehicle)| Arc::ptr_eq(known, &vehicle.saloons));
-                is_same && distance_to(train, around) < TRAIN_RANGE[1]
+                let pairs = known.iter().zip(&train.saloons);
+                known.len() == train.saloons.len() && { pairs }
+                    .all(|(known, saloons)| Arc::ptr_eq(known, saloons))
             });
             if !is_kept {
                 self.forget_train(id);
             }
         }
-        for (&id, train) in &world.trains {
-            if train
-                .vehicles
-                .iter()
-                .all(|vehicle| vehicle.saloons.is_empty())
-            {
-                continue;
-            }
+        for (&id, train) in &around.trains {
             let is_known = self.trains.contains_key(&id);
-            if !is_known && distance_to(train, around) > TRAIN_RANGE[0] {
+            if !train.has_saloons() || !is_known && train.distance > TRAIN_RANGE[0] {
                 continue;
             }
             if !is_known {
                 self.trains.insert(id, CarriedTrain::new(id, train));
-                if (around.carries_passengers)(id, train) {
-                    self.fill_train(id, world.clock_seconds());
+                if train.carries_passengers {
+                    self.fill_train(id, around.clock_seconds);
                 }
             }
             self.follow_stop(id, train, around);
@@ -401,16 +386,16 @@ impl Passengers {
         }
     }
 
-    fn follow_stop(&mut self, id: TrainId, train: &Train, around: &Surroundings<'_>) {
+    fn follow_stop(&mut self, id: TrainId, train: &SeenTrain, around: &Surroundings) {
         let has_stop = self.trains[&id].stop.is_some();
-        if train.speed() != 0.0 {
+        if !train.is_standing {
             if has_stop && let Some(carried) = self.trains.get_mut(&id) {
                 carried.stop = None;
                 carried.are_doors_open = false;
             }
             return;
         }
-        if !(around.carries_passengers)(id, train) {
+        if !train.carries_passengers {
             return;
         }
         if !has_stop {
@@ -427,15 +412,10 @@ impl Passengers {
         let Some(stop) = &mut carried.stop else {
             return;
         };
-        carried.are_doors_open = train.door_state(stop.side) == Some(DoorState::Open);
+        carried.are_doors_open = train.are_doors_open(stop.side);
         stop.have_doors_opened |= carried.are_doors_open;
-        for (index, vehicle) in train.vehicles.iter().enumerate() {
-            let placement = vehicle.shape.place(
-                &around.world.track,
-                train.body_path(),
-                vehicle.front_distance,
-            );
-            self.poses.insert((id, index), placement.bodies);
+        for (index, bodies) in train.bodies.iter().enumerate() {
+            self.poses.insert((id, index), bodies.clone());
         }
     }
 
@@ -443,18 +423,13 @@ impl Passengers {
     fn find_stop(
         &self,
         id: TrainId,
-        train: &Train,
-        around: &Surroundings<'_>,
+        train: &SeenTrain,
+        around: &Surroundings,
     ) -> Option<TrainStop> {
-        let world = around.world;
         let mut doors = Vec::new();
-        for (index, vehicle) in train.vehicles.iter().enumerate() {
-            let placement =
-                vehicle
-                    .shape
-                    .place(&world.track, train.body_path(), vehicle.front_distance);
-            for (saloon_index, saloon) in vehicle.saloons.iter().enumerate() {
-                let pose = placement.bodies[body_of(&vehicle.shape, saloon)];
+        for (index, (saloons, bodies)) in train.saloons.iter().zip(&train.bodies).enumerate() {
+            for (saloon_index, saloon) in saloons.iter().enumerate() {
+                let pose = bodies[saloon.body.min(bodies.len() - 1)];
                 for (door_index, door) in saloon.doors.iter().enumerate() {
                     let key = DoorKey {
                         train: id,
@@ -482,7 +457,7 @@ impl Passengers {
             .iter()
             .filter(|(_, door_side, _)| *door_side == side)
             .filter_map(|(key, _, position)| {
-                let saloon = &train.vehicles[key.vehicle].saloons[key.saloon];
+                let saloon = &train.saloons[key.vehicle][key.saloon];
                 Some(DoorStop {
                     key: *key,
                     is_narrow: is_narrow(&saloon.doors[key.door]),
@@ -491,16 +466,13 @@ impl Passengers {
                 })
             })
             .collect();
-        let is_last = world.trips.get(&id).is_some_and(|trip| {
-            !trip.stops.is_empty() && trip.stops_ahead(train.front_distance()).is_empty()
-        });
         let question = [
             about::LATE,
             ground.seed(),
             u64::from(id.0),
             self.trains[&id].stop_count,
         ];
-        let is_someone_late = share(&question) < LATE_SHARE * rush(world.clock_seconds());
+        let is_someone_late = share(&question) < LATE_SHARE * rush(around.clock_seconds);
         let delay = between(
             &[question[1], question[2], question[3]],
             LATE_SECONDS[0],
@@ -510,7 +482,7 @@ impl Passengers {
             platform,
             side,
             doors,
-            is_last,
+            is_last: train.is_at_last_stop,
             start: self.seconds(),
             have_doors_opened: false,
             late_arrival: is_someone_late.then_some(delay),
@@ -518,7 +490,7 @@ impl Passengers {
     }
 
     /// Gives new goals to those that a train concerns, and lets people through its doors.
-    pub(super) fn choose_moves(&mut self, around: &Surroundings<'_>) {
+    pub(super) fn choose_moves(&mut self, around: &Surroundings) {
         self.turn_back_from_closed_doors();
         let stopped: Vec<TrainId> = self
             .trains
@@ -919,7 +891,7 @@ impl Passengers {
     }
 
     /// Someone who runs for the train, and may miss it.
-    fn bring_late_one(&mut self, id: TrainId, around: &Surroundings<'_>) {
+    fn bring_late_one(&mut self, id: TrainId, around: &Surroundings) {
         let seconds = self.seconds();
         let Some(stop) = self
             .trains
@@ -1040,7 +1012,7 @@ impl Passengers {
     }
 
     /// Lets through the first one of each lane, when the one before is far enough.
-    fn open_lanes(&mut self, id: TrainId, around: &Surroundings<'_>) {
+    fn open_lanes(&mut self, id: TrainId, around: &Surroundings) {
         let seconds = self.seconds();
         let Some(train) = self.trains.get_mut(&id) else {
             return;
@@ -1197,12 +1169,6 @@ impl Passengers {
             })
         })
     }
-}
-
-fn distance_to(train: &Train, around: &Surroundings<'_>) -> f64 {
-    let distance = train.vehicles[train.vehicles.len() / 2].front_distance;
-    let pose = train.body_path().pose_at(&around.world.track, distance);
-    plan(pose.position).distance(plan(around.viewer))
 }
 
 /// The doors of the saloon of a seat.

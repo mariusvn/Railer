@@ -3,6 +3,7 @@
 
 pub mod actions;
 pub mod allowed_speed;
+pub mod background;
 pub mod cameras;
 pub mod catalogue;
 pub mod company;
