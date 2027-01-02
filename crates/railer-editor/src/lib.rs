@@ -37,6 +37,7 @@ use railer_sim::format::route::{Projection, RouteFile, default_line_voltage_volt
 use railer_sim::format::scenery::{PlacedObject, SceneryFile};
 use railer_sim::format::track::TrackFile;
 use railer_sim::format::yard::YardFile;
+use railer_sim::track::Track;
 use serde::Deserialize;
 
 use buildings::EditorBuildings;
@@ -48,10 +49,14 @@ use ground::{EditorGround, FollowedTrack, GroundViewer};
 use import::{ImportJob, ImportPlan};
 use layers::Layers;
 use problems::{Problem, ProblemFinder, ProblemKey};
+use railer_play::passengers::{PlatformGround, survey_platforms};
+use railer_play::platform_furniture::place_all_pieces;
 use railer_play::scenery_objects::{ObjectShapes, object_instance};
 use railer_play::simulation::ensure_content_name;
 use railer_renderer::Renderer;
 use railer_renderer::scene::{Camera, ModelInstance};
+use railer_scenery::platform_mesh::TrackChords;
+use railer_scenery::signal_placement::place_signals;
 use railer_scenery::terrain::{Terrain, terrain_directory};
 use railer_scenery::vegetation::GrassField;
 use storage::{KnownFiles, LoadedFiles, RouteFiles};
@@ -241,6 +246,22 @@ impl Editor {
             storage::remove_autosave(&self.folders)?;
         }
         Ok(())
+    }
+
+    /// Where passengers stand on the platforms of the route as it is now.
+    pub fn survey_platforms(&self, track: &Track) -> Vec<PlatformGround> {
+        let content = self.content();
+        let chords = TrackChords::new(track);
+        let feet = place_signals(track).feet;
+        let pieces = place_all_pieces(track, &chords, &content.scenery, &self.shapes, &feet);
+        survey_platforms(
+            track,
+            &chords,
+            &content.scenery,
+            &self.shapes,
+            &feet,
+            &pieces,
+        )
     }
 
     /// Remembers where the camera goes back to. Another test may already be running: its view is kept.

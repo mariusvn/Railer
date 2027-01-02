@@ -10,8 +10,10 @@ use railer_editor::test_drive::{TestDrive, TestDriveRequest};
 use railer_editor::view::{Destination, EditorAction, EditorWindow, USUAL_FIELD_OF_VIEW, sentence};
 use railer_editor::{Editor, NewRoute, RouteFolders};
 use railer_play::cameras::View;
+use railer_play::passengers::PlatformGround;
 use railer_play::platform_furniture::PlatformFurniture;
 use railer_play::sound_state::SoundState;
+use railer_play::trip_request::{DEFAULT_START_TIME, parse_clock_time};
 use railer_renderer::scene::Camera;
 use railer_renderer::{Renderer, StaticMeshGroup};
 use railer_scenery::terrain::Terrain;
@@ -217,11 +219,14 @@ impl GameState {
         for vehicle in &test.vehicles {
             self.simulation.load_model(&vehicle.files, renderer);
         }
+        let platform_grounds: Arc<[PlatformGround]> = editor.survey_platforms(&test.track).into();
+        let yard = Arc::clone(&editor.content().yard);
         let folder = editor.folder.clone();
         let points = track_points(&test.track);
         let camera = self.scene.camera;
         self.leave_train();
         self.simulation.world = World::new(test.track);
+        self.simulation.world.start_seconds = parse_clock_time(DEFAULT_START_TIME).unwrap_or(0.0);
         self.simulation
             .start_trip_at(test.trip, test.front_distance, &test.vehicles)?;
         self.loaded_route = Some(LoadedRoute {
@@ -230,11 +235,14 @@ impl GameState {
             terrain: Terrain::default(),
             objects: Vec::new(),
             furniture: PlatformFurniture::default(),
-            // shortcut: nobody waits during a test drive, survey the edited platforms when it is missed.
-            platform_grounds: Arc::new([]),
+            platform_grounds: Arc::clone(&platform_grounds),
             streaming: None,
             late_track: None,
         });
+        // shortcut: no car drives during a test drive, since the editor does not load the roads by tiles.
+        self.simulation.passengers.restart(platform_grounds);
+        let track = &self.simulation.world.track;
+        self.simulation.yard_staff.restart(track, Some(&yard));
         if let Some(editor) = &mut self.editor {
             editor.begin_test(camera);
         }
